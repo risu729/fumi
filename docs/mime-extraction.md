@@ -50,7 +50,8 @@ can archive larger originals (Takeout entries over 25 MiB stream into R2); those
 | Each decoded text or HTML body | 4 MiB |
 | Each decoded attachment | 25 MiB |
 | Total decoded body/attachment bytes | 32 MiB |
-| Decoded text parts, counted before they become strings | 4 MiB |
+| Decoded text parts of an original above 4 MiB, counted before they become strings | 1 MiB |
+| Line of an original above 4 MiB | 1 MiB |
 | Body JSON, including escaped characters | 8 MiB |
 | Each metadata JSON value | 32 KiB |
 | Selected string fields | 4 KiB |
@@ -82,21 +83,35 @@ postal-mime holds more copies of what it decodes:
   chunks, the `Blob` and the result are all live: three copies of it. A 7bit, 8bit or
   binary part's chunks are views of the original, so it costs two copies.
 - After that, each text/plain or text/html part that becomes body text, and each
-  calendar part, is decoded into a JavaScript string, normalized into a second string
+  calendar part, is decoded into a JavaScript string, normalized with a global replace
   and joined into the body. When a message has both plain and HTML text, each is also
-  converted into the other. One byte of a single-byte charset becomes two bytes of
-  string, so a text part can cost about 12 times its decoded size, all before the body
-  bounds below can be checked.
+  converted into the other, with HTML escapes and line-break tags. Through these steps a
+  text part of short lines or many escaped characters can cost about 30 times its
+  decoded size, all before the body bounds below can be checked.
+- Each base64 line is decoded into a string and cleaned with a global replace, so one
+  very long base64 line, or one with many separators, costs many times its size.
 
-Two changes of 2026-11-28 bound this. Extraction passes postal-mime the whole
-`ArrayBuffer` instead of a `Uint8Array` view, which postal-mime copied first. And it
-counts the decoded bytes of the parts postal-mime sorts into body text or calendar
-text, in postal-mime's own `isInlineTextNode` and `collectAttachment` methods, before
-postal-mime turns them into strings; more than 4 MiB of them blocks the message as
-`decoded_limit`. Because the count uses postal-mime's own classification of its own
-tree, no part it reads as text escapes it. The two methods are internal to the pinned
-postal-mime 4.2.1: extraction refuses to run if they are missing, and a test fails if
-they stop being called.
+Three changes of 2026-11-28 bound this:
+
+- Extraction passes postal-mime the whole `ArrayBuffer` instead of a `Uint8Array` view,
+  which postal-mime copied first.
+- For an original above 4 MiB (the input limit before that day), it counts the decoded
+  bytes of the parts postal-mime sorts into body text or calendar text, in
+  postal-mime's own `isInlineTextNode` and `collectAttachment` methods, before
+  postal-mime turns them into strings. More than 1 MiB of them blocks the message as
+  `decoded_limit`. The count uses postal-mime's own classification of its own tree, so
+  no part it decodes into a string escapes it; the normalization and conversion costs
+  above are what the 1 MiB covers. The two methods are internal to the pinned
+  postal-mime 4.2.1: extraction refuses to run if they are missing, and a test fails if
+  they stop being called. They see only the root parser, which holds while
+  `forceRfc822Attachments` and `maxRfc822NestingDepth: 0` keep postal-mime from parsing
+  an inline sub-message.
+- For an original above 4 MiB, a line (bytes up to and including a LF) longer than
+  1 MiB blocks it as `parser_limit` before parsing.
+
+Originals up to 4 MiB keep the earlier behavior. A text part of short lines or many
+escaped characters near 4 MiB already cost over 100 MiB then (112.9 MiB measured for a
+4 MiB windows-1252 plain part of `"` with a small HTML part), and still does.
 
 The peak was measured on synthetic messages of about 24.5 MiB with the same code and
 postal-mime in V8 (Node 26): live heap plus `ArrayBuffer` bytes, after a forced GC at
@@ -105,25 +120,27 @@ join, and each R2 write. Node copies `Blob` parts like workerd does. Before and 
 
 | Message shape (about 24.5 MiB) | Before | After | CPU after |
 | --- | --- | --- | --- |
-| One base64 attachment | 104.5 MiB | 79.9 MiB | 0.6 s |
-| Ten base64 attachments | 72.2 MiB | 49.4 MiB | 1.1 s |
-| Thirty base64 images | 70.5 MiB | 45.9 MiB | 2.0 s |
+| One base64 attachment | 104.5 MiB | 79.8 MiB | 0.6 s |
+| Ten base64 attachments | 72.2 MiB | 47.5 MiB | 1.1 s |
+| Thirty base64 images | 70.5 MiB | 45.8 MiB | 2.1 s |
 | One 8bit text attachment | 99.1 MiB | 74.6 MiB | 0.8 s |
-| 1 MiB windows-1252 HTML of high bytes and a base64 attachment | | 78.8 MiB, complete | 0.9 s |
-| 4 MiB of the same HTML and a base64 attachment | | 90.3 MiB, then `decoded_limit` | 0.9 s |
-| Quoted-printable HTML body of about 23 MiB decoded | over 120 MiB | 92.2 MiB, then `decoded_limit` | 0.5 s |
-| windows-1252 HTML body of high bytes | over 500 MiB | 74.7 MiB, then `decoded_limit` | 0.4 s |
+| One quoted-printable attachment decoding near 1:1 | | 96.4 MiB | 0.6 s |
+| 1 MiB windows-1252 HTML of high bytes and a base64 attachment | | 78.6 MiB | 1.1 s |
+| 1 MiB plain text of `x` lines and a base64 attachment | | 78.6 MiB | 0.8 s |
+| 1 MiB windows-1252 plain text of `"`, a small HTML part and a base64 attachment | | 79.0 MiB, then `decoded_limit` | 1.0 s |
+| Quoted-printable HTML body of about 23 MiB decoded | over 120 MiB | 92.1 MiB, then `decoded_limit` | 0.5 s |
+| windows-1252 HTML body of high bytes | over 500 MiB | 74.6 MiB, then `decoded_limit` | 0.4 s |
 
 The "before" rows for bodies come from a parse with the body bounds raised, which is
 where the old code would have been without its 4 MiB input limit. The largest peak,
 about 3.9 times the original, comes from one quoted-printable part that decodes to
 nearly its own size; one large base64 attachment costs about 3.25 times the original
-(94.3 MiB at 29.2 MiB and 104 MiB at 32 MiB). Above 25 MiB too little of the 128 MB
-would be left for the Worker's own heap and other requests in the same isolate, so the
-input limit is 25 MiB. Bodies keep their 4 MiB decoded bound because search indexing and
-body reads load them whole; only attachments may be larger. These are synthetic
-measurements; the production retry of the blocked originals is recorded separately below
-once it has run.
+(94.3 MiB at 29.2 MiB and 104 MiB at 32 MiB). At 25 MiB the worst measured shape leaves
+about 24 MiB of the 128 MB (122 MiB) for the Worker's own heap and other requests in the
+same isolate; above 25 MiB that margin disappears, so the input limit is 25 MiB. Bodies
+keep their 4 MiB decoded bound because search indexing and body reads load them whole;
+only attachments may be larger. These are synthetic measurements; the production retry
+of the blocked originals is still to run.
 
 Two large extractions in one isolate can still exceed the memory limit together, and
 nothing in the code prevents it. A module-level promise lock is not used, because a

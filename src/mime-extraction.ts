@@ -15,8 +15,12 @@ export const MIME_LIMITS = {
   decodedAttachmentBytes: 25 * 1024 * 1024,
   decodedTotalBytes: 32 * 1024 * 1024,
   // postal-mime turns text parts into several full-size strings before the body bounds
-  // can be checked, so their decoded bytes are counted before it does.
-  textPartBytes: 4 * 1024 * 1024,
+  // can be checked. Above `largeInputBytes` (the input limit until 2026-11-28) the
+  // original and its attachments are live as well, so the decoded text parts are counted
+  // before they become strings, and lines are bounded.
+  largeInputBytes: 4 * 1024 * 1024,
+  largeInputTextBytes: 1024 * 1024,
+  largeInputLineBytes: 1024 * 1024,
   bodyJsonBytes: 8 * 1024 * 1024,
   metadataBytes: 32 * 1024,
   fieldBytes: 4 * 1024,
@@ -267,12 +271,15 @@ interface DecodedNode {
 }
 
 /**
- * A parser that blocks as `decoded_limit` once its text parts exceed `textPartBytes`.
+ * A parser that blocks as `decoded_limit` once its text parts exceed `textLimit` bytes.
  * postal-mime decides which decoded parts become body text in these two methods, and
  * only afterwards decodes them into strings (calendar parts too, as attachments).
  * Charging them here uses its own classification, so nothing it reads as text escapes.
  */
-function boundedTextParser(options: ConstructorParameters<typeof PostalMime>[0]): PostalMime {
+function boundedTextParser(
+  options: ConstructorParameters<typeof PostalMime>[0],
+  textLimit: number,
+): PostalMime {
   const parser = new PostalMime(options);
   const sorting = parser as unknown as TextSorting;
   const isInlineTextNode = sorting.isInlineTextNode;
@@ -282,7 +289,7 @@ function boundedTextParser(options: ConstructorParameters<typeof PostalMime>[0])
   let textBytes = 0;
   const charge = (content: ArrayBuffer | null) => {
     textBytes += content?.byteLength ?? 0;
-    if (textBytes > MIME_LIMITS.textPartBytes) throw new ExtractionBlocked("decoded_limit");
+    if (textBytes > textLimit) throw new ExtractionBlocked("decoded_limit");
   };
   sorting.isInlineTextNode = function (node) {
     const text = isInlineTextNode.call(this, node);
@@ -306,16 +313,34 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
     throw new ExtractionBlocked(
       start.length > MIME_LIMITS.headersBytes ? "parser_limit" : "invalid_mime",
     );
-  const parser = boundedTextParser({
-    attachmentEncoding: "arraybuffer",
-    forceRfc822Attachments: true,
-    rfc822Attachments: true,
-    maxRfc822NestingDepth: 0,
-    maxForwardedAddresses: 64,
-    maxNestingDepth: MIME_LIMITS.nestingDepth,
-    maxHeadersSize: MIME_LIMITS.headersBytes,
-    maxPartCount: MIME_LIMITS.partCount,
-  });
+  const large = bytes.byteLength > MIME_LIMITS.largeInputBytes;
+  // postal-mime decodes each base64 line into a string and cleans it with a global
+  // replace, so one long line costs many times its size whatever part it is in.
+  if (large) {
+    for (let line = 0; line < bytes.byteLength;) {
+      const end = bytes.indexOf(10, line);
+      const next = end === -1 ? bytes.byteLength : end + 1;
+      if (next - line > MIME_LIMITS.largeInputLineBytes)
+        throw new ExtractionBlocked("parser_limit");
+      line = next;
+    }
+  }
+  // The text hooks see only the root parser: forceRfc822Attachments and
+  // maxRfc822NestingDepth 0 keep postal-mime from parsing an inline sub-message.
+  const parser = boundedTextParser(
+    {
+      attachmentEncoding: "arraybuffer",
+      forceRfc822Attachments: true,
+      rfc822Attachments: true,
+      maxRfc822NestingDepth: 0,
+      maxForwardedAddresses: 64,
+      maxNestingDepth: MIME_LIMITS.nestingDepth,
+      maxHeadersSize: MIME_LIMITS.headersBytes,
+      maxPartCount: MIME_LIMITS.partCount,
+    },
+    // Below the large-input bound the text cannot exceed the original, as before.
+    large ? MIME_LIMITS.largeInputTextBytes : Number.POSITIVE_INFINITY,
+  );
   try {
     // postal-mime copies a typed array view before parsing but reads an ArrayBuffer in
     // place. readBounded returns a whole buffer; the view stays as a fallback.

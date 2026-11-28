@@ -496,22 +496,43 @@ describe("bounded MIME extraction in workerd", () => {
     const object = await env.MAIL_ARCHIVE.get(record!.key);
     expect(new Uint8Array(await object!.arrayBuffer())).toEqual(attachment);
     const body = await source(
-      `Subject: Synthetic large body\r\n\r\n${"a".repeat(MIME_LIMITS.decodedBodyBytes + 1)}`,
+      `Subject: Synthetic large body\r\n\r\n${`${"a".repeat(998)}\r\n`.repeat(MIME_LIMITS.decodedBodyBytes / 1000 + 1)}`,
     );
     expect(await process(body)).toMatchObject({ status: "blocked", code: "decoded_limit" });
   });
 
-  it("blocks text parts over their total bound before decoding them to strings", async () => {
-    // Each body alone is within its 4 MiB bound; only the parser hook sees both.
-    const half = "a".repeat(MIME_LIMITS.textPartBytes / 2 + 1);
-    const twoBodies = await source(
-      `Subject: Synthetic alternative\r\nContent-Type: multipart/alternative; boundary="alt"\r\n\r\n--alt\r\nContent-Type: text/plain\r\n\r\n${half}\r\n--alt\r\nContent-Type: text/html\r\n\r\n${half}\r\n--alt--\r\n`,
+  it("bounds text parts and line length more tightly above the old input limit", async () => {
+    const padding = `Content-Type: application/octet-stream\r\n\r\n${"0123456789abcdef\r\n".repeat(MIME_LIMITS.largeInputBytes / 18)}`;
+    const text = `Content-Type: text/plain\r\n\r\n${"a\r\n".repeat(MIME_LIMITS.largeInputTextBytes / 3 + 1)}`;
+    const largeText = await source(mixed([text, padding]));
+    expect(largeText.bytes.byteLength).toBeGreaterThan(MIME_LIMITS.largeInputBytes);
+    expect(await process(largeText)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    const smallText = await source(
+      mixed(["Content-Type: text/plain\r\n\r\nSynthetic body", padding]),
     );
+    expect(await process(smallText)).toMatchObject({ status: "complete", attachmentCount: 1 });
+    const longLine = await source(
+      mixed([
+        "Content-Type: text/plain\r\n\r\nSynthetic body",
+        `Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n${"QUJD".repeat(MIME_LIMITS.largeInputLineBytes / 4 + 1)}`,
+        padding,
+      ]),
+    );
+    expect(await process(longLine)).toMatchObject({ status: "blocked", code: "parser_limit" });
+  });
+
+  it("counts text parts in a large original before decoding them to strings", async () => {
+    const padding = `Content-Type: application/octet-stream\r\n\r\n${"0123456789abcdef\r\n".repeat(MIME_LIMITS.largeInputBytes / 18)}`;
+    const half = `${"a".repeat(98)}\r\n`.repeat(MIME_LIMITS.largeInputTextBytes / 200 + 1);
+    // Each body alone is within every body bound; only the parser hook sees both.
+    const alternative = `Content-Type: multipart/alternative; boundary="alt"\r\n\r\n--alt\r\nContent-Type: text/plain\r\n\r\n${half}\r\n--alt\r\nContent-Type: text/html\r\n\r\n${half}\r\n--alt--`;
+    const twoBodies = await source(mixed([alternative, padding]));
     expect(await process(twoBodies)).toMatchObject({ status: "blocked", code: "decoded_limit" });
     const calendar = await source(
       mixed([
         "Content-Type: text/plain\r\n\r\nSynthetic body",
-        `Content-Type: text/calendar\r\nContent-Disposition: attachment\r\n\r\n${"a".repeat(MIME_LIMITS.textPartBytes + 1)}`,
+        `Content-Type: text/calendar\r\nContent-Disposition: attachment\r\n\r\n${half}${half}`,
+        padding,
       ]),
     );
     expect(await process(calendar)).toMatchObject({ status: "blocked", code: "decoded_limit" });
