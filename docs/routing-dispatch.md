@@ -80,6 +80,10 @@ Its strict v1 fields are:
   field remains required; omission is invalid.
 - `owners: [{handlerRef, adapter, offerFields}]`: administrator-provisioned adapters
   for enabled owner adoptions. There are at most sixteen.
+- `notifyReceivedAfter`: a UTC instant in `toISOString` form, for example
+  `"2026-11-29T00:00:00.000Z"`. It is required whenever `destination` is not `null`
+  and optional with `destination: null`. See
+  [notification cutoff](#notification-cutoff).
 
 Configuration is bounded to 256 KiB. A revision is immutable: changing bytes requires a
 larger revision. A destination change requires a larger generation as well. Lower/stale
@@ -92,12 +96,13 @@ replaced by a competing activation leaves that row's acceptance open. Missing, d
 invalid or uncredentialed configuration cannot send. Keep private rule sets, real
 endpoint details and credentials outside Git.
 
-With `destination: null`, adopted owners still receive only their granted inputs.
-An owner claim remains exclusive; declined or unmatched mail is durably held with
-`notification_not_configured`. No classifier, notification gate or ordinary
-webhook is called. This permits owner adoption while a receiver remains deferred,
-without inventing an endpoint or forwarding unmatched mail to the owner.
-Activation and status responses expose the observed `mode`: `owner_only`,
+With `destination: null`, adopted owners still receive only their granted inputs. An
+owner claim remains exclusive; declined or unmatched mail is durably held with
+`notification_not_configured`, unless it was received before an optional
+[notification cutoff](#notification-cutoff), which ignores it. No classifier,
+notification gate or ordinary webhook is called. This permits owner adoption while a
+receiver remains deferred, without inventing an endpoint or forwarding unmatched mail to
+the owner. Activation and status responses expose the observed `mode`: `owner_only`,
 `configured_destination`, or `unobserved` before a control row exists. This is
 configuration evidence, not proof of delivery or owner readiness.
 
@@ -227,6 +232,40 @@ project's agents.
 - **No fallback.** The relay never falls back to the inactive account.
 - **The relay URL** is the `destination.adapter.url` in fumi's private routing
   artifact.
+
+## Notification cutoff
+
+Decision (owner, 2026-11-28 16:54 UTC): mail received before a set time is never
+notified. Before this, a destination configured after a period of `destination: null`
+re-routed every held source: on 2026-11-28 production held 1,388 sources with
+`notification_not_configured` (received from 2026-11-11 12:30 UTC), which three
+sources per five-minute pass would have notified over about 38 hours, with a
+classifier call for each unresolved one.
+
+- **Rule.** After the owner lanes and before classification, a source whose
+  `archive_sources.received_at` is earlier than `notifyReceivedAfter` ends in the
+  terminal job state `ignored` with `failure_code: "received_before_cutoff"`. A
+  source received exactly at the cutoff or later is routed as before. A source
+  without `received_at` cannot be shown to be newer and is ignored too; on
+  2026-11-28 no live source lacked one.
+- **What stays.** Owner offers (such as the OTP owner) run before the check and are
+  unchanged. A notification that already reached `sending`, `uncertain` or
+  `accepted` keeps its outcome. A `ready` or `retry` notification row for an
+  ignored source, attempted webhook rows included, is revoked with the same code,
+  as a gate `ignore` revokes it.
+- **No classifier or gate call** is made for an ignored source. Cron does not
+  select `ignored` jobs again; a targeted hook or admin retry re-checks one and
+  ignores it again.
+- **Older generations.** An attempted webhook row revoked by the cutoff or by a gate
+  `ignore` ends `dead` with `destination_changed` once a newer generation is
+  active, like its `ready` and `retry` rows, since no later pass may claim it.
+- **Changing it.** The cutoff is part of the artifact, so changing it needs a new
+  revision, which re-evaluates every job, `ignored` ones included. Moving the
+  cutoff earlier therefore notifies the mail it uncovers.
+- **Required with a destination.** An artifact with a destination and no cutoff is
+  invalid and cannot send. Set it to the time the destination is configured, for
+  example the moment fumi's destination is pointed at the relay, so only mail
+  received from then on is notified.
 
 ## Input disclosure and source integrity
 

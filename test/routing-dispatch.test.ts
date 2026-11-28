@@ -55,6 +55,7 @@ function artifact(): Artifact & { destination: NonNullable<Artifact["destination
       manifests: [],
     },
     destination: { id: "active-a", adapter: rpcAdapter("active-a"), offerFields: ["subject"] },
+    notifyReceivedAfter: "2026-11-01T00:00:00.000Z",
     owners: [],
   };
 }
@@ -104,7 +105,12 @@ async function withOwner<T extends Artifact>(
 }
 async function source(
   index = 1,
-  options: { historical?: boolean; subject?: string; invalidMetadata?: boolean } = {},
+  options: {
+    historical?: boolean;
+    subject?: string;
+    invalidMetadata?: boolean;
+    receivedAt?: string;
+  } = {},
 ) {
   const id = `synthetic-${String(index).padStart(4, "0")}`;
   const rawKey = `ingest/2026-11-12/${id}/raw.eml`;
@@ -122,7 +128,7 @@ async function source(
       },
     }),
   );
-  const receivedAt = "2026-11-12T00:00:00.000Z";
+  const receivedAt = options.receivedAt ?? "2026-11-12T00:00:00.000Z";
   const receipt = JSON.stringify({
     schemaVersion: 1,
     ingestId: id,
@@ -534,6 +540,177 @@ describe("durable routing dispatch in workerd", () => {
     const { destination: _destination, ...missing } = artifact();
     await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(missing));
     await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+  });
+  it("requires a well-formed notification cutoff whenever a destination is configured", async () => {
+    const { notifyReceivedAfter: _cutoff, ...missing } = artifact();
+    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(missing));
+    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    for (const value of ["2026-11-01T00:00:00Z", "2026-02-30T00:00:00.000Z", 1_795_000_000_000]) {
+      // oxlint-disable-next-line no-await-in-loop -- Each malformed value replaces the one object.
+      await env.MAIL_ARCHIVE.put(
+        DISPATCH_CONFIG_KEY,
+        JSON.stringify({ ...artifact(), notifyReceivedAfter: value }),
+      );
+      // oxlint-disable-next-line no-await-in-loop -- Each malformed value replaces the one object.
+      await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    }
+    // Owner-only dispatch sends no notification, so it needs no cutoff.
+    await configure({ ...missing, destination: null });
+    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.artifact.destination).toBeNull();
+  });
+  it("ignores the held backlog once a destination arrives with a cutoff, but notifies newer mail", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.destination = null;
+    delete config.notifyReceivedAfter;
+    // No static rule matches, so newer mail needs the classifier.
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [],
+    });
+    await configure(config);
+    const old = await source(1, { receivedAt: "2026-11-12T00:00:00.000Z" });
+    const owner = service("not_applicable"),
+      destination = service(),
+      run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    const classify = vi.fn(async () => ({
+      outcome: "review" as const,
+      category: null,
+      urgent: false,
+      evidenceCode: "synthetic_classified",
+    }));
+    run.resolveFallback = classify;
+    await repairRoutingDispatch(env, run);
+    const job = async (rawKey: string) =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(rawKey)
+        .first();
+    expect(await job(old.rawKey)).toEqual({
+      state: "held",
+      failure_code: "notification_not_configured",
+    });
+    config.destination = artifact().destination;
+    config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
+    config.revision = 2;
+    config.generation = 2;
+    await configure(config);
+    const fresh = await source(2, { receivedAt: "2026-11-20T00:00:00.000Z" });
+    await repairRoutingDispatch(env, run);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(await job(old.rawKey)).toEqual({
+      state: "ignored",
+      failure_code: "received_before_cutoff",
+    });
+    expect(await job(fresh.rawKey)).toEqual({ state: "complete", failure_code: null });
+    // Owners still see old mail; only the ordinary notification stops.
+    expect(owner.requests).toHaveLength(2);
+    expect(destination.requests).toHaveLength(1);
+    expect(destination.requests[0]!.operationId).toBe(
+      await routingOperationId(fresh.rawKey, "action"),
+    );
+    expect(classify).toHaveBeenCalledTimes(1);
+    await repairRoutingDispatch(env, run, old.rawKey);
+    expect(destination.requests).toHaveLength(1);
+  });
+  it("revokes a pending notification retry when a new revision moves the cutoff past its mail", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    const item = await source();
+    const sent: globalThis.Request[] = [];
+    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 503 });
+    });
+    await repairRoutingDispatch(env, run);
+    expect((await rows())[0]).toMatchObject({ state: "retry", attempts: 1 });
+    config.notifyReceivedAfter = "2026-11-13T00:00:00.000Z";
+    config.revision = 2;
+    await configure(config);
+    clock += 3_600_000;
+    await repairRoutingDispatch(env, run);
+    clock += 3_600_000;
+    await repairRoutingDispatch(env, run, item.rawKey);
+    expect(sent).toHaveLength(1);
+    expect((await rows())[0]).toMatchObject({
+      state: "revoked",
+      failure_code: "received_before_cutoff",
+    });
+  });
+  it("ignores mail before the cutoff or without a receipt time, even without a destination", async () => {
+    const config: Artifact = artifact();
+    config.destination = null;
+    config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
+    await configure(config);
+    const early = await source(1, { receivedAt: "2026-11-19T23:59:59.999Z" });
+    const unknown = await source(2, { receivedAt: "2026-11-21T00:00:00.000Z" });
+    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET received_at=NULL WHERE raw_key=?")
+      .bind(unknown.rawKey)
+      .run();
+    const fresh = await source(3, { receivedAt: "2026-11-21T00:00:00.000Z" });
+    await repairRoutingDispatch(env, runtime({}));
+    const jobs = await env.MAIL_CATALOG.prepare(
+      "SELECT raw_key,state,failure_code FROM routing_dispatch_jobs ORDER BY raw_key",
+    ).all();
+    expect(jobs.results).toEqual([
+      { raw_key: early.rawKey, state: "ignored", failure_code: "received_before_cutoff" },
+      { raw_key: unknown.rawKey, state: "ignored", failure_code: "received_before_cutoff" },
+      { raw_key: fresh.rawKey, state: "held", failure_code: "notification_not_configured" },
+    ]);
+  });
+  it("notifies mail that a new revision with an earlier cutoff uncovers", async () => {
+    const config = artifact();
+    config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
+    await configure(config);
+    const item = await source();
+    const destination = service();
+    const run = runtime({ "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(0);
+    config.notifyReceivedAfter = "2026-11-12T00:00:00.000Z";
+    config.revision = 2;
+    await configure(config);
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(1);
+    expect(destination.requests[0]!.operationId).toBe(
+      await routingOperationId(item.rawKey, "action"),
+    );
+  });
+  it("ends a cutoff-revoked attempted webhook dead once a newer generation is active", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://old.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    const item = await source();
+    const sent: globalThis.Request[] = [];
+    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 503 });
+    });
+    await repairRoutingDispatch(env, run);
+    config.notifyReceivedAfter = "2026-11-13T00:00:00.000Z";
+    config.revision = 2;
+    await configure(config);
+    clock += 3_600_000;
+    await repairRoutingDispatch(env, run);
+    expect((await rows())[0]).toMatchObject({ state: "revoked", attempts: 1 });
+    config.destination.adapter = webhookAdapter("https://new.example.com/notify");
+    config.notifyReceivedAfter = "2026-11-01T00:00:00.000Z";
+    config.revision = 3;
+    config.generation = 2;
+    await configure(config);
+    clock += 3_600_000;
+    await repairRoutingDispatch(env, run);
+    expect(sent).toHaveLength(1);
+    expect((await rows())[0]).toMatchObject({ state: "dead", failure_code: "destination_changed" });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(item.rawKey)
+        .first(),
+    ).toEqual({ state: "dead" });
   });
   it("is absent-config disabled and cannot create or send historical notifications", async () => {
     const destination = service();

@@ -24,6 +24,15 @@ const grant = v.pipe(
   v.maxLength(6),
   v.check((fields) => new Set(fields).size === fields.length),
 );
+/** A UTC instant in `Date.prototype.toISOString` form, the form of `received_at`. */
+const instant = v.pipe(
+  v.string(),
+  v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+  v.check((value) => {
+    const time = Date.parse(value);
+    return Number.isFinite(time) && new Date(time).toISOString() === value;
+  }),
+);
 const artifactSchema = v.strictObject({
   schemaVersion: v.literal(1),
   revision: positive,
@@ -44,6 +53,8 @@ const artifactSchema = v.strictObject({
   destination: v.nullable(
     v.strictObject({ id, adapter: notificationAdapterSchema, offerFields: grant }),
   ),
+  /** Mail received before this instant is never notified. */
+  notifyReceivedAfter: v.optional(instant),
   owners: v.pipe(
     v.array(v.strictObject({ handlerRef: id, adapter: adapterSchema, offerFields: grant })),
     v.maxLength(16),
@@ -88,6 +99,9 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
     JSON.parse(artifact.routing.configJson) as unknown,
   ).adoptions;
   if (new Set(artifact.owners.map((owner) => owner.handlerRef)).size !== artifact.owners.length)
+    throw new Error("Invalid dispatch configuration");
+  // Without a cutoff, configuring a destination would notify every held backlog source.
+  if (artifact.destination && artifact.notifyReceivedAfter === undefined)
     throw new Error("Invalid dispatch configuration");
   // A generic webhook carries identifiers and classification only; its receiver
   // reads mail through fumi's MCP tools (ADR 0003).

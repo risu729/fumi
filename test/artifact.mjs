@@ -351,6 +351,7 @@ try {
         adapter: { kind: "rpc", serviceRef: "default", timeoutMs: 5000 },
         offerFields: [],
       },
+      notifyReceivedAfter: "2026-01-01T00:00:00.000Z",
       owners: [],
     }),
   );
