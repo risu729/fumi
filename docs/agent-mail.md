@@ -243,7 +243,10 @@ Search pages contain at most 50 records; batches contain at most ten messages; t
 reads contain at most 20. Bodies of `mail_` and `sent_` messages inline at most 16,000
 UTF-16 code units per representation, one fewer when the cut would split a surrogate
 pair, with authenticated full-content links when truncated. Attachments use descriptors
-rather than embedding arbitrary bytes in model context.
+rather than embedding arbitrary bytes in model context. A body text part too large for
+the body is listed among them with `body_text_part: true` and its declared `charset`
+([large text parts](mime-extraction.md#large-text-parts)); its bytes are in that
+charset, which is not necessarily UTF-8.
 
 Inline bodies, `read_attachment_supported`, `read_attachment` and the body, text,
 attachment and conversion downloads use only a current extraction: status `complete`,

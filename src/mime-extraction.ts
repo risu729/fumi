@@ -14,10 +14,13 @@ export const MIME_LIMITS = {
   decodedBodyBytes: 4 * 1024 * 1024,
   decodedAttachmentBytes: 25 * 1024 * 1024,
   decodedTotalBytes: 32 * 1024 * 1024,
-  // postal-mime turns text parts into several full-size strings before the body bounds
-  // can be checked. Above `largeInputBytes` (the input limit until 2026-11-28) the
-  // original and its attachments are live as well, so the decoded text parts are counted
-  // before they become strings, and lines are bounded.
+  // postal-mime turns body text parts into several full-size strings, and converting
+  // plain text to HTML escapes it, before the body bounds can be checked: about 28 times
+  // the text at worst. Text parts beyond these budgets stay bytes and are stored as text
+  // parts beside the attachments (docs/mime-extraction.md#large-text-parts). Above
+  // `largeInputBytes` (the input limit until 2026-11-28) the original and its attachments
+  // are live as well, so the budget is smaller and lines are bounded.
+  inlineTextBytes: 2 * 1024 * 1024,
   largeInputBytes: 4 * 1024 * 1024,
   largeInputTextBytes: 1024 * 1024,
   largeInputLineBytes: 1024 * 1024,
@@ -99,7 +102,7 @@ function field(value: string | null | undefined): string | null {
   return value;
 }
 
-function checkBodyJsonSize(mail: Email) {
+function bodyJsonFits(mail: Email): boolean {
   // Count JSON escapes before allocating a potentially sixfold expanded string.
   let size = 32;
   for (const value of [mail.text, mail.html]) {
@@ -113,9 +116,20 @@ function checkBodyJsonSize(mail: Email) {
       else if (code < 2048) size += 2;
       else if (character.length === 2) size += 4;
       else size += code >= 0xd800 && code <= 0xdfff ? 6 : 3;
-      if (size > MIME_LIMITS.bodyJsonBytes) throw new ExtractionBlocked("decoded_limit");
+      if (size > MIME_LIMITS.bodyJsonBytes) return false;
     }
   }
+  return true;
+}
+
+/** The UTF-8 size TextEncoder gives a string, counted without encoding it. */
+function utf8Length(value: string): number {
+  let size = 0;
+  for (const character of value) {
+    const code = character.charCodeAt(0);
+    size += code < 128 ? 1 : code < 2048 ? 2 : character.length === 2 ? 4 : 3;
+  }
+  return size;
 }
 
 function headerMetadata(mail: Email): string {
@@ -262,49 +276,91 @@ async function saveObject(
 
 /** postal-mime 4.2.1 internals that sort decoded leaf parts into text and attachments. */
 interface TextSorting {
+  attachments: object[];
   isInlineTextNode(node: DecodedNode): boolean;
   collectAttachment(node: DecodedNode, content: ArrayBuffer, ...rest: unknown[]): void;
 }
 interface DecodedNode {
   content: ArrayBuffer | null;
-  contentType: { parsed: { value: string } };
+  contentType: { parsed: { value: string; params: Record<string, unknown> } };
+}
+interface ParsedMail {
+  mail: Email;
+  /** Attachments that are body text parts kept as bytes, with their declared charset. */
+  textParts: Map<object, string | null>;
 }
 
 /**
- * A parser that blocks as `decoded_limit` once its text parts exceed `textLimit` bytes.
+ * A parser that keeps body text parts beyond `textLimit` decoded bytes out of the body.
  * postal-mime decides which decoded parts become body text in these two methods, and
  * only afterwards decodes them into strings (calendar parts too, as attachments).
  * Charging them here uses its own classification, so nothing it reads as text escapes.
+ * A text part that would exceed the budget is collected as an attachment instead, which
+ * keeps its decoded bytes without a string. Calendar parts are always decoded, so they
+ * have a budget of their own and still block beyond it.
  */
 function boundedTextParser(
   options: ConstructorParameters<typeof PostalMime>[0],
   textLimit: number,
-): PostalMime {
+  calendarLimit: number,
+): { parser: PostalMime; textParts: Map<object, string | null> } {
   const parser = new PostalMime(options);
   const sorting = parser as unknown as TextSorting;
   const isInlineTextNode = sorting.isInlineTextNode;
   const collectAttachment = sorting.collectAttachment;
-  if (typeof isInlineTextNode !== "function" || typeof collectAttachment !== "function")
+  if (
+    typeof isInlineTextNode !== "function" ||
+    typeof collectAttachment !== "function" ||
+    !Array.isArray(sorting.attachments)
+  )
     throw new Error("Unsupported postal-mime version");
   let textBytes = 0;
-  const charge = (content: ArrayBuffer | null) => {
-    textBytes += content?.byteLength ?? 0;
-    if (textBytes > textLimit) throw new ExtractionBlocked("decoded_limit");
-  };
+  let calendarBytes = 0;
+  const kept = new Set<DecodedNode>();
+  const textParts = new Map<object, string | null>();
   sorting.isInlineTextNode = function (node) {
-    const text = isInlineTextNode.call(this, node);
-    if (text) charge(node.content);
-    return text;
+    if (!isInlineTextNode.call(this, node)) return false;
+    const size = node.content?.byteLength ?? 0;
+    if (textBytes + size > textLimit) {
+      kept.add(node);
+      return false;
+    }
+    textBytes += size;
+    return true;
   };
   sorting.collectAttachment = function (node, content, ...rest) {
     const type = node.contentType.parsed.value;
-    if (type === "text/calendar" || type === "application/ics") charge(content);
+    if (type === "text/calendar" || type === "application/ics") {
+      calendarBytes += content.byteLength;
+      if (calendarBytes > calendarLimit) throw new ExtractionBlocked("decoded_limit");
+    }
+    const index = this.attachments.length;
     collectAttachment.call(this, node, content, ...rest);
+    const attachment = this.attachments[index];
+    if (kept.has(node) && attachment) {
+      const charset = node.contentType.parsed.params["charset"];
+      textParts.set(attachment, typeof charset === "string" ? charset : null);
+    }
   };
-  return parser;
+  return { parser, textParts };
 }
 
-async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
+/** Whether the body passes the body and total bounds that extract checks afterwards. */
+function bodyFits(mail: Email): boolean {
+  const text = mail.text === undefined ? 0 : utf8Length(mail.text);
+  const html = mail.html === undefined ? 0 : utf8Length(mail.html);
+  let total = text + html;
+  for (const attachment of mail.attachments)
+    total += typeof attachment.content === "string" ? 0 : attachment.content.byteLength;
+  return (
+    text <= MIME_LIMITS.decodedBodyBytes &&
+    html <= MIME_LIMITS.decodedBodyBytes &&
+    total <= MIME_LIMITS.decodedTotalBytes &&
+    bodyJsonFits(mail)
+  );
+}
+
+async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<ParsedMail> {
   // postal-mime deliberately tolerates broken mail. Reject headerless input first.
   const start = new TextDecoder("latin1").decode(bytes.subarray(0, MIME_LIMITS.headersBytes + 4));
   if (!/^[!-9;-~]+:[^\r\n]*(?:\r?\n|$)/.test(start)) throw new ExtractionBlocked("invalid_mime");
@@ -325,9 +381,31 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
       line = next;
     }
   }
+  const budget = large ? MIME_LIMITS.largeInputTextBytes : MIME_LIMITS.inlineTextBytes;
+  // Converting plain text to HTML, or JSON escapes, can still outgrow the body bounds
+  // within the budget when the text is mostly characters they expand sixfold. Then the
+  // message is parsed again with a quarter of the budget, which leaves the expanded body
+  // within the bounds, and at worst with every body text part kept as bytes. A result is
+  // dropped before the next parse: an async frame can keep a dead binding alive.
+  let parsed: ParsedMail | null = null;
+  for (const limit of [budget, budget / 4]) {
+    parsed = null;
+    // oxlint-disable-next-line no-await-in-loop -- Parse again only after dropping a result.
+    parsed = await parseWithin(bytes, limit, budget);
+    if (bodyFits(parsed.mail)) return parsed;
+  }
+  parsed = null;
+  return await parseWithin(bytes, 0, budget);
+}
+
+async function parseWithin(
+  bytes: Uint8Array<ArrayBuffer>,
+  budget: number,
+  calendarBudget: number,
+): Promise<ParsedMail> {
   // The text hooks see only the root parser: forceRfc822Attachments and
   // maxRfc822NestingDepth 0 keep postal-mime from parsing an inline sub-message.
-  const parser = boundedTextParser(
+  const { parser, textParts } = boundedTextParser(
     {
       attachmentEncoding: "arraybuffer",
       forceRfc822Attachments: true,
@@ -338,14 +416,19 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
       maxHeadersSize: MIME_LIMITS.headersBytes,
       maxPartCount: MIME_LIMITS.partCount,
     },
-    // Up to the large-input bound the earlier behavior is kept (docs/mime-extraction.md).
-    large ? MIME_LIMITS.largeInputTextBytes : Number.POSITIVE_INFINITY,
+    budget,
+    calendarBudget,
   );
   try {
     // postal-mime copies a typed array view before parsing but reads an ArrayBuffer in
     // place. readBounded returns a whole buffer; the view stays as a fallback.
     const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
-    return await parser.parse(whole ? bytes.buffer : bytes);
+    const mail = await parser.parse(whole ? bytes.buffer : bytes);
+    // V8 keeps the subject of the last regular expression match alive for the legacy
+    // RegExp.input, which after postal-mime is a body string of up to several times the
+    // text. A match on an empty string releases it.
+    /^/.exec("");
+    return { mail, textParts };
   } catch (error) {
     if (error instanceof ExtractionBlocked) throw error;
     const code = error && typeof error === "object" && "code" in error ? error.code : null;
@@ -385,10 +468,10 @@ async function extract(
     .first<ExtractionRecord>();
   if (previous?.raw_sha256 && previous.raw_sha256 !== digest)
     throw new ExtractionBlocked("source_changed");
-  const mail = await parse(bytes);
+  const { mail, textParts } = await parse(bytes);
   if (mail.attachments.length > MIME_LIMITS.attachmentCount)
     throw new ExtractionBlocked("decoded_limit");
-  checkBodyJsonSize(mail);
+  if (!bodyJsonFits(mail)) throw new ExtractionBlocked("decoded_limit");
   const metadataJson = headerMetadata(mail);
   const text = mail.text === undefined ? null : encoder.encode(mail.text);
   const html = mail.html === undefined ? null : encoder.encode(mail.html);
@@ -408,16 +491,21 @@ async function extract(
   )
     throw new ExtractionBlocked("decoded_limit");
   // Names, Content-IDs and MIME types are metadata only and never choose keys.
-  const attachmentMetadata = mail.attachments.map((attachment, index) => ({
-    index,
-    filename: field(attachment.filename),
-    mimeType: field(attachment.mimeType),
-    disposition: field(attachment.disposition),
-    contentId: field(attachment.contentId),
-    description: field(attachment.description),
-    related: attachment.related ?? false,
-    representation: "mime-decoded-attachment",
-  }));
+  const attachmentMetadata = mail.attachments.map((attachment, index) => {
+    const textPart = textParts.has(attachment);
+    return {
+      index,
+      filename: field(attachment.filename),
+      mimeType: field(attachment.mimeType),
+      disposition: field(attachment.disposition),
+      contentId: field(attachment.contentId),
+      description: field(attachment.description),
+      related: attachment.related ?? false,
+      // A body text part kept as its decoded bytes in its declared charset, not in the body.
+      representation: textPart ? "mime-body-text-part" : "mime-decoded-attachment",
+      ...(textPart ? { charset: field(textParts.get(attachment)) } : {}),
+    };
+  });
   const prefix = `derived/${MIME_EXTRACTOR_VERSION}/${digest}`;
   const attachments = [];
   for (const metadata of attachmentMetadata) {

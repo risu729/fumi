@@ -546,6 +546,8 @@ export const toolOutputSchemas = {
     attachment_id: identifier,
     filename: v.nullable(v.string()),
     mime_type: v.string(),
+    body_text_part: v.optional(v.literal(true)),
+    charset: v.optional(v.nullable(v.string())),
     size: v.number(),
     sha256: v.string(),
     file_uri: v.string(),

@@ -117,6 +117,51 @@ describe("bounded private mail reads", () => {
     expect(response.headers.get("content-type")).toBe("application/octet-stream");
     expect(response.headers.get("content-disposition")).toBe("attachment");
   });
+  it("marks a body text part kept beside the attachments with its charset", async () => {
+    const id = await insert("text-part", "2026-11-11T00:00:00.000Z");
+    await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET attachments_json=?")
+      .bind(
+        JSON.stringify([
+          {
+            index: 0,
+            filename: null,
+            mimeType: "text/plain",
+            key: "synthetic/attachment/text-part",
+            size: 4,
+            sha256: "b".repeat(64),
+            representation: "mime-body-text-part",
+            charset: "windows-1252",
+          },
+        ]),
+      )
+      .run();
+    const mail = await readMail(env, principal, id, "full", "https://fumi.example.invalid");
+    expect(mail).toHaveProperty("attachments", [
+      expect.objectContaining({
+        attachment_id: "part_0",
+        body_text_part: true,
+        charset: "windows-1252",
+      }),
+    ]);
+    expect(
+      await readMailAttachment(
+        env,
+        principal,
+        { message_id: id, attachment_id: "part_0" },
+        "https://fumi.example.invalid",
+      ),
+    ).toMatchObject({ body_text_part: true, charset: "windows-1252" });
+    const plainId = await insert("plain-attachment", "2026-11-11T00:00:01.000Z");
+    const plainMail = await readMail(
+      env,
+      principal,
+      plainId,
+      "full",
+      "https://fumi.example.invalid",
+    );
+    expect(plainMail).toHaveProperty("attachments.0.attachment_id", "part_0");
+    expect(plainMail).not.toHaveProperty("attachments.0.body_text_part");
+  });
   it.each([
     [
       "blocked after a completed extraction",

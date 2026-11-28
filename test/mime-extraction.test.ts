@@ -32,6 +32,18 @@ interface AttachmentRecord {
   size: number;
   sourceSha256: string;
   extractorVersion: string;
+  representation: string;
+  charset?: string | null;
+}
+
+async function textParts(key: string) {
+  const stored = await row(key);
+  const records = JSON.parse(stored!.attachments_json!) as AttachmentRecord[];
+  return records.filter((record) => record.representation === "mime-body-text-part");
+}
+
+async function storedBytes(key: string) {
+  return new Uint8Array(await (await env.MAIL_ARCHIVE.get(key))!.arrayBuffer());
 }
 
 function hex(bytes: ArrayBuffer): string {
@@ -471,8 +483,21 @@ describe("bounded MIME extraction in workerd", () => {
     const bytes = new Uint8Array(3 * 1024 * 1024);
     bytes.fill(255);
     bytes.set(header);
+    // Beyond the text budget the part keeps its decoded bytes instead of expanding.
     const expansion = await source(bytes);
-    expect(await process(expansion)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    expect(await process(expansion)).toEqual({ status: "complete", attachmentCount: 1 });
+    const [part] = await textParts(expansion.key);
+    // postal-mime ends a part whose last line has no line break with one.
+    const decoded = new Uint8Array(bytes.byteLength - header.byteLength + 1);
+    decoded.set(bytes.subarray(header.byteLength));
+    decoded[decoded.length - 1] = 10;
+    expect(part).toMatchObject({
+      mimeType: "text/plain",
+      charset: "iso-8859-1",
+      size: decoded.byteLength,
+    });
+    expect(await storedBytes(part!.key)).toEqual(decoded);
+    expect((await row(expansion.key))?.body_text_key).toBeNull();
   });
 
   it("extracts an attachment larger than the body bound in a message above 4 MiB", async () => {
@@ -498,7 +523,10 @@ describe("bounded MIME extraction in workerd", () => {
     const body = await source(
       `Subject: Synthetic large body\r\n\r\n${`${"a".repeat(998)}\r\n`.repeat(MIME_LIMITS.decodedBodyBytes / 1000 + 1)}`,
     );
-    expect(await process(body)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    expect(await process(body)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await textParts(body.key)).toEqual([
+      expect.objectContaining({ mimeType: "text/plain", charset: null }),
+    ]);
   });
 
   it("bounds text parts and line length more tightly above the old input limit", async () => {
@@ -506,7 +534,13 @@ describe("bounded MIME extraction in workerd", () => {
     const text = `Content-Type: text/plain\r\n\r\n${"a\r\n".repeat(MIME_LIMITS.largeInputTextBytes / 3 + 1)}`;
     const largeText = await source(mixed([text, padding]));
     expect(largeText.bytes.byteLength).toBeGreaterThan(MIME_LIMITS.largeInputBytes);
-    expect(await process(largeText)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    expect(await process(largeText)).toEqual({ status: "complete", attachmentCount: 2 });
+    expect(await textParts(largeText.key)).toEqual([
+      expect.objectContaining({ index: 0, mimeType: "text/plain" }),
+    ]);
+    // The same text is body text in a smaller original.
+    const smallOriginal = await source(mixed([text]));
+    expect(await process(smallOriginal)).toEqual({ status: "complete", attachmentCount: 0 });
     const smallText = await source(
       mixed(["Content-Type: text/plain\r\n\r\nSynthetic body", padding]),
     );
@@ -527,7 +561,13 @@ describe("bounded MIME extraction in workerd", () => {
     // Each body alone is within every body bound; only the parser hook sees both.
     const alternative = `Content-Type: multipart/alternative; boundary="alt"\r\n\r\n--alt\r\nContent-Type: text/plain\r\n\r\n${half}\r\n--alt\r\nContent-Type: text/html\r\n\r\n${half}\r\n--alt--`;
     const twoBodies = await source(mixed([alternative, padding]));
-    expect(await process(twoBodies)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    expect(await process(twoBodies)).toEqual({ status: "complete", attachmentCount: 2 });
+    expect(await textParts(twoBodies.key)).toEqual([
+      expect.objectContaining({ index: 0, mimeType: "text/html" }),
+    ]);
+    const stored = await row(twoBodies.key);
+    expect(stored?.body_text_key).not.toBeNull();
+    expect(stored?.body_html_key).toBeNull();
     const calendar = await source(
       mixed([
         "Content-Type: text/plain\r\n\r\nSynthetic body",
@@ -536,15 +576,78 @@ describe("bounded MIME extraction in workerd", () => {
       ]),
     );
     expect(await process(calendar)).toMatchObject({ status: "blocked", code: "decoded_limit" });
-    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(2);
+    expect(
+      (await env.MAIL_ARCHIVE.list({ prefix: `ingest/${day}/` })).objects.filter((object) =>
+        object.key.includes(calendar.key.split("/")[2]!),
+      ),
+    ).toHaveLength(1);
   });
 
-  it("bounds JSON escape expansion before allocating or saving derivatives", async () => {
+  it("keeps text parts as bytes when HTML conversion or JSON escapes outgrow the body", async () => {
+    const quotes = new Uint8Array(1_500_000).fill(0x22);
+    const header = encoder.encode(
+      'Subject: Synthetic escapes\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="s"\r\n\r\n--s\r\nContent-Type: text/plain; charset=windows-1252\r\n\r\n',
+    );
+    const trailer = encoder.encode(
+      "\r\n--s\r\nContent-Type: text/html\r\n\r\n<p>Synthetic</p>\r\n--s--\r\n",
+    );
+    const bytes = new Uint8Array(header.length + quotes.length + trailer.length);
+    bytes.set(header);
+    bytes.set(quotes, header.length);
+    bytes.set(trailer, header.length + quotes.length);
+    // Within the text budget, but the plain part becomes about 9 MB of escaped HTML.
+    const escaped = await source(bytes);
+    expect(await process(escaped)).toEqual({ status: "complete", attachmentCount: 1 });
+    const [part] = await textParts(escaped.key);
+    expect(part).toMatchObject({ index: 0, charset: "windows-1252", size: quotes.length });
+    const stored = await row(escaped.key);
+    expect(await (await env.MAIL_ARCHIVE.get(stored!.body_html_key!))!.text()).toBe(
+      "<p>Synthetic</p>",
+    );
+  });
+
+  it("keeps the full calendar budget when a message is parsed again", async () => {
+    const quotes = '"'.repeat(1_500_000);
+    const calendar = "c".repeat(1024 * 1024);
+    // The escapes force a parse with a quarter of the text budget; the calendar part
+    // is over that quarter but within the calendar budget.
+    const input = await source(
+      `Subject: Synthetic calendar retry\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="s"\r\n\r\n--s\r\nContent-Type: text/plain\r\n\r\n${quotes}\r\n--s\r\nContent-Type: text/html\r\n\r\n<p>Synthetic</p>\r\n--s\r\nContent-Type: text/calendar\r\nContent-Disposition: attachment\r\n\r\n${calendar}\r\n--s--\r\n`,
+    );
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 2 });
+    expect(await textParts(input.key)).toEqual([expect.objectContaining({ index: 0 })]);
+  });
+
+  it("keeps a small text part after the budget is spent by earlier parts", async () => {
+    // The first part nearly spends the budget, so a small second part no longer fits,
+    // while a smaller third part still does.
+    const first = "x".repeat(2 * 1024 * 1024 - 100);
+    const second = "q".repeat(200);
+    const input = await source(
+      `Subject: Synthetic cumulative\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="s"\r\n\r\n--s\r\nContent-Type: text/plain\r\n\r\n${first}\r\n--s\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\n${second}\r\n--s\r\nContent-Type: text/plain\r\n\r\nSynthetic tail\r\n--s--\r\n`,
+    );
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await textParts(input.key)).toEqual([
+      expect.objectContaining({ index: 0, charset: "iso-8859-1" }),
+    ]);
+    const stored = await row(input.key);
+    const text = await (await env.MAIL_ARCHIVE.get(stored!.body_text_key!))!.text();
+    expect(text.startsWith(first)).toBe(true);
+    expect(text.slice(-40)).toContain("Synthetic tail");
+    expect(text.includes("q")).toBe(false);
+  });
+
+  it("bounds JSON escape expansion before allocating the body JSON", async () => {
     const input = await source(
       `Subject: Synthetic JSON expansion\r\n\r\n${"\u0001".repeat(1_500_000)}`,
     );
-    expect(await process(input)).toMatchObject({ status: "blocked", code: "decoded_limit" });
-    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(1);
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await textParts(input.key)).toEqual([expect.objectContaining({ size: 1_500_001 })]);
+    const stored = await row(input.key);
+    expect(await (await env.MAIL_ARCHIVE.get(stored!.body_json_key!))!.json()).toEqual({
+      text: null,
+      html: null,
+    });
   });
 
   it("rejects oversized selected metadata without saving body derivatives", async () => {
