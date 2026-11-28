@@ -50,7 +50,8 @@ can archive larger originals (Takeout entries over 25 MiB stream into R2); those
 | Each decoded text or HTML body | 4 MiB |
 | Each decoded attachment | 25 MiB |
 | Total decoded body/attachment bytes | 32 MiB |
-| Decoded text parts of an original above 4 MiB, counted before they become strings | 1 MiB |
+| Decoded text parts, counted before they become strings | 2 MiB |
+| Decoded text parts of an original above 4 MiB | 1 MiB |
 | Line of an original above 4 MiB | 1 MiB |
 | Body JSON, including escaped characters | 8 MiB |
 | Each metadata JSON value | 32 KiB |
@@ -95,23 +96,26 @@ Three changes of 2026-11-28 bound this:
 
 - Extraction passes postal-mime the whole `ArrayBuffer` instead of a `Uint8Array` view,
   which postal-mime copied first.
-- For an original above 4 MiB (the input limit before that day), it counts the decoded
-  bytes of the parts postal-mime sorts into body text or calendar text, in
-  postal-mime's own `isInlineTextNode` and `collectAttachment` methods, before
-  postal-mime turns them into strings. More than 1 MiB of them blocks the message as
-  `decoded_limit`. The count uses postal-mime's own classification of its own tree, so
-  no part it decodes into a string escapes it; the normalization and conversion costs
-  above are what the 1 MiB covers. The two methods are internal to the pinned
-  postal-mime 4.2.1: extraction refuses to run if they are missing, and a test fails if
-  they stop being called. They see only the root parser, which holds while
-  `forceRfc822Attachments` and `maxRfc822NestingDepth: 0` keep postal-mime from parsing
-  an inline sub-message.
+- It counts the decoded bytes of the parts postal-mime sorts into body text or calendar
+  text, in postal-mime's own `isInlineTextNode` and `collectAttachment` methods, before
+  postal-mime turns them into strings. More than 2 MiB of them blocks the message as
+  `decoded_limit`, and more than 1 MiB for an original above 4 MiB (the input limit
+  before that day), where the original and its attachments are live as well. The count
+  uses postal-mime's own classification of its own tree, so no part it decodes into a
+  string escapes it; the normalization and conversion costs above are what these
+  bounds cover. The two methods are internal to the pinned postal-mime 4.2.1:
+  extraction refuses to run if they are missing, and a test fails if they stop being
+  called. They see only the root parser, which holds while `forceRfc822Attachments`
+  and `maxRfc822NestingDepth: 0` keep postal-mime from parsing an inline sub-message.
 - For an original above 4 MiB, a line (bytes up to and including a LF) longer than
   1 MiB blocks it as `parser_limit` before parsing.
 
-Originals up to 4 MiB keep the earlier behavior. A text part of short lines or many
-escaped characters near 4 MiB already cost over 100 MiB then (112.9 MiB measured for a
-4 MiB windows-1252 plain part of `"` with a small HTML part), and still does.
+Before this change an original up to 4 MiB could already carry nearly 4 MiB of such
+text and exceed the isolate limit (112.9 MiB measured for a 4 MiB windows-1252 plain
+part of `"` with a small HTML part); the 2 MiB text bound now covers it (56.9 MiB for
+just under 2 MiB of the same text). A body of more
+than 2 MiB of text, which earlier completed when it was within the 4 MiB body bounds,
+is now `decoded_limit`.
 
 The peak was measured on synthetic messages of about 24.5 MiB with the same code and
 postal-mime in V8 (Node 26): live heap plus `ArrayBuffer` bytes, after a forced GC at
@@ -130,6 +134,10 @@ join, and each R2 write. Node copies `Blob` parts like workerd does. Before and 
 | 1 MiB windows-1252 plain text of `"`, a small HTML part and a base64 attachment | | 79.0 MiB, then `decoded_limit` | 1.0 s |
 | Quoted-printable HTML body of about 23 MiB decoded | over 120 MiB | 92.1 MiB, then `decoded_limit` | 0.5 s |
 | windows-1252 HTML body of high bytes | over 500 MiB | 74.6 MiB, then `decoded_limit` | 0.4 s |
+
+Crafted line shapes cost more CPU than memory: 1 MiB base64 lines padded with `QQ==`
+took 7.6 s of CPU, and 24.5 MiB of empty lines 2.8 to 3.7 s (Node 22), within the 30 s
+CPU limit and the one-minute step timeout.
 
 The "before" rows for bodies come from a parse with the body bounds raised, which is
 where the old code would have been without its 4 MiB input limit. The largest peak,

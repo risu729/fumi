@@ -476,7 +476,7 @@ describe("bounded MIME extraction in workerd", () => {
   });
 
   it("extracts an attachment larger than the body bound in a message above 4 MiB", async () => {
-    // Bodies keep their own bound; only attachments may exceed it.
+    // Attachments may exceed the body and text bounds; text in a large original may not.
     const attachment = new Uint8Array(6 * 1024 * 1024);
     for (let index = 0; index < attachment.length; index++) attachment[index] = index % 251;
     let encoded = "";
@@ -521,7 +521,15 @@ describe("bounded MIME extraction in workerd", () => {
     expect(await process(longLine)).toMatchObject({ status: "blocked", code: "parser_limit" });
   });
 
-  it("counts text parts in a large original before decoding them to strings", async () => {
+  it("counts text parts before decoding them to strings", async () => {
+    // Below the large-input bound: each body is within every body bound.
+    const part = `${"a".repeat(98)}\r\n`.repeat(MIME_LIMITS.textPartBytes / 200 + 1);
+    const small = await source(
+      `Subject: Synthetic alternative\r\nContent-Type: multipart/alternative; boundary="alt"\r\n\r\n--alt\r\nContent-Type: text/plain\r\n\r\n${part}\r\n--alt\r\nContent-Type: text/html\r\n\r\n${part}\r\n--alt--\r\n`,
+    );
+    expect(small.bytes.byteLength).toBeLessThan(MIME_LIMITS.largeInputBytes);
+    expect(await process(small)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+
     const padding = `Content-Type: application/octet-stream\r\n\r\n${"0123456789abcdef\r\n".repeat(MIME_LIMITS.largeInputBytes / 18)}`;
     const half = `${"a".repeat(98)}\r\n`.repeat(MIME_LIMITS.largeInputTextBytes / 200 + 1);
     // Each body alone is within every body bound; only the parser hook sees both.
@@ -536,7 +544,7 @@ describe("bounded MIME extraction in workerd", () => {
       ]),
     );
     expect(await process(calendar)).toMatchObject({ status: "blocked", code: "decoded_limit" });
-    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(2);
+    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(3);
   });
 
   it("bounds JSON escape expansion before allocating or saving derivatives", async () => {
