@@ -160,7 +160,7 @@ extra copies.
 ### Production retry of 2026-11-28
 
 After the new limits were deployed at 14:13 UTC, the 208 `input_too_large` extractions
-of at most 25 MiB were retried between 14:15 and 15:50 UTC, smallest first and one at a
+of at most 25 MiB were retried between 14:14 and 15:47 UTC, smallest first and one at a
 time: 8 seconds apart below 8 MiB, 20 seconds up to 16 MiB and 40 seconds above. 189
 of them still had their failed Workflow instance and went through the retry primitive.
 The other 19 (17 Gmail imports and 2 live captures from 2026-11-11 to
