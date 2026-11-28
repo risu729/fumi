@@ -428,10 +428,12 @@ async function observe(
       .run();
   }
   // Checked on every observation, not only on the call that activates a newer
-  // generation: a row still `sending` during handoff may reach `retry` later.
+  // generation: a row still `sending` during handoff may reach `retry` later. A row
+  // a policy ignore revoked could otherwise never be claimed again and would keep
+  // its job waiting forever.
   await db
     .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code='destination_changed',updated_at=?
-    WHERE state IN ('ready','retry') AND ${ATTEMPTED_WEBHOOK}
+    WHERE state IN ('ready','retry','revoked') AND ${ATTEMPTED_WEBHOOK}
     AND generation<(SELECT generation FROM routing_dispatch_control WHERE id=1)`)
     .bind(Date.now())
     .run();
@@ -1150,6 +1152,22 @@ async function routeOne(
       now,
       token,
     );
+    return;
+  }
+  // Mail received before the configured cutoff is never notified, so a new
+  // destination does not notify the backlog held while there was none. Owners above
+  // are unaffected. An unknown receipt time cannot be shown to be after the cutoff.
+  const cutoff = config.artifact.notifyReceivedAfter;
+  if (
+    cutoff !== undefined &&
+    !(item.receivedAt !== null && Date.parse(item.receivedAt) >= Date.parse(cutoff))
+  ) {
+    await db
+      .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='received_before_cutoff',updated_at=?
+      WHERE operation_id=? AND state IN ('ready','retry')`)
+      .bind(now, await routingOperationId(item.rawKey, "action"))
+      .run();
+    await job(db, item, config.artifact.revision, "ignored", "received_before_cutoff", now, token);
     return;
   }
   const destination = config.artifact.destination;

@@ -237,6 +237,10 @@ establish production delivery.
       `messageId` from the webhook body. See [routing dispatch](routing-dispatch.md).
 - [ ] Build and deploy the relay in its own repository,
       [risu729/tayori](https://github.com/risu729/tayori).
+- [x] Never notify mail received before a configured cutoff, so pointing the
+      destination at the relay does not notify the mail held while there was none
+      (owner, 2026-11-28 16:54 UTC). See
+      [notification cutoff](routing-dispatch.md#notification-cutoff).
 - [x] Fence the active generic destination by generation, drain old uncertainty
       before activation, and preserve stable operation identity across revisions.
 - [x] Implement authenticated dispatch, stable idempotency keys, an outbox,
