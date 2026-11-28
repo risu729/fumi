@@ -109,12 +109,12 @@ Three changes of 2026-11-28 bound this:
 - For an original above 4 MiB, a line (bytes up to and including a LF) longer than
   1 MiB blocks it as `parser_limit` before parsing.
 
-Before this change an original up to 4 MiB could already carry nearly 4 MiB of such
-text and exceed the isolate limit (112.9 MiB measured for a 4 MiB windows-1252 plain
-part of `"` with a small HTML part); the 2 MiB text bound now covers it (56.9 MiB for
-just under 2 MiB of the same text). A body of more
-than 2 MiB of text, which earlier completed when it was within the 4 MiB body bounds,
-is now `decoded_limit`.
+Originals up to 4 MiB keep their earlier behavior, which has a known gap: such an
+original could already carry nearly 4 MiB of this text and exceed the isolate limit
+(112.9 MiB measured for a 4 MiB windows-1252 plain part of `"` with a small HTML part).
+A 2 MiB text bound for them would cap that shape at 56.9 MiB, but it would also block
+bodies of more than 2 MiB of text that complete today, so it waits for the owner's
+decision.
 
 The peak was measured on synthetic messages of about 24.5 MiB with the same code and
 postal-mime in V8 (Node 26): live heap plus `ArrayBuffer` bytes, after a forced GC at
@@ -147,7 +147,7 @@ about 24 MiB of the 128 MB (122 MiB) for the Worker's own heap and other request
 same isolate; above 25 MiB that margin disappears, so the input limit is 25 MiB. Bodies
 keep their 4 MiB decoded bound because search indexing and body reads load them whole;
 only attachments may be larger. These are synthetic measurements; the production retry
-of the blocked originals is still to run.
+below is the check on real mail.
 
 Two large extractions in one isolate can still exceed the memory limit together, and
 nothing in the code prevents it. A module-level promise lock is not used, because a
@@ -156,6 +156,20 @@ its original and can be retried with the operator primitive. When an operator re
 many large originals, they retry them one at a time, waiting for each job to finish.
 Raising the limit further needs a parser that joins decoded chunks and text without the
 extra copies.
+
+### Production retry of 2026-11-28
+
+After the new limits were deployed at 14:13 UTC, the 208 `input_too_large` extractions
+of at most 25 MiB were retried between 14:15 and 15:50 UTC, smallest first and one at a
+time: 8 seconds apart below 8 MiB, 20 seconds up to 16 MiB and 40 seconds above. 189
+of them still had their failed Workflow instance and went through the retry primitive.
+The other 19 (17 Gmail imports and 2 live captures from 2026-11-11 to
+2026-11-18) had passed the three-day Workflow retention, so the primitive cannot check
+that the old attempt stopped; their failed ledger rows were advanced in D1 with the same
+fenced update the primitive makes, a few at a time, and the scheduled repair dispatched
+them. All 208 completed, the largest at 24.2 MiB, with no `decoded_limit`,
+`parser_limit` or failed Workflow. `input_too_large` now holds only the 4 Gmail
+originals above 25 MiB (27.4 to 29.8 MB).
 
 Permanent coverage failures are recorded as `blocked` with fixed codes, including
 missing/changed originals, invalid metadata, input/structure/output limits or a
