@@ -1,7 +1,6 @@
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
-import { inlineTextBytes } from "./mime-inline-text.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";
 export const MIME_LIMITS = {
@@ -15,9 +14,9 @@ export const MIME_LIMITS = {
   decodedBodyBytes: 4 * 1024 * 1024,
   decodedAttachmentBytes: 25 * 1024 * 1024,
   decodedTotalBytes: 32 * 1024 * 1024,
-  // postal-mime decodes text parts into several full-size strings before the body bounds
-  // can be checked, so the encoded text parts are counted before parsing.
-  encodedTextBytes: 4 * 1024 * 1024,
+  // postal-mime turns text parts into several full-size strings before the body bounds
+  // can be checked, so their decoded bytes are counted before it does.
+  textPartBytes: 4 * 1024 * 1024,
   bodyJsonBytes: 8 * 1024 * 1024,
   metadataBytes: 32 * 1024,
   fieldBytes: 4 * 1024,
@@ -257,6 +256,47 @@ async function saveObject(
   return target;
 }
 
+/** postal-mime 4.2.1 internals that sort decoded leaf parts into text and attachments. */
+interface TextSorting {
+  isInlineTextNode(node: DecodedNode): boolean;
+  collectAttachment(node: DecodedNode, content: ArrayBuffer, ...rest: unknown[]): void;
+}
+interface DecodedNode {
+  content: ArrayBuffer | null;
+  contentType: { parsed: { value: string } };
+}
+
+/**
+ * A parser that blocks as `decoded_limit` once its text parts exceed `textPartBytes`.
+ * postal-mime decides which decoded parts become body text in these two methods, and
+ * only afterwards decodes them into strings (calendar parts too, as attachments).
+ * Charging them here uses its own classification, so nothing it reads as text escapes.
+ */
+function boundedTextParser(options: ConstructorParameters<typeof PostalMime>[0]): PostalMime {
+  const parser = new PostalMime(options);
+  const sorting = parser as unknown as TextSorting;
+  const isInlineTextNode = sorting.isInlineTextNode;
+  const collectAttachment = sorting.collectAttachment;
+  if (typeof isInlineTextNode !== "function" || typeof collectAttachment !== "function")
+    throw new Error("Unsupported postal-mime version");
+  let textBytes = 0;
+  const charge = (content: ArrayBuffer | null) => {
+    textBytes += content?.byteLength ?? 0;
+    if (textBytes > MIME_LIMITS.textPartBytes) throw new ExtractionBlocked("decoded_limit");
+  };
+  sorting.isInlineTextNode = function (node) {
+    const text = isInlineTextNode.call(this, node);
+    if (text) charge(node.content);
+    return text;
+  };
+  sorting.collectAttachment = function (node, content, ...rest) {
+    const type = node.contentType.parsed.value;
+    if (type === "text/calendar" || type === "application/ics") charge(content);
+    collectAttachment.call(this, node, content, ...rest);
+  };
+  return parser;
+}
+
 async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
   // postal-mime deliberately tolerates broken mail. Reject headerless input first.
   const start = new TextDecoder("latin1").decode(bytes.subarray(0, MIME_LIMITS.headersBytes + 4));
@@ -266,28 +306,23 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
     throw new ExtractionBlocked(
       start.length > MIME_LIMITS.headersBytes ? "parser_limit" : "invalid_mime",
     );
-  // Text parts cannot be larger than the whole original, so smaller input is not scanned.
-  if (
-    bytes.byteLength > MIME_LIMITS.encodedTextBytes &&
-    inlineTextBytes(bytes, MIME_LIMITS.headersBytes, MIME_LIMITS.nestingDepth) >
-      MIME_LIMITS.encodedTextBytes
-  )
-    throw new ExtractionBlocked("decoded_limit");
+  const parser = boundedTextParser({
+    attachmentEncoding: "arraybuffer",
+    forceRfc822Attachments: true,
+    rfc822Attachments: true,
+    maxRfc822NestingDepth: 0,
+    maxForwardedAddresses: 64,
+    maxNestingDepth: MIME_LIMITS.nestingDepth,
+    maxHeadersSize: MIME_LIMITS.headersBytes,
+    maxPartCount: MIME_LIMITS.partCount,
+  });
   try {
     // postal-mime copies a typed array view before parsing but reads an ArrayBuffer in
-    // place, so passing the whole buffer saves one copy of the original.
+    // place. readBounded returns a whole buffer; the view stays as a fallback.
     const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
-    return await PostalMime.parse(whole ? bytes.buffer : bytes, {
-      attachmentEncoding: "arraybuffer",
-      forceRfc822Attachments: true,
-      rfc822Attachments: true,
-      maxRfc822NestingDepth: 0,
-      maxForwardedAddresses: 64,
-      maxNestingDepth: MIME_LIMITS.nestingDepth,
-      maxHeadersSize: MIME_LIMITS.headersBytes,
-      maxPartCount: MIME_LIMITS.partCount,
-    });
+    return await parser.parse(whole ? bytes.buffer : bytes);
   } catch (error) {
+    if (error instanceof ExtractionBlocked) throw error;
     const code = error && typeof error === "object" && "code" in error ? error.code : null;
     throw new ExtractionBlocked(
       typeof code === "string" && parserLimitCodes.has(code) ? "parser_limit" : "invalid_mime",

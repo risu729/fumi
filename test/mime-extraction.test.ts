@@ -1,7 +1,6 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import PostalMime from "postal-mime";
 import { extractArchiveMail, MIME_LIMITS } from "../src/mime-extraction.ts";
 
 const encoder = new TextEncoder();
@@ -502,13 +501,21 @@ describe("bounded MIME extraction in workerd", () => {
     expect(await process(body)).toMatchObject({ status: "blocked", code: "decoded_limit" });
   });
 
-  it("blocks large text parts before parsing them", async () => {
-    const parse = vi.spyOn(PostalMime, "parse");
-    const text = `Content-Type: text/html\r\n\r\n${"a".repeat(MIME_LIMITS.encodedTextBytes)}`;
-    const input = await source(mixed(["Content-Type: text/plain\r\n\r\nSynthetic body", text]));
-    expect(await process(input)).toMatchObject({ status: "blocked", code: "decoded_limit" });
-    expect(parse).not.toHaveBeenCalled();
-    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(1);
+  it("blocks text parts over their total bound before decoding them to strings", async () => {
+    // Each body alone is within its 4 MiB bound; only the parser hook sees both.
+    const half = "a".repeat(MIME_LIMITS.textPartBytes / 2 + 1);
+    const twoBodies = await source(
+      `Subject: Synthetic alternative\r\nContent-Type: multipart/alternative; boundary="alt"\r\n\r\n--alt\r\nContent-Type: text/plain\r\n\r\n${half}\r\n--alt\r\nContent-Type: text/html\r\n\r\n${half}\r\n--alt--\r\n`,
+    );
+    expect(await process(twoBodies)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    const calendar = await source(
+      mixed([
+        "Content-Type: text/plain\r\n\r\nSynthetic body",
+        `Content-Type: text/calendar\r\nContent-Disposition: attachment\r\n\r\n${"a".repeat(MIME_LIMITS.textPartBytes + 1)}`,
+      ]),
+    );
+    expect(await process(calendar)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(2);
   });
 
   it("bounds JSON escape expansion before allocating or saving derivatives", async () => {
