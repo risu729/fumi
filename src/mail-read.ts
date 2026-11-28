@@ -52,6 +52,14 @@ interface Attachment {
   key: string;
   size: number;
   sha256: string;
+  representation?: string;
+  charset?: string | null;
+}
+/** A body text part too large for the body, kept as its bytes beside the attachments. */
+function textPart(a: Attachment) {
+  return a.representation === "mime-body-text-part"
+    ? { body_text_part: true, charset: a.charset ?? null }
+    : {};
 }
 /**
  * A mail_extractions row `e` is current for its archive_sources row `s` only while it is
@@ -227,6 +235,7 @@ export async function readMail(
     attachment_id: `part_${a.index}`,
     filename: a.filename,
     mime_type: a.mimeType,
+    ...textPart(a),
     size: a.size,
     sha256: a.sha256,
     read_attachment_supported: extractionCurrent(row),
@@ -293,6 +302,7 @@ export async function readMailAttachment(
     attachment_id: `part_${item.index}`,
     filename: item.filename,
     mime_type: item.mimeType,
+    ...textPart(item),
     size: item.size,
     sha256: item.sha256,
     file_uri: resourceUri(base, args.message_id, `attachments/part_${item.index}`),

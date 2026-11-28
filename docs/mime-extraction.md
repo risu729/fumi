@@ -50,7 +50,8 @@ can archive larger originals (Takeout entries over 25 MiB stream into R2); those
 | Each decoded text or HTML body | 4 MiB |
 | Each decoded attachment | 25 MiB |
 | Total decoded body/attachment bytes | 32 MiB |
-| Decoded text parts of an original above 4 MiB, counted before they become strings | 1 MiB |
+| Body text parts kept in the body, counted before they become strings | 2 MiB; 1 MiB above a 4 MiB original |
+| Calendar parts, counted before they become strings | 2 MiB; 1 MiB above a 4 MiB original |
 | Line of an original above 4 MiB | 1 MiB |
 | Body JSON, including escaped characters | 8 MiB |
 | Each metadata JSON value | 32 KiB |
@@ -109,12 +110,10 @@ Three changes of 2026-11-28 bound this:
 - For an original above 4 MiB, a line (bytes up to and including a LF) longer than
   1 MiB blocks it as `parser_limit` before parsing.
 
-Originals up to 4 MiB keep their earlier behavior, which has a known gap: such an
+Originals up to 4 MiB kept their earlier behavior, which had a known gap: such an
 original could already carry nearly 4 MiB of this text and exceed the isolate limit
 (112.9 MiB measured for a 4 MiB windows-1252 plain part of `"` with a small HTML part).
-A 2 MiB text bound for them would cap that shape at 56.9 MiB, but it would also block
-bodies of more than 2 MiB of text that currently complete, so it waits for the owner's
-decision.
+[Large text parts](#large-text-parts) closes it.
 
 The peak was measured on synthetic messages of about 24.5 MiB with the same code and
 postal-mime in V8 (Node 26): live heap plus `ArrayBuffer` bytes, after a forced GC at
@@ -133,6 +132,9 @@ join, and each R2 write. Node copies `Blob` parts like workerd does. Before and 
 | 1 MiB windows-1252 plain text of `"`, a small HTML part and a base64 attachment | | 79.0 MiB, then `decoded_limit` | 1.0 s |
 | Quoted-printable HTML body of about 23 MiB decoded | over 120 MiB | 92.1 MiB, then `decoded_limit` | 0.5 s |
 | windows-1252 HTML body of high bytes | over 500 MiB | 74.6 MiB, then `decoded_limit` | 0.4 s |
+
+The last three shapes complete since [large text parts](#large-text-parts) at 78.7, 92.1
+and 74.6 MiB.
 
 Crafted line shapes cost more CPU than memory: 1 MiB base64 lines padded with `QQ==`
 took 7.6 s of CPU, and 24.5 MiB of empty lines 2.8 to 3.7 s (Node 22), within the 30 s
@@ -156,6 +158,43 @@ its original and can be retried with the operator primitive. When an operator re
 many large originals, they retry them one at a time, waiting for each job to finish.
 Raising the limit further needs a parser that joins decoded chunks and text without the
 extra copies.
+
+### Large text parts
+
+On 2026-11-28 18:28 UTC the owner chose to keep large body text as bytes rather than
+block it. A body text or HTML part that would take the decoded body text of the message
+past 2 MiB (1 MiB for an original above 4 MiB) is not made body text. In
+`isInlineTextNode`, extraction answers that it is not inline text, so postal-mime
+collects it as an attachment with its decoded bytes and never turns it into a string.
+Its attachment record has `representation: "mime-body-text-part"` and `charset`, the
+charset its `Content-Type` declared or `null`; other attachments keep
+`representation: "mime-decoded-attachment"`. Mail reads mark such a part with
+`body_text_part: true` and its `charset`. The body holds only the parts within the
+budget, and is `null` when none is.
+
+Within the budget, converting plain text to HTML or JSON escapes can still make the body
+larger than its bounds when the text is mostly characters they expand sixfold, such as
+`"` or control characters. Then the message is parsed again with a quarter of the
+budget, and, if the body still does not fit, a third time with every body text part kept
+as bytes. The earlier result is released before the next parse. After each parse,
+extraction runs a regular expression on an empty string, because V8 keeps the subject of
+the last match alive for `RegExp.input`, which would hold a body string of up to six
+times the text.
+
+So a large body no longer blocks a message as `decoded_limit`. Calendar parts are always
+decoded into strings by postal-mime, so they keep a budget of their own and still block
+beyond it. Body text kept as bytes is not in the body search: content search reads plain
+text attachments only up to 64 KiB, so it records such a part as omitted. Extractions
+that completed before this change are not redone, so a body of 2 to 4 MiB of text
+extracted earlier stays in the body.
+
+Measured as above:
+
+| Message shape | Peak | CPU |
+| --- | --- | --- |
+| 4 MiB original with 4 MiB windows-1252 plain text of `"` and a small HTML part | 13.1 MiB | 0.3 s |
+| 1.9 MiB of the same text, which is parsed again with a quarter of the budget | 54.2 MiB | 1.0 s |
+| 24.5 MiB original with 1 MiB of the same text and a base64 attachment | 78.7 MiB | 1.5 s |
 
 ### Production retry of 2026-11-28
 
