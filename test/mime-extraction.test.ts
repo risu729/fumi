@@ -475,6 +475,70 @@ describe("bounded MIME extraction in workerd", () => {
     expect(await process(expansion)).toMatchObject({ status: "blocked", code: "decoded_limit" });
   });
 
+  it("extracts an attachment larger than the body bound in a message above 4 MiB", async () => {
+    // Attachments may exceed the body and text bounds; text in a large original may not.
+    const attachment = new Uint8Array(6 * 1024 * 1024);
+    for (let index = 0; index < attachment.length; index++) attachment[index] = index % 251;
+    let encoded = "";
+    for (let index = 0; index < attachment.length; index += 57)
+      encoded += `${btoa(String.fromCharCode(...attachment.subarray(index, index + 57)))}\r\n`;
+    const input = await source(
+      mixed([
+        "Content-Type: text/plain; charset=utf-8\r\n\r\nSynthetic body",
+        `Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="synthetic.bin"\r\nContent-Transfer-Encoding: base64\r\n\r\n${encoded}`,
+      ]),
+    );
+    expect(input.bytes.byteLength).toBeGreaterThan(8 * 1024 * 1024);
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    const stored = await row(input.key);
+    const [record] = JSON.parse(stored!.attachments_json!) as AttachmentRecord[];
+    expect(record).toMatchObject({ size: attachment.byteLength });
+    const object = await env.MAIL_ARCHIVE.get(record!.key);
+    expect(new Uint8Array(await object!.arrayBuffer())).toEqual(attachment);
+    const body = await source(
+      `Subject: Synthetic large body\r\n\r\n${`${"a".repeat(998)}\r\n`.repeat(MIME_LIMITS.decodedBodyBytes / 1000 + 1)}`,
+    );
+    expect(await process(body)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+  });
+
+  it("bounds text parts and line length more tightly above the old input limit", async () => {
+    const padding = `Content-Type: application/octet-stream\r\n\r\n${"0123456789abcdef\r\n".repeat(MIME_LIMITS.largeInputBytes / 18)}`;
+    const text = `Content-Type: text/plain\r\n\r\n${"a\r\n".repeat(MIME_LIMITS.largeInputTextBytes / 3 + 1)}`;
+    const largeText = await source(mixed([text, padding]));
+    expect(largeText.bytes.byteLength).toBeGreaterThan(MIME_LIMITS.largeInputBytes);
+    expect(await process(largeText)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    const smallText = await source(
+      mixed(["Content-Type: text/plain\r\n\r\nSynthetic body", padding]),
+    );
+    expect(await process(smallText)).toMatchObject({ status: "complete", attachmentCount: 1 });
+    const longLine = await source(
+      mixed([
+        "Content-Type: text/plain\r\n\r\nSynthetic body",
+        `Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n${"QUJD".repeat(MIME_LIMITS.largeInputLineBytes / 4 + 1)}`,
+        padding,
+      ]),
+    );
+    expect(await process(longLine)).toMatchObject({ status: "blocked", code: "parser_limit" });
+  });
+
+  it("counts text parts in a large original before decoding them to strings", async () => {
+    const padding = `Content-Type: application/octet-stream\r\n\r\n${"0123456789abcdef\r\n".repeat(MIME_LIMITS.largeInputBytes / 18)}`;
+    const half = `${"a".repeat(98)}\r\n`.repeat(MIME_LIMITS.largeInputTextBytes / 200 + 1);
+    // Each body alone is within every body bound; only the parser hook sees both.
+    const alternative = `Content-Type: multipart/alternative; boundary="alt"\r\n\r\n--alt\r\nContent-Type: text/plain\r\n\r\n${half}\r\n--alt\r\nContent-Type: text/html\r\n\r\n${half}\r\n--alt--`;
+    const twoBodies = await source(mixed([alternative, padding]));
+    expect(await process(twoBodies)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    const calendar = await source(
+      mixed([
+        "Content-Type: text/plain\r\n\r\nSynthetic body",
+        `Content-Type: text/calendar\r\nContent-Disposition: attachment\r\n\r\n${half}${half}`,
+        padding,
+      ]),
+    );
+    expect(await process(calendar)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(2);
+  });
+
   it("bounds JSON escape expansion before allocating or saving derivatives", async () => {
     const input = await source(
       `Subject: Synthetic JSON expansion\r\n\r\n${"\u0001".repeat(1_500_000)}`,

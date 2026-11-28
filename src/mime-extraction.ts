@@ -4,13 +4,23 @@ import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";
 export const MIME_LIMITS = {
-  rawBytes: 4 * 1024 * 1024,
+  // Peak isolate memory is about 3.25 times the original for one large base64 attachment
+  // (docs/mime-extraction.md#limits-and-coverage), so this stays at the ingress limit.
+  rawBytes: 25 * 1024 * 1024,
   headersBytes: 64 * 1024,
   nestingDepth: 16,
   partCount: 64,
   attachmentCount: 32,
-  decodedPartBytes: 4 * 1024 * 1024,
-  decodedTotalBytes: 8 * 1024 * 1024,
+  decodedBodyBytes: 4 * 1024 * 1024,
+  decodedAttachmentBytes: 25 * 1024 * 1024,
+  decodedTotalBytes: 32 * 1024 * 1024,
+  // postal-mime turns text parts into several full-size strings before the body bounds
+  // can be checked. Above `largeInputBytes` (the input limit until 2026-11-28) the
+  // original and its attachments are live as well, so the decoded text parts are counted
+  // before they become strings, and lines are bounded.
+  largeInputBytes: 4 * 1024 * 1024,
+  largeInputTextBytes: 1024 * 1024,
+  largeInputLineBytes: 1024 * 1024,
   bodyJsonBytes: 8 * 1024 * 1024,
   metadataBytes: 32 * 1024,
   fieldBytes: 4 * 1024,
@@ -128,7 +138,7 @@ function headerMetadata(mail: Email): string {
   });
 }
 
-async function readBounded(object: R2ObjectBody): Promise<Uint8Array> {
+async function readBounded(object: R2ObjectBody): Promise<Uint8Array<ArrayBuffer>> {
   if (object.size > MIME_LIMITS.rawBytes) {
     await object.body.cancel();
     throw new ExtractionBlocked("input_too_large");
@@ -250,7 +260,51 @@ async function saveObject(
   return target;
 }
 
-async function parse(bytes: Uint8Array): Promise<Email> {
+/** postal-mime 4.2.1 internals that sort decoded leaf parts into text and attachments. */
+interface TextSorting {
+  isInlineTextNode(node: DecodedNode): boolean;
+  collectAttachment(node: DecodedNode, content: ArrayBuffer, ...rest: unknown[]): void;
+}
+interface DecodedNode {
+  content: ArrayBuffer | null;
+  contentType: { parsed: { value: string } };
+}
+
+/**
+ * A parser that blocks as `decoded_limit` once its text parts exceed `textLimit` bytes.
+ * postal-mime decides which decoded parts become body text in these two methods, and
+ * only afterwards decodes them into strings (calendar parts too, as attachments).
+ * Charging them here uses its own classification, so nothing it reads as text escapes.
+ */
+function boundedTextParser(
+  options: ConstructorParameters<typeof PostalMime>[0],
+  textLimit: number,
+): PostalMime {
+  const parser = new PostalMime(options);
+  const sorting = parser as unknown as TextSorting;
+  const isInlineTextNode = sorting.isInlineTextNode;
+  const collectAttachment = sorting.collectAttachment;
+  if (typeof isInlineTextNode !== "function" || typeof collectAttachment !== "function")
+    throw new Error("Unsupported postal-mime version");
+  let textBytes = 0;
+  const charge = (content: ArrayBuffer | null) => {
+    textBytes += content?.byteLength ?? 0;
+    if (textBytes > textLimit) throw new ExtractionBlocked("decoded_limit");
+  };
+  sorting.isInlineTextNode = function (node) {
+    const text = isInlineTextNode.call(this, node);
+    if (text) charge(node.content);
+    return text;
+  };
+  sorting.collectAttachment = function (node, content, ...rest) {
+    const type = node.contentType.parsed.value;
+    if (type === "text/calendar" || type === "application/ics") charge(content);
+    collectAttachment.call(this, node, content, ...rest);
+  };
+  return parser;
+}
+
+async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
   // postal-mime deliberately tolerates broken mail. Reject headerless input first.
   const start = new TextDecoder("latin1").decode(bytes.subarray(0, MIME_LIMITS.headersBytes + 4));
   if (!/^[!-9;-~]+:[^\r\n]*(?:\r?\n|$)/.test(start)) throw new ExtractionBlocked("invalid_mime");
@@ -259,8 +313,22 @@ async function parse(bytes: Uint8Array): Promise<Email> {
     throw new ExtractionBlocked(
       start.length > MIME_LIMITS.headersBytes ? "parser_limit" : "invalid_mime",
     );
-  try {
-    return await PostalMime.parse(bytes, {
+  const large = bytes.byteLength > MIME_LIMITS.largeInputBytes;
+  // postal-mime decodes each base64 line into a string and cleans it with a global
+  // replace, so one long line costs many times its size whatever part it is in.
+  if (large) {
+    for (let line = 0; line < bytes.byteLength;) {
+      const end = bytes.indexOf(10, line);
+      const next = end === -1 ? bytes.byteLength : end + 1;
+      if (next - line > MIME_LIMITS.largeInputLineBytes)
+        throw new ExtractionBlocked("parser_limit");
+      line = next;
+    }
+  }
+  // The text hooks see only the root parser: forceRfc822Attachments and
+  // maxRfc822NestingDepth 0 keep postal-mime from parsing an inline sub-message.
+  const parser = boundedTextParser(
+    {
       attachmentEncoding: "arraybuffer",
       forceRfc822Attachments: true,
       rfc822Attachments: true,
@@ -269,8 +337,17 @@ async function parse(bytes: Uint8Array): Promise<Email> {
       maxNestingDepth: MIME_LIMITS.nestingDepth,
       maxHeadersSize: MIME_LIMITS.headersBytes,
       maxPartCount: MIME_LIMITS.partCount,
-    });
+    },
+    // Up to the large-input bound the earlier behavior is kept (docs/mime-extraction.md).
+    large ? MIME_LIMITS.largeInputTextBytes : Number.POSITIVE_INFINITY,
+  );
+  try {
+    // postal-mime copies a typed array view before parsing but reads an ArrayBuffer in
+    // place. readBounded returns a whole buffer; the view stays as a fallback.
+    const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+    return await parser.parse(whole ? bytes.buffer : bytes);
   } catch (error) {
+    if (error instanceof ExtractionBlocked) throw error;
     const code = error && typeof error === "object" && "code" in error ? error.code : null;
     throw new ExtractionBlocked(
       typeof code === "string" && parserLimitCodes.has(code) ? "parser_limit" : "invalid_mime",
@@ -320,13 +397,13 @@ async function extract(
     if (typeof attachment.content === "string") throw new ExtractionBlocked("invalid_mime");
     const content = new Uint8Array(attachment.content);
     decodedBytes += content.byteLength;
-    if (content.byteLength > MIME_LIMITS.decodedPartBytes)
+    if (content.byteLength > MIME_LIMITS.decodedAttachmentBytes)
       throw new ExtractionBlocked("decoded_limit");
     return content;
   });
   if (
-    (text?.byteLength ?? 0) > MIME_LIMITS.decodedPartBytes ||
-    (html?.byteLength ?? 0) > MIME_LIMITS.decodedPartBytes ||
+    (text?.byteLength ?? 0) > MIME_LIMITS.decodedBodyBytes ||
+    (html?.byteLength ?? 0) > MIME_LIMITS.decodedBodyBytes ||
     decodedBytes > MIME_LIMITS.decodedTotalBytes
   )
     throw new ExtractionBlocked("decoded_limit");
