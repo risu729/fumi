@@ -15,11 +15,10 @@ export const MIME_LIMITS = {
   decodedAttachmentBytes: 25 * 1024 * 1024,
   decodedTotalBytes: 32 * 1024 * 1024,
   // postal-mime turns text parts into several full-size strings before the body bounds
-  // can be checked, so the decoded text parts are counted before they become strings.
-  // Above `largeInputBytes` (the input limit until 2026-11-28) the original and its
-  // attachments are live as well, so text gets a tighter bound and lines are bounded.
+  // can be checked. Above `largeInputBytes` (the input limit until 2026-11-28) the
+  // original and its attachments are live as well, so the decoded text parts are counted
+  // before they become strings, and lines are bounded.
   largeInputBytes: 4 * 1024 * 1024,
-  textPartBytes: 2 * 1024 * 1024,
   largeInputTextBytes: 1024 * 1024,
   largeInputLineBytes: 1024 * 1024,
   bodyJsonBytes: 8 * 1024 * 1024,
@@ -339,7 +338,8 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
       maxHeadersSize: MIME_LIMITS.headersBytes,
       maxPartCount: MIME_LIMITS.partCount,
     },
-    large ? MIME_LIMITS.largeInputTextBytes : MIME_LIMITS.textPartBytes,
+    // Up to the large-input bound the earlier behavior is kept (docs/mime-extraction.md).
+    large ? MIME_LIMITS.largeInputTextBytes : Number.POSITIVE_INFINITY,
   );
   try {
     // postal-mime copies a typed array view before parsing but reads an ArrayBuffer in

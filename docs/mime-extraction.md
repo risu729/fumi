@@ -50,8 +50,7 @@ can archive larger originals (Takeout entries over 25 MiB stream into R2); those
 | Each decoded text or HTML body | 4 MiB |
 | Each decoded attachment | 25 MiB |
 | Total decoded body/attachment bytes | 32 MiB |
-| Decoded text parts, counted before they become strings | 2 MiB |
-| Decoded text parts of an original above 4 MiB | 1 MiB |
+| Decoded text parts of an original above 4 MiB, counted before they become strings | 1 MiB |
 | Line of an original above 4 MiB | 1 MiB |
 | Body JSON, including escaped characters | 8 MiB |
 | Each metadata JSON value | 32 KiB |
@@ -98,12 +97,12 @@ Three changes of 2026-11-28 bound this:
   which postal-mime copied first.
 - It counts the decoded bytes of the parts postal-mime sorts into body text or calendar
   text, in postal-mime's own `isInlineTextNode` and `collectAttachment` methods, before
-  postal-mime turns them into strings. More than 2 MiB of them blocks the message as
-  `decoded_limit`, and more than 1 MiB for an original above 4 MiB (the input limit
-  before that day), where the original and its attachments are live as well. The count
+  postal-mime turns them into strings, for an original above 4 MiB (the input limit
+  before that day), where the original and its attachments are live as well. More than
+  1 MiB of them blocks the message as `decoded_limit`. The count
   uses postal-mime's own classification of its own tree, so no part it decodes into a
-  string escapes it; the normalization and conversion costs above are what these
-  bounds cover. The two methods are internal to the pinned postal-mime 4.2.1:
+  string escapes it; the normalization and conversion costs above are what the 1 MiB
+  covers. The two methods are internal to the pinned postal-mime 4.2.1:
   extraction refuses to run if they are missing, and a test fails if they stop being
   called. They see only the root parser, which holds while `forceRfc822Attachments`
   and `maxRfc822NestingDepth: 0` keep postal-mime from parsing an inline sub-message.
