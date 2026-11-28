@@ -161,15 +161,15 @@ extra copies.
 
 After the new limits were deployed at 14:13 UTC, the 208 `input_too_large` extractions
 of at most 25 MiB were retried between 14:14 and 15:47 UTC, smallest first and one at a
-time: 8 seconds apart below 8 MiB, 20 seconds up to 16 MiB and 40 seconds above. 189
-of them still had their failed Workflow instance and went through the retry primitive.
-The other 19, from 2026-11-11 to 2026-11-18 (17 Gmail imports and 2 live captures), had
+time: 8 seconds apart below 8 MiB, 20 seconds up to 16 MiB and 40 seconds above. 189 of
+them still had their failed Workflow instance and went through the retry primitive. The
+other 19, from 2026-11-11 to 2026-11-18 (17 Gmail imports and 2 live captures), had
 passed the three-day Workflow retention, so the primitive cannot check that the old
-attempt stopped; their failed ledger rows were advanced in D1 with the same fenced update
-the primitive makes, a few at a time, and the scheduled repair dispatched them. All 208
-completed, the largest at 24.2 MiB, with no `decoded_limit`, `parser_limit` or failed
-Workflow. `input_too_large` now holds only the 4 Gmail originals above 25 MiB (26.1 to
-28.4 MiB).
+attempt stopped; their failed ledger rows were advanced in D1 with the same fenced
+update the primitive makes, a few at a time, and the scheduled repair dispatched them.
+All 208 completed, the largest at 24.2 MiB, with no `decoded_limit`, `parser_limit` or
+failed Workflow. `input_too_large` now holds only the 4 Gmail originals above 25 MiB
+(26.1 to 28.4 MiB).
 
 Permanent coverage failures are recorded as `blocked` with fixed codes, including
 missing/changed originals, invalid metadata, input/structure/output limits or a
