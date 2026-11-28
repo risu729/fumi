@@ -61,7 +61,7 @@ An original whose recorded SHA-256 no longer matches the R2 object's checksum an
 original that is only headers, without a blank line, is indexed when the read covered
 the whole object.
 Blocked rows have no group and stand alone in reads. `mime-v1` is unchanged, and
-grouping does not wait for MIME extraction or depend on its 4 MiB input bound.
+grouping does not wait for MIME extraction or depend on its input bound.
 
 ## Groups
 

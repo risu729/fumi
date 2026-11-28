@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import PostalMime from "postal-mime";
 import { extractArchiveMail, MIME_LIMITS } from "../src/mime-extraction.ts";
 
 const encoder = new TextEncoder();
@@ -499,6 +500,15 @@ describe("bounded MIME extraction in workerd", () => {
       `Subject: Synthetic large body\r\n\r\n${"a".repeat(MIME_LIMITS.decodedBodyBytes + 1)}`,
     );
     expect(await process(body)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+  });
+
+  it("blocks large text parts before parsing them", async () => {
+    const parse = vi.spyOn(PostalMime, "parse");
+    const text = `Content-Type: text/html\r\n\r\n${"a".repeat(MIME_LIMITS.encodedTextBytes)}`;
+    const input = await source(mixed(["Content-Type: text/plain\r\n\r\nSynthetic body", text]));
+    expect(await process(input)).toMatchObject({ status: "blocked", code: "decoded_limit" });
+    expect(parse).not.toHaveBeenCalled();
+    expect((await env.MAIL_ARCHIVE.list()).objects).toHaveLength(1);
   });
 
   it("bounds JSON escape expansion before allocating or saving derivatives", async () => {

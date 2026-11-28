@@ -314,8 +314,9 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
   breaks and missing padding are accepted; the decoded size is what counts.
 - `get_profile` reports every limit in the table except the request body.
 - `copy_attachment` copies the archived object inside fumi after checking its
-  SHA-256, without base64. Archived attachments are themselves at most 4 MiB
-  ([MIME extraction](mime-extraction.md)). It names the copy with the forward rules
+  SHA-256, without base64. Archived attachments are at most 25 MiB
+  ([MIME extraction](mime-extraction.md)), and one over 10 MiB is refused as
+  `attachment_limit`. It names the copy with the forward rules
   below instead of failing on an unusual filename or type, and copies 0-byte parts,
   as forwards already include them.
 - The Grok bot substitutes at most 8,388,608 bytes per `$file:` argument (checked
@@ -332,7 +333,8 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
   delivered 15 seconds later. The received raw message was 22,964,018 bytes (about
   21.9 MiB), under the estimate fumi computes for it (about 23.4 MB). The received
   copy is archived with extraction blocked as `input_too_large`, because MIME
-  extraction stops at 4 MiB of input ([MIME extraction](mime-extraction.md)).
+  extraction then stopped at 4 MiB of input (25 MiB since 2026-11-28, see
+  [MIME extraction](mime-extraction.md)).
 - Not yet checked in production: that the MCP portal passes a 14.9 MB request (no
   client fumi uses sends one), and the Worker's peak memory for a 10 MiB upload.
   Decoding uses `Uint8Array.fromBase64`, which avoids a 10 MB binary string.

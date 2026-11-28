@@ -1,6 +1,7 @@
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
+import { inlineTextBytes } from "./mime-inline-text.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";
 export const MIME_LIMITS = {
@@ -14,6 +15,9 @@ export const MIME_LIMITS = {
   decodedBodyBytes: 4 * 1024 * 1024,
   decodedAttachmentBytes: 25 * 1024 * 1024,
   decodedTotalBytes: 32 * 1024 * 1024,
+  // postal-mime decodes text parts into several full-size strings before the body bounds
+  // can be checked, so the encoded text parts are counted before parsing.
+  encodedTextBytes: 4 * 1024 * 1024,
   bodyJsonBytes: 8 * 1024 * 1024,
   metadataBytes: 32 * 1024,
   fieldBytes: 4 * 1024,
@@ -262,6 +266,13 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<Email> {
     throw new ExtractionBlocked(
       start.length > MIME_LIMITS.headersBytes ? "parser_limit" : "invalid_mime",
     );
+  // Text parts cannot be larger than the whole original, so smaller input is not scanned.
+  if (
+    bytes.byteLength > MIME_LIMITS.encodedTextBytes &&
+    inlineTextBytes(bytes, MIME_LIMITS.headersBytes, MIME_LIMITS.nestingDepth) >
+      MIME_LIMITS.encodedTextBytes
+  )
+    throw new ExtractionBlocked("decoded_limit");
   try {
     // postal-mime copies a typed array view before parsing but reads an ArrayBuffer in
     // place, so passing the whole buffer saves one copy of the original.

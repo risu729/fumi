@@ -156,7 +156,7 @@ and the body read.
 - A `Content-Length` over the cap, or a streamed body that passes it, is
   `too_large`. The stream is read chunk by chunk and cancelled at the cap.
 
-Default limits are 4 MiB (the decoded MIME part cap), 30 seconds and five
+Default limits are 4 MiB (the decoded MIME body cap), 30 seconds and five
 redirects; callers can lower or raise them per call. The outcome codes are
 `pending_login`, `pending_html`, `blocked_action_url`, `blocked_destination`,
 `too_large`, `timeout`, `redirect_limit`, `http_<status>` and `network_error`. The
