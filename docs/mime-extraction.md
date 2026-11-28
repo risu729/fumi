@@ -168,9 +168,12 @@ past 2 MiB (1 MiB for an original above 4 MiB) is not made body text. In
 collects it as an attachment with its decoded bytes and never turns it into a string.
 Its attachment record has `representation: "mime-body-text-part"` and `charset`, the
 charset its `Content-Type` declared or `null`; other attachments keep
-`representation: "mime-decoded-attachment"`. Mail reads mark such a part with
-`body_text_part: true` and its `charset`. The body holds only the parts within the
-budget, and is `null` when none is.
+`representation: "mime-decoded-attachment"`. The stored bytes are only transfer-decoded:
+they are in that charset, line endings are as sent, and `format=flowed` is not undone.
+For HTML with no declared charset, postal-mime would have read a `<meta charset>`, so
+`null` does not mean UTF-8. Mail reads mark such a part with `body_text_part: true` and
+its `charset`. The body holds only the parts within the budget, and is `null` when none
+is. The budget counts parts in order, so after a large part a small one can be kept too.
 
 Within the budget, converting plain text to HTML or JSON escapes can still make the body
 larger than its bounds when the text is mostly characters they expand sixfold, such as
@@ -182,11 +185,21 @@ the last match alive for `RegExp.input`, which would hold a body string of up to
 times the text.
 
 So a large body no longer blocks a message as `decoded_limit`. Calendar parts are always
-decoded into strings by postal-mime, so they keep a budget of their own and still block
-beyond it. Body text kept as bytes is not in the body search: content search reads plain
-text attachments only up to 64 KiB, so it records such a part as omitted. Extractions
-that completed before this change are not redone, so a body of 2 to 4 MiB of text
-extracted earlier stays in the body.
+decoded into strings by postal-mime, so they keep a budget of their own, the full budget
+on every parse, and still block beyond it. Extractions that completed before this change
+are not redone, so a body of 2 to 4 MiB of text extracted earlier stays in the body.
+
+Downstream, a kept part is an attachment like any other of its type:
+
+- Content search indexes plain text attachments only up to 64 KiB and reads them as
+  strict UTF-8, so a large plain text part is recorded as omitted, and a small one in
+  another charset as `unsupported_encoding`.
+- An HTML part goes through attachment conversion like any HTML attachment, and its
+  converted text is searchable as derived text.
+- Replies and forwards that carry the parent's attachments send it with its MIME type
+  and no `charset` parameter, as they do every archived attachment, because the type
+  check there accepts no parameters. Text in a charset other than the recipient's
+  default can then show garbled.
 
 Measured as above:
 

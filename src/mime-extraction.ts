@@ -302,6 +302,7 @@ interface ParsedMail {
 function boundedTextParser(
   options: ConstructorParameters<typeof PostalMime>[0],
   textLimit: number,
+  calendarLimit: number,
 ): { parser: PostalMime; textParts: Map<object, string | null> } {
   const parser = new PostalMime(options);
   const sorting = parser as unknown as TextSorting;
@@ -331,7 +332,7 @@ function boundedTextParser(
     const type = node.contentType.parsed.value;
     if (type === "text/calendar" || type === "application/ics") {
       calendarBytes += content.byteLength;
-      if (calendarBytes > textLimit) throw new ExtractionBlocked("decoded_limit");
+      if (calendarBytes > calendarLimit) throw new ExtractionBlocked("decoded_limit");
     }
     const index = this.attachments.length;
     collectAttachment.call(this, node, content, ...rest);
@@ -344,12 +345,17 @@ function boundedTextParser(
   return { parser, textParts };
 }
 
+/** Whether the body passes the body and total bounds that extract checks afterwards. */
 function bodyFits(mail: Email): boolean {
   const text = mail.text === undefined ? 0 : utf8Length(mail.text);
   const html = mail.html === undefined ? 0 : utf8Length(mail.html);
+  let total = text + html;
+  for (const attachment of mail.attachments)
+    total += typeof attachment.content === "string" ? 0 : attachment.content.byteLength;
   return (
     text <= MIME_LIMITS.decodedBodyBytes &&
     html <= MIME_LIMITS.decodedBodyBytes &&
+    total <= MIME_LIMITS.decodedTotalBytes &&
     bodyJsonFits(mail)
   );
 }
@@ -385,14 +391,18 @@ async function parse(bytes: Uint8Array<ArrayBuffer>): Promise<ParsedMail> {
   for (const limit of [budget, budget / 4]) {
     parsed = null;
     // oxlint-disable-next-line no-await-in-loop -- Parse again only after dropping a result.
-    parsed = await parseWithin(bytes, limit);
+    parsed = await parseWithin(bytes, limit, budget);
     if (bodyFits(parsed.mail)) return parsed;
   }
   parsed = null;
-  return await parseWithin(bytes, 0);
+  return await parseWithin(bytes, 0, budget);
 }
 
-async function parseWithin(bytes: Uint8Array<ArrayBuffer>, budget: number): Promise<ParsedMail> {
+async function parseWithin(
+  bytes: Uint8Array<ArrayBuffer>,
+  budget: number,
+  calendarBudget: number,
+): Promise<ParsedMail> {
   // The text hooks see only the root parser: forceRfc822Attachments and
   // maxRfc822NestingDepth 0 keep postal-mime from parsing an inline sub-message.
   const { parser, textParts } = boundedTextParser(
@@ -407,6 +417,7 @@ async function parseWithin(bytes: Uint8Array<ArrayBuffer>, budget: number): Prom
       maxPartCount: MIME_LIMITS.partCount,
     },
     budget,
+    calendarBudget,
   );
   try {
     // postal-mime copies a typed array view before parsing but reads an ArrayBuffer in

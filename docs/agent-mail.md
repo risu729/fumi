@@ -246,7 +246,7 @@ pair, with authenticated full-content links when truncated. Attachments use desc
 rather than embedding arbitrary bytes in model context. A body text part too large for
 the body is listed among them with `body_text_part: true` and its declared `charset`
 ([large text parts](mime-extraction.md#large-text-parts)); its bytes are in that
-charset, not UTF-8.
+charset, which is not necessarily UTF-8.
 
 Inline bodies, `read_attachment_supported`, `read_attachment` and the body, text,
 attachment and conversion downloads use only a current extraction: status `complete`,

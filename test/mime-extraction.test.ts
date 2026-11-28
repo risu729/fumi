@@ -606,6 +606,37 @@ describe("bounded MIME extraction in workerd", () => {
     );
   });
 
+  it("keeps the full calendar budget when a message is parsed again", async () => {
+    const quotes = '"'.repeat(1_500_000);
+    const calendar = "c".repeat(1024 * 1024);
+    // The escapes force a parse with a quarter of the text budget; the calendar part
+    // is over that quarter but within the calendar budget.
+    const input = await source(
+      `Subject: Synthetic calendar retry\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="s"\r\n\r\n--s\r\nContent-Type: text/plain\r\n\r\n${quotes}\r\n--s\r\nContent-Type: text/html\r\n\r\n<p>Synthetic</p>\r\n--s\r\nContent-Type: text/calendar\r\nContent-Disposition: attachment\r\n\r\n${calendar}\r\n--s--\r\n`,
+    );
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 2 });
+    expect(await textParts(input.key)).toEqual([expect.objectContaining({ index: 0 })]);
+  });
+
+  it("keeps a small text part after the budget is spent by earlier parts", async () => {
+    // The first part nearly spends the budget, so a small second part no longer fits,
+    // while a smaller third part still does.
+    const first = "x".repeat(2 * 1024 * 1024 - 100);
+    const second = "q".repeat(200);
+    const input = await source(
+      `Subject: Synthetic cumulative\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="s"\r\n\r\n--s\r\nContent-Type: text/plain\r\n\r\n${first}\r\n--s\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\n${second}\r\n--s\r\nContent-Type: text/plain\r\n\r\nSynthetic tail\r\n--s--\r\n`,
+    );
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 1 });
+    expect(await textParts(input.key)).toEqual([
+      expect.objectContaining({ index: 0, charset: "iso-8859-1" }),
+    ]);
+    const stored = await row(input.key);
+    const text = await (await env.MAIL_ARCHIVE.get(stored!.body_text_key!))!.text();
+    expect(text.startsWith(first)).toBe(true);
+    expect(text.slice(-40)).toContain("Synthetic tail");
+    expect(text.includes("q")).toBe(false);
+  });
+
   it("bounds JSON escape expansion before allocating the body JSON", async () => {
     const input = await source(
       `Subject: Synthetic JSON expansion\r\n\r\n${"\u0001".repeat(1_500_000)}`,
