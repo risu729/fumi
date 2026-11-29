@@ -240,7 +240,7 @@ read and the query plan. They do not establish production import coverage.
 
 ## Google Takeout transport
 
-Status: implemented, tested with synthetic mbox files, and run in production for three
+Status: implemented, tested with synthetic mbox files, and run in production for seven
 accounts (see [production runs](#production-takeout-runs)). It follows
 [ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md).
 
@@ -483,6 +483,7 @@ namespace is `gmail-` plus the first 24 hex digits of the SHA-256 of the address
 | main account | `takeout-309a1c7e-2026-11-23` | 40,602 (3,952,532,507 bytes, one object) | 35,792 `imported`, 4,693 `verified`, 117 `conflict` | 2020-06-10 13:15:53 .. 2026-11-22 21:05:40 | 2026-11-27 23:50 UTC |
 | takuanimalsub4 | `takeout-f24e329b-2026-11-28` | 120 (4,049,066 bytes, one object) | 120 `imported` | 2022-07-16 09:36:58 .. 2026-11-28 00:18:35 | 2026-11-28 07:53 UTC |
 | devsoc (Google Workspace) | `takeout-635d7a03-2026-11-28` | 712 (136,347,804 bytes, one object) | 712 `imported` | 2025-03-26 11:06:48 .. 2026-11-28 09:44:10 | 2026-11-28 11:52 UTC |
+| takuk.me | `takeout-79fb53ef-2026-11-29` | 91 (1,645,610 bytes, one object) | 91 `imported` | 2026-01-21 15:28:26 .. 2026-11-29 05:17:44 | 2026-11-29 14:09 UTC |
 
 - momonga (`gmail-d592e62e47726b6d49238fa2`, run started 2026-11-23 14:16 UTC): the
   run is `complete` with no stop code, and `next_offset` equals `total_bytes`. The 379
@@ -567,6 +568,23 @@ namespace is `gmail-` plus the first 24 hex digits of the SHA-256 of the address
   [MIME extraction](mime-extraction.md) input limit: their extraction is `blocked`
   with `input_too_large` and their job `failed` with `workflow_failed`, and the
   originals are stored. The count agrees with the 712 messages counted in the export.
+- takuk.me (`gmail-79fb53efc410d26864f7ea94`; the owner's go 2026-11-29 14:00 UTC):
+  the export came from Drive, and before importing it was scanned with fumi's own
+  splitter and identity parser without reading content. All 91 entries have both Gmail
+  headers and a Message-ID, and every Gmail ID agrees with its `From_` date. Of the 91,
+  74 were already in fumi with the same Message-ID, From address and DKIM body hashes
+  (61 only from the main account's run, 9 from that run and live capture, 4 only from
+  live capture); the other 17 (2026-01-21..2026-01-24) were not. The owner chose to
+  import all 91 rather than skip the 74, so this account keeps its own copies, labels
+  and threads ([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)), and
+  copy grouping is to collapse those copies in reads. The uploaded object's SHA-256 read
+  back from R2 equals the extracted mbox's. `GMAIL_TAKEOUT_CONFIG` was replaced at
+  14:01 UTC. The run is `complete` with no stop code, and `next_offset` equals
+  `total_bytes`. The 91 entries have 91 distinct Gmail IDs (1,632,324 raw bytes,
+  largest 99,200); `gmail_messages` holds 91 rows for the namespace (62 threads,
+  imported 14:06:18..14:07:30 UTC) and `gmail_takeout_labels` 91 for the run. All 91
+  have a complete `mime-v1` extraction and a complete processing job. The count agrees
+  with the 91 messages counted in the export.
 - The owner's other Google accounts have not been exported yet; each is imported the
   same way once its export exists (owner, 2026-11-28 01:29 UTC). The upload token is
   kept until then.
