@@ -121,15 +121,17 @@ observations for health, not archive evidence, and are not rebuilt from R2.
 
 ## Limits
 
-- Gmail does not forward spam or mail the account itself sends. SENT capture stays a
-  separate [roadmap](roadmap.md) item.
+- Gmail does not forward spam or mail the account itself sends. Ongoing SENT capture
+  was dropped ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)).
 - Only mail that arrives after forwarding is turned on is forwarded. Earlier mail is
   the [Takeout backfill](gmail-import.md)'s job.
 - Email Routing accepts at most 25 MiB, while Gmail accepts larger messages; those
   cannot be relayed.
 - Every Email Routing message passes through the Worker twice (the second pass is
   dropped).
-- Retiring Gmail forwarding removes `FORWARD_TO`; relay recognition then needs its own
+- Gmail forwarding stays on as a backup
+  ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). The optional
+  archive-only cutover removes `FORWARD_TO`; relay recognition then needs its own
   setting for the Gmail account.
 - Recognizing the envelope sender is the only thing that keeps a relay from being
   forwarded back. A Worker version without it forwards every relay to Gmail, which

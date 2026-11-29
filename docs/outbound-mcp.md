@@ -112,12 +112,13 @@ DMARC and reply-count restrictions.
 
 fumi stores its own sent records and does not insert its sends into Gmail. Their
 metadata is searchable by their owner with `search_emails`
-([searching sent mail](agent-mail.md#searching-sent-mail)). Mail
-the owner sends by hand from Gmail is not in those records; ongoing read-only
-capture of Gmail SENT is planned in the [roadmap](roadmap.md) (owner, 2026-11-17
-17:37 UTC) and is not implemented. Historical Gmail backfill explicitly includes SENT
-messages, their original MIME/attachments and labels. That import is read-only
-and does not require Gmail write access.
+([searching sent mail](agent-mail.md#searching-sent-mail)). Mail the owner sends by hand
+from Gmail is not in those records and is not captured; hand-written mail moves to
+fumi's own web client, which sends through this path
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md), owner, 2026-11-29 15:49
+UTC). Historical Gmail backfill explicitly includes SENT messages, their original
+MIME/attachments and labels. That import is read-only and does not require Gmail write
+access.
 
 ## Implementation gates
 

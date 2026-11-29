@@ -6,7 +6,9 @@ design in an issue"). The design is [#161](https://github.com/risu729/fumi/issue
 Implemented; the owner asked for the implementation on 2026-11-22 at 23:29 UTC
 ("161やって", "do 161"). See [mail delivered directly to Gmail](../gmail-relay.md) for
 the behavior and the operator steps. The owner turned on Gmail forwarding on
-2026-11-23, and production acceptance passed at 02:15 UTC.
+2026-11-23, and production acceptance passed at 02:15 UTC. Amended by
+[ADR 0008](0008-owner-web-client-and-gmail-as-backup.md) on 2026-11-29 (see the
+amendment below).
 
 Date: 2026-11-22
 
@@ -83,3 +85,10 @@ Agent choices in the implementation, not confirmed by the owner:
   elsewhere has no `X-Fumi-Ingest-ID` and would be lost. The criterion is "already in
   fumi".
 - Repeating the Takeout backfill: it keeps fumi behind Gmail between runs.
+
+## Amendment (2026-11-29)
+
+[ADR 0008](0008-owner-web-client-and-gmail-as-backup.md) keeps Gmail as a backup, so
+phase 2D no longer retires Gmail forwarding; the archive-only cutover is optional, and
+the `FORWARD_TO` note above applies only if it is ever run. Ongoing SENT capture was
+dropped (owner, 2026-11-29 15:35 UTC).

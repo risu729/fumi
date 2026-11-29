@@ -8,14 +8,15 @@ Google Takeout ([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)).
 Checked items describe completed implementation or preparation;
 production acceptance is separate. Unchecked items remain future work.
 
-Target state: fumi operates independently of Gmail, except for capturing mail the owner
-still sends by hand from Gmail. Existing Gmail forwarding is temporary and will be
-retired after migration readiness is verified. Historical Gmail backfill remains in
-scope, and so does ongoing capture of Gmail SENT mail (see phase 2A, owner, 2026-11-17
-17:37 UTC), and so does capturing mail delivered directly to Gmail through Gmail
-forwarding ([ADR 0005](adr/0005-capture-mail-delivered-directly-to-gmail.md), owner,
-2026-11-22 21:29 UTC). Other ongoing Gmail synchronization, automatic recovery of live
-archive gaps from Gmail, and Gmail inbox management are out of scope.
+Target state: fumi is the owner's mailbox. The owner reads, checks and sends mail in
+fumi's own web client (phase 4) and through agents over MCP, and does not use Gmail day
+to day. Gmail stays as a passive backup: fumi forwards a copy to Gmail, and Gmail
+forwards mail delivered to the Gmail address to fumi
+([ADR 0005](adr/0005-capture-mail-delivered-directly-to-gmail.md), owner, 2026-11-22
+21:29 UTC; [ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md), owner,
+2026-11-29 15:49 UTC). Historical Gmail backfill remains in scope. Ongoing capture of
+Gmail SENT mail, other ongoing Gmail synchronization, automatic recovery of live archive
+gaps from Gmail, and Gmail inbox management are out of scope.
 
 ## Phase 0: development foundation
 
@@ -122,35 +123,12 @@ establish production delivery.
       which grows with the Takeout import (owner request, 2026-11-23). Full repair
       passes run hourly and runs in between read only new sources and due retries. See
       [scheduled scan cadence](processing-workflows.md#scheduled-scan-cadence).
-- [ ] On hold (owner, 2026-11-17 17:44 UTC): keep importing Gmail SENT mail after the
-      historical cutoff. Do not implement until the owner picks the design. The owner
-      sends by hand from Gmail through Cloudflare Email Sending SMTP. Those messages do
-      not pass through fumi's outbound archive, reach ingress only when an owner-domain
-      routed address is a recipient, and Cloudflare keeps only short-lived send logs, so
-      Gmail SENT is their only lasting copy (owner, 2026-11-17 17:37 UTC). The capture
-      lasts as long as the owner sends from Gmail; retiring forwarding in phase 2D does
-      not end it. A self-BCC was rejected because forwarding copies it back into the
-      Gmail inbox; an archive-only BCC address would need per-route ingress code, and
-      Gmail cannot add a BCC automatically. The existing read-only transport, exact raw
-      MIME, provider-ID identity and suppressed notifications carry over, but the
-      importer needs new code: a SENT label filter (its list query has none, so a
-      rolling window would otherwise import INBOX too), and a rolling scope and run
-      model, because each `importId` has one immutable scope and `GMAIL_IMPORT_CONFIG`
-      holds one run. Windows must overlap, end some time before the current time for
-      Gmail indexing lag, and reuse the historical `accountNamespace` so one message
-      keeps one identity, which means sharing the per-account lease with the unfinished
-      historical run. A sent message deleted from Gmail before the next poll is a gap
-      bounded by the poll interval. A sent message that also reached ingress is stored
-      twice, as already accepted for distinct live and Gmail sources. Open choices, with
-      their permission impact: a scheduled Worker holding a refreshing `gmail.readonly`
-      OAuth token (Gmail has no SENT-only scope, so this is standing read access to the
-      whole mailbox, exposed to any merged and deployed code; consumer OAuth clients in
-      Testing status get refresh tokens that expire after seven days), or periodic
-      connector staging by an operator agent (no stored Google credential, but the
-      connector can also send and modify mail, the staged account hash is an operator
-      attestation, and capture depends on scheduled agent sessions). Gmail
-      `history.list` or `watch` with `labelIds: ["SENT"]` are refinements of the first
-      option, with the same scope.
+- [x] Dropped: keep importing Gmail SENT mail after the historical cutoff. It was on
+      hold since 2026-11-17; the owner no longer needs it, because hand-written mail
+      moves to fumi's web client (phase 4) and stays in fumi's sent archive (owner,
+      2026-11-29 15:35 UTC,
+      [ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). Until that client
+      can send, mail the owner sends from Gmail stays outside fumi.
 - [x] Bound request rate/concurrency and advance checkpoints only after durable commits.
       Count unique per-run provider IDs and preserve distinct live/backfill sources even
       when MIME hashes match. Controlled hosted native small-original staging
@@ -309,33 +287,41 @@ establish production delivery.
 
 See [outbound MCP](outbound-mcp.md) and the [agent API](agent-mail.md).
 Implementation and synthetic tests do not establish production delivery.
-Sends made through fumi stay in fumi's own sent archive. Mail the owner sends
-from Gmail is captured from Gmail SENT instead (phase 2A, owner, 2026-11-17
-17:37 UTC).
+Sends made through fumi stay in fumi's own sent archive. Mail the owner sends by
+hand will go through fumi's web client (phase 4) and stay there too; Gmail SENT is not
+captured after the historical cutoff
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)).
 
-## Phase 2D: retire Gmail forwarding
+## Phase 2D: Gmail as a backup
+
+Gmail forwarding stays on as a backup and is not retired
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md), owner, 2026-11-29
+15:49 UTC). Turning it off would be the archive-only cutover below, which is optional.
 
 - [ ] Verify historical import completeness and fumi's independent receive/store,
       retrieval/MCP, routing/notification and send/reply paths.
-- [x] Implement and synthetically test optional standalone capture, explicit
-      rejection when raw storage is unconfirmed, bounded writes, v2 receipts and
-      catalog/processing recovery. See [standalone ingress](standalone-ingress.md).
-      R2/D1 reconciliation cannot recreate an original that was never stored;
-      permanent SMTP rejection does not request automatic retries.
-- [ ] Get owner confirmation of the standalone failure policy (permanent SMTP
-      rejection, archive-only write deadline); see
-      [standalone ingress](standalone-ingress.md#capture-and-failure-behavior).
-- [ ] Verify standalone failure handling and alert response in production before
-      retiring the Gmail copy; synthetic tests do not establish SMTP behavior.
-- [ ] Disable Gmail forwarding in fumi and adopted specialist routes through a
-      separately authorized cutover; remove forwarding-only configuration when
-      no longer needed and verify mail handling without Gmail delivery. Relay
-      recognition reads `FORWARD_TO`, so it needs its own setting for the Gmail
-      account first ([limits](gmail-relay.md#limits)).
+- [ ] Once the web client can send (phase 4), the owner removes the Gmail "Send mail
+      as" identities and revokes their SMTP token, so every hand-written mail goes
+      through fumi. Agent proposal, not yet confirmed by the owner.
+- Optional, only if the owner later drops the Gmail backup copy:
+  - [x] Implement and synthetically test optional standalone capture, explicit
+        rejection when raw storage is unconfirmed, bounded writes, v2 receipts and
+        catalog/processing recovery. See [standalone ingress](standalone-ingress.md).
+        R2/D1 reconciliation cannot recreate an original that was never stored;
+        permanent SMTP rejection does not request automatic retries.
+  - [ ] Get owner confirmation of the standalone failure policy (permanent SMTP
+        rejection, archive-only write deadline); see
+        [standalone ingress](standalone-ingress.md#capture-and-failure-behavior).
+  - [ ] Verify standalone failure handling and alert response in production before
+        retiring the Gmail copy; synthetic tests do not establish SMTP behavior.
+  - [ ] Disable Gmail forwarding in fumi and adopted specialist routes through a
+        separately authorized cutover; remove forwarding-only configuration when
+        no longer needed and verify mail handling without Gmail delivery. Relay
+        recognition reads `FORWARD_TO`, so it needs its own setting for the Gmail
+        account first ([limits](gmail-relay.md#limits)).
 
-The optional runtime is implemented; production cutover remains separate.
-Current forwarding remains enabled;
-the low-priority web client is not a prerequisite for retirement.
+The optional runtime is implemented; production cutover remains separate and optional.
+Current forwarding remains enabled.
 
 ## Phase 3: encrypted attachments
 
@@ -371,26 +357,46 @@ the low-priority web client is not a prerequisite for retirement.
   - [ ] D: downloaded files through the attachment MCP tools, and a pending
         download listing.
 
-## Phase 4: optional web client (low priority)
+## Phase 4: owner web client
 
-- [ ] Evaluate mailbox-only UI reuse using
-      [maintained project evidence](web-client-options.md). Compare Cloud Mail as an
-      application with independent components and a fumi API adapter. Calendar, booking
-      and drive features are out of scope; this decision does not block initial
-      ingestion/archive work.
-- [ ] Authenticated search, thread view, safe attachment preview and download.
+fumi's own mailbox-only web client is the owner's mail client, replacing day-to-day
+Gmail use: served by the fumi Worker behind the same Cloudflare Access protection,
+installable on a phone, calling fumi's own code
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). Do not start
+implementation until the owner asks (owner, 2026-11-29 15:49 UTC). The split into the
+steps below is an agent proposal, one PR each.
+
+- [ ] Use the [maintained project evidence](web-client-options.md) as research input
+      for components (editor, list and reader layout), not as a gate. Calendar,
+      booking and drive features are out of scope.
+- [ ] A, read: authenticated inbox list, search, thread view, message HTML in a
+      script-free sandboxed frame with remote content and trackers blocked, legacy
+      charset decoding, attachment download and isolated attachment previews.
+      State-changing routes require a matching `Origin` and a non-cookie header.
+- [ ] B, review: each row's routing outcome, a "not notified since my mark" view and a
+      review mark, read under `mail:read` without giving the browser `mail:routing`.
+      The outcomes mean something only after the private policy is active and the
+      tayori relay is live (phase 2B).
+- [ ] C, send: compose, reply, forward, drafts, address suggestions, the sent list and
+      delivery status through the existing outbound path. The browser principal needs
+      `mail:read`, `mail:draft` and `mail:send` grants.
+- [ ] D, phone: installable web app; Web Push for new mail if the owner picks it.
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
-- [ ] Sanitize message HTML, block remote trackers, and isolate attachment previews.
 
 ## Decisions still open
 
 Broader CEL language support, DecisionRAG quality comparison, additional attachment
 formats, actual classifier model/key, the link-download decisions listed in
 [link downloads](link-downloads.md#open-decisions-for-the-owner), plugin distribution
-and the production webhook receiver remain open. Bounded CEL adoption, durable owner
+and the production webhook receiver remain open. For the web client
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)), the owner has not yet
+chosen: a single "reviewed up to" mark or per-message read state; Web Push or the Grok
+route for verification codes, which until then come through Gmail's phone
+notifications on the backup copy; and how spam is handled, since fumi has no spam
+filter while the Gmail copy is filtered. Bounded CEL adoption, durable owner
 offers, generic dispatch, optional Claude classification, local ZIP/PDF decryption and
 managed OCR/hybrid retrieval are implemented with private opt-in configuration.
 Code/tests alone do not establish a complete corpus, real model quality or downstream
 delivery. The API target `fumi.takuk.me`, lexical retrieval and outbound send/reply
 paths have separate recorded production acceptance. Gmail backfill remains in progress;
-forwarding retirement and deletion are not implied by implementation completion.
+deletion is not implied by implementation completion.
