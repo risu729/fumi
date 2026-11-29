@@ -3,7 +3,7 @@
 Captured on 2026-11-08 from the Gmail tool definitions exposed to this Codex chat.
 This is a reference snapshot for fumi's future mail-tool design and historical
 Gmail import, not a runtime dependency or a commitment to keep Gmail forwarding.
-The [roadmap](../roadmap.md) plans retirement of Gmail forwarding.
+The [roadmap](../roadmap.md) keeps Gmail as a backup that is not used day to day.
 
 The snapshot contains all 21 visible tools, their exact descriptions, and the
 TypeScript declarations exposed by the connector, including argument names,

@@ -6,11 +6,12 @@ routing independently. The optional [standalone mode](standalone-ingress.md)
 requires confirmed raw storage and skips forwarding; production activation is
 separate. Encrypted attachments remain intact in their original MIME.
 
-Gmail forwarding is temporary. The
-[roadmap](roadmap.md#phase-2d-retire-gmail-forwarding) includes its retirement after
-independent mail handling is verified. Gmail-based archive recovery is out of scope;
-historical backfill remains a migration task. Mail delivered directly to Gmail comes
-back through Gmail's own forwarding and is handled as described in
+Gmail forwarding stays on as a backup that the owner does not use day to day
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)); retiring it through the
+archive-only cutover of the [roadmap](roadmap.md#phase-2d-gmail-as-a-backup) is
+optional. Gmail-based archive recovery is out of scope; historical backfill remains a
+migration task. Mail delivered directly to Gmail comes back through Gmail's own
+forwarding and is handled as described in
 [mail delivered directly to Gmail](gmail-relay.md).
 
 ## Delivery and storage boundaries

@@ -51,7 +51,7 @@ mode; changing it requires a different, verified ingress mechanism.
 Status (2026-11-12 22:40 UTC): the permanent-rejection policy, the five-second write
 deadline and the build-time mode are implemented as an agent-proposed design. The owner
 has not yet confirmed them; that confirmation is part of the production verification
-gate in the [roadmap](roadmap.md#phase-2d-retire-gmail-forwarding) and must happen
+gate in the [roadmap](roadmap.md#phase-2d-gmail-as-a-backup) and must happen
 before any archive-only release.
 
 A write deadline does not cancel R2 or prove that an object was never committed.

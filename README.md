@@ -51,18 +51,22 @@ and authenticated reads were verified on 2026-11-12; see the
 
 ## Direction
 
-Optional [standalone ingress](docs/standalone-ingress.md) now supports receiving
-without Gmail forwarding, with explicit storage-failure rejection and compatible
-archive recovery. The default remains forwarding; production cutover is separate.
+Optional [standalone ingress](docs/standalone-ingress.md) now supports receiving without
+Gmail forwarding, with explicit storage-failure rejection and compatible archive
+recovery. The default remains forwarding; the cutover is optional, as Gmail stays a
+backup.
 
-1. Temporarily preserve existing Gmail forwarding while capturing raw MIME in R2.
+1. Preserve Gmail forwarding as a backup while capturing raw MIME in R2.
 2. In parallel, backfill historical Gmail and build attachment-aware search/MCP;
    build deterministic routing, bounded model classification, and webhook delivery;
    add authenticated MCP email sending and replies.
-3. Retire Gmail forwarding once fumi can reliably receive, store, retrieve, route
-   and send mail independently. Gmail-based archive recovery is out of scope;
-   historical Gmail backfill remains part of migration.
-4. Add password-protected attachment processing, then a low-priority web client.
+3. Verify that fumi can reliably receive, store, retrieve, route and send mail
+   independently. Gmail stays as a backup that is not used day to day
+   ([ADR 0008](docs/adr/0008-owner-web-client-and-gmail-as-backup.md)).
+   Gmail-based archive recovery is out of scope; historical Gmail backfill remains
+   part of migration.
+4. Add password-protected attachment processing, then fumi's own web client, which
+   replaces day-to-day Gmail use.
 
 See the [documentation index](docs/README.md), [the roadmap](docs/roadmap.md),
 [architecture proposal](docs/architecture.md),
