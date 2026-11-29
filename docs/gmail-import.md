@@ -577,13 +577,14 @@ namespace is `gmail-` plus the first 24 hex digits of the SHA-256 of the address
   live capture); the other 17 (2026-01-21..2026-01-24) were not. The owner chose to
   import all 91 rather than skip the 74, so this account keeps its own copies, labels
   and threads ([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)), and
-  copy grouping collapses the duplicates in reads. The uploaded object's SHA-256 read
+  copy grouping is to collapse those copies in reads. The uploaded object's SHA-256 read
   back from R2 equals the extracted mbox's. `GMAIL_TAKEOUT_CONFIG` was replaced at
   14:01 UTC. The run is `complete` with no stop code, and `next_offset` equals
   `total_bytes`. The 91 entries have 91 distinct Gmail IDs (1,632,324 raw bytes,
   largest 99,200); `gmail_messages` holds 91 rows for the namespace (62 threads,
   imported 14:06:18..14:07:30 UTC) and `gmail_takeout_labels` 91 for the run. All 91
-  have a complete `mime-v1` extraction and a complete processing job.
+  have a complete `mime-v1` extraction and a complete processing job. The count agrees
+  with the 91 messages counted in the export.
 - The owner's other Google accounts have not been exported yet; each is imported the
   same way once its export exists (owner, 2026-11-28 01:29 UTC). The upload token is
   kept until then.
