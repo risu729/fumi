@@ -31,9 +31,11 @@ are due. A transient guaranteed-no-effect owner error gets at most two
 immediate retries after two and four seconds. Later repair retries remain bounded by the
 total attempt budget. No detached promise is started by either helper.
 
-Only complete current MIME sources with `source_kind=email_routing`,
-`notify_events=1`, a present original and matching catalog/extraction SHA can enter
-the path. Historical/imported mail creates no offers or notifications. Per-source
+Live sources (`source_kind=email_routing`, `notify_events=1`, a present original) enter
+the path at their MIME outcome: a complete current extraction with a matching
+catalog/extraction SHA, or a failed MIME job (see
+[failed MIME processing](#failed-mime-processing)). Historical/imported mail creates no
+offers or notifications. Per-source
 leases let an urgent owner proceed independently of another source's asynchronous
 classification. At most three sources, three offers and three status lookups are
 processed per repair invocation; the targeted path reconciles only its own source.
@@ -266,6 +268,47 @@ classifier call for each unresolved one.
   invalid and cannot send. Set it to the time the destination is configured, for
   example the moment fumi's destination is pointed at the relay, so only mail
   received from then on is notified.
+
+## Failed MIME processing
+
+Decision ([ADR 0007](adr/0007-notify-failed-mime-processing.md), owner, 2026-11-28
+16:55 UTC and 2026-11-29 06:01 UTC): a live mail is notified at its MIME outcome,
+success or failure, and a failure is always notified.
+
+- **Failure.** The source's `mime-v1` processing job is `failed`, and no complete
+  extraction of its current original exists. That covers a `blocked` extraction
+  (whose `raw_sha256` may be NULL), a Workflow that failed before writing an
+  extraction row, and a lost Workflow the processing repair has ended `failed`. A job
+  that is still `pending` or `running` is not an outcome and is not selected.
+- **Always notified.** No CEL rule, owner, classifier or gate runs. The
+  classification is `{outcome: "review", category: null, urgent: false, evidenceCode:
+  "extraction_failed"}`. Its notification grants no input fields, whatever the
+  destination's `offerFields`. The cutoff and a `null` destination still apply.
+- **Triggers.** The MIME Workflow dispatches the source right after it records the
+  failure (step `dispatch-routing-failure-v1`; a superseded or completed attempt does
+  not). Every scheduled pass also selects failed sources without a current job
+  through the `processing_jobs` state index, ahead of the full-pass sources. Their due
+  retries share the leftover slots with due extractions, oldest first, so held
+  failures cannot keep a full pass from finishing.
+- **Identity.** The operation ID is the source's ordinary `action` ID. The routing job
+  and outbox row of a failure store minus the failed job's `updated_at` as
+  `extraction_updated_at` and `mime-v1:failed` as `manifest_key`. The send claim
+  checks that the job is still that failed job and that no complete extraction has
+  appeared, so a retry that completes first wins.
+- **A later success.** An accepted failure notification ends the source. One sent at
+  least once and not yet accepted keeps retrying its frozen body and `webhook-id`,
+  checked only against the same original bytes, before any owner or rule runs. One
+  never sent is rebuilt from the completed extraction and routed as usual, as is the
+  source of one that ended `dead` or `rejected`. While an operator retry runs, the
+  source is not a failure, and a pending failure retry waits for the new outcome.
+- **Receiver.** The body has only the ID and classification. `read_email` returns
+  the header fields of a mail without extraction metadata, from its `mail_identity`
+  row, with `metadata_source: "headers"` ([agent mail](agent-mail.md)).
+
+Recipient lists no longer hold complete mail as `invalid_source`. Routing uses a
+group's members in its place (postal-mime stores `To: undisclosed-recipients:;` as a
+group without an address), keeps the first `To` addresses whose comma-joined list fits
+4 KiB, and drops an address over 4 KiB.
 
 ## Input disclosure and source integrity
 

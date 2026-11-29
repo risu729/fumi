@@ -1,7 +1,8 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { readVerified } from "./attachment-conversion-io.ts";
 import { truncateCodeUnits } from "./utf16.ts";
-import { CURRENT_IDENTITY_SQL } from "./mail-identity.ts";
+import { decodeWords } from "postal-mime";
+import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./mail-identity.ts";
 
 export interface MailReadEnvironment {
   MAIL_CATALOG: D1Database;
@@ -38,6 +39,14 @@ interface MailRow {
   status: string | null;
   failure_code: string | null;
   metadata_json: string | null;
+  /** Header fields from the complete identity row of the current original, used when
+   * no extraction metadata exists (ADR 0007). */
+  header_subject: string | null;
+  header_from: string | null;
+  header_to_json: string | null;
+  header_date: string | null;
+  header_message_id: string | null;
+  header_available: 0 | 1;
   attachments_json: string | null;
   body_json_key: string | null;
   body_text_key: string | null;
@@ -78,8 +87,13 @@ const MAIL_COLUMNS = `s.external_id,s.raw_key,s.received_at,s.raw_size,s.source_
  CASE WHEN s.source_kind='email_routing' AND json_valid(s.receipt_snapshot)
    THEN json_extract(s.receipt_snapshot,'$.forward.reason') END AS forward_reason,
  e.status,e.failure_code,e.metadata_json,e.attachments_json,e.body_json_key,e.body_text_key,
- CASE WHEN ${CURRENT_EXTRACTION_SQL} THEN 1 ELSE 0 END AS extraction_current`;
+ CASE WHEN ${CURRENT_EXTRACTION_SQL} THEN 1 ELSE 0 END AS extraction_current,
+ hi.subject AS header_subject,hi.from_address AS header_from,hi.to_json AS header_to_json,
+ hi.header_date,hi.message_id AS header_message_id,
+ CASE WHEN hi.raw_key IS NULL THEN 0 ELSE 1 END AS header_available`;
 const MAIL_JOINS = `LEFT JOIN mail_extractions e ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
+ LEFT JOIN mail_identity hi ON hi.raw_key=s.raw_key AND hi.identity_version='${IDENTITY_VERSION}'
+   AND hi.status='complete' AND s.raw_state='present' AND hi.raw_sha256=s.raw_sha256
  LEFT JOIN gmail_messages g ON g.raw_key=s.raw_key AND s.source_kind='gmail'
  LEFT JOIN pst_messages p ON p.raw_key=s.raw_key AND s.source_kind='mailbox_export'`;
 const SELECT_MAIL = `SELECT ${MAIL_COLUMNS} FROM archive_sources s ${MAIL_JOINS}`;
@@ -161,8 +175,29 @@ const extractionCurrent = (row: MailRow) => row.extraction_current === 1;
 function resourceUri(base: string, id: string, kind: string) {
   return new URL(`/api/mail/${encodeURIComponent(id)}/${kind}`, base).href;
 }
-function metadata(row: MailRow) {
-  return row.metadata_json ? (JSON.parse(row.metadata_json) as Record<string, unknown>) : null;
+/** Extraction metadata, or else the header fields of the identity row: a mail whose
+ * extraction is pending, blocked or failed still shows its subject and sender
+ * (ADR 0007). The header subject has its encoded words decoded here. */
+function metadata(row: MailRow): {
+  metadata: Record<string, unknown> | null;
+  metadata_source: "mime" | "headers" | null;
+} {
+  if (row.metadata_json)
+    return {
+      metadata: JSON.parse(row.metadata_json) as Record<string, unknown>,
+      metadata_source: "mime",
+    };
+  if (!row.header_available) return { metadata: null, metadata_source: null };
+  return {
+    metadata: {
+      subject: row.header_subject === null ? null : decodeWords(row.header_subject),
+      from: row.header_from === null ? null : { address: row.header_from },
+      to: (JSON.parse(row.header_to_json ?? "[]") as string[]).map((address) => ({ address })),
+      date: row.header_date,
+      messageId: row.header_message_id,
+    },
+    metadata_source: "headers",
+  };
 }
 function summary(row: MailRow) {
   return {
@@ -204,7 +239,7 @@ function summary(row: MailRow) {
     },
     size_estimate: row.raw_size,
     extraction: { status: row.status ?? "pending", failure_code: row.failure_code },
-    metadata: metadata(row),
+    ...metadata(row),
     ...copyFields(row),
   };
 }
@@ -224,7 +259,7 @@ export async function readMail(
   requireRead(principal);
   const row = await mailRow(env, id);
   const data = summary(row);
-  if (format === "minimal") return { ...data, metadata: undefined };
+  if (format === "minimal") return { ...data, metadata: undefined, metadata_source: undefined };
   if (format === "metadata") return data;
   if (format === "raw")
     return { ...data, raw: { file_uri: resourceUri(base, id, "raw"), inline: false } };
@@ -1062,7 +1097,9 @@ export async function readMailThread(
   const anchor = args.message_id ?? args.thread_id;
   if (!anchor) throw new MailReadError("thread_selector_required");
   const row = await mailRow(env, anchor);
-  const meta = metadata(row);
+  // Thread links follow extraction headers only, as the other members' links do.
+  const read = metadata(row);
+  const meta = read.metadata_source === "mime" ? read.metadata : null;
   const messageId = meta?.["messageId"];
   const reply = meta?.["inReplyTo"];
   const limit = args.max_messages ?? 20;

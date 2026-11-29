@@ -102,7 +102,22 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         params.pipelineVersion === "catalog-v1"
           ? "record-catalog-failure-v1"
           : "record-mime-failure-v1";
-      await step.do(failureStep, retry, () => redacted(() => failProcessing(session, params)));
+      const failed = await step.do(failureStep, retry, () =>
+        redacted(() => failProcessing(session, params)),
+      );
+      // A failed outcome is notified too (ADR 0007). Routing reads the failed job itself,
+      // so this step only spares the wait for the next scheduled pass.
+      if (failed && params.pipelineVersion === "mime-v1") {
+        try {
+          await step.do("dispatch-routing-failure-v1", { ...retry, timeout: "3 minutes" }, () =>
+            redacted(() =>
+              dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
+            ),
+          );
+        } catch {
+          console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
+        }
+      }
       throw new NonRetryableError("Mail processing failed");
     }
     // Routing cannot turn a successfully archived/extracted message into a MIME failure.

@@ -253,12 +253,13 @@ async function recordProblem(
     WHERE raw_key = ? AND pipeline_version = ? AND instance_id = ?
       AND state IN ('pending', 'running')`)
     .bind(code, now, terminal ? 1 : 0, job.raw_key, job.pipeline_version, job.instance_id);
-  if (terminal)
-    await db.batch([
-      update,
-      processingEvent(db, job.raw_key, job.instance_id, "email.processing_failed", now, "failed"),
-    ]);
-  else await update.run();
+  const [result] = terminal
+    ? await db.batch([
+        update,
+        processingEvent(db, job.raw_key, job.instance_id, "email.processing_failed", now, "failed"),
+      ])
+    : [await update.run()];
+  return result?.meta.changes ?? 0;
 }
 
 async function dispatchJob(
@@ -472,17 +473,23 @@ export async function completeProcessing(db: D1DatabaseSession, params: Processi
   }
 }
 
-export async function failProcessing(db: D1DatabaseSession, params: ProcessingParams) {
+/** Records this attempt's failure. True when the job now ends `failed` under this
+ * attempt, so a superseded or completed attempt never acts on a failure. */
+export async function failProcessing(
+  db: D1DatabaseSession,
+  params: ProcessingParams,
+): Promise<boolean> {
+  const instanceId = processingInstanceId(params.rawKey, params.attempt, params.pipelineVersion);
   const job = await readProcessingJob(db, params.rawKey, params.pipelineVersion);
-  if (
-    job?.instance_id === processingInstanceId(params.rawKey, params.attempt, params.pipelineVersion)
-  ) {
-    await recordProblem(
+  if (job?.instance_id !== instanceId) return false;
+  if (job.state === "failed") return true;
+  return (
+    (await recordProblem(
       db,
       job,
       params.pipelineVersion === "catalog-v1" ? "catalog_failed" : "workflow_failed",
       true,
       Date.now(),
-    );
-  }
+    )) === 1
+  );
 }

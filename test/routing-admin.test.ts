@@ -93,6 +93,7 @@ describe("authenticated routing controls", () => {
   });
   it("connects unresolved classification to a disabled-by-default policy", async () => {
     const source = {
+      basis: "mime" as const,
       rawKey: "synthetic",
       messageId: "mail_synthetic",
       rawSha256: "a".repeat(64),

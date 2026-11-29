@@ -248,6 +248,16 @@ the body is listed among them with `body_text_part: true` and its declared `char
 ([large text parts](mime-extraction.md#large-text-parts)); its bytes are in that
 charset, which is not necessarily UTF-8.
 
+A message's `metadata` holds its extraction's selected headers, with
+`metadata_source: "mime"`. A message without extraction metadata, such as one whose
+extraction is pending, blocked or failed, returns the header fields of its current
+original's complete `identity-v2` row instead, with `metadata_source: "headers"`:
+`subject` (encoded words decoded; collapsed whitespace, cut at 4,096 characters before
+decoding), `from: {address}`, `to: [{address}]` (lowercased, unique and sorted, at most
+100), `date` and `messageId` (without angle brackets). Without either, both are `null`
+([ADR 0007](adr/0007-notify-failed-mime-processing.md)). Thread links still follow
+extraction headers only. The `minimal` format omits both fields.
+
 Inline bodies, `read_attachment_supported`, `read_attachment` and the body, text,
 attachment and conversion downloads use only a current extraction: status `complete`,
 original `present` in the catalog, and the extraction's original SHA-256 equal to the

@@ -242,6 +242,9 @@ establish production delivery.
       destination at the relay does not notify the mail held while there was none
       (owner, 2026-11-28 16:54 UTC). See
       [notification cutoff](routing-dispatch.md#notification-cutoff).
+- [x] Notify live mail at its MIME outcome, and always notify a failure
+      ([ADR 0007](adr/0007-notify-failed-mime-processing.md)). See
+      [failed MIME processing](routing-dispatch.md#failed-mime-processing).
 - [x] Fence the active generic destination by generation, drain old uncertainty
       before activation, and preserve stable operation identity across revisions.
 - [x] Implement authenticated dispatch, stable idempotency keys, an outbox,
