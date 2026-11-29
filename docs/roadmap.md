@@ -99,7 +99,9 @@ establish production delivery.
       and verified (120 of 120 imported, 2022-07-16..2026-11-28, 2026-11-28); the devsoc
       Workspace account is done and verified (712 of 712 imported,
       2025-03-26..2026-11-28, 2026-11-28; its Google Group archive is not imported, as
-      all 49 of its messages are in the mailbox, owner). Left: the owner's other Google
+      all 49 of its messages are in the mailbox, owner); takuk.me is done and verified
+      (91 of 91 imported, 2026-01-21..2026-11-29, 2026-11-29; 74 were already in fumi
+      and are kept as copies, owner). Left: the owner's other Google
       accounts, once they are exported (owner, 2026-11-28); then
       delete the Takeout exports from R2 and the upload token (owner approves the
       destroy).
