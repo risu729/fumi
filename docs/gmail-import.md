@@ -568,19 +568,20 @@ namespace is `gmail-` plus the first 24 hex digits of the SHA-256 of the address
   [MIME extraction](mime-extraction.md) input limit: their extraction is `blocked`
   with `input_too_large` and their job `failed` with `workflow_failed`, and the
   originals are stored. The count agrees with the 712 messages counted in the export.
-- takuk.me (`gmail-79fb53efc410d26864f7ea94`; the owner's go 2026-11-29 14:00 UTC):
-  the export came from Drive, and before importing it was scanned with fumi's own
-  splitter and identity parser without reading content. All 91 entries have both Gmail
-  headers and a Message-ID, and every Gmail ID agrees with its `From_` date. Of the 91,
-  74 were already in fumi with the same Message-ID, From address and DKIM body hashes
-  (61 only from the main account's run, 9 from that run and live capture, 4 only from
-  live capture); the other 17 (2026-01-21..2026-01-24) were not. The owner chose to
-  import all 91 rather than skip the 74, so this account keeps its own copies, labels
-  and threads ([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)), and
-  copy grouping is to collapse those copies in reads. The uploaded object's SHA-256 read
-  back from R2 equals the extracted mbox's. `GMAIL_TAKEOUT_CONFIG` was replaced at
-  14:01 UTC. The run is `complete` with no stop code, and `next_offset` equals
-  `total_bytes`. The 91 entries have 91 distinct Gmail IDs (1,632,324 raw bytes,
+- takuk.me (`gmail-79fb53efc410d26864f7ea94`; the owner's go 2026-11-29 14:00 UTC): the
+  export came from Drive, and before importing it was scanned with fumi's own splitter
+  and identity parser without reading content. All 91 entries have both Gmail headers
+  and a Message-ID, and every Gmail ID agrees with its `From_` date. Of the 91, 74 were
+  already in fumi with the same Message-ID, From address and DKIM body hashes (61 only
+  from the main account's run, 9 from that run and live capture, 4 only from live
+  capture); the other 17 (2026-01-21..2026-01-24) were not. The owner chose to import
+  all 91 rather than skip the 74, so this account keeps its own copies, labels and
+  threads ([ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)), and copy
+  grouping collapses those copies in reads: at 14:15 UTC all 91 had a `message_id_dkim`
+  identity, and exactly those 74 share a group with an earlier copy. The uploaded
+  object's SHA-256 read back from R2 equals the extracted mbox's. `GMAIL_TAKEOUT_CONFIG`
+  was replaced at 14:01 UTC. The run is `complete` with no stop code, and `next_offset`
+  equals `total_bytes`. The 91 entries have 91 distinct Gmail IDs (1,632,324 raw bytes,
   largest 99,200); `gmail_messages` holds 91 rows for the namespace (62 threads,
   imported 14:06:18..14:07:30 UTC) and `gmail_takeout_labels` 91 for the run. All 91
   have a complete `mime-v1` extraction and a complete processing job. The count agrees
