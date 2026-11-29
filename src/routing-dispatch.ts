@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { ROUTING_LIMITS } from "./routing.ts";
 import type { RoutingMetadata, ShadowDecision } from "./routing.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { inboundMessageId } from "./mail-read.ts";
@@ -23,10 +24,17 @@ import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./scan-schedule
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
 
 export interface RoutingDispatchSource {
+  /** What the source is routed on. `mime`: a complete current extraction. `failed`: its
+   * MIME processing ended `failed` (ADR 0007); it is always notified, with no rules,
+   * owners, classifier or gate. `frozen`: a failure notification that was already sent
+   * at least once keeps retrying its own frozen identity. */
+  basis: "mime" | "failed" | "frozen";
   rawKey: string;
   /** The `read_email` ID of this live message, `mail_<ingestId>`. */
   messageId: string;
   rawSha256: string;
+  /** The extraction's `updated_at`, or minus the failed job's `updated_at` for a
+   * `failed` source, so the two can never compare equal. */
   extractionUpdatedAt: number;
   receivedAt: string | null;
   metadata: RoutingMetadata;
@@ -127,11 +135,30 @@ interface SourceRow {
 }
 type Session = D1DatabaseSession;
 const LIMIT = 3;
+/** Live mail that may notify, with its original present. */
+const LIVE_SOURCE_SQL = `s.raw_state='present' AND s.source_kind='email_routing' AND s.notify_events=1`;
 /** Complete current MIME sources of live mail that may notify. */
-const DISPATCH_SOURCE_SQL = `e.extractor_version='mime-v1' AND e.status='complete' AND s.raw_state='present'
-      AND s.source_kind='email_routing' AND s.notify_events=1 AND s.raw_sha256=e.raw_sha256`;
+const DISPATCH_SOURCE_SQL = `e.extractor_version='mime-v1' AND e.status='complete' AND ${LIVE_SOURCE_SQL} AND s.raw_sha256=e.raw_sha256`;
 /** No job row, or one for other bytes, another extraction or an older configuration. */
 const STALE_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=e.raw_sha256 OR j.extraction_updated_at!=e.updated_at OR j.revision<?`;
+const COMPLETE_EXTRACTION_SQL = `EXISTS(SELECT 1 FROM mail_extractions x WHERE x.raw_key=s.raw_key
+      AND x.extractor_version='mime-v1' AND x.status='complete' AND x.raw_sha256=s.raw_sha256)`;
+/** Live mail whose MIME processing ended in failure (ADR 0007): its `mime-v1` job is
+ * `failed` and it has no complete current extraction. A job still `pending` or `running`
+ * is not an outcome yet, so it never notifies early. */
+const FAILED_SOURCE_SQL = `p.pipeline_version='mime-v1' AND p.state='failed' AND ${LIVE_SOURCE_SQL}
+      AND s.raw_sha256 IS NOT NULL AND NOT ${COMPLETE_EXTRACTION_SQL}`;
+/** A failed source's job records minus the failed job's `updated_at`. */
+const STALE_FAILED_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=s.raw_sha256 OR j.extraction_updated_at!=-p.updated_at OR j.revision<?`;
+/** The `manifest_key` of a failure notification's outbox row: there is no manifest. */
+const FAILED_MANIFEST = "mime-v1:failed";
+/** The one classification of a failure notification. */
+const FAILURE_RESOLUTION: RoutingFallback = {
+  outcome: "review",
+  category: null,
+  urgent: false,
+  evidenceCode: "extraction_failed",
+};
 const LEASE = 180_000;
 const MAX_ATTEMPTS = 5;
 const MAX_RECONCILIATIONS = 5;
@@ -144,12 +171,49 @@ function webhookRetryDelay(attempts: number) {
 }
 const reasonPattern = /^[a-z][a-z0-9_]{0,63}$/;
 const fieldText = v.pipe(v.string(), v.maxLength(4096));
-const mailbox = v.object({ address: fieldText });
+// postal-mime keeps a group (`To: undisclosed-recipients:;`) as {name, group} without an
+// address. The extraction bounds the whole metadata to 32 KiB, and recipients are cut to
+// what the router's field bound holds instead of rejecting the source.
+const mailbox = v.object({
+  address: v.optional(v.string()),
+  group: v.optional(v.array(v.object({ address: v.optional(v.string()) }))),
+});
 const metadataSchema = v.object({
   subject: v.nullable(fieldText),
   from: v.nullable(mailbox),
-  to: v.pipe(v.array(mailbox), v.maxLength(32)),
+  to: v.array(mailbox),
 });
+/** Addresses in order, with a group's members in its place. */
+function addressList(entries: readonly v.InferOutput<typeof mailbox>[]): string[] {
+  return entries.flatMap((entry) =>
+    entry.address !== undefined
+      ? [entry.address]
+      : (entry.group ?? []).flatMap((member) =>
+          member.address === undefined ? [] : [member.address],
+        ),
+  );
+}
+const encoder = new TextEncoder();
+/** The first recipients whose comma-joined list fits the router's field bound; an
+ * address over the bound on its own is left out. */
+function boundedRecipients(addresses: readonly string[]): string {
+  const kept: string[] = [];
+  let bytes = 0;
+  for (const address of addresses) {
+    const size = encoder.encode(address).byteLength;
+    if (size > ROUTING_LIMITS.fieldBytes) continue;
+    const next = bytes + size + (kept.length ? 1 : 0);
+    if (next > ROUTING_LIMITS.fieldBytes) break;
+    kept.push(address);
+    bytes = next;
+  }
+  return kept.join(",");
+}
+function boundedAddress(address: string | undefined): string {
+  return address !== undefined && encoder.encode(address).byteLength <= ROUTING_LIMITS.fieldBytes
+    ? address
+    : "";
+}
 const fallbackSchema = v.strictObject({
   outcome: v.picklist(["review", "ignore", "hold"]),
   category: v.nullable(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_-]{0,63}$/))),
@@ -284,36 +348,51 @@ export async function routingOperationId(rawKey: string, lane: string): Promise<
   return dispatchDigest(JSON.stringify(["fumi-routing-v1", rawKey, lane]));
 }
 
+interface FailedSourceRow {
+  raw_key: string;
+  raw_sha256: string;
+  updated_at: number;
+  received_at: string | null;
+  receipt_snapshot: string | null;
+  external_id: string;
+}
+/** The SMTP envelope only from a receipt tied to these exact original bytes. */
+function trustedEnvelope(row: {
+  raw_key: string;
+  raw_sha256: string;
+  received_at: string | null;
+  receipt_snapshot: string | null;
+}): RoutingDispatchSource["envelope"] {
+  if (!row.receipt_snapshot || row.receipt_snapshot.length > 16 * 1024) return null;
+  const receipt = parseReceipt(JSON.parse(row.receipt_snapshot) as unknown);
+  return receipt?.archive.status === "stored" &&
+    receipt.archive.key === row.raw_key &&
+    receipt.archive.sha256 === row.raw_sha256 &&
+    receipt.receivedAt === row.received_at
+    ? receipt.envelope
+    : null;
+}
+
 async function source(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
   const row = await db
     .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,e.metadata_json,e.attachment_count,
     e.body_json_key,e.body_text_key,e.manifest_key,s.received_at,s.receipt_snapshot,s.external_id
     FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
-    WHERE e.raw_key=? AND e.extractor_version='mime-v1' AND e.status='complete' AND s.raw_state='present'
-    AND s.source_kind='email_routing' AND s.notify_events=1 AND s.raw_sha256=e.raw_sha256`)
+    WHERE e.raw_key=? AND ${DISPATCH_SOURCE_SQL}`)
     .bind(rawKey)
     .first<SourceRow>();
-  if (!row || row.metadata_json.length > 32 * 1024) return null;
+  if (!row) return failedSource(db, rawKey);
+  if (row.metadata_json.length > 32 * 1024) return null;
   try {
     const parsed = v.parse(metadataSchema, JSON.parse(row.metadata_json) as unknown);
     const metadata: RoutingMetadata = {
       subject: parsed.subject ?? "",
-      from: parsed.from?.address ?? "",
-      to: parsed.to.map((address) => address.address).join(","),
+      from: boundedAddress(parsed.from?.address),
+      to: boundedRecipients(addressList(parsed.to)),
       hasAttachments: row.attachment_count > 0,
     };
-    let envelope: RoutingDispatchSource["envelope"] = null;
-    if (row.receipt_snapshot && row.receipt_snapshot.length <= 16 * 1024) {
-      const receipt = parseReceipt(JSON.parse(row.receipt_snapshot) as unknown);
-      if (
-        receipt?.archive.status === "stored" &&
-        receipt.archive.key === row.raw_key &&
-        receipt.archive.sha256 === row.raw_sha256 &&
-        receipt.receivedAt === row.received_at
-      )
-        envelope = receipt.envelope;
-    }
     return {
+      basis: "mime",
       rawKey: row.raw_key,
       messageId: inboundMessageId(row.external_id),
       rawSha256: row.raw_sha256,
@@ -324,7 +403,37 @@ async function source(db: Session, rawKey: string): Promise<RoutingDispatchSourc
       bodyJsonKey: row.body_json_key,
       bodyTextKey: row.body_text_key,
       manifestKey: row.manifest_key,
-      envelope,
+      envelope: trustedEnvelope(row),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** A live source whose MIME processing failed. It carries no message metadata: a
+ * failure notification consults no rule, and no lane reads its content. */
+async function failedSource(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
+  const row = await db
+    .prepare(`SELECT s.raw_key,s.raw_sha256,p.updated_at,s.received_at,s.receipt_snapshot,s.external_id
+    FROM processing_jobs p JOIN archive_sources s ON s.raw_key=p.raw_key
+    WHERE p.raw_key=? AND ${FAILED_SOURCE_SQL}`)
+    .bind(rawKey)
+    .first<FailedSourceRow>();
+  if (!row) return null;
+  try {
+    return {
+      basis: "failed",
+      rawKey: row.raw_key,
+      messageId: inboundMessageId(row.external_id),
+      rawSha256: row.raw_sha256,
+      extractionUpdatedAt: -row.updated_at,
+      receivedAt: row.received_at,
+      metadata: { subject: "", from: "", to: "", hasAttachments: false },
+      metadataJson: "{}",
+      bodyJsonKey: "",
+      bodyTextKey: null,
+      manifestKey: FAILED_MANIFEST,
+      envelope: trustedEnvelope(row),
     };
   } catch {
     return null;
@@ -762,23 +871,36 @@ async function currentFence(
   const current = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
   if (!current?.artifact.enabled || current.configurationSha256 !== config.configurationSha256)
     return false;
+  const fence = sourceFence(item);
   return !!(await db
-    .prepare(`SELECT 1 FROM routing_dispatch_control c JOIN mail_extractions e ON e.raw_key=?
-    JOIN routing_dispatch_jobs j ON j.raw_key=e.raw_key
-    JOIN archive_sources s ON s.raw_key=e.raw_key WHERE c.id=1 AND c.accepting=1 AND c.paused=0
-    AND c.configuration_sha256=? AND j.lease_token=? AND j.lease_until>?
-    AND e.extractor_version='mime-v1' AND e.status='complete' AND e.raw_sha256=? AND e.updated_at=? AND e.manifest_key=?
-    AND s.source_kind='email_routing' AND s.notify_events=1 AND s.raw_state='present' AND s.raw_sha256=e.raw_sha256`)
-    .bind(
-      item.rawKey,
-      config.configurationSha256,
-      token,
-      Date.now(),
-      item.rawSha256,
-      item.extractionUpdatedAt,
-      item.manifestKey,
-    )
+    .prepare(`SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
+    JOIN archive_sources s ON ${fence.sql} WHERE c.id=1 AND c.accepting=1 AND c.paused=0
+    AND c.configuration_sha256=? AND j.lease_token=? AND j.lease_until>?`)
+    .bind(item.rawKey, ...fence.binds, config.configurationSha256, token, Date.now())
     .first());
+}
+
+/** The join condition, on `archive_sources s` for job `j`, that the source routed is
+ * still the current one. A complete extraction must still be the one read; a failure
+ * must still be the failed job read, with no complete extraction since; a frozen
+ * failure notification needs only the same original bytes. */
+function sourceFence(item: RoutingDispatchSource): { sql: string; binds: (string | number)[] } {
+  const live = `s.raw_key=j.raw_key AND ${LIVE_SOURCE_SQL} AND s.raw_sha256=?`;
+  if (item.basis === "mime")
+    return {
+      sql: `${live} AND EXISTS(SELECT 1 FROM mail_extractions e WHERE e.raw_key=s.raw_key
+        AND e.extractor_version='mime-v1' AND e.status='complete' AND e.raw_sha256=s.raw_sha256
+        AND e.updated_at=? AND e.manifest_key=?)`,
+      binds: [item.rawSha256, item.extractionUpdatedAt, item.manifestKey],
+    };
+  if (item.basis === "failed")
+    return {
+      sql: `${live} AND EXISTS(SELECT 1 FROM processing_jobs p WHERE p.raw_key=s.raw_key
+        AND p.pipeline_version='mime-v1' AND p.state='failed' AND p.updated_at=?)
+        AND NOT ${COMPLETE_EXTRACTION_SQL}`,
+      binds: [item.rawSha256, -item.extractionUpdatedAt],
+    };
+  return { sql: live, binds: [item.rawSha256] };
 }
 
 async function attempt(
@@ -795,6 +917,8 @@ async function attempt(
   runtime: RoutingDispatchRuntime,
   budget: { remaining: number },
   resolution?: RoutingFallback,
+  /** A failure notification (ADR 0007) is sent without the notification gate. */
+  gated = true,
 ): Promise<Outbox["state"] | "held" | { state: "ignored"; evidenceCode: string }> {
   const operationId = await routingOperationId(item.rawKey, lane);
   let row = await db
@@ -922,8 +1046,9 @@ async function attempt(
       .run();
     return { state: "ignored" as const, evidenceCode };
   };
-  if (lane === "action") {
-    if (!resolution || !runtime.gateNotification) return "held";
+  if (lane === "action" && !resolution) return "held";
+  if (lane === "action" && gated && resolution) {
+    if (!runtime.gateNotification) return "held";
     const gate = v.parse(
       gateSchema,
       await boundedCallback(runtime.gateNotification(item, resolution, operationId)),
@@ -933,7 +1058,7 @@ async function attempt(
   }
   if (budget.remaining <= 0 || !(await currentFence(env, db, config, globalToken, item)))
     return "held";
-  if (lane === "action" && resolution && runtime.gateNotification) {
+  if (lane === "action" && gated && resolution && runtime.gateNotification) {
     const gate = v.parse(
       gateSchema,
       await boundedCallback(runtime.gateNotification(item, resolution, operationId)),
@@ -943,6 +1068,7 @@ async function attempt(
   }
   const token = crypto.randomUUID();
   const attemptExpiresAt = Date.now() + adapter.timeoutMs;
+  const fence = sourceFence(item);
   // The claim binds the exact row read above. A worker whose source lease
   // expired may still rebuild a never-attempted row: the bytes sent must be the
   // bytes whose hash D1 keeps for receipts and reconciliation, and the source and
@@ -952,10 +1078,8 @@ async function attempt(
     revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND request_sha256=?
     AND source_sha256=? AND extraction_updated_at=? AND manifest_key=? AND grant_fields_json=?
     AND state IN ('ready','retry','revoked') AND attempts<? AND NOT (${ATTEMPTED_WEBHOOK} AND generation<>?) AND EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-      JOIN mail_extractions e ON e.raw_key=j.raw_key JOIN archive_sources s ON s.raw_key=e.raw_key
-      WHERE c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?
-      AND e.extractor_version='mime-v1' AND e.status='complete' AND e.raw_sha256=? AND e.updated_at=? AND e.manifest_key=?
-      AND s.source_kind='email_routing' AND s.notify_events=1 AND s.raw_state='present' AND s.raw_sha256=e.raw_sha256)`)
+      JOIN archive_sources s ON ${fence.sql}
+      WHERE c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
     .bind(
       token,
       Date.now() + 30_000,
@@ -975,12 +1099,10 @@ async function attempt(
       MAX_ATTEMPTS,
       config.artifact.generation,
       item.rawKey,
+      ...fence.binds,
       globalToken,
       config.configurationSha256,
       Date.now(),
-      item.rawSha256,
-      item.extractionUpdatedAt,
-      item.manifestKey,
     )
     .run();
   if (claimed.meta.changes !== 1) return "held";
@@ -1047,7 +1169,6 @@ async function routeOne(
   runtime: RoutingDispatchRuntime,
   budget: { remaining: number },
 ) {
-  const decision = config.router.evaluate(item.metadata, "live");
   const now = runtime.now?.() ?? Date.now();
   const prior = await db
     .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
@@ -1067,11 +1188,36 @@ async function routeOne(
     );
     return;
   }
-  if (decision.status !== "shadow") {
-    await job(db, item, config.artifact.revision, "held", "invalid_metadata", now, token);
-    return;
+  // A failure notification that was sent at least once (ADR 0007) stays the source's one
+  // notification: it keeps retrying its own frozen body and identity, even after a later
+  // extraction completed or failed again.
+  const frozen = await db
+    .prepare(`SELECT source_sha256,extraction_updated_at FROM routing_dispatch_outbox
+    WHERE operation_id=? AND manifest_key=? AND attempts>0 AND state IN ('retry','revoked')`)
+    .bind(await routingOperationId(item.rawKey, "action"), FAILED_MANIFEST)
+    .first<{ source_sha256: string; extraction_updated_at: number }>();
+  let send = item;
+  // A failure's fixed classification skips the rules, the owners and the classifier.
+  let fixed: RoutingFallback | null = null;
+  let decision: ShadowDecision | null = null;
+  if (frozen) {
+    send = {
+      ...item,
+      basis: "frozen",
+      rawSha256: frozen.source_sha256,
+      extractionUpdatedAt: frozen.extraction_updated_at,
+      manifestKey: FAILED_MANIFEST,
+    };
+    fixed = FAILURE_RESOLUTION;
+  } else if (item.basis === "failed") fixed = FAILURE_RESOLUTION;
+  else {
+    decision = config.router.evaluate(item.metadata, "live");
+    if (decision.status !== "shadow") {
+      await job(db, item, config.artifact.revision, "held", "invalid_metadata", now, token);
+      return;
+    }
   }
-  for (const candidate of decision.candidates) {
+  for (const candidate of fixed ? [] : (decision?.candidates ?? [])) {
     if (candidate.mode !== "exclusive") continue;
     const adoption = config.adoptions.find(
       (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
@@ -1185,25 +1331,29 @@ async function routeOne(
     );
     return;
   }
-  let resolution: RoutingFallback =
-    decision.fallback.outcome === "review"
-      ? {
-          outcome: "review",
-          category: decision.fallback.category ?? null,
-          urgent: decision.fallback.urgent ?? false,
-          evidenceCode: "static_rule",
-        }
-      : {
-          outcome: decision.fallback.outcome === "ignore" ? "ignore" : "hold",
-          category: null,
-          urgent: false,
-          evidenceCode: "static_rule",
-        };
-  if (decision.fallback.outcome === "unresolved" && runtime.resolveFallback)
-    resolution = v.parse(
-      fallbackSchema,
-      await boundedCallback(runtime.resolveFallback(item, decision), 45_000),
-    );
+  let resolution: RoutingFallback | null = fixed;
+  if (!resolution && decision) {
+    resolution =
+      decision.fallback.outcome === "review"
+        ? {
+            outcome: "review",
+            category: decision.fallback.category ?? null,
+            urgent: decision.fallback.urgent ?? false,
+            evidenceCode: "static_rule",
+          }
+        : {
+            outcome: decision.fallback.outcome === "ignore" ? "ignore" : "hold",
+            category: null,
+            urgent: false,
+            evidenceCode: "static_rule",
+          };
+    if (decision.fallback.outcome === "unresolved" && runtime.resolveFallback)
+      resolution = v.parse(
+        fallbackSchema,
+        await boundedCallback(runtime.resolveFallback(item, decision), 45_000),
+      );
+  }
+  if (!resolution) throw new Error("Routing decision unavailable");
   if (resolution.outcome !== "review") {
     await job(
       db,
@@ -1221,11 +1371,12 @@ async function routeOne(
     db,
     config,
     token,
-    item,
+    send,
     "action",
     destination.id,
     destination.adapter,
-    destination.offerFields,
+    // A failure has no extracted content to grant: its notification carries no input.
+    fixed ? [] : destination.offerFields,
     {
       classification: {
         outcome: "review",
@@ -1237,6 +1388,7 @@ async function routeOne(
     runtime,
     budget,
     resolution,
+    fixed !== FAILURE_RESOLUTION,
   );
   if (typeof state !== "string") {
     await job(db, item, config.artifact.revision, "ignored", state.evidenceCode, now, token);
@@ -1294,6 +1446,20 @@ export async function repairRoutingDispatch(
   const fingerprint = String(config.artifact.revision);
   const window = sweep ? await openScan(db, "routing_dispatch", fingerprint, now) : FULL_SCAN;
   type Row = { raw_key: string; raw_sha256: string; updated_at: number };
+  /** Failed sources without a current job and (with `due`) their due retries. Failed
+   * jobs are few: the selection reads only `failed` rows of the processing_jobs state
+   * index. */
+  const failedRows = async (due: boolean) =>
+    (
+      await db
+        .prepare(`SELECT s.raw_key,s.raw_sha256,-p.updated_at AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at FROM processing_jobs p
+      CROSS JOIN archive_sources s ON s.raw_key=p.raw_key LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key
+      WHERE ${FAILED_SOURCE_SQL} AND COALESCE(j.lease_until,0)<=?
+      AND (${STALE_FAILED_JOB_SQL}${due ? " OR (j.state IN ('waiting','held') AND j.next_attempt_at<=?)" : ""})
+      ORDER BY COALESCE(j.next_attempt_at,0),s.raw_key LIMIT ?`)
+        .bind(Date.now(), config.artifact.revision, ...(due ? [now] : []), LIMIT)
+        .all<Row & { due_at: number }>()
+    ).results;
   let rows: Row[];
   let uncovered = 0;
   if (rawKey !== undefined) {
@@ -1309,6 +1475,18 @@ export async function repairRoutingDispatch(
         .bind(rawKey, Date.now(), config.artifact.revision, LIMIT)
         .all<Row>()
     ).results;
+    // The same hook runs after a MIME failure (ADR 0007).
+    if (!rows.length)
+      rows = (
+        await db
+          .prepare(`SELECT s.raw_key,s.raw_sha256,-p.updated_at AS updated_at FROM processing_jobs p
+      JOIN archive_sources s ON s.raw_key=p.raw_key LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key
+      WHERE p.raw_key=? AND ${FAILED_SOURCE_SQL} AND COALESCE(j.lease_until,0)<=?
+      AND (${STALE_FAILED_JOB_SQL} OR j.state IN ('waiting','held','ignored'))
+      LIMIT ?`)
+          .bind(rawKey, Date.now(), config.artifact.revision, LIMIT)
+          .all<Row>()
+      ).results;
   } else if (!sweep) {
     rows = (
       await db
@@ -1320,11 +1498,15 @@ export async function repairRoutingDispatch(
         .bind(Date.now(), config.artifact.revision, now, LIMIT)
         .all<Row>()
     ).results;
+    if (rows.length < LIMIT) rows.push(...(await failedRows(true)).slice(0, LIMIT - rows.length));
   } else {
     // The MIME Workflow dispatches each new source itself. A full pass (scan-schedule.ts)
     // looks for sources without a current job; due retries come from the indexed query
     // below, so they cannot keep a full pass from ever coming back below its limit.
-    rows = window.full
+    // Failed sources are few and are found through the processing_jobs state index on
+    // every pass, so a long full pass cannot keep a failure waiting for its notification.
+    const failed = await failedRows(false);
+    const full = window.full
       ? (
           await db
             .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
@@ -1335,19 +1517,31 @@ export async function repairRoutingDispatch(
             .all<Row>()
         ).results
       : [];
-    uncovered = rows.length;
+    // A full-pass source left out for a failure keeps the scan open for the next pass.
+    uncovered = failed.length + full.length > LIMIT ? LIMIT : full.length;
+    rows = [...failed, ...full].slice(0, LIMIT);
     if (rows.length < LIMIT) {
       const chosen = new Set(rows.map((row) => row.raw_key));
       const due = (
         await db
-          .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at FROM routing_dispatch_jobs j CROSS JOIN mail_extractions e ON e.raw_key=j.raw_key
+          .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,j.next_attempt_at AS due_at FROM routing_dispatch_jobs j CROSS JOIN mail_extractions e ON e.raw_key=j.raw_key
       CROSS JOIN archive_sources s ON s.raw_key=e.raw_key
       WHERE j.state IN ('waiting','held') AND j.next_attempt_at<=? AND j.lease_until<=? AND ${DISPATCH_SOURCE_SQL}
       ORDER BY j.next_attempt_at,e.raw_key LIMIT ?`)
           .bind(now, Date.now(), LIMIT)
-          .all<Row>()
+          .all<Row & { due_at: number }>()
       ).results;
-      rows.push(...due.filter((row) => !chosen.has(row.raw_key)).slice(0, LIMIT - rows.length));
+      // Due failures share the leftover slots with due extractions, oldest first, so held
+      // failures cannot take every slot from the full pass.
+      const merged = [...due, ...(await failedRows(true))].sort(
+        (a, b) => (a.due_at ?? 0) - (b.due_at ?? 0) || (a.raw_key < b.raw_key ? -1 : 1),
+      );
+      for (const row of merged) {
+        if (rows.length >= LIMIT) break;
+        if (chosen.has(row.raw_key)) continue;
+        chosen.add(row.raw_key);
+        rows.push(row);
+      }
     }
   }
   for (const row of rows) {

@@ -341,9 +341,57 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions"),
+    env.MAIL_CATALOG.prepare("DELETE FROM processing_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM archive_sources"),
   ]);
 });
+
+/** Ends a source's MIME processing: `failed` with the extraction `blocked` (its sha
+ * NULL, as `input_too_large` leaves it) or absent, or `running`, or `complete`. */
+async function processing(
+  rawKey: string,
+  state: "failed" | "running" | "complete",
+  extraction: "blocked" | "absent" | "complete" = state === "complete" ? "complete" : "absent",
+  updatedAt = clock,
+) {
+  await env.MAIL_CATALOG.batch([
+    env.MAIL_CATALOG.prepare(`INSERT INTO processing_jobs(raw_key,pipeline_version,attempt,instance_id,state,
+      created_at,updated_at,next_check_at,completed_at,failure_code) VALUES(?,'mime-v1',0,?,?,?,?,0,?,?)
+      ON CONFLICT(raw_key,pipeline_version) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at,
+      completed_at=excluded.completed_at,failure_code=excluded.failure_code`).bind(
+      rawKey,
+      `instance-${rawKey}`,
+      state,
+      updatedAt,
+      updatedAt,
+      state === "complete" ? updatedAt : null,
+      state === "failed" ? "workflow_failed" : null,
+    ),
+    extraction === "complete"
+      ? env.MAIL_CATALOG.prepare(`INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,
+          instance_id,status,metadata_json,attachments_json,body_json_key,body_text_key,manifest_key,updated_at)
+          VALUES(?,'mime-v1',?,100,'retry','complete',?,'[]',?,?,?,?) ON CONFLICT(raw_key,extractor_version)
+          DO UPDATE SET status='complete',failure_code=NULL,raw_sha256=excluded.raw_sha256,
+          metadata_json=excluded.metadata_json,updated_at=excluded.updated_at`).bind(
+          rawKey,
+          rawSha,
+          JSON.stringify({
+            subject: "合成の確認",
+            from: { address: "header@example.invalid" },
+            to: [{ address: "spoofed@example.invalid" }],
+          }),
+          `${rawKey}.body`,
+          `derived/${rawKey.split("/")[2]}/text`,
+          `derived/${rawKey.split("/")[2]}/manifest`,
+          updatedAt,
+        )
+      : extraction === "blocked"
+        ? env.MAIL_CATALOG.prepare(
+            "UPDATE mail_extractions SET status='blocked',failure_code='input_too_large',raw_sha256=NULL,updated_at=? WHERE raw_key=?",
+          ).bind(updatedAt, rawKey)
+        : env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(rawKey),
+  ]);
+}
 
 describe("durable routing dispatch in workerd", () => {
   it.each(["uncertain", "handled"] as const)(
@@ -2135,5 +2183,278 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       false,
     );
     expect(receipt.result).toBe("uncertain");
+  });
+
+  describe("failed MIME processing (ADR 0007)", () => {
+    function failureSetup(status = 200) {
+      const sent: { id: string | null; body: string }[] = [];
+      let reply = status;
+      const gate = vi.fn(async () => ({ outcome: "ignore" as const, evidenceCode: "synthetic" }));
+      const classify = vi.fn();
+      const run: RoutingDispatchRuntime = {
+        ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+          sent.push({ id: request.headers.get("webhook-id"), body: await request.clone().text() });
+          return new Response(null, { status: reply });
+        }),
+        gateNotification: gate,
+        resolveFallback: classify,
+      };
+      return {
+        sent,
+        gate,
+        classify,
+        run,
+        reply: (value: number) => {
+          reply = value;
+        },
+      };
+    }
+    async function failureConfig() {
+      // The owner and an ignore-everything rule both match this mail once it is extracted.
+      const config = await withOwner(artifact());
+      const rules = JSON.parse(config.routing.configJson) as { rules: unknown[] };
+      rules.rules = [{ id: "synthetic-ignore", priority: 1, match: "true", outcome: "ignore" }];
+      config.routing.configJson = JSON.stringify(rules);
+      config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+      config.destination.offerFields = [];
+      await configure(config);
+      return config;
+    }
+    async function jobRow(rawKey: string) {
+      return env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(rawKey)
+        .first();
+    }
+
+    it.each(["blocked", "absent"] as const)(
+      "always notifies a failure once, with the extraction %s, without rules, owners, classifier or gate",
+      async (extraction) => {
+        await failureConfig();
+        const item = await source();
+        await processing(item.rawKey, "failed", extraction);
+        const owner = service("handled");
+        const setup = failureSetup();
+        const run = {
+          ...setup.run,
+          transport: { ...setup.run.transport!, rpcServices: { owner: owner.binding } },
+        };
+        await dispatchRoutingSource(env, item.rawKey, run);
+        expect(setup.sent).toHaveLength(1);
+        const operationId = await routingOperationId(item.rawKey, "action");
+        expect(setup.sent[0]!.id).toBe(operationId);
+        expect(JSON.parse(setup.sent[0]!.body)).toMatchObject({
+          kind: "notification",
+          messageId: "mail_synthetic-0001",
+          classification: {
+            outcome: "review",
+            category: null,
+            urgent: false,
+            evidenceCode: "extraction_failed",
+          },
+          input: {},
+        });
+        expect(owner.requests).toHaveLength(0);
+        expect(setup.gate).not.toHaveBeenCalled();
+        expect(setup.classify).not.toHaveBeenCalled();
+        expect(await jobRow(item.rawKey)).toEqual({ state: "complete", failure_code: null });
+        // A later scheduled pass and a completed retry of the extraction send nothing more.
+        await repairRoutingDispatch(env, run, undefined, true);
+        clock += 1000;
+        await processing(item.rawKey, "complete", "complete", clock);
+        await repairRoutingDispatch(env, run);
+        await dispatchRoutingSource(env, item.rawKey, run);
+        expect(setup.sent).toHaveLength(1);
+        expect(owner.requests).toHaveLength(0);
+        expect(await jobRow(item.rawKey)).toEqual({
+          state: "complete",
+          failure_code: "prior_routing_outcome",
+        });
+      },
+    );
+    it("never notifies while MIME processing is still running", async () => {
+      await failureConfig();
+      const item = await source();
+      await processing(item.rawKey, "running");
+      const setup = failureSetup();
+      await dispatchRoutingSource(env, item.rawKey, setup.run);
+      await repairRoutingDispatch(env, setup.run, undefined, true);
+      await repairRoutingDispatch(env, setup.run);
+      expect(setup.sent).toHaveLength(0);
+      expect(await jobRow(item.rawKey)).toBeNull();
+    });
+    it("finds a failure on every scheduled pass, not only on a full pass", async () => {
+      await failureConfig();
+      const item = await source();
+      const setup = failureSetup();
+      await processing(item.rawKey, "running");
+      // A full pass finds nothing new and closes the scan for an hour.
+      await repairRoutingDispatch(env, setup.run, undefined, true);
+      await processing(item.rawKey, "failed");
+      clock += 300_000;
+      await repairRoutingDispatch(env, setup.run, undefined, true);
+      expect(setup.sent).toHaveLength(1);
+    });
+    it("keeps retrying an attempted failure notification after the extraction completes", async () => {
+      await failureConfig();
+      const item = await source();
+      await processing(item.rawKey, "failed");
+      const owner = service("handled");
+      const setup = failureSetup(503);
+      const run = {
+        ...setup.run,
+        transport: { ...setup.run.transport!, rpcServices: { owner: owner.binding } },
+      };
+      await repairRoutingDispatch(env, run, undefined, true);
+      expect(setup.sent).toHaveLength(1);
+      expect((await rows())[0]).toMatchObject({ state: "retry", attempts: 1 });
+      clock += 1000;
+      await processing(item.rawKey, "complete", "complete", clock);
+      setup.reply(200);
+      clock += 3_600_000;
+      await repairRoutingDispatch(env, run);
+      // The same webhook-id and body: the receiver deduplicates it as one notification.
+      expect(setup.sent).toHaveLength(2);
+      expect(setup.sent[1]).toEqual(setup.sent[0]);
+      expect((await rows())[0]).toMatchObject({ state: "accepted", attempts: 2 });
+      expect(owner.requests).toHaveLength(0);
+      expect(await jobRow(item.rawKey)).toEqual({ state: "complete", failure_code: null });
+    });
+    it("routes a completed retry normally when the failure notification was never sent", async () => {
+      const config = await failureConfig();
+      config.destination = null as never;
+      await configure(config);
+      const item = await source();
+      await processing(item.rawKey, "failed");
+      const owner = service("handled");
+      const setup = failureSetup();
+      const run = {
+        ...setup.run,
+        transport: { ...setup.run.transport!, rpcServices: { owner: owner.binding } },
+      };
+      await repairRoutingDispatch(env, run, undefined, true);
+      expect(await jobRow(item.rawKey)).toEqual({
+        state: "held",
+        failure_code: "notification_not_configured",
+      });
+      expect(owner.requests).toHaveLength(0);
+      clock += 1000;
+      await processing(item.rawKey, "complete", "complete", clock);
+      await dispatchRoutingSource(env, item.rawKey, run);
+      // The extracted mail now follows its rules: the owner claims it.
+      expect(owner.requests).toHaveLength(1);
+      expect(await jobRow(item.rawKey)).toEqual({ state: "complete", failure_code: null });
+    });
+    it("follows the received-after cutoff", async () => {
+      const config = await failureConfig();
+      config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
+      await configure(config);
+      const item = await source();
+      await processing(item.rawKey, "failed");
+      const setup = failureSetup();
+      await dispatchRoutingSource(env, item.rawKey, setup.run);
+      expect(setup.sent).toHaveLength(0);
+      expect(await jobRow(item.rawKey)).toEqual({
+        state: "ignored",
+        failure_code: "received_before_cutoff",
+      });
+    });
+    it("does not send a failure notification once a retry has completed the extraction", async () => {
+      await failureConfig();
+      const item = await source();
+      await processing(item.rawKey, "failed");
+      const setup = failureSetup();
+      // The retry completes between the routing read and the send claim.
+      const race = raceOnce("UPDATE routing_dispatch_outbox SET state='sending'", () =>
+        processing(item.rawKey, "complete", "complete", clock + 1),
+      );
+      await dispatchRoutingSource({ ...env, MAIL_CATALOG: race.catalog }, item.rawKey, setup.run);
+      expect(race.raced()).toBe(true);
+      expect(setup.sent).toHaveLength(0);
+    });
+    it("sends a failure without input to a destination that grants content fields", async () => {
+      const config = artifact();
+      config.destination.offerFields = ["subject", "text"];
+      await configure(config);
+      const item = await source();
+      await processing(item.rawKey, "failed");
+      const destination = service();
+      await dispatchRoutingSource(env, item.rawKey, runtime({ "active-a": destination.binding }));
+      expect(destination.requests).toHaveLength(1);
+      expect(destination.requests[0]).toMatchObject({
+        input: {},
+        classification: { evidenceCode: "extraction_failed" },
+      });
+    });
+    it("lets held failures share only the leftover slots of a scheduled pass", async () => {
+      const config: Artifact = artifact();
+      config.destination = null;
+      await configure(config);
+      for (const index of [1, 2, 3, 4]) {
+        // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic setup.
+        const item = await source(index);
+        // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic setup.
+        await processing(item.rawKey, "failed");
+      }
+      const run = runtime({});
+      // The first passes give each failure its held job.
+      await repairRoutingDispatch(env, run, undefined, true);
+      clock += 300_000;
+      await repairRoutingDispatch(env, run, undefined, true);
+      const late = await source(5);
+      clock += FULL_SCAN_INTERVAL;
+      await repairRoutingDispatch(env, run, undefined, true);
+      expect(
+        await env.MAIL_CATALOG.prepare(
+          "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+        )
+          .bind(late.rawKey)
+          .first(),
+      ).toEqual({ state: "held", failure_code: "notification_not_configured" });
+    });
+  });
+
+  describe("recipient lists the router once rejected", () => {
+    it("routes more than 32 recipients and a group instead of holding them", async () => {
+      const config = artifact();
+      config.destination.offerFields = ["to"];
+      await configure(config);
+      const many = await source(1);
+      const recipients = Array.from({ length: 300 }, (_, index) => ({
+        address: `recipient-${index}@example.invalid`,
+      }));
+      await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET metadata_json=? WHERE raw_key=?")
+        .bind(JSON.stringify({ subject: "合成", from: null, to: recipients }), many.rawKey)
+        .run();
+      // postal-mime keeps `To: undisclosed-recipients:;` as a group without an address.
+      const group = await source(2);
+      await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET metadata_json=? WHERE raw_key=?")
+        .bind(
+          JSON.stringify({
+            subject: "合成",
+            from: { name: "", group: [] },
+            to: [
+              { name: "undisclosed-recipients", group: [] },
+              { name: "list", group: [{ address: "member@example.invalid" }] },
+            ],
+          }),
+          group.rawKey,
+        )
+        .run();
+      const destination = service();
+      const run = runtime({ "active-a": destination.binding });
+      await repairRoutingDispatch(env, run);
+      expect(destination.requests).toHaveLength(2);
+      const byId = new Map(destination.requests.map((request) => [request.operationId, request]));
+      const to = (
+        byId.get(await routingOperationId(many.rawKey, "action"))!.input as { to: string }
+      ).to;
+      expect(new TextEncoder().encode(to).byteLength).toBeLessThanOrEqual(4096);
+      expect(to.startsWith("recipient-0@example.invalid,recipient-1@example.invalid,")).toBe(true);
+      expect(byId.get(await routingOperationId(group.rawKey, "action"))!.input).toEqual({
+        to: "member@example.invalid",
+      });
+    });
   });
 });

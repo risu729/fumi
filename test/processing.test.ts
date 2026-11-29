@@ -629,6 +629,21 @@ describe("mail processing Workflows in workerd", () => {
     ).toEqual({ status: "blocked", failure_code: "source_missing" });
   });
 
+  it("dispatches routing for a failed extraction of live mail (ADR 0007)", async () => {
+    const source = await putSource(true);
+    await notifyingSource(source);
+    await env.MAIL_ARCHIVE.delete(source.key);
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    // Without a routing configuration the dispatch itself is disabled, but it runs.
+    expect(await instance.waitForStepResult({ name: "dispatch-routing-failure-v1" })).toEqual({
+      status: "disabled",
+      processed: 0,
+    });
+    // The failure was recorded first.
+    expect(await job(source.key)).toMatchObject({ state: "failed" });
+  });
+
   it("retries the extraction step without creating another processing job", async () => {
     const source = await putSource();
     await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);

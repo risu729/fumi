@@ -68,9 +68,58 @@ beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
 });
 beforeEach(async () => {
-  await env.MAIL_CATALOG.exec("DELETE FROM mail_extractions; DELETE FROM archive_sources;");
+  await env.MAIL_CATALOG.exec(
+    "DELETE FROM mail_extractions; DELETE FROM mail_identity; DELETE FROM archive_sources;",
+  );
 });
 describe("bounded private mail reads", () => {
+  it("shows the header fields of a mail without extraction metadata (ADR 0007)", async () => {
+    const identity = (id: string, sha: string) =>
+      env.MAIL_CATALOG.prepare(`INSERT INTO mail_identity(raw_key,identity_version,raw_sha256,status,message_id,
+        from_address,to_json,subject,header_date,group_id,group_rule,indexed_at)
+        VALUES(?,'identity-v2',?,'complete',?,?,?,?,?,?,'single','2026-11-11T00:00:00.000Z')`)
+        .bind(
+          `ingest/2026-11-11/${id}/raw.eml`,
+          sha,
+          `${id}@example.invalid`,
+          "sender@example.invalid",
+          JSON.stringify(["receiver@example.invalid"]),
+          "=?UTF-8?B?5ZCI5oiQ44Gu5Lu25ZCN?=",
+          "2026-11-11T00:00:00.000Z",
+          `group-${id}`,
+        )
+        .run();
+    const failed = await insert("failed", "2026-11-11T00:00:00.000Z", null);
+    await identity("failed", "a".repeat(64));
+    expect(await readMail(env, principal, failed, "metadata")).toMatchObject({
+      extraction: { status: "pending", failure_code: null },
+      metadata_source: "headers",
+      metadata: {
+        subject: "合成の件名",
+        from: { address: "sender@example.invalid" },
+        to: [{ address: "receiver@example.invalid" }],
+        date: "2026-11-11T00:00:00.000Z",
+        messageId: "failed@example.invalid",
+      },
+    });
+    expect(await readMail(env, principal, failed, "minimal")).toMatchObject({
+      metadata: undefined,
+      metadata_source: undefined,
+    });
+    // An identity row of other bytes is not this original's.
+    const changed = await insert("changed", "2026-11-11T00:00:01.000Z", null);
+    await identity("changed", "c".repeat(64));
+    expect(await readMail(env, principal, changed, "metadata")).toMatchObject({
+      metadata_source: null,
+      metadata: null,
+    });
+    const extracted = await insert("extracted", "2026-11-11T00:00:02.000Z");
+    await identity("extracted", "a".repeat(64));
+    expect(await readMail(env, principal, extracted, "metadata")).toMatchObject({
+      metadata_source: "mime",
+      metadata: { subject: "Synthetic mail" },
+    });
+  });
   it("returns visible incomplete extraction and preserves bounded complete content", async () => {
     const pending = await insert("pending", "2026-11-11T00:00:00.000Z", null);
     expect(await readMail(env, principal, pending)).toMatchObject({

@@ -225,8 +225,10 @@ failed Workflow. `input_too_large` now holds only the 4 Gmail originals above 25
 
 Permanent coverage failures are recorded as `blocked` with fixed codes, including
 missing/changed originals, invalid metadata, input/structure/output limits or a
-conflicting derivative. A blocked extraction does not mark the processing job
-complete. A blocked row keeps the earlier derived keys, but no reader serves them; see
+conflicting derivative. A blocked extraction does not mark the processing job complete:
+the job ends `failed`, and a live mail is still notified as a failure
+([failed MIME processing](routing-dispatch.md#failed-mime-processing)). A blocked row
+keeps the earlier derived keys, but no reader serves them; see
 [agent mail](agent-mail.md#tools-and-bounded-results).
 Storage/service outages throw fixed diagnostics for Workflow retries.
 No exception text, body, address, filename or subject enters Workflow results/logs.
