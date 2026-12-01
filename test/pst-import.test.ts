@@ -208,6 +208,7 @@ describe("Outlook PST import", () => {
     await env.MAIL_CATALOG.prepare("DELETE FROM pst_messages").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
     for (let page = 0; page < 100; page++)
+      // oxlint-disable-next-line no-await-in-loop -- Each sweep reads the page after the previous one.
       if ((await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).status === "complete") break;
     expect(
       await count(
@@ -465,6 +466,7 @@ describe("Outlook PST import", () => {
       line: 1,
     });
     for (let page = 0; page < 100; page++)
+      // oxlint-disable-next-line no-await-in-loop -- Each sweep reads the page after the previous one.
       if ((await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).status === "complete") break;
     expect(await drain(config("reconverted", other, { attempt: 1 }))).toMatchObject({
       status: "complete",
@@ -485,6 +487,7 @@ describe("Outlook PST import", () => {
     await env.MAIL_CATALOG.prepare("DELETE FROM pst_messages").run();
     await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
     for (let page = 0; page < 100; page++)
+      // oxlint-disable-next-line no-await-in-loop -- Each sweep reads the page after the previous one.
       if ((await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG)).status === "complete") break;
     expect(
       (
