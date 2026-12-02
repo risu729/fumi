@@ -102,7 +102,9 @@ establish production delivery.
       2025-03-26..2026-11-28, 2026-11-28; its Google Group archive is not imported, as
       all 49 of its messages are in the mailbox, owner); takuk.me is done and verified
       (91 of 91 imported, 2026-01-21..2026-11-29, 2026-11-29; 74 were already in fumi
-      and are kept as copies, owner). Left: the owner's other Google accounts, once
+      and are kept as copies, owner); risu.0729 is done and verified (115 of 115
+      imported, 2023-09-15..2026-11-30, 2026-12-02; 31 were already in fumi and are kept
+      as copies). Left: the owner's other Google accounts, once
       they are exported (owner, 2026-11-28); then delete the Takeout exports from R2
       and the upload token (owner approves the destroy).
   - [x] Speed up the import before larva06online and the main account

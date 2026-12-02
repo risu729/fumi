@@ -484,6 +484,7 @@ namespace is `gmail-` plus the first 24 hex digits of the SHA-256 of the address
 | takuanimalsub4 | `takeout-f24e329b-2026-11-28` | 120 (4,049,066 bytes, one object) | 120 `imported` | 2022-07-16 09:36:58 .. 2026-11-28 00:18:35 | 2026-11-28 07:53 UTC |
 | devsoc (Google Workspace) | `takeout-635d7a03-2026-11-28` | 712 (136,347,804 bytes, one object) | 712 `imported` | 2025-03-26 11:06:48 .. 2026-11-28 09:44:10 | 2026-11-28 11:52 UTC |
 | takuk.me | `takeout-79fb53ef-2026-11-29` | 91 (1,645,610 bytes, one object) | 91 `imported` | 2026-01-21 15:28:26 .. 2026-11-29 05:17:44 | 2026-11-29 14:09 UTC |
+| risu.0729 | `takeout-f3a55c94-2026-11-30` | 115 (3,117,870 bytes, one object) | 115 `imported` | 2023-09-15 08:52:11 .. 2026-11-30 02:43:10 | 2026-12-02 07:37 UTC |
 
 - momonga (`gmail-d592e62e47726b6d49238fa2`, run started 2026-11-23 14:16 UTC): the
   run is `complete` with no stop code, and `next_offset` equals `total_bytes`. The 379
@@ -586,6 +587,25 @@ namespace is `gmail-` plus the first 24 hex digits of the SHA-256 of the address
   imported 14:06:18..14:07:30 UTC) and `gmail_takeout_labels` 91 for the run. All 91
   have a complete `mime-v1` extraction and a complete processing job. The count agrees
   with the 91 messages counted in the export.
+- risu.0729 (`gmail-f3a55c94b6a8bea853f29ce4`; the owner's go 2026-12-02 07:23 UTC): the
+  export (made 2026-11-30) came from Drive and was scanned with fumi's own splitter and
+  identity parser without reading content. All 115 entries have both Gmail headers, and
+  every Gmail ID agrees with its `From_` date; 97 have a Message-ID and 18 have none. Of
+  the 97, 26 were already in fumi under the same Message-ID (20 from the main account's
+  run, 4 from risu.minecraft's, 4 from live capture; some in more than one), and 71 were
+  not. As for takuk.me, all 115 were imported, so this account keeps its own copies,
+  labels and threads, and copy grouping collapses the copies in reads: at 07:37 UTC all
+  115 had an identity, exactly those 26 share a `message_id_dkim` group with an earlier
+  copy, and 5 of the 18 without a Message-ID share a `dkim_headers` group with a copy
+  from the main account's run, so 84 are new to fumi. The uploaded
+  object's SHA-256 read back from R2 equals the extracted mbox's. `GMAIL_TAKEOUT_CONFIG`
+  was replaced at 07:26 UTC. The run is `complete` with no stop code, and `next_offset`
+  equals `total_bytes`. The 115 entries have 115 distinct Gmail IDs (3,100,763 raw
+  bytes, largest 108,748); `gmail_messages` holds 115 rows for the namespace (99
+  threads, imported 07:31:20..07:32:59 UTC) and `gmail_takeout_labels` 115 for the run.
+  All 115 have a complete `mime-v1` extraction and a complete processing job, and none
+  has a routing dispatch job or outbox row: imported mail is never notified. The count
+  agrees with the 115 messages counted in the export.
 - The owner's other Google accounts have not been exported yet; each is imported the
   same way once its export exists (owner, 2026-11-28 01:29 UTC). The upload token is
   kept until then.
