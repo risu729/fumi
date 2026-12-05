@@ -10,7 +10,7 @@
     "@zip.js/zip.js": "2.25.1",
     "jose": "6.2.19",
     "postal-mime": "4.2.1",
-    "valibot": "1.5.0"
+    "valibot": "1.6.0"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.9",
