@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@bufbuild/cel": "0.6.2",
-    "@libpdf/core": "0.5.3",
+    "@libpdf/core": "0.5.4",
     "@modelcontextprotocol/server": "2.4.0",
     "@valibot/to-json-schema": "1.8.1",
     "@zip.js/zip.js": "2.25.1",
