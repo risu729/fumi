@@ -118,7 +118,11 @@ export const OUTBOUND_LIMITS = {
   totalAttachmentBytes: 16 * 1024 * 1024,
   /** Estimated size of the encoded message, below the provider's 25 MiB limit. */
   encodedMessageBytes: 24 * 1024 * 1024,
-  attachments: 8,
+  /**
+   * Not a fumi limit: Cloudflare Email Sending rejects more than 32 attachments
+   * with E_TOO_MANY_ATTACHMENTS, and this reports that before a send.
+   */
+  attachments: 32,
 } as const;
 
 const inlineBase64 = Math.ceil(OUTBOUND_LIMITS.inlineAttachmentBytes / 3) * 4;

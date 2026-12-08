@@ -517,7 +517,7 @@ describe("official MCP HTTP transport", () => {
     const profile = await client.callTool({ name: "get_profile", arguments: {} });
     expect(profile.structuredContent).toMatchObject({
       limits: {
-        attachments: 8,
+        attachments: 32,
         inline_attachment_bytes: 10 * 1024 * 1024,
         attachment_bytes: 10 * 1024 * 1024,
         total_attachment_bytes: 16 * 1024 * 1024,

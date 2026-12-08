@@ -721,9 +721,13 @@ describe("durable outbound submission in workerd", () => {
     await expect(
       sendMail(ctx, principal, withAttachments([atLimit, sixAndOne]), "over-total"),
     ).rejects.toMatchObject({ code: "attachment_limit" });
+    // fumi sets no count; only the provider's 32 (E_TOO_MANY_ATTACHMENTS) is checked.
     const small = await upload(btoa("synthetic"));
     await expect(
-      previewMail(ctx, principal, withAttachments(Array.from({ length: 9 }, () => small))),
+      previewMail(ctx, principal, withAttachments(Array.from({ length: 32 }, () => small))),
+    ).resolves.toMatchObject({ submitted: false });
+    await expect(
+      previewMail(ctx, principal, withAttachments(Array.from({ length: 33 }, () => small))),
     ).rejects.toMatchObject({ code: "invalid_attachments" });
     expect(send).not.toHaveBeenCalled();
   });
@@ -778,13 +782,15 @@ describe("durable outbound submission in workerd", () => {
       reply_to: longAddress(100),
       headers: { "In-Reply-To": `<${"m".repeat(990)}@x>`, References: "<r@x> ".repeat(340) },
     });
-    const eighth = OUTBOUND_LIMITS.totalAttachmentBytes / OUTBOUND_LIMITS.attachments;
-    expect(encodedMessageEstimate(largest(Array.from({ length: 8 }, () => eighth)))).toBeLessThan(
-      OUTBOUND_LIMITS.encodedMessageBytes,
-    );
+    // Per-attachment overhead grows with the count, so the provider's 32 is the worst case.
+    const count = OUTBOUND_LIMITS.attachments;
+    const share = OUTBOUND_LIMITS.totalAttachmentBytes / count;
+    expect(
+      encodedMessageEstimate(largest(Array.from({ length: count }, () => share))),
+    ).toBeLessThan(OUTBOUND_LIMITS.encodedMessageBytes);
     // 18 MiB of attachments, the rejected alternative, does not fit.
     expect(
-      encodedMessageEstimate(largest(Array.from({ length: 8 }, () => (eighth * 18) / 16))),
+      encodedMessageEstimate(largest(Array.from({ length: count }, () => (share * 18) / 16))),
     ).toBeGreaterThan(OUTBOUND_LIMITS.encodedMessageBytes);
   });
 
