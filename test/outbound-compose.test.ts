@@ -21,6 +21,7 @@ import {
   htmlToText,
   quoteLines,
 } from "../src/outbound-compose.ts";
+import { MIME_LIMITS } from "../src/mime-extraction.ts";
 
 const principal = {
   id: "synthetic-owner",
@@ -598,15 +599,27 @@ describe("Gmail-style reply and forward composition", () => {
       code: "forward_too_large",
     });
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
-    await seedParent(
-      undefined,
-      Array.from({ length: OUTBOUND_LIMITS.attachments + 1 }, (_, index) => ({
-        filename: `part-${index}.txt`,
-        mimeType: "text/plain",
-        content: encoder.encode(`attachment ${index}`),
-      })),
+    // Any extractable parent alone fits the provider's count; one attachment of
+    // the author's own takes the forward past it.
+    expect(MIME_LIMITS.attachmentCount).toBeLessThanOrEqual(OUTBOUND_LIMITS.attachments);
+    const parts = Array.from({ length: OUTBOUND_LIMITS.attachments }, (_, index) => ({
+      filename: `part-${index}.txt`,
+      mimeType: "text/plain",
+      content: encoder.encode(`attachment ${index}`),
+    }));
+    await seedParent(undefined, parts);
+    const own = await bindArchivedAttachment(
+      ctx,
+      principal,
+      rawKey,
+      0,
+      await sha256(parts[0]!.content),
     );
-    await expect(forwardMail(ctx, principal, rawKey, forward, "too-many")).rejects.toMatchObject({
+    const withOwn = {
+      ...forward,
+      payload: { attachments: [{ attachment_id: own.attachment_id, sha256: own.sha256 }] },
+    };
+    await expect(forwardMail(ctx, principal, rawKey, withOwn, "too-many")).rejects.toMatchObject({
       code: "original_attachments_too_large",
     });
     await expect(
@@ -617,10 +630,13 @@ describe("Gmail-style reply and forward composition", () => {
       ctx,
       principal,
       rawKey,
-      { ...forward, include_attachments: false },
+      { ...withOwn, include_attachments: false },
       "too-many-dropped",
     );
     expect(send).toHaveBeenCalledTimes(1);
+    expect(sent(send).attachments).toHaveLength(1);
+    await forwardMail(ctx, principal, rawKey, forward, "all-originals");
+    expect(sent(send, 1).attachments).toHaveLength(OUTBOUND_LIMITS.attachments);
   });
 
   it("copies an archived attachment inside fumi with the forward naming rules", async () => {

@@ -124,7 +124,7 @@ const descriptions: Record<ToolName, string> = {
   preview_email:
     "Validate and normalize a proposed message without submitting it. to/cc/bcc are arrays; payload has text and/or html plus uploaded attachment IDs and SHA-256. New mail and replies to imported Gmail or Gmail-forwarded mail (provenance via gmail_forwarding) require an explicit permitted from_address. Live replies can default to the trusted SMTP envelope recipient, never MIME To. An explicit override must satisfy the sender grant. Returns the composed message as it would be sent, including any reply quote or forward block.",
   upload_attachment:
-    "Stage one attachment of up to 10 MiB, sent as base64 in content_base64 (line breaks allowed), for this principal. A message carries at most 8 attachments and 16 MiB in total. Returns attachment_id and SHA-256; include both in a draft/message payload. Does not send mail.",
+    "Stage one attachment of up to 10 MiB, sent as base64 in content_base64 (line breaks allowed), for this principal. A message carries at most 16 MiB of attachments in total, and at most 32 attachments (the mail provider's limit). Returns attachment_id and SHA-256; include both in a draft/message payload. Does not send mail.",
   copy_attachment:
     "Copy a selected archived attachment into immutable outgoing attachment storage for this principal. Supply exact parent message_id, part_N attachment_id and SHA-256 returned by read_email. The bytes are copied inside Fumi and never pass through the call. Returns an attachment_id/hash usable in drafts and sends. Does not send mail.",
   create_draft:

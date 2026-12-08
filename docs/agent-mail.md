@@ -304,11 +304,24 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 | --- | --- |
 | One `upload_attachment` call | 10 MiB decoded, 14,348,940 base64 characters |
 | One staged attachment (uploaded or `copy_attachment`) | 10 MiB |
-| Attachments per message | 8 |
+| Attachments per message | No fumi limit (the provider's 32 is checked) |
 | Attachment bytes per message | 16 MiB |
 | MCP request body | 14,873,228 bytes |
 | Estimated encoded message | 24 MiB |
 
+- Decision by the owner, 2026-12-08 06:07 UTC: the size limits are enough, so
+  fumi sets no attachment count. The earlier limit of 8 per message, which the
+  2026-11-18 decision kept, is removed. Cloudflare Email Sending still rejects more
+  than 32 attachments with `E_TOO_MANY_ATTACHMENTS`
+  ([Workers API error codes](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/)),
+  so fumi checks that count before the provider sees the message. The tool schemas
+  list `payload.attachments` with `maxItems` 32 and refuse a 33rd of the caller's own
+  attachments as `invalid_arguments`. A reply or forward whose original attachments
+  take the message past 32 fails at `preview_email` and send with
+  `original_attachments_too_large`; drafts check only the caller's own attachments.
+  `get_profile` reports the limit as `attachments`. The count does not bound memory
+  or encoded size: the Worker holds at most the 16 MiB of attachment bytes,
+  and each attachment adds at most about 1.8 KB to the encoded estimate.
 - Cloudflare Email Sending rejects messages over 25 MiB including attachments.
   16 MiB of attachments is about 21.9 MiB as base64 with line breaks, which leaves
   room for a 256 KiB body (about 800 KiB as worst-case quoted-printable), 50 recipients
@@ -424,13 +437,14 @@ First line
   control characters replaced with `_` and are cut to 200 bytes; a MIME type that
   is not a valid token or is over 100 bytes becomes `application/octet-stream`.
 - A forward is never shortened: a body over 256 KiB fails with
-  `forward_too_large`, and attachments over the send limits (eight, 10 MiB each,
-  16 MiB total, including uploaded ones) fail with `original_attachments_too_large`.
+  `forward_too_large`, and attachments over the send limits (10 MiB each, 16 MiB
+  total and the provider's 32, including uploaded ones) fail with
+  `original_attachments_too_large`.
   The original is the content of a forward, so a cut copy would misrepresent it.
-- A parent with more than eight attachments, or one over the per-attachment limit (then
-  1 MiB), used to forward without them and now fails unless `include_attachments: false`
-  is set. Keeping only the attachments that fit would forward an incomplete original
-  without saying so.
+- A parent over the limits of the time (more than eight attachments, or one over the
+  then 1 MiB per-attachment limit) used to forward without them. A parent over the
+  current limits now fails unless `include_attachments: false` is set. Keeping only the
+  attachments that fit would forward an incomplete original without saying so.
 - Inline blocks were chosen over attaching the original MIME as
   `message/rfc822`: they match Gmail's default and read the same in every client.
 - `preview_email` has no forward mode and there are no forward drafts, so a

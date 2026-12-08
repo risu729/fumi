@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
-import { INLINE_ATTACHMENT_BASE64_CHARACTERS } from "./outbound.ts";
+import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "./outbound.ts";
 import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
 import { routingRuleSchema } from "./routing.ts";
 
@@ -35,7 +35,7 @@ export const payloadSchema = v.strictObject({
           sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
         }),
       ),
-      v.maxLength(8),
+      v.maxLength(OUTBOUND_LIMITS.attachments),
     ),
   ),
 });
