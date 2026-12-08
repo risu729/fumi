@@ -1,6 +1,6 @@
-amends "https://raw.githubusercontent.com/risu729/hk-config/v3.2.0/presets.pkl"
+amends "https://raw.githubusercontent.com/risu729/hk-config/v3.2.2/presets.pkl"
 
-import "https://raw.githubusercontent.com/risu729/hk-config/v3.2.0/helpers.pkl"
+import "https://raw.githubusercontent.com/risu729/hk-config/v3.2.2/helpers.pkl"
 
 steps = (
   helpers.pick(new Listing {
@@ -18,17 +18,6 @@ steps = (
     "betterleaks"
   })
 ) {
-  ["typos"] {
-    // The preset's diff wrapper uses POSIX shell syntax; direct checks work on Windows.
-    check_diff = null
-  }
-  ["pkl-format"] {
-    // Use the formatter directly because Windows does not provide the preset's sh.
-    shell = null
-    fix {
-      command = "pkl format --write {{ files }}"
-    }
-  }
   ["yaml"] {
     steps {
       // mise owns the exact generated lockfile layout for installed tools.
