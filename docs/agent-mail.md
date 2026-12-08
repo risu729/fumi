@@ -310,14 +310,16 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 | Estimated encoded message | 24 MiB |
 
 - Decision by the owner, 2026-12-08 06:07 UTC: the size limits are enough, so
-  fumi sets no attachment count. The earlier limit of 8 per message (2026-11-18)
-  is removed. Cloudflare Email Sending still rejects more than 32 attachments
-  with `E_TOO_MANY_ATTACHMENTS`
+  fumi sets no attachment count. The earlier limit of 8 per message, which the
+  2026-11-18 decision kept, is removed. Cloudflare Email Sending still rejects more
+  than 32 attachments with `E_TOO_MANY_ATTACHMENTS`
   ([Workers API error codes](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/)),
-  so drafts, `preview_email` and the send tools refuse a 33rd attachment with
-  `invalid_attachments` (`original_attachments_too_large` when a forward's or
-  reply's original attachments take the message past it) before the provider sees it.
-  `get_profile` reports that limit as `attachments`. The count does not bound memory
+  so fumi checks that count before the provider sees the message. The tool schemas
+  list `payload.attachments` with `maxItems` 32 and refuse a 33rd of the caller's own
+  attachments as `invalid_arguments`. A reply or forward whose original attachments
+  take the message past 32 fails at `preview_email` and send with
+  `original_attachments_too_large`; drafts check only the caller's own attachments.
+  `get_profile` reports the limit as `attachments`. The count does not bound memory
   or encoded size: the Worker holds at most the 16 MiB of attachment bytes,
   and each attachment adds at most about 1.8 KB to the encoded estimate.
 - Cloudflare Email Sending rejects messages over 25 MiB including attachments.

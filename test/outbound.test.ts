@@ -765,7 +765,8 @@ describe("durable outbound submission in workerd", () => {
       sha256: "0".repeat(64),
       size,
       filename: "\u00e9".repeat(100),
-      content_type: "application/octet-stream",
+      // The longest type fumi keeps: 100 bytes.
+      content_type: `application/${"x".repeat(88)}`,
       object_key: "outbound/attachments/att_synthetic",
     });
     const largest = (attachmentSizes: number[]) => ({

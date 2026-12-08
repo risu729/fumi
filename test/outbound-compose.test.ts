@@ -21,6 +21,7 @@ import {
   htmlToText,
   quoteLines,
 } from "../src/outbound-compose.ts";
+import { MIME_LIMITS } from "../src/mime-extraction.ts";
 
 const principal = {
   id: "synthetic-owner",
@@ -598,8 +599,9 @@ describe("Gmail-style reply and forward composition", () => {
       code: "forward_too_large",
     });
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
-    // Extraction keeps at most 32 parts, the provider's count, so a parent alone
-    // fits; one attachment of the author's own takes the forward past it.
+    // Any extractable parent alone fits the provider's count; one attachment of
+    // the author's own takes the forward past it.
+    expect(MIME_LIMITS.attachmentCount).toBeLessThanOrEqual(OUTBOUND_LIMITS.attachments);
     const parts = Array.from({ length: OUTBOUND_LIMITS.attachments }, (_, index) => ({
       filename: `part-${index}.txt`,
       mimeType: "text/plain",
@@ -632,6 +634,7 @@ describe("Gmail-style reply and forward composition", () => {
       "too-many-dropped",
     );
     expect(send).toHaveBeenCalledTimes(1);
+    expect(sent(send).attachments).toHaveLength(1);
     await forwardMail(ctx, principal, rawKey, forward, "all-originals");
     expect(sent(send, 1).attachments).toHaveLength(OUTBOUND_LIMITS.attachments);
   });

@@ -476,6 +476,11 @@ describe("official MCP HTTP transport", () => {
         },
       },
     });
+    // fumi sets no attachment count; only the provider's 32 is advertised.
+    const send = tools.find((tool) => tool.name === "send_email");
+    expect(send?.inputSchema).toMatchObject({
+      properties: { payload: { properties: { attachments: { maxItems: 32 } } } },
+    });
   });
   it("refuses a request body over the transport limit", async () => {
     const body = JSON.stringify({
