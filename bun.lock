@@ -19,7 +19,7 @@
         "@cloudflare/vitest-plugin": "1.10.4",
         "@modelcontextprotocol/client": "2.4.0",
         "@risu729/tsconfigs": "3.0.1",
-        "cf": "1.0.0-rc.8",
+        "cf": "1.0.0-rc.9",
         "miniflare": "5.20261203.0-beta",
         "typescript": "7.0.2",
         "vite": "8.4.1",
@@ -296,7 +296,7 @@
 
     "bytestreamjs": ["bytestreamjs@2.0.1", "", {}, "sha512-U1Z/ob71V/bXfVABvNr/Kumf5VyeQRBEm6Txb0PQ6S7V5GpBM3w4Cbqz/xPDicR5tN0uvDifng8C+5qECeGwyQ=="],
 
-    "cf": ["cf@1.0.0-rc.8", "", { "dependencies": { "@cloudflare/build-output-utils": "1.0.0-rc.9", "@cloudflare/config": "1.0.0-rc.8", "@cloudflare/runtime-types": "0.2.0", "miniflare": "5.20261203.0-beta" }, "bin": { "cf": "./bin/cf", "cloudflare": "./bin/cf" } }, "sha512-6oUUCjrWMPZrw6PCxVq6RpSCQSjkwoifwiCLiJTzoD3G4rVwdRXOphy185h3pQvlHeOLig9+hO2REZON/VCFhA=="],
+    "cf": ["cf@1.0.0-rc.9", "", { "dependencies": { "@cloudflare/build-output-utils": "1.0.0-rc.9", "@cloudflare/config": "1.0.0-rc.8", "@cloudflare/runtime-types": "0.2.0", "miniflare": "5.20261203.0-beta" }, "bin": { "cf": "./bin/cf", "cloudflare": "./bin/cf" } }, "sha512-IyCW2ezB2h0irwhRc8KRBj/c6JSYyjgnTdVisgJwi9P8kzLMyG03u7Paft45+3cloxrjGOJeAfT/YH9N+7rMgQ=="],
 
     "chai": ["chai@6.3.0", "", {}, "sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg=="],
 
