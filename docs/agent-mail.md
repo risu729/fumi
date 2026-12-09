@@ -16,6 +16,13 @@ verifies the RS256 assertion signature, issuer, application audience and expiry;
 it never accepts an identity from mail or request arguments. Configure Access
 Managed OAuth separately for clients that need OAuth discovery and login.
 
+The one exception is `PUT /api/uploads/<attachment_id>`
+([uploading attachment bytes](#uploading-attachment-bytes),
+[ADR 0009](adr/0009-attachment-upload-target.md)): Access bypasses that path, and a
+single-use token from `create_attachment_upload` is its only credential. The Worker
+answers that path without the Access assertion and nothing else; every other path
+still verifies it.
+
 Server secrets:
 
 | Name | Value |
@@ -75,6 +82,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `read_attachment` | Parent message plus attachment ID; authenticated download |
 | `preview_email` | Validate without sending |
 | `upload_attachment`, `copy_attachment` | Stage new bytes or copy a verified archived part |
+| `create_attachment_upload` | Declare a file and get a single-use PUT target for its bytes ([uploading attachment bytes](#uploading-attachment-bytes)) |
 | `create_draft`, `get_draft`, `list_drafts`, `update_draft` | Owner isolation and revision checks |
 | `send_email`, `send_draft`, `forward_emails` | Explicit content and stable idempotency key; Gmail-style reply quote and forward block |
 | `get_send_status` | Submission state plus per-recipient delivery evidence |
@@ -303,7 +311,7 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 | Limit | Value |
 | --- | --- |
 | One `upload_attachment` call | 10 MiB decoded, 14,348,940 base64 characters |
-| One staged attachment (uploaded or `copy_attachment`) | 10 MiB |
+| One staged attachment (uploaded, PUT or `copy_attachment`) | 10 MiB |
 | Attachments per message | No fumi limit (the provider's 32 is checked) |
 | Attachment bytes per message | 16 MiB |
 | MCP request body | 14,873,228 bytes |
@@ -364,6 +372,52 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 - Not yet checked in production: that the MCP portal passes a 14.9 MB request (no
   client fumi uses sends one), and the Worker's peak memory for a 10 MiB upload.
   Decoding uses `Uint8Array.fromBase64`, which avoids a 10 MB binary string.
+
+## Uploading attachment bytes
+
+Decision by the owner, 2026-12-09 ([ADR 0009](adr/0009-attachment-upload-target.md)):
+a client that holds a file and can run a command uploads it out of band instead of
+typing base64. The Claude app's and Claude Code's code sandboxes reach
+`fumi.takuk.me` (checked on 2026-12-09), so this is their path for real files.
+
+1. Call `create_attachment_upload` with `filename`, `content_type`, the exact `size`
+   in bytes and the `sha256` as 64 lowercase hex digits (`sha256sum` output). It
+   returns `attachment_id`, `status: "pending_upload"` and
+   `upload: { url, method: "PUT", headers: { "X-Fumi-Upload-Token": … }, expires_at }`.
+2. Within 15 minutes, PUT the bytes:
+   `curl -sS --fail-with-body -T <file> -H "X-Fumi-Upload-Token: <token>" <url>`.
+   A 200 response is `{ attachment_id, sha256, size, filename, content_type,
+   status: "stored" }`.
+3. Use `attachment_id` and `sha256` in a draft or send payload, as with
+   `upload_attachment`. Before step 2 succeeds they fail with `attachment_not_found`.
+
+The PUT handler:
+
+- answers only `PUT` on `/api/uploads/att_<uuid>` without a query string, at the
+  configured `API_ORIGIN` (the workers.dev hostname and a foreign `Origin` header get
+  403), and sends no CORS headers;
+- requires `Content-Length` (411 without it, so no chunked body) of 1 byte to 10 MiB
+  (413), and refuses any `Content-Encoding` (415); the request's `Content-Type` is
+  ignored;
+- answers 404 `upload_not_found` alike for an unknown, expired, used or exhausted
+  upload and for a wrong token, and only then reads D1;
+- counts a wrong token, a length other than the declared size (409
+  `size_mismatch`) and bytes with another SHA-256 (422 `content_mismatch`) as
+  failures; five end the upload. A failure does not consume the token;
+- re-resolves the creating principal's grant (403 `grant_required` if it no longer
+  has `mail:draft` or `mail:send`);
+- streams the body to R2 `outbound/attachments/<attachment_id>` with the declared
+  `sha256`, so R2 refuses other bytes, and `onlyIf: { etagDoesNotMatch: "*" }`, so it
+  never overwrites. If an earlier PUT already wrote matching bytes but failed before
+  D1, the retry finalizes them; other bytes there give 409 `upload_conflict`;
+- moves the pending row into `outbound_attachments` in one D1 batch, only while the
+  upload is unexpired; otherwise it deletes the object it wrote and answers 404.
+
+D1 table `outbound_uploads` (migration `0029`) keeps the pending rows with the token's
+SHA-256, never the token. A principal may have 16 unexpired uploads
+(`upload_limit`); `get_profile` reports `pending_uploads` and `upload_ttl_seconds`.
+The five-minute schedule deletes uploads 15 minutes after they expired, with any R2
+object they left.
 
 ## Reply quoting and forwarding
 

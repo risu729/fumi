@@ -52,6 +52,7 @@ import {
   ROUTING_USAGE_LIMITS,
 } from "./routing-rules.ts";
 import { changeRoutingRule, RuleChangeError } from "./routing-rule-changes.ts";
+import { createAttachmentUpload, UPLOAD_LIMITS } from "./attachment-upload.ts";
 
 export interface McpEnvironment extends OutboundContext, ManagedMailEnvironment {
   eventRuntime?: EventRuntime;
@@ -74,6 +75,7 @@ const scopes: Record<ToolName, readonly string[]> = {
   preview_email: [],
   upload_attachment: [],
   copy_attachment: ["mail:read"],
+  create_attachment_upload: [],
   create_draft: ["mail:draft"],
   get_draft: ["mail:draft"],
   list_drafts: ["mail:draft"],
@@ -124,7 +126,9 @@ const descriptions: Record<ToolName, string> = {
   preview_email:
     "Validate and normalize a proposed message without submitting it. to/cc/bcc are arrays; payload has text and/or html plus uploaded attachment IDs and SHA-256. New mail and replies to imported Gmail or Gmail-forwarded mail (provenance via gmail_forwarding) require an explicit permitted from_address. Live replies can default to the trusted SMTP envelope recipient, never MIME To. An explicit override must satisfy the sender grant. Returns the composed message as it would be sent, including any reply quote or forward block.",
   upload_attachment:
-    "Stage one attachment of up to 10 MiB, sent as base64 in content_base64 (line breaks allowed), for this principal. A message carries at most 16 MiB of attachments in total, and at most 32 attachments (the mail provider's limit). Returns attachment_id and SHA-256; include both in a draft/message payload. Does not send mail.",
+    "Stage one attachment of up to 10 MiB, sent as base64 in content_base64 (line breaks allowed), for this principal. A message carries at most 16 MiB of attachments in total, and at most 32 attachments (the mail provider's limit). Returns attachment_id and SHA-256; include both in a draft/message payload. For a file on disk that a command can PUT, create_attachment_upload keeps its bytes out of the call. Does not send mail.",
+  create_attachment_upload:
+    'Stage a file you hold on disk without passing its bytes through the call: declare its filename, content_type, exact size in bytes and SHA-256 (sha256sum), then PUT exactly those bytes to upload.url with every upload.headers entry within 15 minutes, for example curl -sS --fail-with-body -T <path> -H "X-Fumi-Upload-Token: <token>" <upload.url>. A 200 response with status stored makes attachment_id and sha256 usable in a draft/message payload, like upload_attachment; until then they are refused. The token is single-use and writes only a file with the declared size and SHA-256. Up to 10 MiB per file, 16 MiB of attachments per message, 32 attachments, 16 pending uploads. Does not send mail.',
   copy_attachment:
     "Copy a selected archived attachment into immutable outgoing attachment storage for this principal. Supply exact parent message_id, part_N attachment_id and SHA-256 returned by read_email. The bytes are copied inside Fumi and never pass through the call. Returns an attachment_id/hash usable in drafts and sends. Does not send mail.",
   create_draft:
@@ -153,7 +157,10 @@ const descriptions: Record<ToolName, string> = {
 };
 function allowed(name: ToolName, p: MailPrincipal) {
   if (
-    (name === "preview_email" || name === "upload_attachment" || name === "copy_attachment") &&
+    (name === "preview_email" ||
+      name === "upload_attachment" ||
+      name === "copy_attachment" ||
+      name === "create_attachment_upload") &&
     !hasScope(p, "mail:draft") &&
     !hasScope(p, "mail:send")
   )
@@ -354,6 +361,8 @@ export async function dispatchMailTool(
           total_attachment_bytes: OUTBOUND_LIMITS.totalAttachmentBytes,
           inline_attachment_base64_characters: INLINE_ATTACHMENT_BASE64_CHARACTERS,
           encoded_message_bytes: OUTBOUND_LIMITS.encodedMessageBytes,
+          pending_uploads: UPLOAD_LIMITS.pending,
+          upload_ttl_seconds: UPLOAD_LIMITS.ttlMs / 1000,
         },
         search_coverage:
           "live/imported archive metadata and retained Gmail labels, plus metadata of this principal's fumi-sent mail (in:sent/in:inbox); bounded text phrases via search_mail_content over archived mail and this principal's fumi-sent plain-text bodies; optional managed body vector/hybrid retrieval via search_mail_semantic over archived mail only; SENT without archive_source lists principal outgoing operations",
@@ -429,6 +438,13 @@ export async function dispatchMailTool(
       );
     case "upload_attachment":
       return uploadAttachment(env, p, v.parse(toolSchemas.upload_attachment, input));
+    case "create_attachment_upload":
+      return createAttachmentUpload(
+        env,
+        p,
+        base,
+        v.parse(toolSchemas.create_attachment_upload, input),
+      );
     case "copy_attachment": {
       const a = v.parse(toolSchemas.copy_attachment, input);
       return bindArchivedAttachment(

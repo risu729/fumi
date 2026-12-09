@@ -7,6 +7,7 @@ import { handleHttp } from "./http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound-events.ts";
 import { projectSentSearch } from "./outbound.ts";
 import { indexSentBodies } from "./sent-body-search.ts";
+import { cleanupAttachmentUploads } from "./attachment-upload.ts";
 import { deliverEvents } from "./event-delivery.ts";
 import { eventRuntime } from "./event-runtime.ts";
 import { repairContentSearch } from "./content-search.ts";
@@ -344,6 +345,13 @@ export default {
       console.log(JSON.stringify({ event: "sent_search_projection", ...sent }));
     } catch {
       console.error(JSON.stringify({ event: "sent_search_projection", status: "deferred" }));
+      failed = true;
+    }
+    try {
+      const uploads = await cleanupAttachmentUploads(env);
+      console.log(JSON.stringify({ event: "attachment_upload_cleanup", ...uploads }));
+    } catch {
+      console.error(JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }));
       failed = true;
     }
     try {

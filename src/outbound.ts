@@ -209,7 +209,7 @@ function address(value: unknown): string {
   return result.slice(0, separator) + result.slice(separator).toLowerCase();
 }
 
-async function digest(value: string | Uint8Array): Promise<string> {
+export async function digest(value: string | Uint8Array): Promise<string> {
   const bytes = typeof value === "string" ? encoder.encode(value) : value;
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -665,6 +665,15 @@ function decodeBase64(encoded: string): Uint8Array {
   }
 }
 
+/** The filename and content type rules for an attachment the caller names. */
+export function attachmentName(filename: unknown, contentType: unknown) {
+  const name = text(filename, 200, true);
+  const type = text(contentType, 100, true);
+  if (!name || /[/\\]/.test(name) || !/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(type))
+    fail("invalid_attachment");
+  return { filename: name, contentType: type };
+}
+
 async function uploadAttachmentImpl(
   ctx: OutboundContext,
   principal: MailPrincipal,
@@ -672,14 +681,7 @@ async function uploadAttachmentImpl(
 ) {
   if (!principal.scopes.includes("mail:draft") && !principal.scopes.includes("mail:send"))
     fail("forbidden");
-  const filename = text(input.filename, 200, true);
-  const contentType = text(input.content_type, 100, true);
-  if (
-    !filename ||
-    /[/\\]/.test(filename) ||
-    !/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(contentType)
-  )
-    fail("invalid_attachment");
+  const { filename, contentType } = attachmentName(input.filename, input.content_type);
   if (
     typeof input.content_base64 !== "string" ||
     input.content_base64.length > INLINE_ATTACHMENT_BASE64_CHARACTERS

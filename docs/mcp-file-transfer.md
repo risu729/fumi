@@ -237,6 +237,15 @@ What this shows:
 - The Claude app's sandbox reaches only allowlisted hosts, so an upload URL (option B
   of the proposal) does not help it unless fumi's host is allowed there. File
   references are its realistic path.
+- Re-check on 2026-12-09 at 06:05 UTC in claude.ai: `upload_attachment` still shows
+  `format: "byte"` (with `maxLength` 14,348,940) and no file-reference note, while
+  the Gmail connector's `create_draft` description starts with "FILE REFERENCES".
+  The same holds for the tool list of a Claude Code cloud session that day. The same
+  claude.ai chat's code sandbox ran `curl -X PUT https://fumi.takuk.me/api/uploads/test`
+  and got Cloudflare Access's 401, and `https://example.com/` answered 200: its egress
+  proxy now lets fumi's host through. A Claude Code cloud sandbox also got the 401 and
+  sent a 10 MiB PUT through its proxy in full (to a public echo service). So an upload
+  URL does help the Claude app now; see the decision below.
 
 ## Implications for fumi
 
@@ -285,6 +294,12 @@ What this shows:
   ([attachment limits](agent-mail.md#attachment-limits)). No upload endpoint (option
   B) is built: no client fumi uses needs one. The Claude app still has no practical
   path for large files.
+- Decision (owner, 2026-12-09 06:03 and 06:09 UTC), after the re-check above: build
+  option B as `create_attachment_upload` with a single-use PUT target on
+  `/api/uploads/`, which Access bypasses
+  ([ADR 0009](adr/0009-attachment-upload-target.md),
+  [uploading attachment bytes](agent-mail.md#uploading-attachment-bytes)). This
+  replaces "no upload endpoint" in the 2026-11-18 decision; its limits stay.
 - The draft is not stable. Revisit this page when a reference implementation lands,
   when the WG submits an Extensions Track SEP, or when a client fumi uses ships
   support.
