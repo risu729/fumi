@@ -1,11 +1,11 @@
 name: CodeQL
 # CI calls this on every main run before deploying, so main pushes need no own trigger.
-on:
-  pull_request:
+"on":
+  pull_request: {}
   schedule:
     - cron: "23 3 * * 2"
-  workflow_dispatch:
-  workflow_call:
+  workflow_dispatch: {}
+  workflow_call: {}
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -22,7 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [javascript-typescript, actions]
+        language:
+          - javascript-typescript
+          - actions
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
