@@ -51,8 +51,10 @@ Bun records exact dependency versions and uses the frozen isolated lockfile. Ren
 follows the shared configuration, groups Cloudflare runtime/build/test dependencies and
 TypeScript dependencies, and follows the Vite plugin's beta tag as in
 [Pateat's configuration](https://github.com/risu729/pateat/blob/cf2be052bb580a65b92379f268252129bd8637c3/.github/renovate.json).
-The tool lock covers Linux and Windows. Existing LF/two-space editor conventions,
-private mail exclusions and generated Cloudflare type exclusions are retained.
+The tool lock covers Linux and Windows. LF line endings (`.gitattributes`), private
+mail exclusions and generated Cloudflare type exclusions are retained. There is no
+`.editorconfig`; formatting follows each tool's default
+([hk-config ADR 0002](https://github.com/risu729/hk-config/blob/main/docs/adr/0002-no-editorconfig.md)).
 
 ## Intentional differences
 
