@@ -51,8 +51,8 @@ only replace POSIX wrappers with equivalent direct tool invocations.
 
 Bun records exact dependency versions and uses the frozen isolated lockfile. Renovate
 follows the shared configuration, groups Cloudflare runtime/build/test dependencies and
-TypeScript dependencies, and follows the Vite plugin's beta tag as in
-[Pateat's configuration](https://github.com/risu729/pateat/blob/cf2be052bb580a65b92379f268252129bd8637c3/.github/renovate.json).
+TypeScript dependencies. It followed the Vite plugin's beta tag until `cf` 1.0.0, which
+requires the stable `@cloudflare/vite-plugin` 2.x (2026-12-09).
 The tool lock covers Linux and Windows. Existing LF/two-space editor conventions,
 private mail exclusions and generated Cloudflare type exclusions are retained.
 

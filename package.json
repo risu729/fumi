@@ -13,7 +13,7 @@
     "valibot": "1.6.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "2.0.0-rc.10",
+    "@cloudflare/vite-plugin": "2.0.1",
     "@cloudflare/vitest-plugin": "1.11.0",
     "@modelcontextprotocol/client": "2.5.0",
     "@risu729/tsconfigs": "3.0.1",
