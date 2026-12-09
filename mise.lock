@@ -157,20 +157,20 @@ url = "https://github.com/apple/pkl/releases/download/0.33.1/pkl-windows-amd64.e
 url_api = "https://api.github.com/repos/apple/pkl/releases/assets/764390372"
 
 [[tools.rumdl]]
-version = "v0.3.11"
+version = "v0.4.0"
 backend = "aqua:rvben/rumdl"
-specifiers = ["v0.3.11"]
+specifiers = ["v0.4.0"]
 
 [tools.rumdl."platforms.linux-x64"]
-checksum = "sha256:5b384eb1de11941f7c4cf4fa2bb79596ecdb61e6d5cb52b1ff5efdb3efef346e"
-url = "https://github.com/rvben/rumdl/releases/download/v0.3.11/rumdl-v0.3.11-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/835890606"
+checksum = "sha256:1ed1fdab8cfa4fc46f40721504d3ffb752ace08f3ae6a79bb7d2cc3bf5cde1c0"
+url = "https://github.com/rvben/rumdl/releases/download/v0.4.0/rumdl-v0.4.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/849520794"
 provenance = "github-attestations"
 
 [tools.rumdl."platforms.windows-x64"]
-checksum = "sha256:a25fe364ad7745f230b9146301a8d92f2e6934f3e890744f83918175e748525c"
-url = "https://github.com/rvben/rumdl/releases/download/v0.3.11/rumdl-v0.3.11-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/835890614"
+checksum = "sha256:7c913510431be257b948f8138e5a568ab7ba813ed80d446432096a633adb8f7a"
+url = "https://github.com/rvben/rumdl/releases/download/v0.4.0/rumdl-v0.4.0-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/849520808"
 provenance = "github-attestations"
 
 [[tools.shellcheck]]
