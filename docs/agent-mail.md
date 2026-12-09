@@ -399,11 +399,15 @@ The PUT handler:
 - requires `Content-Length` (411 without it, so no chunked body) of 1 byte to 10 MiB
   (413), and refuses any `Content-Encoding` (415); the request's `Content-Type` is
   ignored;
-- answers 404 `upload_not_found` alike for an unknown, expired, used or exhausted
-  upload and for a wrong token, and only then reads D1;
+- checks method, path, length, encoding and token format before reading D1, then
+  answers 404 `upload_not_found` alike for an unknown, expired, already stored or
+  exhausted upload and for a wrong token. A repeated PUT after a 200 therefore gets
+  404; after a 5xx, check whether the attachment is stored with `preview_email` before
+  creating a new upload;
 - counts a wrong token, a length other than the declared size (409
   `size_mismatch`) and bytes with another SHA-256 (422 `content_mismatch`) as
-  failures; five end the upload. A failure does not consume the token;
+  failures; five end the upload. A failure does not consume the token. A storage
+  error or a dropped connection is a 500 and is not counted;
 - re-resolves the creating principal's grant (403 `grant_required` if it no longer
   has `mail:draft` or `mail:send`);
 - streams the body to R2 `outbound/attachments/<attachment_id>` with the declared

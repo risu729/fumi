@@ -73,22 +73,19 @@ export async function createAttachmentUpload(
   )
     throw new OutboundError("attachment_limit");
   try {
-    const pending = await db(ctx)
-      .prepare(
-        "SELECT COUNT(*) AS n FROM outbound_uploads WHERE principal_id = ? AND expires_at > ?",
-      )
-      .bind(principal.id, now)
-      .first<{ n: number }>();
-    if ((pending?.n ?? 0) >= UPLOAD_LIMITS.pending) throw new OutboundError("upload_limit");
     const attachmentId = `att_${crypto.randomUUID()}`;
     const token = crypto.getRandomValues(new Uint8Array(32)).toBase64({
       alphabet: "base64url",
       omitPadding: true,
     });
     const expiresAt = now + UPLOAD_LIMITS.ttlMs;
-    await db(ctx)
+    // One statement checks the pending count and inserts, so concurrent calls cannot
+    // pass the limit together.
+    const inserted = await db(ctx)
       .prepare(
-        "INSERT INTO outbound_uploads (attachment_id, principal_id, object_key, token_sha256, sha256, size, filename, content_type, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO outbound_uploads (attachment_id, principal_id, object_key, token_sha256, sha256, size, filename, content_type, created_at, expires_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE (SELECT COUNT(*) FROM outbound_uploads WHERE principal_id = ? AND expires_at > ?) < ?`,
       )
       .bind(
         attachmentId,
@@ -101,8 +98,12 @@ export async function createAttachmentUpload(
         contentType,
         now,
         expiresAt,
+        principal.id,
+        now,
+        UPLOAD_LIMITS.pending,
       )
       .run();
+    if (!inserted.meta.changes) throw new OutboundError("upload_limit");
     const expires = new Date(expiresAt).toISOString();
     return {
       attachment_id: attachmentId,
@@ -202,8 +203,15 @@ export async function handleAttachmentUpload(
         onlyIf: { etagDoesNotMatch: "*" },
       },
     );
-  } catch {
-    return failed(422, "content_mismatch");
+  } catch (error) {
+    // Only R2's digest refusal (BadDigest, 10037) is the client's fault and counts as a
+    // failure. A storage error or a dropped connection is retried without counting.
+    if (
+      error instanceof Error &&
+      /\(10037\)|checksum you specified did not match/i.test(error.message)
+    )
+      return failed(422, "content_mismatch");
+    throw error;
   }
   if (written === null) {
     // An earlier PUT wrote the object, then failed before D1: finalize it if it matches.

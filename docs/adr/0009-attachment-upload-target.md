@@ -86,6 +86,9 @@ Date: 2026-12-09
 - The token enters model context and transcripts. Whoever reads it within 15 minutes
   can only upload the bytes already declared. Prompt-injected mail could make the
   model create an upload of its choosing, which `upload_attachment` already allows.
+- Whoever learns only the upload URL, without the token, can end that upload with five
+  wrong-token PUTs. The ID is a random UUID and the WAF rate limit applies; the
+  client then creates a new upload.
 - Workers Logs record request headers with heuristic redaction. The token is useless
   once its PUT succeeds, and the PUT that carries it is the only request that does.
 - A scheduled stage deletes uploads 15 minutes after they expire, with any R2 object
