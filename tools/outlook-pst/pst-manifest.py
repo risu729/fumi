@@ -13,6 +13,7 @@ order) are paired by rank: readpst numbers every item of a folder, mail or not, 
 mail files can have gaps. Each pair is checked, and any mismatch stops the script with
 a fixed code before anything is written. Mail content is never printed.
 """
+
 import argparse
 import datetime
 import email.utils
@@ -26,7 +27,11 @@ import sys
 import pypff  # libpff Python bindings (python3-pypff)
 
 CONVERTER = "readpst 0.6.76 -j 0 -e -D; pypff 20180714"
-MAIL_CLASSES = (("REPORT.IPM.NOTE", "report"), ("IPM.SCHEDULE.MEETING", "schedule"), ("IPM.NOTE", "note"))
+MAIL_CLASSES = (
+    ("REPORT.IPM.NOTE", "report"),
+    ("IPM.SCHEDULE.MEETING", "schedule"),
+    ("IPM.NOTE", "note"),
+)
 NAMESPACE = re.compile(r"^outlook-[0-9a-f]{24}$")
 PR_MESSAGE_CLASS = 0x001A
 PR_INTERNET_MESSAGE_ID = 0x1035
@@ -34,8 +39,17 @@ PR_IPM_SUBTREE_ENTRYID = 0x35E0
 # readpst uses PR_TRANSPORT_MESSAGE_HEADERS only when the block starts with one of
 # these (readpst.c valid_headers); otherwise it builds headers from item properties.
 VALID_HEADER_FIELDS = (
-    "Content-Type: ", "Date: ", "From: ", "MIME-Version: ", "Received: ", "Return-Path: ",
-    "Subject: ", "To: ", "X-ASG-Debug-ID: ", "X-Barracuda-URL: ", "X-x: ",
+    "Content-Type: ",
+    "Date: ",
+    "From: ",
+    "MIME-Version: ",
+    "Received: ",
+    "Return-Path: ",
+    "Subject: ",
+    "To: ",
+    "X-ASG-Debug-ID: ",
+    "X-Barracuda-URL: ",
+    "X-x: ",
 )
 VALID_HEADER_PREFIXES = ("Microsoft Mail Internet Headers",)
 
@@ -60,7 +74,8 @@ def string_entry(item, entry_type):
     value = entry(item, entry_type)
     try:
         return value.data_as_string if value is not None else None
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # pypff documents no exception types; an unreadable value counts as missing.
         return None
 
 
@@ -171,7 +186,11 @@ def plan(args):
         raise Stop("invalid_namespace")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.export_date):
         raise Stop("invalid_export_date")
-    stores = [d for d in os.listdir(args.readpst_dir) if os.path.isdir(os.path.join(args.readpst_dir, d))]
+    stores = [
+        d
+        for d in os.listdir(args.readpst_dir)
+        if os.path.isdir(os.path.join(args.readpst_dir, d))
+    ]
     if len(stores) != 1:
         raise Stop("readpst_dir_not_one_store", str(len(stores)))
     store_dir = os.path.join(args.readpst_dir, stores[0])
@@ -194,18 +213,28 @@ def plan(args):
             if kind:
                 mail.append((message, kind))
             else:
-                skipped[message_class or "unknown"] = skipped.get(message_class or "unknown", 0) + 1
+                skipped[message_class or "unknown"] = (
+                    skipped.get(message_class or "unknown", 0) + 1
+                )
         folder_dir = os.path.join(store_dir, *dirs)
         names = os.listdir(folder_dir) if os.path.isdir(folder_dir) else []
-        emls = sorted((f for f in names if re.fullmatch(r"[1-9][0-9]*\.eml", f)), key=lambda f: int(f[:-4]))
+        emls = sorted(
+            (f for f in names if re.fullmatch(r"[1-9][0-9]*\.eml", f)),
+            key=lambda f: int(f[:-4]),
+        )
         if len(emls) != len(mail):
-            raise Stop("folder_count_mismatch", f"{where}: pst={len(mail)} readpst={len(emls)}")
+            raise Stop(
+                "folder_count_mismatch", f"{where}: pst={len(mail)} readpst={len(emls)}"
+            )
         for rank, (message, kind) in enumerate(mail):
             eml_path = os.path.join(folder_dir, emls[rank])
-            raw = open(eml_path, "rb").read()
+            with open(eml_path, "rb") as eml:
+                raw = eml.read()
             block = header_block(raw)
             label = f"{where} #{rank + 1}"
-            expected_id = normalize_message_id(string_entry(message, PR_INTERNET_MESSAGE_ID))
+            expected_id = normalize_message_id(
+                string_entry(message, PR_INTERNET_MESSAGE_ID)
+            )
             if expected_id != normalize_message_id(header_value(block, "Message-ID")):
                 raise Stop("pair_mismatch", f"{label} message-id")
             checked = expected_id is not None
@@ -227,18 +256,32 @@ def plan(args):
                         parsed = email.utils.parsedate_to_datetime(date)
                     except (TypeError, ValueError):
                         raise Stop("pair_mismatch", f"{label} date")
-                    if abs((utc(parsed) - utc(message.client_submit_time)).total_seconds()) > 1:
+                    if (
+                        abs(
+                            (
+                                utc(parsed) - utc(message.client_submit_time)
+                            ).total_seconds()
+                        )
+                        > 1
+                    ):
                         raise Stop("pair_mismatch", f"{label} date")
                     checked = True
             if not checked:
                 raise Stop("pair_unverified", label)
             if when is None:
                 raise Stop("item_without_time", label)
-            items.append({
-                "source": eml_path, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
-                "pstNodeId": message.identifier, "folder": path, "itemKind": kind,
-                "deliveredAt": iso(when), "headers": headers,
-            })
+            items.append(
+                {
+                    "source": eml_path,
+                    "size": len(raw),
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "pstNodeId": message.identifier,
+                    "folder": path,
+                    "itemKind": kind,
+                    "deliveredAt": iso(when),
+                    "headers": headers,
+                }
+            )
     node_ids = [item["pstNodeId"] for item in items]
     if len(set(node_ids)) != len(node_ids):
         raise Stop("duplicate_node_id")
@@ -252,14 +295,18 @@ def write(args, export_sha256, items):
     if os.path.exists(final) or os.path.exists(partial):
         raise Stop("destination_exists")
     os.makedirs(os.path.join(partial, "items"))
-    with open(os.path.join(partial, "manifest.jsonl"), "w", encoding="utf-8", newline="\n") as out:
+    with open(
+        os.path.join(partial, "manifest.jsonl"), "w", encoding="utf-8", newline="\n"
+    ) as out:
         for line, item in enumerate(items, start=1):
             name = f"{line:06d}.eml"
             shutil.copyfile(item["source"], os.path.join(partial, "items", name))
             record = {"line": line, "key": f"{prefix}/items/{name}"}
             record.update({k: v for k, v in item.items() if k != "source"})
             record.update({"exportSha256": export_sha256, "converter": CONVERTER})
-            out.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+            out.write(
+                json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+            )
     os.rename(partial, final)
 
 
@@ -272,15 +319,29 @@ def main():
         export_sha256, items, skipped = plan(args)
         write(args, export_sha256, items)
     except Stop as stop:
-        print(json.dumps({"error": stop.code, "detail": stop.detail}, ensure_ascii=False), file=sys.stderr)
+        print(
+            json.dumps({"error": stop.code, "detail": stop.detail}, ensure_ascii=False),
+            file=sys.stderr,
+        )
         sys.exit(1)
     summary = {}
     for item in items:
-        counts = summary.setdefault("/".join(item["folder"]), {"items": 0, "synthesized": 0})
+        counts = summary.setdefault(
+            "/".join(item["folder"]), {"items": 0, "synthesized": 0}
+        )
         counts["items"] += 1
         counts["synthesized"] += item["headers"] == "synthesized"
-    print(json.dumps({"exportSha256": export_sha256, "items": len(items), "folders": summary,
-                      "skippedNonMail": skipped}, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "exportSha256": export_sha256,
+                "items": len(items),
+                "folders": summary,
+                "skippedNonMail": skipped,
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":
