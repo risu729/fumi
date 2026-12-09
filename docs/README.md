@@ -52,6 +52,7 @@ code or evidence shows a better option.
 - [0006: Import Outlook PST exports and group them with existing copies](adr/0006-outlook-pst-import.md)
 - [0007: Notify live mail whose MIME processing failed](adr/0007-notify-failed-mime-processing.md)
 - [0008: fumi's own web client for the owner, and Gmail as a backup only](adr/0008-owner-web-client-and-gmail-as-backup.md)
+- [0009: Upload attachment bytes to a single-use PUT target](adr/0009-attachment-upload-target.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR

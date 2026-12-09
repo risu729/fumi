@@ -136,6 +136,22 @@ export const toolSchemas = {
       v.description("The base64-encoded content of the attachment."),
     ),
   }),
+  create_attachment_upload: v.strictObject({
+    filename: v.pipe(v.string(), v.minLength(1), v.maxLength(200)),
+    content_type: v.pipe(v.string(), v.maxLength(100)),
+    size: v.pipe(
+      v.number(),
+      v.integer(),
+      v.minValue(1),
+      v.maxValue(OUTBOUND_LIMITS.attachmentBytes),
+      v.description("The file's exact size in bytes."),
+    ),
+    sha256: v.pipe(
+      v.string(),
+      v.regex(/^[a-f0-9]{64}$/),
+      v.description("The file's SHA-256 as 64 lowercase hex digits, as sha256sum prints it."),
+    ),
+  }),
   copy_attachment: v.strictObject({
     message_id: identifier,
     attachment_id: v.pipe(v.string(), v.regex(/^part_(0|[1-9][0-9]?)$/)),
@@ -584,6 +600,20 @@ export const toolOutputSchemas = {
   get_send_status: sendOutput,
   upload_attachment: attachmentOutput,
   copy_attachment: attachmentOutput,
+  create_attachment_upload: v.looseObject({
+    attachment_id: identifier,
+    sha256: v.string(),
+    size: v.number(),
+    filename: v.string(),
+    content_type: v.string(),
+    status: v.literal("pending_upload"),
+    upload: v.looseObject({
+      url: v.string(),
+      method: v.literal("PUT"),
+      headers: v.record(v.string(), v.string()),
+      expires_at: v.string(),
+    }),
+  }),
 };
 
 /** Standard Schema validation and Standard JSON Schema share the same Valibot source.
