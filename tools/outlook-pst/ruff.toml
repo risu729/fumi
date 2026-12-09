@@ -1,0 +1,3 @@
+# The documented run uses Ubuntu jammy's python3-pypff, built for Python 3.10
+# (docs/outlook-pst-import.md). Ruff's default target is newer.
+target-version = "py310"

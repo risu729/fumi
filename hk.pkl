@@ -11,6 +11,7 @@ steps =
     "rumdl"
     "yaml"
     "typos"
+    "ruff"
     "hygiene"
     "mise"
     "hk-validate"
