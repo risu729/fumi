@@ -300,6 +300,9 @@ What this shows:
   ([ADR 0009](adr/0009-attachment-upload-target.md),
   [uploading attachment bytes](agent-mail.md#uploading-attachment-bytes)). This
   replaces "no upload endpoint" in the 2026-11-18 decision; its limits stay.
+- Verified on 2026-12-09 at 07:18 UTC: a claude.ai chat uploaded a 3 MiB file from
+  its sandbox with `create_attachment_upload` and curl, and `preview_email` resolved
+  it ([verification](adr/0009-attachment-upload-target.md#verification)).
 - The draft is not stable. Revisit this page when a reference implementation lands,
   when the WG submits an Extensions Track SEP, or when a client fumi uses ships
   support.

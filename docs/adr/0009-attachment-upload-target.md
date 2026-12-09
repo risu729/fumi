@@ -89,12 +89,38 @@ Date: 2026-12-09
 - Whoever learns only the upload URL, without the token, can end that upload with five
   wrong-token PUTs. The ID is a random UUID and the WAF rate limit applies; the
   client then creates a new upload.
-- Workers Logs record request headers with heuristic redaction. The token is useless
-  once its PUT succeeds, and the PUT that carries it is the only request that does.
+- Workers Logs record request headers with heuristic redaction, which hides
+  `x-fumi-upload-token` (checked in production). The token is useless once its PUT
+  succeeds, and the PUT that carries it is the only request that does.
 - A scheduled stage deletes uploads 15 minutes after they expire, with any R2 object
   they left. Staged attachments themselves still have no expiry, as before.
 - Not covered: a client that can neither reach fumi.takuk.me nor substitute files
   (the Grok bot keeps its `$file:` route through `upload_attachment`).
+
+## Verification
+
+Production, 2026-12-09, after infra
+[#225](https://github.com/risu729/infra/pull/225) (token Zone WAF Write) and
+[#226](https://github.com/risu729/infra/pull/226) (Access Bypass app and rate limit
+ruleset) were applied:
+
+- A claude.ai chat created a 3 MiB file in its sandbox, called
+  `create_attachment_upload`, and PUT the file with curl: 200 `stored`
+  (`att_b59a6ffb-e968-4e8b-bab7-2cd114234d0d`). A second PUT to the same URL got 404
+  `upload_not_found`. `preview_email` resolved the attachment with its size, filename
+  and content type. No mail was sent.
+- A new upload with other bytes of the declared size got 422 `content_mismatch`; the
+  correct bytes to the same URL and token then got 200 `stored`
+  (`att_2b31abfe-0629-4a50-90a9-b81d6b517342`).
+- Without Access credentials: `GET /api/uploads/att_<uuid>` reaches the Worker (405),
+  `PUT /api/uploads/foo` gets the Worker's 404, and `/mcp`, `/api/admin/...` and
+  `/api/uploadsX` still get Access 401. Protected resource metadata is unchanged.
+- Workers Logs show `x-fumi-upload-token` as `REDACTED` on every PUT.
+- The rate limiting rule reads back as deployed and enabled. Bursts of 15 and 40
+  requests from a cloud session did not trigger it: that egress rotates over about 16
+  addresses (160.79.106.144-159), so no single IP passed 10 requests in 10 seconds.
+  Edge 504 rows on the path are Cloudflare's own `nginx-ssl early hints` requests,
+  not client traffic.
 
 ## Alternatives
 
