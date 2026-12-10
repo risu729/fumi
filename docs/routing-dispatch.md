@@ -321,7 +321,9 @@ over "rules only" and "notify everything").
   classifier call and never notified: 7 of the 886 sample messages. A future
   destination that grants `text` cannot project an HTML-only body, because
   `projectedInput` reads only the text part; the live webhook destination grants no
-  fields.
+  fields. Held jobs come back about every 30 seconds, so HTML-only mail held as
+  `html_exceeds_bound` reads and converts its HTML (at most 512 KiB) on each pass;
+  none of the sample needed that.
   tayori answers 503 while Grok account A is active, because
   `TARGET_GROK_A_INBOX` is not set yet, and fumi gives up after its retries. The
   1.5-hour sweep still reads every message; the Grok routine keys its handoff by the

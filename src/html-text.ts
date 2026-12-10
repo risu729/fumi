@@ -7,22 +7,19 @@
  * A small tokenizer in the style of `htmlHrefs` in `link-extraction.ts`: comments
  * and raw-text elements are skipped, attribute values may be quoted or unquoted,
  * and character references are decoded with the full HTML table.
+ *
+ * Known gaps, rare in mail: text inside `svg` and `math` (such as `<text>`) is not
+ * kept, and CSS such as `display:none` is not applied, so hidden text is kept.
  */
-import { decodeHTML, decodeHTMLAttribute } from "entities";
+import { decodeHTML, decodeHTMLAttribute } from "entities/decode";
 
-// Elements whose content is not markup. Their text is skipped up to the matching end tag.
-const rawTextElements = new Set([
-  "script",
-  "style",
-  "xmp",
-  "iframe",
-  "noembed",
-  "noframes",
-  "noscript",
-  "textarea",
-  "title",
-  "plaintext",
-]);
+// Elements whose content is not markup and not shown. Their text is skipped up to the
+// matching end tag. `noscript` is not among them: mail clients run no scripts, so its
+// content is shown and parsed as markup.
+const rawTextElements = new Set(["script", "style", "iframe", "noembed", "noframes", "title"]);
+// Elements whose content is not markup but is shown as text: `xmp` literally,
+// `textarea` with character references decoded, `plaintext` up to the end of input.
+const shownRawTextElements = new Set(["xmp", "textarea", "plaintext"]);
 // Markup that is never shown as text. Its content is skipped up to the end tag.
 const hiddenElements = new Set(["template", "svg", "math"]);
 // HTML start tags that end foreign content (`svg`, `math`) left open, as in the HTML
@@ -41,6 +38,7 @@ const breakoutElements = new Set([
   "dt",
   "em",
   "embed",
+  "font",
   "h1",
   "h2",
   "h3",
@@ -138,6 +136,8 @@ const cellElements = new Set(["td", "th"]);
 const LINE = "\ue000";
 const PARAGRAPH = "\ue001";
 const boundary = (name: string) => (paragraphElements.has(name) ? PARAGRAPH : LINE);
+/** Mail text never legitimately carries the boundary markers. */
+const withoutMarkers = (value: string) => value.replace(/[\ue000\ue001]/gu, "");
 
 /** HTML ASCII whitespace: tab, line feed, form feed, carriage return and space. */
 function isSpace(character: string | undefined): boolean {
@@ -212,8 +212,9 @@ function readTag(html: string, open: number): Tag | null {
 /**
  * The visible text of `html`: a line break at each block element and `<br>`, an
  * empty line around paragraphs and headings and for two `<br>` in a row, and never
- * more than one empty line. Whitespace runs become one space (kept as written inside `<pre>`),
- * and format characters such as zero-width spaces and soft hyphens are removed.
+ * more than one empty line. Whitespace runs become one space; inside `<pre>` only the
+ * line breaks are kept. Format characters such as zero-width spaces and soft hyphens
+ * are removed.
  */
 export function htmlToText(html: string): string {
   const length = html.length;
@@ -224,16 +225,25 @@ export function htmlToText(html: string): string {
   let hidden: string | null = null;
   let hiddenDepth = 0;
   let pre = 0;
-  const text = (raw: string) => {
+  const text = (raw: string, decode = true) => {
     if (!raw) return;
     if (inHead) {
       if (!/[^\t\n\f\r ]/u.test(raw)) return;
       inHead = false;
     }
     if (hidden) return;
-    // Mail text never legitimately carries the boundary markers.
-    const decoded = decodeHTML(raw).replace(/[\ue000\ue001]/gu, "");
+    const decoded = withoutMarkers(decode ? decodeHTML(raw) : raw);
     out.push(pre > 0 ? decoded.replace(/\r\n?/gu, "\n") : decoded.replace(/\s+/gu, " "));
+  };
+  /** The start of the end tag `</name` followed by whitespace, `/` or `>`, or -1. */
+  const endTag = (name: string, from: number) => {
+    let close = lower.indexOf(`</${name}`, from);
+    while (close !== -1) {
+      const after = html[close + name.length + 2];
+      if (after === undefined || isSpace(after) || after === "/" || after === ">") return close;
+      close = lower.indexOf(`</${name}`, close + 2);
+    }
+    return -1;
   };
   let position = 0;
   while (position < length) {
@@ -244,7 +254,8 @@ export function htmlToText(html: string): string {
     }
     text(html.slice(position, open));
     if (html.startsWith("<!--", open)) {
-      const close = html.indexOf("-->", open + 4);
+      // From `open + 2`, so `<!-->` and `<!--->` are complete empty comments, as in HTML.
+      const close = html.indexOf("-->", open + 2);
       if (close === -1) break;
       position = close + 3;
       continue;
@@ -271,10 +282,14 @@ export function htmlToText(html: string): string {
     if (tag.next === -1) break;
     position = tag.next;
     const { name } = tag;
-    if (!tag.end && rawTextElements.has(name)) {
+    if (!tag.end && (rawTextElements.has(name) || shownRawTextElements.has(name))) {
       if (inHead && !headElements.has(name)) inHead = false;
-      if (name === "plaintext") break;
-      const close = lower.indexOf(`</${name}`, position);
+      const close = name === "plaintext" ? -1 : endTag(name, position);
+      if (shownRawTextElements.has(name)) {
+        text(html.slice(position, close === -1 ? length : close), name === "textarea");
+        // Separate the content from the text that follows its end tag.
+        out.push(" ");
+      }
       if (close === -1) break;
       position = close;
       continue;
@@ -301,7 +316,8 @@ export function htmlToText(html: string): string {
     }
     if (inHead && !headElements.has(name)) inHead = false;
     if (hiddenElements.has(name)) {
-      if (!tag.selfClosing) {
+      // HTML ignores `/>` on `template`; only foreign elements (`svg`, `math`) close with it.
+      if (name === "template" || !tag.selfClosing) {
         hidden = name;
         hiddenDepth = 1;
       }
@@ -313,7 +329,7 @@ export function htmlToText(html: string): string {
     else if (blockElements.has(name)) out.push(boundary(name));
     else if (cellElements.has(name)) out.push(" ");
     else if (name === "img") {
-      const alt = decodeHTMLAttribute(tag.attributes.get("alt") ?? "").trim();
+      const alt = withoutMarkers(decodeHTMLAttribute(tag.attributes.get("alt") ?? "")).trim();
       if (alt) out.push(` ${alt.replace(/\s+/gu, " ")} `);
     }
   }

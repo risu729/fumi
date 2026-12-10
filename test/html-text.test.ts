@@ -59,6 +59,31 @@ describe("htmlToText", () => {
     ).toBe("A\nB\n\nC");
     expect(htmlToText("<p>x\ue001y</p>")).toBe("xy");
   });
+  it("ends empty comments where HTML does", () => {
+    expect(htmlToText("a<!-->Visible")).toBe("aVisible");
+    expect(htmlToText("a<!--->Visible")).toBe("aVisible");
+    expect(htmlToText("a<!---->Visible<!-- hidden -->!")).toBe("aVisible!");
+  });
+  it("ends raw text only at its own end tag", () => {
+    expect(htmlToText("a<style>x</styles>y</style>b")).toBe("ab");
+    expect(htmlToText("a<script>x</scriptx></SCRIPT >b")).toBe("ab");
+    expect(htmlToText("a<title>x</title")).toBe("a");
+  });
+  it("shows the content of noscript, textarea, xmp and plaintext", () => {
+    expect(htmlToText("<noscript><p>Shown <b>text</b></p></noscript>")).toBe("Shown text");
+    expect(htmlToText("<textarea>a &amp; <b></textarea>b")).toBe("a & <b> b");
+    expect(htmlToText("<xmp>a &amp; <b></xmp>")).toBe("a &amp; <b>");
+    expect(htmlToText("x<plaintext>a <b> &amp;")).toBe("xa <b> &amp;");
+  });
+  it("ends svg at font and keeps a self-closing template open", () => {
+    expect(htmlToText("<svg><font color=red>Visible</font>")).toBe("Visible");
+    expect(htmlToText("<template/>secret")).toBe("");
+  });
+  it("removes boundary markers from text and alt text", () => {
+    expect(htmlToText('<span>a&#xE001;&#xE000;b</span><img alt="c&#xE001;&#xE001;d">')).toBe(
+      "ab cd",
+    );
+  });
   it("keeps line breaks inside pre", () => {
     expect(htmlToText("<pre>line 1\r\n  line 2</pre><p>a\n b</p>")).toBe("line 1\nline 2\n\na b");
   });
