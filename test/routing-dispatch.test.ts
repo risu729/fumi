@@ -67,6 +67,7 @@ async function withOwner<T extends Artifact>(
   config: T,
   fields: OfferField[] = ["subject"],
   version = "1.0.0",
+  match = 'subject.contains("確認")',
 ) {
   const manifest = {
     schemaVersion: 1,
@@ -77,7 +78,7 @@ async function withOwner<T extends Artifact>(
     inputFields: ["subject"],
     offerInputFields: fields,
     capabilities: ["offer"],
-    match: 'subject.contains("確認")',
+    match,
   };
   const json = JSON.stringify(manifest);
   const rules = JSON.parse(config.routing.configJson) as { adoptions: unknown[] };
@@ -352,8 +353,24 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions"),
     env.MAIL_CATALOG.prepare("DELETE FROM processing_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM archive_sources"),
+    env.MAIL_CATALOG.prepare("DELETE FROM sms_messages"),
   ]);
 });
+
+/** Stores one synthetic SMS (ADR 0010) as the ingest path would. */
+async function sms(
+  text: string,
+  receivedAt = new Date(clock).toISOString(),
+  sender = "+81000000009",
+) {
+  const uuid = crypto.randomUUID();
+  const rawKey = `sms/${receivedAt.slice(0, 10)}/${uuid}/raw.json`;
+  await env.MAIL_CATALOG.prepare(`INSERT INTO sms_messages (sms_id, device_id, envelope_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_key, raw_sha256)
+    VALUES (?, 'synthetic-device', ?, 'synthetic-message', ?, NULL, 1, '+817000000001', ?, '2026-11-12T09:00:00.000+09:00', ?, ?, ?)`)
+    .bind(`sms_${uuid}`, `env-${uuid}`, sender, text, receivedAt, rawKey, rawSha)
+    .run();
+  return { id: `sms_${uuid}`, rawKey };
+}
 
 /** Ends a source's MIME processing: `failed` with the extraction `blocked` (its sha
  * NULL, as `input_too_large` leaves it) or absent, or `running`, or `complete`. */
@@ -1024,6 +1041,110 @@ describe("durable routing dispatch in workerd", () => {
     });
     expect(body).not.toContain("合成");
     expect(sent[0]!.headers.get("Authorization")).toBeNull();
+  });
+  it("notifies an SMS through the same rules, classifier, gate and webhook, never offering it to an owner", async () => {
+    // An owner whose manifest matches everything still never sees an SMS.
+    const config = await withOwner(artifact(), ["subject"], "1.0.0", "true");
+    const rules = JSON.parse(config.routing.configJson) as { rules: unknown[] };
+    rules.rules = [
+      {
+        id: "synthetic-sms-sender",
+        priority: 1,
+        match: 'from == "+81000000009" && to == "+817000000001" && subject == ""',
+        outcome: "review",
+        category: "security",
+        urgent: true,
+      },
+    ];
+    config.routing.configJson = JSON.stringify(rules);
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
+    await configure(config);
+    const owner = service("handled");
+    const matched = await sms("Synthetic code 000000");
+    const other = await sms("Synthetic notice", undefined, "+81000000008");
+    const before = await sms("Synthetic old code", new Date(clock - 120_000).toISOString());
+    const sent: globalThis.Request[] = [];
+    const fallback = vi.fn<NonNullable<RoutingDispatchRuntime["resolveFallback"]>>(async () => ({
+      outcome: "ignore",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_policy_exclusion",
+    }));
+    const base = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 202 });
+    });
+    const run: RoutingDispatchRuntime = {
+      ...base,
+      transport: { ...base.transport!, rpcServices: { owner: owner.binding } },
+      resolveFallback: fallback,
+    };
+    // A scheduled pass finds new SMS without any Workflow hook.
+    await repairRoutingDispatch(env, run, undefined, true);
+    await advance();
+    await repairRoutingDispatch(env, run, undefined, true);
+    expect(owner.requests).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    const row = (await rows())[0]!;
+    expect(row).toMatchObject({ state: "accepted" });
+    const body = await verifiedWebhook(sent[0]!, signingSecret, row.operation_id);
+    expect(JSON.parse(body)).toMatchObject({
+      kind: "notification",
+      messageId: matched.id,
+      classification: { outcome: "review", category: "security", urgent: true },
+      input: {},
+    });
+    expect(body).not.toContain("Synthetic code");
+    // The unmatched SMS went to the classifier as SMS; the old one stopped at the cutoff.
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(fallback.mock.calls[0]![0]).toMatchObject({
+      basis: "sms",
+      messageId: other.id,
+      metadata: { subject: "", from: "+81000000008", to: "+817000000001", hasAttachments: false },
+      sms: { text: "Synthetic notice" },
+    });
+    const jobs = (
+      await env.MAIL_CATALOG.prepare(
+        "SELECT raw_key,state,failure_code FROM routing_dispatch_jobs ORDER BY raw_key",
+      ).all<{ raw_key: string; state: string; failure_code: string | null }>()
+    ).results;
+    expect(
+      Object.fromEntries(jobs.map((job) => [job.raw_key, [job.state, job.failure_code]])),
+    ).toEqual({
+      [matched.rawKey]: ["complete", null],
+      [other.rawKey]: ["ignored", "model_policy_exclusion"],
+      [before.rawKey]: ["ignored", "received_before_cutoff"],
+    });
+    // Nothing is sent twice.
+    await advance();
+    await repairRoutingDispatch(env, run, undefined, true);
+    expect(sent).toHaveLength(1);
+  });
+  it("holds an SMS notification when its row changes during gating", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
+    await configure(config);
+    const stored = await sms("Synthetic code 000000");
+    const sent: globalThis.Request[] = [];
+    const base = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 202 });
+    });
+    await repairRoutingDispatch(env, {
+      ...base,
+      gateNotification: async () => {
+        await env.MAIL_CATALOG.prepare("UPDATE sms_messages SET raw_sha256=? WHERE raw_key=?")
+          .bind("d".repeat(64), stored.rawKey)
+          .run();
+        return { outcome: "allow", evidenceCode: "synthetic_allowed" };
+      },
+    });
+    expect(sent).toHaveLength(0);
+    expect((await rows()).map((row) => row.state)).toEqual(["ready"]);
   });
   it("resends a failed webhook with the same id and body until accepted", async () => {
     const config = artifact();

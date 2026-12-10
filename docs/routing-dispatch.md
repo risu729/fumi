@@ -371,6 +371,42 @@ group's members in its place (postal-mime stores `To: undisclosed-recipients:;` 
 group without an address), keeps the first `To` addresses whose comma-joined list fits
 4 KiB, and drops an address over 4 KiB.
 
+## SMS
+
+Decision (owner, 2026-12-10 13:55 UTC: "smsも同様にふぃるたーとかwebhook送信とかする
+ようになってなければして。基本メールと同字扱いでよい", "if SMS does not go through the
+filters and webhook sending like mail, make it; treat it basically like mail";
+[ADR 0010](adr/0010-sms-from-the-owners-phone.md)): every stored SMS from the owner's
+phone goes through the same rules, classifier, gate, cutoff and destination as live
+mail.
+
+- **Source.** A row of `sms_messages` (its R2 key `sms/<day>/<uuid>/raw.json` is the
+  routing key). The router sees `subject: ""`, `from` = the sender as the phone
+  reported it, `to` = the owner's `line_number` (empty when unknown) and
+  `hasAttachments: false`. Mail rules on mail addresses and subjects therefore do not
+  match an SMS; a rule for SMS names a sender number, such as
+  `from == "+81..." && subject == ""`.
+- **No owners.** Owner manifests describe mail and the offer protocol has no channel
+  field, so an SMS is never offered to an owner (Kogane's OTP owner included), even
+  when a manifest matches. It goes straight to rules, then the classifier, the gate
+  and the destination.
+- **Classifier.** The same private policy, told that it is classifying SMS data:
+  the model gets `untrustedSms: {from, to, body}` instead of `untrustedMail`. Results
+  are kept in `sms_routing_classifications` (migration 0032), the same shape as
+  `routing_classifications`, whose rows must name an archive source.
+- **Notification.** The body is the ordinary notification with `messageId` =
+  `sms_<uuid>`, the `read_sms` ID; the receiver reads it with `read_sms` (scope
+  `sms:read`). A destination granted `text` gets the SMS text, bounded to 16 KiB.
+  Every check before the send claims that the `sms_messages` row still holds the same
+  original bytes. tayori accepts `sms_` IDs since risu729/tayori#57.
+- **Triggers.** There is no Workflow hook: every scheduled pass (every 5 minutes)
+  selects the last day's SMS without a current job through the `received_at` index,
+  ahead of mail, and due SMS retries share the leftover slots. The hourly full pass,
+  and a new configuration revision, look at all SMS. A new SMS is notified within
+  about one scheduled run.
+- **Cutoff.** `notifyReceivedAfter` applies to an SMS's `received_at` (fumi's receive
+  time), as for mail.
+
 ## Input disclosure and source integrity
 
 Match `inputFields` remain the four bounded metadata fields. The owner manifest
