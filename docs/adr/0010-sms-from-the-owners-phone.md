@@ -51,8 +51,9 @@ Date: 2026-12-10
   }
   ```
 
-  `simNumber` is a SIM index, not a phone number. `recipient` is the device's own
-  number and is `null` without `READ_PHONE_STATE`. `messageId` is derived from the
+  `simNumber` is a SIM index, not a phone number. `recipient` is meant to be the
+  device's own number, but it is `null` on the owner's Pixel even with
+  `READ_PHONE_STATE` granted (see the line map below). `messageId` is derived from the
   content; the envelope `id` is built once and repeated on every retry.
 
 - The app signs each attempt with `X-Signature`, the hex HMAC-SHA256 of the raw body
@@ -94,20 +95,20 @@ Date: 2026-12-10
   groups.
   - R2: the raw signed body, byte for byte, at `sms/<YYYY-MM-DD>/<uuid>/raw.json`
     with a receipt beside it, matching the `ingest/<day>/<uuid>/` layout.
-  - D1: a new table `sms_messages` with device ID, envelope ID, gateway
-    `messageId`, sender, recipient, SIM index, body, device `receivedAt`, fumi's
-    receive time, R2 key and raw SHA-256. `(device_id, envelope_id)` is unique, so
-    retries do not duplicate a row.
+  - D1: a new table `sms_messages` with device ID, envelope ID, gateway `messageId`,
+    sender, recipient, SIM index, the owner's line number, body, device `receivedAt`,
+    fumi's receive time, R2 key and raw SHA-256. `(device_id, envelope_id)` is unique,
+    so retries do not duplicate a row.
   - Order: verify the signature, store the raw body, validate its shape, insert the
     row. A signed body with an unexpected shape is still kept as an original and
     answered 2xx, so the phone stops retrying. Bodies are never logged.
   - R2 objects without a D1 row are found by a reconcile or health check over
     `sms/`; the existing reconciler lists only `ingest/`.
 - **Reading.** A new scope `sms:read`, separate from `mail:read`, granted only to
-  principals that need codes. The release that knows the scope ships before the
-  grant is added. New MCP tools `search_sms` (since, sender, literal body match,
-  newest first, bounded pages) and `read_sms`. Their descriptions state that SMS
-  text is untrusted data. `get_profile` shows the last SMS receive time only to a
+  principals that need codes. The release that knows the scope ships before the grant is
+  added. New MCP tools `search_sms` (since, sender, the owner's line number, literal
+  body match, newest first, bounded pages) and `read_sms`. Their descriptions state that
+  SMS text is untrusted data. `get_profile` shows the last SMS receive time only to a
   caller with `sms:read`.
 - **Later, not in the first implementation.** Owner offers (such as Kogane's OTP
   owner) and notifications for SMS need a channel field in routing input; owner

@@ -51,7 +51,7 @@ interface SmsIngestConfig {
 type LineLookup = (deviceId: string, simNumber: number | null) => string | null;
 const noLines: LineLookup = () => null;
 /** An E.164 number: `+`, a country code and at most 15 digits. */
-const LINE_NUMBER = /^\+[1-9][0-9]{6,14}$/;
+export const LINE_NUMBER = /^\+[1-9][0-9]{6,14}$/;
 
 export class SmsConfigError extends Error {
   constructor() {

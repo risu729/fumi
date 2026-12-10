@@ -200,6 +200,9 @@ describe("SMS reading", () => {
     expect(bank.messages.map((m) => m.id)).toEqual([ids[1]]);
     const line = (await call("search_sms", { since, line_number: "+817000000001" })) as typeof all;
     expect(line.messages.map((m) => m.id)).toEqual([ids[1]]);
+    for (const invalid of ["07000000001", "+0700000001", "+8170000000000000"])
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      await expect(call("search_sms", { since, line_number: invalid })).rejects.toThrow();
 
     const first = (await call("search_sms", { since, max_results: 3 })) as typeof all;
     expect(first.messages.map((m) => m.id)).toEqual([ids[4], ids[3], ids[2]]);
@@ -213,6 +216,13 @@ describe("SMS reading", () => {
     expect(second.next_page_token).toBeNull();
     await expect(
       call("search_sms", { since, text: "code", next_page_token: first.next_page_token }),
+    ).rejects.toMatchObject({ code: "page_query_mismatch" });
+    await expect(
+      call("search_sms", {
+        since,
+        line_number: "+817000000001",
+        next_page_token: first.next_page_token,
+      }),
     ).rejects.toMatchObject({ code: "page_query_mismatch" });
     await expect(
       call("search_sms", { since, next_page_token: "not-a-token" }),

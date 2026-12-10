@@ -404,6 +404,22 @@ describe("SMS ingest", () => {
       [{ deviceIds: "synthetic-device-0001" }, signingKeys],
       [["not", "an", "object"], signingKeys],
       [{ ...config, lines: {} }, signingKeys],
+      [{ ...config, lines: null }, signingKeys],
+      [
+        {
+          ...config,
+          lines: Array.from({ length: 17 }, (_, index) => ({
+            deviceId: device,
+            simNumber: (index % 8) + 1,
+            number: `+8170000000${String(index).padStart(2, "0")}`,
+          })),
+        },
+        signingKeys,
+      ],
+      [
+        { ...config, lines: [{ deviceId: device, simNumber: 1, number: "+8170000000000000" }] },
+        signingKeys,
+      ],
       [
         {
           ...config,

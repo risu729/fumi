@@ -100,16 +100,19 @@ request answered 500 and the phone retries).
   same uuid as the R2 prefix), `device_id`, `envelope_id`, `message_id`, `sender`,
   `recipient`, `sim_number`, `body`, `device_received_at` (as the phone sent it),
   `received_at` (fumi, UTC), `raw_key` and `raw_sha256`. `(device_id, envelope_id)`
-  is unique. `line_number` (migration `0031_sms_line_number.sql`) is set at ingest
-  from the configured map and never changed later, so a new map (a SIM swapped
-  abroad) leaves older SMS with the number they arrived on; it is null when the SIM
-  has no configured number.
+  is unique. `line_number` (migration `0031_sms_line_number.sql`) is set when the row
+  is written, from the configured map, and fumi never changes it later, so a new map
+  (a SIM swapped abroad) leaves older SMS with the number they arrived on. It is null
+  when the SIM has no configured number, and for SMS stored before the column
+  existed or before `lines` was set, until an operator fills it in.
 
 The scheduled run (every 5 minutes) reconciles the `sms/` prefixes of the last
 three UTC days (today included), at most four list pages of 1,000 objects each per
 day: a `raw.json` without a `receipt.json`, older than 10 minutes, is finished
 the same way a request finishes it (row, or `duplicate`, then the receipt; a raw
-whose own row already exists gets a `stored` receipt). It
+whose own row already exists gets a `stored` receipt). Its row gets `line_number`
+from the map in force at repair time, or none when the configuration cannot be
+parsed then. It
 trusts a raw object only when its metadata says `signature: verified` and its bytes
 match the recorded SHA-256; otherwise it counts it as `invalid`, logs
 `{"event":"sms_reconcile",...}` as an error and leaves it for an operator. A raw
@@ -147,8 +150,12 @@ as deployed from the dashboard and breaks the next CI deploy.
   key. The phone does not report its own number (`recipient` is null on the owner's
   Pixel), so this map is how fumi knows which line an SMS arrived on (owner,
   2026-12-10 13:54 UTC). Change it when a SIM is swapped. A SIM index without an
-  entry still delivers; its SMS has no `line_number`. Other top-level keys are
-  ignored (a `line` key from the first version no longer filters anything).
+  entry still delivers; its SMS has no `line_number`. An invalid `lines` makes the
+  whole configuration invalid, so the path answers 503 and the phone retries until
+  it is fixed: after changing the secret, an unsigned POST must still answer 401
+  `signature_invalid`, not 503. Other top-level keys are ignored (a `line` key from
+  the first version no longer filters anything), so a misspelled `lines` silently
+  records no number; check `line_number` on the next SMS.
 
 The device ID, numbers and keys are private configuration and never belong in this
 repository.
@@ -210,7 +217,8 @@ Learned on the owner's Pixel 9a (Android 17, app v1.79.6, 2026-12-10):
   boot" on.
 - The local API's webhook list is reached over USB: `adb forward` to the phone's port
   and the HOME tab's basic-auth credentials; the device ID is `id` in `GET /devices`.
-- This phone reports `recipient` as `null`; `sim_number` tells the lines apart.
+- This phone reports `recipient` as `null`; `sim_number` tells the lines apart, and
+  `line_number` names them once `lines` is configured.
 
 ## Production
 

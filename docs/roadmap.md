@@ -348,6 +348,9 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       (see [SMS](sms.md#production)).
 - [x] Set up the app on the owner's phone and verify a real SMS end to end before
       the owner relies on it abroad (2026-12-10 13:43 UTC).
+- [x] Record the owner's number of each SIM in `line_number`, from a private map in
+      `SMS_INGEST_CONFIG` (owner, 2026-12-10 13:54 UTC; [SMS](sms.md#configuration)).
+- [ ] Set `lines` in production and give the SMS stored before it their number.
 - [ ] Verify delivery while roaming abroad, and after a phone restart.
 - [ ] Later: offer SMS to owners such as the OTP owner, and notify new SMS through
       `mail:events`.

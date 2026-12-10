@@ -3,6 +3,7 @@ import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "./outbound.ts";
 import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
 import { routingRuleSchema } from "./routing.ts";
+import { LINE_NUMBER } from "./sms-ingest.ts";
 
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
@@ -200,7 +201,7 @@ export const toolSchemas = {
     since: v.optional(v.pipe(v.string(), v.isoTimestamp())),
     sender: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
     text: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))),
-    line_number: v.optional(v.pipe(v.string(), v.regex(/^\+[1-9][0-9]{6,14}$/))),
+    line_number: v.optional(v.pipe(v.string(), v.regex(LINE_NUMBER))),
   }),
   read_sms: v.strictObject({ sms_id: identifier }),
 };
