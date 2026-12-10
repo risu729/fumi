@@ -12,7 +12,10 @@ the owner. Implemented and in production since 2026-12-10 13:43 UTC; see
 [SMS](../sms.md#production).
 Amended on 2026-12-10: fumi keeps every SMS the phone forwards, on any line, instead of
 only the Japanese line (owner, 13:20 UTC: "これは全部残すでいい", "keeping all of them
-is fine"; see the decision below). Amends [ADR 0009](0009-attachment-upload-target.md),
+is fine"; see the decision below). Amended again at 13:54 UTC: fumi records the owner's
+number of the line each SMS arrived on, from a private map of SIM indexes to numbers,
+because the phone does not report it ("番号と紐づけるのfumi側でやって", "do the linking
+to the numbers on the fumi side"). Amends [ADR 0009](0009-attachment-upload-target.md),
 which made `/api/uploads/` the only path without Cloudflare Access.
 
 Date: 2026-12-10
@@ -80,8 +83,13 @@ Date: 2026-12-10
   - Every SMS the phone forwards is kept, whatever line it arrived on; `recipient`
     and `simNumber` are stored as columns so readers can tell the lines apart.
     The first version kept only the configured Japanese line and discarded the
-    rest; the owner replaced that on 2026-12-10 at 13:20 UTC, so no phone number
-    is configured in fumi at all.
+    rest; the owner replaced that on 2026-12-10 at 13:20 UTC, so no number filters
+    anything.
+  - The owner's Pixel reports `recipient` as null, so fumi links the line itself
+    (owner, 13:54 UTC): the private `SMS_INGEST_CONFIG` may map a (device, SIM index)
+    to the owner's E.164 number, and ingest stores that number in `line_number`.
+    The number is fixed per row at ingest, so a later map (a SIM swapped abroad)
+    does not renumber older SMS. Numbers stay out of the repository and the code.
 - **Storage.** SMS never becomes mail and never enters the mail catalog or copy
   groups.
   - R2: the raw signed body, byte for byte, at `sms/<YYYY-MM-DD>/<uuid>/raw.json`

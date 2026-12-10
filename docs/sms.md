@@ -3,10 +3,10 @@
 Status: in production since 2026-12-10 13:43 UTC
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31 UTC).
 Implemented: the ingest path, storage and the reconcile below (`src/sms-ingest.ts`,
-migration `0030_sms_messages.sql`), and the `sms:read` scope with `search_sms` and
-`read_sms` (`src/sms-read.ts`). The production setup and its checks are under
-[Production](#production). Still open: adopting the Access bypass into Terraform once
-HCP Terraform is back. The work items are in
+migrations `0030_sms_messages.sql` and `0031_sms_line_number.sql`), and the `sms:read`
+scope with `search_sms` and `read_sms` (`src/sms-read.ts`). The production setup and its
+checks are under [Production](#production). Still open: adopting the Access bypass into
+Terraform once HCP Terraform is back. The work items are in
 [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
 fumi receives every SMS that reaches the owner's phone, on any of its lines, from
@@ -40,7 +40,8 @@ flowchart LR
   16 KiB (counted while reading, with or without `Content-Length`).
 - Lines: every SMS is kept, whichever SIM received it (owner, 2026-12-10 13:20 UTC,
   [ADR 0010](adr/0010-sms-from-the-owners-phone.md)). `recipient` and `simNumber` are
-  stored, so `search_sms` results show the line.
+  stored as the phone sent them, and `line_number` is the owner's number for that
+  SIM from the configuration (below), so `search_sms` results show the line.
 - Deduplication: `(deviceId, id)`; the app repeats the envelope `id` on every retry.
   `payload.messageId` is content-derived and is stored only as a column.
 
@@ -99,7 +100,10 @@ request answered 500 and the phone retries).
   same uuid as the R2 prefix), `device_id`, `envelope_id`, `message_id`, `sender`,
   `recipient`, `sim_number`, `body`, `device_received_at` (as the phone sent it),
   `received_at` (fumi, UTC), `raw_key` and `raw_sha256`. `(device_id, envelope_id)`
-  is unique.
+  is unique. `line_number` (migration `0031_sms_line_number.sql`) is set at ingest
+  from the configured map and never changed later, so a new map (a SIM swapped
+  abroad) leaves older SMS with the number they arrived on; it is null when the SIM
+  has no configured number.
 
 The scheduled run (every 5 minutes) reconciles the `sms/` prefixes of the last
 three UTC days (today included), at most four list pages of 1,000 objects each per
@@ -124,17 +128,30 @@ as deployed from the dashboard and breaks the next CI deploy.
 - `SMS_SIGNING_KEY_PREVIOUS`: only during a rotation. Copy the current key here,
   put the new key in `SMS_SIGNING_KEY`, change the app, then delete this secret.
 
-- `SMS_INGEST_CONFIG`: the phones allowed to send, for example (synthetic value):
+- `SMS_INGEST_CONFIG`: the phones allowed to send and the owner's number on each of
+  their SIMs, for example (synthetic values):
 
   ```json
-  { "deviceIds": ["ffffffff00000000"] }
+  {
+    "deviceIds": ["ffffffff00000000"],
+    "lines": [
+      { "deviceId": "ffffffff00000000", "simNumber": 1, "number": "+817000000000" },
+      { "deviceId": "ffffffff00000000", "simNumber": 2, "number": "+61400000000" }
+    ]
+  }
   ```
 
-  `deviceIds` holds 1 to 8 IDs of at most 128 characters. Other keys are ignored
-  (a `line` key from the first version no longer filters anything).
+  `deviceIds` holds 1 to 8 IDs of at most 128 characters. `lines` is optional: at
+  most 16 entries, each a listed device, a SIM index from 1 to 8 (the app's
+  `simNumber`) and an E.164 number, with no repeated (device, SIM index) and no other
+  key. The phone does not report its own number (`recipient` is null on the owner's
+  Pixel), so this map is how fumi knows which line an SMS arrived on (owner,
+  2026-12-10 13:54 UTC). Change it when a SIM is swapped. A SIM index without an
+  entry still delivers; its SMS has no `line_number`. Other top-level keys are
+  ignored (a `line` key from the first version no longer filters anything).
 
-The device ID and keys are private configuration and never belong in this
-repository; no phone number is configured.
+The device ID, numbers and keys are private configuration and never belong in this
+repository.
 
 ## Reading
 
@@ -144,12 +161,13 @@ with only `sms:read` sees `get_profile`, `search_sms` and `read_sms`. Every line
 the phone is kept, so `sms:read` reads the local SIM's messages as well as the
 Japanese line's.
 
-- `search_sms`: newest first by `received_at`, then `sms_id`. Optional `since` (an
-  ISO 8601 time; receive time at or after it), `sender` (exact, as the phone reported
-  it) and `text` (literal, case-sensitive substring, 1 to 200 characters);
-  `max_results` 1 to 50 (default 20) and `next_page_token`, valid only with the same
-  filters. Each result has `id`, `sender`, `recipient`, `sim_number`, `received_at`,
-  `device_received_at` and up to 2,000 characters of `text` with `text_truncated`.
+- `search_sms`: newest first by `received_at`, then `sms_id`. Optional `since` (an ISO
+  8601 time; receive time at or after it), `sender` (exact, as the phone reported it),
+  `line_number` (exact E.164 number of the owner's line) and `text` (literal,
+  case-sensitive substring, 1 to 200 characters); `max_results` 1 to 50 (default 20) and
+  `next_page_token`, valid only with the same filters. Each result has `id`, `sender`,
+  `recipient`, `sim_number`, `line_number`, `received_at`, `device_received_at` and up
+  to 2,000 characters of `text` with `text_truncated`.
 - `read_sms`: one `sms_` ID with the whole `text`, `gateway_message_id` (the app's
   content-derived `messageId`) and `raw_sha256` of the stored original. The device ID
   and the R2 key are not returned.

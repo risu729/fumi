@@ -200,6 +200,7 @@ export const toolSchemas = {
     since: v.optional(v.pipe(v.string(), v.isoTimestamp())),
     sender: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
     text: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))),
+    line_number: v.optional(v.pipe(v.string(), v.regex(/^\+[1-9][0-9]{6,14}$/))),
   }),
   read_sms: v.strictObject({ sms_id: identifier }),
 };
@@ -500,6 +501,7 @@ const smsOutput = v.looseObject({
   sender: v.string(),
   recipient: v.nullable(v.string()),
   sim_number: v.nullable(v.number()),
+  line_number: v.nullable(v.string()),
   received_at: isoTime,
   device_received_at: v.string(),
   text: v.string(),
