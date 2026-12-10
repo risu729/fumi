@@ -8,6 +8,7 @@ import { applyProviderEvent, reconcileProviderEvents } from "./outbound-events.t
 import { projectSentSearch } from "./outbound.ts";
 import { indexSentBodies } from "./sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./attachment-upload.ts";
+import { reconcileSms } from "./sms-ingest.ts";
 import { deliverEvents } from "./event-delivery.ts";
 import { eventRuntime } from "./event-runtime.ts";
 import { repairContentSearch } from "./content-search.ts";
@@ -352,6 +353,18 @@ export default {
       console.log(JSON.stringify({ event: "attachment_upload_cleanup", ...uploads }));
     } catch {
       console.error(JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }));
+      failed = true;
+    }
+    try {
+      const sms = await reconcileSms(env);
+      if (sms.invalid) {
+        // A raw SMS object without trustworthy metadata needs an operator; it is never
+        // turned into a row.
+        console.error(JSON.stringify({ event: "sms_reconcile", ...sms }));
+        failed = true;
+      } else console.log(JSON.stringify({ event: "sms_reconcile", ...sms }));
+    } catch {
+      console.error(JSON.stringify({ event: "sms_reconcile", status: "deferred" }));
       failed = true;
     }
     try {

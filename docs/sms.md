@@ -1,9 +1,11 @@
 # SMS from the owner's phone
 
-Status: accepted design, not implemented
+Status: accepted design
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31 UTC).
-Nothing on this page is deployed yet. The work items are in
-[the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
+Implemented: the ingest path, storage and the reconcile below (`src/sms-ingest.ts`,
+migration `0030_sms_messages.sql`). Not implemented yet: the `sms:read` scope and the
+MCP tools, the Access bypass and WAF rule in risu729/infra, and the phone setup. The
+work items are in [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
 fumi receives SMS for the owner's Japanese number from
 [SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway) on the
@@ -24,21 +26,103 @@ flowchart LR
 
 ## Ingest contract
 
-- Path: `POST /api/sms/ingest`. Every other `/api/sms*` path keeps Access.
+- Path: `POST /api/sms/ingest`, with no query string. Every other `/api/sms*` path
+  keeps Access, and the Worker answers them 404.
 - Headers: `X-Signature` = hex HMAC-SHA256(key, raw body + `X-Timestamp`), and
-  `X-Timestamp` in Unix seconds. The Worker accepts either of two configured keys,
-  compares with `crypto.subtle.verify` and rejects timestamps more than 5 minutes
-  from its clock.
+  `X-Timestamp` in Unix seconds. The key is the UTF-8 text entered in the app. The
+  Worker accepts either configured key, compares with `crypto.subtle.verify` and
+  rejects timestamps more than 5 minutes from its clock.
 - Accepted event: `sms:received` only, from an allowlisted `deviceId`, at most
-  16 KiB.
-- Kept line: `payload.recipient` equal to the configured number; if `recipient` is
-  `null`, `payload.simNumber` equal to the configured SIM index. Other lines are
-  answered 2xx and not stored.
+  16 KiB (counted while reading, with or without `Content-Length`).
+- Kept line: `payload.recipient` equal to a configured number, compared without
+  spaces, hyphens, dots or parentheses; if `recipient` is `null` or absent,
+  `payload.simNumber` equal to the configured SIM index. Other lines are answered
+  2xx and not stored.
 - Deduplication: `(deviceId, id)`; the app repeats the envelope `id` on every retry.
   `payload.messageId` is content-derived and is stored only as a column.
-- Responses: 2xx for stored, discarded or signed-but-malformed bodies (the original is
-  kept), so the phone does not retry them; 401 for a bad signature or stale
-  timestamp; 413 above the size limit. The app retries every non-2xx answer.
+
+Responses, in the order the checks run. The app retries every non-2xx answer, so a
+refusal that configuration can fix (403, 422, 503) is retried until it is fixed or
+the app gives up.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 404 | `not_found` | Another path or a query string |
+| 405 | `method_not_allowed` | Not `POST` |
+| 415 | `content_encoding_not_allowed` | `Content-Encoding` is set |
+| 413 | `body_too_large` | Above 16 KiB |
+| 503 | `sms_not_configured`, `sms_config_invalid` | Secrets missing or invalid |
+| 401 | `signature_invalid`, `timestamp_invalid` | Missing or wrong signature, stale timestamp |
+| 403 | `device_not_allowed` | Signed, but `deviceId` is not on the allowlist |
+| 422 | `event_not_accepted` | Signed, but not `sms:received` |
+| 200 | `{"status":"discarded"}` | Another line; nothing stored |
+| 200 | `{"status":"duplicate"}` | The envelope is already stored; nothing stored |
+| 200 | `{"status":"stored"}` | Stored (raw, row and receipt) |
+| 200 | `{"status":"malformed"}` | Signed, but not the documented shape; raw and receipt kept, no row |
+
+The log line per request (`{"event":"sms_ingest",...}`) carries only the status and
+code: never the text, sender, numbers or device ID.
+
+## Storage
+
+- R2 `sms/<YYYY-MM-DD>/<uuid>/raw.json`: the signed body byte for byte, with
+  metadata `schemaVersion`, `receivedAt` (fumi's UTC time), `sha256` and
+  `signature: verified`. The day is fumi's receive day in UTC.
+
+- R2 `sms/<YYYY-MM-DD>/<uuid>/receipt.json`, written last:
+
+  ```json
+  {
+    "schemaVersion": 1,
+    "id": "sms_<uuid>",
+    "status": "stored",
+    "receivedAt": "2026-12-10T11:15:00.000Z",
+    "raw": { "key": "sms/2026-12-10/<uuid>/raw.json", "size": 312, "sha256": "<hex>" },
+    "deviceId": "<device>",
+    "envelopeId": "<envelope id>"
+  }
+  ```
+
+  `status` is `stored`, `duplicate` (with `duplicateOf`, the stored row's id) or
+  `malformed` (with `reason`: `invalid_json`, `invalid_envelope`, `invalid_payload`
+  or `event_not_accepted`).
+
+- D1 `sms_messages` (migration `0030_sms_messages.sql`): `sms_id` (`sms_<uuid>`, the
+  same uuid as the R2 prefix), `device_id`, `envelope_id`, `message_id`, `sender`,
+  `recipient`, `sim_number`, `body`, `device_received_at` (as the phone sent it),
+  `received_at` (fumi, UTC), `raw_key` and `raw_sha256`. `(device_id, envelope_id)`
+  is unique.
+
+The scheduled run (every 5 minutes) reconciles today's and yesterday's `sms/`
+prefixes: a `raw.json` without a `receipt.json`, older than 10 minutes, is finished
+the same way a request finishes it (row, or `duplicate`, then the receipt). It
+trusts a raw object only when its metadata says `signature: verified` and its bytes
+match the recorded SHA-256; otherwise it counts it as `invalid`, logs
+`{"event":"sms_reconcile",...}` as an error and leaves it for an operator.
+
+## Configuration
+
+Three optional Worker secrets. Without `SMS_SIGNING_KEY` and `SMS_INGEST_CONFIG` the
+path answers 503 and stores nothing. Set them with the API or CLI (for example
+`cf workers secrets update`), not the dashboard: a dashboard edit marks the Worker
+as deployed from the dashboard and breaks the next CI deploy.
+
+- `SMS_SIGNING_KEY`: the signing key text set in the app, 32 to 256 characters.
+
+- `SMS_SIGNING_KEY_PREVIOUS`: only during a rotation. Copy the current key here,
+  put the new key in `SMS_SIGNING_KEY`, change the app, then delete this secret.
+
+- `SMS_INGEST_CONFIG`: the device and the kept line, for example (synthetic values):
+
+  ```json
+  {
+    "deviceIds": ["ffffffff00000000"],
+    "line": { "recipients": ["+817000000000", "07000000000"], "simNumber": 2 }
+  }
+  ```
+
+  `recipients` lists every form the phone reports for the kept line (1 to 4);
+  `simNumber` (1 to 8) is optional and used only when `recipient` is null.
 
 The number, SIM index, device ID and keys are private configuration and never belong
 in this repository.

@@ -1,0 +1,506 @@
+// SMS from the owner's phone (ADR 0010). SMS Gateway for Android posts one signed
+// webhook per received SMS to POST /api/sms/ingest. Access does not front this path: the
+// HMAC signature is the only credential, so every check that needs no storage runs
+// first. A verified body is kept byte for byte in R2 before its shape is trusted, and a
+// row in sms_messages makes it readable. SMS never becomes mail.
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      /** Optional secrets; see parseSmsIngestConfig. Absent means the path answers 503. */
+      SMS_INGEST_CONFIG?: string;
+      SMS_SIGNING_KEY?: string;
+      SMS_SIGNING_KEY_PREVIOUS?: string;
+    }
+  }
+}
+
+export const SMS_INGEST_PATH = "/api/sms/ingest";
+export const SMS_LIMITS = {
+  /** Largest accepted request body. */
+  bodyBytes: 16 * 1024,
+  /** Largest distance between X-Timestamp and the Worker clock. */
+  clockSkewSeconds: 5 * 60,
+  /** A raw object without a receipt is left alone this long, so the reconcile never
+   * races a request still in flight. */
+  reconcileGraceMs: 10 * 60 * 1000,
+  /** Objects listed per reconcile run. */
+  reconcileList: 1000,
+} as const;
+
+export interface SmsIngestEnvironment extends SmsSecrets {
+  MAIL_CATALOG: D1Database;
+  MAIL_ARCHIVE: R2Bucket;
+}
+export interface SmsSecrets {
+  SMS_INGEST_CONFIG?: string;
+  SMS_SIGNING_KEY?: string;
+  SMS_SIGNING_KEY_PREVIOUS?: string;
+}
+
+interface SmsIngestConfig {
+  keys: CryptoKey[];
+  devices: ReadonlySet<string>;
+  recipients: ReadonlySet<string>;
+  simNumber: number | null;
+}
+
+export class SmsConfigError extends Error {
+  constructor() {
+    super("Invalid SMS ingest configuration");
+  }
+}
+
+const encoder = new TextEncoder();
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function boundedString(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= max;
+}
+
+function stringList(value: unknown, min: number, max: number, each: number): string[] | null {
+  if (!Array.isArray(value) || value.length < min || value.length > max) return null;
+  return value.every((item) => boundedString(item, each)) ? (value as string[]) : null;
+}
+
+/** Phone numbers compare without spaces, hyphens, dots or parentheses. */
+export function normalizeNumber(value: string): string {
+  return value.replace(/[\s().-]/g, "");
+}
+
+/**
+ * Three private Worker secrets, never in the repository:
+ * - `SMS_SIGNING_KEY`: the exact signing key text entered in the app, at least 32
+ *   characters. `SMS_SIGNING_KEY_PREVIOUS` holds the old key only during a rotation.
+ * - `SMS_INGEST_CONFIG`: `{"deviceIds": [...], "line": {"recipients": [...],
+ *   "simNumber": 2}}`. `line.recipients` lists the kept line as the phone reports it in
+ *   `recipient`; `line.simNumber`, optional, is the SIM index used only when `recipient`
+ *   is null.
+ */
+export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsIngestConfig> {
+  let value: unknown;
+  try {
+    value = JSON.parse(secrets.SMS_INGEST_CONFIG ?? "");
+  } catch {
+    throw new SmsConfigError();
+  }
+  if (!isRecord(value) || !isRecord(value["line"])) throw new SmsConfigError();
+  const line = value["line"];
+  const keys = [secrets.SMS_SIGNING_KEY, secrets.SMS_SIGNING_KEY_PREVIOUS].filter(
+    (key): key is string => key !== undefined && key !== "",
+  );
+  const devices = stringList(value["deviceIds"], 1, 8, 128);
+  const recipients = stringList(line["recipients"], 1, 4, 32);
+  const sim = line["simNumber"];
+  if (
+    !secrets.SMS_SIGNING_KEY ||
+    keys.some((key) => key.length < 32 || key.length > 256) ||
+    !devices ||
+    !recipients ||
+    (sim !== undefined &&
+      (!Number.isSafeInteger(sim) || (sim as number) < 1 || (sim as number) > 8))
+  )
+    throw new SmsConfigError();
+  return {
+    keys: await Promise.all(
+      keys.map((key) =>
+        crypto.subtle.importKey(
+          "raw",
+          encoder.encode(key),
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["verify"],
+        ),
+      ),
+    ),
+    devices: new Set(devices),
+    recipients: new Set(recipients.map(normalizeNumber)),
+    simNumber: (sim as number | undefined) ?? null,
+  };
+}
+
+/** One `sms:received` webhook body in the shape the gateway documents. */
+export interface SmsWebhook {
+  deviceId: string;
+  event: string;
+  envelopeId: string;
+  messageId: string;
+  sender: string;
+  recipient: string | null;
+  simNumber: number | null;
+  message: string;
+  deviceReceivedAt: string;
+}
+
+export type ParsedSms = { ok: true; sms: SmsWebhook } | { ok: false; reason: string };
+
+/** Shape only: no configuration, so the reconcile can parse a stored body the same way. */
+export function parseSmsWebhook(bytes: Uint8Array): ParsedSms {
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
+  } catch {
+    return { ok: false, reason: "invalid_json" };
+  }
+  if (!isRecord(value)) return { ok: false, reason: "invalid_envelope" };
+  const { deviceId, event, id, payload } = value;
+  if (!boundedString(deviceId, 128) || !boundedString(event, 64) || !boundedString(id, 128))
+    return { ok: false, reason: "invalid_envelope" };
+  if (!isRecord(payload)) return { ok: false, reason: "invalid_payload" };
+  const { messageId, message, sender, recipient, simNumber, receivedAt } = payload;
+  if (
+    !boundedString(messageId, 256) ||
+    typeof message !== "string" ||
+    !boundedString(sender, 128) ||
+    !(recipient === undefined || recipient === null || boundedString(recipient, 32)) ||
+    !(simNumber === undefined || simNumber === null || Number.isSafeInteger(simNumber)) ||
+    !boundedString(receivedAt, 64) ||
+    Number.isNaN(Date.parse(receivedAt))
+  )
+    return { ok: false, reason: "invalid_payload" };
+  return {
+    ok: true,
+    sms: {
+      deviceId,
+      event,
+      envelopeId: id,
+      messageId,
+      sender,
+      recipient: (recipient as string | null | undefined) ?? null,
+      simNumber: (simNumber as number | null | undefined) ?? null,
+      message,
+      deviceReceivedAt: receivedAt,
+    },
+  };
+}
+
+/** Whether a message belongs to the kept line: `recipient` decides, and the SIM index
+ * only when `recipient` is null. */
+export function isKeptLine(
+  config: Pick<SmsIngestConfig, "recipients" | "simNumber">,
+  sms: SmsWebhook,
+) {
+  if (sms.recipient !== null) return config.recipients.has(normalizeNumber(sms.recipient));
+  return config.simNumber !== null && sms.simNumber === config.simNumber;
+}
+
+function reply(status: number, body: Record<string, unknown>, headers?: HeadersInit) {
+  return Response.json(body, headers ? { status, headers } : { status });
+}
+
+function refuse(request: Request, status: number, code: string, headers?: HeadersInit) {
+  void request.body?.cancel().catch(() => undefined);
+  log({ status: "refused", code });
+  return reply(status, { error: { code } }, headers);
+}
+
+/** Codes and counts only: SMS text, numbers and device IDs never reach the log. */
+function log(fields: Record<string, unknown>) {
+  console.log(JSON.stringify({ event: "sms_ingest", ...fields }));
+}
+
+/** Reads at most `limit` bytes; null when the body is longer. */
+async function readBounded(body: ReadableStream<Uint8Array> | null, limit: number) {
+  if (!body) return new Uint8Array();
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      // oxlint-disable-next-line no-await-in-loop -- Stream reads are sequential and bounded by size.
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) return null;
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function verifySignature(
+  keys: readonly CryptoKey[],
+  signature: Uint8Array<ArrayBuffer>,
+  body: Uint8Array,
+  timestamp: string,
+) {
+  const stamp = encoder.encode(timestamp);
+  const message = new Uint8Array(body.byteLength + stamp.byteLength);
+  message.set(body);
+  message.set(stamp, body.byteLength);
+  for (const key of keys) {
+    // oxlint-disable-next-line no-await-in-loop -- At most two keys; stop at the first match.
+    if (await crypto.subtle.verify("HMAC", key, signature, message)) return true;
+  }
+  return false;
+}
+
+async function sha256Hex(bytes: Uint8Array) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
+}
+
+function catalog(env: Pick<SmsIngestEnvironment, "MAIL_CATALOG">) {
+  return env.MAIL_CATALOG.withSession("first-primary");
+}
+
+export type SmsOutcome = "stored" | "duplicate" | "malformed";
+
+interface SmsReceipt {
+  schemaVersion: 1;
+  id: string;
+  status: SmsOutcome;
+  receivedAt: string;
+  raw: { key: string; size: number; sha256: string };
+  deviceId?: string;
+  envelopeId?: string;
+  duplicateOf?: string;
+  reason?: string;
+}
+
+/**
+ * Turns one stored raw body into its row and writes the receipt beside it. The request
+ * and the reconcile both call this, so an interrupted request finishes the same way.
+ */
+async function finalizeRaw(
+  env: SmsIngestEnvironment,
+  prefix: string,
+  bytes: Uint8Array,
+  sha256: string,
+  receivedAt: string,
+): Promise<SmsOutcome> {
+  const id = `sms_${prefix.slice(prefix.lastIndexOf("/") + 1)}`;
+  const rawKey = `${prefix}/raw.json`;
+  const receipt: SmsReceipt = {
+    schemaVersion: 1,
+    id,
+    status: "malformed",
+    receivedAt,
+    raw: { key: rawKey, size: bytes.byteLength, sha256 },
+  };
+  const parsed = parseSmsWebhook(bytes);
+  if (!parsed.ok || parsed.sms.event !== "sms:received") {
+    receipt.reason = parsed.ok ? "event_not_accepted" : parsed.reason;
+  } else {
+    const { sms } = parsed;
+    receipt.deviceId = sms.deviceId;
+    receipt.envelopeId = sms.envelopeId;
+    const db = catalog(env);
+    const inserted = await db
+      .prepare(
+        `INSERT INTO sms_messages (sms_id, device_id, envelope_id, message_id, sender, recipient, sim_number, body, device_received_at, received_at, raw_key, raw_sha256)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (device_id, envelope_id) DO NOTHING`,
+      )
+      .bind(
+        id,
+        sms.deviceId,
+        sms.envelopeId,
+        sms.messageId,
+        sms.sender,
+        sms.recipient,
+        sms.simNumber,
+        sms.message,
+        sms.deviceReceivedAt,
+        receivedAt,
+        rawKey,
+        sha256,
+      )
+      .run();
+    if (inserted.meta.changes) receipt.status = "stored";
+    else {
+      const existing = await db
+        .prepare("SELECT sms_id FROM sms_messages WHERE device_id = ? AND envelope_id = ?")
+        .bind(sms.deviceId, sms.envelopeId)
+        .first<{ sms_id: string }>();
+      if (!existing) throw new Error("SMS row conflict without a row");
+      receipt.status = "duplicate";
+      receipt.duplicateOf = existing.sms_id;
+    }
+  }
+  await env.MAIL_ARCHIVE.put(`${prefix}/receipt.json`, JSON.stringify(receipt), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  return receipt.status;
+}
+
+/**
+ * POST /api/sms/ingest. Statuses: 200 for a stored, duplicate, discarded (another line)
+ * or signed-but-malformed body, so the phone stops retrying; 401 for a missing or wrong
+ * signature or a stale timestamp; 403 for a signed body from a device not on the
+ * allowlist and 422 for another event, both retried by the phone until the
+ * configuration is fixed; 413 above 16 KiB; 503 while the path is not configured.
+ */
+export async function handleSmsIngest(
+  request: Request,
+  env: SmsIngestEnvironment,
+  now = () => Date.now(),
+): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname !== SMS_INGEST_PATH || url.search) return refuse(request, 404, "not_found");
+  if (request.method !== "POST")
+    return refuse(request, 405, "method_not_allowed", { Allow: "POST" });
+  if (request.headers.has("content-encoding"))
+    return refuse(request, 415, "content_encoding_not_allowed");
+  const length = request.headers.get("content-length");
+  if (length !== null && (!/^\d{1,9}$/.test(length) || Number(length) > SMS_LIMITS.bodyBytes))
+    return refuse(request, 413, "body_too_large");
+  if (!env.SMS_INGEST_CONFIG || !env.SMS_SIGNING_KEY)
+    return refuse(request, 503, "sms_not_configured");
+  let config: SmsIngestConfig;
+  try {
+    config = await parseSmsIngestConfig(env);
+  } catch {
+    return refuse(request, 503, "sms_config_invalid");
+  }
+
+  const signature = request.headers.get("x-signature");
+  const timestamp = request.headers.get("x-timestamp");
+  if (
+    !signature ||
+    !/^[0-9a-fA-F]{64}$/.test(signature) ||
+    !timestamp ||
+    !/^\d{1,12}$/.test(timestamp)
+  )
+    return refuse(request, 401, "signature_invalid");
+  if (Math.abs(now() / 1000 - Number(timestamp)) > SMS_LIMITS.clockSkewSeconds)
+    return refuse(request, 401, "timestamp_invalid");
+  const bytes = await readBounded(request.body, SMS_LIMITS.bodyBytes);
+  if (!bytes) return refuse(request, 413, "body_too_large");
+  if (!(await verifySignature(config.keys, Uint8Array.fromHex(signature), bytes, timestamp)))
+    return refuse(request, 401, "signature_invalid");
+
+  // Signed by the owner's key from here on. A body whose shape is not understood is
+  // still kept, so nothing the phone sent is lost.
+  const parsed = parseSmsWebhook(bytes);
+  if (parsed.ok) {
+    const { sms } = parsed;
+    if (!config.devices.has(sms.deviceId)) return refuse(request, 403, "device_not_allowed");
+    if (sms.event !== "sms:received") return refuse(request, 422, "event_not_accepted");
+    if (!isKeptLine(config, sms)) {
+      log({ status: "discarded" });
+      return reply(200, { status: "discarded" });
+    }
+    // The app repeats the envelope id on every retry: answer a stored one without a
+    // second original.
+    const existing = await catalog(env)
+      .prepare("SELECT 1 FROM sms_messages WHERE device_id = ? AND envelope_id = ?")
+      .bind(sms.deviceId, sms.envelopeId)
+      .first();
+    if (existing) {
+      log({ status: "duplicate" });
+      return reply(200, { status: "duplicate" });
+    }
+  }
+
+  const receivedAt = new Date(now()).toISOString();
+  const prefix = `sms/${receivedAt.slice(0, 10)}/${crypto.randomUUID()}`;
+  const sha256 = await sha256Hex(bytes);
+  await env.MAIL_ARCHIVE.put(`${prefix}/raw.json`, bytes, {
+    sha256,
+    httpMetadata: { contentType: "application/json" },
+    customMetadata: { schemaVersion: "1", receivedAt, sha256, signature: "verified" },
+    onlyIf: { etagDoesNotMatch: "*" },
+  });
+  const status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt);
+  log({ status });
+  return reply(200, { status });
+}
+
+export interface SmsReconcileResult {
+  listed: number;
+  repaired: number;
+  malformed: number;
+  pending: number;
+  invalid: number;
+}
+
+/**
+ * Finishes raw bodies that a request stored but never receipted (the Worker stopped, or
+ * D1 failed after R2), over today's and yesterday's `sms/<day>/` prefixes. A raw object
+ * is trusted only with the metadata the request wrote after verifying its signature.
+ */
+export async function reconcileSms(
+  env: SmsIngestEnvironment,
+  now = Date.now(),
+): Promise<SmsReconcileResult> {
+  const result: SmsReconcileResult = {
+    listed: 0,
+    repaired: 0,
+    malformed: 0,
+    pending: 0,
+    invalid: 0,
+  };
+  const days = [now - 24 * 60 * 60 * 1000, now].map((time) =>
+    new Date(time).toISOString().slice(0, 10),
+  );
+  for (const day of days) {
+    const raws = new Map<string, R2Object>();
+    const receipts = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      // oxlint-disable-next-line no-await-in-loop -- Pages of one prefix are sequential.
+      const page = await env.MAIL_ARCHIVE.list({
+        prefix: `sms/${day}/`,
+        ...(cursor ? { cursor } : {}),
+        limit: SMS_LIMITS.reconcileList,
+        include: ["customMetadata"],
+      });
+      for (const object of page.objects) {
+        result.listed++;
+        const slash = object.key.lastIndexOf("/");
+        const prefix = object.key.slice(0, slash);
+        const name = object.key.slice(slash + 1);
+        if (name === "raw.json") raws.set(prefix, object);
+        else if (name === "receipt.json") receipts.add(prefix);
+      }
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor && result.listed < SMS_LIMITS.reconcileList * 4);
+    for (const [prefix, object] of raws) {
+      if (receipts.has(prefix)) continue;
+      if (now - object.uploaded.getTime() < SMS_LIMITS.reconcileGraceMs) {
+        result.pending++;
+        continue;
+      }
+      const metadata = object.customMetadata;
+      const receivedAt = metadata?.["receivedAt"];
+      if (
+        metadata?.["schemaVersion"] !== "1" ||
+        metadata["signature"] !== "verified" ||
+        !receivedAt ||
+        !receivedAt.startsWith(day) ||
+        object.size > SMS_LIMITS.bodyBytes
+      ) {
+        result.invalid++;
+        continue;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
+      const stored = await env.MAIL_ARCHIVE.get(object.key);
+      if (!stored) continue;
+      // oxlint-disable-next-line no-await-in-loop -- Bounded by the size check above.
+      const bytes = new Uint8Array(await stored.arrayBuffer());
+      // oxlint-disable-next-line no-await-in-loop -- Bounded by the size check above.
+      const sha256 = await sha256Hex(bytes);
+      if (sha256 !== metadata["sha256"]) {
+        result.invalid++;
+        continue;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
+      const status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt);
+      if (status === "malformed") result.malformed++;
+      else result.repaired++;
+    }
+  }
+  return result;
+}

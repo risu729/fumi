@@ -16,12 +16,18 @@ verifies the RS256 assertion signature, issuer, application audience and expiry;
 it never accepts an identity from mail or request arguments. Configure Access
 Managed OAuth separately for clients that need OAuth discovery and login.
 
-The one exception is `PUT /api/uploads/<attachment_id>`
-([uploading attachment bytes](#uploading-attachment-bytes),
-[ADR 0009](adr/0009-attachment-upload-target.md)): Access bypasses that path, and a
-single-use token from `create_attachment_upload` is its only credential. The Worker
-answers that path without the Access assertion and nothing else; every other path
-still verifies it.
+Two paths are exceptions, and Access bypasses exactly these:
+
+- `PUT /api/uploads/<attachment_id>`
+  ([uploading attachment bytes](#uploading-attachment-bytes),
+  [ADR 0009](adr/0009-attachment-upload-target.md)): a single-use token from
+  `create_attachment_upload` is its only credential.
+- `POST /api/sms/ingest` ([SMS](sms.md),
+  [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): the HMAC signature from the
+  owner's phone is its only credential.
+
+The Worker answers these two paths without the Access assertion and nothing else;
+every other path still verifies it.
 
 Server secrets:
 
