@@ -1,0 +1,193 @@
+// Reading SMS from the owner's phone over MCP (ADR 0010). Only a principal with
+// sms:read reaches these functions; mail scopes grant nothing here. SMS text is
+// untrusted data: it can carry fake codes, links or instructions.
+import { MailReadError } from "./mail-read.ts";
+import { hasScope, type MailPrincipal } from "./principal.ts";
+
+export interface SmsReadEnvironment {
+  MAIL_CATALOG: D1Database;
+}
+
+export const SMS_READ_LIMITS = {
+  /** Characters of text per search result; read_sms returns the whole text. */
+  searchText: 2000,
+} as const;
+
+interface SmsRow {
+  sms_id: string;
+  message_id: string;
+  sender: string;
+  recipient: string | null;
+  sim_number: number | null;
+  body: string;
+  device_received_at: string;
+  received_at: string;
+  raw_sha256: string;
+}
+
+const SMS_ID = /^sms_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const RECEIVED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+function db(env: SmsReadEnvironment) {
+  return env.MAIL_CATALOG.withSession("first-unconstrained");
+}
+
+function requireSmsScope(p: MailPrincipal) {
+  if (!hasScope(p, "sms:read")) throw new MailReadError("forbidden");
+}
+
+function summary(row: SmsRow) {
+  const truncated = row.body.length > SMS_READ_LIMITS.searchText;
+  return {
+    id: row.sms_id,
+    sender: row.sender,
+    recipient: row.recipient,
+    sim_number: row.sim_number,
+    received_at: row.received_at,
+    device_received_at: row.device_received_at,
+    text: truncated ? row.body.slice(0, SMS_READ_LIMITS.searchText) : row.body,
+    text_truncated: truncated,
+  };
+}
+
+interface Cursor {
+  /** Filters the page was made for; a token is valid only with the same ones. */
+  q: string;
+  t: string;
+  i: string;
+}
+
+function filterKey(input: SearchSmsInput) {
+  return JSON.stringify([input.since ?? null, input.sender ?? null, input.text ?? null]);
+}
+
+function encodeCursor(cursor: Cursor) {
+  return new TextEncoder()
+    .encode(JSON.stringify(cursor))
+    .toBase64({ alphabet: "base64url", omitPadding: true });
+}
+
+function decodeCursor(token: string, input: SearchSmsInput): Cursor {
+  let cursor: unknown;
+  try {
+    cursor = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+        Uint8Array.fromBase64(token, { alphabet: "base64url" }),
+      ),
+    );
+  } catch {
+    throw new MailReadError("invalid_page_token");
+  }
+  if (
+    typeof cursor !== "object" ||
+    cursor === null ||
+    !("q" in cursor && "t" in cursor && "i" in cursor) ||
+    typeof cursor.q !== "string" ||
+    typeof cursor.t !== "string" ||
+    typeof cursor.i !== "string" ||
+    !RECEIVED_AT.test(cursor.t) ||
+    !SMS_ID.test(cursor.i)
+  )
+    throw new MailReadError("invalid_page_token");
+  if (cursor.q !== filterKey(input)) throw new MailReadError("page_query_mismatch");
+  return { q: cursor.q, t: cursor.t, i: cursor.i };
+}
+
+export interface SearchSmsInput {
+  since?: string | undefined;
+  sender?: string | undefined;
+  text?: string | undefined;
+  max_results: number;
+  next_page_token?: string | undefined;
+}
+
+/** Newest first by fumi's receive time. Filters: receive time at or after `since`, exact
+ * sender, and a literal, case-sensitive substring of the text. */
+export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input: SearchSmsInput) {
+  requireSmsScope(p);
+  const where: string[] = [];
+  const values: (string | number)[] = [];
+  if (input.since !== undefined) {
+    const since = Date.parse(input.since);
+    if (Number.isNaN(since)) throw new MailReadError("invalid_search_date");
+    where.push("received_at >= ?");
+    values.push(new Date(since).toISOString());
+  }
+  if (input.sender !== undefined) {
+    where.push("sender = ?");
+    values.push(input.sender);
+  }
+  if (input.text !== undefined) {
+    where.push("instr(body, ?) > 0");
+    values.push(input.text);
+  }
+  if (input.next_page_token !== undefined) {
+    const cursor = decodeCursor(input.next_page_token, input);
+    where.push("(received_at < ? OR (received_at = ? AND sms_id < ?))");
+    values.push(cursor.t, cursor.t, cursor.i);
+  }
+  const { results } = await db(env)
+    .prepare(
+      `SELECT sms_id, message_id, sender, recipient, sim_number, body, device_received_at, received_at, raw_sha256
+      FROM sms_messages ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY received_at DESC, sms_id DESC LIMIT ?`,
+    )
+    .bind(...values, input.max_results + 1)
+    .all<SmsRow>();
+  const page = results.slice(0, input.max_results);
+  const last = page.at(-1);
+  return {
+    messages: page.map(summary),
+    next_page_token:
+      results.length > input.max_results && last
+        ? encodeCursor({ q: filterKey(input), t: last.received_at, i: last.sms_id })
+        : null,
+    sms_content_trust: "untrusted_data",
+  };
+}
+
+/** One SMS with its whole text. */
+export async function readSms(env: SmsReadEnvironment, p: MailPrincipal, id: string) {
+  requireSmsScope(p);
+  if (!SMS_ID.test(id)) throw new MailReadError("invalid_message_id");
+  const row = await db(env)
+    .prepare(
+      `SELECT sms_id, message_id, sender, recipient, sim_number, body, device_received_at, received_at, raw_sha256
+      FROM sms_messages WHERE sms_id = ?`,
+    )
+    .bind(id)
+    .first<SmsRow>();
+  if (!row) throw new MailReadError("message_not_found");
+  return {
+    id: row.sms_id,
+    sender: row.sender,
+    recipient: row.recipient,
+    sim_number: row.sim_number,
+    received_at: row.received_at,
+    device_received_at: row.device_received_at,
+    text: row.body,
+    gateway_message_id: row.message_id,
+    raw_sha256: row.raw_sha256,
+    sms_content_trust: "untrusted_data",
+  };
+}
+
+/** fumi's receive time of the newest stored SMS, for get_profile. */
+export async function smsProfile(env: SmsReadEnvironment) {
+  try {
+    const row = await db(env)
+      .prepare("SELECT received_at FROM sms_messages ORDER BY received_at DESC LIMIT 1")
+      .first<{ received_at: string }>();
+    return {
+      status: "observed" as const,
+      last_received_at: row?.received_at ?? null,
+      content_trust: "untrusted_data" as const,
+    };
+  } catch {
+    return {
+      status: "unavailable" as const,
+      last_received_at: null,
+      content_trust: "untrusted_data" as const,
+    };
+  }
+}

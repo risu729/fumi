@@ -338,8 +338,9 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
 - [x] Add `sms_messages`, the signed `POST /api/sms/ingest` path, raw R2 storage
       under `sms/` and a reconcile or health check for it, with synthetic tests
       (`src/sms-ingest.ts`, `test/sms-ingest.test.ts`).
-- [ ] Add the `sms:read` scope and the `search_sms` and `read_sms` MCP tools; ship
-      the release before adding the scope to any grant.
+- [x] Add the `sms:read` scope and the `search_sms` and `read_sms` MCP tools; ship
+      the release before adding the scope to any grant (`src/sms-read.ts`; no grant
+      yet, see [SMS](sms.md#reading)).
 - [ ] Bypass Access for `/api/sms/ingest` only, with a WAF rate limit, in
       risu729/infra, and configure the keys, device and line privately.
 - [ ] Set up the app on the owner's phone and verify a real SMS end to end before
