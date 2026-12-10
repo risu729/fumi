@@ -307,8 +307,23 @@ over "rules only" and "notify everything").
   value (an invoice, inquiry receipts, codes), so the minimum is 0.65. The busiest
   sample day had about 200 such messages, so the daily cap is 300. The check cost about
   $3. The Worker, its R2 data and its key were deleted after the run.
-- **Known limits.** HTML-only and over-24 KiB messages are held without a
-  classifier call and never notified: 86 of the 886 sample messages (79 HTML-only).
+- **HTML-only mail (owner, 2026-12-10 09:45 UTC).** Until then, mail without a
+  text/plain part was held as `body_not_supported` and never notified: 79 of the 886
+  sample messages, including an interview reminder and a new sign-in notice. The
+  classifier now reads the text of the HTML part
+  ([routing policy](routing-policy.md)). On the 93 HTML-only live messages of the
+  sample period (HTML up to 109 KB), that text was 1.1 KB at the median and 5.1 KB at
+  most, so all fit the 24 KiB bound. This sends their text to Anthropic as well, about
+  five messages a day. Such mail that arrived after the cutoff and was held before the
+  change is classified on the next pass and may notify late; the owner chose that
+  over moving the cutoff.
+- **Known limits.** Messages whose text part is over 24 KiB are held without a
+  classifier call and never notified: 7 of the 886 sample messages. A future
+  destination that grants `text` cannot project an HTML-only body, because
+  `projectedInput` reads only the text part; the live webhook destination grants no
+  fields. Held jobs come back about every 30 seconds, so HTML-only mail held as
+  `html_exceeds_bound` reads and converts its HTML (at most 512 KiB) on each pass;
+  none of the sample needed that.
   tayori answers 503 while Grok account A is active, because
   `TARGET_GROK_A_INBOX` is not set yet, and fumi gives up after its retries. The
   1.5-hour sweep still reads every message; the Grok routine keys its handoff by the

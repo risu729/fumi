@@ -41,6 +41,8 @@ export interface RoutingDispatchSource {
   metadataJson: string;
   bodyJsonKey: string;
   bodyTextKey: string | null;
+  /** The stored HTML part, read only when there is no text part. */
+  bodyHtmlKey: string | null;
   manifestKey: string;
   envelope: { from: string; to: string } | null;
 }
@@ -128,6 +130,7 @@ interface SourceRow {
   attachment_count: number;
   body_json_key: string;
   body_text_key: string | null;
+  body_html_key: string | null;
   manifest_key: string;
   received_at: string | null;
   receipt_snapshot: string | null;
@@ -376,7 +379,7 @@ function trustedEnvelope(row: {
 async function source(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
   const row = await db
     .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,e.metadata_json,e.attachment_count,
-    e.body_json_key,e.body_text_key,e.manifest_key,s.received_at,s.receipt_snapshot,s.external_id
+    e.body_json_key,e.body_text_key,e.body_html_key,e.manifest_key,s.received_at,s.receipt_snapshot,s.external_id
     FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
     WHERE e.raw_key=? AND ${DISPATCH_SOURCE_SQL}`)
     .bind(rawKey)
@@ -402,6 +405,7 @@ async function source(db: Session, rawKey: string): Promise<RoutingDispatchSourc
       metadataJson: row.metadata_json,
       bodyJsonKey: row.body_json_key,
       bodyTextKey: row.body_text_key,
+      bodyHtmlKey: row.body_html_key,
       manifestKey: row.manifest_key,
       envelope: trustedEnvelope(row),
     };
@@ -432,6 +436,7 @@ async function failedSource(db: Session, rawKey: string): Promise<RoutingDispatc
       metadataJson: "{}",
       bodyJsonKey: "",
       bodyTextKey: null,
+      bodyHtmlKey: null,
       manifestKey: FAILED_MANIFEST,
       envelope: trustedEnvelope(row),
     };

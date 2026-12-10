@@ -25,6 +25,7 @@ import {
   routingOperationId,
 } from "../src/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
+import { resolveRoutingPolicy, ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
 import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
 
 type Artifact = DispatchConfiguration["artifact"];
@@ -110,6 +111,8 @@ async function source(
     subject?: string;
     invalidMetadata?: boolean;
     receivedAt?: string;
+    /** Store this HTML part and no text part. */
+    html?: string;
   } = {},
 ) {
   const id = `synthetic-${String(index).padStart(4, "0")}`;
@@ -119,6 +122,11 @@ async function source(
   const text = "合成の確認コード: 123456";
   const textSha = await dispatchDigest(text);
   await env.MAIL_ARCHIVE.put(textKey, text);
+  const htmlKey =
+    options.html === undefined
+      ? null
+      : `derived/${id}/body-html/${await dispatchDigest(options.html)}`;
+  if (htmlKey) await env.MAIL_ARCHIVE.put(htmlKey, options.html!);
   await env.MAIL_ARCHIVE.put(
     manifestKey,
     JSON.stringify({
@@ -151,8 +159,8 @@ async function source(
       options.historical ? 0 : 1,
     ),
     env.MAIL_CATALOG.prepare(`INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,
-      metadata_json,attachments_json,body_json_key,body_text_key,manifest_key,updated_at)
-      VALUES(?,'mime-v1',?,100,?,'complete',?,'[]',?,?,?,1)`).bind(
+      metadata_json,attachments_json,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
+      VALUES(?,'mime-v1',?,100,?,'complete',?,'[]',?,?,?,?,1)`).bind(
       rawKey,
       rawSha,
       id,
@@ -164,11 +172,12 @@ async function source(
             to: [{ address: "spoofed@example.invalid" }],
           }),
       `${rawKey}.body`,
-      textKey,
+      options.html === undefined ? textKey : null,
+      htmlKey,
       manifestKey,
     ),
   ]);
-  return { rawKey, textKey, manifestKey, text };
+  return { rawKey, textKey, htmlKey, manifestKey, text };
 }
 function service(result: OfferResult = "handled") {
   const requests: Request[] = [];
@@ -605,6 +614,74 @@ describe("durable routing dispatch in workerd", () => {
     // Owner-only dispatch sends no notification, so it needs no cutoff.
     await configure({ ...missing, destination: null });
     expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.artifact.destination).toBeNull();
+  });
+  it("classifies live mail without a text part on the text of its HTML", async () => {
+    const config = artifact();
+    // No static rule matches, so the mail reaches the classifier.
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [],
+    });
+    await configure(config);
+    await env.MAIL_ARCHIVE.put(
+      ROUTING_POLICY_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        enabled: true,
+        provider: "anthropic",
+        model: "claude-synthetic-test",
+        instructions: "Synthetic test policy: review interview reminders.",
+        maxCallsPerDay: 2,
+        minimumConfidence: 0.9,
+        allowModelIgnore: false,
+      }),
+    );
+    try {
+      const mail = await source(1, {
+        receivedAt: "2026-11-20T00:00:00.000Z",
+        html: "<html><head><style>p{}</style></head><body><p>Interview tomorrow</p></body></html>",
+      });
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json({
+          stop_reason: "end_turn",
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                outcome: "review",
+                category: "schedule",
+                urgent: true,
+                confidence: 0.95,
+                reasonCode: "action_required",
+              }),
+            },
+          ],
+        }),
+      );
+      const destination = service(),
+        run = runtime({ "active-a": destination.binding });
+      run.resolveFallback = (item) =>
+        resolveRoutingPolicy({ ...env, ROUTING_ANTHROPIC_API_KEY: "synthetic-test-key" }, item, {
+          fetch: fetcher,
+          now: () => clock,
+        });
+      await repairRoutingDispatch(env, run);
+      await advance();
+      await repairRoutingDispatch(env, run);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      const request = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
+      expect(JSON.parse(request.messages[0].content).untrustedMail.body).toBe("Interview tomorrow");
+      expect(
+        await env.MAIL_CATALOG.prepare(
+          "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+        )
+          .bind(mail.rawKey)
+          .first(),
+      ).toEqual({ state: "complete", failure_code: null });
+      expect(destination.requests).toHaveLength(1);
+    } finally {
+      await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
+    }
   });
   it("ignores the held backlog once a destination arrives with a cutoff, but notifies newer mail", async () => {
     const config: Artifact = await withOwner(artifact());

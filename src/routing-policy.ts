@@ -7,6 +7,7 @@ import {
   reserveModelCall,
   sha256Hex as sha256,
 } from "./model-request.ts";
+import { htmlToText } from "./html-text.ts";
 import type { RoutingMetadata } from "./routing.ts";
 
 export const ROUTING_POLICY_KEY = "config/routing-policy-v1.json";
@@ -73,6 +74,8 @@ export interface PolicySource {
   extractionUpdatedAt: number;
   metadata: RoutingMetadata;
   bodyTextKey: string | null;
+  /** The stored HTML part (`derived/mime-v1/<raw sha256>/body-html/<sha256>`). */
+  bodyHtmlKey: string | null;
   receivedAt?: string | null;
 }
 export interface PolicyResolution {
@@ -86,6 +89,10 @@ interface PolicyEnvironment {
   MAIL_CATALOG: D1Database;
   ROUTING_ANTHROPIC_API_KEY?: string;
 }
+/** Largest text, plain or derived from HTML, sent to the model. */
+const BODY_LIMIT = 24 * 1024;
+/** Largest stored HTML part read for mail without a text part. */
+const HTML_LIMIT = 512 * 1024;
 const held = (code: string): PolicyResolution => ({
   outcome: "hold",
   category: null,
@@ -115,13 +122,14 @@ async function currentSource(env: PolicyEnvironment, source: PolicySource) {
     WHERE s.raw_key=? AND s.raw_sha256=? AND s.source_kind='email_routing' AND s.notify_events=1
     AND s.raw_state='present' AND e.extractor_version='mime-v1' AND e.status='complete'
     AND e.raw_sha256=s.raw_sha256 AND e.manifest_key=? AND e.updated_at=?
-    AND e.body_text_key IS ?`)
+    AND e.body_text_key IS ? AND e.body_html_key IS ?`)
     .bind(
       source.rawKey,
       source.rawSha256,
       source.manifestKey,
       source.extractionUpdatedAt,
       source.bodyTextKey,
+      source.bodyHtmlKey,
     )
     .first();
 }
@@ -162,18 +170,37 @@ export async function resolveRoutingPolicy(
       ? (JSON.parse(previous.result_json) as PolicyResolution)
       : held("policy_or_source_changed");
   if (!env.ROUTING_ANTHROPIC_API_KEY) return held("model_not_configured");
-  if (!source.bodyTextKey) return held("body_not_supported");
   let body: string;
-  try {
-    const item = await boundedObjectText(env.MAIL_ARCHIVE, source.bodyTextKey, 24 * 1024);
-    if (!item) return held("body_unavailable");
-    const text = item.input;
-    if ((await sha256(text.bytes)) !== source.bodyTextKey.split("/").at(-1))
-      return held("body_changed");
-    body = text.text;
-  } catch {
-    return held("body_exceeds_bound");
-  }
+  if (source.bodyTextKey) {
+    try {
+      const item = await boundedObjectText(env.MAIL_ARCHIVE, source.bodyTextKey, BODY_LIMIT);
+      if (!item) return held("body_unavailable");
+      const text = item.input;
+      if ((await sha256(text.bytes)) !== source.bodyTextKey.split("/").at(-1))
+        return held("body_changed");
+      body = text.text;
+    } catch {
+      return held("body_exceeds_bound");
+    }
+  } else if (source.bodyHtmlKey) {
+    // Mail without a text part: classify the text a reader of its HTML sees.
+    let html: string;
+    try {
+      const item = await boundedObjectText(env.MAIL_ARCHIVE, source.bodyHtmlKey, HTML_LIMIT);
+      if (!item) return held("body_unavailable");
+      if ((await sha256(item.input.bytes)) !== source.bodyHtmlKey.split("/").at(-1))
+        return held("body_changed");
+      html = item.input.text;
+    } catch {
+      return held("html_exceeds_bound");
+    }
+    try {
+      body = htmlToText(html);
+    } catch {
+      return held("html_conversion_failed");
+    }
+    if (new TextEncoder().encode(body).byteLength > BODY_LIMIT) return held("html_exceeds_bound");
+  } else return held("body_not_supported");
   const token = crypto.randomUUID();
   await db
     .prepare(`INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,updated_at)
