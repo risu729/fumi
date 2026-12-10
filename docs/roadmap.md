@@ -331,7 +331,7 @@ Current forwarding remains enabled.
 
 ## Phase 2E: SMS from the owner's phone
 
-Receive SMS for the owner's Japanese number from the owner's phone and keep it apart
+Receive SMS on every line of the owner's phone and keep it apart
 from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
 11:31 UTC). See [SMS](sms.md).
 
@@ -342,7 +342,8 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       the release before adding the scope to any grant (`src/sms-read.ts`; no grant
       yet, see [SMS](sms.md#reading)).
 - [ ] Bypass Access for `/api/sms/ingest` only, with a WAF rate limit, in
-      risu729/infra, and configure the keys, device and line privately.
+      risu729/infra, and configure the keys and device privately (every line is
+      kept, owner, 2026-12-10 13:20 UTC).
 - [ ] Set up the app on the owner's phone and verify a real SMS end to end before
       the owner relies on it abroad.
 - [ ] Later: offer SMS to owners such as the OTP owner, and notify new SMS through

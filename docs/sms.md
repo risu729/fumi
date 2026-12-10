@@ -8,7 +8,7 @@ migration `0030_sms_messages.sql`), and the `sms:read` scope with `search_sms` a
 Access bypass and WAF rule in risu729/infra, and the phone setup. The
 work items are in [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
-fumi receives SMS for the owner's Japanese number from
+fumi receives every SMS that reaches the owner's phone, on any of its lines, from
 [SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway) on the
 owner's phone and keeps it as its own record type, separate from mail. Agents read it
 over MCP with the `sms:read` scope.
@@ -17,7 +17,7 @@ over MCP with the `sms:read` scope.
 
 ```mermaid
 flowchart LR
-  Carrier[Japanese carrier, roaming] --> Phone[Owner's Pixel]
+  Carrier[Japanese carrier roaming, and the local carrier] --> Phone[Owner's Pixel]
   Phone --> App[SMS Gateway for Android, local mode]
   App -->|signed POST /api/sms/ingest| Ingest[fumi Worker, Access bypassed for this path]
   Ingest --> Raw["R2 sms/&lt;day&gt;/&lt;uuid&gt;/raw.json"]
@@ -37,10 +37,9 @@ flowchart LR
   rejects timestamps more than 5 minutes from its clock.
 - Accepted event: `sms:received` only, from an allowlisted `deviceId`, at most
   16 KiB (counted while reading, with or without `Content-Length`).
-- Kept line: `payload.recipient` equal to a configured number, compared without
-  spaces, hyphens, dots or parentheses; if `recipient` is `null` or absent,
-  `payload.simNumber` equal to the configured SIM index. Other lines are answered
-  2xx and not stored.
+- Lines: every SMS is kept, whichever SIM received it (owner, 2026-12-10 13:20 UTC,
+  [ADR 0010](adr/0010-sms-from-the-owners-phone.md)). `recipient` and `simNumber` are
+  stored, so `search_sms` results show the line.
 - Deduplication: `(deviceId, id)`; the app repeats the envelope `id` on every retry.
   `payload.messageId` is content-derived and is stored only as a column.
 
@@ -61,7 +60,6 @@ gives up (about 15 attempts).
 | 401 | `signature_invalid`, `timestamp_invalid` | Missing or wrong signature, stale timestamp |
 | 403 | `device_not_allowed` | Signed, but `deviceId` is not on the allowlist |
 | 422 | `event_not_accepted` | Signed, but not `sms:received` |
-| 200 | `{"status":"discarded"}` | Another line; nothing stored |
 | 200 | `{"status":"duplicate"}` | The envelope is already stored; nothing stored |
 | 200 | `{"status":"stored"}` | Stored (raw, row and receipt) |
 | 200 | `{"status":"malformed"}` | Signed, but not the documented shape; raw and receipt kept, no row |
@@ -69,10 +67,8 @@ gives up (about 15 attempts).
 The log line per request (`{"event":"sms_ingest",...}`) carries only the status and
 code: never the text, sender, numbers or device ID. These are logged as errors,
 because a real SMS may be waiting on them: `sms_config_invalid`,
-`device_not_allowed`, `event_not_accepted`, `malformed`, `storage_failed` (the
-request answered 500 and the phone retries) and `recipient_not_listed_on_kept_sim` (a
-discarded message whose `recipient` is not listed but whose `simNumber` is the
-configured SIM index: most likely the kept line in a form `recipients` lacks).
+`device_not_allowed`, `event_not_accepted`, `malformed` and `storage_failed` (the
+request answered 500 and the phone retries).
 
 ## Storage
 
@@ -127,27 +123,25 @@ as deployed from the dashboard and breaks the next CI deploy.
 - `SMS_SIGNING_KEY_PREVIOUS`: only during a rotation. Copy the current key here,
   put the new key in `SMS_SIGNING_KEY`, change the app, then delete this secret.
 
-- `SMS_INGEST_CONFIG`: the device and the kept line, for example (synthetic values):
+- `SMS_INGEST_CONFIG`: the phones allowed to send, for example (synthetic value):
 
   ```json
-  {
-    "deviceIds": ["ffffffff00000000"],
-    "line": { "recipients": ["+817000000000", "07000000000"], "simNumber": 2 }
-  }
+  { "deviceIds": ["ffffffff00000000"] }
   ```
 
-  `deviceIds` holds 1 to 8 IDs of at most 128 characters. `recipients` lists every
-  form the phone reports for the kept line (1 to 4, at most 32 characters each);
-  `simNumber` (1 to 8) is optional and used only when `recipient` is null.
+  `deviceIds` holds 1 to 8 IDs of at most 128 characters. Other keys are ignored
+  (a `line` key from the first version no longer filters anything).
 
-The number, SIM index, device ID and keys are private configuration and never belong
-in this repository.
+The device ID and keys are private configuration and never belong in this
+repository; no phone number is configured.
 
 ## Reading
 
 `sms:read` is a scope of its own: no mail scope grants SMS, and `sms:read` grants no
 mail ([agent mail API](agent-mail.md#authentication-and-sender-policy)). A principal
-with only `sms:read` sees `get_profile`, `search_sms` and `read_sms`.
+with only `sms:read` sees `get_profile`, `search_sms` and `read_sms`. Every line of
+the phone is kept, so `sms:read` reads the local SIM's messages as well as the
+Japanese line's.
 
 - `search_sms`: newest first by `received_at`, then `sms_id`. Optional `since` (an
   ISO 8601 time; receive time at or after it), `sender` (exact, as the phone reported
@@ -189,6 +183,6 @@ if the signing key leaks.
 
 - Without Access credentials, `POST /api/sms/ingest` reaches the Worker and an
   unsigned request gets 401; `/api/smsX` and `/mcp` still get Access 401.
-- A real SMS to the configured line appears in `search_sms` with one row after the
-  phone's retries; an SMS to the other line is not stored.
+- A real SMS appears in `search_sms` with one row after the phone's retries, on
+  either line, with its `recipient` or `sim_number`.
 - A caller without `sms:read` gets no SMS from any tool, including `get_profile`.

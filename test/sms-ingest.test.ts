@@ -16,11 +16,7 @@ const url = `${origin}${SMS_INGEST_PATH}`;
 const currentKey = "synthetic-current-signing-key-0123456789abcdef";
 const previousKey = "synthetic-previous-signing-key-0123456789abcdef";
 const device = "synthetic-device-0001";
-const keptNumber = "+81 70-0000-0000";
-const config = {
-  deviceIds: [device],
-  line: { recipients: [keptNumber], simNumber: 2 },
-};
+const config = { deviceIds: [device] };
 const signingKeys = { SMS_SIGNING_KEY: currentKey, SMS_SIGNING_KEY_PREVIOUS: previousKey };
 const encoder = new TextEncoder();
 
@@ -168,39 +164,38 @@ describe("SMS ingest", () => {
     expect(await objects("2026-01-01")).toHaveLength(2);
   });
 
-  it("stores nothing for another line and falls back to the SIM index only without a recipient", async () => {
+  it("keeps every line: another SIM, another number and a missing recipient", async () => {
     const now = day("2026-01-02");
-    const other = webhook({ payload: { recipient: "+61400000000", simNumber: 2 } });
-    const discarded = await handleSmsIngest(await signed(other, now), smsEnv(), () => now);
-    expect(discarded.status).toBe(200);
-    expect(await json(discarded)).toEqual({ status: "discarded" });
-
-    const otherSim = webhook({ payload: { recipient: null, simNumber: 1 } });
+    const bodies = [
+      webhook({ payload: { recipient: "+61400000000", simNumber: 1 } }),
+      webhook({ payload: { recipient: null, simNumber: 2 } }),
+      webhook({ payload: { recipient: null, simNumber: null } }),
+    ];
+    const missingRecipient = JSON.parse(webhook());
+    delete missingRecipient.payload.recipient;
+    bodies.push(JSON.stringify(missingRecipient));
+    for (const body of bodies) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const response = await handleSmsIngest(await signed(body, now), smsEnv(), () => now);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      expect(await json(response)).toEqual({ status: "stored" });
+    }
+    expect(await objects("2026-01-02")).toHaveLength(8);
+    expect(await rowsFor(JSON.parse(bodies[0] ?? "{}").id)).toEqual([
+      expect.objectContaining({ recipient: "+61400000000", sim_number: 1 }),
+    ]);
+    expect(await rowsFor(JSON.parse(bodies[2] ?? "{}").id)).toEqual([
+      expect.objectContaining({ recipient: null, sim_number: null }),
+    ]);
+    expect(await rowsFor(missingRecipient.id)).toEqual([
+      expect.objectContaining({ recipient: null }),
+    ]);
+    // A configuration from before this decision still parses; its line is ignored.
+    const older = { ...config, line: { recipients: ["+817000000000"], simNumber: 2 } };
+    const extra = webhook({ payload: { recipient: "+61400000000", simNumber: 1 } });
     expect(
-      await json(await handleSmsIngest(await signed(otherSim, now), smsEnv(), () => now)),
-    ).toEqual({ status: "discarded" });
-    expect(await objects("2026-01-02")).toEqual([]);
-
-    const keptSim = webhook({ payload: { recipient: null, simNumber: 2 } });
-    expect(
-      await json(await handleSmsIngest(await signed(keptSim, now), smsEnv(), () => now)),
+      await json(await handleSmsIngest(await signed(extra, now), smsEnv(older), () => now)),
     ).toEqual({ status: "stored" });
-    const missingRecipient = webhook();
-    const parsed = JSON.parse(missingRecipient);
-    delete parsed.payload.recipient;
-    const withoutField = JSON.stringify(parsed);
-    expect(
-      await json(await handleSmsIngest(await signed(withoutField, now), smsEnv(), () => now)),
-    ).toEqual({ status: "stored" });
-    expect(await rowsFor(parsed.id)).toEqual([expect.objectContaining({ recipient: null })]);
-
-    const noSimConfigured = { ...config, line: { recipients: [keptNumber] } };
-    const unknownLine = webhook({ payload: { recipient: null, simNumber: 2 } });
-    expect(
-      await json(
-        await handleSmsIngest(await signed(unknownLine, now), smsEnv(noSimConfigured), () => now),
-      ),
-    ).toEqual({ status: "discarded" });
   });
 
   it("refuses a missing, wrong or stale signature and accepts the previous key during a rotation", async () => {
@@ -357,8 +352,8 @@ describe("SMS ingest", () => {
       [config, { SMS_SIGNING_KEY: currentKey, SMS_SIGNING_KEY_PREVIOUS: "short" }],
       [config, { SMS_SIGNING_KEY: "x".repeat(257) }],
       [{ ...config, deviceIds: [] }, signingKeys],
-      [{ ...config, line: { recipients: [] } }, signingKeys],
-      [{ ...config, line: { recipients: [keptNumber], simNumber: 0 } }, signingKeys],
+      [{ deviceIds: "synthetic-device-0001" }, signingKeys],
+      [["not", "an", "object"], signingKeys],
     ];
     for (const [value, signing] of invalid) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
@@ -398,8 +393,7 @@ describe("SMS ingest", () => {
     await handleSmsIngest(await signed(`{"message":"${secret}"}`, now), smsEnv(), () => now);
     const output = lines.join("\n");
     expect(lines.length).toBeGreaterThan(0);
-    // The other number arrived on the kept SIM: flagged, without the number.
-    expect(output).toContain("recipient_not_listed_on_kept_sim");
+    expect(output).toContain('"status":"stored"');
     expect(output).toContain('"status":"malformed"');
     for (const value of [secret, "424242", "+81000000009", "+817000000000", "+61400000000", device])
       expect(output).not.toContain(value);

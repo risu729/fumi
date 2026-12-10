@@ -9,8 +9,10 @@ Pixel is better; basically I only need the 070 number"), and approved the design
 at 11:31 UTC ("この案で進める", "go ahead with this plan"). The design was reviewed by
 an independent subagent against the code and the relay app's source before it went to
 the owner. Partly implemented: the ingest path and its storage; see [SMS](../sms.md).
-Amends [ADR 0009](0009-attachment-upload-target.md), which made `/api/uploads/` the only
-path without Cloudflare Access.
+Amended on 2026-12-10: fumi keeps every SMS the phone forwards, on any line, instead of
+only the Japanese line (owner, 13:20 UTC: "これは全部残すでいい", "keeping all of them
+is fine"; see the decision below). Amends [ADR 0009](0009-attachment-upload-target.md),
+which made `/api/uploads/` the only path without Cloudflare Access.
 
 Date: 2026-12-10
 
@@ -74,11 +76,11 @@ Date: 2026-12-10
   - `deviceId` must be on a configured allowlist. Bodies are bounded (16 KiB).
   - Only `sms:received` is accepted. `sms:batch:received`, `sms:data-received` and
     MMS events are rejected as out of scope.
-  - Only the configured Japanese line is kept: match `recipient` against the
-    configured number, and fall back to the configured SIM index only when
-    `recipient` is `null`. Messages for other lines (the local SIM) are
-    acknowledged and discarded without storage. The number and index stay in
-    private configuration.
+  - Every SMS the phone forwards is kept, whatever line it arrived on; `recipient`
+    and `simNumber` are stored as columns so readers can tell the lines apart.
+    The first version kept only the configured Japanese line and discarded the
+    rest; the owner replaced that on 2026-12-10 at 13:20 UTC, so no phone number
+    is configured in fumi at all.
 - **Storage.** SMS never becomes mail and never enters the mail catalog or copy
   groups.
   - R2: the raw signed body, byte for byte, at `sms/<YYYY-MM-DD>/<uuid>/raw.json`
@@ -111,7 +113,8 @@ Date: 2026-12-10
 - A second Access-bypassed path exists. A leaked signing key lets someone inject
   fake SMS but not read any; injected text reaches agents, so it can carry fake
   codes, links or prompt injection. A compromised agent holding `sms:read` can read
-  live codes, which is why the scope is separate.
+  live codes, which is why the scope is separate. Since every line is kept
+  (amendment, 13:20 UTC), that includes the local SIM's messages.
 - The phone's local server opens an API on its Wi-Fi network; the owner sets a strong
   password and does not grant `SEND_SMS`, so the app cannot send SMS.
 - Retention follows the mail archive (kept) unless the owner decides otherwise
