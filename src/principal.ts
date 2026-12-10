@@ -15,6 +15,9 @@ export const MAIL_SCOPES = [
   "mail:routing",
   // Candidate rule changes over MCP. It adds to mail:routing and does not replace it.
   "mail:routing:write",
+  // SMS from the owner's phone (ADR 0010): search_sms, read_sms and the last SMS time in
+  // get_profile. Mail scopes grant no SMS, and sms:read grants no mail.
+  "sms:read",
 ] as const;
 
 export function hasScope(principal: MailPrincipal, scope: string): boolean {

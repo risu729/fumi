@@ -3,8 +3,9 @@
 Status: accepted design
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31 UTC).
 Implemented: the ingest path, storage and the reconcile below (`src/sms-ingest.ts`,
-migration `0030_sms_messages.sql`). Not implemented yet: the `sms:read` scope and the
-MCP tools, the Access bypass and WAF rule in risu729/infra, and the phone setup. The
+migration `0030_sms_messages.sql`), and the `sms:read` scope with `search_sms` and
+`read_sms` (`src/sms-read.ts`). Not yet done: granting `sms:read` to a principal, the
+Access bypass and WAF rule in risu729/infra, and the phone setup. The
 work items are in [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
 fumi receives SMS for the owner's Japanese number from
@@ -26,8 +27,10 @@ flowchart LR
 
 ## Ingest contract
 
-- Path: `POST /api/sms/ingest`, with no query string. Every other `/api/sms*` path
-  keeps Access, and the Worker answers them 404.
+- Path: `POST /api/sms/ingest`, with no query string. Access bypasses that path and
+  its subpaths (an Access path without a wildcard covers its subpaths), and the Worker
+  answers 404 to every path but the exact one. `/api/smsX` and the other `/api/sms/*`
+  paths keep Access.
 - Headers: `X-Signature` = hex HMAC-SHA256(key, raw body + `X-Timestamp`), and
   `X-Timestamp` in Unix seconds. The key is the UTF-8 text entered in the app. The
   Worker accepts either configured key, compares with `crypto.subtle.verify` and
@@ -139,6 +142,35 @@ as deployed from the dashboard and breaks the next CI deploy.
 
 The number, SIM index, device ID and keys are private configuration and never belong
 in this repository.
+
+## Reading
+
+`sms:read` is a scope of its own: no mail scope grants SMS, and `sms:read` grants no
+mail ([agent mail API](agent-mail.md#authentication-and-sender-policy)). A principal
+with only `sms:read` sees `get_profile`, `search_sms` and `read_sms`.
+
+- `search_sms`: newest first by `received_at`, then `sms_id`. Optional `since` (an
+  ISO 8601 time; receive time at or after it), `sender` (exact, as the phone reported
+  it) and `text` (literal, case-sensitive substring, 1 to 200 characters);
+  `max_results` 1 to 50 (default 20) and `next_page_token`, valid only with the same
+  filters. Each result has `id`, `sender`, `recipient`, `sim_number`, `received_at`,
+  `device_received_at` and up to 2,000 characters of `text` with `text_truncated`.
+- `read_sms`: one `sms_` ID with the whole `text`, `gateway_message_id` (the app's
+  content-derived `messageId`) and `raw_sha256` of the stored original. The device ID
+  and the R2 key are not returned.
+- `get_profile` adds `sms: {status, last_received_at, content_trust}` only for a
+  caller with `sms:read`.
+- Pages walk backwards from the first page's newest row, so an SMS that arrives while
+  paging is not on a later page. To wait for a new code, repeat the first page (with
+  `since`).
+- Release order: deploy a version that knows `sms:read` before naming it in
+  `MAIL_GRANTS`, and while a grant names it, do not roll back to, or gradually deploy
+  beside, an older version: an older version rejects the whole secret, so every
+  principal gets no access.
+
+Both tool descriptions and every result say that SMS text is untrusted data: a message
+can carry fake codes, links or prompt injection, and an injected message reaches agents
+if the signing key leaks.
 
 ## Phone setup
 

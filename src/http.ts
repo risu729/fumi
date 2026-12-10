@@ -43,8 +43,8 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
       (request.headers.has("origin") && request.headers.get("origin") !== origin)
     )
       throw new HttpError(403, "origin_not_allowed");
-    // The two routes without an Access JWT. Access bypasses exactly these paths in
-    // risu729/infra; neither answers a CORS preflight.
+    // The two routes without an Access JWT. Access bypasses these paths (and their
+    // subpaths) in risu729/infra; neither answers a CORS preflight.
     // ADR 0009: the single-use upload token is the credential.
     if (upload) return secured(await handleAttachmentUpload(request, env));
     // ADR 0010: the HMAC signature from the owner's phone is the credential.

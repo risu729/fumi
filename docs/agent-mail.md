@@ -44,18 +44,20 @@ Server secrets:
 Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An unlisted
 principal has no access. Grants contain `scopes`, `fromAddresses` and optional
 `fromDomains`; every field is validated. The scopes are `mail:read`, `mail:draft`,
-`mail:send`, `mail:events`, `mail:import`, `mail:routing` and `mail:routing:write`.
-`mail:import` grants only server-configured historical import operations; it does not
-authorize a caller to select credentials or import scope. See
+`mail:send`, `mail:events`, `mail:import`, `mail:routing`, `mail:routing:write` and
+`sms:read`. `mail:import` grants only server-configured historical import operations; it
+does not authorize a caller to select credentials or import scope. See
 [historical Gmail import](gmail-import.md). `mail:routing` is the operator scope for the
 `/api/admin/routing/*` routes, including activation, and the routing rule read tools
 below; it grants no mail read or send. The candidate rule change tools need
 `mail:routing:write` in addition to `mail:routing`; `mail:routing:write` alone grants
-nothing. Deploy a release that knows a new scope before adding it to `MAIL_GRANTS`: the
-whole secret is validated at once, so a scope the running code does not know makes every
-principal's grant fail. A domain grant permits any local part at that exact domain,
-without permitting its subdomains or unrelated addresses. The provider must also have
-verified the sending domain.
+nothing. `sms:read` grants only the [SMS](sms.md) tools and the last SMS time in
+`get_profile`; no mail scope grants SMS, and `sms:read` grants no mail. Deploy a release
+that knows a new scope before adding it to `MAIL_GRANTS`: the whole secret is validated
+at once, so a scope the running code does not know makes every principal's grant fail. A
+domain grant permits any local part at that exact domain, without permitting its
+subdomains or unrelated addresses. The provider must also have verified the sending
+domain.
 
 This is a single-owner inbound archive: `mail:read` permits all inbound records.
 Drafts, staged attachments, outgoing records and outbound notifications remain
@@ -80,7 +82,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 
 | Tools | Contract |
 | --- | --- |
-| `get_profile` | Scopes, sender addresses/domains, limits and coverage |
+| `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `sms:read`, `sms.last_received_at` |
 | `search_emails`, `search_email_ids` | Archived mail and the caller's own [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations |
 | `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors |
@@ -95,6 +97,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([routing shadow](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
 | `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule` | `mail:routing` and `mail:routing:write`: change one candidate rule as a new revision with an expected SHA-256; never activates ([routing shadow](routing-shadow.md#changing-candidate-rules-over-mcp)) |
+| `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender` and literal `text` filters ([SMS](sms.md#reading)) |
 
 Schemas are generated from Valibot through Standard Schema and Standard JSON
 Schema. Results include structured data and machine-readable error codes.

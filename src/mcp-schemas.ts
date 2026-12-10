@@ -195,6 +195,13 @@ export const toolSchemas = {
     expected_configuration_sha256: expectedSha256,
     rule_id: routingRuleSchema.entries.id,
   }),
+  search_sms: v.strictObject({
+    ...page,
+    since: v.optional(v.pipe(v.string(), v.isoTimestamp())),
+    sender: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
+    text: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))),
+  }),
+  read_sms: v.strictObject({ sms_id: identifier }),
 };
 
 const attachmentOutput = v.looseObject({
@@ -488,6 +495,15 @@ const routingOutputs = {
     rule_id_note: v.string(),
   }),
 };
+const smsOutput = v.looseObject({
+  id: v.string(),
+  sender: v.string(),
+  recipient: v.nullable(v.string()),
+  sim_number: v.nullable(v.number()),
+  received_at: isoTime,
+  device_received_at: v.string(),
+  text: v.string(),
+});
 export const toolOutputSchemas = {
   ...routingOutputs,
   get_mail_health: v.looseObject({
@@ -533,6 +549,13 @@ export const toolOutputSchemas = {
     limits: v.record(v.string(), v.number()),
     search_coverage: v.string(),
     mail_content_trust: v.literal("untrusted_data"),
+    sms: v.optional(
+      v.strictObject({
+        status: v.picklist(["observed", "unavailable"]),
+        last_received_at: v.nullable(isoTime),
+        content_trust: v.literal("untrusted_data"),
+      }),
+    ),
   }),
   read_email: messageOutput,
   batch_read_email: v.looseObject({
@@ -613,6 +636,17 @@ export const toolOutputSchemas = {
       headers: v.record(v.string(), v.string()),
       expires_at: v.string(),
     }),
+  }),
+  search_sms: v.looseObject({
+    messages: v.array(v.looseObject({ ...smsOutput.entries, text_truncated: v.boolean() })),
+    next_page_token: v.nullable(v.string()),
+    sms_content_trust: v.literal("untrusted_data"),
+  }),
+  read_sms: v.looseObject({
+    ...smsOutput.entries,
+    gateway_message_id: v.string(),
+    raw_sha256: sha256,
+    sms_content_trust: v.literal("untrusted_data"),
   }),
 };
 
