@@ -24,8 +24,10 @@ export const SMS_LIMITS = {
   /** A raw object without a receipt is left alone this long, so the reconcile never
    * races a request still in flight. */
   reconcileGraceMs: 10 * 60 * 1000,
-  /** Objects listed per page; a day's prefix stops after four pages. */
+  /** Objects listed per page. */
   reconcileList: 1000,
+  /** List pages per day's prefix. */
+  reconcilePages: 4,
   /** UTC days the reconcile looks back over, today included. */
   reconcileDays: 3,
 } as const;
@@ -421,10 +423,16 @@ export async function handleSmsIngest(
     }
     // The app repeats the envelope id on every retry: answer a stored one without a
     // second original.
-    const existing = await catalog(env)
-      .prepare("SELECT 1 FROM sms_messages WHERE device_id = ? AND envelope_id = ?")
-      .bind(sms.deviceId, sms.envelopeId)
-      .first();
+    let existing: unknown;
+    try {
+      existing = await catalog(env)
+        .prepare("SELECT 1 FROM sms_messages WHERE device_id = ? AND envelope_id = ?")
+        .bind(sms.deviceId, sms.envelopeId)
+        .first();
+    } catch (error) {
+      log({ status: "failed", code: "storage_failed" }, true);
+      throw error;
+    }
     if (existing) {
       log({ status: "duplicate" });
       return reply(200, { status: "duplicate" });
@@ -505,7 +513,7 @@ export async function reconcileSms(
         else if (name === "receipt.json") receipts.add(prefix);
       }
       cursor = page.truncated ? page.cursor : undefined;
-    } while (cursor && listed < SMS_LIMITS.reconcileList * 4);
+    } while (cursor && listed < SMS_LIMITS.reconcileList * SMS_LIMITS.reconcilePages);
     for (const [prefix, object] of raws) {
       if (receipts.has(prefix)) continue;
       if (now - object.uploaded.getTime() < SMS_LIMITS.reconcileGraceMs) {

@@ -41,7 +41,7 @@ flowchart LR
 - Deduplication: `(deviceId, id)`; the app repeats the envelope `id` on every retry.
   `payload.messageId` is content-derived and is stored only as a column.
 
-Responses. Checks run in this order: path, method, encoding, declared
+Responses. Checks run in this order: path, origin, method, encoding, declared
 `Content-Length`, configuration, signature headers and timestamp, body size while
 reading, signature, then the body. The app retries every non-2xx answer, so a refusal
 that configuration can fix (403, 422, 503) is retried until it is fixed or the app
@@ -50,6 +50,7 @@ gives up (about 15 attempts).
 | Status | Body | When |
 | --- | --- | --- |
 | 404 | `not_found` | Another path or a query string |
+| 403 | `origin_not_allowed` | Another host, or an `Origin` header for another origin |
 | 405 | `method_not_allowed` | Not `POST` |
 | 415 | `content_encoding_not_allowed` | `Content-Encoding` is set |
 | 413 | `body_too_large` | Above 16 KiB, declared or read, or a `Content-Length` that is not a number |
@@ -103,12 +104,13 @@ configured SIM index: most likely the kept line in a form `recipients` lacks).
 The scheduled run (every 5 minutes) reconciles the `sms/` prefixes of the last
 three UTC days (today included), at most four list pages of 1,000 objects each per
 day: a `raw.json` without a `receipt.json`, older than 10 minutes, is finished
-the same way a request finishes it (row, or `duplicate`, then the receipt). It
+the same way a request finishes it (row, or `duplicate`, then the receipt; a raw
+whose own row already exists gets a `stored` receipt). It
 trusts a raw object only when its metadata says `signature: verified` and its bytes
 match the recorded SHA-256; otherwise it counts it as `invalid`, logs
 `{"event":"sms_reconcile",...}` as an error and leaves it for an operator. A raw
-object older than three days is not looked at again, so an outage of the scheduled
-run longer than that needs a manual check.
+object from before the last three UTC days is not looked at again, so an outage of
+the scheduled run longer than two days needs a manual check.
 
 ## Configuration
 

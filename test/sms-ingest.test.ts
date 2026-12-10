@@ -306,10 +306,11 @@ describe("SMS ingest", () => {
     const now = day("2026-01-06");
     const large = webhook({ payload: { message: "x".repeat(SMS_LIMITS.bodyBytes) } });
     // A declared Content-Length above the limit, or not a number, is refused before the
-    // body is read.
-    for (const length of [String(encoder.encode(large).byteLength), "12x", "-1"]) {
+    // body is read: the small valid body would otherwise be stored.
+    const small = webhook();
+    for (const length of [String(SMS_LIMITS.bodyBytes + 1), "12x", "-1"]) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
-      const request = await signed(large, now, { headers: { "content-length": length } });
+      const request = await signed(small, now, { headers: { "content-length": length } });
       expect(request.headers.get("content-length")).toBe(length);
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
       const declared = await handleSmsIngest(request, smsEnv(), () => now);
@@ -402,6 +403,20 @@ describe("SMS ingest", () => {
     expect(output).toContain('"status":"malformed"');
     for (const value of [secret, "424242", "+81000000009", "+817000000000", "+61400000000", device])
       expect(output).not.toContain(value);
+  });
+
+  it("answers 500 and logs a fixed code when storage fails, so the phone retries", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: string) => void lines.push(line));
+    vi.spyOn(env.MAIL_ARCHIVE, "put").mockRejectedValue(new Error("synthetic R2 failure"));
+    const httpEnv = { ...env, ...signingKeys, SMS_INGEST_CONFIG: JSON.stringify(config) } as Env;
+    const body = webhook();
+    const response = await handleHttp(await signed(body, Date.now()), httpEnv);
+    expect(response.status).toBe(500);
+    expect(await json(response)).toEqual({ error: { code: "internal_error" } });
+    expect(lines.join("\n")).toContain("storage_failed");
+    expect(lines.join("\n")).not.toContain("synthetic R2 failure");
+    expect(await rowsFor(JSON.parse(body).id)).toEqual([]);
   });
 
   it("is the only /api/sms path served without Access, and keeps the origin check", async () => {
