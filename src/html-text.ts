@@ -38,7 +38,6 @@ const breakoutElements = new Set([
   "dt",
   "em",
   "embed",
-  "font",
   "h1",
   "h2",
   "h3",
@@ -138,6 +137,15 @@ const PARAGRAPH = "\ue001";
 const boundary = (name: string) => (paragraphElements.has(name) ? PARAGRAPH : LINE);
 /** Mail text never legitimately carries the boundary markers. */
 const withoutMarkers = (value: string) => value.replace(/[\ue000\ue001]/gu, "");
+
+/** An HTML start tag that ends open foreign content: a breakout element, or `font`
+ * with `color`, `face` or `size`. */
+function breaksOut(tag: Tag): boolean {
+  return (
+    breakoutElements.has(tag.name) ||
+    (tag.name === "font" && ["color", "face", "size"].some((name) => tag.attributes.has(name)))
+  );
+}
 
 /** HTML ASCII whitespace: tab, line feed, form feed, carriage return and space. */
 function isSpace(character: string | undefined): boolean {
@@ -282,13 +290,17 @@ export function htmlToText(html: string): string {
     if (tag.next === -1) break;
     position = tag.next;
     const { name } = tag;
-    if (!tag.end && (rawTextElements.has(name) || shownRawTextElements.has(name))) {
+    // Inside `svg` and `math` these are ordinary elements, not raw text.
+    const foreign = hidden === "svg" || hidden === "math";
+    if (!tag.end && !foreign && (rawTextElements.has(name) || shownRawTextElements.has(name))) {
       if (inHead && !headElements.has(name)) inHead = false;
       const close = name === "plaintext" ? -1 : endTag(name, position);
       if (shownRawTextElements.has(name)) {
+        // `xmp` and `plaintext` are blocks; `textarea` is inline.
+        const edge = name === "textarea" ? " " : LINE;
+        out.push(edge);
         text(html.slice(position, close === -1 ? length : close), name === "textarea");
-        // Separate the content from the text that follows its end tag.
-        out.push(" ");
+        out.push(edge);
       }
       if (close === -1) break;
       position = close;
@@ -296,8 +308,8 @@ export function htmlToText(html: string): string {
     }
     if (hidden) {
       const closing = name === hidden;
-      if (closing) hiddenDepth += tag.end ? -1 : tag.selfClosing ? 0 : 1;
-      else if (!tag.end && hidden !== "template" && breakoutElements.has(name)) hiddenDepth = 0;
+      if (closing) hiddenDepth += tag.end ? -1 : tag.selfClosing && hidden !== "template" ? 0 : 1;
+      else if (!tag.end && hidden !== "template" && breaksOut(tag)) hiddenDepth = 0;
       if (hiddenDepth > 0) continue;
       hidden = null;
       // The end tag itself; a breakout start tag is handled below.

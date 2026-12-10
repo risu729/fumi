@@ -73,11 +73,18 @@ describe("htmlToText", () => {
     expect(htmlToText("<noscript><p>Shown <b>text</b></p></noscript>")).toBe("Shown text");
     expect(htmlToText("<textarea>a &amp; <b></textarea>b")).toBe("a & <b> b");
     expect(htmlToText("<xmp>a &amp; <b></xmp>")).toBe("a &amp; <b>");
-    expect(htmlToText("x<plaintext>a <b> &amp;")).toBe("xa <b> &amp;");
+    expect(htmlToText("x<plaintext>a <b> &amp;")).toBe("x\na <b> &amp;");
+    expect(htmlToText("word<xmp>next</xmp>after")).toBe("word\nnext\nafter");
   });
   it("ends svg at font and keeps a self-closing template open", () => {
     expect(htmlToText("<svg><font color=red>Visible</font>")).toBe("Visible");
+    expect(htmlToText("<svg><font>t</font></svg>after")).toBe("after");
     expect(htmlToText("<template/>secret")).toBe("");
+    expect(htmlToText("<template><template/></template>hidden")).toBe("");
+  });
+  it("treats raw-text tags inside svg as ordinary elements", () => {
+    expect(htmlToText("<svg><xmp></svg>Visible")).toBe("Visible");
+    expect(htmlToText("<svg><style>x</style><plaintext></svg>Visible")).toBe("Visible");
   });
   it("removes boundary markers from text and alt text", () => {
     expect(htmlToText('<span>a&#xE001;&#xE000;b</span><img alt="c&#xE001;&#xE001;d">')).toBe(
