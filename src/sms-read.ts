@@ -19,6 +19,7 @@ interface SmsRow {
   sender: string;
   recipient: string | null;
   sim_number: number | null;
+  line_number: string | null;
   body: string;
   device_received_at: string;
   received_at: string;
@@ -46,6 +47,7 @@ function summary(row: SmsRow) {
     sender: row.sender,
     recipient: row.recipient,
     sim_number: row.sim_number,
+    line_number: row.line_number,
     received_at: row.received_at,
     device_received_at: row.device_received_at,
     text: truncated ? row.body.slice(0, end) : row.body,
@@ -61,7 +63,12 @@ interface Cursor {
 }
 
 function filterKey(input: SearchSmsInput) {
-  return JSON.stringify([input.since ?? null, input.sender ?? null, input.text ?? null]);
+  return JSON.stringify([
+    input.since ?? null,
+    input.sender ?? null,
+    input.text ?? null,
+    input.line_number ?? null,
+  ]);
 }
 
 function encodeCursor(cursor: Cursor) {
@@ -100,12 +107,13 @@ export interface SearchSmsInput {
   since?: string | undefined;
   sender?: string | undefined;
   text?: string | undefined;
+  line_number?: string | undefined;
   max_results: number;
   next_page_token?: string | undefined;
 }
 
 /** Newest first by fumi's receive time. Filters: receive time at or after `since`, exact
- * sender, and a literal, case-sensitive substring of the text. */
+ * sender, exact owner's line number, and a literal, case-sensitive substring of the text. */
 export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input: SearchSmsInput) {
   requireSmsScope(p);
   const where: string[] = [];
@@ -121,6 +129,10 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
     where.push("sender = ?");
     values.push(input.sender);
   }
+  if (input.line_number !== undefined) {
+    where.push("line_number = ?");
+    values.push(input.line_number);
+  }
   if (input.text !== undefined) {
     where.push("instr(body, ?) > 0");
     values.push(input.text);
@@ -132,7 +144,7 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
   }
   const { results } = await db(env)
     .prepare(
-      `SELECT sms_id, message_id, sender, recipient, sim_number, body, device_received_at, received_at, raw_sha256
+      `SELECT sms_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_sha256
       FROM sms_messages ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY received_at DESC, sms_id DESC LIMIT ?`,
     )
@@ -156,7 +168,7 @@ export async function readSms(env: SmsReadEnvironment, p: MailPrincipal, id: str
   if (!SMS_ID.test(id)) throw new MailReadError("invalid_message_id");
   const row = await db(env)
     .prepare(
-      `SELECT sms_id, message_id, sender, recipient, sim_number, body, device_received_at, received_at, raw_sha256
+      `SELECT sms_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_sha256
       FROM sms_messages WHERE sms_id = ?`,
     )
     .bind(id)
@@ -167,6 +179,7 @@ export async function readSms(env: SmsReadEnvironment, p: MailPrincipal, id: str
     sender: row.sender,
     recipient: row.recipient,
     sim_number: row.sim_number,
+    line_number: row.line_number,
     received_at: row.received_at,
     device_received_at: row.device_received_at,
     text: row.body,

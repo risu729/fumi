@@ -45,7 +45,13 @@ export interface SmsSecrets {
 interface SmsIngestConfig {
   keys: CryptoKey[];
   devices: ReadonlySet<string>;
+  /** The owner's number for an SMS from this device on this SIM index, if configured. */
+  lineFor: LineLookup;
 }
+type LineLookup = (deviceId: string, simNumber: number | null) => string | null;
+const noLines: LineLookup = () => null;
+/** An E.164 number: `+`, a country code and at most 15 digits. */
+export const LINE_NUMBER = /^\+[1-9][0-9]{6,14}$/;
 
 export class SmsConfigError extends Error {
   constructor() {
@@ -72,9 +78,12 @@ function stringList(value: unknown, min: number, max: number, each: number): str
  * Three private Worker secrets, never in the repository:
  * - `SMS_SIGNING_KEY`: the exact signing key text entered in the app, at least 32
  *   characters. `SMS_SIGNING_KEY_PREVIOUS` holds the old key only during a rotation.
- * - `SMS_INGEST_CONFIG`: `{"deviceIds": [...]}`, the phones allowed to send. Every SMS
- *   a listed phone receives is kept, whichever SIM it arrived on (owner decision,
- *   2026-12-10 13:20 UTC; ADR 0010).
+ * - `SMS_INGEST_CONFIG`: `{"deviceIds": [...], "lines": [...]}`. `deviceIds` lists the
+ *   phones allowed to send. Every SMS a listed phone receives is kept, whichever SIM it
+ *   arrived on (owner decision, 2026-12-10 13:20 UTC; ADR 0010). The optional `lines`
+ *   maps a phone's SIM index to the owner's number on it,
+ *   `{"deviceId": "...", "simNumber": 1, "number": "+81..."}`, because the phone does not
+ *   report its own number; numbers never live in the repository.
  */
 export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsIngestConfig> {
   let value: unknown;
@@ -94,6 +103,7 @@ export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsInge
     !devices
   )
     throw new SmsConfigError();
+  const lines = parseLines(value["lines"], new Set(devices));
   return {
     keys: await Promise.all(
       keys.map((key) =>
@@ -107,8 +117,42 @@ export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsInge
       ),
     ),
     devices: new Set(devices),
+    lineFor: (deviceId, simNumber) =>
+      simNumber === null ? null : (lines.get(lineKey(deviceId, simNumber)) ?? null),
   };
 }
+
+function lineKey(deviceId: string, simNumber: number) {
+  return JSON.stringify([deviceId, simNumber]);
+}
+
+/** `lines`: absent, or at most 16 distinct (device, SIM index) entries of listed phones. */
+function parseLines(value: unknown, devices: ReadonlySet<string>): Map<string, string> {
+  const lines = new Map<string, string>();
+  if (value === undefined) return lines;
+  if (!Array.isArray(value) || value.length > 16) throw new SmsConfigError();
+  for (const entry of value) {
+    if (!isRecord(entry) || Object.keys(entry).some((key) => !LINE_KEYS.has(key)))
+      throw new SmsConfigError();
+    const { deviceId, simNumber, number } = entry;
+    if (
+      typeof deviceId !== "string" ||
+      !devices.has(deviceId) ||
+      typeof simNumber !== "number" ||
+      !Number.isInteger(simNumber) ||
+      simNumber < 1 ||
+      simNumber > 8 ||
+      typeof number !== "string" ||
+      !LINE_NUMBER.test(number)
+    )
+      throw new SmsConfigError();
+    const key = lineKey(deviceId, simNumber);
+    if (lines.has(key)) throw new SmsConfigError();
+    lines.set(key, number);
+  }
+  return lines;
+}
+const LINE_KEYS = new Set(["deviceId", "simNumber", "number"]);
 
 /** One `sms:received` webhook body in the shape the gateway documents. */
 export interface SmsWebhook {
@@ -267,6 +311,7 @@ async function finalizeRaw(
   bytes: Uint8Array,
   sha256: string,
   receivedAt: string,
+  lineFor: LineLookup,
 ): Promise<SmsOutcome> {
   const id = `sms_${prefix.slice(prefix.lastIndexOf("/") + 1)}`;
   const rawKey = `${prefix}/raw.json`;
@@ -287,8 +332,8 @@ async function finalizeRaw(
     const db = catalog(env);
     const inserted = await db
       .prepare(
-        `INSERT INTO sms_messages (sms_id, device_id, envelope_id, message_id, sender, recipient, sim_number, body, device_received_at, received_at, raw_key, raw_sha256)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO sms_messages (sms_id, device_id, envelope_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_key, raw_sha256)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (device_id, envelope_id) DO NOTHING`,
       )
       .bind(
@@ -299,6 +344,7 @@ async function finalizeRaw(
         sms.sender,
         sms.recipient,
         sms.simNumber,
+        lineFor(sms.deviceId, sms.simNumber),
         sms.message,
         sms.deviceReceivedAt,
         receivedAt,
@@ -412,7 +458,7 @@ export async function handleSmsIngest(
       onlyIf: { etagDoesNotMatch: "*" },
     });
     if (!written) throw new Error("SMS raw key already exists");
-    status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt);
+    status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt, config.lineFor);
   } catch (error) {
     // The caller answers 500 and the phone retries; storage errors can carry keys or
     // SQL parameters, so only a fixed code is logged.
@@ -448,6 +494,14 @@ export async function reconcileSms(
     pending: 0,
     invalid: 0,
   };
+  // A repaired row gets its line number from the configuration in force now; without a
+  // usable configuration it keeps none.
+  let lineFor = noLines;
+  try {
+    ({ lineFor } = await parseSmsIngestConfig(env));
+  } catch {
+    // The request path reports an invalid configuration; the repair still stores.
+  }
   const days = Array.from({ length: SMS_LIMITS.reconcileDays }, (_, back) =>
     new Date(now - back * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );
@@ -505,7 +559,7 @@ export async function reconcileSms(
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- Repairs are rare and each one is bounded.
-      const status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt);
+      const status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt, lineFor);
       if (status === "malformed") result.malformed++;
       else result.repaired++;
     }

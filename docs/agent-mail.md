@@ -97,7 +97,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([routing shadow](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
 | `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule` | `mail:routing` and `mail:routing:write`: change one candidate rule as a new revision with an expected SHA-256; never activates ([routing shadow](routing-shadow.md#changing-candidate-rules-over-mcp)) |
-| `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender` and literal `text` filters ([SMS](sms.md#reading)) |
+| `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters ([SMS](sms.md#reading)) |
 
 Schemas are generated from Valibot through Standard Schema and Standard JSON
 Schema. Results include structured data and machine-readable error codes.

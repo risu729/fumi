@@ -198,6 +198,55 @@ describe("SMS ingest", () => {
     ).toEqual({ status: "stored" });
   });
 
+  it("records the owner's configured number of the SIM an SMS arrived on", async () => {
+    const now = day("2026-01-08");
+    const lines = {
+      ...config,
+      lines: [
+        { deviceId: device, simNumber: 1, number: "+817000000001" },
+        { deviceId: device, simNumber: 2, number: "+61400000001" },
+      ],
+    };
+    const bodies = [
+      webhook({ payload: { recipient: null, simNumber: 1 } }),
+      webhook({ payload: { recipient: "+817000000000", simNumber: 2 } }),
+      webhook({ payload: { recipient: null, simNumber: 3 } }),
+      webhook({ payload: { recipient: null, simNumber: null } }),
+    ];
+    for (const body of bodies) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const response = await handleSmsIngest(await signed(body, now), smsEnv(lines), () => now);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      expect(await json(response)).toEqual({ status: "stored" });
+    }
+    const [first, second, third, fourth] = bodies.map((body) => JSON.parse(body).id as string);
+    // The configured number wins over the number the phone reported; an unmapped SIM
+    // index or an unknown one has none.
+    expect(await rowsFor(first!)).toEqual([
+      expect.objectContaining({ sim_number: 1, line_number: "+817000000001", recipient: null }),
+    ]);
+    expect(await rowsFor(second!)).toEqual([
+      expect.objectContaining({ line_number: "+61400000001", recipient: "+817000000000" }),
+    ]);
+    expect(await rowsFor(third!)).toEqual([expect.objectContaining({ line_number: null })]);
+    expect(await rowsFor(fourth!)).toEqual([expect.objectContaining({ line_number: null })]);
+    // A later map (a SIM swapped) never renumbers a stored SMS.
+    const swapped = {
+      ...config,
+      lines: [{ deviceId: device, simNumber: 2, number: "+61400000002" }],
+    };
+    const later = webhook({ payload: { simNumber: 2 } });
+    expect(
+      await json(await handleSmsIngest(await signed(later, now), smsEnv(swapped), () => now)),
+    ).toEqual({ status: "stored" });
+    expect(await rowsFor(JSON.parse(later).id)).toEqual([
+      expect.objectContaining({ line_number: "+61400000002" }),
+    ]);
+    expect(await rowsFor(second!)).toEqual([
+      expect.objectContaining({ line_number: "+61400000001" }),
+    ]);
+  });
+
   it("refuses a missing, wrong or stale signature and accepts the previous key during a rotation", async () => {
     const now = day("2026-01-03");
     const body = webhook();
@@ -354,6 +403,59 @@ describe("SMS ingest", () => {
       [{ ...config, deviceIds: [] }, signingKeys],
       [{ deviceIds: "synthetic-device-0001" }, signingKeys],
       [["not", "an", "object"], signingKeys],
+      [{ ...config, lines: {} }, signingKeys],
+      [{ ...config, lines: null }, signingKeys],
+      [
+        {
+          ...config,
+          lines: Array.from({ length: 17 }, (_, index) => ({
+            deviceId: device,
+            simNumber: (index % 8) + 1,
+            number: `+8170000000${String(index).padStart(2, "0")}`,
+          })),
+        },
+        signingKeys,
+      ],
+      [
+        { ...config, lines: [{ deviceId: device, simNumber: 1, number: "+8170000000000000" }] },
+        signingKeys,
+      ],
+      [
+        {
+          ...config,
+          lines: [{ deviceId: "synthetic-device-0002", simNumber: 1, number: "+817000000001" }],
+        },
+        signingKeys,
+      ],
+      [
+        { ...config, lines: [{ deviceId: device, simNumber: 0, number: "+817000000001" }] },
+        signingKeys,
+      ],
+      [
+        { ...config, lines: [{ deviceId: device, simNumber: 1.5, number: "+817000000001" }] },
+        signingKeys,
+      ],
+      [
+        { ...config, lines: [{ deviceId: device, simNumber: 1, number: "07000000001" }] },
+        signingKeys,
+      ],
+      [
+        {
+          ...config,
+          lines: [{ deviceId: device, simNumber: 1, number: "+817000000001", label: "x" }],
+        },
+        signingKeys,
+      ],
+      [
+        {
+          ...config,
+          lines: [
+            { deviceId: device, simNumber: 1, number: "+817000000001" },
+            { deviceId: device, simNumber: 1, number: "+817000000002" },
+          ],
+        },
+        signingKeys,
+      ],
     ];
     for (const [value, signing] of invalid) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
@@ -469,12 +571,18 @@ describe("SMS reconcile", () => {
     expect(early.pending).toBeGreaterThanOrEqual(1);
     expect(await rowsFor(envelopeId)).toEqual([]);
 
-    const result = await reconcileSms(smsEnv(), afterGrace());
+    // The repaired row gets the line number of the configuration in force now.
+    const lines = {
+      ...config,
+      lines: [{ deviceId: device, simNumber: 2, number: "+817000000001" }],
+    };
+    const result = await reconcileSms(smsEnv(lines), afterGrace());
     expect(result.repaired).toBe(1);
     expect(await rowsFor(envelopeId)).toEqual([
       expect.objectContaining({
         sms_id: `sms_${prefix.split("/")[2]}`,
         raw_key: `${prefix}/raw.json`,
+        line_number: "+817000000001",
       }),
     ]);
     const receipt = JSON.parse(
