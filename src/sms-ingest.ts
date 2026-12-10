@@ -45,8 +45,6 @@ export interface SmsSecrets {
 interface SmsIngestConfig {
   keys: CryptoKey[];
   devices: ReadonlySet<string>;
-  recipients: ReadonlySet<string>;
-  simNumber: number | null;
 }
 
 export class SmsConfigError extends Error {
@@ -70,19 +68,13 @@ function stringList(value: unknown, min: number, max: number, each: number): str
   return value.every((item) => boundedString(item, each)) ? (value as string[]) : null;
 }
 
-/** Phone numbers compare without spaces, hyphens, dots or parentheses. */
-export function normalizeNumber(value: string): string {
-  return value.replace(/[\s().-]/g, "");
-}
-
 /**
  * Three private Worker secrets, never in the repository:
  * - `SMS_SIGNING_KEY`: the exact signing key text entered in the app, at least 32
  *   characters. `SMS_SIGNING_KEY_PREVIOUS` holds the old key only during a rotation.
- * - `SMS_INGEST_CONFIG`: `{"deviceIds": [...], "line": {"recipients": [...],
- *   "simNumber": 2}}`. `line.recipients` lists the kept line as the phone reports it in
- *   `recipient`; `line.simNumber`, optional, is the SIM index used only when `recipient`
- *   is null.
+ * - `SMS_INGEST_CONFIG`: `{"deviceIds": [...]}`, the phones allowed to send. Every SMS
+ *   a listed phone receives is kept, whichever SIM it arrived on (owner decision,
+ *   2026-12-10 13:20 UTC; ADR 0010).
  */
 export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsIngestConfig> {
   let value: unknown;
@@ -91,21 +83,15 @@ export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsInge
   } catch {
     throw new SmsConfigError();
   }
-  if (!isRecord(value) || !isRecord(value["line"])) throw new SmsConfigError();
-  const line = value["line"];
+  if (!isRecord(value)) throw new SmsConfigError();
   const keys = [secrets.SMS_SIGNING_KEY, secrets.SMS_SIGNING_KEY_PREVIOUS].filter(
     (key): key is string => key !== undefined && key !== "",
   );
   const devices = stringList(value["deviceIds"], 1, 8, 128);
-  const recipients = stringList(line["recipients"], 1, 4, 32);
-  const sim = line["simNumber"];
   if (
     !secrets.SMS_SIGNING_KEY ||
     keys.some((key) => key.length < 32 || key.length > 256) ||
-    !devices ||
-    !recipients ||
-    (sim !== undefined &&
-      (!Number.isSafeInteger(sim) || (sim as number) < 1 || (sim as number) > 8))
+    !devices
   )
     throw new SmsConfigError();
   return {
@@ -121,8 +107,6 @@ export async function parseSmsIngestConfig(secrets: SmsSecrets): Promise<SmsInge
       ),
     ),
     devices: new Set(devices),
-    recipients: new Set(recipients.map(normalizeNumber)),
-    simNumber: (sim as number | undefined) ?? null,
   };
 }
 
@@ -179,16 +163,6 @@ export function parseSmsWebhook(bytes: Uint8Array): ParsedSms {
       deviceReceivedAt: receivedAt,
     },
   };
-}
-
-/** Whether a message belongs to the kept line: `recipient` decides, and the SIM index
- * only when `recipient` is null. */
-export function isKeptLine(
-  config: Pick<SmsIngestConfig, "recipients" | "simNumber">,
-  sms: SmsWebhook,
-) {
-  if (sms.recipient !== null) return config.recipients.has(normalizeNumber(sms.recipient));
-  return config.simNumber !== null && sms.simNumber === config.simNumber;
 }
 
 function reply(status: number, body: Record<string, unknown>, headers?: HeadersInit) {
@@ -354,8 +328,8 @@ async function finalizeRaw(
 }
 
 /**
- * POST /api/sms/ingest. Statuses: 200 for a stored, duplicate, discarded (another line)
- * or signed-but-malformed body, so the phone stops retrying; 401 for a missing or wrong
+ * POST /api/sms/ingest. Statuses: 200 for a stored, duplicate or signed-but-malformed
+ * body, so the phone stops retrying; 401 for a missing or wrong
  * signature or a stale timestamp; 403 for a signed body from a device not on the
  * allowlist and 422 for another event, both retried by the phone until the
  * configuration is fixed; 413 above 16 KiB; 503 while the path is not configured.
@@ -408,19 +382,6 @@ export async function handleSmsIngest(
     const { sms } = parsed;
     if (!config.devices.has(sms.deviceId)) return refuse(request, 403, "device_not_allowed");
     if (sms.event !== "sms:received") return refuse(request, 422, "event_not_accepted");
-    if (!isKeptLine(config, sms)) {
-      // The kept SIM reporting a number that recipients does not list is most likely
-      // the kept line in another format: say so without the number.
-      const suspect =
-        sms.recipient !== null && config.simNumber !== null && sms.simNumber === config.simNumber;
-      log(
-        suspect
-          ? { status: "discarded", code: "recipient_not_listed_on_kept_sim" }
-          : { status: "discarded" },
-        suspect,
-      );
-      return reply(200, { status: "discarded" });
-    }
     // The app repeats the envelope id on every retry: answer a stored one without a
     // second original.
     let existing: unknown;

@@ -37,10 +37,9 @@ flowchart LR
   rejects timestamps more than 5 minutes from its clock.
 - Accepted event: `sms:received` only, from an allowlisted `deviceId`, at most
   16 KiB (counted while reading, with or without `Content-Length`).
-- Kept line: `payload.recipient` equal to a configured number, compared without
-  spaces, hyphens, dots or parentheses; if `recipient` is `null` or absent,
-  `payload.simNumber` equal to the configured SIM index. Other lines are answered
-  2xx and not stored.
+- Lines: every SMS is kept, whichever SIM received it (owner, 2026-12-10 13:20 UTC,
+  [ADR 0010](adr/0010-sms-from-the-owners-phone.md)). `recipient` and `simNumber` are
+  stored, so `search_sms` results show the line.
 - Deduplication: `(deviceId, id)`; the app repeats the envelope `id` on every retry.
   `payload.messageId` is content-derived and is stored only as a column.
 
@@ -61,7 +60,6 @@ gives up (about 15 attempts).
 | 401 | `signature_invalid`, `timestamp_invalid` | Missing or wrong signature, stale timestamp |
 | 403 | `device_not_allowed` | Signed, but `deviceId` is not on the allowlist |
 | 422 | `event_not_accepted` | Signed, but not `sms:received` |
-| 200 | `{"status":"discarded"}` | Another line; nothing stored |
 | 200 | `{"status":"duplicate"}` | The envelope is already stored; nothing stored |
 | 200 | `{"status":"stored"}` | Stored (raw, row and receipt) |
 | 200 | `{"status":"malformed"}` | Signed, but not the documented shape; raw and receipt kept, no row |
@@ -69,10 +67,8 @@ gives up (about 15 attempts).
 The log line per request (`{"event":"sms_ingest",...}`) carries only the status and
 code: never the text, sender, numbers or device ID. These are logged as errors,
 because a real SMS may be waiting on them: `sms_config_invalid`,
-`device_not_allowed`, `event_not_accepted`, `malformed`, `storage_failed` (the
-request answered 500 and the phone retries) and `recipient_not_listed_on_kept_sim` (a
-discarded message whose `recipient` is not listed but whose `simNumber` is the
-configured SIM index: most likely the kept line in a form `recipients` lacks).
+`device_not_allowed`, `event_not_accepted`, `malformed` and `storage_failed` (the
+request answered 500 and the phone retries).
 
 ## Storage
 
@@ -127,21 +123,17 @@ as deployed from the dashboard and breaks the next CI deploy.
 - `SMS_SIGNING_KEY_PREVIOUS`: only during a rotation. Copy the current key here,
   put the new key in `SMS_SIGNING_KEY`, change the app, then delete this secret.
 
-- `SMS_INGEST_CONFIG`: the device and the kept line, for example (synthetic values):
+- `SMS_INGEST_CONFIG`: the phones allowed to send, for example (synthetic value):
 
   ```json
-  {
-    "deviceIds": ["ffffffff00000000"],
-    "line": { "recipients": ["+817000000000", "07000000000"], "simNumber": 2 }
-  }
+  { "deviceIds": ["ffffffff00000000"] }
   ```
 
-  `deviceIds` holds 1 to 8 IDs of at most 128 characters. `recipients` lists every
-  form the phone reports for the kept line (1 to 4, at most 32 characters each);
-  `simNumber` (1 to 8) is optional and used only when `recipient` is null.
+  `deviceIds` holds 1 to 8 IDs of at most 128 characters. Other keys are ignored
+  (a `line` key from the first version no longer filters anything).
 
-The number, SIM index, device ID and keys are private configuration and never belong
-in this repository.
+The device ID and keys are private configuration and never belong in this
+repository; no phone number is configured.
 
 ## Reading
 
@@ -189,6 +181,6 @@ if the signing key leaks.
 
 - Without Access credentials, `POST /api/sms/ingest` reaches the Worker and an
   unsigned request gets 401; `/api/smsX` and `/mcp` still get Access 401.
-- A real SMS to the configured line appears in `search_sms` with one row after the
-  phone's retries; an SMS to the other line is not stored.
+- A real SMS appears in `search_sms` with one row after the phone's retries, on
+  either line, with its `recipient` or `sim_number`.
 - A caller without `sms:read` gets no SMS from any tool, including `get_profile`.
