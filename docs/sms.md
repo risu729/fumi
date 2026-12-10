@@ -1,12 +1,13 @@
 # SMS from the owner's phone
 
-Status: accepted design
+Status: in production since 2026-12-10 13:43 UTC
 ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10 11:31 UTC).
 Implemented: the ingest path, storage and the reconcile below (`src/sms-ingest.ts`,
 migration `0030_sms_messages.sql`), and the `sms:read` scope with `search_sms` and
-`read_sms` (`src/sms-read.ts`). Not yet done: granting `sms:read` to a principal, the
-Access bypass and WAF rule in risu729/infra, and the phone setup. The
-work items are in [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
+`read_sms` (`src/sms-read.ts`). The production setup and its checks are under
+[Production](#production). Still open: adopting the Access bypass into Terraform once
+HCP Terraform is back. The work items are in
+[the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
 fumi receives every SMS that reaches the owner's phone, on any of its lines, from
 [SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway) on the
@@ -178,6 +179,40 @@ if the signing key leaks.
    the fumi URL.
 6. Do not re-send old messages from the app (export or re-process): each re-send has
    a new envelope `id`, so fumi stores it again as a new row.
+
+Learned on the owner's Pixel 9a (Android 17, app v1.79.6, 2026-12-10):
+
+- Google Play Protect blocks the install because the app targets an older Android;
+  the owner chose "Install anyway" on the phone. It reported no malware.
+- Starting the local server let Android add `SEND_SMS`, `READ_SMS`, `RECEIVE_MMS` and
+  `READ_PHONE_NUMBERS` without a prompt, because a permission of the same group was
+  already granted. They were revoked about two minutes later and set to "don't ask
+  again"; check the app's permissions after every start.
+- Webhooks are sent only while the local server runs, so it stays on, with "Start on
+  boot" on.
+- The local API's webhook list is reached over USB: `adb forward` to the phone's port
+  and the HOME tab's basic-auth credentials; the device ID is `id` in `GET /devices`.
+- This phone reports `recipient` as `null`; `sim_number` tells the lines apart.
+
+## Production
+
+Set up on 2026-12-10 with the owner (UTC times; JST is +9 h):
+
+- 12:41: the Access application `Fumi SMS ingest` (bypass, this path only) and its
+  policy, and the zone rate-limit rule widened to this path, created through the
+  Cloudflare API while HCP Terraform was suspended (owner's choice, 12:40);
+  risu729/infra#247 imports them once HCP is back.
+- 12:47: `sms:read` added to the owner's grant in `MAIL_GRANTS` (owner, 12:46).
+- 13:07: `SMS_SIGNING_KEY` set by the owner with the CLI; the key lives in the
+  owner's password manager and in the app.
+- 13:31: `SMS_INGEST_CONFIG` set to the phone's device ID only.
+- 13:38: one webhook for `sms:received` registered on the phone, with no SIM filter.
+
+Checks: at 12:42, `POST /api/smsX` and `POST /mcp` without credentials got Access's
+401 and `POST /api/sms/ingest/x` got the Worker's 404; at 13:38 an unsigned
+`POST /api/sms/ingest` got the Worker's 401 `signature_invalid`. At 13:43 a real SMS
+to the Japanese line was stored once (one `sms_messages` row, `sim_number` 1, raw and
+receipt in R2), delivered by the app on its first attempt.
 
 ## Acceptance
 

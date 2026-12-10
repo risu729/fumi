@@ -339,13 +339,16 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       under `sms/` and a reconcile or health check for it, with synthetic tests
       (`src/sms-ingest.ts`, `test/sms-ingest.test.ts`).
 - [x] Add the `sms:read` scope and the `search_sms` and `read_sms` MCP tools; ship
-      the release before adding the scope to any grant (`src/sms-read.ts`; no grant
-      yet, see [SMS](sms.md#reading)).
-- [ ] Bypass Access for `/api/sms/ingest` only, with a WAF rate limit, in
+      the release before adding the scope to any grant (`src/sms-read.ts`; granted
+      to the owner 2026-12-10 12:47 UTC, see [SMS](sms.md#reading)).
+- [x] Bypass Access for `/api/sms/ingest` only, with a WAF rate limit, in
       risu729/infra, and configure the keys and device privately (every line is
-      kept, owner, 2026-12-10 13:20 UTC).
-- [ ] Set up the app on the owner's phone and verify a real SMS end to end before
-      the owner relies on it abroad.
+      kept, owner, 2026-12-10 13:20 UTC). Live through the Cloudflare API since
+      2026-12-10 12:41 UTC; risu729/infra#247 adopts it once HCP Terraform is back
+      (see [SMS](sms.md#production)).
+- [x] Set up the app on the owner's phone and verify a real SMS end to end before
+      the owner relies on it abroad (2026-12-10 13:43 UTC).
+- [ ] Verify delivery while roaming abroad, and after a phone restart.
 - [ ] Later: offer SMS to owners such as the OTP owner, and notify new SMS through
       `mail:events`.
 

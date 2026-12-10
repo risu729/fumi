@@ -8,7 +8,8 @@ Japanese number captured (11:16 UTC: "pixelがいい。基本的には070だけ�
 Pixel is better; basically I only need the 070 number"), and approved the design below
 at 11:31 UTC ("この案で進める", "go ahead with this plan"). The design was reviewed by
 an independent subagent against the code and the relay app's source before it went to
-the owner. Partly implemented: the ingest path and its storage; see [SMS](../sms.md).
+the owner. Implemented and in production since 2026-12-10 13:43 UTC; see
+[SMS](../sms.md#production).
 Amended on 2026-12-10: fumi keeps every SMS the phone forwards, on any line, instead of
 only the Japanese line (owner, 13:20 UTC: "これは全部残すでいい", "keeping all of them
 is fine"; see the decision below). Amends [ADR 0009](0009-attachment-upload-target.md),
