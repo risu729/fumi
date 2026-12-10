@@ -53,6 +53,7 @@ code or evidence shows a better option.
 - [0007: Notify live mail whose MIME processing failed](adr/0007-notify-failed-mime-processing.md)
 - [0008: fumi's own web client for the owner, and Gmail as a backup only](adr/0008-owner-web-client-and-gmail-as-backup.md)
 - [0009: Upload attachment bytes to a single-use PUT target](adr/0009-attachment-upload-target.md)
+- [0010: Receive SMS from the owner's phone as its own record type](adr/0010-sms-from-the-owners-phone.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR
@@ -71,6 +72,7 @@ Capture and archive:
 - [Processing with Cloudflare Workflows](processing-workflows.md)
 - [MIME extraction](mime-extraction.md)
 - [Optional processing activation](optional-processing.md)
+- [SMS from the owner's phone](sms.md)
 
 Historical import:
 

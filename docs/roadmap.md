@@ -329,6 +329,23 @@ Gmail forwarding stays on as a backup and is not retired
 The optional runtime is implemented; production cutover remains separate and optional.
 Current forwarding remains enabled.
 
+## Phase 2E: SMS from the owner's phone
+
+Receive SMS for the owner's Japanese number from the owner's phone and keep it apart
+from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
+11:31 UTC). See [SMS](sms.md).
+
+- [ ] Add `sms_messages`, the signed `POST /api/sms/ingest` path, raw R2 storage
+      under `sms/` and a reconcile or health check for it, with synthetic tests.
+- [ ] Add the `sms:read` scope and the `search_sms` and `read_sms` MCP tools; ship
+      the release before adding the scope to any grant.
+- [ ] Bypass Access for `/api/sms/ingest` only, with a WAF rate limit, in
+      risu729/infra, and configure the keys, device and line privately.
+- [ ] Set up the app on the owner's phone and verify a real SMS end to end before
+      the owner relies on it abroad.
+- [ ] Later: offer SMS to owners such as the OTP owner, and notify new SMS through
+      `mail:events`.
+
 ## Phase 3: encrypted attachments
 
 - [x] Detect password-protected ZIP/PDF and preserve encrypted originals independently

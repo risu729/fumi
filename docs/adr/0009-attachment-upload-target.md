@@ -1,13 +1,14 @@
 # ADR 0009: Upload attachment bytes to a single-use PUT target
 
 Status: accepted by the owner on 2026-12-09. The owner asked for option B of the
-attachment proposal if the Claude app still offered no file references for fumi
-(06:03 UTC: "format: byteまだ対応してないか確認して、ダメならoption bを実装して", "check
-whether format: byte is still unsupported, and if so implement option B"), and chose
-an Access Bypass for `/api/uploads/` only, with a WAF rate limit, at 06:09 UTC.
-Implemented. Amends the 2026-11-18 decision in
-[MCP file transfer](../mcp-file-transfer.md#implications-for-fumi) not to build an
-upload endpoint.
+attachment proposal if the Claude app still offered no file references for fumi (06:03
+UTC: "format: byteまだ対応してないか確認して、ダメならoption bを実装して", "check
+whether format: byte is still unsupported, and if so implement option B"), and chose an
+Access Bypass for `/api/uploads/` only, with a WAF rate limit, at 06:09 UTC.
+Implemented. Amended by [ADR 0010](0010-sms-from-the-owners-phone.md) on 2026-12-10,
+which adds `/api/sms/ingest` as a second path without Access. Amends the 2026-11-18
+decision in [MCP file transfer](../mcp-file-transfer.md#implications-for-fumi) not to
+build an upload endpoint.
 
 Date: 2026-12-09
 
