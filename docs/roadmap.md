@@ -350,7 +350,8 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       the owner relies on it abroad (2026-12-10 13:43 UTC).
 - [x] Record the owner's number of each SIM in `line_number`, from a private map in
       `SMS_INGEST_CONFIG` (owner, 2026-12-10 13:54 UTC; [SMS](sms.md#configuration)).
-- [ ] Set `lines` in production and give the SMS stored before it their number.
+- [x] Set `lines` in production and give the SMS stored before it their number
+      (2026-12-10 14:34 UTC, [SMS](sms.md#production)).
 - [ ] Verify delivery while roaming abroad, and after a phone restart.
 - [x] Notify new SMS through the same rules, classifier and webhook as mail (owner,
       2026-12-10 13:55 UTC; [routing dispatch](routing-dispatch.md#sms)).

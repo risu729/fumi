@@ -237,12 +237,21 @@ Set up on 2026-12-10 with the owner (UTC times; JST is +9 h):
   owner's password manager and in the app.
 - 13:31: `SMS_INGEST_CONFIG` set to the phone's device ID only.
 - 13:38: one webhook for `sms:received` registered on the phone, with no SIM filter.
+- 14:31: fumi#317 (SMS notifications) and risu729/tayori#57 deployed, with the
+  owner's approval (14:29).
+- 14:34: `SMS_INGEST_CONFIG` gained `lines` for both SIM indexes of the phone (the
+  numbers stay in the secret), and the 13:43 SMS was given its `line_number` by hand
+  (the only row stored before the column).
 
 Checks: at 12:42, `POST /api/smsX` and `POST /mcp` without credentials got Access's
 401 and `POST /api/sms/ingest/x` got the Worker's 404; at 13:38 an unsigned
 `POST /api/sms/ingest` got the Worker's 401 `signature_invalid`. At 13:43 a real SMS
 to the Japanese line was stored once (one `sms_messages` row, `sim_number` 1, raw and
-receipt in R2), delivered by the app on its first attempt.
+receipt in R2), delivered by the app on its first attempt. At 14:34 an unsigned POST
+still got 401 `signature_invalid`, so the new configuration parses. At 14:36 the
+first scheduled pass after the deploy routed that SMS: no rule matched, the
+classifier answered `ignore` (`model_policy_exclusion`), and no notification was sent.
+A real SMS has not yet been notified to tayori end to end.
 
 ## Acceptance
 
