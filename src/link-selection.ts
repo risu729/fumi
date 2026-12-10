@@ -39,7 +39,8 @@ export const LINK_SELECTION_LIMITS = {
   responseBytes: 16 * 1024,
   /** Deadline for the model request and its whole response body. */
   timeoutMs: 20_000,
-  maxTokens: 256,
+  /** Output cap, with room for adaptive thinking before the short JSON answer. */
+  maxTokens: 4096,
   /** Latest accepted expiry, in days after the evaluation time. */
   expiryHorizonDays: 366,
 } as const;

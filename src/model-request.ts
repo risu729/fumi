@@ -10,9 +10,13 @@ import * as v from "valibot";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
+const textBlockSchema = v.strictObject({ type: v.literal("text"), text: v.string() });
+/** Models with adaptive thinking on by default (Claude Haiku 5.5 and later) can put
+ * `thinking` blocks before the answer; their text is omitted by default. */
+const thinkingBlockSchema = v.object({ type: v.picklist(["thinking", "redacted_thinking"]) });
 const responseSchema = v.object({
   stop_reason: v.literal("end_turn"),
-  content: v.tuple([v.strictObject({ type: v.literal("text"), text: v.string() })]),
+  content: v.array(v.union([textBlockSchema, thinkingBlockSchema])),
 });
 
 export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>) {
@@ -151,7 +155,7 @@ export interface StructuredOutputRequest {
 /**
  * Send one request without tools to the fixed Anthropic origin, with
  * `redirect: "manual"` and JSON-schema output. Returns the single text block of a
- * complete answer, or `{ ok: false }` for an HTTP error or redirect (not followed).
+ * complete answer, read by block type after any thinking blocks, or `{ ok: false }` for an HTTP error or redirect (not followed).
  * Throws on a network failure, timeout, oversized body, refusal, partial answer or
  * any other response shape.
  */
@@ -181,5 +185,8 @@ export async function requestStructuredOutput(
   }
   const wire = await boundedText(response.body, request.maxResponseBytes, request.signal);
   const parsed = v.parse(responseSchema, JSON.parse(wire.text) as unknown);
-  return { ok: true, text: parsed.content[0].text };
+  const [answer, ...rest] = parsed.content.filter((block) => block.type === "text");
+  if (!answer || rest.length > 0 || !("text" in answer))
+    throw new Error("Unexpected model response");
+  return { ok: true, text: answer.text };
 }
