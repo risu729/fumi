@@ -305,8 +305,16 @@ describe("SMS ingest", () => {
   it("refuses bodies above 16 KiB, other methods and an unconfigured or invalid configuration", async () => {
     const now = day("2026-01-06");
     const large = webhook({ payload: { message: "x".repeat(SMS_LIMITS.bodyBytes) } });
-    const declared = await handleSmsIngest(await signed(large, now), smsEnv(), () => now);
-    expect(declared.status).toBe(413);
+    // A declared Content-Length above the limit, or not a number, is refused before the
+    // body is read.
+    for (const length of [String(encoder.encode(large).byteLength), "12x", "-1"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const request = await signed(large, now, { headers: { "content-length": length } });
+      expect(request.headers.get("content-length")).toBe(length);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const declared = await handleSmsIngest(request, smsEnv(), () => now);
+      expect(declared.status).toBe(413);
+    }
     // A body without Content-Length is still bounded while it is read.
     const streamed = await signed(large, now);
     const chunked = new Request(url, {
@@ -357,8 +365,9 @@ describe("SMS ingest", () => {
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
       const response = await handleSmsIngest(request, smsEnv(value, signing), () => now);
       expect(response.status).toBe(503);
+      // An unsigned caller cannot tell an invalid configuration from a missing one.
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
-      expect(await json(response)).toEqual({ error: { code: "sms_config_invalid" } });
+      expect(await json(response)).toEqual({ error: { code: "sms_not_configured" } });
     }
     // Without a rotation, only the current key is configured.
     const single = await signed(webhook(), now);
@@ -388,6 +397,9 @@ describe("SMS ingest", () => {
     await handleSmsIngest(await signed(`{"message":"${secret}"}`, now), smsEnv(), () => now);
     const output = lines.join("\n");
     expect(lines.length).toBeGreaterThan(0);
+    // The other number arrived on the kept SIM: flagged, without the number.
+    expect(output).toContain("recipient_not_listed_on_kept_sim");
+    expect(output).toContain('"status":"malformed"');
     for (const value of [secret, "424242", "+81000000009", "+817000000000", "+61400000000", device])
       expect(output).not.toContain(value);
   });
@@ -478,6 +490,36 @@ describe("SMS reconcile", () => {
     const [row] = await rowsFor(envelopeId);
     expect(receipt).toMatchObject({ status: "duplicate", duplicateOf: row!["sms_id"] });
     expect(await rowsFor(envelopeId)).toHaveLength(1);
+  });
+
+  it("keeps a request's own row as stored when only its receipt is missing", async () => {
+    const now = Date.now();
+    const body = webhook();
+    const envelopeId = JSON.parse(body).id as string;
+    expect(await json(await handleSmsIngest(await signed(body, now), smsEnv(), () => now))).toEqual(
+      { status: "stored" },
+    );
+    const [row] = await rowsFor(envelopeId);
+    const prefix = (row!["raw_key"] as string).replace(/\/raw\.json$/, "");
+    await env.MAIL_ARCHIVE.delete(`${prefix}/receipt.json`);
+    const result = await reconcileSms(smsEnv(), afterGrace());
+    expect(result.repaired).toBe(1);
+    const receipt = JSON.parse(
+      await (await env.MAIL_ARCHIVE.get(`${prefix}/receipt.json`))!.text(),
+    );
+    expect(receipt).toMatchObject({ status: "stored", id: row!["sms_id"] });
+    expect(receipt.duplicateOf).toBeUndefined();
+  });
+
+  it("looks back over the last three UTC days and nothing older", async () => {
+    const list = vi.spyOn(env.MAIL_ARCHIVE, "list");
+    const result = await reconcileSms(smsEnv(), Date.parse("2026-03-01T00:30:00.000Z"));
+    expect(result).toEqual({ listed: 0, repaired: 0, malformed: 0, pending: 0, invalid: 0 });
+    expect(list.mock.calls.map(([options]) => options?.prefix)).toEqual([
+      "sms/2026-03-01/",
+      "sms/2026-02-28/",
+      "sms/2026-02-27/",
+    ]);
   });
 
   it("does not trust a raw object without verified metadata or with other bytes", async () => {

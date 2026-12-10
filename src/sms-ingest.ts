@@ -24,8 +24,10 @@ export const SMS_LIMITS = {
   /** A raw object without a receipt is left alone this long, so the reconcile never
    * races a request still in flight. */
   reconcileGraceMs: 10 * 60 * 1000,
-  /** Objects listed per reconcile run. */
+  /** Objects listed per page; a day's prefix stops after four pages. */
   reconcileList: 1000,
+  /** UTC days the reconcile looks back over, today included. */
+  reconcileDays: 3,
 } as const;
 
 export interface SmsIngestEnvironment extends SmsSecrets {
@@ -191,15 +193,25 @@ function reply(status: number, body: Record<string, unknown>, headers?: HeadersI
   return Response.json(body, headers ? { status, headers } : { status });
 }
 
-function refuse(request: Request, status: number, code: string, headers?: HeadersInit) {
+/** Refusals the owner must act on: a signed body, or this Worker's configuration. */
+const ALERT_CODES = new Set(["sms_config_invalid", "device_not_allowed", "event_not_accepted"]);
+
+function refuse(
+  request: Request,
+  status: number,
+  code: string,
+  options: { headers?: HeadersInit; answer?: string } = {},
+) {
   void request.body?.cancel().catch(() => undefined);
-  log({ status: "refused", code });
-  return reply(status, { error: { code } }, headers);
+  log({ status: "refused", code }, ALERT_CODES.has(code));
+  return reply(status, { error: { code: options.answer ?? code } }, options.headers);
 }
 
 /** Codes and counts only: SMS text, numbers and device IDs never reach the log. */
-function log(fields: Record<string, unknown>) {
-  console.log(JSON.stringify({ event: "sms_ingest", ...fields }));
+function log(fields: Record<string, unknown>, alert = false) {
+  const line = JSON.stringify({ event: "sms_ingest", ...fields });
+  if (alert) console.error(line);
+  else console.log(line);
 }
 
 /** Reads at most `limit` bytes; null when the body is longer. */
@@ -325,8 +337,12 @@ async function finalizeRaw(
         .bind(sms.deviceId, sms.envelopeId)
         .first<{ sms_id: string }>();
       if (!existing) throw new Error("SMS row conflict without a row");
-      receipt.status = "duplicate";
-      receipt.duplicateOf = existing.sms_id;
+      // The reconcile finishing a request that inserted its row but no receipt.
+      if (existing.sms_id === id) receipt.status = "stored";
+      else {
+        receipt.status = "duplicate";
+        receipt.duplicateOf = existing.sms_id;
+      }
     }
   }
   await env.MAIL_ARCHIVE.put(`${prefix}/receipt.json`, JSON.stringify(receipt), {
@@ -350,19 +366,21 @@ export async function handleSmsIngest(
   const url = new URL(request.url);
   if (url.pathname !== SMS_INGEST_PATH || url.search) return refuse(request, 404, "not_found");
   if (request.method !== "POST")
-    return refuse(request, 405, "method_not_allowed", { Allow: "POST" });
+    return refuse(request, 405, "method_not_allowed", { headers: { Allow: "POST" } });
   if (request.headers.has("content-encoding"))
     return refuse(request, 415, "content_encoding_not_allowed");
   const length = request.headers.get("content-length");
   if (length !== null && (!/^\d{1,9}$/.test(length) || Number(length) > SMS_LIMITS.bodyBytes))
     return refuse(request, 413, "body_too_large");
+  // An unsigned caller cannot tell a missing configuration from an invalid one; the
+  // log can.
   if (!env.SMS_INGEST_CONFIG || !env.SMS_SIGNING_KEY)
     return refuse(request, 503, "sms_not_configured");
   let config: SmsIngestConfig;
   try {
     config = await parseSmsIngestConfig(env);
   } catch {
-    return refuse(request, 503, "sms_config_invalid");
+    return refuse(request, 503, "sms_config_invalid", { answer: "sms_not_configured" });
   }
 
   const signature = request.headers.get("x-signature");
@@ -389,7 +407,16 @@ export async function handleSmsIngest(
     if (!config.devices.has(sms.deviceId)) return refuse(request, 403, "device_not_allowed");
     if (sms.event !== "sms:received") return refuse(request, 422, "event_not_accepted");
     if (!isKeptLine(config, sms)) {
-      log({ status: "discarded" });
+      // The kept SIM reporting a number that recipients does not list is most likely
+      // the kept line in another format: say so without the number.
+      const suspect =
+        sms.recipient !== null && config.simNumber !== null && sms.simNumber === config.simNumber;
+      log(
+        suspect
+          ? { status: "discarded", code: "recipient_not_listed_on_kept_sim" }
+          : { status: "discarded" },
+        suspect,
+      );
       return reply(200, { status: "discarded" });
     }
     // The app repeats the envelope id on every retry: answer a stored one without a
@@ -407,14 +434,24 @@ export async function handleSmsIngest(
   const receivedAt = new Date(now()).toISOString();
   const prefix = `sms/${receivedAt.slice(0, 10)}/${crypto.randomUUID()}`;
   const sha256 = await sha256Hex(bytes);
-  await env.MAIL_ARCHIVE.put(`${prefix}/raw.json`, bytes, {
-    sha256,
-    httpMetadata: { contentType: "application/json" },
-    customMetadata: { schemaVersion: "1", receivedAt, sha256, signature: "verified" },
-    onlyIf: { etagDoesNotMatch: "*" },
-  });
-  const status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt);
-  log({ status });
+  let status: SmsOutcome;
+  try {
+    const written = await env.MAIL_ARCHIVE.put(`${prefix}/raw.json`, bytes, {
+      sha256,
+      httpMetadata: { contentType: "application/json" },
+      customMetadata: { schemaVersion: "1", receivedAt, sha256, signature: "verified" },
+      onlyIf: { etagDoesNotMatch: "*" },
+    });
+    if (!written) throw new Error("SMS raw key already exists");
+    status = await finalizeRaw(env, prefix, bytes, sha256, receivedAt);
+  } catch (error) {
+    // The caller answers 500 and the phone retries; storage errors can carry keys or
+    // SQL parameters, so only a fixed code is logged.
+    log({ status: "failed", code: "storage_failed" }, true);
+    throw error;
+  }
+  // A malformed body is answered 200 so the phone stops; its raw copy is the only one.
+  log({ status }, status === "malformed");
   return reply(200, { status });
 }
 
@@ -428,7 +465,7 @@ export interface SmsReconcileResult {
 
 /**
  * Finishes raw bodies that a request stored but never receipted (the Worker stopped, or
- * D1 failed after R2), over today's and yesterday's `sms/<day>/` prefixes. A raw object
+ * D1 failed after R2), over the last three UTC days' `sms/<day>/` prefixes. A raw object
  * is trusted only with the metadata the request wrote after verifying its signature.
  */
 export async function reconcileSms(
@@ -442,10 +479,11 @@ export async function reconcileSms(
     pending: 0,
     invalid: 0,
   };
-  const days = [now - 24 * 60 * 60 * 1000, now].map((time) =>
-    new Date(time).toISOString().slice(0, 10),
+  const days = Array.from({ length: SMS_LIMITS.reconcileDays }, (_, back) =>
+    new Date(now - back * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );
   for (const day of days) {
+    let listed = 0;
     const raws = new Map<string, R2Object>();
     const receipts = new Set<string>();
     let cursor: string | undefined;
@@ -459,6 +497,7 @@ export async function reconcileSms(
       });
       for (const object of page.objects) {
         result.listed++;
+        listed++;
         const slash = object.key.lastIndexOf("/");
         const prefix = object.key.slice(0, slash);
         const name = object.key.slice(slash + 1);
@@ -466,7 +505,7 @@ export async function reconcileSms(
         else if (name === "receipt.json") receipts.add(prefix);
       }
       cursor = page.truncated ? page.cursor : undefined;
-    } while (cursor && result.listed < SMS_LIMITS.reconcileList * 4);
+    } while (cursor && listed < SMS_LIMITS.reconcileList * 4);
     for (const [prefix, object] of raws) {
       if (receipts.has(prefix)) continue;
       if (now - object.uploaded.getTime() < SMS_LIMITS.reconcileGraceMs) {

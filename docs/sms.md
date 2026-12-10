@@ -41,17 +41,19 @@ flowchart LR
 - Deduplication: `(deviceId, id)`; the app repeats the envelope `id` on every retry.
   `payload.messageId` is content-derived and is stored only as a column.
 
-Responses, in the order the checks run. The app retries every non-2xx answer, so a
-refusal that configuration can fix (403, 422, 503) is retried until it is fixed or
-the app gives up.
+Responses. Checks run in this order: path, method, encoding, declared
+`Content-Length`, configuration, signature headers and timestamp, body size while
+reading, signature, then the body. The app retries every non-2xx answer, so a refusal
+that configuration can fix (403, 422, 503) is retried until it is fixed or the app
+gives up (about 15 attempts).
 
 | Status | Body | When |
 | --- | --- | --- |
 | 404 | `not_found` | Another path or a query string |
 | 405 | `method_not_allowed` | Not `POST` |
 | 415 | `content_encoding_not_allowed` | `Content-Encoding` is set |
-| 413 | `body_too_large` | Above 16 KiB |
-| 503 | `sms_not_configured`, `sms_config_invalid` | Secrets missing or invalid |
+| 413 | `body_too_large` | Above 16 KiB, declared or read, or a `Content-Length` that is not a number |
+| 503 | `sms_not_configured` | Secrets missing or invalid (the log says which) |
 | 401 | `signature_invalid`, `timestamp_invalid` | Missing or wrong signature, stale timestamp |
 | 403 | `device_not_allowed` | Signed, but `deviceId` is not on the allowlist |
 | 422 | `event_not_accepted` | Signed, but not `sms:received` |
@@ -61,7 +63,12 @@ the app gives up.
 | 200 | `{"status":"malformed"}` | Signed, but not the documented shape; raw and receipt kept, no row |
 
 The log line per request (`{"event":"sms_ingest",...}`) carries only the status and
-code: never the text, sender, numbers or device ID.
+code: never the text, sender, numbers or device ID. These are logged as errors,
+because a real SMS may be waiting on them: `sms_config_invalid`,
+`device_not_allowed`, `event_not_accepted`, `malformed`, `storage_failed` (the
+request answered 500 and the phone retries) and `recipient_not_listed_on_kept_sim` (a
+discarded message whose `recipient` is not listed but whose `simNumber` is the
+configured SIM index: most likely the kept line in a form `recipients` lacks).
 
 ## Storage
 
@@ -93,12 +100,15 @@ code: never the text, sender, numbers or device ID.
   `received_at` (fumi, UTC), `raw_key` and `raw_sha256`. `(device_id, envelope_id)`
   is unique.
 
-The scheduled run (every 5 minutes) reconciles today's and yesterday's `sms/`
-prefixes: a `raw.json` without a `receipt.json`, older than 10 minutes, is finished
+The scheduled run (every 5 minutes) reconciles the `sms/` prefixes of the last
+three UTC days (today included), at most four list pages of 1,000 objects each per
+day: a `raw.json` without a `receipt.json`, older than 10 minutes, is finished
 the same way a request finishes it (row, or `duplicate`, then the receipt). It
 trusts a raw object only when its metadata says `signature: verified` and its bytes
 match the recorded SHA-256; otherwise it counts it as `invalid`, logs
-`{"event":"sms_reconcile",...}` as an error and leaves it for an operator.
+`{"event":"sms_reconcile",...}` as an error and leaves it for an operator. A raw
+object older than three days is not looked at again, so an outage of the scheduled
+run longer than that needs a manual check.
 
 ## Configuration
 
@@ -121,7 +131,8 @@ as deployed from the dashboard and breaks the next CI deploy.
   }
   ```
 
-  `recipients` lists every form the phone reports for the kept line (1 to 4);
+  `deviceIds` holds 1 to 8 IDs of at most 128 characters. `recipients` lists every
+  form the phone reports for the kept line (1 to 4, at most 32 characters each);
   `simNumber` (1 to 8) is optional and used only when `recipient` is null.
 
 The number, SIM index, device ID and keys are private configuration and never belong
@@ -137,6 +148,8 @@ in this repository.
 4. Turn off battery optimization for the app.
 5. From a computer on the same Wi-Fi, register one webhook for `sms:received` with
    the fumi URL.
+6. Do not re-send old messages from the app (export or re-process): each re-send has
+   a new envelope `id`, so fumi stores it again as a new row.
 
 ## Acceptance
 
