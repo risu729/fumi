@@ -1,0 +1,130 @@
+# ADR 0010: Receive SMS from the owner's phone as its own record type
+
+Status: accepted by the owner on 2026-12-10. The owner wanted fumi to hold SMS itself
+rather than turn it into mail (11:22 UTC: "fumiを拡張してsmsに対応すべきであって、
+メールに変換するの良くない気がする", "fumi should be extended to support SMS; converting
+it to mail seems wrong"), wanted the relay app on the owner's Pixel and only one
+Japanese number captured (11:16 UTC: "pixelがいい。基本的には070だけ取れればいい", "the
+Pixel is better; basically I only need the 070 number"), and approved the design below
+at 11:31 UTC ("この案で進める", "go ahead with this plan"). The design was reviewed by
+an independent subagent against the code and the relay app's source before it went to
+the owner. Not implemented. Amends [ADR 0009](0009-attachment-upload-target.md), which
+made `/api/uploads/` the only path without Cloudflare Access.
+
+Date: 2026-12-10
+
+## Context
+
+- The owner keeps a Japanese mobile number for verification codes while abroad. The
+  carrier delivers SMS to it while roaming, but agents can read those codes only
+  through Google Messages for Web in the owner's Chrome.
+
+- The owner's Pixel runs two lines at once: a local SIM and the Japanese line.
+
+- [SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway)
+  (Apache-2.0, distributed as an APK on GitHub releases) posts a webhook for each
+  received SMS. In local mode it needs no account and no third-party server. Its
+  [webhook payload](https://docs.sms-gate.app/features/webhooks/) for
+  `sms:received` is:
+
+  ```json
+  {
+    "deviceId": "ffffffffceb0b1db",
+    "event": "sms:received",
+    "id": "Ey6ECgOkVVFjz3CL48B8C",
+    "webhookId": "LreFUt-Z3sSq0JufY9uWB",
+    "payload": {
+      "messageId": "abc123",
+      "message": "Your code is 123456",
+      "sender": "+81000000000",
+      "recipient": "+81000000001",
+      "simNumber": 1,
+      "receivedAt": "2026-12-10T20:15:00.000+09:00"
+    }
+  }
+  ```
+
+  `simNumber` is a SIM index, not a phone number. `recipient` is the device's own
+  number and is `null` without `READ_PHONE_STATE`. `messageId` is derived from the
+  content; the envelope `id` is built once and repeated on every retry.
+
+- The app signs each attempt with `X-Signature`, the hex HMAC-SHA256 of the raw body
+  followed by `X-Timestamp` (Unix seconds, regenerated per attempt), keyed with the
+  UTF-8 signing key (`PayloadSingingPlugin.kt`). The default key is an 8-character
+  NanoId (`WebhooksSettings.kt`). The app cannot add custom headers, so it cannot
+  present a Cloudflare Access service token. Any non-2xx answer is retried with
+  exponential backoff, 15 times by default in code (the documentation says 14).
+
+- [ADR 0009](0009-attachment-upload-target.md) and the comment in `src/http.ts` make
+  `/api/uploads/` the only route without an Access JWT. Scopes live in
+  `MAIL_SCOPES` (`src/principal.ts`), and a grant naming a scope the running code
+  does not know fails validation for every principal
+  ([agent mail API](../agent-mail.md#authentication-and-sender-policy)).
+
+## Decision
+
+- **Ingress.** `POST https://fumi.takuk.me/api/sms/ingest` is the only new path, and
+  Access bypasses exactly that path (risu729/infra), with a WAF rate limit, as for
+  uploads. `/api/smsX` and other `/api/sms/*` paths still get Access 401.
+  - The signature is the only credential: HMAC-SHA256 over raw body and
+    `X-Timestamp`, verified with `crypto.subtle.verify`, timestamp within ±5 minutes.
+    Up to two signing keys are configured so a key can be rotated. The owner
+    replaces the app's default key with a random key of at least 32 bytes.
+  - `deviceId` must be on a configured allowlist. Bodies are bounded (16 KiB).
+  - Only `sms:received` is accepted. `sms:batch:received`, `sms:data-received` and
+    MMS events are rejected as out of scope.
+  - Only the configured Japanese line is kept: match `recipient` against the
+    configured number, and fall back to the configured SIM index only when
+    `recipient` is `null`. Messages for other lines (the local SIM) are
+    acknowledged and discarded without storage. The number and index stay in
+    private configuration.
+- **Storage.** SMS never becomes mail and never enters the mail catalog or copy
+  groups.
+  - R2: the raw signed body, byte for byte, at `sms/<YYYY-MM-DD>/<uuid>/raw.json`
+    with a receipt beside it, matching the `ingest/<day>/<uuid>/` layout.
+  - D1: a new table `sms_messages` with device ID, envelope ID, gateway
+    `messageId`, sender, recipient, SIM index, body, device `receivedAt`, fumi's
+    receive time, R2 key and raw SHA-256. `(device_id, envelope_id)` is unique, so
+    retries do not duplicate a row.
+  - Order: verify the signature, store the raw body, validate its shape, insert the
+    row. A signed body with an unexpected shape is still kept as an original and
+    answered 2xx, so the phone stops retrying. Bodies are never logged.
+  - R2 objects without a D1 row are found by a reconcile or health check over
+    `sms/`; the existing reconciler lists only `ingest/`.
+- **Reading.** A new scope `sms:read`, separate from `mail:read`, granted only to
+  principals that need codes. The release that knows the scope ships before the
+  grant is added. New MCP tools `search_sms` (since, sender, literal body match,
+  newest first, bounded pages) and `read_sms`. Their descriptions state that SMS
+  text is untrusted data. `get_profile` shows the last SMS receive time only to a
+  caller with `sms:read`.
+- **Later, not in the first implementation.** Owner offers (such as Kogane's OTP
+  owner) and notifications for SMS need a channel field in routing input; owner
+  offer fields are now `subject`, `from`, `to`, `hasAttachments`, `envelope` and
+  `text` (`src/routing.ts`). A `mail:events` subscription for new SMS can replace
+  polling `search_sms`.
+
+## Consequences
+
+- Agents read verification codes through fumi without a browser, while the Japanese
+  number stays on the owner's phone.
+- A second Access-bypassed path exists. A leaked signing key lets someone inject
+  fake SMS but not read any; injected text reaches agents, so it can carry fake
+  codes, links or prompt injection. A compromised agent holding `sms:read` can read
+  live codes, which is why the scope is separate.
+- The phone's local server opens an API on its Wi-Fi network; the owner sets a strong
+  password and does not grant `SEND_SMS`, so the app cannot send SMS.
+- Retention follows the mail archive (kept) unless the owner decides otherwise
+  (agent proposal, not confirmed by the owner).
+
+## Alternatives
+
+- **Convert each SMS to an email** sent into fumi: rejected by the owner (11:22 UTC).
+  Agent reasoning, not the owner's: SMS has no subject, thread or attachments, and
+  mail-only fields would misdescribe it in the catalog and copy groups.
+- **A separate Worker** for SMS: more infrastructure and a second store for the same
+  agents to search.
+- **Cloud numbers such as Twilio:** Japanese numbers there are voice-only and would
+  not keep the owner's number
+  ([Twilio Japan guidelines](https://www.twilio.com/en-us/guidelines/jp/porting)).
+- **The app's cloud mode or httpSMS:** both route codes through a third party.
+- **Google Messages for Web only:** needs the owner's Chrome and a live tab.
