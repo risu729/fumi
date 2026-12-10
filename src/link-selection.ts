@@ -36,7 +36,8 @@ export const LINK_SELECTION_LIMITS = {
   /** Characters of each candidate URL shown to the model. */
   urlDisplayLength: 512,
   /** Model response body cap, in bytes. */
-  responseBytes: 16 * 1024,
+  /** Thinking signatures grow with the thinking, before the short JSON answer. */
+  responseBytes: 64 * 1024,
   /** Deadline for the model request and its whole response body. */
   timeoutMs: 20_000,
   /** Output cap, with room for adaptive thinking before the short JSON answer. */

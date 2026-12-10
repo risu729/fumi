@@ -35,10 +35,10 @@ becomes urgent review. Model suppression requires an explicit administrator
 grant, a policy-exclusion reason, no category and no urgency. Low confidence holds.
 
 Input is complete UTF-8 plain text of at most 24 KiB, verified against its stored
-SHA-256. Larger or HTML-only messages hold for review rather than silently
-classifying a truncated prefix. The private policy is at most 64 KiB; responses
-are at most 16 KiB, with a twenty-second request/body deadline. Redirects are not
-followed. Provider failures and invalid outputs use fixed error codes; neither
+SHA-256. Larger or HTML-only messages hold for review rather than silently classifying a
+truncated prefix. The private policy is at most 64 KiB; responses are at most 64 KiB
+(thinking blocks come first), with a twenty-second request/body deadline. Redirects are
+not followed. Provider failures and invalid outputs use fixed error codes; neither
 prompts nor provider responses appear in logs or durable result records.
 
 Migration `0012_routing_policy.sql` persists classification leases, results,

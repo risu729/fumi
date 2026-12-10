@@ -198,7 +198,8 @@ describe("bounded private routing policy in workerd", () => {
       Response.json({
         stop_reason: "end_turn",
         content: [
-          { type: "thinking", thinking: "", signature: "synthetic-signature" },
+          { type: "thinking", thinking: "", signature: "x".repeat(40 * 1024) },
+          { type: "redacted_thinking", data: "synthetic-redacted" },
           { type: "text", text: JSON.stringify(review) },
         ],
       }),

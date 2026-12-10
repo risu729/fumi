@@ -224,7 +224,8 @@ export async function resolveRoutingPolicy(
         }),
         schema: outputSchema,
         signal: AbortSignal.timeout(20_000),
-        maxResponseBytes: 16 * 1024,
+        // Thinking signatures grow with the thinking, before the short JSON answer.
+        maxResponseBytes: 64 * 1024,
       });
       if (!reply.ok) resolution = held("model_http_error");
       else {

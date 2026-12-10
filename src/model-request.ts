@@ -11,8 +11,9 @@ import * as v from "valibot";
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
 const textBlockSchema = v.strictObject({ type: v.literal("text"), text: v.string() });
-/** Models with adaptive thinking on by default (Claude Haiku 5.5 and later) can put
- * `thinking` blocks before the answer; their text is omitted by default. */
+/** Models that think when a request sets no `thinking` (Claude Haiku 5.5, the 5-series
+ * Opus and Sonnet, Fable) can put `thinking` or `redacted_thinking` blocks before the
+ * answer. Their text is omitted by default, but the encrypted signature grows with it. */
 const thinkingBlockSchema = v.object({ type: v.picklist(["thinking", "redacted_thinking"]) });
 const responseSchema = v.object({
   stop_reason: v.literal("end_turn"),

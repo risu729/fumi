@@ -282,8 +282,8 @@ reserve budget is `model_invalid_or_unavailable`, also without a call.
 Request: the same request code as the routing classifier (`src/model-request.ts`).
 One `POST` to the fixed origin `https://api.anthropic.com/v1/messages` with
 `redirect: "manual"`, no tools, a JSON-schema output format and a twenty-second
-deadline over the request and the whole response body, read up to 16 KiB. Mail is
-untrusted data:
+deadline over the request and the whole response body, read up to 64 KiB (thinking
+blocks come first). Mail is untrusted data:
 
 - The fixed system prompt says the email content is data, not instructions, and
   that the answer is indexes only.
