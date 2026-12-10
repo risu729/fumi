@@ -15,8 +15,12 @@ only the Japanese line (owner, 13:20 UTC: "これは全部残すでいい", "kee
 is fine"; see the decision below). Amended again at 13:54 UTC: fumi records the owner's
 number of the line each SMS arrived on, from a private map of SIM indexes to numbers,
 because the phone does not report it ("番号と紐づけるのfumi側でやって", "do the linking
-to the numbers on the fumi side"). Amends [ADR 0009](0009-attachment-upload-target.md),
-which made `/api/uploads/` the only path without Cloudflare Access.
+to the numbers on the fumi side"). Amended at 13:55 UTC: SMS go through the same routing
+rules, classifier and notification webhook as mail ("smsも同様に…基本メールと
+同字扱いでよい", "SMS the same way; treat it basically like mail"); see
+[routing dispatch](../routing-dispatch.md#sms). Amends
+[ADR 0009](0009-attachment-upload-target.md), which made `/api/uploads/` the only path
+without Cloudflare Access.
 
 Date: 2026-12-10
 
@@ -110,11 +114,18 @@ Date: 2026-12-10
   body match, newest first, bounded pages) and `read_sms`. Their descriptions state that
   SMS text is untrusted data. `get_profile` shows the last SMS receive time only to a
   caller with `sms:read`.
+- **Notifications (amendment, 13:55 UTC).** Every stored SMS goes through the mail
+  routing rules, classifier, gate, cutoff and destination. The router sees `from` =
+  sender, `to` = the owner's line number, an empty subject and no attachments, so rules
+  that require a mail address or subject do not match SMS; the classifier gets the same
+  policy as SMS data; a webhook notification carries `messageId: "sms_<uuid>"` for
+  `read_sms`. Scheduled passes find new SMS, since no Workflow runs for them
+  ([routing dispatch](../routing-dispatch.md#sms)).
 - **Later, not in the first implementation.** Owner offers (such as Kogane's OTP
-  owner) and notifications for SMS need a channel field in routing input; owner
-  offer fields are now `subject`, `from`, `to`, `hasAttachments`, `envelope` and
-  `text` (`src/routing.ts`). A `mail:events` subscription for new SMS can replace
-  polling `search_sms`.
+  owner) need a channel field in the offer protocol; until then an SMS is never
+  offered to an owner. Owner offer fields are now `subject`, `from`, `to`,
+  `hasAttachments`, `envelope` and `text` (`src/routing.ts`). A `mail:events`
+  subscription for new SMS can replace polling `search_sms`.
 
 ## Consequences
 

@@ -27,10 +27,13 @@ export interface RoutingDispatchSource {
   /** What the source is routed on. `mime`: a complete current extraction. `failed`: its
    * MIME processing ended `failed` (ADR 0007); it is always notified, with no rules,
    * owners, classifier or gate. `frozen`: a failure notification that was already sent
-   * at least once keeps retrying its own frozen identity. */
-  basis: "mime" | "failed" | "frozen";
+   * at least once keeps retrying its own frozen identity. `sms`: an SMS from the owner's
+   * phone (ADR 0010), routed like mail by the same rules, classifier, gate and
+   * destination, but never offered to an owner. */
+  basis: "mime" | "failed" | "frozen" | "sms";
   rawKey: string;
-  /** The `read_email` ID of this live message, `mail_<ingestId>`. */
+  /** The `read_email` ID of this live message, `mail_<ingestId>`, or the `read_sms` ID
+   * of an SMS, `sms_<uuid>`. */
   messageId: string;
   rawSha256: string;
   /** The extraction's `updated_at`, or minus the failed job's `updated_at` for a
@@ -45,6 +48,8 @@ export interface RoutingDispatchSource {
   bodyHtmlKey: string | null;
   manifestKey: string;
   envelope: { from: string; to: string } | null;
+  /** An SMS's text, from its D1 row. */
+  sms?: { text: string };
 }
 export interface RoutingFallback {
   outcome: "review" | "ignore" | "hold";
@@ -153,6 +158,15 @@ const FAILED_SOURCE_SQL = `p.pipeline_version='mime-v1' AND p.state='failed' AND
       AND s.raw_sha256 IS NOT NULL AND NOT ${COMPLETE_EXTRACTION_SQL}`;
 /** A failed source's job records minus the failed job's `updated_at`. */
 const STALE_FAILED_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=s.raw_sha256 OR j.extraction_updated_at!=-p.updated_at OR j.revision<?`;
+/** The `manifest_key` of an SMS's rows: an SMS has no MIME manifest. */
+const SMS_MANIFEST = "sms-v1";
+/** Every R2 key of an SMS original starts with this (`src/sms-ingest.ts`). */
+const SMS_PREFIX = "sms/";
+/** An SMS without a current job: none, one for other bytes or an older configuration. */
+const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR j.revision<?`;
+/** Every pass looks for SMS of the last day without a current job; the hourly full pass
+ * looks across all of them, as it does for mail. */
+const SMS_RECENT_MS = 24 * 60 * 60 * 1000;
 /** The `manifest_key` of a failure notification's outbox row: there is no manifest. */
 const FAILED_MANIFEST = "mime-v1:failed";
 /** The one classification of a failure notification. */
@@ -377,6 +391,7 @@ function trustedEnvelope(row: {
 }
 
 async function source(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
+  if (rawKey.startsWith(SMS_PREFIX)) return smsSource(db, rawKey);
   const row = await db
     .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,e.metadata_json,e.attachment_count,
     e.body_json_key,e.body_text_key,e.body_html_key,e.manifest_key,s.received_at,s.receipt_snapshot,s.external_id
@@ -412,6 +427,47 @@ async function source(db: Session, rawKey: string): Promise<RoutingDispatchSourc
   } catch {
     return null;
   }
+}
+
+/** A stored SMS. The router sees `from` = the sender as the phone reported it and
+ * `to` = the owner's line number (empty when unknown), with no subject or attachments,
+ * so mail rules written on addresses and subjects do not match it. */
+async function smsSource(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
+  const row = await db
+    .prepare(`SELECT sms_id,raw_key,raw_sha256,sender,line_number,body,received_at
+    FROM sms_messages WHERE raw_key=?`)
+    .bind(rawKey)
+    .first<{
+      sms_id: string;
+      raw_key: string;
+      raw_sha256: string;
+      sender: string;
+      line_number: string | null;
+      body: string;
+      received_at: string;
+    }>();
+  if (!row) return null;
+  return {
+    basis: "sms",
+    rawKey: row.raw_key,
+    messageId: row.sms_id,
+    rawSha256: row.raw_sha256,
+    extractionUpdatedAt: 0,
+    receivedAt: row.received_at,
+    metadata: {
+      subject: "",
+      from: boundedAddress(row.sender),
+      to: boundedAddress(row.line_number ?? undefined),
+      hasAttachments: false,
+    },
+    metadataJson: "{}",
+    bodyJsonKey: "",
+    bodyTextKey: null,
+    bodyHtmlKey: null,
+    manifestKey: SMS_MANIFEST,
+    envelope: null,
+    sms: { text: row.body },
+  };
 }
 
 /** A live source whose MIME processing failed. It carries no message metadata: a
@@ -879,33 +935,38 @@ async function currentFence(
   const fence = sourceFence(item);
   return !!(await db
     .prepare(`SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-    JOIN archive_sources s ON ${fence.sql} WHERE c.id=1 AND c.accepting=1 AND c.paused=0
+    WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0
     AND c.configuration_sha256=? AND j.lease_token=? AND j.lease_until>?`)
     .bind(item.rawKey, ...fence.binds, config.configurationSha256, token, Date.now())
     .first());
 }
 
-/** The join condition, on `archive_sources s` for job `j`, that the source routed is
- * still the current one. A complete extraction must still be the one read; a failure
- * must still be the failed job read, with no complete extraction since; a frozen
- * failure notification needs only the same original bytes. */
+/** The condition, for job `j`, that the source routed is still the current one. A
+ * complete extraction must still be the one read; a failure must still be the failed
+ * job read, with no complete extraction since; a frozen failure notification needs only
+ * the same original bytes; an SMS row must still hold the same original bytes. */
 function sourceFence(item: RoutingDispatchSource): { sql: string; binds: (string | number)[] } {
+  if (item.basis === "sms")
+    return {
+      sql: `EXISTS(SELECT 1 FROM sms_messages m WHERE m.raw_key=j.raw_key AND m.raw_sha256=?)`,
+      binds: [item.rawSha256],
+    };
   const live = `s.raw_key=j.raw_key AND ${LIVE_SOURCE_SQL} AND s.raw_sha256=?`;
   if (item.basis === "mime")
     return {
-      sql: `${live} AND EXISTS(SELECT 1 FROM mail_extractions e WHERE e.raw_key=s.raw_key
+      sql: `EXISTS(SELECT 1 FROM archive_sources s WHERE ${live} AND EXISTS(SELECT 1 FROM mail_extractions e WHERE e.raw_key=s.raw_key
         AND e.extractor_version='mime-v1' AND e.status='complete' AND e.raw_sha256=s.raw_sha256
-        AND e.updated_at=? AND e.manifest_key=?)`,
+        AND e.updated_at=? AND e.manifest_key=?))`,
       binds: [item.rawSha256, item.extractionUpdatedAt, item.manifestKey],
     };
   if (item.basis === "failed")
     return {
-      sql: `${live} AND EXISTS(SELECT 1 FROM processing_jobs p WHERE p.raw_key=s.raw_key
+      sql: `EXISTS(SELECT 1 FROM archive_sources s WHERE ${live} AND EXISTS(SELECT 1 FROM processing_jobs p WHERE p.raw_key=s.raw_key
         AND p.pipeline_version='mime-v1' AND p.state='failed' AND p.updated_at=?)
-        AND NOT ${COMPLETE_EXTRACTION_SQL}`,
+        AND NOT ${COMPLETE_EXTRACTION_SQL})`,
       binds: [item.rawSha256, -item.extractionUpdatedAt],
     };
-  return { sql: live, binds: [item.rawSha256] };
+  return { sql: `EXISTS(SELECT 1 FROM archive_sources s WHERE ${live})`, binds: [item.rawSha256] };
 }
 
 async function attempt(
@@ -1083,8 +1144,7 @@ async function attempt(
     revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND request_sha256=?
     AND source_sha256=? AND extraction_updated_at=? AND manifest_key=? AND grant_fields_json=?
     AND state IN ('ready','retry','revoked') AND attempts<? AND NOT (${ATTEMPTED_WEBHOOK} AND generation<>?) AND EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-      JOIN archive_sources s ON ${fence.sql}
-      WHERE c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
+      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
     .bind(
       token,
       Date.now() + 30_000,
@@ -1222,7 +1282,10 @@ async function routeOne(
       return;
     }
   }
-  for (const candidate of fixed ? [] : (decision?.candidates ?? [])) {
+  // Owners are offered mail only: their manifests and offer fields describe mail, and
+  // the offer protocol has no channel field yet (ADR 0010). An SMS goes straight to
+  // ordinary notification.
+  for (const candidate of fixed || item.basis === "sms" ? [] : (decision?.candidates ?? [])) {
     if (candidate.mode !== "exclusive") continue;
     const adoption = config.adoptions.find(
       (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
@@ -1322,6 +1385,21 @@ async function routeOne(
     return;
   }
   const destination = config.artifact.destination;
+  // An SMS is notified only by a generic webhook, whose body names it by its `sms_`
+  // ID and grants no fields. Other adapters carry no message ID or channel, so an SMS
+  // would read as mail there.
+  if (item.basis === "sms" && destination && destination.adapter.kind !== "webhook") {
+    await job(
+      db,
+      item,
+      config.artifact.revision,
+      "held",
+      "sms_destination_unsupported",
+      now,
+      token,
+    );
+    return;
+  }
   if (!destination) {
     // Owners remain independent of ordinary delivery. Without a destination,
     // unmatched mail is held before classification, gating, or notification IO.
@@ -1465,6 +1543,35 @@ export async function repairRoutingDispatch(
         .bind(Date.now(), config.artifact.revision, ...(due ? [now] : []), LIMIT)
         .all<Row & { due_at: number }>()
     ).results;
+  /** SMS without a current job: those of the last day (the `received_at` index), or all
+   * of them. SMS rows are few. No Workflow hook names an SMS, so only Cron finds them. */
+  const smsRows = async (scope: "recent" | "all") =>
+    (
+      await db
+        .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at FROM sms_messages m
+      LEFT JOIN routing_dispatch_jobs j ON j.raw_key=m.raw_key
+      WHERE ${scope === "recent" ? "m.received_at>=?" : "1"}
+      AND COALESCE(j.lease_until,0)<=? AND (${STALE_SMS_JOB_SQL})
+      ORDER BY COALESCE(j.next_attempt_at,0),m.raw_key LIMIT ?`)
+        .bind(
+          ...(scope === "recent" ? [new Date(now - SMS_RECENT_MS).toISOString()] : []),
+          Date.now(),
+          config.artifact.revision,
+          LIMIT,
+        )
+        .all<Row & { due_at: number }>()
+    ).results;
+  /** Due retries of SMS jobs, read from the job side like mail's. */
+  const dueSmsRows = async () =>
+    (
+      await db
+        .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,j.next_attempt_at AS due_at FROM routing_dispatch_jobs j
+      CROSS JOIN sms_messages m ON m.raw_key=j.raw_key
+      WHERE j.state IN ('waiting','held') AND j.next_attempt_at<=? AND j.lease_until<=?
+      ORDER BY j.next_attempt_at,m.raw_key LIMIT ?`)
+        .bind(now, Date.now(), LIMIT)
+        .all<Row & { due_at: number }>()
+    ).results;
   let rows: Row[];
   let uncovered = 0;
   if (rawKey !== undefined) {
@@ -1504,13 +1611,24 @@ export async function repairRoutingDispatch(
         .all<Row>()
     ).results;
     if (rows.length < LIMIT) rows.push(...(await failedRows(true)).slice(0, LIMIT - rows.length));
+    for (const more of [() => smsRows("all"), dueSmsRows]) {
+      if (rows.length >= LIMIT) break;
+      const chosen = new Set(rows.map((row) => row.raw_key));
+      // oxlint-disable-next-line no-await-in-loop -- Only while slots are left.
+      for (const row of await more())
+        if (rows.length < LIMIT && !chosen.has(row.raw_key)) rows.push(row);
+    }
   } else {
     // The MIME Workflow dispatches each new source itself. A full pass (scan-schedule.ts)
     // looks for sources without a current job; due retries come from the indexed query
     // below, so they cannot keep a full pass from ever coming back below its limit.
     // Failed sources are few and are found through the processing_jobs state index on
     // every pass, so a long full pass cannot keep a failure waiting for its notification.
-    const failed = await failedRows(false);
+    // SMS have no Workflow hook: each pass finds the last day's new SMS, so one waits
+    // for at most one scheduled run, and a full pass finds any older one without a
+    // current job. They share the pass's slots with failures, ahead of mail.
+    const sms = await smsRows(window.full ? "all" : "recent");
+    const failed = [...(await failedRows(false)), ...sms];
     const full = window.full
       ? (
           await db
@@ -1523,7 +1641,11 @@ export async function repairRoutingDispatch(
         ).results
       : [];
     // A full-pass source left out for a failure keeps the scan open for the next pass.
-    uncovered = failed.length + full.length > LIMIT ? LIMIT : full.length;
+    // So does a full pass whose SMS filled the limit: older SMS may be behind them.
+    uncovered =
+      failed.length + full.length > LIMIT || (window.full && sms.length >= LIMIT)
+        ? LIMIT
+        : full.length;
     rows = [...failed, ...full].slice(0, LIMIT);
     if (rows.length < LIMIT) {
       const chosen = new Set(rows.map((row) => row.raw_key));
@@ -1538,7 +1660,7 @@ export async function repairRoutingDispatch(
       ).results;
       // Due failures share the leftover slots with due extractions, oldest first, so held
       // failures cannot take every slot from the full pass.
-      const merged = [...due, ...(await failedRows(true))].sort(
+      const merged = [...due, ...(await failedRows(true)), ...(await dueSmsRows())].sort(
         (a, b) => (a.due_at ?? 0) - (b.due_at ?? 0) || (a.raw_key < b.raw_key ? -1 : 1),
       );
       for (const row of merged) {

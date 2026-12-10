@@ -24,7 +24,11 @@ flowchart LR
   Ingest --> Raw["R2 sms/&lt;day&gt;/&lt;uuid&gt;/raw.json"]
   Ingest --> Table[D1 sms_messages]
   Table --> MCP[search_sms, read_sms behind sms:read]
+  Table --> Routing[rules, classifier, notification webhook, as for mail]
 ```
+
+New SMS go through the same routing rules, classifier and notification webhook as
+live mail, with an `sms_` message ID ([routing dispatch](routing-dispatch.md#sms)).
 
 ## Ingest contract
 
