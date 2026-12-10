@@ -113,7 +113,8 @@ Date: 2026-12-10
 - A second Access-bypassed path exists. A leaked signing key lets someone inject
   fake SMS but not read any; injected text reaches agents, so it can carry fake
   codes, links or prompt injection. A compromised agent holding `sms:read` can read
-  live codes, which is why the scope is separate.
+  live codes, which is why the scope is separate. Since every line is kept
+  (amendment, 13:20 UTC), that includes the local SIM's messages.
 - The phone's local server opens an API on its Wi-Fi network; the owner sets a strong
   password and does not grant `SEND_SMS`, so the app cannot send SMS.
 - Retention follows the mail archive (kept) unless the owner decides otherwise

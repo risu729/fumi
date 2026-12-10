@@ -8,7 +8,7 @@ migration `0030_sms_messages.sql`), and the `sms:read` scope with `search_sms` a
 Access bypass and WAF rule in risu729/infra, and the phone setup. The
 work items are in [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
-fumi receives SMS for the owner's Japanese number from
+fumi receives every SMS that reaches the owner's phone, on any of its lines, from
 [SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway) on the
 owner's phone and keeps it as its own record type, separate from mail. Agents read it
 over MCP with the `sms:read` scope.
@@ -17,7 +17,7 @@ over MCP with the `sms:read` scope.
 
 ```mermaid
 flowchart LR
-  Carrier[Japanese carrier, roaming] --> Phone[Owner's Pixel]
+  Carrier[Japanese carrier roaming, and the local carrier] --> Phone[Owner's Pixel]
   Phone --> App[SMS Gateway for Android, local mode]
   App -->|signed POST /api/sms/ingest| Ingest[fumi Worker, Access bypassed for this path]
   Ingest --> Raw["R2 sms/&lt;day&gt;/&lt;uuid&gt;/raw.json"]
@@ -139,7 +139,9 @@ repository; no phone number is configured.
 
 `sms:read` is a scope of its own: no mail scope grants SMS, and `sms:read` grants no
 mail ([agent mail API](agent-mail.md#authentication-and-sender-policy)). A principal
-with only `sms:read` sees `get_profile`, `search_sms` and `read_sms`.
+with only `sms:read` sees `get_profile`, `search_sms` and `read_sms`. Every line of
+the phone is kept, so `sms:read` reads the local SIM's messages as well as the
+Japanese line's.
 
 - `search_sms`: newest first by `received_at`, then `sms_id`. Optional `since` (an
   ISO 8601 time; receive time at or after it), `sender` (exact, as the phone reported

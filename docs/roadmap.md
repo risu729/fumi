@@ -331,7 +331,7 @@ Current forwarding remains enabled.
 
 ## Phase 2E: SMS from the owner's phone
 
-Receive SMS for the owner's Japanese number from the owner's phone and keep it apart
+Receive SMS on every line of the owner's phone and keep it apart
 from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
 11:31 UTC). See [SMS](sms.md).
 

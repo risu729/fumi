@@ -184,6 +184,9 @@ describe("SMS ingest", () => {
     expect(await rowsFor(JSON.parse(bodies[0] ?? "{}").id)).toEqual([
       expect.objectContaining({ recipient: "+61400000000", sim_number: 1 }),
     ]);
+    expect(await rowsFor(JSON.parse(bodies[2] ?? "{}").id)).toEqual([
+      expect.objectContaining({ recipient: null, sim_number: null }),
+    ]);
     expect(await rowsFor(missingRecipient.id)).toEqual([
       expect.objectContaining({ recipient: null }),
     ]);
