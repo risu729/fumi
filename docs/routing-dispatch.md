@@ -168,7 +168,8 @@ owner receipt protocol ([ADR 0003](adr/0003-signed-notification-webhooks.md)):
   `webhook-timestamp` and `webhook-signature` over the exact frozen body. There is no
   bearer header. A reference whose value is not a valid `whsec_` secret holds the
   notification.
-- **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID), the
+- **Body.** It carries `messageId` (`mail_<ingestId>`, the `read_email` ID, or
+  `sms_<uuid>`, the `read_sms` ID of an [SMS](#sms)), the
   source identity and the classification, with `input: {}`. Configuration with a
   non-empty `offerFields` for a webhook destination is invalid. The receiver reads
   mail through fumi's MCP tools.
@@ -383,8 +384,9 @@ mail.
 - **Source.** A row of `sms_messages` (its R2 key `sms/<day>/<uuid>/raw.json` is the
   routing key). The router sees `subject: ""`, `from` = the sender as the phone
   reported it, `to` = the owner's `line_number` (empty when unknown) and
-  `hasAttachments: false`. Mail rules on mail addresses and subjects therefore do not
-  match an SMS; a rule for SMS names a sender number, such as
+  `hasAttachments: false`. A rule that requires a mail address or a subject therefore
+  does not match an SMS, but a negated or catch-all rule (`!from.endsWith(...)`,
+  `true`) does. A rule for SMS names a sender number, such as
   `from == "+81..." && subject == ""`.
 - **No owners.** Owner manifests describe mail and the offer protocol has no channel
   field, so an SMS is never offered to an owner (Kogane's OTP owner included), even
@@ -394,15 +396,20 @@ mail.
   the model gets `untrustedSms: {from, to, body}` instead of `untrustedMail`. Results
   are kept in `sms_routing_classifications` (migration 0032), the same shape as
   `routing_classifications`, whose rows must name an archive source.
-- **Notification.** The body is the ordinary notification with `messageId` =
-  `sms_<uuid>`, the `read_sms` ID; the receiver reads it with `read_sms` (scope
-  `sms:read`). A destination granted `text` gets the SMS text, bounded to 16 KiB.
-  Every check before the send claims that the `sms_messages` row still holds the same
-  original bytes. tayori accepts `sms_` IDs since risu729/tayori#57.
+- **Notification.** Only a generic webhook destination notifies an SMS: the body is
+  the ordinary notification with `messageId` = `sms_<uuid>`, the `read_sms` ID, and
+  no granted fields; the receiver reads it with `read_sms` (scope `sms:read`). Any
+  other adapter carries no message ID, so an SMS is held there with
+  `sms_destination_unsupported`. Every check before the send claims that the
+  `sms_messages` row still holds the same original bytes. tayori accepts `sms_` IDs
+  since [risu729/tayori#57](https://github.com/risu729/tayori/pull/57).
+- **Not yet covered.** `explain_routing`, rule usage and the policy status route read
+  only mail's jobs and classifications.
 - **Triggers.** There is no Workflow hook: every scheduled pass (every 5 minutes)
   selects the last day's SMS without a current job through the `received_at` index,
   ahead of mail, and due SMS retries share the leftover slots. The hourly full pass,
-  and a new configuration revision, look at all SMS. A new SMS is notified within
+  and a new configuration revision, look at all SMS; a full pass whose SMS fill the
+  limit stays open. A new SMS is notified within
   about one scheduled run.
 - **Cutoff.** `notifyReceivedAfter` applies to an SMS's `received_at` (fumi's receive
   time), as for mail.

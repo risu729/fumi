@@ -883,11 +883,7 @@ async function projectedInput(
       input[field] = { ...item.envelope, receivedAt: item.receivedAt };
     } else if (field !== "text") input[field] = item.metadata[field];
   }
-  if (fields.includes("text") && item.sms) {
-    if (encoder.encode(item.sms.text).byteLength > 16 * 1024)
-      throw new Error("Granted text unavailable");
-    input["text"] = item.sms.text;
-  } else if (fields.includes("text")) {
+  if (fields.includes("text")) {
     if (!item.bodyTextKey) throw new Error("Granted text unavailable");
     const manifestObject = await env.MAIL_ARCHIVE.get(item.manifestKey);
     if (!manifestObject || manifestObject.size > 128 * 1024) {
@@ -1389,6 +1385,21 @@ async function routeOne(
     return;
   }
   const destination = config.artifact.destination;
+  // An SMS is notified only by a generic webhook, whose body names it by its `sms_`
+  // ID and grants no fields. Other adapters carry no message ID or channel, so an SMS
+  // would read as mail there.
+  if (item.basis === "sms" && destination && destination.adapter.kind !== "webhook") {
+    await job(
+      db,
+      item,
+      config.artifact.revision,
+      "held",
+      "sms_destination_unsupported",
+      now,
+      token,
+    );
+    return;
+  }
   if (!destination) {
     // Owners remain independent of ordinary delivery. Without a destination,
     // unmatched mail is held before classification, gating, or notification IO.
@@ -1532,23 +1543,18 @@ export async function repairRoutingDispatch(
         .bind(Date.now(), config.artifact.revision, ...(due ? [now] : []), LIMIT)
         .all<Row & { due_at: number }>()
     ).results;
-  /** SMS without a current job: one by key, those of the last day (the `received_at`
-   * index), or all of them. SMS rows are few. */
-  const smsRows = async (scope: { key: string } | "recent" | "all") =>
+  /** SMS without a current job: those of the last day (the `received_at` index), or all
+   * of them. SMS rows are few. No Workflow hook names an SMS, so only Cron finds them. */
+  const smsRows = async (scope: "recent" | "all") =>
     (
       await db
         .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at FROM sms_messages m
       LEFT JOIN routing_dispatch_jobs j ON j.raw_key=m.raw_key
-      WHERE ${typeof scope === "object" ? "m.raw_key=?" : scope === "recent" ? "m.received_at>=?" : "1"}
-      AND COALESCE(j.lease_until,0)<=?
-      AND (${STALE_SMS_JOB_SQL}${typeof scope === "object" ? " OR j.state IN ('waiting','held','ignored')" : ""})
+      WHERE ${scope === "recent" ? "m.received_at>=?" : "1"}
+      AND COALESCE(j.lease_until,0)<=? AND (${STALE_SMS_JOB_SQL})
       ORDER BY COALESCE(j.next_attempt_at,0),m.raw_key LIMIT ?`)
         .bind(
-          ...(typeof scope === "object"
-            ? [scope.key]
-            : scope === "recent"
-              ? [new Date(now - SMS_RECENT_MS).toISOString()]
-              : []),
+          ...(scope === "recent" ? [new Date(now - SMS_RECENT_MS).toISOString()] : []),
           Date.now(),
           config.artifact.revision,
           LIMIT,
@@ -1568,10 +1574,7 @@ export async function repairRoutingDispatch(
     ).results;
   let rows: Row[];
   let uncovered = 0;
-  if (rawKey?.startsWith(SMS_PREFIX)) {
-    // No Workflow hook names an SMS today; an administrator re-evaluation can.
-    rows = await smsRows({ key: rawKey });
-  } else if (rawKey !== undefined) {
+  if (rawKey !== undefined) {
     // The Workflow hook names one source: read it by key. A `? IS NULL OR e.raw_key=?`
     // filter cannot use the key and read every extraction for each hook call.
     rows = (
@@ -1624,10 +1627,8 @@ export async function repairRoutingDispatch(
     // SMS have no Workflow hook: each pass finds the last day's new SMS, so one waits
     // for at most one scheduled run, and a full pass finds any older one without a
     // current job. They share the pass's slots with failures, ahead of mail.
-    const failed = [
-      ...(await failedRows(false)),
-      ...(await smsRows(window.full ? "all" : "recent")),
-    ];
+    const sms = await smsRows(window.full ? "all" : "recent");
+    const failed = [...(await failedRows(false)), ...sms];
     const full = window.full
       ? (
           await db
@@ -1640,7 +1641,11 @@ export async function repairRoutingDispatch(
         ).results
       : [];
     // A full-pass source left out for a failure keeps the scan open for the next pass.
-    uncovered = failed.length + full.length > LIMIT ? LIMIT : full.length;
+    // So does a full pass whose SMS filled the limit: older SMS may be behind them.
+    uncovered =
+      failed.length + full.length > LIMIT || (window.full && sms.length >= LIMIT)
+        ? LIMIT
+        : full.length;
     rows = [...failed, ...full].slice(0, LIMIT);
     if (rows.length < LIMIT) {
       const chosen = new Set(rows.map((row) => row.raw_key));

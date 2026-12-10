@@ -114,11 +114,11 @@ Date: 2026-12-10
   body match, newest first, bounded pages) and `read_sms`. Their descriptions state that
   SMS text is untrusted data. `get_profile` shows the last SMS receive time only to a
   caller with `sms:read`.
-- **Notifications (amendment, 13:55 UTC).** Every stored SMS goes through the
-  mail routing rules, classifier, gate, cutoff and destination. The router sees
-  `from` = sender, `to` = the owner's line number, an empty subject and no
-  attachments, so mail rules do not match SMS by accident; the classifier gets the
-  same policy as SMS data; the notification carries `messageId: "sms_<uuid>"` for
+- **Notifications (amendment, 13:55 UTC).** Every stored SMS goes through the mail
+  routing rules, classifier, gate, cutoff and destination. The router sees `from` =
+  sender, `to` = the owner's line number, an empty subject and no attachments, so rules
+  that require a mail address or subject do not match SMS; the classifier gets the same
+  policy as SMS data; a webhook notification carries `messageId: "sms_<uuid>"` for
   `read_sms`. Scheduled passes find new SMS, since no Workflow runs for them
   ([routing dispatch](../routing-dispatch.md#sms)).
 - **Later, not in the first implementation.** Owner offers (such as Kogane's OTP

@@ -1122,6 +1122,48 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run, undefined, true);
     expect(sent).toHaveLength(1);
   });
+  it("finds a new SMS on the next scheduled pass and an older one on the full pass", async () => {
+    await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    config.notifyReceivedAfter = new Date(clock - 3 * 24 * 60 * 60 * 1000).toISOString();
+    await configure(config);
+    const sent: string[] = [];
+    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(JSON.parse(await request.text()).messageId);
+      return new Response(null, { status: 202 });
+    });
+    const scheduled = () => repairRoutingDispatch(env, run, undefined, true);
+    // The first pass is full and finds nothing, so it closes the scan.
+    expect((await scheduled()).processed).toBe(0);
+    const recent = await sms("Synthetic code 000000");
+    const old = await sms("Synthetic old", new Date(clock - 2 * 24 * 60 * 60 * 1000).toISOString());
+    await advance();
+    expect((await scheduled()).processed).toBe(1);
+    expect(sent).toEqual([recent.id]);
+    await advance();
+    expect((await scheduled()).processed).toBe(0);
+    clock += FULL_SCAN_INTERVAL;
+    expect((await scheduled()).processed).toBe(1);
+    expect(sent).toEqual([recent.id, old.id]);
+  });
+  it("holds an SMS for a destination that is not a generic webhook", async () => {
+    const config = artifact();
+    config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
+    await configure(config);
+    const stored = await sms("Synthetic code 000000");
+    const destination = service();
+    await repairRoutingDispatch(env, runtime({ "active-a": destination.binding }), undefined, true);
+    expect(destination.requests).toHaveLength(0);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(stored.rawKey)
+        .first(),
+    ).toEqual({ state: "held", failure_code: "sms_destination_unsupported" });
+  });
   it("holds an SMS notification when its row changes during gating", async () => {
     const config = artifact();
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
