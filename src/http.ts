@@ -8,6 +8,7 @@ import { handleRoutingAdmin } from "./routing-admin-http.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
 import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.ts";
+import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 
 function secured(response: Response): Response {
   const result = new Response(response.body, response);
@@ -24,8 +25,10 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     const archiveRepair = url.pathname === "/api/admin/archive/repair";
     const processingRetry = url.pathname.startsWith("/api/admin/archive/retry/");
     const upload = url.pathname.startsWith(UPLOAD_PATH_PREFIX);
+    const sms = url.pathname === SMS_INGEST_PATH;
     if (
       !upload &&
+      !sms &&
       url.pathname !== "/mcp" &&
       !url.pathname.startsWith("/api/mail/") &&
       !gmailImport &&
@@ -40,9 +43,12 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
       (request.headers.has("origin") && request.headers.get("origin") !== origin)
     )
       throw new HttpError(403, "origin_not_allowed");
-    // The only route without an Access JWT (ADR 0009): Access bypasses this path, and
-    // the single-use upload token is the credential. It answers no CORS preflight.
+    // The two routes without an Access JWT. Access bypasses exactly these paths in
+    // risu729/infra; neither answers a CORS preflight.
+    // ADR 0009: the single-use upload token is the credential.
     if (upload) return secured(await handleAttachmentUpload(request, env));
+    // ADR 0010: the HMAC signature from the owner's phone is the credential.
+    if (sms) return secured(await handleSmsIngest(request, env));
     const principal = await authenticate(request, env);
     if (processingRetry) return secured(await handleProcessingRetry(request, env, principal));
     if (archiveRepair) return secured(await handleArchiveRepair(request, env, principal));

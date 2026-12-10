@@ -8,8 +8,9 @@ Japanese number captured (11:16 UTC: "pixelがいい。基本的には070だけ�
 Pixel is better; basically I only need the 070 number"), and approved the design below
 at 11:31 UTC ("この案で進める", "go ahead with this plan"). The design was reviewed by
 an independent subagent against the code and the relay app's source before it went to
-the owner. Not implemented. Amends [ADR 0009](0009-attachment-upload-target.md), which
-made `/api/uploads/` the only path without Cloudflare Access.
+the owner. Partly implemented: the ingest path and its storage; see [SMS](../sms.md).
+Amends [ADR 0009](0009-attachment-upload-target.md), which made `/api/uploads/` the only
+path without Cloudflare Access.
 
 Date: 2026-12-10
 

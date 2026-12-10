@@ -1,0 +1,559 @@
+import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { handleHttp } from "../src/http.ts";
+import {
+  handleSmsIngest,
+  reconcileSms,
+  SMS_INGEST_PATH,
+  SMS_LIMITS,
+  type SmsIngestEnvironment,
+} from "../src/sms-ingest.ts";
+
+// Synthetic values only: no real number, device, key or message.
+const origin = "https://mail.example.invalid";
+const url = `${origin}${SMS_INGEST_PATH}`;
+const currentKey = "synthetic-current-signing-key-0123456789abcdef";
+const previousKey = "synthetic-previous-signing-key-0123456789abcdef";
+const device = "synthetic-device-0001";
+const keptNumber = "+81 70-0000-0000";
+const config = {
+  deviceIds: [device],
+  line: { recipients: [keptNumber], simNumber: 2 },
+};
+const signingKeys = { SMS_SIGNING_KEY: currentKey, SMS_SIGNING_KEY_PREVIOUS: previousKey };
+const encoder = new TextEncoder();
+
+function smsEnv(
+  value: unknown = config,
+  signing: Record<string, string> = signingKeys,
+): SmsIngestEnvironment {
+  return {
+    MAIL_CATALOG: env.MAIL_CATALOG,
+    MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+    SMS_INGEST_CONFIG: typeof value === "string" ? value : JSON.stringify(value),
+    ...signing,
+  };
+}
+
+function webhook(
+  overrides: { envelope?: Record<string, unknown>; payload?: Record<string, unknown> } = {},
+) {
+  return JSON.stringify({
+    deviceId: device,
+    event: "sms:received",
+    id: `env-${crypto.randomUUID()}`,
+    webhookId: "synthetic-webhook",
+    ...overrides.envelope,
+    payload: {
+      messageId: "synthetic-message",
+      message: "Synthetic code 000000",
+      sender: "+81000000009",
+      recipient: "+817000000000",
+      simNumber: 2,
+      receivedAt: "2026-12-10T20:15:00.000+09:00",
+      ...overrides.payload,
+    },
+  });
+}
+
+async function sign(key: string, body: string | Uint8Array, timestamp: string) {
+  const bytes = typeof body === "string" ? encoder.encode(body) : body;
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(key),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const message = new Uint8Array([...bytes, ...encoder.encode(timestamp)]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, message)).toHex();
+}
+
+async function signed(
+  body: string | Uint8Array,
+  at: number,
+  options: {
+    key?: string;
+    timestamp?: string;
+    headers?: Record<string, string>;
+    target?: string;
+  } = {},
+) {
+  const timestamp = options.timestamp ?? String(Math.floor(at / 1000));
+  return new Request(options.target ?? url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-timestamp": timestamp,
+      "x-signature": await sign(options.key ?? currentKey, body, timestamp),
+      ...options.headers,
+    },
+    body,
+  });
+}
+
+/** Each test uses its own UTC day, so its sms/<day>/ prefix holds only its objects. */
+function day(date: string) {
+  return Date.parse(`${date}T03:00:00.000Z`);
+}
+
+async function objects(date: string) {
+  const listed = await env.MAIL_ARCHIVE.list({ prefix: `sms/${date}/` });
+  return listed.objects.map((object) => object.key).toSorted();
+}
+
+async function rowsFor(envelopeId: string) {
+  const { results } = await env.MAIL_CATALOG.prepare(
+    "SELECT * FROM sms_messages WHERE envelope_id = ?",
+  )
+    .bind(envelopeId)
+    .all<Record<string, unknown>>();
+  return results;
+}
+
+async function json(response: Response) {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("SMS ingest", () => {
+  it("keeps the signed body byte for byte, writes one row and answers retries as duplicates", async () => {
+    const now = day("2026-01-01");
+    const body = webhook();
+    const envelopeId = JSON.parse(body).id as string;
+    const first = await handleSmsIngest(await signed(body, now), smsEnv(), () => now);
+    expect(first.status).toBe(200);
+    expect(await json(first)).toEqual({ status: "stored" });
+
+    const keys = await objects("2026-01-01");
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toMatch(/^sms\/2026-01-01\/[0-9a-f-]{36}\/raw\.json$/);
+    expect(keys[1]).toBe(keys[0]!.replace("raw.json", "receipt.json"));
+    const raw = await env.MAIL_ARCHIVE.get(keys[0]!);
+    expect(await raw!.text()).toBe(body);
+    const receipt = JSON.parse(await (await env.MAIL_ARCHIVE.get(keys[1]!))!.text());
+    expect(receipt).toMatchObject({ schemaVersion: 1, status: "stored", envelopeId });
+
+    const rows = await rowsFor(envelopeId);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        sms_id: `sms_${keys[0]!.split("/")[2]}`,
+        device_id: device,
+        message_id: "synthetic-message",
+        sender: "+81000000009",
+        recipient: "+817000000000",
+        sim_number: 2,
+        body: "Synthetic code 000000",
+        device_received_at: "2026-12-10T20:15:00.000+09:00",
+        received_at: new Date(now).toISOString(),
+        raw_key: keys[0],
+      }),
+    ]);
+
+    // The app regenerates X-Timestamp and the signature on every attempt.
+    const retry = await handleSmsIngest(
+      await signed(body, now + 60_000),
+      smsEnv(),
+      () => now + 60_000,
+    );
+    expect(await json(retry)).toEqual({ status: "duplicate" });
+    expect(await rowsFor(envelopeId)).toHaveLength(1);
+    expect(await objects("2026-01-01")).toHaveLength(2);
+  });
+
+  it("stores nothing for another line and falls back to the SIM index only without a recipient", async () => {
+    const now = day("2026-01-02");
+    const other = webhook({ payload: { recipient: "+61400000000", simNumber: 2 } });
+    const discarded = await handleSmsIngest(await signed(other, now), smsEnv(), () => now);
+    expect(discarded.status).toBe(200);
+    expect(await json(discarded)).toEqual({ status: "discarded" });
+
+    const otherSim = webhook({ payload: { recipient: null, simNumber: 1 } });
+    expect(
+      await json(await handleSmsIngest(await signed(otherSim, now), smsEnv(), () => now)),
+    ).toEqual({ status: "discarded" });
+    expect(await objects("2026-01-02")).toEqual([]);
+
+    const keptSim = webhook({ payload: { recipient: null, simNumber: 2 } });
+    expect(
+      await json(await handleSmsIngest(await signed(keptSim, now), smsEnv(), () => now)),
+    ).toEqual({ status: "stored" });
+    const missingRecipient = webhook();
+    const parsed = JSON.parse(missingRecipient);
+    delete parsed.payload.recipient;
+    const withoutField = JSON.stringify(parsed);
+    expect(
+      await json(await handleSmsIngest(await signed(withoutField, now), smsEnv(), () => now)),
+    ).toEqual({ status: "stored" });
+    expect(await rowsFor(parsed.id)).toEqual([expect.objectContaining({ recipient: null })]);
+
+    const noSimConfigured = { ...config, line: { recipients: [keptNumber] } };
+    const unknownLine = webhook({ payload: { recipient: null, simNumber: 2 } });
+    expect(
+      await json(
+        await handleSmsIngest(await signed(unknownLine, now), smsEnv(noSimConfigured), () => now),
+      ),
+    ).toEqual({ status: "discarded" });
+  });
+
+  it("refuses a missing, wrong or stale signature and accepts the previous key during a rotation", async () => {
+    const now = day("2026-01-03");
+    const body = webhook();
+    const unsigned = await handleSmsIngest(
+      new Request(url, { method: "POST", body }),
+      smsEnv(),
+      () => now,
+    );
+    expect(unsigned.status).toBe(401);
+    expect(await json(unsigned)).toEqual({ error: { code: "signature_invalid" } });
+
+    const wrongKey = await handleSmsIngest(
+      await signed(body, now, { key: "synthetic-unknown-signing-key-0123456789abcdef" }),
+      smsEnv(),
+      () => now,
+    );
+    expect(wrongKey.status).toBe(401);
+
+    // A signature over other bytes than the ones sent.
+    const tampered = await signed(body, now);
+    const swapped = new Request(url, {
+      method: "POST",
+      headers: tampered.headers,
+      body: body.replace("000000", "111111"),
+    });
+    expect((await handleSmsIngest(swapped, smsEnv(), () => now)).status).toBe(401);
+
+    for (const skew of [SMS_LIMITS.clockSkewSeconds + 1, -(SMS_LIMITS.clockSkewSeconds + 1)]) {
+      // oxlint-disable-next-line no-await-in-loop -- Two sequential cases.
+      const request = await signed(body, now + skew * 1000);
+      // oxlint-disable-next-line no-await-in-loop -- Two sequential cases.
+      const stale = await handleSmsIngest(request, smsEnv(), () => now);
+      expect(stale.status).toBe(401);
+      // oxlint-disable-next-line no-await-in-loop -- Two sequential cases.
+      expect(await json(stale)).toEqual({ error: { code: "timestamp_invalid" } });
+    }
+    expect(await objects("2026-01-03")).toEqual([]);
+
+    const rotated = await handleSmsIngest(
+      await signed(body, now + 299_000, { key: previousKey }),
+      smsEnv(),
+      () => now,
+    );
+    expect(await json(rotated)).toEqual({ status: "stored" });
+  });
+
+  it("refuses unknown devices and other events, which the phone retries", async () => {
+    const now = day("2026-01-04");
+    const stranger = webhook({ envelope: { deviceId: "synthetic-device-9999" } });
+    const forbidden = await handleSmsIngest(await signed(stranger, now), smsEnv(), () => now);
+    expect(forbidden.status).toBe(403);
+    expect(await json(forbidden)).toEqual({ error: { code: "device_not_allowed" } });
+
+    for (const event of ["sms:sent", "sms:batch:received", "sms:data-received", "mms:received"]) {
+      const other = webhook({ envelope: { event } });
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const refused = await handleSmsIngest(await signed(other, now), smsEnv(), () => now);
+      expect(refused.status).toBe(422);
+    }
+    expect(await objects("2026-01-04")).toEqual([]);
+  });
+
+  it("keeps a signed body of an unexpected shape as an original and answers 2xx", async () => {
+    const now = day("2026-01-05");
+    const bodies = [
+      "not json",
+      JSON.stringify([1, 2]),
+      JSON.stringify({
+        deviceId: device,
+        event: "sms:received",
+        id: "env-x",
+        payload: { message: 1 },
+      }),
+      new Uint8Array([0x7b, 0xff, 0x7d]),
+    ];
+    for (const body of bodies) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const response = await handleSmsIngest(await signed(body, now), smsEnv(), () => now);
+      expect(response.status).toBe(200);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      expect(await json(response)).toEqual({ status: "malformed" });
+    }
+    const keys = await objects("2026-01-05");
+    expect(keys.filter((key) => key.endsWith("/raw.json"))).toHaveLength(bodies.length);
+    const receipts = keys.filter((key) => key.endsWith("/receipt.json"));
+    expect(receipts).toHaveLength(bodies.length);
+    for (const key of receipts) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential reads.
+      const receipt = JSON.parse(await (await env.MAIL_ARCHIVE.get(key))!.text());
+      expect(receipt.status).toBe("malformed");
+    }
+    const stored = await env.MAIL_ARCHIVE.get(keys.find((key) => key.endsWith("/raw.json"))!);
+    expect(stored).not.toBeNull();
+    const row = await env.MAIL_CATALOG.prepare(
+      "SELECT COUNT(*) AS n FROM sms_messages WHERE received_at LIKE '2026-01-05%'",
+    ).first<{ n: number }>();
+    expect(row?.n).toBe(0);
+  });
+
+  it("refuses bodies above 16 KiB, other methods and an unconfigured or invalid configuration", async () => {
+    const now = day("2026-01-06");
+    const large = webhook({ payload: { message: "x".repeat(SMS_LIMITS.bodyBytes) } });
+    // A declared Content-Length above the limit, or not a number, is refused before the
+    // body is read: the small valid body would otherwise be stored.
+    const small = webhook();
+    for (const length of [String(SMS_LIMITS.bodyBytes + 1), "12x", "-1"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const request = await signed(small, now, { headers: { "content-length": length } });
+      expect(request.headers.get("content-length")).toBe(length);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const declared = await handleSmsIngest(request, smsEnv(), () => now);
+      expect(declared.status).toBe(413);
+    }
+    // A body without Content-Length is still bounded while it is read.
+    const streamed = await signed(large, now);
+    const chunked = new Request(url, {
+      method: "POST",
+      headers: {
+        "x-timestamp": streamed.headers.get("x-timestamp")!,
+        "x-signature": streamed.headers.get("x-signature")!,
+      },
+      body: new Blob([large]).stream(),
+      duplex: "half",
+    } as RequestInit);
+    expect((await handleSmsIngest(chunked, smsEnv(), () => now)).status).toBe(413);
+
+    const get = await handleSmsIngest(new Request(url), smsEnv(), () => now);
+    expect(get.status).toBe(405);
+    expect(get.headers.get("allow")).toBe("POST");
+    const query = await handleSmsIngest(
+      await signed(webhook(), now, { target: `${url}?a=1` }),
+      smsEnv(),
+      () => now,
+    );
+    expect(query.status).toBe(404);
+
+    for (const partial of [
+      smsEnv(config, {}),
+      { MAIL_CATALOG: env.MAIL_CATALOG, MAIL_ARCHIVE: env.MAIL_ARCHIVE, ...signingKeys },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const request = await signed(webhook(), now);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const unconfigured = await handleSmsIngest(request, partial, () => now);
+      expect(unconfigured.status).toBe(503);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      expect(await json(unconfigured)).toEqual({ error: { code: "sms_not_configured" } });
+    }
+    const invalid: [unknown, Record<string, string>][] = [
+      ["{", signingKeys],
+      [config, { SMS_SIGNING_KEY: "short" }],
+      [config, { SMS_SIGNING_KEY: currentKey, SMS_SIGNING_KEY_PREVIOUS: "short" }],
+      [config, { SMS_SIGNING_KEY: "x".repeat(257) }],
+      [{ ...config, deviceIds: [] }, signingKeys],
+      [{ ...config, line: { recipients: [] } }, signingKeys],
+      [{ ...config, line: { recipients: [keptNumber], simNumber: 0 } }, signingKeys],
+    ];
+    for (const [value, signing] of invalid) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const request = await signed(webhook(), now);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const response = await handleSmsIngest(request, smsEnv(value, signing), () => now);
+      expect(response.status).toBe(503);
+      // An unsigned caller cannot tell an invalid configuration from a missing one.
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      expect(await json(response)).toEqual({ error: { code: "sms_not_configured" } });
+    }
+    // Without a rotation, only the current key is configured.
+    const single = await signed(webhook(), now);
+    expect(
+      (await handleSmsIngest(single, smsEnv(config, { SMS_SIGNING_KEY: currentKey }), () => now))
+        .status,
+    ).toBe(200);
+    const old = await signed(webhook(), now, { key: previousKey });
+    expect(
+      (await handleSmsIngest(old, smsEnv(config, { SMS_SIGNING_KEY: currentKey }), () => now))
+        .status,
+    ).toBe(401);
+    expect((await objects("2026-01-06")).length).toBe(2);
+  });
+
+  it("never logs the text, sender or numbers", async () => {
+    const now = day("2026-01-07");
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    vi.spyOn(console, "error").mockImplementation((line: string) => void lines.push(line));
+    const secret = "Synthetic secret text 424242";
+    for (const recipient of ["+817000000000", "+61400000000"]) {
+      const body = webhook({ payload: { message: secret, recipient } });
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      await handleSmsIngest(await signed(body, now), smsEnv(), () => now);
+    }
+    await handleSmsIngest(await signed(`{"message":"${secret}"}`, now), smsEnv(), () => now);
+    const output = lines.join("\n");
+    expect(lines.length).toBeGreaterThan(0);
+    // The other number arrived on the kept SIM: flagged, without the number.
+    expect(output).toContain("recipient_not_listed_on_kept_sim");
+    expect(output).toContain('"status":"malformed"');
+    for (const value of [secret, "424242", "+81000000009", "+817000000000", "+61400000000", device])
+      expect(output).not.toContain(value);
+  });
+
+  it("answers 500 and logs a fixed code when storage fails, so the phone retries", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: string) => void lines.push(line));
+    vi.spyOn(env.MAIL_ARCHIVE, "put").mockRejectedValue(new Error("synthetic R2 failure"));
+    const httpEnv = { ...env, ...signingKeys, SMS_INGEST_CONFIG: JSON.stringify(config) } as Env;
+    const body = webhook();
+    const response = await handleHttp(await signed(body, Date.now()), httpEnv);
+    expect(response.status).toBe(500);
+    expect(await json(response)).toEqual({ error: { code: "internal_error" } });
+    expect(lines.join("\n")).toContain("storage_failed");
+    expect(lines.join("\n")).not.toContain("synthetic R2 failure");
+    expect(await rowsFor(JSON.parse(body).id)).toEqual([]);
+  });
+
+  it("is the only /api/sms path served without Access, and keeps the origin check", async () => {
+    const now = Date.now();
+    const httpEnv = { ...env, ...signingKeys, SMS_INGEST_CONFIG: JSON.stringify(config) } as Env;
+    const unsigned = await handleHttp(new Request(url, { method: "POST", body: "{}" }), httpEnv);
+    expect(unsigned.status).toBe(401);
+    expect(unsigned.headers.get("cache-control")).toBe("no-store");
+    expect(await json(unsigned)).toEqual({ error: { code: "signature_invalid" } });
+    const stored = await handleHttp(await signed(webhook(), now), httpEnv);
+    expect(await json(stored)).toEqual({ status: "stored" });
+
+    for (const path of ["/api/smsX", "/api/sms/ingest/", "/api/sms/other", "/api/sms"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const request = await signed(webhook(), now, { target: `${origin}${path}` });
+      // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
+      const response = await handleHttp(request, httpEnv);
+      expect(response.status).toBe(404);
+    }
+    const foreign = await handleHttp(
+      await signed(webhook(), now, { headers: { origin: "https://other.example.invalid" } }),
+      httpEnv,
+    );
+    expect(foreign.status).toBe(403);
+  });
+});
+
+describe("SMS reconcile", () => {
+  // Objects carry the wall-clock upload time, so these cases use today's prefix and run
+  // the reconcile at the wall clock past the grace period.
+  const today = () => new Date().toISOString().slice(0, 10);
+  const afterGrace = () => Date.now() + SMS_LIMITS.reconcileGraceMs + 1000;
+
+  async function putRaw(body: string, metadata?: Record<string, string>) {
+    const prefix = `sms/${today()}/${crypto.randomUUID()}`;
+    const bytes = encoder.encode(body);
+    const sha256 = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
+    await env.MAIL_ARCHIVE.put(`${prefix}/raw.json`, bytes, {
+      customMetadata: metadata ?? {
+        schemaVersion: "1",
+        receivedAt: new Date().toISOString(),
+        sha256,
+        signature: "verified",
+      },
+    });
+    return prefix;
+  }
+
+  it("finishes a raw body that a request stored but never receipted", async () => {
+    const body = webhook();
+    const envelopeId = JSON.parse(body).id as string;
+    const prefix = await putRaw(body);
+
+    // A fresh object is left for the request that may still be running.
+    const early = await reconcileSms(smsEnv(), Date.now());
+    expect(early.pending).toBeGreaterThanOrEqual(1);
+    expect(await rowsFor(envelopeId)).toEqual([]);
+
+    const result = await reconcileSms(smsEnv(), afterGrace());
+    expect(result.repaired).toBe(1);
+    expect(await rowsFor(envelopeId)).toEqual([
+      expect.objectContaining({
+        sms_id: `sms_${prefix.split("/")[2]}`,
+        raw_key: `${prefix}/raw.json`,
+      }),
+    ]);
+    const receipt = JSON.parse(
+      await (await env.MAIL_ARCHIVE.get(`${prefix}/receipt.json`))!.text(),
+    );
+    expect(receipt.status).toBe("stored");
+    expect((await reconcileSms(smsEnv(), afterGrace())).repaired).toBe(0);
+  });
+
+  it("records a duplicate when a retry already stored the row", async () => {
+    const now = Date.now();
+    const body = webhook();
+    const envelopeId = JSON.parse(body).id as string;
+    const orphan = await putRaw(body);
+    expect(await json(await handleSmsIngest(await signed(body, now), smsEnv(), () => now))).toEqual(
+      { status: "stored" },
+    );
+    await reconcileSms(smsEnv(), afterGrace());
+    const receipt = JSON.parse(
+      await (await env.MAIL_ARCHIVE.get(`${orphan}/receipt.json`))!.text(),
+    );
+    const [row] = await rowsFor(envelopeId);
+    expect(receipt).toMatchObject({ status: "duplicate", duplicateOf: row!["sms_id"] });
+    expect(await rowsFor(envelopeId)).toHaveLength(1);
+  });
+
+  it("keeps a request's own row as stored when only its receipt is missing", async () => {
+    const now = Date.now();
+    const body = webhook();
+    const envelopeId = JSON.parse(body).id as string;
+    expect(await json(await handleSmsIngest(await signed(body, now), smsEnv(), () => now))).toEqual(
+      { status: "stored" },
+    );
+    const [row] = await rowsFor(envelopeId);
+    const prefix = (row!["raw_key"] as string).replace(/\/raw\.json$/, "");
+    await env.MAIL_ARCHIVE.delete(`${prefix}/receipt.json`);
+    const result = await reconcileSms(smsEnv(), afterGrace());
+    expect(result.repaired).toBe(1);
+    const receipt = JSON.parse(
+      await (await env.MAIL_ARCHIVE.get(`${prefix}/receipt.json`))!.text(),
+    );
+    expect(receipt).toMatchObject({ status: "stored", id: row!["sms_id"] });
+    expect(receipt.duplicateOf).toBeUndefined();
+  });
+
+  it("looks back over the last three UTC days and nothing older", async () => {
+    const list = vi.spyOn(env.MAIL_ARCHIVE, "list");
+    const result = await reconcileSms(smsEnv(), Date.parse("2026-03-01T00:30:00.000Z"));
+    expect(result).toEqual({ listed: 0, repaired: 0, malformed: 0, pending: 0, invalid: 0 });
+    expect(list.mock.calls.map(([options]) => options?.prefix)).toEqual([
+      "sms/2026-03-01/",
+      "sms/2026-02-28/",
+      "sms/2026-02-27/",
+    ]);
+  });
+
+  it("does not trust a raw object without verified metadata or with other bytes", async () => {
+    const unverified = await putRaw(webhook(), {
+      schemaVersion: "1",
+      receivedAt: new Date().toISOString(),
+    });
+    const altered = await putRaw(webhook(), {
+      schemaVersion: "1",
+      receivedAt: new Date().toISOString(),
+      sha256: "0".repeat(64),
+      signature: "verified",
+    });
+    const result = await reconcileSms(smsEnv(), afterGrace());
+    expect(result.invalid).toBe(2);
+    for (const prefix of [unverified, altered]) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential checks.
+      expect(await env.MAIL_ARCHIVE.head(`${prefix}/receipt.json`)).toBeNull();
+    }
+    await env.MAIL_ARCHIVE.delete([`${unverified}/raw.json`, `${altered}/raw.json`]);
+  });
+});
