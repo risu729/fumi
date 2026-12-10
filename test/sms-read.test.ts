@@ -101,7 +101,9 @@ describe("SMS reading", () => {
   });
 
   it("lists only the SMS tools and the profile to an SMS-only principal over MCP", async () => {
-    const [id] = await seed([{ at: "2030-01-01T00:00:00.000Z", recipient: null }]);
+    const [id] = await seed([
+      { at: "2030-01-01T00:00:00.000Z", recipient: null, sender: "SyntheticMcp" },
+    ]);
     const client = await connect(smsReader);
     try {
       const { tools } = await client.listTools();
@@ -124,7 +126,7 @@ describe("SMS reading", () => {
       // The SDK checks each result against the advertised output schema.
       const search = await client.callTool({
         name: "search_sms",
-        arguments: { since: "2030-01-01T00:00:00.000Z" },
+        arguments: { since: "2030-01-01T00:00:00.000Z", sender: "SyntheticMcp" },
       });
       expect(search.isError).not.toBe(true);
       expect(search.structuredContent).toMatchObject({
@@ -195,13 +197,19 @@ describe("SMS reading", () => {
 
   it("pages rows with the same receive time by id without losing or repeating one", async () => {
     const at = "2033-01-01T00:00:00.000Z";
-    const ids = await seed([{ at }, { at }, { at }]);
+    const sender = "SyntheticPaging";
+    const ids = await seed([
+      { at, sender },
+      { at, sender },
+      { at, sender },
+    ]);
     const seen: string[] = [];
     let token: string | null | undefined;
     do {
       // oxlint-disable-next-line no-await-in-loop -- Pages are sequential.
       const page = (await call("search_sms", {
         since: at,
+        sender,
         max_results: 1,
         ...(token ? { next_page_token: token } : {}),
       })) as { messages: { id: string }[]; next_page_token: string | null };

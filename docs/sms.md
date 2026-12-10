@@ -29,7 +29,7 @@ flowchart LR
 
 - Path: `POST /api/sms/ingest`, with no query string. Access bypasses that path and
   its subpaths (an Access path without a wildcard covers its subpaths), and the Worker
-  answers 404 to every path but the exact one. `/api/smsX` and the other `/api/sms*`
+  answers 404 to every path but the exact one. `/api/smsX` and the other `/api/sms/*`
   paths keep Access.
 - Headers: `X-Signature` = hex HMAC-SHA256(key, raw body + `X-Timestamp`), and
   `X-Timestamp` in Unix seconds. The key is the UTF-8 text entered in the app. The
