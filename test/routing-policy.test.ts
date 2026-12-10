@@ -192,6 +192,27 @@ describe("bounded private routing policy in workerd", () => {
     expect(row?.result_json).not.toContain("Synthetic request");
     expect(row?.result_json).not.toContain("synthetic-test-key");
   });
+  it("reads the classification after a thinking block", async () => {
+    await configure();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        stop_reason: "end_turn",
+        content: [
+          { type: "thinking", thinking: "", signature: "x".repeat(40 * 1024) },
+          { type: "redacted_thinking", data: "synthetic-redacted" },
+          { type: "text", text: JSON.stringify(review) },
+        ],
+      }),
+    );
+    expect(
+      await resolveRoutingPolicy(modelEnv(), await source(), { fetch: fetcher, now: () => now }),
+    ).toEqual({
+      outcome: "review",
+      category: "action",
+      urgent: false,
+      evidenceCode: "model_action_required",
+    });
+  });
   it("classifies the same way when the configuration carries the link selection opt-in", async () => {
     await configure({ linkSelection: { enabled: true } });
     const input = await source();

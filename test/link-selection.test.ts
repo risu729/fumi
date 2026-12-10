@@ -187,6 +187,24 @@ describe("link selection", () => {
     });
   });
 
+  it("reads the answer after thinking blocks by block type", async () => {
+    await configure();
+    const model = mockModel(() =>
+      Response.json({
+        stop_reason: "end_turn",
+        content: [
+          { type: "thinking", thinking: "", signature: "synthetic-signature" },
+          { type: "text", text: JSON.stringify({ indexes: [], expiresAt: null }) },
+        ],
+      }),
+    );
+    const result = await selectLinkDownloads(modelEnv(), input(), {
+      fetch: model.send,
+      now: () => now,
+    });
+    expect(result).toMatchObject({ ok: true, selected: [], expiresAt: null });
+  });
+
   it.each([
     ["an out-of-range index", { indexes: [5], expiresAt: null }],
     ["an index the link policy refused", { indexes: [0, 3], expiresAt: null }],
@@ -224,6 +242,17 @@ describe("link selection", () => {
         content: [{ type: "text", text: '{"indexes":[0' }],
       }),
       Response.json({ stop_reason: "end_turn", content: [] }),
+      Response.json({
+        stop_reason: "end_turn",
+        content: [{ type: "thinking", thinking: "", signature: "synthetic-signature" }],
+      }),
+      Response.json({
+        stop_reason: "end_turn",
+        content: [
+          { type: "text", text: '{"indexes":[],"expiresAt":null}' },
+          { type: "text", text: '{"indexes":[],"expiresAt":null}' },
+        ],
+      }),
       new Response("x".repeat(LINK_SELECTION_LIMITS.responseBytes + 1)),
     ];
     for (const reply of replies) {
