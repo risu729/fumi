@@ -308,6 +308,17 @@ over "rules only" and "notify everything").
   value (an invoice, inquiry receipts, codes), so the minimum is 0.65. The busiest
   sample day had about 200 such messages, so the daily cap is 300. The check cost about
   $3. The Worker, its R2 data and its key were deleted after the run.
+- **Google alert copies notify, since 2026-12-10 14:38 UTC (revision 5, generation
+  2; owner, 14:36 UTC).** Revision 4 ignored Google account alerts sent to an
+  account's recovery address, on the assumption that the same alert also reaches
+  fumi through the account's own Gmail. Of the 34 such copies received from 2026-11-10 to 2026-12-10, 3 had no
+  copy at the account's address in fumi, one of them a security notice. The recovery
+  copy is also the one that does not depend on the account: a takeover can stop its
+  Gmail forwarding. Revision 5 drops that rule, so such mail goes through the
+  security rules or the classifier like any other, and an alert that also arrives
+  through Gmail may wake the bot twice. The cutoff stays at
+  2026-12-10T06:55:11.954Z, because no such copy arrived after it and moving it
+  would ignore the held HTML-only mail the owner chose to have classified late.
 - **HTML-only mail (owner, 2026-12-10 09:45 UTC).** Until then, mail without a
   text/plain part was held as `body_not_supported` and never notified: 79 of the 886
   sample messages, including an interview reminder and a new sign-in notice. The
