@@ -14,11 +14,11 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.1",
-    "@cloudflare/vitest-plugin": "1.11.0",
+    "@cloudflare/vitest-plugin": "1.11.1",
     "@modelcontextprotocol/client": "2.5.0",
     "@risu729/tsconfigs": "3.0.1",
     "cf": "1.0.0",
-    "miniflare": "5.20261207.0",
+    "miniflare": "5.20261207.1",
     "typescript": "7.0.2",
     "vite": "8.4.2",
     "vitest": "5.1.2"
