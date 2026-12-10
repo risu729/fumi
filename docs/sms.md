@@ -158,6 +158,13 @@ with only `sms:read` sees `get_profile`, `search_sms` and `read_sms`.
   and the R2 key are not returned.
 - `get_profile` adds `sms: {status, last_received_at, content_trust}` only for a
   caller with `sms:read`.
+- Pages walk backwards from the first page's newest row, so an SMS that arrives while
+  paging is not on a later page. To wait for a new code, repeat the first page (with
+  `since`).
+- Release order: deploy a version that knows `sms:read` before naming it in
+  `MAIL_GRANTS`, and while a grant names it, do not roll back to, or gradually deploy
+  beside, an older version: an older version rejects the whole secret, so every
+  principal gets no access.
 
 Both tool descriptions and every result say that SMS text is untrusted data: a message
 can carry fake codes, links or prompt injection, and an injected message reaches agents

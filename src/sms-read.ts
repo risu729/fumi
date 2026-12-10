@@ -29,7 +29,7 @@ const SMS_ID = /^sms_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const RECEIVED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 function db(env: SmsReadEnvironment) {
-  return env.MAIL_CATALOG.withSession("first-unconstrained");
+  return env.MAIL_CATALOG.withSession("first-primary");
 }
 
 function requireSmsScope(p: MailPrincipal) {
@@ -38,6 +38,9 @@ function requireSmsScope(p: MailPrincipal) {
 
 function summary(row: SmsRow) {
   const truncated = row.body.length > SMS_READ_LIMITS.searchText;
+  let end = SMS_READ_LIMITS.searchText;
+  // Never cut a surrogate pair in half.
+  if (truncated && /[\uD800-\uDBFF]/.test(row.body[end - 1] ?? "")) end--;
   return {
     id: row.sms_id,
     sender: row.sender,
@@ -45,7 +48,7 @@ function summary(row: SmsRow) {
     sim_number: row.sim_number,
     received_at: row.received_at,
     device_received_at: row.device_received_at,
-    text: truncated ? row.body.slice(0, SMS_READ_LIMITS.searchText) : row.body,
+    text: truncated ? row.body.slice(0, end) : row.body,
     text_truncated: truncated,
   };
 }
@@ -109,9 +112,10 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
   const values: (string | number)[] = [];
   if (input.since !== undefined) {
     const since = Date.parse(input.since);
-    if (Number.isNaN(since)) throw new MailReadError("invalid_search_date");
+    const normalized = Number.isNaN(since) ? "" : new Date(since).toISOString();
+    if (!RECEIVED_AT.test(normalized)) throw new MailReadError("invalid_search_date");
     where.push("received_at >= ?");
-    values.push(new Date(since).toISOString());
+    values.push(normalized);
   }
   if (input.sender !== undefined) {
     where.push("sender = ?");

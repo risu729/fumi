@@ -638,7 +638,7 @@ export const toolOutputSchemas = {
     }),
   }),
   search_sms: v.looseObject({
-    messages: v.array(smsOutput),
+    messages: v.array(v.looseObject({ ...smsOutput.entries, text_truncated: v.boolean() })),
     next_page_token: v.nullable(v.string()),
     sms_content_trust: v.literal("untrusted_data"),
   }),

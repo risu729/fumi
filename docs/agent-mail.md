@@ -45,19 +45,19 @@ Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An 
 principal has no access. Grants contain `scopes`, `fromAddresses` and optional
 `fromDomains`; every field is validated. The scopes are `mail:read`, `mail:draft`,
 `mail:send`, `mail:events`, `mail:import`, `mail:routing`, `mail:routing:write` and
-`sms:read`.
-`mail:import` grants only server-configured historical import operations; it does not
-authorize a caller to select credentials or import scope. See
+`sms:read`. `mail:import` grants only server-configured historical import operations; it
+does not authorize a caller to select credentials or import scope. See
 [historical Gmail import](gmail-import.md). `mail:routing` is the operator scope for the
 `/api/admin/routing/*` routes, including activation, and the routing rule read tools
 below; it grants no mail read or send. The candidate rule change tools need
 `mail:routing:write` in addition to `mail:routing`; `mail:routing:write` alone grants
 nothing. `sms:read` grants only the [SMS](sms.md) tools and the last SMS time in
-`get_profile`; no mail scope grants SMS, and `sms:read` grants no mail. Deploy a release that knows a new scope before adding it to `MAIL_GRANTS`: the
-whole secret is validated at once, so a scope the running code does not know makes every
-principal's grant fail. A domain grant permits any local part at that exact domain,
-without permitting its subdomains or unrelated addresses. The provider must also have
-verified the sending domain.
+`get_profile`; no mail scope grants SMS, and `sms:read` grants no mail. Deploy a release
+that knows a new scope before adding it to `MAIL_GRANTS`: the whole secret is validated
+at once, so a scope the running code does not know makes every principal's grant fail. A
+domain grant permits any local part at that exact domain, without permitting its
+subdomains or unrelated addresses. The provider must also have verified the sending
+domain.
 
 This is a single-owner inbound archive: `mail:read` permits all inbound records.
 Drafts, staged attachments, outgoing records and outbound notifications remain

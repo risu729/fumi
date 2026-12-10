@@ -52,6 +52,16 @@ async function seed(
   return ids;
 }
 
+async function connect(principal: MailPrincipal) {
+  const client = new Client({ name: "synthetic-agent", version: "1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      fetch: async (url, init) => handleMcp(new Request(url, init), context(), principal),
+    }),
+  );
+  return client;
+}
+
 function call(name: string, args: unknown, principal: MailPrincipal = smsReader) {
   return dispatchMailTool(name as never, args, context(), principal, base);
 }
@@ -79,16 +89,20 @@ describe("SMS reading", () => {
 
     const mailProfile = await call("get_profile", {}, mailReader);
     expect(mailProfile).not.toHaveProperty("sms");
+    const client = await connect(mailReader);
+    try {
+      const names = (await client.listTools()).tools.map((tool) => tool.name);
+      expect(names).toContain("read_email");
+      expect(names).not.toContain("search_sms");
+      expect(names).not.toContain("read_sms");
+    } finally {
+      await client.close();
+    }
   });
 
   it("lists only the SMS tools and the profile to an SMS-only principal over MCP", async () => {
-    const [id] = await seed([{ at: "2030-01-01T00:00:00.000Z" }]);
-    const client = new Client({ name: "synthetic-agent", version: "1" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
-        fetch: async (url, init) => handleMcp(new Request(url, init), context(), smsReader),
-      }),
-    );
+    const [id] = await seed([{ at: "2030-01-01T00:00:00.000Z", recipient: null }]);
+    const client = await connect(smsReader);
     try {
       const { tools } = await client.listTools();
       expect(tools.map((tool) => tool.name).toSorted()).toEqual([
@@ -102,7 +116,20 @@ describe("SMS reading", () => {
       }
       const read = await client.callTool({ name: "read_sms", arguments: { sms_id: id } });
       expect(read.isError).not.toBe(true);
-      expect(read.structuredContent).toMatchObject({ id, text: "Synthetic code 000000" });
+      expect(read.structuredContent).toMatchObject({
+        id,
+        text: "Synthetic code 000000",
+        recipient: null,
+      });
+      // The SDK checks each result against the advertised output schema.
+      const search = await client.callTool({
+        name: "search_sms",
+        arguments: { since: "2030-01-01T00:00:00.000Z" },
+      });
+      expect(search.isError).not.toBe(true);
+      expect(search.structuredContent).toMatchObject({
+        messages: [expect.objectContaining({ id, recipient: null, text_truncated: false })],
+      });
       const profile = await client.callTool({ name: "get_profile", arguments: {} });
       expect(profile.structuredContent).toMatchObject({
         scopes: ["sms:read"],
@@ -160,18 +187,41 @@ describe("SMS reading", () => {
     await expect(call("search_sms", { since: "yesterday" })).rejects.toMatchObject({
       code: "invalid_arguments",
     });
+    // A valid offset that normalizes past year 9999 would sort below every row.
+    await expect(call("search_sms", { since: "9999-12-31T23:59:59-23:59" })).rejects.toMatchObject({
+      code: "invalid_search_date",
+    });
+  });
+
+  it("pages rows with the same receive time by id without losing or repeating one", async () => {
+    const at = "2033-01-01T00:00:00.000Z";
+    const ids = await seed([{ at }, { at }, { at }]);
+    const seen: string[] = [];
+    let token: string | null | undefined;
+    do {
+      // oxlint-disable-next-line no-await-in-loop -- Pages are sequential.
+      const page = (await call("search_sms", {
+        since: at,
+        max_results: 1,
+        ...(token ? { next_page_token: token } : {}),
+      })) as { messages: { id: string }[]; next_page_token: string | null };
+      seen.push(...page.messages.map((m) => m.id));
+      token = page.next_page_token;
+    } while (token);
+    expect(seen).toEqual(ids.toSorted().toReversed());
   });
 
   it("reads one SMS whole and bounds the text in search results", async () => {
-    const long = `Synthetic ${"x".repeat(3000)}`;
-    const [id] = await seed([{ at: "2032-01-01T00:00:00.000Z", body: long, recipient: null }]);
+    // An emoji (a surrogate pair) straddles the 2,000th code unit.
+    const long = `${"x".repeat(1999)}😀${"y".repeat(1000)}`;
+    const [id] = await seed([{ at: "2034-01-01T00:00:00.000Z", body: long, recipient: null }]);
     const read = (await call("read_sms", { sms_id: id })) as Record<string, unknown>;
     expect(read).toMatchObject({
       id,
       text: long,
       recipient: null,
       sim_number: 2,
-      received_at: "2032-01-01T00:00:00.000Z",
+      received_at: "2034-01-01T00:00:00.000Z",
       device_received_at: "2026-12-10T20:15:00.000+09:00",
       gateway_message_id: "synthetic-message",
       raw_sha256: "a".repeat(64),
@@ -179,11 +229,11 @@ describe("SMS reading", () => {
     });
     expect(read).not.toHaveProperty("device_id");
     expect(read).not.toHaveProperty("raw_key");
-    const found = (await call("search_sms", { since: "2032-01-01T00:00:00.000Z" })) as {
+    const found = (await call("search_sms", { since: "2034-01-01T00:00:00.000Z" })) as {
       messages: { text: string; text_truncated: boolean }[];
     };
     expect(found.messages[0]).toMatchObject({ text_truncated: true });
-    expect(found.messages[0]!.text).toHaveLength(2000);
+    expect(found.messages[0]!.text).toBe("x".repeat(1999));
 
     await expect(call("read_sms", { sms_id: "mail_x" })).rejects.toMatchObject({
       code: "invalid_message_id",
