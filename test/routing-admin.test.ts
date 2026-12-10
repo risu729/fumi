@@ -109,6 +109,7 @@ describe("authenticated routing controls", () => {
       metadataJson: "{}",
       bodyJsonKey: "synthetic",
       bodyTextKey: null,
+      bodyHtmlKey: null,
       envelope: null,
     };
     const runtime = routingRuntime(env);

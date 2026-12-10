@@ -35,11 +35,20 @@ becomes urgent review. Model suppression requires an explicit administrator
 grant, a policy-exclusion reason, no category and no urgency. Low confidence holds.
 
 Input is complete UTF-8 plain text of at most 24 KiB, verified against its stored
-SHA-256. Larger or HTML-only messages hold for review rather than silently classifying a
-truncated prefix. The private policy is at most 64 KiB; responses are at most 64 KiB
-(thinking blocks come first), with a twenty-second request/body deadline. Redirects are
-not followed. Provider failures and invalid outputs use fixed error codes; neither
-prompts nor provider responses appear in logs or durable result records.
+SHA-256. Mail without a text/plain part uses the text of its stored HTML part instead
+(owner, 2026-12-10 09:45 UTC): fumi reads at most 512 KiB of HTML, verifies its SHA-256
+and converts it with `htmlToText` (`src/html-text.ts`). The converter keeps the text a
+reader sees, image `alt` text and line breaks at block elements; it drops `head`,
+`script`, `style`, `template`, `svg` and link targets, decodes character references and
+removes format characters such as zero-width spaces. Hidden text such as a
+`display:none` preheader is kept, as a divergent text/plain part could carry it anyway.
+Mail with a text part keeps using it. Larger messages (text over 24 KiB, HTML over 512
+KiB or its text over 24 KiB) hold for review rather than silently classifying a
+truncated prefix, with `body_exceeds_bound` or `html_exceeds_bound`. The private policy
+is at most 64 KiB; responses are at most 64 KiB (thinking blocks come first), with a
+twenty-second request/body deadline. Redirects are not followed. Provider failures and
+invalid outputs use fixed error codes; neither prompts nor provider responses appear in
+logs or durable result records.
 
 Migration `0012_routing_policy.sql` persists classification leases, results,
 attempt counts, a shared UTC-day budget and trusted notification context. A
