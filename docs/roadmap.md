@@ -195,6 +195,9 @@ establish production delivery.
       provenance stay outside this repository.
 - [ ] Activate the reviewed private policy and verify notification behavior with
       trusted acknowledgement/case context and an explicitly configured receiver.
+      Urgent-candidate rules and the tayori receiver are live since 2026-12-10; the
+      Claude classifier for the rest waits for its API key. See
+      [production notification policy](routing-dispatch.md#production-notification-policy).
 - [x] Define a plugin manifest and adoption contract. Integration owners publish
       their own rules and handlers; fumi pins and adopts them rather than maintaining
       copies of their business rules. See [plugins](plugins.md).
@@ -216,8 +219,9 @@ establish production delivery.
       `webhook-id` deduplication and an active target set through MCP. The relay
       design was accepted 2026-11-22 14:23 UTC, and a Grok run was verified to read
       `messageId` from the webhook body. See [routing dispatch](routing-dispatch.md).
-- [ ] Build and deploy the relay in its own repository,
-      [risu729/tayori](https://github.com/risu729/tayori).
+- [x] Build and deploy the relay in its own repository,
+      [risu729/tayori](https://github.com/risu729/tayori). fumi delivers to it since
+      2026-12-10.
 - [x] Never notify mail received before a configured cutoff, so pointing the
       destination at the relay does not notify the mail held while there was none
       (owner, 2026-11-28 16:54 UTC). See

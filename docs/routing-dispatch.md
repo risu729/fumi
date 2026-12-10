@@ -269,6 +269,36 @@ classifier call for each unresolved one.
   example the moment fumi's destination is pointed at the relay, so only mail
   received from then on is notified.
 
+## Production notification policy
+
+Decision (owner, 2026-12-10 05:24 UTC): fumi wakes the Grok Bot through tayori right
+away only for mail that cannot wait for Grok's 1.5-hour inbox sweep. Deterministic
+rules pick the clear urgent cases, and a small Claude model judges the rest
+(proposal derived from the urgency rules in techo `ref/inbox-rules.md`, chosen
+over "rules only" and "notify everything").
+
+- **Live since 2026-12-10 05:31 UTC (revision 3, generation 2).** Destination
+  `tayori` (webhook `https://tayori.takuk.me/in/fumi`, auth ref `tayori-fumi`,
+  5 s timeout), `notifyReceivedAfter` 2026-12-10T05:27:34.419Z. Fourteen private
+  rules: Kogane's scheduled logins and Google alert copies are ignored; unrequested
+  codes to public addresses, security alerts, payment failures, schedule changes and
+  booking cancellations are `review` with `urgent: true`. Fallback is `ignore`
+  until the classifier is configured. The rule text stays in the private artifact.
+- **Sample.** On the 15 days of live mail before activation (1,070 messages), the
+  rules would have notified 52 (about 3.5 a day).
+- **First delivery.** A sign-on notice received 2026-12-10 05:34:03 UTC matched a
+  security rule; the outbox row reached `accepted` and tayori forwarded it to
+  `grok-b-inbox` with HTTP 200 at 05:34:17 UTC.
+- **Next (classifier).** Once `ROUTING_ANTHROPIC_API_KEY` is set, a new revision
+  switches the fallback to `unresolved` with a new cutoff, and the private
+  `config/routing-policy-v1.json` (model `claude-haiku-5-5`, `allowModelIgnore`)
+  reviews only mail that cannot wait and ignores the rest with `policy_exclusion`.
+- **Known limits.** tayori answers 503 while Grok account A is active, because
+  `TARGET_GROK_A_INBOX` is not set yet, and fumi gives up after its retries. The
+  1.5-hour sweep still reads every message; the Grok routine keys its handoff by the
+  Gmail thread found by Message-ID, so the sweep does not hand the same message over
+  again ([techo#213](https://github.com/risu729/techo/pull/213)).
+
 ## Failed MIME processing
 
 Decision ([ADR 0007](adr/0007-notify-failed-mime-processing.md), owner, 2026-11-28
