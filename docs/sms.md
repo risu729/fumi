@@ -27,8 +27,10 @@ flowchart LR
 
 ## Ingest contract
 
-- Path: `POST /api/sms/ingest`, with no query string. Every other `/api/sms*` path
-  keeps Access, and the Worker answers them 404.
+- Path: `POST /api/sms/ingest`, with no query string. Access bypasses that path and
+  its subpaths (an Access path without a wildcard covers its subpaths), and the Worker
+  answers 404 to every path but the exact one. `/api/smsX` and the other `/api/sms*`
+  paths keep Access.
 - Headers: `X-Signature` = hex HMAC-SHA256(key, raw body + `X-Timestamp`), and
   `X-Timestamp` in Unix seconds. The key is the UTF-8 text entered in the app. The
   Worker accepts either configured key, compares with `crypto.subtle.verify` and
