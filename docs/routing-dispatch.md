@@ -296,18 +296,17 @@ over "rules only" and "notify everything").
   `maxCallsPerDay` 300; it reviews only mail that cannot wait and ignores the rest
   with `policy_exclusion`. The key is in the Anthropic Console workspace `fumi`,
   which has a $20 monthly limit.
-- **Model check (owner asked 2026-12-10 06:11 UTC whether Haiku is accurate
-  enough).** A temporary private Worker sent the same request as production to the
-  Message Batches API for the 886 sample messages that fall through the rules.
-  Haiku judged all of them, and Sonnet 5.5 and Opus 5.5 judged 268 of them plus
-  24 synthetic cases. Haiku woke 53 of 800 at a 0.6 minimum (45 at 0.65, about 3 a
-  day) and held 4. On the same subset Opus woke 38 and Haiku 21, and the extra wakes were verification codes the owner
-  had requested. No mail that only Opus woke had to wake. On the synthetic cases
-  all three models scored 23 of 24. All eight Haiku wakes at confidence exactly 0.6
-  had little value (an invoice, inquiry receipts, codes), so the minimum is 0.65.
-  The busiest sample day had about 200 such messages, so the daily cap is 300.
-  The check cost about $3. The Worker, its R2 data and its key were deleted after
-  the run.
+- **Model check (owner asked 2026-12-10 06:11 UTC whether Haiku is accurate enough).** A
+  temporary private Worker sent the same request as production to the Message Batches
+  API for the 886 sample messages that fall through the rules. Haiku judged all of them,
+  and Sonnet 5.5 and Opus 5.5 judged 268 of them plus 24 synthetic cases. Haiku woke 53
+  of 800 at a 0.6 minimum (45 at 0.65, about 3 a day) and held 4. On the same subset
+  Opus woke 38 and Haiku 21, and the extra wakes were verification codes the owner had
+  requested. No mail that only Opus woke had to wake. On the synthetic cases all three
+  models scored 23 of 24. All eight Haiku wakes at confidence exactly 0.6 had little
+  value (an invoice, inquiry receipts, codes), so the minimum is 0.65. The busiest
+  sample day had about 200 such messages, so the daily cap is 300. The check cost about
+  $3. The Worker, its R2 data and its key were deleted after the run.
 - **Known limits.** HTML-only and over-24 KiB messages are held without a
   classifier call and never notified: 86 of the 886 sample messages (79 HTML-only).
   tayori answers 503 while Grok account A is active, because
