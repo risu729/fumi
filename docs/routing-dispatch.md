@@ -282,18 +282,34 @@ over "rules only" and "notify everything").
   5 s timeout), `notifyReceivedAfter` 2026-12-10T05:27:34.419Z. Fourteen private
   rules: Kogane's scheduled logins and Google alert copies are ignored; unrequested
   codes to public addresses, security alerts, payment failures, schedule changes and
-  booking cancellations are `review` with `urgent: true`. Fallback is `ignore`
-  until the classifier is configured. The rule text stays in the private artifact.
+  booking cancellations are `review` with `urgent: true`. The fallback was
+  `ignore` until revision 4. The rule text stays in the private artifact.
 - **Sample.** On the 15 days of live mail before activation (1,070 messages), the
   rules would have notified 52 (about 3.5 a day).
 - **First delivery.** A sign-on notice received 2026-12-10 05:34:03 UTC matched a
   security rule; the outbox row reached `accepted` and tayori forwarded it to
   `grok-b-inbox` with HTTP 200 at 05:34:17 UTC.
-- **Next (classifier).** Once `ROUTING_ANTHROPIC_API_KEY` is set, a new revision
-  switches the fallback to `unresolved` with a new cutoff, and the private
-  `config/routing-policy-v1.json` (model `claude-haiku-5-5`, `allowModelIgnore`)
-  reviews only mail that cannot wait and ignores the rest with `policy_exclusion`.
-- **Known limits.** tayori answers 503 while Grok account A is active, because
+- **Classifier, live since 2026-12-10 06:55 UTC (revision 4, generation 2).**
+  The fallback is `unresolved` and `notifyReceivedAfter` moved to
+  2026-12-10T06:55:11.954Z. The private `config/routing-policy-v1.json` uses
+  `claude-haiku-5-5` with `allowModelIgnore`, `minimumConfidence` 0.65 and
+  `maxCallsPerDay` 300; it reviews only mail that cannot wait and ignores the rest
+  with `policy_exclusion`. The key is in the Anthropic Console workspace `fumi`,
+  which has a $20 monthly limit.
+- **Model check (owner asked 2026-12-10 06:11 UTC whether Haiku is accurate enough).** A
+  temporary private Worker sent the same request as production to the Message Batches
+  API for the 886 sample messages that fall through the rules. Haiku judged all of them,
+  and Sonnet 5.5 and Opus 5.5 judged 268 of them plus 24 synthetic cases. Haiku woke 53
+  of 800 at a 0.6 minimum (45 at 0.65, about 3 a day) and held 4. On the same subset
+  Opus woke 38 and Haiku 21, and the extra wakes were verification codes the owner had
+  requested. No mail that only Opus woke had to wake. On the synthetic cases all three
+  models scored 23 of 24. All eight Haiku wakes at confidence exactly 0.6 had little
+  value (an invoice, inquiry receipts, codes), so the minimum is 0.65. The busiest
+  sample day had about 200 such messages, so the daily cap is 300. The check cost about
+  $3. The Worker, its R2 data and its key were deleted after the run.
+- **Known limits.** HTML-only and over-24 KiB messages are held without a
+  classifier call and never notified: 86 of the 886 sample messages (79 HTML-only).
+  tayori answers 503 while Grok account A is active, because
   `TARGET_GROK_A_INBOX` is not set yet, and fumi gives up after its retries. The
   1.5-hour sweep still reads every message; the Grok routine keys its handoff by the
   Gmail thread found by Message-ID, so the sweep does not hand the same message over

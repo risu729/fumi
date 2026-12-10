@@ -195,8 +195,8 @@ establish production delivery.
       provenance stay outside this repository.
 - [ ] Activate the reviewed private policy and verify notification behavior with
       trusted acknowledgement/case context and an explicitly configured receiver.
-      Urgent-candidate rules and the tayori receiver are live since 2026-12-10; the
-      Claude classifier for the rest waits for its API key. See
+      Urgent-candidate rules, the tayori receiver and the Claude classifier
+      (`claude-haiku-5-5`) for the rest are live since 2026-12-10. See
       [production notification policy](routing-dispatch.md#production-notification-policy).
 - [x] Define a plugin manifest and adoption contract. Integration owners publish
       their own rules and handlers; fumi pins and adopts them rather than maintaining
