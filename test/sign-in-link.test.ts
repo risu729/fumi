@@ -424,10 +424,7 @@ describe("sign-in links (ADR 0014)", () => {
     const url = `https://app.example.com/login/${token}`;
     expect(
       html(
-        `<p><a href="${url}">Sign in</a></p><p>If you're not able to click the button, paste the link into your browser's address bar.</p>`.replace(
-          "browser's address bar",
-          "address bar",
-        ),
+        `<p><a href="${url}">Sign in</a></p><p>If you're not able to click the button, paste the link into the address bar.</p>`,
       ),
     ).toEqual([{ url, host: "app.example.com" }]);
   });
