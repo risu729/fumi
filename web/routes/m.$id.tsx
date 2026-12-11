@@ -1,5 +1,6 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
+import Download from "lucide-react/icons/download";
 import FileText from "lucide-react/icons/file-text";
 import Paperclip from "lucide-react/icons/paperclip";
 import { useEffect, useRef, useState } from "react";
@@ -122,15 +123,38 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           {mail.attachments.map((file, index) => (
             // The list never changes while the page is shown; names can repeat.
             // oxlint-disable-next-line react/no-array-index-key
-            <li key={index} className="flex gap-2 py-1">
-              <Glyph icon={Paperclip} word="Attachment" className="shrink-0 text-muted" />
-              <span className="min-w-0 wrap-anywhere">{file.name ?? "(no name)"}</span>
-              <span className="shrink-0 text-muted tabular-nums">{size(file.size)}</span>
+            <li key={index}>
+              {file.download === null ? (
+                <span className="flex gap-2 py-1">
+                  <Attachment name={file.name} bytes={file.size} />
+                </span>
+              ) : (
+                // The Worker's `Content-Disposition` names the file and makes the browser
+                // save it: the page stays.
+                <a
+                  href={file.download}
+                  className="-mx-2 flex gap-2 rounded-md px-2 py-1 hover:bg-hover"
+                >
+                  <Attachment name={file.name} bytes={file.size} />
+                  <Glyph icon={Download} word="Download" className="shrink-0 text-accent" />
+                </a>
+              )}
             </li>
           ))}
         </ul>
       ) : null}
     </main>
+  );
+}
+
+/** An attachment's name and size, after its paper clip. */
+function Attachment(props: { name: string | null; bytes: number }) {
+  return (
+    <>
+      <Glyph icon={Paperclip} word="Attachment" className="shrink-0 text-muted" />
+      <span className="min-w-0 wrap-anywhere">{props.name ?? "(no name)"}</span>
+      <span className="ml-auto shrink-0 text-muted tabular-nums">{size(props.bytes)}</span>
+    </>
   );
 }
 

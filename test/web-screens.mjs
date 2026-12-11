@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { deflateSync } from "node:zlib";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
@@ -75,6 +75,8 @@ const imagesFetched = [];
 const imageHosts = new Set(["img.sample-sec.example.com", "evil.example"]);
 const logo = solidPng(120, 28, [255, 255, 255]);
 const stamp = solidPng(48, 48, [200, 30, 30]);
+// A synthetic PDF of 48,213 bytes, as the attachment list shows it.
+const statement = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(48_204, 0x20)]);
 const outboundService = {
   type: "fetcher",
   handler: (request) => {
@@ -114,6 +116,9 @@ const browser = await chromium.launch({
     // Miniflare's certificate is self-signed.
     "--ignore-certificate-errors",
   ],
+  // A UTF-8 locale, as a phone or laptop has: under the C locale of a bare container,
+  // Linux Chromium cannot write a non-ASCII file name and saves downloads as "download".
+  env: { ...process.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" },
 });
 // Synthetic live mail for the list: more than one page, the newest few written out.
 const written = [
@@ -158,7 +163,7 @@ const written = [
 <script>parent.pwnedBy = "fixture"; document.title = "script ran";</script></body></html>`,
       cc: ["family@example.invalid"],
       attachments: [
-        { filename: "取引報告書_20261211.pdf", mimeType: "application/pdf", size: 48_213 },
+        { filename: "取引報告書_20261211.pdf", mimeType: "application/pdf", bytes: statement },
         {
           filename: null,
           mimeType: "image/png",
@@ -354,7 +359,16 @@ async function visit(size, colorScheme) {
   page.on("console", (message) => {
     if (message.type() === "error") problems.push(`console: ${message.text()}`);
   });
-  page.on("requestfailed", (request) => problems.push(`failed: ${request.url()}`));
+  page.on("requestfailed", (request) => {
+    // A navigation that turns into a download ends the request, as Chromium reports it;
+    // the download itself is checked where it is started.
+    if (
+      /\/api\/web\/mail\/[^/]+\/attachment\/\d+$/.test(request.url()) &&
+      request.failure()?.errorText === "net::ERR_ABORTED"
+    )
+      return;
+    problems.push(`failed: ${request.url()}`);
+  });
   page.on("response", (response) => {
     if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
   });
@@ -620,12 +634,23 @@ async function visit(size, colorScheme) {
   assert.deepEqual(
     await page.locator("main li").evaluateAll((files) => files.map((file) => file.textContent)),
     [
-      "Attachment取引報告書_20261211.pdf48 kB",
-      `Attachment(no name)${stamp.length} B`,
-      "Attachmentan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MB",
+      "Attachment取引報告書_20261211.pdf48 kBDownload",
+      `Attachment(no name)${stamp.length} BDownload`,
+      "Attachmentan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MBDownload",
     ],
     name,
   );
+  // A tap on an attachment saves it under its own name, with its bytes.
+  const before = page.url();
+  const [saved] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("link", { name: /取引報告書_20261211\.pdf/ }).click(),
+  ]);
+  assert.equal(saved.suggestedFilename(), "取引報告書_20261211.pdf", name);
+  const savedPath = await saved.path();
+  assert.deepEqual(await readFile(savedPath), statement, name);
+  // The page stays where it was.
+  assert.equal(page.url(), before, name);
   await shot("mail-page-html");
   // "Text only" shows the mail's text instead of its HTML, and back.
   await page.getByRole("button", { name: "Text only" }).click();

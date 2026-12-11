@@ -1091,7 +1091,13 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
   const textParts = entries.filter((entry) => entry.representation === "mime-body-text-part");
   const attachments = entries
     .filter((entry) => !textParts.includes(entry))
-    .map((entry) => ({ filename: entry.filename, mime_type: entry.mimeType, size: entry.size }));
+    .map((entry) => ({
+      // Only the current extraction's parts can be downloaded.
+      index: extractionCurrent(row) ? entry.index : null,
+      filename: entry.filename,
+      mime_type: entry.mimeType,
+      size: entry.size,
+    }));
   type Body = { text: string; from: "text" | "html"; truncated: boolean; omitted: number };
   let body: Body | null = null;
   if (extractionCurrent(row)) {
@@ -1198,6 +1204,40 @@ export async function readMailInline(
     );
     return null;
   }
+}
+
+/**
+ * One attachment of a mail for the web client to download: the part at `index` of the
+ * current extraction, not a body text part. Null when the mail has no current
+ * extraction or no such attachment, or its stored object is missing or not the size
+ * recorded. `body` is null for `HEAD`, which opens no object body.
+ */
+export async function readMailDownload(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+  head: boolean,
+): Promise<{ filename: string | null; size: number; body: ReadableStream | null } | null> {
+  requireRead(principal);
+  const row = await mailRow(env, id);
+  if (!extractionCurrent(row)) return null;
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
+  const entry = entries.find((candidate) => candidate.index === index);
+  if (!entry || entry.representation === "mime-body-text-part") return null;
+  if (head) {
+    const object = await env.MAIL_ARCHIVE.head(entry.key);
+    return object?.size === entry.size
+      ? { filename: entry.filename, size: entry.size, body: null }
+      : null;
+  }
+  const object = await env.MAIL_ARCHIVE.get(entry.key);
+  if (object === null) return null;
+  if (object.size !== entry.size) {
+    await object.body.cancel();
+    return null;
+  }
+  return { filename: entry.filename, size: entry.size, body: object.body };
 }
 
 export async function searchMail(

@@ -796,6 +796,105 @@ describe("web client", () => {
     }
   });
 
+  it("serves a mail's attachments only as files saved from its page", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const pdf = new TextEncoder().encode("%PDF-1.4 synthetic");
+    await env.MAIL_ARCHIVE.put("synthetic/web-app/attachment", pdf);
+    const part = (index: number, entry: Record<string, unknown>) => ({
+      index,
+      filename: `取引報告書 "${index}".pdf`,
+      mimeType: "application/pdf",
+      key: "synthetic/web-app/attachment",
+      size: pdf.byteLength,
+      sha256: "a".repeat(64),
+      representation: "mime-decoded-attachment",
+      ...entry,
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-attachment", {
+      attachments: [
+        part(0, {}),
+        // A sender's HTML is saved like any file; a body text part is no attachment.
+        part(1, { filename: null, mimeType: "text/html" }),
+        part(2, { representation: "mime-body-text-part" }),
+      ],
+    });
+    // The page links each attachment to its download.
+    const page = await send("/m/mail_synthetic-attachment", { as: "reader" });
+    expect(page.text).toContain('href="/api/web/mail/mail_synthetic-attachment/attachment/0"');
+    expect(page.text).toContain('href="/api/web/mail/mail_synthetic-attachment/attachment/1"');
+    expect(page.text).not.toContain("attachment/2");
+
+    const link = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate" };
+    const asDownload = { ...link, "sec-fetch-dest": "empty" };
+    const path = "/api/web/mail/mail_synthetic-attachment/attachment/0";
+    const { response, text } = await send(path, { as: "reader", headers: asDownload });
+    expect(response.status).toBe(200);
+    expect(text).toBe("%PDF-1.4 synthetic");
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "content-type": "application/octet-stream",
+      "content-length": String(pdf.byteLength),
+      "content-disposition": `attachment; filename="_____ _0_.pdf"; filename*=UTF-8''%E5%8F%96%E5%BC%95%E5%A0%B1%E5%91%8A%E6%9B%B8%20%220%22.pdf`,
+      "content-security-policy": "default-src 'none'; sandbox",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    });
+    const named = await send("/api/web/mail/mail_synthetic-attachment/attachment/1", {
+      as: "reader",
+      headers: { ...link, "sec-fetch-dest": "document" },
+    });
+    expect([named.response.status, named.response.headers.get("content-type")]).toEqual([
+      200,
+      "application/octet-stream",
+    ]);
+    expect(named.response.headers.get("content-disposition")).toContain('filename="attachment-1"');
+    const head = await send(path, { method: "HEAD", as: "reader", headers: asDownload });
+    expect([head.response.status, head.text, head.response.headers.get("content-length")]).toEqual([
+      200,
+      "",
+      String(pdf.byteLength),
+    ]);
+    // Only a link on fumi's own pages, under mail:read, after sign-in.
+    for (const headers of [
+      {},
+      scriptCall,
+      { ...link, "sec-fetch-dest": "iframe" },
+      { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin", "sec-fetch-mode": "no-cors" },
+      { ...link, "sec-fetch-site": "cross-site", "sec-fetch-dest": "empty" },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const refused = await send(path, { as: "reader", headers });
+      expect([headers, refused.response.status]).toEqual([headers, 403]);
+    }
+    // A followed link from elsewhere (pasted, or back from a sign-in) gets the mail's page.
+    for (const site of ["cross-site", "none"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Two requests in a fixed order.
+      const elsewhere = await send(path, {
+        as: "reader",
+        headers: { ...link, "sec-fetch-site": site, "sec-fetch-dest": "document" },
+      });
+      expect([elsewhere.response.status, elsewhere.response.headers.get("location")]).toEqual([
+        303,
+        "/m/mail_synthetic-attachment",
+      ]);
+    }
+    expect(
+      (await send(path, { as: "reader", method: "POST", headers: asDownload })).response.status,
+    ).toBe(405);
+    expect((await send(path, { as: "events", headers: asDownload })).response.status).toBe(403);
+    expect((await send(path, { headers: asDownload })).response.status).toBe(401);
+    for (const absent of [
+      "/api/web/mail/mail_synthetic-attachment/attachment/2",
+      "/api/web/mail/mail_synthetic-attachment/attachment/3",
+      "/api/web/mail/mail_synthetic-attachment/attachment/00",
+      "/api/web/mail/mail_synthetic-absent/attachment/0",
+      "/api/web/mail/mail_synthetic-attachment/%61ttachment/0",
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const refused = await send(absent, { as: "reader", headers: asDownload });
+      expect([absent, refused.response.status]).toEqual([absent, 404]);
+    }
+  });
+
   it("serves files with cache headers that fit their names", async () => {
     const hashed = await send("/assets/app-synthetic.css", { as: "reader" });
     expect(hashed.response.status).toBe(200);
