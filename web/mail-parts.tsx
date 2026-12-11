@@ -183,6 +183,47 @@ export function Code({
   /** A row's chip: the code and the copy icon in one button, drawn 28 px tall. */
   small?: boolean;
 }) {
+  const { result, copy } = useCopy(code.value);
+  const name = `Copy code ${code.value}`;
+  if (!small)
+    return (
+      <Copyable value={code.value} name={name} className="mt-0.5">
+        <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider tabular-nums">
+          {code.display}
+        </span>
+      </Copyable>
+    );
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={name}
+        title={name}
+        onClick={() => void copy()}
+        // Drawn 28 px tall; its `::after` reaches 8 px above and below, a target of 44 px.
+        className="relative flex h-7 max-w-36 shrink-0 items-center gap-1.5 rounded-md border border-line bg-hover px-2 text-text after:absolute after:inset-x-0 after:-inset-y-2"
+      >
+        <span className="truncate text-[15px] font-semibold tracking-wider tabular-nums">
+          {code.display}
+        </span>
+        <span className="shrink-0 text-accent">
+          {result?.copied ? (
+            <Check aria-hidden="true" size={14} strokeWidth={1.8} />
+          ) : (
+            <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
+          )}
+        </span>
+      </button>
+      {/* Outside the button, whose name stays the action: a status is read out. */}
+      <output className="sr-only">
+        {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
+      </output>
+    </>
+  );
+}
+
+/** Copies `value` on `copy()`; `result` says for a moment what the last copy did. */
+function useCopy(value: string) {
   // A new object for every click, so a second click starts the moment anew.
   const [result, setResult] = useState<{ copied: boolean } | null>(null);
   useEffect(() => {
@@ -192,47 +233,37 @@ export function Code({
   }, [result]);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(code.value);
+      await navigator.clipboard.writeText(value);
       setResult({ copied: true });
     } catch {
       // No clipboard (a page not served over HTTPS), or the browser refused.
       setResult({ copied: false });
     }
   };
-  const name = `Copy code ${code.value}`;
-  if (small)
-    return (
-      <>
-        <button
-          type="button"
-          aria-label={name}
-          title={name}
-          onClick={() => void copy()}
-          // Drawn 28 px tall; its `::after` reaches 8 px above and below, a target of 44 px.
-          className="relative flex h-7 max-w-36 shrink-0 items-center gap-1.5 rounded-md border border-line bg-hover px-2 text-text after:absolute after:inset-x-0 after:-inset-y-2"
-        >
-          <span className="truncate text-[15px] font-semibold tracking-wider tabular-nums">
-            {code.display}
-          </span>
-          <span className="shrink-0 text-accent">
-            {result?.copied ? (
-              <Check aria-hidden="true" size={14} strokeWidth={1.8} />
-            ) : (
-              <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
-            )}
-          </span>
-        </button>
-        {/* Outside the button, whose name stays the action: a status is read out. */}
-        <output className="sr-only">
-          {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
-        </output>
-      </>
-    );
+  return { result, copy };
+}
+
+/**
+ * `children` (how `value` is shown), a 44 px button named `name` that copies `value`, and
+ * beside it, for a moment, what a click did: `copied`, by default "Copied <value>".
+ */
+export function Copyable({
+  value,
+  name,
+  copied = `Copied ${value}`,
+  className,
+  children,
+}: {
+  value: string;
+  name: string;
+  copied?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { result, copy } = useCopy(value);
   return (
-    <p className="mt-0.5 flex items-center gap-1">
-      <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider tabular-nums">
-        {code.display}
-      </span>
+    <p className={["flex items-center gap-1", className].filter(Boolean).join(" ")}>
+      {children}
       <button
         type="button"
         aria-label={name}
@@ -248,7 +279,7 @@ export function Code({
       </button>
       {/* Outside the button, whose name stays the action: a status is read out. */}
       <output className="shrink-0 text-sm text-muted">
-        {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
+        {result === null ? "" : result.copied ? copied : "Not copied"}
       </output>
     </p>
   );
