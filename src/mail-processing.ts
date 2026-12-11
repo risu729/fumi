@@ -13,6 +13,7 @@ import { extractArchiveMail } from "./mime-extraction.ts";
 import { dispatchRoutingSource } from "./routing-dispatch.ts";
 import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
+import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
@@ -26,6 +27,12 @@ const retry: WorkflowStepConfig = {
 // builds what it leaves.
 const previewRetry: WorkflowStepConfig = {
   retries: { limit: 2, delay: "5 seconds", backoff: "exponential" },
+  timeout: "1 minute",
+};
+// A DKIM key lookup that failed is tried again for about two and a half minutes: a
+// sign-in link is shown for minutes, and Cron does not build it later.
+const signInRetry: WorkflowStepConfig = {
+  retries: { limit: 4, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
 
@@ -148,6 +155,15 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         )
         .catch(() => {
           console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
+        }),
+      // The sign-in link the web client shows (docs/sign-in-links.md#in-the-web-client).
+      // Not repaired by Cron: a link is shown for minutes, so a failed step leaves none.
+      step
+        .do("sign-in-link-v1", signInRetry, () =>
+          redacted(() => buildMailSignInLink(this.env, params.rawKey)),
+        )
+        .catch(() => {
+          console.error(JSON.stringify({ event: "mail_sign_in_link", status: "deferred" }));
         }),
     ]);
     // Reply links for the mail page's conversation; a failure is repaired by Cron.
