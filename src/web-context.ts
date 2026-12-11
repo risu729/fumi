@@ -94,10 +94,42 @@ export type MailListResult =
   | { status: "ready"; rows: MailListRow[]; older: string | null; now: number; timeZone: string }
   | { status: "not_allowed" | "page_gone" | "unavailable" };
 
+/** One mail as its page shows it. Every text field is the sender's, untrusted. */
+export interface MailPage {
+  id: string;
+  receivedAt: string | null;
+  /** The sender's display name and address, each when known. */
+  from: { name: string | null; address: string | null } | null;
+  /** The To and Cc addresses of the headers. */
+  to: string[];
+  cc: string[];
+  subject: string | null;
+  code: MailListRow["code"];
+  outcome: MailOutcome | null;
+  /**
+   * The body as text: the mail's text part, or its HTML part read as text (`from:
+   * "html"`) when it has none. `truncated` when the part is longer than what was read.
+   * Null while the mail has no current extraction or the stored part is missing.
+   */
+  /** `omitted`: body text parts too large for the extraction's body, not shown. */
+  body: { text: string; from: "text" | "html"; truncated: boolean; omitted: number } | null;
+  attachments: { name: string | null; type: string; size: number }[];
+}
+
+/**
+ * `not_found`: no mail has this ID, or it is no mail ID. `not_allowed`: the principal
+ * lacks `mail:read`.
+ */
+export type MailPageResult =
+  | { status: "ready"; mail: MailPage; now: number; timeZone: string }
+  | { status: "not_allowed" | "not_found" | "unavailable" };
+
 /** Mail for the signed-in principal (src/web-mail.ts). */
 export interface WebMail {
   /** `show` narrows the list: `not_notified` leaves out mail that was notified or taken by an owner plugin. */
   list(page: string | null, show?: MailListShow): Promise<MailListResult>;
+  /** One mail by its `mail_<id>`, live or imported. */
+  read(id: string): Promise<MailPageResult>;
 }
 export type MailListShow = "all" | "not_notified";
 

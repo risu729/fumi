@@ -2,7 +2,13 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDENTITY_VERSION } from "../src/mail-identity.ts";
-import { listLiveMail, MailReadError, searchMail } from "../src/mail-read.ts";
+import {
+  listLiveMail,
+  MAIL_PAGE_LIMITS,
+  MailReadError,
+  readMailPage,
+  searchMail,
+} from "../src/mail-read.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { MailListResult } from "../src/web-context.ts";
 import { mailOutcome, requestTimeZone, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
@@ -671,6 +677,211 @@ describe("web mail list", () => {
     expect(Math.max(first.rowsRead, second.rowsRead)).toBeLessThan(400);
   });
 
+  it("reads one mail for its page: headers, code, outcome, text and attachment names", async () => {
+    await env.MAIL_ARCHIVE.put("synthetic/page/text", "Hello.\n\nYour sign-in code is L-236213.\n");
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-page", {
+      receivedAt: "2026-12-11T06:30:00.000Z",
+      metadata: {
+        subject: "Your sign-in code",
+        from: { name: "Synthetic Sender", address: "sender@example.invalid" },
+        to: [
+          { name: "", address: "first@example.invalid" },
+          { name: "", address: "second@example.invalid" },
+        ],
+        cc: [{ name: "", address: "copy@example.invalid" }],
+      },
+      preview: "Hello. Your sign-in code is L-236213.",
+      code: { value: "236213", display: "L-236213" },
+      bodyTextKey: "synthetic/page/text",
+      // An HTML part beside a text part is not read.
+      bodyHtmlKey: "synthetic/page/absent",
+      attachments: [
+        {
+          index: 0,
+          filename: "statement.pdf",
+          mimeType: "application/pdf",
+          key: "synthetic/page/attachment",
+          size: 48_213,
+          sha256: "b".repeat(64),
+        },
+        { index: 1, filename: null, mimeType: 7, key: "synthetic/page/other", size: "large" },
+      ],
+    });
+    await insertOutcome(env.MAIL_CATALOG, key, {
+      state: "complete",
+      action: {
+        state: "accepted",
+        ruleId: "synthetic-sign-in",
+        category: "security",
+        evidence: "static_rule",
+      },
+    });
+    expect(await mail().read("mail_synthetic-page")).toEqual({
+      status: "ready",
+      now,
+      timeZone: "Asia/Tokyo",
+      mail: {
+        id: "mail_synthetic-page",
+        receivedAt: "2026-12-11T06:30:00.000Z",
+        from: { name: "Synthetic Sender", address: "sender@example.invalid" },
+        to: ["first@example.invalid", "second@example.invalid"],
+        cc: ["copy@example.invalid"],
+        subject: "Your sign-in code",
+        code: { value: "236213", display: "L-236213" },
+        outcome: {
+          result: "notified",
+          by: "rule",
+          rule: "synthetic-sign-in",
+          category: "security",
+          owner: null,
+          reason: null,
+        },
+        body: {
+          text: "Hello.\n\nYour sign-in code is L-236213.\n",
+          from: "text",
+          truncated: false,
+          omitted: 0,
+        },
+        attachments: [
+          { name: "statement.pdf", type: "application/pdf", size: 48_213 },
+          // Stored values of another type read as unknown.
+          { name: null, type: "application/octet-stream", size: 0 },
+        ],
+      },
+    });
+  });
+
+  it("reads an HTML-only mail as text, and no more of a long body than its limit", async () => {
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/page/html",
+      "<html><body><p>Your order <b>shipped</b>.</p><script>synthetic()</script><p>Thank you.</p></body></html>",
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-html", { bodyHtmlKey: "synthetic/page/html" });
+    const html = await mail().read("mail_synthetic-html");
+    if (html.status !== "ready") throw new Error(html.status);
+    expect(html.mail.body).toMatchObject({ from: "html", truncated: false });
+    expect(html.mail.body!.text).toContain("Your order shipped.");
+    expect(html.mail.body!.text).toContain("Thank you.");
+    expect(html.mail.body!.text).not.toContain("synthetic()");
+    expect(html.mail.body!.text).not.toContain("<");
+
+    // A long text part: the first bytes only, without the character the cut split.
+    const long = `${"a".repeat(MAIL_PAGE_LIMITS.textBytes - 1)}あ${"b".repeat(100)}`;
+    await env.MAIL_ARCHIVE.put("synthetic/page/long", long);
+    await insertMail(env.MAIL_CATALOG, "synthetic-long", { bodyTextKey: "synthetic/page/long" });
+    const cut = await mail().read("mail_synthetic-long");
+    if (cut.status !== "ready") throw new Error(cut.status);
+    expect(cut.mail.body).toEqual({
+      text: "a".repeat(MAIL_PAGE_LIMITS.textBytes - 1),
+      from: "text",
+      truncated: true,
+      omitted: 0,
+    });
+    // A long HTML part: cut at its own, larger limit.
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/page/long-html",
+      `<p>${"c".repeat(MAIL_PAGE_LIMITS.htmlBytes)}</p><p>Never read.</p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-long-html", {
+      bodyHtmlKey: "synthetic/page/long-html",
+    });
+    const cutHtml = await mail().read("mail_synthetic-long-html");
+    if (cutHtml.status !== "ready") throw new Error(cutHtml.status);
+    expect(cutHtml.mail.body).toMatchObject({ from: "html", truncated: true, omitted: 0 });
+    expect(cutHtml.mail.body!.text).toBe("c".repeat(MAIL_PAGE_LIMITS.htmlBytes - 3));
+
+    // A text part beyond the extractor's budget is kept beside the attachments: the page
+    // counts it and does not list it as an attachment.
+    await insertMail(env.MAIL_CATALOG, "synthetic-text-part", {
+      attachments: [
+        {
+          index: 0,
+          filename: null,
+          mimeType: "text/plain",
+          key: "synthetic/page/text-part",
+          size: 3_000_000,
+          sha256: "c".repeat(64),
+          representation: "mime-body-text-part",
+          charset: "utf-8",
+        },
+        {
+          index: 1,
+          filename: "notes.txt",
+          mimeType: "text/plain",
+          key: "synthetic/page/notes",
+          size: 12,
+          sha256: "d".repeat(64),
+          representation: "mime-decoded-attachment",
+        },
+      ],
+    });
+    expect(await mail().read("mail_synthetic-text-part")).toMatchObject({
+      status: "ready",
+      mail: {
+        body: { text: "", from: "text", truncated: false, omitted: 1 },
+        attachments: [{ name: "notes.txt", type: "text/plain", size: 12 }],
+      },
+    });
+
+    // Neither part: a mail without a body. An empty part: an empty body.
+    await insertMail(env.MAIL_CATALOG, "synthetic-bare");
+    await env.MAIL_ARCHIVE.put("synthetic/page/empty", "");
+    await insertMail(env.MAIL_CATALOG, "synthetic-empty", { bodyTextKey: "synthetic/page/empty" });
+    for (const id of ["mail_synthetic-bare", "mail_synthetic-empty"])
+      // oxlint-disable-next-line no-await-in-loop -- Two reads in a fixed order.
+      expect(await mail().read(id)).toMatchObject({
+        status: "ready",
+        mail: { body: { text: "", from: "text", truncated: false, omitted: 0 } },
+      });
+  });
+
+  it("shows no body that is not the current extraction's, and says when a mail does not exist", async () => {
+    await env.MAIL_ARCHIVE.put("synthetic/page/replaced", "Text of an original that is gone.");
+    const gone = await insertMail(env.MAIL_CATALOG, "synthetic-gone", {
+      bodyTextKey: "synthetic/page/replaced",
+      preview: "Text of an original that is gone.",
+      code: { value: "482913", display: "482913" },
+    });
+    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?")
+      .bind(gone)
+      .run();
+    // The stored part's object is missing.
+    await insertMail(env.MAIL_CATALOG, "synthetic-lost", { bodyTextKey: "synthetic/page/lost" });
+    for (const id of ["mail_synthetic-gone", "mail_synthetic-lost"])
+      // oxlint-disable-next-line no-await-in-loop -- Two reads in a fixed order.
+      expect(await mail().read(id)).toMatchObject({
+        status: "ready",
+        mail: { body: null, code: null },
+      });
+    // Imported mail has a page too, without a routing outcome.
+    await env.MAIL_ARCHIVE.put("synthetic/page/import", "An imported mail.");
+    await insertMail(env.MAIL_CATALOG, "synthetic-import", {
+      sourceKind: "gmail",
+      bodyTextKey: "synthetic/page/import",
+    });
+    expect(await mail().read("mail_synthetic-import")).toMatchObject({
+      status: "ready",
+      mail: { body: { text: "An imported mail." }, outcome: null, code: null },
+    });
+    for (const id of [
+      "mail_synthetic-absent",
+      "synthetic-page",
+      "mail_",
+      "",
+      "mail_a/../b",
+      "x".repeat(500),
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- A handful of reads in a fixed order.
+      expect(await mail().read(id)).toEqual({ status: "not_found" });
+    // Two sources sharing one ID: neither is picked.
+    await insertMail(env.MAIL_CATALOG, "synthetic-shared");
+    await insertMail(env.MAIL_CATALOG, "synthetic-shared", {
+      sourceKind: "gmail",
+      rawKey: "gmail/synthetic/synthetic-shared/raw.eml",
+    });
+    expect(await mail().read("mail_synthetic-shared")).toEqual({ status: "not_found" });
+  });
+
   it("needs the scope that reads mail, and reads nothing without it", async () => {
     const failing = {
       MAIL_ARCHIVE: env.MAIL_ARCHIVE,
@@ -682,14 +893,24 @@ describe("web mail list", () => {
     } as unknown as typeof env;
     const limited: MailPrincipal = { id: reader.id, scopes: ["mail:events"], fromAddresses: [] };
     expect(await webMail(failing, limited, "UTC").list(null)).toEqual({ status: "not_allowed" });
+    expect(await webMail(failing, limited, "UTC").read("mail_synthetic")).toEqual({
+      status: "not_allowed",
+    });
     await expect(listLiveMail(failing, limited, { limit: 1, before: null })).rejects.toEqual(
       new MailReadError("forbidden"),
     );
-    // With the scope the catalog is read, and its failure is a state of the list.
+    await expect(readMailPage(failing, limited, "mail_synthetic")).rejects.toEqual(
+      new MailReadError("forbidden"),
+    );
+    // With the scope the catalog is read, and its failure is a state of the screen.
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(await webMail(failing, reader, "UTC").list(null)).toEqual({ status: "unavailable" });
+    expect(await webMail(failing, reader, "UTC").read("mail_synthetic")).toEqual({
+      status: "unavailable",
+    });
     expect(logged.mock.calls).toEqual([
       [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
+      [JSON.stringify({ event: "web_mail_read_failed", error: "Error" })],
     ]);
     logged.mockRestore();
   });

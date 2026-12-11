@@ -606,7 +606,7 @@ try {
     "Synthetic Sender",
     "Synthetic &lt;b&gt;subject&lt;/b&gt;",
     // The outcome: the result and "model" as icons, each with its word.
-    '<span class="sr-only">Not notified</span></span> <span title="model">',
+    '<span class="sr-only">Not notified</span></span> <span title="model" class="pointer-fine:relative">',
     '<span class="sr-only">model</span></span> policy exclusion</span>',
     "Synthetic preview text.",
     "service@example.invalid",

@@ -14,3 +14,9 @@ export const getMailList = createServerFn({ method: "GET" })
   .handler(({ data }) =>
     requestContext().mail.list(data.page, data.notNotified ? "not_notified" : "all"),
   );
+
+/** One mail for its page; `id` is the `mail_<id>` of the page's address. */
+export const getMail = createServerFn({ method: "GET" })
+  // The Worker checks the ID (src/mail-read.ts); this only keeps its type honest.
+  .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
+  .handler(({ data }) => requestContext().mail.read(data.id));

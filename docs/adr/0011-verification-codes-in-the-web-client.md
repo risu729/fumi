@@ -8,8 +8,8 @@ needs the server, examine that separately"). The design below was reviewed by an
 independent subagent against the code before it went to the owner, and the owner chose
 "推奨案で全部進める" ("go ahead with all the recommended options") on its four choices.
 The extractor, the `mail_previews` storage, the Workflow step and the backfill are
-implemented, and the web client's list rows read the preview and the code; the mail
-page, the SMS rows and the push are not yet. See
+implemented, the web client's list rows read the preview and the code, and the mail
+page reads the code; the SMS rows and the push are not yet. See
 [verification codes](../verification-codes.md).
 Amended on 2026-12-11 by
 [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md): the extracted code is also

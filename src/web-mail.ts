@@ -1,13 +1,20 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
 import * as v from "valibot";
-import { listLiveMail, type MailReadEnvironment, type RoutingRecord } from "./mail-read.ts";
+import {
+  listLiveMail,
+  MailReadError,
+  type MailReadEnvironment,
+  readMailPage,
+  type RoutingRecord,
+} from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type {
   MailListResult,
   MailListRow,
   MailListShow,
   MailOutcome,
+  MailPageResult,
   WebMail,
 } from "./web-context.ts";
 
@@ -31,9 +38,19 @@ const metadataSchema = v.fallback(
     subject: text,
     from: address,
     to: v.fallback(v.array(address), []),
+    cc: v.fallback(v.array(address), []),
   }),
-  { subject: null, from: null, to: [] },
+  { subject: null, from: null, to: [], cc: [] },
 );
+type Addresses = v.InferOutput<typeof metadataSchema>["to"];
+const addresses = (entries: Addresses) =>
+  entries.flatMap((entry) => (entry?.address ? [entry.address] : []));
+// What the extraction stored for an attachment; the name is the sender's.
+const attachmentSchema = v.object({
+  filename: text,
+  mime_type: v.fallback(v.string(), "application/octet-stream"),
+  size: v.fallback(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
+});
 
 // Codes and IDs are fumi's own symbols, but the category and the evidence code pass
 // through the classifier's answer: anything that is not such a symbol reads as missing.
@@ -141,7 +158,7 @@ async function list(
   const mails = found.slice(0, WEB_MAIL_LIMITS.rows);
   const rows = mails.map((mail): MailListRow => {
     const metadata = v.parse(metadataSchema, mail.metadata);
-    const to = metadata.to.flatMap((entry) => (entry?.address ? [entry.address] : []));
+    const to = addresses(metadata.to);
     return {
       id: mail.id,
       receivedAt: mail.received_at,
@@ -161,6 +178,52 @@ async function list(
       found.length > mails.length && last
         ? base64url.encode(JSON.stringify([last.received_at ?? "", last.id]))
         : null,
+    now: now(),
+    timeZone,
+  };
+}
+
+async function read(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  timeZone: string,
+  now: () => number,
+): Promise<MailPageResult> {
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+  let mail: Awaited<ReturnType<typeof readMailPage>>;
+  try {
+    mail = await readMailPage(env, principal, id);
+  } catch (error) {
+    // No such mail, no mail ID at all, or two sources sharing the ID.
+    if (
+      error instanceof MailReadError &&
+      ["message_not_found", "invalid_message_id", "message_conflict"].includes(error.code)
+    )
+      return { status: "not_found" };
+    throw error;
+  }
+  const metadata = v.parse(metadataSchema, mail.metadata);
+  return {
+    status: "ready",
+    mail: {
+      id: mail.id,
+      receivedAt: mail.received_at,
+      from:
+        metadata.from && (metadata.from.name || metadata.from.address)
+          ? { name: metadata.from.name || null, address: metadata.from.address || null }
+          : null,
+      to: addresses(metadata.to),
+      cc: addresses(metadata.cc),
+      subject: metadata.subject,
+      code: mail.code,
+      outcome: mail.routing ? mailOutcome(mail.routing) : null,
+      body: mail.body,
+      attachments: mail.attachments.map((entry) => {
+        const { filename, mime_type: type, size } = v.parse(attachmentSchema, entry);
+        return { name: filename, type, size };
+      }),
+    },
     now: now(),
     timeZone,
   };
@@ -194,6 +257,20 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_list_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async read(id) {
+      try {
+        return await read(env, principal, id, timeZone, now);
+      } catch (error) {
+        // As above: a state for the screen, the error's name for the log.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_read_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );

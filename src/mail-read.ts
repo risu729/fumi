@@ -1,5 +1,7 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { readVerified } from "./attachment-conversion-io.ts";
+import { htmlToText } from "./html-text.ts";
+import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 import { decodeWords } from "postal-mime";
 import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./mail-identity.ts";
@@ -50,6 +52,7 @@ interface MailRow {
   attachments_json: string | null;
   body_json_key: string | null;
   body_text_key: string | null;
+  body_html_key: string | null;
   extraction_current: 0 | 1;
   copy_group_id?: string | null;
   copies?: number;
@@ -87,6 +90,7 @@ const MAIL_COLUMNS = `s.external_id,s.raw_key,s.received_at,s.raw_size,s.source_
  CASE WHEN s.source_kind='email_routing' AND json_valid(s.receipt_snapshot)
    THEN json_extract(s.receipt_snapshot,'$.forward.reason') END AS forward_reason,
  e.status,e.failure_code,e.metadata_json,e.attachments_json,e.body_json_key,e.body_text_key,
+ e.body_html_key,
  CASE WHEN ${CURRENT_EXTRACTION_SQL} THEN 1 ELSE 0 END AS extraction_current,
  hi.subject AS header_subject,hi.from_address AS header_from,hi.to_json AS header_to_json,
  hi.header_date,hi.message_id AS header_message_id,
@@ -941,6 +945,54 @@ export interface RoutingRecord {
   owner: string | null;
 }
 /**
+ * What the web client shows beside a mail: the preview and verification code of its
+ * current extraction, and the routing dispatch's record. Only the classification is
+ * read from a lane's payload, never the mail fields it grants. The job counts only when
+ * it was decided for the bytes held now. Mail that is not live has none of these rows.
+ */
+const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
+       pv.code_display AS list_code_display,j.state AS job_state,
+       j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,a.state AS action_state,
+       a.rule_id AS action_rule_id,
+       json_extract(a.payload_json,'$.classification.category') AS action_category,
+       json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
+       (SELECT substr(o.lane,7) FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
+         AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled' ORDER BY o.lane LIMIT 1) AS owner`;
+const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
+       AND ${CURRENT_EXTRACTION_SQL}
+     LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
+     LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'`;
+type WebRow = MailRow & {
+  list_preview: string | null;
+  list_code_value: string | null;
+  list_code_display: string | null;
+  job_state: string | null;
+} & Omit<RoutingRecord, "state">;
+function webFields(row: WebRow) {
+  return {
+    preview: row.list_preview,
+    // Both or neither (a check of `mail_previews`).
+    code:
+      row.list_code_value === null || row.list_code_display === null
+        ? null
+        : { value: row.list_code_value, display: row.list_code_display },
+    routing:
+      row.job_state === null
+        ? null
+        : ({
+            state: row.job_state,
+            job_failure_code: row.job_failure_code,
+            job_rule_id: row.job_rule_id,
+            action_state: row.action_state,
+            action_rule_id: row.action_rule_id,
+            action_category: row.action_category,
+            action_evidence: row.action_evidence,
+            owner: row.owner,
+          } satisfies RoutingRecord),
+  };
+}
+
+/**
  * Live mail (`email_routing` originals) newest first, one row per original, for the web
  * client's list. `before` is the time and ID of the last row of the page before.
  *
@@ -964,21 +1016,9 @@ export async function listLiveMail(
   requireRead(principal);
   const { before } = args;
   const { results } = await env.MAIL_CATALOG.prepare(
-    // Only the classification is read from a lane's payload, never the mail fields it
-    // grants. The job counts only when it was decided for the bytes held now.
-    `SELECT ${MAIL_COLUMNS},pv.preview AS list_preview,pv.code_value AS list_code_value,
-       pv.code_display AS list_code_display,j.state AS job_state,
-       j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,a.state AS action_state,
-       a.rule_id AS action_rule_id,
-       json_extract(a.payload_json,'$.classification.category') AS action_category,
-       json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
-       (SELECT substr(o.lane,7) FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
-         AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled' ORDER BY o.lane LIMIT 1) AS owner
+    `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS}
      FROM archive_sources s INDEXED BY archive_sources_search_kind_order ${MAIL_JOINS}
-     LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
-       AND ${CURRENT_EXTRACTION_SQL}
-     LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
-     LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'
+     ${WEB_JOINS}
      WHERE s.source_kind='email_routing'${
        // The first bound on the time lets the walk start in the index; the second places
        // it among rows of the same time.
@@ -997,36 +1037,58 @@ export async function listLiveMail(
      ORDER BY ${NEWEST_FIRST} LIMIT ?`,
   )
     .bind(...(before ? [before.time, before.time, externalId(before.id)] : []), args.limit)
-    .all<
-      MailRow & {
-        list_preview: string | null;
-        list_code_value: string | null;
-        list_code_display: string | null;
-        job_state: string | null;
-      } & Omit<RoutingRecord, "state">
-    >();
-  return results.map((row) => ({
-    ...summary(row),
-    preview: row.list_preview,
-    // Both or neither (a check of `mail_previews`).
-    code:
-      row.list_code_value === null || row.list_code_display === null
-        ? null
-        : { value: row.list_code_value, display: row.list_code_display },
-    routing:
-      row.job_state === null
-        ? null
-        : ({
-            state: row.job_state,
-            job_failure_code: row.job_failure_code,
-            job_rule_id: row.job_rule_id,
-            action_state: row.action_state,
-            action_rule_id: row.action_rule_id,
-            action_category: row.action_category,
-            action_evidence: row.action_evidence,
-            owner: row.owner,
-          } satisfies RoutingRecord),
-  }));
+    .all<WebRow>();
+  return results.map((row) => ({ ...summary(row), ...webFields(row) }));
+}
+
+/** Bytes of a body the web client's mail page reads: the text part, or else the HTML. */
+export const MAIL_PAGE_LIMITS = { textBytes: 256 * 1024, htmlBytes: 512 * 1024 } as const;
+/**
+ * One mail for the web client's mail page: the list's fields, the attachments' names
+ * and the body as text. `body.from` says where the text came from: the mail's text
+ * part, or its HTML part read as text when it has no text part. `body` is null while
+ * no current extraction exists or its stored part is missing. Body text parts beyond the
+ * extractor's budget are kept beside the attachments (`mime-body-text-part`): they are
+ * no attachments here, and `body.omitted` counts them.
+ */
+export async function readMailPage(env: MailReadEnvironment, principal: MailPrincipal, id: string) {
+  requireRead(principal);
+  const row = await sourceRow<WebRow>(
+    env,
+    `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}`,
+    id,
+  );
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
+  const textParts = entries.filter((entry) => entry.representation === "mime-body-text-part");
+  const attachments = entries
+    .filter((entry) => !textParts.includes(entry))
+    .map((entry) => ({ filename: entry.filename, mime_type: entry.mimeType, size: entry.size }));
+  type Body = { text: string; from: "text" | "html"; truncated: boolean; omitted: number };
+  let body: Body | null = null;
+  if (extractionCurrent(row)) {
+    const omitted = textParts.length;
+    if (row.body_text_key) {
+      const part = await objectPrefix(
+        env.MAIL_ARCHIVE,
+        row.body_text_key,
+        MAIL_PAGE_LIMITS.textBytes,
+      );
+      body = part && { ...part, from: "text", omitted };
+    } else if (row.body_html_key) {
+      const part = await objectPrefix(
+        env.MAIL_ARCHIVE,
+        row.body_html_key,
+        MAIL_PAGE_LIMITS.htmlBytes,
+      );
+      body = part && {
+        text: htmlToText(part.text),
+        from: "html",
+        truncated: part.truncated,
+        omitted,
+      };
+    } else body = { text: "", from: "text", truncated: false, omitted };
+  }
+  return { ...summary(row), ...webFields(row), attachments, body };
 }
 
 export async function searchMail(

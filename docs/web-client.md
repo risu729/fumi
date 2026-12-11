@@ -8,12 +8,13 @@ is implemented. The order of the remaining work is in the
 
 ## Status
 
-Implemented: the build, the [mail list](#mail-list) at `/`, the settings screen at
+Implemented: the build, the [mail list](#mail-list) at `/`, the
+[mail page](#mail-page) at `/m/<id>` with the body as text, the settings screen at
 `/settings` (the signed-in identity, its scopes and
 [notifications](#notifications) up to a test notification), the web app manifest, the
 icons and the service worker.
 
-Not implemented: the mail page, mail HTML, search, attachments, the date range and To
+Not implemented: mail HTML, search, attachment download, the date range and To
 address filters of the list, sending, and any notification about mail.
 
 ## Requests
@@ -169,8 +170,11 @@ A row, as the server function returns it:
   HTML and the browser's agree. A browser that does not know the zone writes UTC: its
   text then differs from the server's, and React renders the screen again in the
   browser.
-- **Not yet.** A row is not a link: the mail page does not exist. The date range and To
-  address filters are later roadmap items.
+- **Link.** The sender, subject and preview of a row are a link to the
+  [mail page](#mail-page), and its `::after` covers the whole row, so a click anywhere
+  on the row opens the mail, except on the copy button and, with a mouse, on the icons,
+  which lie above the link for their tooltips.
+- **Not yet.** The date range and To address filters are later roadmap items.
 
 ### Outcome
 
@@ -263,6 +267,58 @@ failed mail, and mail without an outcome.
   the last one, reads on to the oldest live mail, in one query and without a cap: the
   notified mail older than the oldest mail that was not notified.
 
+## Mail page
+
+`/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`, `web/routes/m.$id.tsx`):
+its subject, the sender's name and address, the full time, the verification code with
+its copy button, the outcome line of its row with the first To address and how many
+further To and Cc addresses there are, the body as text, and the attachments' names and
+sizes. The window's title is the subject. The page reads any mail ID the MCP tools read,
+imported mail too; that mail has no code or outcome.
+
+- **Body.** The extraction's text part, or, for mail with only an HTML part, that part
+  read as text by `htmlToText` (the reader of the list's preview), with the note "Shown
+  as text; the mail is written in HTML." The text is the sender's and is written as
+  text, never as markup: links in it are not links. At most 256 KiB of the text part and
+  512 KiB of the HTML part are read (`MAIL_PAGE_LIMITS`), from the start of the stored
+  object, and a longer mail says "The mail is longer than what is shown here." Mail
+  without a current extraction, or whose stored part is missing, says "The body of this
+  mail is not available." Mail HTML in a sandboxed frame comes in a later part of the
+  roadmap ([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)).
+- **Text kept beside the attachments.** A body text part beyond the extractor's budget
+  is stored beside the attachments (`representation: "mime-body-text-part"`, in its
+  declared charset). The page does not list it as an attachment and does not read it:
+  `body.omitted` counts such parts, and the page says "The text of this mail is too
+  large to show here." (or "Part of the text …" when other text is shown).
+- **Attachments.** Name (or "(no name)"), with a paperclip icon in place of the word
+  "Attachment", and size in decimal units (`48 kB`). They cannot be opened yet.
+- **Back.** An arrow at the top, named "Back to the mail list", goes to `/`. The "Mail"
+  place of the navigation stays marked while a mail is open.
+- **Failures.** Without `mail:read`: "This sign-in may not read mail." An ID that names
+  no mail, is no mail ID, or is shared by two stored mails (`message_conflict`, which
+  the MCP tools refuse too): "There is no such mail." When the Worker cannot read it:
+  "The mail could not be loaded. Reload to try again.", and the log has
+  `web_mail_read_failed` with the error's name only.
+
+A mail, as the server function returns it:
+
+```json
+{
+  "id": "mail_<id>",
+  "receivedAt": "2026-12-11T06:30:00.000Z",
+  "from": { "name": "Example Code Host", "address": "noreply@example.invalid" },
+  "to": ["codehost@example.invalid"],
+  "cc": [],
+  "subject": "[Example] Please verify your device",
+  "code": { "value": "482913", "display": "G-482913" },
+  "outcome": { "result": "notified", "by": "rule", "rule": "synthetic-sign-in",
+    "category": "security", "owner": null, "reason": null },
+  "body": { "text": "Hey synthetic-user! …", "from": "text", "truncated": false,
+    "omitted": 0 },
+  "attachments": [{ "name": "report.pdf", "type": "application/pdf", "size": 48213 }]
+}
+```
+
 ## Notifications
 
 Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser and
@@ -325,7 +381,7 @@ on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share). `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-push.ts` | The Worker's side. |
 
@@ -347,7 +403,10 @@ The text is English. Colours follow the system's light or dark setting
   escaping of the identity text and of a mail's sender, subject, recipient, preview and
   code, one copy button for each mail with a code, the outcome line's words, which
   icon stands for each word and which words stay on screen,
-  which of "All" and "Not notified" is marked as shown,
+  which of "All" and "Not notified" is marked as shown, the link of each row to its mail
+  page, the copy button lying above the row's link, the mail page's escaping, time,
+  outcome line, attachments, HTML-only note and marked place,
+  and its answers for no such mail, no scope and a failed read,
   cache headers, the server function's header checks, also under encoded spellings of
   its path, and no redirect to another host.
 - `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
@@ -356,6 +415,10 @@ The text is English. Colours follow the system's light or dark setting
   outcome of every recorded state (also a lane settled before its job, a job for other
   bytes, an import sharing the ID, and classifier's words and IDs that are no symbols),
   which of those the "Not notified" list keeps, its pages and the catalog rows it reads,
+  the mail page's fields, body (text part, HTML part read as text, the cuts at both
+  limits, empty and missing parts, text parts kept beside the attachments, no current
+  extraction) and attachments, its answers
+  for imported mail and IDs that name no mail,
   the header fields of a mail without an extraction, one row per original, metadata of
   unexpected shapes, paging (also across mail of equal or missing times), refused
   positions, that the catalog rows read for a page do not grow with the catalog or with
@@ -381,7 +444,11 @@ The text is English. Colours follow the system's light or dark setting
   rows, its second page and back to "All"), "Older mail" and back, a reload of an older
   page, a `before` that is not text, that mail arriving while the list is open shows
   when the window comes back to the front, that the rows stay when that read fails, and
-  the message and "Try again" when "Refresh" fails. On the settings screen it checks
+  the message and "Try again" when "Refresh" fails. On the mail page it checks that a
+  click on a row's last line opens it, the outcome line, the body, the copy button, the
+  marked place, the back arrow, a mail in HTML only (its note, its text, the title its
+  script would have changed, its Cc count, its attachments), a reload and an ID that
+  names no mail. On the settings screen it checks
   that a device stored meanwhile shows when the screen is opened again, that the test
   button then reaches the push service's stand-in, and that an action updates the count.
   Nothing in `mise run ci` covers the checks of this paragraph. The task fails on a

@@ -357,6 +357,150 @@ describe("web client", () => {
     await clearMail(env.MAIL_CATALOG);
   });
 
+  it("renders a mail's page on the Worker, and links each row of the list to it", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const markup = '"><img/src=x/onerror=alert(1)><script>alert(2)</script>';
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/text",
+      `First line.\n  An indented line ${markup}\n</p></main><script>alert(3)</script>\nhttps://example.invalid/a?b=1&c=2`,
+    );
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-page", {
+      receivedAt: "2026-12-11T06:30:00.000Z",
+      metadata: {
+        subject: `Subject ${markup}`,
+        from: { name: `Sender ${markup}`, address: `from${markup}@example.invalid` },
+        to: [
+          { name: "", address: `to${markup}@example.invalid` },
+          { name: "", address: "second@example.invalid" },
+        ],
+        cc: [{ name: "", address: "copy@example.invalid" }],
+      },
+      preview: "First line.",
+      code: { value: "236213", display: "L-236213" },
+      bodyTextKey: "synthetic/web-app/text",
+      attachments: [
+        {
+          index: 0,
+          filename: `file ${markup}.pdf`,
+          mimeType: "application/pdf",
+          key: "synthetic/web-app/attachment",
+          size: 48_213,
+          sha256: "b".repeat(64),
+        },
+      ],
+    });
+    await insertOutcome(env.MAIL_CATALOG, key, {
+      state: "ignored",
+      failureCode: "model_policy_exclusion",
+    });
+    const { response, text } = await send("/m/mail_synthetic-page", { as: "reader" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const nonce = /'nonce-([^']+)'/.exec(response.headers.get("content-security-policy")!)![1];
+    // The mail's text is in the HTML and in the data React reads, never as markup.
+    expect(text).not.toContain("<img/src=x");
+    expect(text).not.toContain("<script>alert(");
+    for (const script of text.matchAll(/<script\b[^>]*>/gi))
+      expect(script[0]).toContain(`nonce="${nonce}"`);
+    const said = await spoken(text);
+    for (const shown of [
+      // Character references stay as the page wrote them.
+      "Subject &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;",
+      "Sender &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt; from&quot;",
+      "11 Dec 2026, 06:30",
+      "L-236213",
+      "Not notified model policy exclusionTo to&quot;&gt;",
+      "@example.invalid and 2 more",
+      "First line.\n  An indented line &quot;&gt;&lt;img",
+      "https://example.invalid/a?b=1&amp;c=2",
+      ".pdf48 kB",
+    ])
+      expect(said).toContain(shown);
+    // The copy button lies above the row's link on the list; here it is the same part.
+    expect(text).toMatch(
+      /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
+    );
+    expect(text).toContain('aria-label="Back to the mail list"');
+    // The place of the app a mail belongs to stays marked, and only it.
+    expect(
+      await Promise.all(
+        [...text.matchAll(/<a\b[^>]*aria-current="[^"]+"[^>]*>(.*?)<\/a>/gs)].map((match) =>
+          spoken(match[1]!),
+        ),
+      ),
+    ).toEqual(["Mail"]);
+    // The list's row is the link to this page.
+    const list = await send("/", { as: "reader" });
+    expect(list.text).toContain('href="/m/mail_synthetic-page"');
+    expect(list.text).toMatch(
+      /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
+    );
+
+    // An HTML-only mail is shown as text until its HTML has a frame, and says so.
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/html",
+      "<p>Your order <b>shipped</b>.</p><img src=https://example.invalid/pixel.png>",
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-html", { bodyHtmlKey: "synthetic/web-app/html" });
+    const html = await send("/m/mail_synthetic-html", { as: "reader" });
+    expect(await spoken(html.text)).toContain("Your order shipped.");
+    expect(html.text).toContain("Shown as text; the mail is written in HTML.");
+    expect(html.text).not.toContain("pixel.png");
+    expect(text).not.toContain("Shown as text");
+    expect(text).not.toContain("too large to show");
+
+    // A text part too large for the body: a note instead of "no text" and an attachment.
+    await insertMail(env.MAIL_CATALOG, "synthetic-text-part", {
+      attachments: [
+        {
+          index: 0,
+          filename: null,
+          mimeType: "text/plain",
+          key: "synthetic/web-app/text-part",
+          size: 3_000_000,
+          sha256: "c".repeat(64),
+          representation: "mime-body-text-part",
+        },
+      ],
+    });
+    const large = await send("/m/mail_synthetic-text-part", { as: "reader" });
+    expect(large.text).toContain("The text of this mail is too large to show here.");
+    expect(large.text).not.toContain("This mail has no text.");
+    expect(large.text).not.toContain("(no name)");
+
+    // No such mail, an ID that is none, and a sign-in that cannot read mail.
+    for (const path of ["/m/mail_synthetic-absent", "/m/synthetic", "/m/mail_%3Cb%3E"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Three requests in a fixed order.
+      const absent = await send(path, { as: "reader" });
+      expect([path, absent.response.status]).toEqual([path, 200]);
+      expect(absent.text).toContain("There is no such mail.");
+    }
+    const limited = await send("/m/mail_synthetic-page", { as: "events" });
+    expect(limited.text).toContain("This sign-in may not read mail.");
+    expect(limited.text).not.toContain("First line.");
+
+    // When the catalog cannot be read, the page says so and sends none of the error.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failed = await send("/m/mail_synthetic-page", {
+      as: "reader",
+      with: {
+        MAIL_CATALOG: {
+          prepare() {
+            throw new Error("Synthetic D1 failure");
+          },
+        } as unknown as D1Database,
+      },
+    });
+    expect(logged.mock.calls).toContainEqual([
+      JSON.stringify({ event: "web_mail_read_failed", error: "Error" }),
+    ]);
+    logged.mockRestore();
+    expect(failed.response.status).toBe(200);
+    expect(failed.text).toContain("The mail could not be loaded. Reload to try again.");
+    expect(failed.text).not.toContain("Synthetic D1 failure");
+    await clearMail(env.MAIL_CATALOG);
+  });
+
   it("serves files with cache headers that fit their names", async () => {
     const hashed = await send("/assets/app-synthetic.css", { as: "reader" });
     expect(hashed.response.status).toBe(200);
