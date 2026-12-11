@@ -128,8 +128,6 @@ function position(page: string): { time: string; id: string } | null {
   }
 }
 
-/** The outcome with the readable label the active rules give its rule, if any. */
-
 type Listed = Awaited<ReturnType<typeof listLiveMail>>[number];
 /** A mail as a row of the list or of search results shows it. */
 function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailListRow {

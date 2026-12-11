@@ -9,6 +9,7 @@ import {
   MailReadError,
   readMail,
   readMailDownload,
+  ruleLabelReader,
   readMailHtml,
   readMailInline,
   readMailPage,
@@ -493,9 +494,32 @@ describe("web mail list", () => {
         expect(await readMail(env, reader, "mail_synthetic-labelled", format)).toMatchObject({
           routing_outcome: outcome,
         });
-      expect(await readMail(env, reader, "mail_synthetic-labelled", "minimal")).not.toHaveProperty(
-        "routing_outcome",
-      );
+      for (const format of ["minimal", "raw"] as const)
+        expect(
+          // oxlint-disable-next-line no-await-in-loop -- Two formats of one mail.
+          await readMail(env, reader, "mail_synthetic-labelled", format),
+        ).not.toHaveProperty("routing_outcome");
+      // One request reads the rules' labels once, whatever number of mail it reads.
+      const reads = vi.spyOn(env.MAIL_ARCHIVE, "get");
+      const labels = ruleLabelReader(env.MAIL_ARCHIVE);
+      for (const id of ["mail_synthetic-labelled", "mail_synthetic-removed"])
+        // oxlint-disable-next-line no-await-in-loop -- Two mail of one request.
+        await readMail(env, reader, id, "metadata", undefined, labels);
+      expect(reads.mock.calls.filter(([key]) => key === DISPATCH_CONFIG_KEY)).toHaveLength(1);
+      reads.mockRestore();
+      // Imported mail has none, whatever its key's records say.
+      const imported = await insertMail(env.MAIL_CATALOG, "synthetic-imported", {
+        sourceKind: "gmail",
+        receivedAt: new Date(now - 3_600_000).toISOString(),
+      });
+      await insertOutcome(env.MAIL_CATALOG, imported, {
+        state: "ignored",
+        failureCode: "static_rule",
+        ruleId: "synthetic-sign-in",
+      });
+      expect(await readMail(env, reader, "mail_synthetic-imported", "metadata")).toMatchObject({
+        routing_outcome: null,
+      });
       expect(await readMail(env, reader, "mail_synthetic-removed", "metadata")).toMatchObject({
         routing_outcome: { rule: "synthetic-removed", label: null },
       });

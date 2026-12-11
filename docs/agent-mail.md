@@ -54,7 +54,10 @@ below; it grants no mail read or send. Without it, `mail:read` still shows the
 [outcome of each live mail](web-client.md#outcome) in the web client's list: whether it
 was notified, the deciding rule's label or ID or the classifier's reason code, the
 category and the owner plugin's ID, but no rule's expression and no policy text (owner,
-2026-12-09 16:44 UTC). The candidate rule change tools need `mail:routing:write` in
+2026-12-09 16:44 UTC). The MCP `read_email`, `batch_read_email` and `read_email_thread`
+tools return the same outcome as `routing_outcome` to any `mail:read` principal, service
+principals included (2026-12-11, with the owner's ask that the MCP read show what the
+mail page shows). The candidate rule change tools need `mail:routing:write` in
 addition to `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants
 only the [SMS](sms.md) tools and the last SMS time in `get_profile`; no mail scope
 grants SMS, and `sms:read` grants no mail. Deploy a release that knows a new scope
@@ -93,8 +96,8 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `sms:read`, `sms.last_received_at` |
 | `search_emails`, `search_email_ids` | Archived mail and the caller's own [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations |
-| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from) and `envelope_from` (the SMTP envelope sender) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: notified, not notified, an owner took it, held, pending or failed, who decided, the rule's ID and label, the category or reason; null for imported mail and before the routing decided) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation) |
-| `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies` |
+| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from) and `envelope_from` (the SMTP envelope sender) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: notified, not notified, an owner took it, held, pending or failed, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation) |
+| `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies`; each message as `read_email` full has it (`authentication`, `envelope_from`, `routing_outcome`), without `conversation` |
 | `read_attachment` | Parent message plus attachment ID; authenticated download |
 | `preview_email` | Validate without sending |
 | `upload_attachment`, `copy_attachment` | Stage new bytes or copy a verified archived part |

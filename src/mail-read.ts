@@ -273,15 +273,25 @@ async function receipt(row: MailRow, authentication: Promise<MailAuth | null>) {
   return { envelope_from: row.envelope_from, authentication: await authentication };
 }
 /**
- * What the routing did with a live mail, as the web client's list says it (the owner,
- * 2026-12-11 15:33 UTC: the MCP read shows how fumi handled the mail too): no match
- * expression, so `mail:read` sees it. Null for imported mail and before the routing ran.
+ * The active rules' labels, read at most once for all the mail of one request, and only
+ * when a mail needs them. Never rejects (`readRuleLabels`).
  */
-async function routingOutcome(env: MailReadEnvironment, row: WebRow) {
-  const { routing } = webFields(row);
-  const outcome = routing ? mailOutcome(routing) : null;
+export function ruleLabelReader(bucket: R2Bucket) {
+  let labels: Promise<Map<string, string>> | undefined;
+  return () => (labels ??= readRuleLabels(bucket));
+}
+export type RuleLabels = ReturnType<typeof ruleLabelReader>;
+/**
+ * What the routing did with a live mail, as the web client's list says it: no match
+ * expression, so `mail:read` sees it. Null for imported mail and while no job exists,
+ * or when the record says nothing (`mailOutcome`). Never rejects.
+ */
+async function routingOutcome(row: RoutingRow, labels: RuleLabels) {
+  if (row.source_kind !== "email_routing") return null;
+  const record = routingRecord(row);
+  const outcome = record ? mailOutcome(record) : null;
   // The labels are read only for an outcome a rule decided.
-  return outcome?.rule ? labelled(outcome, await readRuleLabels(env.MAIL_ARCHIVE)) : outcome;
+  return outcome?.rule ? labelled(outcome, await labels()) : outcome;
 }
 export async function readMail(
   env: MailReadEnvironment,
@@ -289,30 +299,31 @@ export async function readMail(
   id: string,
   format: "full" | "minimal" | "metadata" | "raw" = "full",
   base = "https://fumi.invalid",
+  labels: RuleLabels = ruleLabelReader(env.MAIL_ARCHIVE),
 ) {
   requireRead(principal);
+  if (format === "minimal" || format === "raw") {
+    const data = summary(await mailRow(env, id));
+    return format === "minimal"
+      ? { ...data, metadata: undefined, metadata_source: undefined }
+      : { ...data, raw: { file_uri: resourceUri(base, id, "raw"), inline: false } };
+  }
   // Full and metadata also say what the routing did, from the list's columns.
-  const row =
-    format === "full" || format === "metadata"
-      ? await sourceRow<WebRow>(
-          env,
-          `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}`,
-          id,
-        )
-      : await mailRow(env, id);
+  const row = await sourceRow<RoutingRow>(
+    env,
+    `SELECT ${MAIL_COLUMNS},${ROUTING_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${ROUTING_JOINS}`,
+    id,
+  );
   const data = summary(row);
-  if (format === "minimal") return { ...data, metadata: undefined, metadata_source: undefined };
+  // Read beside the body; they never reject.
+  const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
+  const outcome = routingOutcome(row, labels);
   if (format === "metadata")
     return {
       ...data,
-      ...(await receipt(row, readMailAuth(env.MAIL_ARCHIVE, row))),
-      routing_outcome: await routingOutcome(env, row as WebRow),
+      ...(await receipt(row, authentication)),
+      routing_outcome: await outcome,
     };
-  if (format === "raw")
-    return { ...data, raw: { file_uri: resourceUri(base, id, "raw"), inline: false } };
-  // Read beside the body; they never reject.
-  const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
-  const outcome = routingOutcome(env, row as WebRow);
   const attachmentRows = row.attachments_json
     ? (JSON.parse(row.attachments_json) as Attachment[])
     : [];
@@ -1010,24 +1021,27 @@ export interface RoutingRecord {
  * read from a lane's payload, never the mail fields it grants. The job counts only when
  * it was decided for the bytes held now. Mail that is not live has none of these rows.
  */
-const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
-       pv.code_display AS list_code_display,j.state AS job_state,
+/** The routing dispatch's record of a mail, as `mail:read` may see it (`mailOutcome`). */
+const ROUTING_COLUMNS = `j.state AS job_state,
        j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,a.state AS action_state,
        a.rule_id AS action_rule_id,
        json_extract(a.payload_json,'$.classification.category') AS action_category,
        json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
        (SELECT substr(o.lane,7) FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
          AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled' ORDER BY o.lane LIMIT 1) AS owner`;
+const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
+     LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'`;
+const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
+       pv.code_display AS list_code_display,${ROUTING_COLUMNS}`;
 const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
        AND ${CURRENT_EXTRACTION_SQL}
-     LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
-     LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'`;
-type WebRow = MailRow & {
+     ${ROUTING_JOINS}`;
+type RoutingRow = MailRow & { job_state: string | null } & Omit<RoutingRecord, "state">;
+type WebRow = RoutingRow & {
   list_preview: string | null;
   list_code_value: string | null;
   list_code_display: string | null;
-  job_state: string | null;
-} & Omit<RoutingRecord, "state">;
+};
 /**
  * The attachments a reader sees as files: the extraction's parts but the body's own
  * text parts and the images the HTML shows from a `Content-ID` without a file name.
@@ -1040,6 +1054,21 @@ function fileCount(row: WebRow) {
       !(entry.filename === null && entry.contentId && entry.mimeType.startsWith("image/")),
   ).length;
 }
+/** The routing dispatch's record of a mail, or null while it has no job. */
+function routingRecord(row: RoutingRow): RoutingRecord | null {
+  return row.job_state === null
+    ? null
+    : {
+        state: row.job_state,
+        job_failure_code: row.job_failure_code,
+        job_rule_id: row.job_rule_id,
+        action_state: row.action_state,
+        action_rule_id: row.action_rule_id,
+        action_category: row.action_category,
+        action_evidence: row.action_evidence,
+        owner: row.owner,
+      };
+}
 function webFields(row: WebRow) {
   return {
     preview: row.list_preview,
@@ -1049,19 +1078,7 @@ function webFields(row: WebRow) {
       row.list_code_value === null || row.list_code_display === null
         ? null
         : { value: row.list_code_value, display: row.list_code_display },
-    routing:
-      row.job_state === null
-        ? null
-        : ({
-            state: row.job_state,
-            job_failure_code: row.job_failure_code,
-            job_rule_id: row.job_rule_id,
-            action_state: row.action_state,
-            action_rule_id: row.action_rule_id,
-            action_category: row.action_category,
-            action_evidence: row.action_evidence,
-            owner: row.owner,
-          } satisfies RoutingRecord),
+    routing: routingRecord(row),
   };
 }
 
@@ -1689,10 +1706,11 @@ export async function readMailThread(
             .all<MailRow>()
         ).results;
   const messages = [];
+  const labels = ruleLabelReader(env.MAIL_ARCHIVE);
   for (const item of rows.slice(0, limit).reverse()) {
     messages.push({
       // oxlint-disable-next-line no-await-in-loop -- Parse at most one bounded body at a time; retain only truncated results.
-      ...(await readMail(env, principal, inboundMessageId(item.external_id), "full", base)),
+      ...(await readMail(env, principal, inboundMessageId(item.external_id), "full", base, labels)),
       ...copyFields(item),
     });
   }
