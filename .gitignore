@@ -22,3 +22,4 @@ mise.local.lock
 *.log
 data/
 work/
+.tanstack/

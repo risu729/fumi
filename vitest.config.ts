@@ -1,8 +1,13 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { start } from "./vite.config.ts";
 
 export default defineConfig({
   plugins: [
+    // src/http.ts imports the web client, which needs Start's virtual modules.
+    start(),
+    react(),
     cloudflareTest({
       config: "./cloudflare.config.ts",
       remoteBindings: false,
@@ -24,6 +29,11 @@ export default defineConfig({
     }),
   ],
   test: {
+    // Start's virtual modules differ between a first and a cached run, and a cached run
+    // fails to load them.
+    fsModuleCache: false,
+    // The build replaces this name with the plugin's serverFns.base; Vitest does not.
+    env: { TSS_SERVER_FN_BASE: "/api/web/fn/" },
     include: ["test/**/*.test.ts"],
     // MIME/Gmail files allocate bounded raw buffers and isolated D1 runtimes.
     // Avoid competing file runtimes while retaining every case and its deadline.

@@ -102,6 +102,7 @@ Agent API and outbound mail:
 
 Web client:
 
+- [Web client](web-client.md)
 - [Verification codes](verification-codes.md)
 
 Routing:

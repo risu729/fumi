@@ -431,11 +431,16 @@ is Android and verification codes arrive by Web Push.
 - [x] Hono: route `src/http.ts` through a Hono 5 app with the same paths, checks, status
       codes and error bodies. No client code. One difference: a HEAD answer no longer
       carries the JSON error as a body object (HTTP never sent it).
-- [ ] First client PR: TanStack Start in the build, loaded by a dynamic import; pages
+- [x] First client PR: TanStack Start in the build, loaded by a dynamic import; pages
       and files behind the Access JWT check; one server-rendered page with the nonce
       Content Security Policy; the build, Vitest and `test/artifact.mjs` changes ADR
-      0013 lists; lint; the screenshot task; the manifest, the service worker and one
-      test push to the phone.
+      0013 lists; lint; the screenshot task; the manifest and the service worker
+      ([web client](web-client.md)).
+- [ ] Open the deployed page with a real Access sign-in on the laptop and the phone, and
+      install it on the phone. ADR 0013 placed one test push to the phone in the first
+      client PR; it moves to D, which stores the subscription and holds the VAPID keys a
+      push needs (order changed while implementing on 2026-12-11, to be confirmed by
+      the owner).
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,

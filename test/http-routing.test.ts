@@ -4,8 +4,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
 import { MAIL_SCOPES } from "../src/principal.ts";
 
-// The order of the checks in src/http.ts is part of the contract: unknown path, then
-// origin, then Access JWT and grant, then the route's own method and scope checks.
+// The order of the checks in src/http.ts is part of the contract: unknown path under the
+// API's own paths, then origin, then Access JWT and grant, then the route's own method and
+// scope checks. Every path outside the API belongs to the web client (test/web-app.test.ts).
 const origin = "https://mail.example.invalid";
 const issuer = "https://synthetic.cloudflareaccess.com";
 const settings = {
@@ -38,15 +39,10 @@ const withJwt = [
 ];
 const withoutJwt = ["/api/uploads/", "/api/uploads/token", "/api/uploads/a/b", "/api/sms/ingest"];
 const unknown = [
-  "/",
   "/api",
   "/api/",
-  "/MCP",
   "/mcp/",
   "/mcp/x",
-  "/%6Dcp",
-  "/mcp%2F",
-  "//mcp",
   "/api/mail",
   "/api/uploads",
   "/api/%75ploads/token",
@@ -59,8 +55,11 @@ const unknown = [
   "/api/admin/archive/repair/x",
   "/api/admin/routing",
   "/api/admin/gmail-import",
+  "/api/webx",
   "/.well-known/oauth-protected-resource",
 ];
+// Not the API's paths: the web client answers them, after the same origin and JWT checks.
+const web = ["/", "/MCP", "/%6Dcp", "/mcp%2F", "//mcp", "/apix", "/api/web/", "/api/web/fn/x"];
 
 const tokens: Record<string, string> = { malformed: "not-a-token" };
 let jwks: { mockRestore(): void };
@@ -138,7 +137,7 @@ async function expectError(
 const everyMethod = (sent: Sent = {}) => methods.map((method) => ({ ...sent, method }));
 
 describe("HTTP routing", () => {
-  it("answers an unknown path with 404 before it looks at the origin or the JWT", async () => {
+  it("answers an unknown API path with 404 before it looks at the origin or the JWT", async () => {
     await expectError(
       unknown,
       [
@@ -160,7 +159,7 @@ describe("HTTP routing", () => {
 
   it("refuses another host or a foreign Origin header before the JWT check", async () => {
     await expectError(
-      [...withJwt, ...withoutJwt],
+      [...withJwt, ...withoutJwt, ...web],
       [
         ...everyMethod({ origin: "https://evil.example" }),
         ...everyMethod({ origin: "null" }),
@@ -177,12 +176,12 @@ describe("HTTP routing", () => {
 
   it("requires a valid Access JWT and a grant before any method or scope check", async () => {
     await expectError(
-      withJwt,
+      [...withJwt, ...web],
       [...everyMethod(), ...everyMethod({ as: "malformed" })],
       401,
       "authentication_required",
     );
-    await expectError(withJwt, everyMethod({ as: "stranger" }), 403, "grant_required");
+    await expectError([...withJwt, ...web], everyMethod({ as: "stranger" }), 403, "grant_required");
   });
 
   it("reaches the upload and SMS handlers without a JWT", async () => {
