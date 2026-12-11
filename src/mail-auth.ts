@@ -41,12 +41,26 @@ export interface MailAuthResult {
   /** Lowercased domain values: `header.d`, the domain of `smtp.mailfrom`, … */
   properties: Record<string, string>;
 }
+/**
+ * The server that handed the mail to Cloudflare, as Cloudflare's own `Received` field
+ * records it: the address it connected from, the name its reverse DNS gave (the PTR
+ * record, which whoever holds the address sets; null for none) and the name the server
+ * gave itself in HELO (its own claim; null when it is no domain of more than one label
+ * or address literal).
+ */
+export interface MailServer {
+  ip: string;
+  host: string | null;
+  helo: string | null;
+}
 export interface MailAuth {
   /** The authserv-id of the field read: always Cloudflare's. */
   by: typeof CLOUDFLARE_AUTHSERV;
   /** False when the original holds no field that passes the checks below. */
   found: boolean;
   results: MailAuthResult[];
+  /** Null when not found, and when Cloudflare's `Received` names no address. */
+  server: MailServer | null;
 }
 
 /** The header block's fields, unfolded, in order. `complete` is false when the read cut it. */
@@ -138,6 +152,42 @@ function domain(value: string): string | null {
     : null;
 }
 
+/** An IPv4 or IPv6 address as written in a `Received` field, or null. */
+function ipAddress(value: string): string | null {
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
+  if (v4) return v4.slice(1).every((part) => Number(part) <= 255) ? value : null;
+  if (!/^[0-9a-f:.]{2,45}$/i.test(value) || !value.includes(":")) return null;
+  // The URL parser knows IPv6 and writes it in its short form.
+  try {
+    return new URL(`http://[${value}]/`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
+}
+/** A name of more than one label: `unknown` and `localhost` say nothing. */
+const dotted = (value: string | null) => (value?.includes(".") ? value : null);
+/**
+ * Exported for its test: the server of Cloudflare's `Received` value, written as
+ * `from <helo> (<reverse DNS name> [<address>]) by cloudflare-email.net …`. The HELO name
+ * is the sending server's own word, so nothing it could write may stand for Cloudflare's
+ * part: the parenthesis must end right before Cloudflare's one `by`.
+ */
+export function receivedServer(value: string): MailServer | null {
+  if (value.match(/by\s+cloudflare-email\.net/gi)?.length !== 1) return null;
+  const match =
+    /^from\s+(\[[^\s()[\]]+\]|[^\s()[\]]+)\s+\(\s*(?:([^\s()[\]]+)\s+)?\[(?:ipv6:)?([0-9a-f.:]+)\]\s*\)\s+by\s+cloudflare-email\.net(?:[\s;(]|$)/i.exec(
+      value,
+    );
+  const ip = match && ipAddress(match[3]!);
+  if (!match || !ip) return null;
+  const host = match[2] === undefined ? null : dotted(domain(match[2]));
+  const literal = /^\[(?:ipv6:)?([^\]]+)\]$/i.exec(match[1]!);
+  const helo = literal
+    ? ipAddress(literal[1]!) && match[1]!.toLowerCase()
+    : dotted(domain(match[1]!));
+  return { ip, host, helo: helo || null };
+}
+
 /**
  * Exported for its test: the results of an `Authentication-Results` value (RFC 8601),
  * when its authserv-id is Cloudflare's; null for any other or a value it cannot read.
@@ -170,18 +220,18 @@ export function parseAuthenticationResults(value: string): MailAuth | null {
     }
     results.push({ method, result: match[2]!.toLowerCase(), properties });
   }
-  return { by: CLOUDFLARE_AUTHSERV, found: true, results };
+  return { by: CLOUDFLARE_AUTHSERV, found: true, results, server: null };
 }
 
 /**
- * Cloudflare's verdict from the first bytes of an original, or null. Fail-closed: the
- * first field must be Cloudflare's own `Received` (`by cloudflare-email.net`), and the
- * unbroken run of Cloudflare's fields after it must hold exactly one
- * `Authentication-Results`, by `mx.cloudflare.net`. A field the sender wrote sits below
- * that run, or breaks it, or makes a second one in it.
+ * Cloudflare's verdict from the first bytes of an original, with the server it received
+ * the mail from. Fail-closed: the first field must be Cloudflare's own `Received` (`by
+ * cloudflare-email.net`), and the unbroken run of Cloudflare's fields after it must hold
+ * exactly one `Authentication-Results`, by `mx.cloudflare.net`. A field the sender wrote
+ * sits below that run, or breaks it, or makes a second one in it.
  */
 export function cloudflareAuth(header: string, complete: boolean): MailAuth {
-  const none: MailAuth = { by: CLOUDFLARE_AUTHSERV, found: false, results: [] };
+  const none: MailAuth = { by: CLOUDFLARE_AUTHSERV, found: false, results: [], server: null };
   const fields = headerFields(header, complete);
   const [received, ...rest] = fields;
   if (received?.name !== "received" || !CLOUDFLARE_RECEIVED.test(received.value)) return none;
@@ -198,7 +248,8 @@ export function cloudflareAuth(header: string, complete: boolean): MailAuth {
   // the run's last field can carry the sender's text. Cloudflare writes its
   // Authentication-Results before X-CF-Spamh-Score, so it is never last.
   if (run.at(-1) === found[0]) return none;
-  return parseAuthenticationResults(found[0]!.value) ?? none;
+  const auth = parseAuthenticationResults(found[0]!.value);
+  return auth ? { ...auth, server: receivedServer(received.value) } : none;
 }
 
 /**

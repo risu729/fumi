@@ -272,7 +272,7 @@ describe("web client", () => {
       ["outcome-2", "Not notified", "text-muted", "Rule"],
       ["outcome-3", "Not notified", "text-muted", "policy exclusion"],
       ["outcome-4", "Pending", "text-muted", "notification pending"],
-      ["outcome-5", "Failed", "text-danger", null],
+      ["outcome-5", "Failed", "text-bad", null],
     ] as const) {
       const html = row(id);
       expect(html).toContain(

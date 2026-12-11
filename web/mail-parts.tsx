@@ -62,7 +62,8 @@ export function Glyph(props: {
 /** A click on an icon lifted above a row's link opens what the link opens. */
 function followRowLink(event: MouseEvent<HTMLSpanElement>) {
   const icon = event.currentTarget;
-  if (icon.closest("a, button")) return;
+  // A dialog (the details of a mail) is no part of the row, wherever it sits.
+  if (icon.closest("a, button, dialog")) return;
   const link = icon.closest("li")?.querySelector("a[href]");
   if (!(link instanceof HTMLAnchorElement)) return;
   // With the keys held, so Ctrl or Cmd still opens the mail in a new tab.
@@ -99,7 +100,7 @@ export const TONES: Record<MailOutcome["result"], string> = {
   not_notified: "text-muted",
   pending: "text-muted",
   held: "text-warn",
-  failed: "text-danger",
+  failed: "text-bad",
 };
 
 /**
