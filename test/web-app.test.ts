@@ -69,8 +69,9 @@ beforeAll(async () => {
         .sign(keys.privateKey);
     }),
   );
-  // Every migration and an RSA key pair: on a busy CI runner beside 80 other files this
-  // took over the default 10 s once (fumi#412).
+  // Every migration and an RSA key pair: on a CI runner shared with the check, build and
+  // artifact tasks that `mise run ci` runs beside the tests, this took over the default
+  // 10 s once ([run](https://github.com/risu729/fumi/actions/runs/48869692359)).
 }, 30_000);
 afterAll(() => jwks.mockRestore());
 
