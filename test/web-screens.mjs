@@ -309,16 +309,42 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   assert.equal(await page.getByText("The page could not be loaded.").count(), 0, name);
   problems.length = 0;
+  // "Not notified" narrows the list to mail nobody was told about, and "All" undoes it.
+  await page.getByRole("link", { name: "Not notified", exact: true }).click();
+  await page
+    .getByText("Notified · security · rule synthetic-sign-in")
+    .waitFor({ state: "detached" });
+  assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
+  assert.deepEqual(
+    (await page.locator("li p:last-child > span:first-child").allTextContents()).slice(0, 3),
+    [
+      "Not notified · model: policy exclusion",
+      "Not notified · rule synthetic-shop-receipts",
+      "Held · body not supported",
+    ],
+    name,
+  );
+  assert.equal(await page.getByRole("listitem").count(), 50, name);
+  await shot("not-notified");
+  // The narrowed list has its own older page, and stays narrowed there.
+  await page.getByRole("link", { name: "Older mail" }).click();
+  await page.getByText("Synthetic subject 56").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), rows - 3 - 50, name);
+  assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
+  await page.getByRole("link", { name: "All", exact: true }).click();
+  await page.getByText("Notified · security · rule synthetic-sign-in").waitFor();
+  assert.equal(new URL(page.url()).search, "", name);
+  assert.deepEqual(problems, [], name);
   // Older mail is a link to the next page of the list, and back.
   await page.getByRole("link", { name: "Older mail" }).click();
   await page.getByText("Synthetic subject 56").waitFor();
   assert.equal(await page.getByRole("listitem").count(), rows - 50, name);
   assert.ok(new URL(page.url()).searchParams.get("before"), name);
   assert.equal(await page.getByRole("link", { name: "Older mail" }).count(), 0, name);
-  // Of the links, only the place in the navigation is marked as the current one.
+  // Of the links, only the place in the navigation and the shown list are marked.
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail"],
+    ["Mail", "All"],
     name,
   );
   await page.reload();
@@ -327,7 +353,7 @@ async function visit(size, colorScheme) {
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail"],
+    ["Mail", "All"],
     name,
   );
   // A `before` that is not text is no position: the newest page, named as such.

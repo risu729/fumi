@@ -90,8 +90,10 @@ export type MailListResult =
 
 /** Mail for the signed-in principal (src/web-mail.ts). */
 export interface WebMail {
-  list(page: string | null): Promise<MailListResult>;
+  /** `show` narrows the list: `not_notified` leaves out mail that was notified or taken by an owner plugin. */
+  list(page: string | null, show?: MailListShow): Promise<MailListResult>;
 }
+export type MailListShow = "all" | "not_notified";
 
 /**
  * What the Worker hands to the web client's server code for one request. The principal

@@ -14,22 +14,34 @@ const REFRESH_MS = 60_000;
 const position = (search: Record<string, unknown>) =>
   typeof search["before"] === "string" && search["before"] !== "" ? search["before"] : null;
 
+/** `?show=not-notified` narrows the list; any other value shows all of it. */
+const NOT_NOTIFIED = "not-notified";
+const notNotified = (search: Record<string, unknown>) => search["show"] === NOT_NOTIFIED;
+
 export const Route = createFileRoute("/")({
-  validateSearch: (search: Record<string, unknown>): { before?: string } => {
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { before?: string; show?: typeof NOT_NOTIFIED } => {
     const before = position(search);
-    return before === null ? {} : { before };
+    return {
+      ...(notNotified(search) ? { show: NOT_NOTIFIED } : {}),
+      ...(before === null ? {} : { before }),
+    };
   },
-  // The router hands on what the address held beside the validated value, so the
-  // position is taken with the same check everywhere it is read.
-  loaderDeps: ({ search }) => ({ before: position(search) }),
-  loader: ({ deps }) => getMailList({ data: { page: deps.before } }),
+  // The router hands on what the address held beside the validated value, so each
+  // value is taken with the same check everywhere it is read.
+  loaderDeps: ({ search }) => ({ before: position(search), notNotified: notNotified(search) }),
+  loader: ({ deps }) => getMailList({ data: { page: deps.before, notNotified: deps.notNotified } }),
   component: Mail,
   errorComponent: LoadFailed,
 });
 
 function Mail() {
   const loaded = Route.useLoaderData();
-  const newest = position(Route.useSearch()) === null;
+  const search = Route.useSearch();
+  const newest = position(search) === null;
+  const narrowed = notNotified(search);
+  const show = narrowed ? ({ show: NOT_NOTIFIED } as const) : {};
   const router = useRouter();
   // What a background read brought, kept only while the loader's answer is the one it
   // replaced: a navigation or the Refresh button always shows the loader's own answer.
@@ -48,7 +60,7 @@ function Mail() {
       turn += 1;
       const mine = turn;
       try {
-        const next = await getMailList({ data: { page: null } });
+        const next = await getMailList({ data: { page: null, notNotified: narrowed } });
         // A read the Worker could not do, or anything that is not the function's own
         // answer (another server's page under this address), counts as a failed read.
         if (
@@ -71,7 +83,7 @@ function Mail() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, [newest, loaded]);
+  }, [newest, narrowed, loaded]);
 
   return (
     <Shell>
@@ -96,11 +108,37 @@ function Mail() {
           </button>
         </header>
         <main>
+          <nav aria-label="Shown mail" className="flex gap-2 border-b border-line px-5 py-2.5">
+            {(
+              [
+                ["All", {}, !narrowed],
+                ["Not notified", { show: NOT_NOTIFIED }, narrowed],
+              ] as const
+            ).map(([label, to, current]) => (
+              <Link
+                key={label}
+                to="/"
+                search={to}
+                // The router marks a link only on its exact address; which of the two
+                // lists is shown holds on every page of it.
+                activeOptions={{ exact: true }}
+                aria-current={current ? "page" : undefined}
+                className="rounded-full border border-line px-3 py-1 text-sm text-muted hover:bg-hover aria-[current=page]:border-text aria-[current=page]:font-medium aria-[current=page]:text-text"
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
           {list.status === "ready" ? (
             <>
               {newest ? null : (
                 <p className="border-b border-line px-5 py-3 text-sm">
-                  <Link to="/" activeOptions={{ exact: true }} className="text-accent">
+                  <Link
+                    to="/"
+                    search={show}
+                    activeOptions={{ exact: true }}
+                    className="text-accent"
+                  >
                     Newest mail
                   </Link>
                 </p>
@@ -110,7 +148,7 @@ function Mail() {
                 <p className="px-5 py-4 text-sm">
                   <Link
                     to="/"
-                    search={{ before: list.older }}
+                    search={{ ...show, before: list.older }}
                     activeOptions={{ exact: true }}
                     className="text-accent"
                   >
@@ -128,7 +166,7 @@ function Mail() {
           ) : (
             <p className="px-5 py-6 text-sm text-muted">
               This part of the list is no longer available.{" "}
-              <Link to="/" activeOptions={{ exact: true }} className="text-accent">
+              <Link to="/" search={show} activeOptions={{ exact: true }} className="text-accent">
                 Newest mail
               </Link>
             </p>
