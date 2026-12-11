@@ -146,14 +146,15 @@ A row, as the server function returns it:
   own under the row's text, so neither the subject nor the preview loses width: the
   verified sender domain with a shield on the left, and on the right an Open link
   (`target="_blank" rel="noopener noreferrer"`, named "Open sign-in link on <host>",
-  showing the end of the host, where its registrable domain is, so
+  showing the end of the host (16 characters on a phone, 28 wider), where its
+  registrable domain is, so
   `accounts.example.com.evil.example` cannot pass for `accounts.example.com`) and a Copy
   button (its status says "Copied sign-in link", never the URL). Open's title says who
   sent it, how long ago and when it expires. Once expired, when the mail stated the
   lifetime, the right side is a red "Link expired"; after 15 more minutes, or at the
   expiry when none was stated, the line goes. The line lets taps through to the row's
   link except on Open and Copy, which are drawn 28 px tall and reach 44 px with their
-  `::after` inside the row's padding. It reads the browser's clock every second (the
+  `::after`, 8 px above and below. It reads the browser's clock every second (the
   server's time while the page hydrates), so a list restored from an earlier read never
   offers an expired link. A row with a code shows the code chip instead: a mail rarely
   has both, and the link is on its page too. A stray tap 8 px above or below Open opens

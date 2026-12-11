@@ -94,10 +94,8 @@ export function SignInLinkLine({
     .join(" · ");
   return (
     <div className="pointer-events-none col-start-2 mt-1 flex min-w-0 items-center gap-2">
-      <span
-        title="Sender verified by fumi"
-        className="flex min-w-0 flex-1 items-center gap-1 text-[13px] text-muted"
-      >
+      <span className="flex min-w-24 flex-1 items-center gap-1 text-[13px] text-muted">
+        <span className="sr-only">Verified sender: </span>
         <ShieldCheck
           aria-hidden="true"
           size={14}
@@ -125,7 +123,9 @@ export function SignInLinkLine({
             className="relative flex h-7 items-center gap-1 rounded-md border border-line bg-hover px-2 text-[13px] font-medium whitespace-nowrap text-accent after:absolute after:inset-x-0 after:-inset-y-2"
           >
             <ExternalLink aria-hidden="true" size={14} strokeWidth={1.8} className="shrink-0" />
-            {hostEnd(link.host, 24)}
+            {/* Short on a phone, so the verified sender beside it keeps room. */}
+            <span className="sm:hidden">{hostEnd(link.host, 16)}</span>
+            <span className="hidden sm:inline">{hostEnd(link.host, 28)}</span>
           </a>
           <button
             type="button"
