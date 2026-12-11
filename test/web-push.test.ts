@@ -241,14 +241,19 @@ describe("web push", () => {
   });
 
   it("sends a test notification each device can open, signed with the VAPID key", async () => {
-    const [first, second, gone, missing, theirs] = await Promise.all(
-      ["synthetic-1", "synthetic-2", "synthetic-gone", "synthetic-missing", "synthetic-theirs"].map(
-        device,
-      ),
+    const [first, second, gone, missing, refused, theirs] = await Promise.all(
+      [
+        "synthetic-1",
+        "synthetic-2",
+        "synthetic-gone",
+        "synthetic-missing",
+        "synthetic-refused",
+        "synthetic-theirs",
+      ].map(device),
     );
     let time = 1000;
     const push = webPush(configured, owner, () => (time += 1));
-    for (const { subscription } of [first!, second!, gone!, missing!])
+    for (const { subscription } of [first!, second!, gone!, missing!, refused!])
       // oxlint-disable-next-line no-await-in-loop -- Rows get increasing times.
       await push.save(subscription);
     await webPush(configured, other).save(theirs!.subscription);
@@ -259,31 +264,35 @@ describe("web push", () => {
       requests.push({ url: String(url), init: init! });
       if (String(url).endsWith("synthetic-gone")) return new Response(null, { status: 410 });
       if (String(url).endsWith("synthetic-missing")) return new Response(null, { status: 404 });
+      if (String(url).endsWith("synthetic-refused")) return new Response(null, { status: 403 });
       if (String(url).endsWith("synthetic-2")) throw new Error("Synthetic network failure");
       return new Response(null, { status: 201 });
     });
-    expect(await push.sendTest()).toEqual({ devices: 4, accepted: 1 });
+    expect(await push.sendTest()).toEqual({ devices: 5, accepted: 1 });
 
     // Only this principal's devices, each at its own endpoint.
     expect(requests.map(({ url }) => url).toSorted()).toEqual(
-      [first!, second!, gone!, missing!]
+      [first!, second!, gone!, missing!, refused!]
         .map(({ subscription }) => subscription.endpoint)
         .toSorted(),
     );
     // The logs say what happened and name no device: an endpoint is a push address.
     expect(warned.mock.calls.map(([line]) => JSON.parse(String(line))).toSorted(byStatus)).toEqual([
+      { event: "web_push_refused", status: 403 },
       { event: "web_push_refused", status: 404 },
       { event: "web_push_refused", status: 410 },
       { event: "web_push_failed", error: "Error" },
     ]);
     expect(JSON.stringify(warned.mock.calls)).not.toContain("synthetic-");
-    // The two devices the push service no longer knows are forgotten; a device that only
-    // failed stays, and so does the other principal's.
+    // The two devices the push service no longer knows are forgotten; a device that
+    // failed or was refused for another reason stays, and so does the other principal's.
     const kept = await env.MAIL_CATALOG.prepare(
       "SELECT endpoint FROM web_push_subscriptions ORDER BY endpoint",
     ).all();
     expect(kept.results.map((row) => row["endpoint"])).toEqual(
-      [first!, second!, theirs!].map(({ subscription }) => subscription.endpoint).toSorted(),
+      [first!, second!, refused!, theirs!]
+        .map(({ subscription }) => subscription.endpoint)
+        .toSorted(),
     );
     const sent = requests.find(({ url }) => url === first!.subscription.endpoint)!;
     expect(sent.init.method).toBe("post");
@@ -322,6 +331,19 @@ describe("web push", () => {
       path: "/",
     });
     await expect(open(body, second!)).rejects.toThrow();
+  });
+
+  it("keeps a row that moved to another principal while it was being sent to", async () => {
+    const moved = await device("synthetic-moved");
+    await webPush(configured, owner).save(moved.subscription);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      // The same browser signs in as the other principal before the answer arrives.
+      await webPush(configured, other).save(moved.subscription);
+      return new Response(null, { status: 410 });
+    });
+    expect(await webPush(configured, owner).sendTest()).toEqual({ devices: 1, accepted: 0 });
+    expect(await webPush(configured, other).state()).toMatchObject({ devices: 1 });
   });
 
   it("does not send to a stored row that names another host", async () => {

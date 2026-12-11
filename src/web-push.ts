@@ -170,8 +170,9 @@ export async function pushToPrincipal(
         if (response.ok) return 1;
         // The log names no endpoint: its path is the device's push address.
         console.warn(JSON.stringify({ event: "web_push_refused", status: response.status }));
-        // The push service says the subscription is gone (unsubscribed, expired, or made
-        // with another key pair): the row would only fill the device limit.
+        // The push service says the subscription is gone (unsubscribed or expired): the
+        // row would only fill the device limit. Any other refusal may be fumi's own
+        // fault or an outage, and keeps the row.
         if (response.status === 404 || response.status === 410)
           await env.MAIL_CATALOG.prepare(
             "DELETE FROM web_push_subscriptions WHERE endpoint = ? AND principal_id = ?",

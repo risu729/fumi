@@ -52,9 +52,9 @@ export function Notifications({ push }: { push: PushState }) {
     setBusy(true);
     setStatus("");
     try {
-      const message = await action();
+      setStatus(await action());
+      // Reads the device count again; the route shows its own message if that fails.
       await router.invalidate();
-      setStatus(message);
     } catch {
       setStatus("Something went wrong. Try again.");
     } finally {

@@ -104,8 +104,11 @@ sending one test notification. Nothing about mail is pushed yet.
   `raw` and take `d` from the private key's JWK, both base64url without padding; set
   the JSON as a Worker secret and keep the private key nowhere else. A browser's
   subscription is bound to the public key it was made with, so replacing the pair
-  invalidates every stored subscription: the push service refuses them, and each
-  browser has to allow notifications again (the page replaces its old subscription).
+  invalidates every stored subscription: the push service refuses them (403 by
+  RFC 8292, which keeps the row), and each browser has to allow notifications again
+  (the page replaces its old subscription, under a new endpoint). Delete the rows of
+  `web_push_subscriptions` when replacing the pair, or the old ones count toward the
+  limit.
 - **Subscriptions.** "Allow notifications on this device" asks the browser for
   permission, subscribes through the service worker and stores what the browser
   returns in D1 `web_push_subscriptions` (migration 0034): the push service's endpoint
@@ -123,13 +126,14 @@ sending one test notification. Nothing about mail is pushed yet.
   lifetime of 300 seconds at the push service, and shows how many the push service
   accepted. The service worker shows it; a tap opens `/`.
 - **Gone devices.** When the push service answers 404 or 410 for a subscription (the
-  browser unsubscribed, the subscription expired, or it was made with another key
-  pair), its row is deleted, so stale rows do not fill the limit. Any other failure
-  keeps the row.
+  browser unsubscribed or the subscription expired), its row is deleted, so stale rows
+  do not fill the limit. Any other refusal or failure keeps the row: it may be fumi's
+  own fault or an outage.
 - **Failures.** If the device count cannot be read, the page still renders and this
   section says "Notifications could not be loaded. Refresh to try again."
   (`web_push_state_failed` in the logs). The count comes from the page's loader, so
-  "Refresh" and every action on the page update it.
+  "Refresh" and every action on the page update it. If the loader itself fails in the
+  browser, the page shows "The page could not be loaded." with "Try again".
 - **Logs** (`web_push_refused` with the status, `web_push_failed` with the error's
   name) name no endpoint: its path is the device's push address.
 
@@ -177,8 +181,9 @@ The text is English. Colours follow the system's light or dark setting
   1440 × 900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. It also checks that a device
-  stored meanwhile shows after "Refresh" and that the test button then reaches the push
-  service's stand-in. The task fails on a script
+  stored meanwhile shows after "Refresh", that the test button then reaches the push
+  service's stand-in, that an action updates the count, and the message for a failed
+  reload; nothing in `mise run ci` covers those four. The task fails on a script
   error, a policy violation, a failed request or sideways scrolling. It is not part of
   `mise run ci`: it needs a Chromium (`playwright install chromium`, or
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).

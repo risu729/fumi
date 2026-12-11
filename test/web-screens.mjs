@@ -142,7 +142,20 @@ async function visit(size, colorScheme) {
   await page.getByText("1 device registered.").waitFor();
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await page.getByText("Sent to 0 of 1 devices.").waitFor();
+  // An action reads the count again by itself.
   await catalog.prepare("DELETE FROM web_push_subscriptions").run();
+  await page.getByRole("button", { name: "Send a test notification" }).click();
+  await page.getByText("Sent to 0 of 0 devices.").waitFor();
+  await page.getByText("0 devices registered.").waitFor();
+  assert.deepEqual(problems, [], name);
+  // When the page's data cannot be read again, the page says so and offers another try.
+  await page.route("**/api/web/fn/**", (route) => route.abort());
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByText("The page could not be loaded.").waitFor();
+  await page.unroute("**/api/web/fn/**");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText("user:synthetic").waitFor();
+  problems.length = 0;
   await context.close();
   assert.deepEqual(problems, [], name);
   console.log(`${screens}/${name}.png`);
