@@ -175,6 +175,10 @@ describe("web push", () => {
   it("stores only a subscription of Chrome's push service", async () => {
     const push = webPush(configured, owner);
     const { subscription } = await device("synthetic-a");
+    // The endpoint with a password and no user name.
+    const withPassword = new URL(subscription.endpoint);
+    withPassword.password = "synthetic";
+    expect(withPassword.href).toContain("https://:");
     const refused = await Promise.all(
       [
         { ...subscription, endpoint: "https://push.example.invalid/x" },
@@ -184,7 +188,7 @@ describe("web push", () => {
         { ...subscription, endpoint: "https://evilfcm.googleapis.com/fcm/send/x" },
         { ...subscription, endpoint: "https://storage.googleapis.com/fcm/send/x" },
         { ...subscription, endpoint: "https://user@fcm.googleapis.com/fcm/send/x" },
-        { ...subscription, endpoint: "https://:synthetic@fcm.googleapis.com/fcm/send/x" },
+        { ...subscription, endpoint: withPassword.href },
         { ...subscription, endpoint: "https://fcm.googleapis.com:8443/fcm/send/x" },
         { ...subscription, endpoint: "https://FCM.googleapis.com/fcm/send/x" },
         { ...subscription, endpoint: "https://fcm.googleapis.com/fcm/send/x#y" },
