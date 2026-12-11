@@ -188,13 +188,23 @@ const rawTextElements = new Set([
 // Only hyperlinks. Forms, buttons, `<base>`, `<link>` and resource URLs are ignored.
 const linkElements = new Set(["a", "area"]);
 
+interface LinkTag {
+  name: string;
+  /** The decoded `href`. */
+  href: string;
+  /** The decoded `alt`, or null. */
+  alt: string | null;
+  /** The index just after the start tag's `>`. */
+  end: number;
+}
+
 /**
- * Yield the `href` of each `<a>` and `<area>` start tag. A small tokenizer that
+ * Yield each `<a>` and `<area>` start tag that has an `href`. A small tokenizer that
  * follows the HTML tag and attribute syntax: comments and raw-text elements are
  * skipped, attribute values may be double-quoted, single-quoted or unquoted, and
  * the first of duplicate attributes wins.
  */
-function* htmlHrefs(html: string): Generator<string> {
+function* htmlLinkTags(html: string): Generator<LinkTag> {
   const length = html.length;
   // ASCII-only lowering keeps every index equal to `html` (full Unicode lowering
   // can change the length, for example of U+0130).
@@ -231,6 +241,7 @@ function* htmlHrefs(html: string): Generator<string> {
       cursor++;
     const name = html.slice(open + 1, cursor).toLowerCase();
     let href: string | undefined;
+    let alt: string | null = null;
     const seen = new Set<string>();
     // Attributes, until `>` or the end of input.
     while (cursor < length && html[cursor] !== ">") {
@@ -269,17 +280,74 @@ function* htmlHrefs(html: string): Generator<string> {
       if (seen.has(attribute)) continue;
       seen.add(attribute);
       if (attribute === "href") href = rawValue;
+      if (attribute === "alt") alt = rawValue;
     }
     // A tag cut off by the end of input is dropped, as in HTML.
     if (cursor >= length) return;
     position = cursor + 1;
-    if (href !== undefined && linkElements.has(name)) yield decodeAttributeValue(href);
+    if (href !== undefined && linkElements.has(name))
+      yield {
+        name,
+        href: decodeAttributeValue(href),
+        alt: alt === null ? null : decodeAttributeValue(alt),
+        end: position,
+      };
     if (rawTextElements.has(name)) {
       if (name === "plaintext") return;
       const close = lower.indexOf(`</${name}`, position);
       if (close === -1) return;
       position = close;
     }
+  }
+}
+
+function* htmlHrefs(html: string): Generator<string> {
+  for (const tag of htmlLinkTags(html)) yield tag.href;
+}
+
+/** Characters after an `<a>` start tag searched for its end tag and its text. */
+const ANCHOR_TEXT_WINDOW = 4096;
+
+/** A hyperlink and the text a reader sees for it. */
+export interface HtmlAnchor {
+  /** The decoded `href`, not yet parsed or normalized. */
+  href: string;
+  /** The text between `<a>` and `</a>` without tags, character references decoded and
+   * whitespace collapsed, or an `<area>`'s `alt`. Empty when there is none within
+   * 4,096 characters. */
+  label: string;
+}
+
+/** Each `<a>` and `<area>` hyperlink of an HTML part with its visible text, in
+ * document order. */
+export function* htmlAnchors(html: string): Generator<HtmlAnchor> {
+  for (const tag of htmlLinkTags(html)) {
+    let label = tag.alt ?? "";
+    if (tag.name === "a") {
+      const window = html.slice(tag.end, tag.end + ANCHOR_TEXT_WINDOW);
+      const close = /<\/a[\s/>]/iu.exec(window);
+      label = close
+        ? decodeAttributeValue(
+            window
+              .slice(0, close.index)
+              .replace(/<!--[\s\S]*?-->/gu, " ")
+              .replace(/<[^>]*>/gu, " "),
+          )
+        : "";
+    }
+    yield { href: tag.href, label: label.replace(/\s+/gu, " ").trim() };
+  }
+}
+
+/** Each URL written in plain text, with the rest of its line and the nearest non-empty
+ * line before it: the text a reader sees for it. */
+export function* textLinks(
+  text: string,
+): Generator<{ href: string; line: string; previous: string }> {
+  let previous = "";
+  for (const line of text.split(/\r?\n/u)) {
+    for (const href of textUrls(line)) yield { href, line: line.replace(href, " "), previous };
+    if (line.trim()) previous = line;
   }
 }
 

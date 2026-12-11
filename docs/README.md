@@ -110,6 +110,7 @@ Routing:
 - [Routing policy and notification context](routing-policy.md)
 - [Routing dispatch](routing-dispatch.md)
 - [Owner-maintained plugins](plugins.md)
+- [Sign-in links](sign-in-links.md)
 
 Evaluations and research snapshots:
 
