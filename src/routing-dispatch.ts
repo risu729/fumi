@@ -2074,6 +2074,7 @@ export async function offerOwnerAtIngress(
       (fields.includes("envelope") && (!item.envelope || !item.receivedAt))
     )
       return rounds ? done(state) : { status: "input_unavailable" };
+    // oxlint-disable-next-line no-await-in-loop -- Owners are offered one at a time, in priority order.
     const operationId = await routingOperationId(item.rawKey, `owner:${match.candidate.pluginId}`);
     for (;;) {
       const now = runtime.now?.() ?? Date.now();
