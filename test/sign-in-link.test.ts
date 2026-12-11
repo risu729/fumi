@@ -747,6 +747,31 @@ describe("candidates for the mail page (owner, 2026-12-11 17:37 UTC)", () => {
   ])("never keeps a link whose own labels refuse it or that cannot be offered: %s", (markup) => {
     expect(read(markup.replaceAll("URL", url)).candidates).toEqual([]);
   });
+  it("drops a URL that any occurrence labels with another phrase", () => {
+    expect(
+      read(`<a href="${url}">Review activity</a><a href="${url}">${url}</a>`).candidates,
+    ).toEqual([]);
+  });
+  it("puts the offered link first, before sign-in links with warnings", () => {
+    const resets = [1, 2, 3].map((n) => `https://app.example.com/reset${n}/${token}`);
+    const found = read(
+      `${resets.map((reset) => `<a href="${reset}">Sign in</a>`).join("")}<a href="${url}">Sign in</a>`,
+    ).candidates;
+    expect(found).toHaveLength(3);
+    expect(found[0]).toEqual({
+      url,
+      host: "app.example.com",
+      label: "sign_in",
+      words: [],
+      offered: true,
+    });
+  });
+  it("names finishing a sign-in on the TV as another device", () => {
+    expect(
+      read(`<p>Tap below to finish logging in on the TV.</p><a href="${url}">Continue</a>`)
+        .crossDevice,
+    ).toBe("thetv");
+  });
   it("keeps nothing without sign-in wording in the subject", () => {
     expect(read(`<a href="${url}">Sign in</a>`, "Weekly digest")).toEqual({
       links: [],

@@ -201,6 +201,7 @@ export const SIGN_IN_CROSS_DEVICE_STEMS = [
   "newlocation",
   "smarttv",
   "yourtv",
+  "thetv",
   "yourtablet",
   "approv",
   "wasthisyou",
@@ -519,11 +520,13 @@ function urlKey(url: URL): string {
 }
 
 /**
- * A link the mail page shows with a warning, or without one when it is also offered
- * (`offered`): a URL with a token whose labels are a sign-in phrase or neutral, even
- * when an exclusion word is in its URL or the text around it or the mail is about
- * another device's sign-in (owner, 2026-12-11 17:37 UTC). A URL that any occurrence
- * labels with an exclusion word ("This wasn't me") is never one.
+ * A link the mail page shows: a URL with a token whose every label is a sign-in phrase
+ * or neutral, even when an exclusion word is in its URL or the text around it or the
+ * mail is about another device's sign-in (owner, 2026-12-11 17:37 UTC). Only an
+ * `offered` one is shown without a warning: a neutral label, a word in `words` or the
+ * reading's `crossDevice` is each a warning. A URL that any occurrence labels with an
+ * exclusion word ("This wasn't me") or with any other label ("Review activity") is
+ * never one.
  */
 export interface SignInCandidate extends SignInLink {
   /** `sign_in` when a label is a sign-in phrase, `neutral` when every label only points
@@ -538,7 +541,8 @@ export interface SignInCandidate extends SignInLink {
 export interface SignInLinkReading {
   /** The strict rule's links, which owners and the mail list get. */
   links: SignInLink[];
-  /** At most three, those with a sign-in label first, for the mail page. */
+  /** At most three, for the mail page: the offered ones first, then sign-in labels
+   * without and with warning words, then neutral labels. */
   candidates: SignInCandidate[];
   /** The cross-device stem the subject or text holds, which refuses every link, or
    * `null`. Read only when there is a link or a candidate. */
@@ -584,7 +588,8 @@ export function readSignInLinks(
     /** The first occurrence with a token and a sign-in or neutral label, preferring a
      * sign-in label. */
     candidate: { link: SignInLink; label: "sign_in" | "neutral" } | null;
-    /** An occurrence has an exclusion word in its labels, or unreadable labels. */
+    /** An occurrence has an exclusion word in its labels, or unreadable labels, or a
+     * label that is neither a sign-in phrase nor neutral ("Review activity"). */
     labelExcluded: boolean;
     words: Set<string>;
   }
@@ -614,7 +619,7 @@ export function readSignInLinks(
           words: new Set(),
         }),
       );
-    if (reading.labelWord !== null) entry.labelExcluded = true;
+    if (reading.labelWord !== null || reading.label === "other") entry.labelExcluded = true;
     if (reading.word !== null) entry.words.add(reading.word);
     if (reading.labelWord !== null || reading.word !== null) entry.excluded = true;
     // A URL that is also a hyperlink qualifies by its hyperlinks only.
@@ -679,11 +684,13 @@ export function readSignInLinks(
   for (const value of [subject, body.html === null ? "" : htmlText(body.html), body.text ?? ""])
     crossDevice ??= excludedWord(value, SIGN_IN_CROSS_DEVICE_STEMS);
   const links = crossDevice === null ? offered : [];
-  const candidates = [
-    ...found.filter((candidate) => candidate.label === "sign_in"),
-    ...found.filter((candidate) => candidate.label === "neutral"),
-  ]
-    .slice(0, SIGN_IN_LINK_LIMITS.links)
-    .map((candidate) => ({ ...candidate, offered: candidate.offered && crossDevice === null }));
+  // The offered links first, then sign-in labels without and with warning words, then
+  // neutral labels: the list's link is always on the mail page too.
+  const rank = (candidate: SignInCandidate) =>
+    candidate.offered ? 0 : candidate.label === "neutral" ? 3 : candidate.words.length ? 2 : 1;
+  const candidates = found
+    .map((candidate) => ({ ...candidate, offered: candidate.offered && crossDevice === null }))
+    .toSorted((a, b) => rank(a) - rank(b))
+    .slice(0, SIGN_IN_LINK_LIMITS.links);
   return { links, candidates, crossDevice };
 }

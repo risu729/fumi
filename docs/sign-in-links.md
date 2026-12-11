@@ -167,13 +167,23 @@ sign-in link, and approved the design at 17:38 UTC (see the
   `words` and `crossDevice` for the page to show as a warning (owner, 17:37 UTC: "除外
   後も同様"). A URL that any occurrence labels with an exclusion word ("This wasn't
   me", "Reset your password"), or whose labels cannot be read, is never a candidate.
-- At most three, sign-in labels first. `offered` marks the one the strict rule offers.
-- The strict `links` are what the mail list shows and owners are offered.
+  A neutral label is itself a warning: the page says the link is not labelled as a
+  sign-in.
+- At most three, ranked: links the strict rule offers, then sign-in labels without
+  warnings, then sign-in labels with warnings, then neutral labels. `offered` marks each
+  candidate that is also in `links` (so up to three); it is `false` everywhere when the
+  mail has cross-device wording.
+- The strict `links` are what owners are offered. The mail list shows a link only when
+  `links` has exactly one entry; that check is the caller's.
 
 `linkLifetimeMinutes` (`src/link-expiry.ts`) reads how long the link is valid from the
 first 8,000 characters of the text, with fixed patterns: "This link expires in 10
-minutes", "valid for 1 hour", `有効期限は30分`, `60分以内`. The shortest stated wins,
-capped at 24 hours; `null` when the mail states none. The page shows a link until then,
+minutes", "valid for 1 hour", `有効期限は30分`, `60分以内`. Only a sentence that names
+the link (link, URL, button, `リンク`) counts, so "Offer valid for 24 hours" or
+`24時間以内に発送` are not read, and a time of day such as `18時30分` is not a lifetime.
+The shortest stated wins, capped at 24 hours; `null` when the mail states none. It reads
+plain text: for a mail with only an HTML part, the caller passes the HTML's text, not
+its markup. The page shows a link until then,
 then for 15 minutes as expired without Open or Copy, then not at all; with no lifetime,
 for 30 minutes after receipt and then not at all (owner, 16:20 UTC).
 
