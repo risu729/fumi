@@ -609,34 +609,42 @@ exclusive owner may be granted:
 ```
 
 - `codes` holds at most one code, read by the
-  [verification code](verification-codes.md) extractor from the same text the web
-  client reads: the subject and the text part, or the text of the HTML part when there
-  is none; for an SMS, its text. At ingress the parts are the ones decoded from the
-  original in memory.
-- `links` holds at most three [sign-in links](sign-in-links.md), mail only, read from
-  the whole text and HTML parts (at most 1.5 MiB of each is read; a larger part offers
-  no link). Links are offered only to an owner granted `authenticatedDomain` too, and
-  only when it is not `null`.
+  [verification code](verification-codes.md) extractor the web client uses: from the
+  subject and the text part, or the text of the HTML part when there is none; for an
+  SMS, from its text. At ingress the parts are the ones decoded from the original in
+  memory.
+- `links` holds at most three [sign-in links](sign-in-links.md), mail only. At most
+  1.5 MiB of each stored part is read; a part that is larger, or longer than the link
+  extractor's 512 Ki characters, offers no link. Links are offered only to an owner
+  granted `authenticatedDomain` too, and only when it is not `null`.
 - `authenticatedDomain` is the From domain when [DKIM verification](dkim.md) of the
-  original succeeds, otherwise `null`; always `null` for an SMS. The original is read
-  from R2 only when its stored SHA-256 is the source's, or taken from memory at
-  ingress. The check, key lookups included, gives up after 5 seconds. Key lookups use
-  DNS over HTTPS.
-- **Only code and sign-in mail.** An owner granted `signIn` is offered a source only
-  when `signIn` has a code or a link. Otherwise the owner is passed over as if it had
-  answered `not_applicable`, without a row and without a request, even while it cannot
-  be reached, and the source goes on to the next owner and the ordinary rules. The DKIM
-  check runs only when the owner is granted `authenticatedDomain` and will be offered
-  the source. A source that already has a row for the owner is decided by that row.
+  original succeeds, otherwise `null`; always `null` for an SMS. The original is
+  fetched from R2 and verified only when its stored SHA-256 is the source's, or taken
+  from memory at ingress. The DKIM check, key lookups included, gives up after 5
+  seconds. Key lookups use DNS over HTTPS; a failed lookup gives `null`.
+- **Only fresh code and sign-in mail.** An owner granted `signIn` is offered a source
+  only when it was received less than 15 minutes earlier and `signIn` has a code or a
+  link; older mail, such as a backlog routed when the owner is adopted, is not offered.
+  Otherwise fumi sends nothing and records the decline as the owner's row
+  (`not_applicable`, failure code `no_sign_in`, payload `{}`), even while the owner
+  cannot be reached, and the source goes on to the next owner and the ordinary rules.
+  Like any row, the decline decides later passes, so a DKIM lookup that would succeed
+  later, or parts decoded differently by the Workflow than at ingress, cannot offer the
+  source to this owner after a lower one. The DKIM check runs only when the owner is
+  granted `authenticatedDomain` and will be offered the source. A source that already
+  has a row for the owner is decided by that row.
 - **Kept briefly.** The frozen payload of a row granted `signIn` loses
   `input.signIn` and `input.text` in the write that saves a terminal receipt
-  (`handled`, `not_applicable`, `rejected`, `dead`). Fifteen minutes after the row was
-  created it is never sent again: a row that could still be sent (`ready`, `retry`,
-  `revoked`) becomes `dead` with failure code `sign_in_expired`, so the source is
-  notified as an [owner failure](#owner-failures), and an `uncertain` row loses the
-  same fields while its receipt is still looked up by its unchanged request hash. Each
-  scheduled reconciliation sweeps such rows, and the sending claim refuses them. A row
-  being sent is scrubbed with its receipt.
+  (`handled`, `not_applicable`, `rejected`, `dead`), or any receipt saved once the row
+  is 15 minutes old. Fifteen minutes after the row was created it is never sent again:
+  a row that could still be sent (`ready`, `retry`, `revoked`) becomes `dead` with
+  failure code `sign_in_expired`, so the source is notified as an
+  [owner failure](#owner-failures), and an `uncertain` row loses the same fields while
+  its receipt is still looked up by its unchanged request hash. A reconciled
+  `not_found` then ends the row `dead` the same way. Every scheduled pass sweeps such
+  rows, also while dispatch is disabled or its configuration is refused; an attempt
+  ends such a row itself before sending, and the sending claim refuses it. A row still
+  being sent is scrubbed by the first sweep after its attempt ends.
 - An owner offer at ingress carries these fields only when the email handler passes
   the decoded parts and the original; without them an owner granted either field is
   left to the Workflow.

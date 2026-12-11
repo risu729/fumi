@@ -231,6 +231,9 @@ const OWNER_SETTLE_MS = 15 * 60_000;
 /** An outbox row granted `signIn` keeps its codes, links and text at most this long
  * after it was created; then it is never sent again (ADR 0014 decision 9). */
 const SIGN_IN_KEEP_MS = 15 * 60_000;
+/** The failure code of an owner lane declined without an offer: the owner is granted
+ * `signIn` and the source has no fresh code or link. */
+const NO_SIGN_IN = "no_sign_in";
 /** The outbox row was built for an owner granted `signIn`. Its grant never changes. */
 const SIGN_IN_ROW_SQL = `EXISTS(SELECT 1 FROM json_each(grant_fields_json) WHERE value='signIn')`;
 /** The frozen payload without its codes, links and text. The request hash stays, so a
@@ -805,11 +808,11 @@ async function expireSignInRows(db: Session, now: number, operationId?: string) 
       AND (? IS NULL OR operation_id=?)`)
       .bind(now, now, now - SIGN_IN_KEEP_MS, one, one),
     db
-      .prepare(`UPDATE routing_dispatch_outbox SET payload_json=${SCRUBBED_PAYLOAD_SQL}
+      .prepare(`UPDATE routing_dispatch_outbox SET payload_json=${SCRUBBED_PAYLOAD_SQL},updated_at=?
       WHERE state='uncertain' AND created_at<=? AND ${SIGN_IN_ROW_SQL}
       AND (json_type(payload_json,'$.input.signIn') IS NOT NULL OR json_type(payload_json,'$.input.text') IS NOT NULL)
       AND (? IS NULL OR operation_id=?)`)
-      .bind(now - SIGN_IN_KEEP_MS, one, one),
+      .bind(now, now - SIGN_IN_KEEP_MS, one, one),
   ]);
 }
 
@@ -901,7 +904,6 @@ export async function reconcileRoutingDispatch(
   const now = runtime.now?.() ?? Date.now();
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const transport = transportFor(env, runtime);
-  await expireSignInRows(db, now);
   // A signed webhook resend reuses its `webhook-id`, so an interrupted attempt is
   // retried rather than held for manual reconciliation.
   await db
@@ -917,6 +919,8 @@ export async function reconcileRoutingDispatch(
       WHERE state='sending' AND lease_until<=? AND (? IS NULL OR raw_key=?) ORDER BY lease_until,operation_id LIMIT ?)`)
     .bind(now, rawKey ?? null, rawKey ?? null, LIMIT)
     .run();
+  // After the interrupted attempts above became `uncertain`, so they are scrubbed now.
+  await expireSignInRows(db, now);
   const rows = await db
     .prepare(`SELECT * FROM routing_dispatch_outbox WHERE state='uncertain' AND lease_until<=?
     AND next_attempt_at<=? AND attempt_expires_at<=? AND reconciliation_attempts<? AND (? IS NULL OR raw_key=?)
@@ -1290,15 +1294,49 @@ async function attempt(
     if (row) return "held";
   }
   if (row && sourceChanged(row)) return "held";
+  const now = runtime.now?.() ?? Date.now();
   // An owner granted `signIn` is offered only code and sign-in mail (ADR 0014 decision
-  // 8): any other source goes on to the next owner and the ordinary rules, and leaves no
-  // row, even while that owner cannot be reached.
+  // 8), and only while a code or link is fresh: mail received earlier, such as a backlog
+  // routed when the owner is adopted, is passed over. Any other source goes on to the
+  // next owner and the ordinary rules, even while that owner cannot be reached.
   const signInInput =
     !row && fields.includes("signIn")
-      ? await projectedInput(env, item, fields, runtime)
+      ? item.receivedAt !== null && now < Date.parse(item.receivedAt) + SIGN_IN_KEEP_MS
+        ? await projectedInput(env, item, fields, runtime)
+        : null
       : undefined;
-  if (signInInput === null) return "not_applicable";
-  const now = runtime.now?.() ?? Date.now();
+  if (signInInput === null) {
+    // The decline is recorded, with no payload, so that later passes (the Workflow after
+    // an ingress offer included) keep it even when a DKIM lookup or a decoded part would
+    // now differ, and no lower owner offered meanwhile is followed by this one.
+    await db
+      .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
+      extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,
+      state,failure_code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL,'{}','',?,'not_applicable',?,?,?)`)
+      .bind(
+        operationId,
+        item.rawKey,
+        lane,
+        config.artifact.revision,
+        config.artifact.generation,
+        item.rawSha256,
+        item.extractionUpdatedAt,
+        item.manifestKey,
+        targetId,
+        JSON.stringify(adapter),
+        JSON.stringify(fields),
+        NO_SIGN_IN,
+        now,
+        now,
+      )
+      .run();
+    const declined = await db
+      .prepare("SELECT failure_code FROM routing_dispatch_outbox WHERE operation_id=?")
+      .bind(operationId)
+      .first<{ failure_code: string | null }>();
+    // A concurrent worker inserted an offer first: the next pass reads it.
+    return declined?.failure_code === NO_SIGN_IN ? "not_applicable" : "held";
+  }
   if (row && row.next_attempt_at > now && row.state !== "revoked") return row.state;
   const transport = transportFor(env, runtime);
   if (!ready(adapter, transport)) return "held";
@@ -1866,25 +1904,45 @@ export async function repairRoutingDispatch(
 ) {
   runtime = snapshotRuntime(env, runtime);
   const sweep = scheduled && rawKey === undefined;
+  // Codes and links leave D1 after 15 minutes even while dispatch is off or its
+  // configuration is refused (ADR 0014 decision 9).
+  // Best effort: a failure here is not a dispatch failure, and the next pass tries again.
+  const expire = async () => {
+    try {
+      await expireSignInRows(
+        env.MAIL_CATALOG.withSession("first-primary"),
+        runtime.now?.() ?? Date.now(),
+      );
+    } catch {
+      /* Retried by the next scheduled pass. */
+    }
+  };
   let config: DispatchConfiguration | null;
   try {
     config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
   } catch {
+    await expire();
     return { status: "invalid_config", processed: 0 };
   }
-  if (!config) return { status: "disabled", processed: 0 };
+  if (!config) {
+    await expire();
+    return { status: "disabled", processed: 0 };
+  }
   await bindDestinationIdentity(config, transportFor(env, runtime));
   const db = env.MAIL_CATALOG.withSession("first-primary");
   // Sources that arrive while dispatch is paused, draining, stale or disabled get no job
   // row, from the Workflow hook or from Cron; the first scheduled run after it becomes
   // active again looks for them across the whole catalog. Without a configuration object
-  // the stage stays clear of D1.
+  // the stage touches D1 only to expire sign-in offers.
   const inactive = async <T>(result: T) => {
     await requestFullScan(db, "routing_dispatch");
     return result;
   };
   const state = await observe(db, config);
-  if (!config.artifact.enabled) return inactive({ status: "disabled", processed: 0 });
+  if (!config.artifact.enabled) {
+    await expire();
+    return inactive({ status: "disabled", processed: 0 });
+  }
   await reconcileRoutingDispatch(env, runtime, rawKey);
   const active = state === "draining" ? await observe(db, config) : state;
   if (active !== "active") return inactive({ status: active, processed: 0 });

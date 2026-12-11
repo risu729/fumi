@@ -3881,28 +3881,40 @@ Joe.
 
   it("offers the code of code mail to an owner granted signIn, and other mail goes on to the rules", async () => {
     await configure(await withOwner(artifact(), ["subject", "signIn"]));
-    const codeMail = await source(41);
-    const otherMail = await source(42, { text: "合成のお知らせです。" });
+    const codeMail = await source(41, atClock());
+    const otherMail = await source(42, { ...atClock(), text: "合成のお知らせです。" });
+    const oldCodeMail = await source(53, {
+      receivedAt: new Date(clock - 15 * 60_000).toISOString(),
+    });
     const owner = service("handled"),
       destination = service("handled");
     const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
     await dispatchRoutingSource(env, codeMail.rawKey, run);
     await dispatchRoutingSource(env, otherMail.rawKey, run);
+    await dispatchRoutingSource(env, oldCodeMail.rawKey, run);
     expect(owner.requests).toHaveLength(1);
     expect(owner.requests[0]!.input).toEqual({
       subject: "合成の確認",
       signIn: { codes: [code], links: [] },
     });
-    expect(destination.requests).toHaveLength(1);
-    expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
-      ["action", "handled"],
-      ["owner:synthetic-owner", "handled"],
-    ]);
+    // The mail without a code, and the code received 15 minutes ago, are notified, and
+    // the owner's lane records the decline without a payload.
+    expect(destination.requests).toHaveLength(2);
+    expect(
+      (await rows()).map((row) => [row.lane, row.state, row.failure_code, row.payload_json]),
+    ).toEqual(
+      expect.arrayContaining([
+        // Handled: the code left the frozen payload with the receipt.
+        ["owner:synthetic-owner", "handled", null, expect.not.stringContaining("123456")],
+        ["owner:synthetic-owner", "not_applicable", "no_sign_in", "{}"],
+        ["owner:synthetic-owner", "not_applicable", "no_sign_in", "{}"],
+      ]),
+    );
   });
 
   it("does not hold other mail while an owner granted signIn cannot be reached", async () => {
     await configure(await withOwner(artifact(), ["subject", "signIn"]));
-    const otherMail = await source(43, { text: "合成のお知らせです。" });
+    const otherMail = await source(43, { ...atClock(), text: "合成のお知らせです。" });
     const destination = service("handled");
     await dispatchRoutingSource(
       env,
@@ -3910,7 +3922,7 @@ Joe.
       signInRuntime({ "active-a": destination.binding }),
     );
     expect(destination.requests).toHaveLength(1);
-    expect(await ownerRow()).toBeNull();
+    expect(await ownerRow()).toMatchObject({ state: "not_applicable", failure_code: "no_sign_in" });
   });
 
   it("offers sign-in links only with a verified sender domain", async () => {
@@ -3923,11 +3935,13 @@ Joe.
       ),
     );
     const verified = await source(44, {
+      ...atClock(),
       subject: "Sign in to Football",
       html: signInHtml,
       raw: signed,
     });
     const forged = await source(45, {
+      ...atClock(),
       subject: "Sign in to Football",
       html: signInHtml,
       raw: signed.replace("hungry", "Hungry"),
@@ -3953,6 +3967,7 @@ Joe.
       await withOwner(artifact(), ["signIn"], "1.0.0", 'subject.contains("Sign in")'),
     );
     const item = await source(46, {
+      ...atClock(),
       subject: "Sign in to Football",
       html: `<p>Your verification code is 482913.</p>${signInHtml}`,
       raw: signed,
@@ -3967,8 +3982,9 @@ Joe.
   it("gives authenticatedDomain null when the stored original is not the one routed", async () => {
     await configure(await withOwner(artifact(), ["subject", "authenticatedDomain"]));
     const item = await source(47, { raw: signed });
-    // Another object under the same key: its SHA-256 is not the source's.
-    await env.MAIL_ARCHIVE.put(item.rawKey, signed.replace("Hi.", "Hi!"));
+    // Another object under the same key, with its own SHA-256, which is not the source's.
+    const other = signed.replace("Hi.", "Hi!");
+    await env.MAIL_ARCHIVE.put(item.rawKey, other, { sha256: await dispatchDigest(other) });
     const owner = service("handled");
     await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
     expect(owner.requests[0]!.input).toEqual({ subject: "合成の確認", authenticatedDomain: null });
@@ -3976,7 +3992,7 @@ Joe.
 
   it("removes codes, links and text from the frozen payload with a terminal receipt", async () => {
     await configure(await withOwner(artifact(), ["subject", "text", "signIn"]));
-    const item = await source(48);
+    const item = await source(48, atClock());
     const owner = service("not_applicable"),
       destination = service("handled");
     await dispatchRoutingSource(
@@ -4119,5 +4135,142 @@ Joe.
       subject: "合成の確認",
       signIn: { codes: [{ value: "654321", display: "654321" }], links: [] },
     });
+  });
+
+  it("keeps a decline even when the sender's domain verifies on a later pass", async () => {
+    await configure(
+      await withOwner(
+        artifact(),
+        ["signIn", "authenticatedDomain"],
+        "1.0.0",
+        'subject.contains("Sign in")',
+      ),
+    );
+    const item = await source(54, {
+      ...atClock(),
+      subject: "Sign in to Football",
+      html: signInHtml,
+      raw: signed,
+    });
+    const owner = service("handled");
+    // The key lookup fails on the first pass: no domain, so no link and no offer.
+    const failing = runtime({ owner: owner.binding });
+    failing.resolveTxt = async () => {
+      throw new Error("synthetic DNS failure");
+    };
+    await dispatchRoutingSource(env, item.rawKey, failing);
+    await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
+    expect(owner.requests).toHaveLength(0);
+    expect(await ownerRow()).toMatchObject({ state: "not_applicable", failure_code: "no_sign_in" });
+  });
+
+  it("verifies the original decoded at ingress from memory", async () => {
+    await configure(
+      await withOwner(
+        artifact(),
+        ["signIn", "authenticatedDomain"],
+        "1.0.0",
+        'subject.contains("Sign in")',
+      ),
+    );
+    const item = await source(55, { ...atClock(), raw: signed });
+    await env.MAIL_ARCHIVE.delete(item.rawKey);
+    const owner = service("handled");
+    const config = (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+    expect(
+      await offerOwnerAtIngress(
+        env,
+        {
+          config,
+          rawKey: item.rawKey,
+          rawSha256: item.sha,
+          metadata: { subject: "Sign in to Football", from: "", to: "", hasAttachments: false },
+          text: null,
+          mail: { text: null, html: signInHtml, raw: new TextEncoder().encode(signed) },
+          deadline: clock + 20_000,
+        },
+        signInRuntime({ owner: owner.binding }),
+      ),
+    ).toMatchObject({ status: "offered", result: "handled" });
+    expect(owner.requests[0]!.input).toEqual({
+      authenticatedDomain: "football.example.com",
+      signIn: { codes: [], links: [link] },
+    });
+  });
+
+  it("refuses to resend a sign-in offer 15 minutes old even before the sweep runs", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(56, atClock());
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?")
+      .bind(item.rawKey)
+      .run();
+    const config = (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+    const owner = service("retryable_error");
+    const run = signInRuntime({ owner: owner.binding });
+    const offer = {
+      config,
+      rawKey: item.rawKey,
+      rawSha256: rawSha,
+      metadata: { subject: "合成の確認", from: "", to: "", hasAttachments: false },
+      text: null,
+      mail: { text: "合成の確認コード: 654321", html: null, raw: new Uint8Array() },
+    };
+    expect(await offerOwnerAtIngress(env, { ...offer, deadline: clock }, run)).toMatchObject({
+      result: "retry",
+      sends: 1,
+    });
+    clock += 15 * 60_000;
+    owner.setOffer("handled");
+    // An ingress round runs no reconciliation sweep: the attempt itself ends the row.
+    expect(
+      await offerOwnerAtIngress(env, { ...offer, deadline: clock + 20_000 }, run),
+    ).toMatchObject({ result: "dead", sends: 0 });
+    expect(owner.requests).toHaveLength(1);
+    const row = await ownerRow();
+    expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
+    expect(row!.payload_json).not.toContain("654321");
+  });
+
+  it("ends a reconciled sign-in offer that the owner never received 15 minutes later", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(57, atClock());
+    const owner = service("uncertain");
+    const run = signInRuntime({ owner: owner.binding });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    clock += 15 * 60_000;
+    owner.setStatus("not_found");
+    owner.setOffer("handled");
+    await repairRoutingDispatch(env, run);
+    expect(owner.lookups).toHaveLength(1);
+    expect(owner.requests).toHaveLength(1);
+    const row = await ownerRow();
+    expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
+    expect(row!.payload_json).not.toContain("123456");
+  });
+
+  it("removes the code with a rejection", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(58, atClock());
+    const owner = service("rejected");
+    await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
+    const row = await ownerRow();
+    expect(row?.state).toBe("rejected");
+    expect(row!.payload_json).not.toContain("123456");
+  });
+
+  it("scrubs sign-in offers 15 minutes old while dispatch is switched off", async () => {
+    const config = await withOwner(artifact(), ["subject", "signIn"]);
+    await configure(config);
+    const item = await source(59, atClock());
+    const owner = service("retryable_error");
+    const run = signInRuntime({ owner: owner.binding });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect((await ownerRow())?.payload_json).toContain("123456");
+    await configure({ ...config, enabled: false });
+    clock += 15 * 60_000;
+    expect(await repairRoutingDispatch(env, run)).toMatchObject({ status: "disabled" });
+    const row = await ownerRow();
+    expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
+    expect(row!.payload_json).not.toContain("123456");
   });
 });
