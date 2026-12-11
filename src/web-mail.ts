@@ -1,7 +1,7 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
-import { cleanFileName } from "./mail-download.ts";
 import * as v from "valibot";
+import { cleanFileName } from "./mail-download.ts";
 import {
   listLiveMail,
   MailReadError,

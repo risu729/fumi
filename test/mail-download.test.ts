@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   attachmentDisposition,
-  cleanFileName,
   attachmentResponse,
+  cleanFileName,
   downloadName,
   downloadRequestRefusal,
   MAIL_ATTACHMENT_ROUTE,
@@ -20,9 +20,12 @@ describe("attachment downloads", () => {
     expect(downloadName("../../etc/passwd", 1)).toBe("etc passwd");
     expect(downloadName(`..\\x\u0000y${RLO}gpj.exe`, 1)).toBe("x y gpj.exe");
     expect(downloadName("a\r\nb.txt", 1)).toBe("a b.txt");
-    // A lone surrogate, which no file name can hold; joiners of emoji stay.
+    // A lone surrogate, which no file name can hold; joiners, which can make a name
+    // look empty, also inside emoji.
     expect(downloadName("x\uD800y.pdf", 1)).toBe("x y.pdf");
-    expect(downloadName(`\u{1F468}${ZWJ}\u{1F469}.png`, 1)).toBe(`\u{1F468}${ZWJ}\u{1F469}.png`);
+    expect(downloadName(`\u{1F468}${ZWJ}\u{1F469}.png`, 1)).toBe("\u{1F468} \u{1F469}.png");
+    expect(downloadName(`${ZWJ}.bashrc`, 1)).toBe("bashrc");
+    expect(downloadName(`${ZWJ}${String.fromCodePoint(0x200c)}${ZWJ}`, 2)).toBe("attachment-2");
     for (const nothing of [null, "", "   ", "...", "/", String.fromCodePoint(0x200b), RLO])
       expect(downloadName(nothing, 3), String(nothing)).toBe("attachment-3");
     expect(cleanFileName(null)).toBeNull();
@@ -33,6 +36,8 @@ describe("attachment downloads", () => {
     expect(encoded(long)).toBe(200);
     expect(long.endsWith("あ.xlsx")).toBe(true);
     expect(downloadName("x".repeat(400), 0)).toBe("x".repeat(200));
+    // The longest name the extractor keeps (4 KiB) is cut in one pass.
+    expect(downloadName(`${"x".repeat(4090)}.pdf`, 0)).toBe(`${"x".repeat(196)}.pdf`);
     expect(encoded(downloadName(`${"x".repeat(300)}.${"y".repeat(40)}`, 0))).toBe(200);
   });
 

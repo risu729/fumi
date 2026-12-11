@@ -107,7 +107,9 @@ async function mailAttachment(
   if (refusal?.status === 403 && request.headers.get("sec-fetch-dest") === "document")
     // A followed link that did not start on fumi's page (pasted, or back from an Access
     // sign-in on another site) gets the mail's page instead, to tap the link there.
-    return new Response(null, { status: 303, headers: { Location: `/m/${id}` } });
+    return withHeaders(new Response(null, { status: 303, headers: { Location: `/m/${id}` } }), {
+      "Cache-Control": "no-store",
+    });
   if (refusal) throw refusal;
   if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
   const file = await readMailDownload(env, principal, id, index, request.method === "HEAD");

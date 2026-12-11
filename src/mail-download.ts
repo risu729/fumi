@@ -1,6 +1,7 @@
 // Attachment downloads for the web client (ADR 0013): the bytes of one part of a mail,
 // always saved as a file, never shown by the browser.
 import { HttpError } from "./auth.ts";
+import { truncateBytes } from "./outbound-compose.ts";
 
 /** `/api/web/mail/mail_<id>/attachment/<index>`: one attachment, by its part index. */
 export const MAIL_ATTACHMENT_ROUTE =
@@ -12,10 +13,10 @@ const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 
 /**
  * Characters no file name shows as written: controls, lone surrogates, line and
- * paragraph separators, path separators, and format characters such as direction
- * marks, except the joiners that emoji sequences need.
+ * paragraph separators, path separators, and every format character (direction marks,
+ * zero-width characters, joiners, tag characters), which could hide or reorder a name.
  */
-const UNSHOWN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}/\\]|(?![\u200C\u200D])\p{Cf}/u;
+const UNSHOWN = /[\p{Cc}\p{Cs}\p{Cf}\p{Zl}\p{Zp}/\\]/u;
 
 /**
  * The sender's file name as fumi shows and saves it: each character above as a space,
@@ -32,9 +33,8 @@ export function cleanFileName(filename: string | null): string | null {
   if (bytes(name) > MAX_NAME_BYTES) {
     const dot = name.lastIndexOf(".");
     const extension = dot > 0 && bytes(name.slice(dot)) <= 16 ? name.slice(dot) : "";
-    const stem = [...name.slice(0, name.length - extension.length)];
-    while (stem.length > 0 && bytes(stem.join("") + extension) > MAX_NAME_BYTES) stem.pop();
-    name = (stem.join("").trimEnd() + extension).trim();
+    const stem = name.slice(0, name.length - extension.length);
+    name = (truncateBytes(stem, MAX_NAME_BYTES - bytes(extension)).trimEnd() + extension).trim();
   }
   return name === "" ? null : name;
 }

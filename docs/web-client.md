@@ -300,8 +300,9 @@ outcome.
   "Attachment", size in decimal units (`48 kB`), and a download icon in place of the
   word "Download". Each row of a mail with a current extraction links to
   `/api/web/mail/<id>/attachment/<index>`, the part's index in the extraction; without
-  one the rows are text only. The link has no `download` attribute: the Worker's
-  headers make the browser save the file and the page stays (`src/mail-download.ts`).
+  one, or for an entry recorded without an index, the rows are text only. The link has
+  no `download` attribute: the Worker's headers make the browser save the file and the
+  page stays (`src/mail-download.ts`).
 - **Downloads.** The route answers `GET` and `HEAD` (405 otherwise) only to a
   navigation from fumi's own pages: `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode:
   navigate` and `Sec-Fetch-Dest` `document` (a followed link) or `empty` (a request
@@ -319,8 +320,9 @@ outcome.
   `Cache-Control: no-store`, so the browser saves even an HTML or SVG attachment and
   shows nothing. The name, as the page shows it and the file is saved
   (`cleanFileName`), is the sender's file name with controls, lone surrogates, line
-  and paragraph separators, path separators and format characters (direction marks
-  among them, but not the joiners of emoji) as spaces, without leading dots, and at
+  and paragraph separators, path separators and format characters (direction marks,
+  zero-width characters, joiners, also those inside emoji, and tag characters) as
+  spaces, without leading dots, and at
   most 200 UTF-8 bytes with its extension kept; the saved file is `attachment-<index>`
   when nothing is left. It is written as an ASCII `filename` (other characters as `_`)
   and as UTF-8 `filename*` (RFC 6266). When the stored object is missing, the link
@@ -605,8 +607,8 @@ The text is English. Colours follow the system's light or dark setting
   and 404 for a body text part, an unknown part, `00`, a mail that does not exist and
   an encoded path).
 - `test/mail-download.test.ts` checks the saved file's name (separators, controls,
-  direction marks, lone surrogates, emoji joiners, leading dots, empty names, the length
-  in bytes and the extension), its
+  direction marks, lone surrogates, joiners, leading dots, empty names, the length in
+  bytes, the extension, and the longest name the extractor keeps), its
   `Content-Disposition` in ASCII and UTF-8, which `Sec-Fetch-*` combinations and methods
   are refused, the response headers and the route's one spelling of an index.
 - `test/mail-image.test.ts` checks which addresses fumi may fetch (also fumi's own host
