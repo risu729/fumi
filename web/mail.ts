@@ -36,6 +36,14 @@ export const searchMail = createServerFn({ method: "GET" })
   }))
   .handler(({ data }) => requestContext().mail.search(data.query, data.page));
 
+/** The senders (`from`) or To addresses (`to`) the filters suggest, most mails first. */
+export const getCorrespondents = createServerFn({ method: "GET" })
+  // Only these two fields exist; anything else asks for senders.
+  .validator((input: { field: "from" | "to" }) => ({
+    field: input?.field === "to" ? ("to" as const) : ("from" as const),
+  }))
+  .handler(({ data }) => requestContext().mail.correspondents(data.field));
+
 /** The sender and handling details of one mail, read when a tap opens them. */
 export const getMailDetails = createServerFn({ method: "GET" })
   // The Worker checks the ID (src/mail-read.ts); this only keeps its type honest.

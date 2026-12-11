@@ -359,6 +359,14 @@ export type MailSearchResult =
 export type MailSearchInvalid = "short" | "long" | "characters" | "operator" | "date" | "empty";
 
 /**
+ * The addresses mail named in its From or To header, most mails first, for the filters'
+ * suggestions (docs/web-client.md, "Filters"). `name` is a display name it was given.
+ */
+export type CorrespondentsResult =
+  | { status: "ready"; rows: { address: string; name: string | null; mails: number }[] }
+  | { status: "not_allowed" | "unavailable" };
+
+/**
  * Where a send through fumi stands, from its recipients' delivery events first:
  * `failed` when one is bounced, rejected, suppressed or failed, `delivered` when every
  * one is delivered (a later spam complaint included), else `unknown` while the
@@ -466,6 +474,8 @@ export interface WebMail {
   readSent(id: string): Promise<SentPageResult>;
   /** The conversation of a `mail_<id>` or a `sent_<id>`, oldest first. */
   conversation(id: string): Promise<ConversationResult>;
+  /** The senders or To addresses to suggest in the filters. */
+  correspondents(field: "from" | "to"): Promise<CorrespondentsResult>;
 }
 export type MailListShow = "all" | "not_notified";
 export type MailListDirection = "older" | "newer";

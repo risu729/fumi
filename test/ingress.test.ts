@@ -225,7 +225,7 @@ describe("archive and forward ingress in workerd", () => {
     await expect(worker.scheduled(createScheduledController(), env)).rejects.toThrow(
       "Archive reconciliation did not complete",
     );
-    expect(error).toHaveBeenCalledTimes(13);
+    expect(error).toHaveBeenCalledTimes(14);
     expect(error).toHaveBeenNthCalledWith(
       1,
       JSON.stringify({ event: "archive_reconcile", status: "failed" }),
@@ -252,30 +252,34 @@ describe("archive and forward ingress in workerd", () => {
     );
     expect(error).toHaveBeenNthCalledWith(
       7,
-      JSON.stringify({ event: "content_search_repair", status: "deferred" }),
+      JSON.stringify({ event: "mail_correspondents", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       8,
-      JSON.stringify({ event: "outbound_reconcile", status: "deferred" }),
+      JSON.stringify({ event: "content_search_repair", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       9,
-      JSON.stringify({ event: "sent_search_projection", status: "deferred" }),
+      JSON.stringify({ event: "outbound_reconcile", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       10,
-      JSON.stringify({ event: "sent_reply_projection", status: "deferred" }),
+      JSON.stringify({ event: "sent_search_projection", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       11,
-      JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }),
+      JSON.stringify({ event: "sent_reply_projection", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       12,
-      JSON.stringify({ event: "sent_body_search", status: "deferred" }),
+      JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       13,
+      JSON.stringify({ event: "sent_body_search", status: "deferred" }),
+    );
+    expect(error).toHaveBeenNthCalledWith(
+      14,
       JSON.stringify({ event: "event_delivery", status: "deferred" }),
     );
   });

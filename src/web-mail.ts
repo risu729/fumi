@@ -2,6 +2,7 @@
 // Worker binds to the request's principal and hands to the server functions.
 import * as v from "valibot";
 import { searchMailContent } from "./content-search.ts";
+import { readCorrespondents } from "./mail-correspondents.ts";
 import { readRuleLabels } from "./routing-dispatch-config.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { cleanFileName } from "./mail-download.ts";
@@ -876,6 +877,21 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_conversation_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async correspondents(field) {
+      if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+      try {
+        return { status: "ready", rows: await readCorrespondents(env, field) };
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_correspondents_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );

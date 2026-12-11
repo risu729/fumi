@@ -56,8 +56,10 @@ Workflow slot.
 The scheduled repairs look for catalog rows that lack a derived row: sources without
 a processing job, present originals without a current `mail_identity` row, extracted
 messages without a current search projection, live sources without a current
-routing dispatch job, live sources without a current `mail_previews` row, and
-extracted sources whose reply links were not parsed from their current extraction.
+routing dispatch job, live sources without a current `mail_previews` row,
+extracted sources whose reply links were not parsed from their current extraction,
+and extracted sources whose From and To addresses were not read from it
+(`mail_correspondents`).
 When such a query finds nothing, SQLite reads its whole driving table, so at 6,210
 sources the first four queries read about 3.4 million D1 rows every
 five hours while the archive was idle (D1 query insights, 2026-11-23 08:00 to 13:00
