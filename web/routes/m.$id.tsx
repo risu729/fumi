@@ -7,15 +7,26 @@ import X from "lucide-react/icons/x";
 import { useEffect, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
 import { Code, Glyph, Outcome, To } from "../mail-parts.tsx";
+import { Conversation } from "../conversation.tsx";
 import { MailDetails, useMailDetails } from "../mail-details.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
-import { getMail } from "../mail.ts";
+import { getConversation, getMail } from "../mail.ts";
 import { Shell } from "../shell.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
 
 export const Route = createFileRoute("/m/$id")({
-  loader: ({ params }) => getMail({ data: { id: params.id } }),
+  // The conversation is read beside the mail; a failure to read it shows only the mail.
+  loader: async ({ params }) => {
+    const [mail, conversation] = await Promise.all([
+      getMail({ data: { id: params.id } }),
+      // A failed request for it is a conversation that cannot be shown, not a failed page.
+      getConversation({ data: { id: params.id } }).catch(
+        () => ({ status: "unavailable" }) as const,
+      ),
+    ]);
+    return { ...mail, conversation };
+  },
   // The window's name is the mail's subject, written as text like the rest.
   head: ({ loaderData }) => ({
     meta:
@@ -60,13 +71,16 @@ function MailPage() {
           </Link>
         </header>
         {loaded.status === "ready" ? (
-          // A new mail is a new page: no details of the one before stay open or loading.
-          <Mail
-            key={loaded.mail.id}
-            mail={loaded.mail}
-            now={loaded.now}
-            timeZone={loaded.timeZone}
-          />
+          <>
+            {/* A new mail is a new page: no details of the one before stay open or loading. */}
+            <Mail
+              key={loaded.mail.id}
+              mail={loaded.mail}
+              now={loaded.now}
+              timeZone={loaded.timeZone}
+            />
+            <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
+          </>
         ) : (
           <main className="px-5 py-6 text-sm text-muted">
             {loaded.status === "not_allowed"

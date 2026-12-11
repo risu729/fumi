@@ -4,14 +4,25 @@ import Paperclip from "lucide-react/icons/paperclip";
 import type { SentPage } from "../../src/web-context.ts";
 import { LoadFailed } from "../load-failed.tsx";
 import { Glyph } from "../mail-parts.tsx";
-import { getSentMail } from "../mail.ts";
+import { Conversation } from "../conversation.tsx";
+import { getConversation, getSentMail } from "../mail.ts";
 import { Delivery } from "../sent-parts.tsx";
 import { Shell } from "../shell.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
 
 export const Route = createFileRoute("/sent_/$id")({
-  loader: ({ params }) => getSentMail({ data: { id: params.id } }),
+  // The conversation is read beside the send; a failure to read it shows only the send.
+  loader: async ({ params }) => {
+    const [mail, conversation] = await Promise.all([
+      getSentMail({ data: { id: params.id } }),
+      // A failed request for it is a conversation that cannot be shown, not a failed page.
+      getConversation({ data: { id: params.id } }).catch(
+        () => ({ status: "unavailable" }) as const,
+      ),
+    ]);
+    return { ...mail, conversation };
+  },
   // The window's name is the mail's subject, written as text like the rest.
   head: ({ loaderData }) => ({
     meta:
@@ -56,7 +67,10 @@ function SentMailPage() {
           </Link>
         </header>
         {loaded.status === "ready" ? (
-          <Mail mail={loaded.mail} now={loaded.now} timeZone={loaded.timeZone} />
+          <>
+            <Mail mail={loaded.mail} now={loaded.now} timeZone={loaded.timeZone} />
+            <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
+          </>
         ) : (
           <main className="px-5 py-6 text-sm text-muted">
             {loaded.status === "not_allowed"
