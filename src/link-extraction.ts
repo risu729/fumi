@@ -306,8 +306,9 @@ interface LinkTag {
   href: string;
   /** The raw values of its label attributes (`alt`, `aria-label`, `title`, `value`). */
   labels: string[];
-  /** The raw text before the start tag (tags read as spaces, raw-text element content
-   * left out), its last `RECENT_TEXT` characters at most. */
+  /** The text before the start tag, its last `RECENT_TEXT` characters at most: tags read
+   * as spaces, raw-text element content left out, character references decoded and
+   * whitespace collapsed. */
   before: string;
   /** The index just after the start tag's `>`. */
   end: number;
@@ -339,7 +340,12 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
           end: token.end,
         };
     }
-    recent += token.kind === "text" ? token.value : " ";
+    // Visible text only: references decoded and whitespace collapsed, so indentation and
+    // `&nbsp;` spacers do not push words out of reach.
+    let piece =
+      token.kind === "text" ? decodeAttributeValue(token.value).replace(/\s+/gu, " ") : " ";
+    if (piece.startsWith(" ") && (recent === "" || recent.endsWith(" "))) piece = piece.slice(1);
+    recent += piece;
     if (recent.length > RECENT_TEXT * 4) recent = recent.slice(-RECENT_TEXT);
   }
 }
@@ -351,7 +357,7 @@ function* htmlHrefs(html: string): Generator<string> {
 /** Characters after an `<a>` start tag searched for its end tag and its text, and the
  * longest label attribute or text line read. */
 const LABEL_WINDOW = 4096;
-/** Raw characters of text kept before each hyperlink. */
+/** Characters of visible text kept before each hyperlink. */
 const RECENT_TEXT = 1024;
 /** Characters of text kept before and after a hyperlink. */
 const CONTEXT_CHARACTERS = 200;
@@ -418,8 +424,6 @@ export interface HtmlAnchorLabels {
   /** Up to 200 characters of text after the link, up to the next block element (such as
    * `<p>`, `<td>` or `<br>`) or hyperlink. */
   after: string;
-  /** `after` up to the end of its sentence (`.`, `!`, `?` or `。`). */
-  afterClause: string;
 }
 
 /** A hyperlink and the texts a reader sees or hears for it. */
@@ -479,14 +483,11 @@ function anchorLabels(html: string, tag: LinkTag): HtmlAnchorLabels | null {
     own.unshift(text);
   }
   if (own.some((label) => label.length > LABEL_WINDOW)) return null;
-  const rest = decodeLabel(after).slice(0, CONTEXT_CHARACTERS);
-  const stop = rest.search(/[.!?。！？]/u);
   return {
     own: own.map(decodeLabel).filter(Boolean),
     images,
-    before: decodeLabel(tag.before).slice(-CONTEXT_CHARACTERS),
-    after: rest,
-    afterClause: stop === -1 ? rest : rest.slice(0, stop),
+    before: tag.before.slice(-CONTEXT_CHARACTERS).trim(),
+    after: decodeLabel(after).slice(0, CONTEXT_CHARACTERS),
   };
 }
 

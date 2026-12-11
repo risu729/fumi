@@ -166,36 +166,31 @@ code), and the 15-minute limits.
 
 ## Amendment 2026-12-11: a stricter sign-in link rule (agent)
 
-Not confirmed by the owner. Four independent reviews of the implementation found that
-decision 6 as written offers destructive links: any label that avoids the exclusion
-words passes when the path has a sign-in segment ("This isn't me", "Yes, that was me",
-"End all sessions"), and removing token values before the exclusion check hides words
-glued to a token (`deny-<token>`) or written in a non-ASCII path segment. The
+Not confirmed by the owner. Five independent reviews of the implementation found that
+decision 6 as written offers destructive links, and that every rule that trusted a
+neutral label ("Click here", "Continue", `こちら`) together with a sign-in path segment
+could be fooled by ordinary layouts such as "Not you? Click here", an "approve this
+sign-in" mail or spacer markup that pushes the warning away from the button. The
 implementation is stricter, always on the side of offering fewer links:
 
-- Every label must be a sign-in phrase or neutral ("Click here", "Continue",
-  `こちら`, the URL itself), and a link with only neutral labels needs a path that names
-  a sign-in endpoint or, in text, "Log in:" on the line above. Any other wording means
-  the link is not offered. "Sign in to <name>" counts only when the subject names
-  `<name>`.
-- The exclusion words are checked against the whole path and query, tokens included,
-  and against every label, including image `alt`, `aria-label` and `title`. A link whose
-  labels cannot be read refuses its URL. The word list also covers identity wording
-  ("isn't me", "it was me", "not my account", "recognize", `本人`, `確認`) and stopping,
-  blocking and trusting a device.
-- The text around a link (200 characters of text before a hyperlink and after it to
-  the next block; the two lines before a text URL and the one after) refuses it on
-  action words. Without a sign-in phrase as its label, the text before it refuses it on
-  identity words too ("Not you? Click here"); with one, only the sentence the link sits
-  in does, so "If you didn't request this, ignore this mail." elsewhere does not refuse
-  a "Sign in" button.
+- A link is offered only when one of its labels is a sign-in phrase ("Sign in", "Log
+  in", `ログイン`, "Sign in to <name>" where the subject names `<name>`) and every other
+  label is one too or neutral. The path no longer makes a link a sign-in link, and a
+  link labelled only "Click here" is never offered.
+- The exclusion words (action and identity words, now also "was this you", protect,
+  fraud, `ご自身`, `不正`, ...) refuse a link when they appear in its path and query
+  (tokens included), any label or image file name, or the text around it: 200
+  characters of visible text before a hyperlink and the rest of its block after it, or
+  the two lines before a text URL and the one after. This refuses a "Sign in" button
+  under "If you didn't request this, ignore this mail." too.
 - A URL is offered only when no occurrence is excluded, under any spelling of its host,
   path and query. A URL that is also an HTML hyperlink qualifies by its hyperlinks only,
   but its text occurrences can still exclude it. A mail with a part over 512 KiB or
   more than 128 URL occurrences offers none.
 
-Over the same 521 live mails the stricter rule finds the same 7 genuine sign-in links,
-and no doubtful or destructive link. It no longer offers one sender's links
-(3 mails) labelled "Confirm Login": `confirm` is a link-policy action word, and the same
-wording is used to approve another device's sign-in. Details are in
+Over the same 521 live mails the rule offers 6 genuine sign-in links and no other link.
+All genuine links found by any version were labelled with a sign-in phrase. It refuses
+one genuine link because of its surrounding text, and one sender's links (3 mails)
+labelled "Confirm Login": `confirm` is a link-policy action word, and the same wording
+is used to approve another device's sign-in. Details are in
 [sign-in links](../sign-in-links.md).

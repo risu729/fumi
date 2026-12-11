@@ -5,11 +5,10 @@
  * Fixed rules only, no model, and nothing is fetched: a GET can consume a one-time
  * token. The danger is offering the wrong link, such as a "This wasn't me" reset link, an
  * account-freeze link or an "approve this sign-in" link that sits beside a sign-in code.
- * So every label a reader sees must be a sign-in phrase or neutral ("Click here", the URL
- * itself), and a neutral link needs a sign-in phrase on the line above it (text) or a
- * path segment that names a sign-in endpoint. Any other wording refuses the link, and so
- * do exclusion words in the label, the path, the query or the text around the link.
- * Mail only: an SMS sender is unauthenticated, so there is no domain to check a link
+ * So a link is offered only when its label is a sign-in phrase ("Sign in", "ログイン"),
+ * any other label of it is one too or neutral ("Click here", the URL itself), and no
+ * exclusion word appears in its labels, its path and query, or the text around it: a
+ * link that says only "Click here" is never offered, whatever its path. Mail only: an SMS sender is unauthenticated, so there is no domain to check a link
  * against.
  */
 import { htmlAnchors, normalizeLinkUrl, textLinks } from "./link-extraction.ts";
@@ -46,10 +45,8 @@ const SIGN_IN_LABEL =
   /^(?:sign ?-?in|log ?-?in|sign in now|log in now|use this link|ログイン|サインイン|ログインする|サインインする|ログインはこちら|こちらからログイン)$/u;
 /** "Sign in to <name>", where the name must appear in the subject. */
 const SIGN_IN_TO = /^(?:sign ?-?in|log ?-?in) to (\S+(?: \S+){0,3})$/u;
-/** A whole path segment that names a sign-in endpoint. */
-const SIGN_IN_SEGMENT =
-  /^(?:login|log-in|signin|sign-in|sign_in|magic|magic_links?|magic-links?|magiclink|callback|otp|passwordless)$/iu;
-/** A label that only points at the link: neither a sign-in phrase nor a warning. */
+/** A label that only points at the link, allowed beside a sign-in phrase (an anchor's
+ * `title` of "Continue", or the URL itself). */
 const NEUTRAL_LABEL =
   /^(?:|click here|click|here|continue|open|open link|link|go|こちら|ここ|こちらをクリック|ここをクリック|https?:\/\/\S+)$/u;
 /** "Continue to <name>", neutral when the name appears in the subject. */
@@ -60,8 +57,9 @@ const NAME_LENGTH = 41;
  * Action stems: resetting, recovering, freezing, locking, stopping, blocking, reporting,
  * cancelling, deleting, denying, approving, trusting or remembering a device, signing
  * out, unlinking, inviting, settings and help, in English and Japanese, with every stem
- * of the link policy's action list. Matched against compacted labels, the compacted path
- * and query, and the text around a link.
+ * of the link policy's action list, and protecting an account from fraud. Matched with
+ * the identity stems against compacted labels, the compacted path and query, and the
+ * text around a link.
  */
 export const SIGN_IN_ACTION_STEMS = [
   ...ACTION_STEMS,
@@ -107,6 +105,9 @@ export const SIGN_IN_ACTION_STEMS = [
   "suspend",
   "terminate",
   "termination",
+  "protect",
+  "suspicious",
+  "fraud",
   "キャンセル",
   "解約",
   "退会",
@@ -132,12 +133,17 @@ export const SIGN_IN_ACTION_STEMS = [
   "サポート",
   "規約",
   "プライバシー",
+  "不正",
+  "保護",
+  "解除",
+  "取り消",
+  "取消",
 ] as const;
 /**
- * Identity stems: "this (was / wasn't / isn't) me", "not you", "didn't", "not my
- * account", "recognize" and their Japanese equivalents. Matched against labels, the path
- * and query, and only the sentence a link sits in, not the text around it, where "If you
- * didn't request this, ignore this mail." is ordinary.
+ * Identity stems: "this (was / wasn't / isn't) me", "not you", "was this you", "didn't",
+ * "not my account", "recognize" and their Japanese equivalents. Text around a link with
+ * "If you didn't request this, ignore this mail." refuses it too: a false refusal is the
+ * safe side.
  */
 export const SIGN_IN_IDENTITY_STEMS = [
   "notme",
@@ -150,6 +156,11 @@ export const SIGN_IN_IDENTITY_STEMS = [
   "didnot",
   "notmy",
   "recogni",
+  "wasthisyou",
+  "isthisyou",
+  "thiswasyou",
+  "wasityou",
+  "isityou",
   "身に覚え",
   "心当たり",
   "覚えのない",
@@ -157,54 +168,35 @@ export const SIGN_IN_IDENTITY_STEMS = [
   "確認",
   "私では",
   "私です",
+  "ご自身",
+  "あなたですか",
+  "あなたでしょうか",
 ] as const;
 const ALL_STEMS = [...SIGN_IN_ACTION_STEMS, ...SIGN_IN_IDENTITY_STEMS];
 
-/** Cyrillic and Greek letters that look like Latin ones, read as those. */
-const HOMOGLYPHS: Record<string, string> = {
-  а: "a",
-  в: "b",
-  е: "e",
-  ё: "e",
-  к: "k",
-  м: "m",
-  н: "h",
-  о: "o",
-  р: "p",
-  с: "c",
-  т: "t",
-  у: "y",
-  х: "x",
-  ѕ: "s",
-  і: "i",
-  ї: "i",
-  ј: "j",
-  ԁ: "d",
-  ԛ: "q",
-  ԝ: "w",
-  ь: "b",
-  α: "a",
-  β: "b",
-  ε: "e",
-  η: "n",
-  ι: "i",
-  κ: "k",
-  ν: "v",
-  ο: "o",
-  ρ: "p",
-  τ: "t",
-  υ: "u",
-  χ: "x",
-  ω: "w",
-};
-const HOMOGLYPH = new RegExp(`[${Object.keys(HOMOGLYPHS).join("")}]`, "giu");
+/** Cyrillic, Greek and Armenian letters that look like Latin ones, read as those. */
+const HOMOGLYPHS = new Map(
+  [..."авеёкмнорстухѕіїјԁԛԝьαβεηικνορτυχωӏһօ"].map((letter, index) => [
+    letter,
+    "abeekmhopctyxsiijdqwbabenikvoptuxwlho"[index]!,
+  ]),
+);
+/** Any Greek, Cyrillic or Armenian letter. */
+const NON_LATIN = /[\u0370-\u058f]/u;
+
+/** `value` lowercased with look-alike letters read as Latin ones. */
+function readLatinLetters(value: string): string {
+  if (!NON_LATIN.test(value)) return value;
+  let read = "";
+  for (const character of value.toLowerCase()) read += HOMOGLYPHS.get(character) ?? character;
+  return read;
+}
 
 /** NFKD without Latin diacritics, then NFKC, lowercase, and only `a-z`, `0-9`, kana and
  * CJK ideographs kept, so separators and accents cannot split a word: "This wasn't me"
  * becomes `thiswasntme`. */
 function compact(value: string): string {
-  return value
-    .replace(HOMOGLYPH, (character) => HOMOGLYPHS[character.toLowerCase()] ?? character)
+  return readLatinLetters(value)
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/gu, "")
     .normalize("NFKC")
@@ -238,16 +230,19 @@ const LEGACY_REFERENCE = new RegExp(
   "gu",
 );
 
-function excluded(value: string, stems: readonly string[] = ALL_STEMS): boolean {
+function excluded(value: string): boolean {
   if (BIDI_CONTROL.test(value)) return true;
-  for (const form of [
-    value,
-    value.replace(LITERAL_REFERENCE, ""),
-    value.replace(LEGACY_REFERENCE, ""),
-    value.replace(NAMED_LETTER, "$1"),
-  ]) {
+  const forms = value.includes("&")
+    ? [
+        value,
+        value.replace(LITERAL_REFERENCE, ""),
+        value.replace(LEGACY_REFERENCE, ""),
+        value.replace(NAMED_LETTER, "$1"),
+      ]
+    : [value];
+  for (const form of forms) {
     const compacted = compact(form);
-    if (stems.some((stem) => compacted.includes(stem))) return true;
+    if (ALL_STEMS.some((stem) => compacted.includes(stem))) return true;
   }
   return false;
 }
@@ -286,33 +281,17 @@ function hasToken(value: string): boolean {
 interface Labels {
   /** An anchor's text and attributes, or the rest of a text URL's line. */
   own: string[];
-  /** Image file names inside an anchor, refused on any stem. */
+  /** Image file names inside an anchor. */
   images: string[];
-  /** For a text URL, the nearest non-empty line above it, read as a heading ("Log in:"). */
-  heading: string | null;
-  /** Text around the link, refused on an action stem: for a hyperlink up to 200
-   * characters before it and after it (to the next block element), for a text URL the
-   * two non-empty lines above and the one below. */
-  around: string[];
-  /** The sentence the link sits in, refused on any stem: for a hyperlink the clause in
-   * front of it and the rest of its sentence after it, for a text URL the clause at the
-   * end of the line above. */
-  sentence: string[];
-  /** Text refused on any stem unless a label (or a text URL's heading) is a sign-in
-   * phrase: for a hyperlink the text before and after it, for a text URL the two lines
-   * above. "Not you? Click here" must not offer the link. */
-  nearby: string[];
+  /** Text around the link: for a hyperlink up to 200 characters before it and after it
+   * (to the next block element), for a text URL the two non-empty lines above and the
+   * one below. */
+  context: string[];
 }
 
 /** How one occurrence of a URL reads: offered, not a sign-in link, or excluded (an
  * exclusion word or unreadable labels), which refuses the URL wherever it appears. */
 type Verdict = SignInLink | "no" | "excluded";
-
-/** The clause after the last sentence end in `value`. */
-function lastClause(value: string): string {
-  const parts = value.split(/[.!?。！？]/u);
-  return parts[parts.length - 1] ?? "";
-}
 
 /** A label form of `pattern` whose `<name>` appears in the subject. */
 function named(form: string, pattern: RegExp, subject: string): boolean {
@@ -320,51 +299,34 @@ function named(form: string, pattern: RegExp, subject: string): boolean {
   return name !== undefined && name.length <= NAME_LENGTH && subject.includes(name);
 }
 
-/** A URL that can be offered at all: https on the default port, a public host, at most
- * 2,048 characters, and a token in a path segment or query value. */
-function eligible(url: URL, segments: string[]): boolean {
-  return (
-    url.protocol === "https:" &&
-    url.port === "" &&
-    url.href.length <= SIGN_IN_LINK_LIMITS.urlLength &&
-    !isBlockedHostname(url.hostname) &&
-    (segments.some(hasToken) || [...url.searchParams.values()].some(hasToken))
-  );
-}
-
 function judge(url: URL, subject: string, labels: () => Labels | null): Verdict {
   // The whole path and query, tokens included: a word glued to a token
   // (`deny-<token>`) or written beside one must not hide. A random token spells a stem
-  // only rarely, and then the link is not offered, which is the safe side. Exclusions
-  // are read for every URL, offerable or not, so that any spelling of it refuses it.
+  // only rarely, and then the link is not offered, which is the safe side.
   if (excluded(percentDecodeRepeatedly(`${url.pathname}${url.search}`.replaceAll("+", " "))))
     return "excluded";
+  // Without a token the URL cannot be offered, nor share its key with one that can.
+  const segments = url.pathname.split("/").map((segment) => percentDecodeRepeatedly(segment));
+  if (!segments.some(hasToken) && ![...url.searchParams.values()].some(hasToken)) return "no";
+  // Labels and context are read for every spelling, offerable or not, so that an http
+  // or overlong spelling labelled "This wasn't me" refuses the URL too.
   const read = labels();
   if (read === null) return "excluded";
   const images = read.images.map((name) => percentDecodeRepeatedly(name));
-  if ([...read.own, ...images, ...read.sentence].some((value) => excluded(value)))
-    return "excluded";
-  if (read.around.some((value) => excluded(value, SIGN_IN_ACTION_STEMS))) return "excluded";
+  if ([...read.own, ...images, ...read.context].some((value) => excluded(value))) return "excluded";
+  if (
+    url.protocol !== "https:" ||
+    url.port !== "" ||
+    url.href.length > SIGN_IN_LINK_LIMITS.urlLength ||
+    isBlockedHostname(url.hostname)
+  )
+    return "no";
+  // A label is a sign-in phrase, and every other label is one too or neutral: "View
+  // details" beside "Sign in" is not offered.
   const own = read.own.map(labelForm);
   const isSignIn = (form: string) => SIGN_IN_LABEL.test(form) || named(form, SIGN_IN_TO, subject);
   const isNeutral = (form: string) => NEUTRAL_LABEL.test(form) || named(form, CONTINUE_TO, subject);
-  // A sign-in phrase as a label, or as the line right above a text URL ("Log in:").
-  const labelled =
-    own.some(isSignIn) || (read.heading !== null && isSignIn(labelForm(read.heading)));
-  if (!labelled && read.nearby.some((value) => excluded(value))) return "excluded";
-  const segments = url.pathname
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => percentDecodeRepeatedly(segment));
-  if (!eligible(url, segments)) return "no";
-  // Every label is a sign-in phrase or neutral: "View details" beside "Sign in" is not.
-  if (!own.every((form) => isSignIn(form) || isNeutral(form))) return "no";
-  const neutral = own.every(isNeutral);
-  const signIn =
-    own.some(isSignIn) ||
-    (neutral && labelled) ||
-    (neutral && segments.some((segment) => SIGN_IN_SEGMENT.test(segment)));
-  if (!signIn) return "no";
+  if (!own.some(isSignIn) || !own.every((form) => isSignIn(form) || isNeutral(form))) return "no";
   let host = url.hostname;
   while (host.endsWith(".")) host = host.slice(0, -1);
   return { url: url.href, host };
@@ -421,16 +383,7 @@ export function extractSignInLinks(
     for (const anchor of htmlAnchors(body.html)) {
       const kept = consider(anchor.href, () => {
         const read = anchor.labels();
-        return (
-          read && {
-            own: read.own,
-            images: read.images,
-            heading: null,
-            around: [read.before, read.after],
-            sentence: [lastClause(read.before), read.afterClause],
-            nearby: [read.before, read.after],
-          }
-        );
+        return read && { own: read.own, images: read.images, context: [read.before, read.after] };
       });
       if (!kept) return [];
     }
@@ -439,16 +392,7 @@ export function extractSignInLinks(
     for (const link of textLinks(body.text)) {
       const kept = consider(link.href, () => {
         const read = link.labels();
-        return (
-          read && {
-            own: [read.own],
-            images: [],
-            heading: read.before[0] ?? null,
-            around: [...read.before, ...read.after],
-            sentence: read.before[0] === undefined ? [] : [lastClause(read.before[0])],
-            nearby: read.before,
-          }
-        );
+        return read && { own: [read.own], images: [], context: [...read.before, ...read.after] };
       });
       if (!kept) return [];
     }

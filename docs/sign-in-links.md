@@ -29,56 +29,48 @@ stricter than decision 6 of the ADR as accepted; see its
 3. **Token.** A percent-decoded path segment or query value has a run of 16 or more
    letters, digits, `-` and `_` with both letters and digits. A token only in the
    fragment is dropped with the fragment.
-4. **No exclusion.** No exclusion stem appears in the whole path and query (tokens
+4. **Sign-in label.** Each label is trimmed (NFKC, lowercase, and spaces, arrows,
+   dashes, colons, `!`, `.` and `。` removed from both ends). One label is exactly a
+   sign-in phrase: `sign in`, `log in`, `sign in now`, `log in now`, `use this link`,
+   `ログイン`, `サインイン`, `ログインする`, `サインインする`, `ログインはこちら`,
+   `こちらからログイン`, or `sign in to <name>` and `log in to <name>` where the name is
+   one to four words of at most 41 characters that appear in the subject. Every other
+   label is a sign-in phrase too or neutral (`click here`, `here`, `continue`, `open`,
+   `link`, `こちら`, `ここをクリック`, a URL, `continue to <name>` with the name in the
+   subject, ...). A link labelled only "Click here", or an image without `alt`, is not
+   offered, whatever its path says.
+5. **No exclusion.** No exclusion stem appears in the whole path and query (tokens
    included, percent-decoded up to four times), in any label or image file name inside
-   the link, or in the text around the link as below. Text is compared after mapping
-   Cyrillic and Greek letters that look Latin to those letters, removing Latin accents,
-   NFKC, lowercasing and removing everything but letters, digits, kana and CJK
-   ideographs ("This wasn't me" becomes `thiswasntme`). It is compared four ways: as
-   read, with literal named references (`&rsquo;`) removed, with the HTML legacy
-   references that a browser decodes without a semicolon removed (`Fr&shyeeze` reads
-   "Freeze"), and with each named reference read as its first letter (`&eacute;` as `e`,
-   `&fopf;` as `f`). A path, query, label or context with a bidirectional control
-   character counts as excluded.
+   the link, or in the text around it: for an HTML hyperlink the last 200 characters of
+   visible text before it and up to 200 characters after it, to the next block element
+   (such as `<p>`, `<td>` or `<br>`) or hyperlink; for a URL written in text, the two
+   nearest non-empty lines before it and the nearest one after it.
    - Action stems (`SIGN_IN_ACTION_STEMS`): every stem of the link policy's
      `ACTION_STEMS`, and password, frozen, freeze, lock, report, cancel, delete, deny,
      reject, revoke, disable, remove, logout, signout, logoff, signoff, recover,
      restore, unlink, destroy, remember, approve, allow, authorize, consent, trust,
      invite, join, settings, preferences, privacy, help, FAQ, terms, legal, support,
-     secure, stop, block, suspend, terminate, termination, and Japanese words for the
-     same.
+     secure, stop, block, suspend, terminate, termination, protect, suspicious, fraud,
+     and Japanese words for the same (`不正`, `保護`, `解除`, `取り消`, ...).
    - Identity stems (`SIGN_IN_IDENTITY_STEMS`): "not me", "not you", "wasn't", "isn't",
-     "was me", "it's me", "didn't", "did not", "not my", "recognize", `身に覚え`,
-     `心当たり`, `覚えのない`, `本人`, `確認`, `私では`, `私です`.
-   - The text around a link refuses it on an action stem. For an HTML hyperlink that is
-     the last 200 characters of document text before it and up to 200 characters after
-     it, to the next block element (such as `<p>`, `<td>` or `<br>`) or hyperlink; for a
-     URL written in text, the two nearest non-empty lines before it and the nearest one
-     after it.
-   - When no label is a sign-in phrase (and, for a text URL, the line above is not one),
-     the same text refuses it on an identity stem too, except the line after a text URL:
-     "Not you? Click here" is never offered. With a sign-in phrase, only the sentence
-     the link sits in is checked for identity stems (the clause in front of it after the
-     last `.`, `!`, `?` or `。`, and the rest of its sentence), so "If you didn't
-     request this, ignore this mail." elsewhere does not refuse a "Sign in" button.
+     "was me", "it's me", "was this you", "is this you", "this was you", "didn't", "did
+     not", "not my", "recognize", `身に覚え`, `心当たり`, `覚えのない`, `本人`, `確認`,
+     `私では`, `私です`, `ご自身`, `あなたですか`.
+   - Text is compared after mapping Cyrillic, Greek and Armenian letters that look
+     Latin to those letters, removing Latin accents, NFKC, lowercasing and removing
+     everything but letters, digits, kana and CJK ideographs ("This wasn't me" becomes
+     `thiswasntme`). Text with `&` is also compared with literal named references
+     (`&rsquo;`) removed, with the HTML legacy references that a browser decodes without
+     a semicolon removed (`Fr&shyeeze` reads "Freeze"), and with each named reference
+     read as its first letter (`&eacute;` as `e`, `&fopf;` as `f`). A bidirectional
+     control character counts as excluded.
+   - So "If you didn't request this, ignore this mail." right above a "Sign in" button
+     refuses it. That is a false refusal, on the safe side.
    - A random token spells a stem only rarely (about 0.1% of 32-character tokens); such
-     a link is then not offered, which is the safe side.
-5. **Sign-in wording.** Each label is first trimmed: NFKC, lowercase, and spaces,
-   arrows, dashes, colons, `!`, `.` and `。` removed from both ends. Every label must be
-   a sign-in phrase or neutral; "View details" beside "Sign in" refuses the link. Then
-   either a label is a sign-in phrase (`sign in`, `log in`, `sign in now`,
-   `use this link`, `ログイン`, `サインイン`, `ログインする`, `ログインはこちら`,
-   `こちらからログイン`, ..., or `sign in to <name>` and `log in to <name>` where the
-   name is one to four words of at most 41 characters that appear in the subject), or
-   every label is empty or neutral (`click here`, `here`, `continue`, `open`, `link`,
-   `こちら`, `ここをクリック`, a URL, `continue to <name>` with the name in the
-   subject, ...) and either a path segment is exactly, ignoring case, `login`, `log-in`,
-   `signin`, `sign-in`, `sign_in`, `magic`, `magic_link(s)`, `magic-link(s)`,
-   `magiclink`, `callback`, `otp` or `passwordless`, or, for a URL written in text, the
-   nearest non-empty line before it is a sign-in phrase ("Log in:").
-6. **Occurrences.** A URL is offered when one of its occurrences passes rules 2 to 5 and
-   none is excluded by rule 4. Rule 4 is applied to every URL occurrence, offerable or
-   not, and occurrences are matched by hostname without a trailing dot and
+     a link is then not offered.
+6. **Occurrences.** A URL is offered when one of its occurrences passes rules 2 to 5
+   and none is excluded by rule 5. Rule 5 is applied to every occurrence with a token,
+   offerable or not, and occurrences are matched by hostname without a trailing dot and
    percent-decoded, lowercased path (without trailing slashes) and query, whatever the
    scheme and port, so another spelling of an excluded URL is excluded too. A URL that
    appears as an HTML hyperlink qualifies by its hyperlinks only; its occurrences in the
@@ -95,14 +87,13 @@ whitespace collapsed. Named references that the attribute decoder does not know,
 `<area>` has only its own attributes. The tags are read with the same tokenizer as
 [link downloads](link-downloads.md), so a `</a>` inside an attribute value or a comment
 does not end the link; another `<a>` does. Labels that cannot be read exclude the URL:
-no `</a>` within 4,096 characters of the start tag, a `title`, `textarea`, `noscript` or
-other raw-text element inside, or a label over 4,096 characters. The text before a
-hyperlink is read with the same tokenizer over the whole part, so markup and the content
-of `script` and `style` do not count against its 200 characters. A link holding only an
-image without `alt` has an empty, neutral label; its image's file name is still checked
-for exclusion stems. A URL written in text has as its label the rest of its own line; a
-label or context line over 4,096 characters excludes it. Labels are read only for a URL
-that passes rules 2 and 3 and the path and query part of rule 4.
+no `</a>` within 4,096 characters of the start tag, a `title`, `textarea`, `noscript`
+or other raw-text element inside, or a label over 4,096 characters. The text before a
+hyperlink is the visible text of the whole part read with the same tokenizer, with
+references decoded and whitespace collapsed, so markup, indentation and `&nbsp;` spacers
+do not count against its 200 characters. A URL written in text has as its label the
+rest of its own line ("Sign in: <URL>"); a label or context line over 4,096 characters
+excludes it.
 
 The result is `{url, host}`, with `host` the URL's hostname without a trailing dot.
 
@@ -112,10 +103,10 @@ check a link against.
 ## Evaluation
 
 Over the live mail of 2026-11-11 to 2026-12-11 whose subject passes rule 1 (521 of 2,361
-mails), evaluated with this code on 2026-12-11 (and again after each review): 7 genuine
+mails), evaluated on 2026-12-11 after each review. The final rule offers 6 genuine
 sign-in links (Cloudflare Access callback, a `/login/<uuid>` link, a Stytch
-`magic_links/redirect`, three Firebase email-link sign-ins, a `/signin/otp?token=` link)
-and no destructive link. An unlabelled sign-in page link in a code mail, offered by an
-earlier version, is no longer offered. One sender's links (3 mails) labelled "Confirm
-Login" are not offered, by design (see the ADR amendment). The evidence and the script
-stay private.
+`magic_links/redirect`, three Firebase email-link sign-ins) and no other link. Every
+genuine link found by any version is labelled with a sign-in phrase; none needed a
+neutral label. One more genuine link (a `/signin/otp?token=` link) is refused by its
+surrounding text, and one sender's links (3 mails) labelled "Confirm Login" are refused
+by design (see the ADR amendment). The evidence and the script stay private.

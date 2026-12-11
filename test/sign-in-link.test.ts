@@ -83,7 +83,6 @@ describe("anchor text and text-line labels", () => {
         images: ["b%20x.png"],
         before: "Hello, to continue,",
         after: "now please . Thanks",
-        afterClause: "now please ",
       },
     ]);
   });
@@ -121,15 +120,20 @@ describe("sign-in links (ADR 0014)", () => {
     `https://app.example.com/magic_links/redirect?token=${token}`,
     `https://team.example.com/cdn-cgi/access/callback?nonce=${token}`,
     `https://app.example.com/signin/otp?token=${token}`,
-  ])("offers an unlabelled link whose path names a sign-in endpoint: %s", (url) => {
-    expect(html(`<a href="${url}"><img src="https://cdn.example.com/b.png"></a>`)).toEqual([
-      { url, host: new URL(url).hostname },
-    ]);
+  ])("offers a sign-in link by its label, not by its path: %s", (url) => {
+    expect(
+      html(`<a href="${url}"><img src="https://cdn.example.com/b.png" alt="Log in"></a>`),
+    ).toEqual([{ url, host: new URL(url).hostname }]);
+    expect(html(`<a href="${url}"><img src="https://cdn.example.com/b.png"></a>`)).toEqual([]);
+    expect(html(`<a href="${url}">Click here</a>`)).toEqual([]);
   });
-  it("offers a text URL whose previous line is the sign-in label, in Japanese too", () => {
+  it("offers a text URL whose line is a sign-in phrase, in Japanese too", () => {
+    expect(
+      text(`ログインはこちら：https://app.example.com/a/${token}\n`, "ログインリンクのお知らせ"),
+    ).toEqual([{ url: `https://app.example.com/a/${token}`, host: "app.example.com" }]);
     expect(
       text(`ログインはこちら\nhttps://app.example.com/a/${token}\n`, "ログインリンクのお知らせ"),
-    ).toEqual([{ url: `https://app.example.com/a/${token}`, host: "app.example.com" }]);
+    ).toEqual([]);
   });
   it("offers nothing without sign-in or code wording in the subject", () => {
     expect(
@@ -254,38 +258,41 @@ describe("sign-in links (ADR 0014)", () => {
     "こちら",
     `https://app.example.com/login/${token}`,
     '<img src="https://cdn.example.com/button.png">',
-  ])("offers a sign-in path with a neutral label: %j", (label) => {
-    expect(html(`<a href="https://app.example.com/login/${token}">${label}</a>`)).toHaveLength(1);
+  ])("refuses a link whose only label is neutral: %j", (label) => {
+    expect(html(`<a href="https://app.example.com/login/${token}">${label}</a>`)).toEqual([]);
   });
-  it("offers a text URL beside ordinary warnings, but not beside an action word", () => {
+  it.each(["Continue to Example", "Continue", `https://app.example.com/login/${token}`])(
+    "offers a sign-in phrase beside the neutral label %j",
+    (label) => {
+      expect(
+        html(`<a title="${label}" href="https://app.example.com/login/${token}">Sign in</a>`),
+      ).toHaveLength(1);
+    },
+  );
+  it("refuses a text URL beside an exclusion word on its line or the lines around it", () => {
     const url = `https://app.example.com/login/${token}`;
-    expect(text(`If this wasn't you, ignore this mail.\nLog in:\n${url}`)).toHaveLength(1);
-    expect(text(`If this wasn't you, ignore this mail.\nSign in: ${url}`)).toHaveLength(1);
     expect(
-      text(`本人確認のため、以下からログインしてください。\nログインはこちら\n${url}`, "ログイン"),
+      text(`Hello,\nUse the link below to sign in.\nSign in: ${url}\nIt expires soon.`),
     ).toHaveLength(1);
-    // Without a sign-in phrase beside the URL, identity wording above it refuses it.
-    expect(text(`If this wasn't you, ignore this mail.\n${url}`)).toEqual([]);
+    expect(text(`If this wasn't you, ignore this mail.\nSign in: ${url}`)).toEqual([]);
     expect(
-      text(`本人確認のため、以下のリンクからログインしてください。\n${url}`, "ログイン"),
+      text(`本人確認のため、以下からログインしてください。\nログイン ${url}`, "ログイン"),
     ).toEqual([]);
-    expect(text(`Didn't request this? Click below\nand we will stop the sign-in.\n${url}`)).toEqual(
-      [],
-    );
-    expect(text(`${url}\nUse the link above to lock your account if this wasn't you.`)).toEqual([]);
+    expect(text(`Sign in: ${url}\nUse the link above to lock your account.`)).toEqual([]);
     expect(text(`Sign in: ${url} or report it`)).toEqual([]);
   });
   it("offers a URL when one occurrence qualifies and none is excluded", () => {
     const url = `https://accounts.example.com/login/${token}`;
-    expect(html(`<a href="${url}">Let me in</a><p>Or paste: <a href="${url}">${url}</a>`)).toEqual([
+    expect(html(`<a href="${url}">Let me in</a><p>Or: <a href="${url}">Sign in</a>`)).toEqual([
       { url, host: "accounts.example.com" },
     ]);
     expect(html(`<a href="${url}">Sign in</a><a href="${url}">Lock my account</a>`)).toEqual([]);
   });
-  it("reads only the line before a URL as its sign-in label, never the line after", () => {
+  it("reads only a text URL's own line as its label", () => {
     const url = `https://app.example.com/a/${token}`;
     expect(text(`${url}\nLog in`)).toEqual([]);
-    expect(text(`Log in\n${url}`)).toHaveLength(1);
+    expect(text(`Log in\n${url}`)).toEqual([]);
+    expect(text(`Log in: ${url}`)).toHaveLength(1);
   });
   it("decides a URL that is also an HTML hyperlink by the hyperlink only", () => {
     const url = `https://app.example.com/login/${token}`;
@@ -302,7 +309,7 @@ describe("sign-in links (ADR 0014)", () => {
     );
     const result = extractSignInLinks("Sign-in code", {
       html: `<a href="${links[0]}">Sign in</a><a href="${links[0]}">Sign in</a><a href="${links[1]}">Log in</a>`,
-      text: `Log in\n${links[2]}\n${links[3]}`,
+      text: `Log in: ${links[2]}\nLog in: ${links[3]}`,
     });
     expect(result.map((link) => link.url)).toEqual(links.slice(0, SIGN_IN_LINK_LIMITS.links));
   });
@@ -312,8 +319,8 @@ describe("sign-in links (ADR 0014)", () => {
     expect(html(`<a href="${url}">Sign in to Example now and get a discount</a>`)).toEqual([]);
     expect(html(`<a href="${url}">Log in to approve</a>`)).toEqual([]);
     const login = `https://app.example.com/login/${token}`;
-    expect(html(`<a href="${login}">Continue to Example</a>`)).toHaveLength(1);
-    expect(html(`<a href="${login}">Continue to unsubscribe page</a>`)).toEqual([]);
+    expect(html(`<a title="Continue to Example" href="${login}">Sign in</a>`)).toHaveLength(1);
+    expect(html(`<a title="Continue to the next page" href="${login}">Sign in</a>`)).toEqual([]);
   });
   it("refuses a sign-in phrase beside any other label", () => {
     expect(
@@ -335,19 +342,24 @@ describe("sign-in links (ADR 0014)", () => {
       }),
     ).toEqual([]);
   });
-  it("refuses a hyperlink whose surrounding text has an action word or whose sentence has an identity word", () => {
+  it("refuses a hyperlink beside an exclusion word in the text around it", () => {
     const url = `https://app.example.com/login/${token}`;
-    expect(html(`<p>To freeze your account, <a href="${url}">click here</a>.</p>`)).toEqual([]);
-    expect(html(`<p>If this wasn't you, <a href="${url}">click here</a>.</p>`)).toEqual([]);
-    expect(html(`<p><a href="${url}">Click here</a> to reset your password.</p>`)).toEqual([]);
-    expect(html(`<p><a href="${url}">Click here</a> if this wasn&rsquo;t you</p>`)).toEqual([]);
-    expect(html(`<p>Fr&shyeeze it: <a href="${url}">click here</a></p>`)).toEqual([]);
     expect(
       html(
-        `<p>If you didn't request this, ignore this mail.</p><p><a href="${url}">Sign in</a></p>` +
-          "<p>Questions? Visit our help center.</p>",
+        `<p>Click the button below to sign in.</p><p><a href="${url}">Sign in</a></p>` +
+          "<p>This link expires in 15 minutes.</p>",
       ),
     ).toHaveLength(1);
+    expect(html(`<p>To freeze your account, <a href="${url}">sign in</a>.</p>`)).toEqual([]);
+    expect(html(`<p><a href="${url}">Sign in</a> to reset your password.</p>`)).toEqual([]);
+    expect(html(`<p><a href="${url}">Sign in</a> if this wasn&rsquo;t you</p>`)).toEqual([]);
+    expect(html(`<p>Fr&shyeeze it: <a href="${url}">sign in</a></p>`)).toEqual([]);
+    // A false refusal, on the safe side.
+    expect(
+      html(
+        `<p>If you didn't request this, ignore this mail.</p><p><a href="${url}">Sign in</a></p>`,
+      ),
+    ).toEqual([]);
   });
   it("lets a text occurrence refuse a hyperlinked URL but not qualify it", () => {
     const url = `https://app.example.com/login/${token}`;
@@ -393,30 +405,37 @@ describe("sign-in links (ADR 0014)", () => {
     expect(performance.now() - started).toBeLessThan(2000);
   });
   it.each([
-    `<p>Not you? <a href="L">Click here</a></p>`,
-    `<p>If this wasn't you, use the button below.</p><a href="L">Continue</a>`,
-    `<p>Don't recognize this sign-in? Let us know below.</p><p><a href="L">Click here</a></p>`,
-    `<p>身に覚えがない場合は、以下のリンクを開いてください。</p><a href="L">こちら</a>`,
-    `<p>If you didn't try to sign in to Example.com, <a href="L">click here</a></p>`,
-    `<p S>If you want to freeze your account, use the button below.</p><table S><tr><td S><a S href="L">Continue</a>`,
-    `<p>${"blah ".repeat(420)} To freeze your account, <a href="L">click here</a></p>`,
-    `<a href="L">&ropf;&eopf;&popf;&oopf;&ropf;&topf;</a>`,
-    `<p>To &fopf;&ropf;&eopf;&eopf;&zopf;&eopf; your account, <a href="L">click here</a></p>`,
-    `<p>D&eacute;lete it: <a href="L">click here</a></p>`,
-    `<p><a href="L">Click here</a> e.g. to lock it</p>`,
-    `<p>To r\u0435port this, <a href="L">click here</a></p>`,
-    `<a href="L"><img src="https://cdn.example.com/b/this-wasnt-me.png"></a>`,
-  ])("refuses a neutral link in an ordinary or crafted warning layout: %s", (layout) => {
+    `<p>Not you? <a href="L">Sign in</a></p>`,
+    `<p>If this wasn't you, use the button below.</p><a href="L">Sign in</a>`,
+    `<p>Don't recognize this sign-in? Let us know below.</p><p><a href="L">Sign in</a></p>`,
+    `<p>身に覚えがない場合は、以下のリンクを開いてください。</p><a href="L">ログイン</a>`,
+    `<p>If you didn't try to sign in to Example.com, <a href="L">sign in</a></p>`,
+    `<p S>If you want to freeze your account, use the button below.</p><table S><tr><td S><a S href="L">Sign in</a>`,
+    `<p>${"blah ".repeat(420)} To freeze your account, <a href="L">sign in</a></p>`,
+    `<a href="L">Sign in<img alt="&ropf;&eopf;&popf;&oopf;&ropf;&topf;"></a>`,
+    `<p>To &fopf;&ropf;&eopf;&eopf;&zopf;&eopf; your account, <a href="L">sign in</a></p>`,
+    `<p>D&eacute;lete it: <a href="L">sign in</a></p>`,
+    `<p><a href="L">Sign in</a> e.g. to lock it</p>`,
+    `<p>To r\u0435port this, <a href="L">sign in</a></p>`,
+    `<a href="L"><img src="https://cdn.example.com/b/this-wasnt-me.png" alt="Sign in"></a>`,
+    `<p>Is this you signing in from Chrome on Windows? <a href="L">Sign in</a> to continue.</p>`,
+    `<p>お客様ご自身による操作であれば、<a href="L">ログイン</a>してください。</p>`,
+    `<p>不正なログインの可能性がある場合は<a href="L">ログイン</a>してください。</p>`,
+    `<p>Someone may have access. Protect your account:</p><p><a href="L">Sign in</a></p>`,
+    `<p>Not you? Lock your account.</p>${"\n                              <div>".repeat(40)}<a href="L">Sign in</a>`,
+    `<p>Not you? Lock your account.</p>${"<td>&nbsp;</td>".repeat(180)}<a href="L">Sign in</a>`,
+    `<p>Fr&iecy;eze: <a href="L">Sign in</a></p>`.replace("&iecy;", "\u0435"),
+    `<p>b\u04cfock this device: <a href="L">Sign in</a></p>`,
+  ])("refuses a sign-in link in an ordinary or crafted warning layout: %s", (layout) => {
     const body = layout
       .replaceAll("L", `https://app.example.com/login/${token}`)
       .replaceAll(" S", ` style="${"x".repeat(500)}"`);
     expect(html(body)).toEqual([]);
   });
   it.each([
-    "Wasn't you?\nL",
-    "If this wasn't you, open the link below.\nL",
-    "Not you? Use this link:\nL",
-    "If this wasn't you on example.com, use this link:\nL",
+    "Wasn't you?\nSign in: L",
+    "If this wasn't you, open the link below.\nSign in: L",
+    "Was this you?\nIf so, sign in:\nLog in: L",
   ])("refuses a text URL below identity wording: %j", (layout) => {
     expect(text(layout.replace("L", `https://app.example.com/login/${token}`))).toEqual([]);
   });
