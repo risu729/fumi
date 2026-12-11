@@ -520,6 +520,14 @@ describe("durable routing dispatch in workerd", () => {
       "subject",
     ]);
   });
+  it("keeps the artifact digest that fences activation stable", async () => {
+    // The control row stores this digest; a change in how the artifact is parsed would
+    // make the stored revision stale and stop dispatch until a new revision.
+    await configure(await withOwner(artifact()));
+    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.configurationSha256).toBe(
+      "8828111f23c353270a6804793b260a877414477a6220968e989ee16e945479d4",
+    );
+  });
   it("refuses the original adoption shape and derives no owner while one is disabled", async () => {
     const legacy: Artifact = await withOwner(artifact());
     legacy.destination = null;

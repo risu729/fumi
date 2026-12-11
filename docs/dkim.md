@@ -1,11 +1,11 @@
 # DKIM verification
 
-Status: implemented in [`src/dkim.ts`](../src/dkim.ts), with tests on synthetic keys
-and messages and the RFC 8463 Appendix A example. It gives the `authenticatedDomain`
-offer field of an exclusive owner offer
+Status: implemented in [`src/dkim.ts`](../src/dkim.ts), with tests on synthetic keys and
+messages and the RFC 8463 Appendix A example. It gives the `authenticatedDomain` offer
+field of an exclusive owner offer
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), decision 7;
-[sign-in offers](routing-dispatch.md#sign-in-offers)). No adoption grants the field in
-production yet.
+[sign-in offers](routing-dispatch.md#sign-in-offers)). No adopted owner manifest
+requests the field in production yet.
 
 ## What it answers
 

@@ -232,7 +232,8 @@ archive and Gmail-forwarding lanes are unchanged. Deploying this support does no
 create a Service Binding, pin/adopt an owner manifest, activate private policy or
 perform a real OTP/provider operation; each remains a separate operator step.
 
-An adapter is either `{kind: "rpc", serviceRef, timeoutMs}` or
+An owner's adapter is always the derived `{kind: "rpc", serviceRef, timeoutMs}`. A
+destination adapter is that, a webhook (below), or
 `{kind: "https" | "service", offerUrl, statusUrl, authRef, serviceRef, timeoutMs}`.
 HTTPS uses only the exact administrator URLs, HTTPS without credentials, fragments,
 query strings, custom ports or private/reserved host syntax. Its DNS must be trusted
@@ -538,8 +539,8 @@ mail.
 - **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). An SMS
   is evaluated only against owner manifests whose `inputFields` list `channel`; a
   manifest without it (Kogane's OTP owner today) never sees an SMS, even when its
-  `match` would. A manifest that reads `channel` must also be offered it, and the
-  dispatch artifact must grant it to that owner, so every offer says whether it is
+  `match` would. A manifest that reads `channel` must also request it in its offer
+  fields, so every offer says whether it is
   `"mail"` or `"sms"`. For an SMS an owner granted `envelope` gets `{from, to,
   receivedAt}` with `from` = the sender **as the phone reported it** (not
   authenticated: anyone can send an SMS that shows any number, and an email-to-SMS
