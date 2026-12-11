@@ -176,7 +176,10 @@ try {
   );
   const receipt = await receiptObject.json();
   assert.equal(receipt.archive.status, "stored");
-  assert.equal(receipt.forward.status, "forwarded");
+  // A stored original's receipt does not wait for the forward (v5); the forward itself
+  // still happened (result.forwards above).
+  assert.equal(receipt.schemaVersion, 5);
+  assert.deepEqual(receipt.forward, { status: "skipped", reason: "not_awaited" });
   assert.ok(
     result.forwards[0].headers.some(
       ([name, value]) => name.toLowerCase() === "x-fumi-ingest-id" && value === receipt.ingestId,
