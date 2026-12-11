@@ -873,7 +873,8 @@ async function visit(size, colorScheme) {
           bytes: Buffer.from(
             `<svg xmlns="http://www.w3.org/2000/svg" onload="parent.pwnedBy='svg part'"/>`,
           ),
-        }, // Declared as an image, but its bytes are none: its tile shows it as a file.
+        },
+        // Declared as an image, but its bytes are none: its tile shows it as a file.
         { filename: "not-really.jpg", mimeType: "image/jpeg", bytes: Buffer.from("<b>x</b>") },
       ],
     },
