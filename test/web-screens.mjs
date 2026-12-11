@@ -1309,6 +1309,9 @@ async function visit(size, colorScheme) {
   await page.getByText("To first@example.invalid and 1 more").waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent", name);
   assert.deepEqual(problems, [], name);
+  // The browser's own request for the page's icon ends before the page is left, which
+  // would end it.
+  await page.waitForLoadState("networkidle");
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
