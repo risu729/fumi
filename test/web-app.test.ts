@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
+import { sendTestPush } from "../web/push.ts";
 import { getSession } from "../web/session.ts";
 
 const origin = "https://mail.example.invalid";
@@ -59,13 +61,19 @@ beforeAll(async () => {
 });
 afterAll(() => jwks.mockRestore());
 
-type Sent = { method?: string; as?: string; headers?: Record<string, string>; host?: string };
+type Sent = {
+  method?: string;
+  as?: string;
+  headers?: Record<string, string>;
+  host?: string;
+  with?: Partial<Env>;
+};
 async function send(path: string, sent: Sent = {}) {
   const headers = new Headers(sent.headers);
   if (sent.as) headers.set("cf-access-jwt-assertion", tokens[sent.as]!);
   const response = await handleHttp(
     new Request((sent.host ?? origin) + path, { method: sent.method ?? "GET", headers }),
-    settings,
+    { ...settings, ...sent.with },
   );
   return { response, text: await response.text() };
 }
@@ -236,6 +244,43 @@ describe("web client", () => {
     // HEAD passes the page's method check; Start does not run a function for it.
     const head = await send(spellings[0]!, { as: "reader", headers: scriptCall, method: "HEAD" });
     expect(head.response.status).toBe(405);
+  });
+
+  it("shows the notification controls once the key pair is set", async () => {
+    expect((await send("/", { as: "reader" })).text).toContain(
+      "Notifications are not set up on the server.",
+    );
+    await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+    const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+    ])) as CryptoKeyPair;
+    const base64url = (value: string) =>
+      value.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+    const point = new Uint8Array(
+      (await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer,
+    );
+    const keys = {
+      WEB_PUSH_VAPID: JSON.stringify({
+        publicKey: base64url(btoa(String.fromCharCode(...point))),
+        privateKey: ((await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey).d,
+      }),
+    };
+    const page = await send("/", { as: "reader", with: keys });
+    expect(page.response.status).toBe(200);
+    expect(page.text).toContain("0 devices registered.");
+    expect(page.text).toContain("Allow notifications on this device");
+    expect(page.text).not.toContain("Notifications are not set up");
+    // The private key stays on the Worker.
+    expect(page.text).not.toContain(JSON.parse(keys.WEB_PUSH_VAPID).privateKey);
+
+    // Sending is a POST: it also has to name this origin.
+    const call = { as: "reader", with: keys, method: "POST" };
+    const unnamed = await send(sendTestPush.url, { ...call, headers: scriptCall });
+    expect(unnamed.text).toBe('{"error":{"code":"cross_site_request"}}');
+    const sent = await send(sendTestPush.url, { ...call, headers: { ...scriptCall, origin } });
+    expect(sent.response.status).toBe(200);
+    // Start's own encoding of { devices: 0, accepted: 0 }.
+    expect(sent.text).toContain('"k":["devices","accepted"],"v":[{"t":0,"s":0},{"t":0,"s":0}]');
   });
 
   it("does not redirect to another host", async () => {

@@ -1,10 +1,18 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { Notifications } from "../notifications.tsx";
+import { getPushState } from "../push.ts";
 import { getSession } from "../session.ts";
 
-export const Route = createFileRoute("/")({ loader: () => getSession(), component: Home });
+export const Route = createFileRoute("/")({
+  loader: async () => {
+    const [session, push] = await Promise.all([getSession(), getPushState()]);
+    return { session, push };
+  },
+  component: Home,
+});
 
 function Home() {
-  const session = Route.useLoaderData();
+  const { session, push } = Route.useLoaderData();
   const router = useRouter();
   return (
     <div className="mx-auto max-w-3xl">
@@ -27,7 +35,9 @@ function Home() {
             <li key={scope}>{scope}</li>
           ))}
         </ul>
-        <p className="mt-6 text-sm text-muted">The mail list comes with the next change.</p>
+        <h2 className="mt-6 text-sm text-muted">Notifications</h2>
+        <Notifications publicKey={push.publicKey} devices={push.devices} />
+        <p className="mt-6 text-sm text-muted">The mail list comes with a later change.</p>
       </main>
     </div>
   );

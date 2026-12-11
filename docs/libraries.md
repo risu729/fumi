@@ -38,9 +38,10 @@ and monorepo-specific checks are not copied.
 
 Selected by the owner on 2026-12-11
 ([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)). Installed so far:
-`hono`, React, TanStack Start and Router, Tailwind CSS and Playwright, at the versions
-below; [web client](web-client.md) says what they do today. The other rows are npm
-`latest` on 2026-12-11, and the installing PR pins what is current then.
+`hono`, React, TanStack Start and Router, Tailwind CSS, `@block65/webcrypto-web-push`
+and Playwright, at the versions below; [web client](web-client.md) says what they do
+today. The other rows are npm `latest` on 2026-12-11, and the installing PR pins what is
+current then.
 
 | Area | Selected | Version | Role |
 | --- | --- | --- | --- |

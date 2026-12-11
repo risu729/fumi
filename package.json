@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@block65/webcrypto-web-push": "2.0.0",
     "@bufbuild/cel": "0.6.2",
     "@libpdf/core": "0.5.4",
     "@modelcontextprotocol/server": "2.5.0",

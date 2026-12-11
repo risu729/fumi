@@ -559,6 +559,8 @@ try {
   )?.[1];
   assert.ok(nonce);
   assert.ok(html.includes("user:synthetic"));
+  // No WEB_PUSH_VAPID here: the page renders without reading D1, which has no tables.
+  assert.ok(html.includes("Notifications are not set up on the server."));
   const scripts = [...html.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
   assert.ok(scripts.length > 0);
   assert.ok(scripts.every((script) => script.includes(`nonce="${nonce}"`)));
@@ -605,18 +607,28 @@ try {
   const sources = await Promise.all(
     named.filter((path) => path.endsWith(".js")).map(async (path) => (await signedIn(path)).text()),
   );
-  const id = /["'`]([0-9a-f]{64})["'`]/.exec(sources.join("\n"))?.[1];
-  assert.ok(id, "the client bundle names the server function");
+  // The client bundle names each server function by a 64-digit id. The one that answers
+  // a GET with the signed-in identity is the session function.
+  const ids = [...sources.join("\n").matchAll(/["'`]([0-9a-f]{64})["'`]/g)].map(
+    (match) => match[1],
+  );
   const scriptCall = {
     "sec-fetch-site": "same-origin",
     "sec-fetch-dest": "empty",
     "x-requested-with": "XMLHttpRequest",
   };
-  const called = await signedIn(`/api/web/fn/${id}`, scriptCall);
-  const session = await called.text();
-  assert.equal(called.status, 200, session);
-  assert.equal(called.headers.get("cache-control"), "no-store");
-  assert.ok(session.includes("user:synthetic"));
+  const answers = await Promise.all(
+    [...new Set(ids)].map(async (candidate) => {
+      const called = await signedIn(`/api/web/fn/${candidate}`, scriptCall);
+      assert.equal(called.headers.get("cache-control"), "no-store", candidate);
+      return { id: candidate, status: called.status, text: await called.text() };
+    }),
+  );
+  const sessions = answers.filter(
+    ({ status, text }) => status === 200 && text.includes("user:synthetic"),
+  );
+  assert.equal(sessions.length, 1, JSON.stringify(answers.map(({ status }) => status)));
+  const [{ id }] = sessions;
   await Promise.all(
     [`/api/web/fn/${id}`, `/%61pi/web/fn/${id}`, `/a%70i/web/fn/${id}`].flatMap((path) =>
       ["iframe", "document", "image", "empty"].map(async (dest) => {

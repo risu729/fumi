@@ -6,6 +6,7 @@ import { HttpError } from "./auth.ts";
 import type { MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
 import type { WebContext } from "./web-context.ts";
+import { webPush, type WebPushEnvironment } from "./web-push.ts";
 
 export const SERVER_FUNCTION_PREFIX = "/api/web/fn/";
 
@@ -38,12 +39,12 @@ function withHeaders(response: Response, headers: Record<string, string>): Respo
 
 export async function handleWeb(
   request: Request,
-  env: Pick<Env, "ASSETS">,
+  env: Pick<Env, "ASSETS"> & WebPushEnvironment,
   principal: MailPrincipal,
 ): Promise<Response> {
   const { pathname } = new URL(request.url);
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-  const context: WebContext = { principal, nonce };
+  const context: WebContext = { principal, nonce, push: webPush(env, principal) };
 
   if (pathname.startsWith(SERVER_FUNCTION_PREFIX)) {
     const refusal = scriptCallRefusal(request);

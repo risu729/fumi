@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
+import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { Miniflare } from "miniflare";
 import { chromium } from "playwright";
-import { readBuiltWorker, syntheticAccess, syntheticAccessFront } from "./built-worker.mjs";
+import {
+  readBuiltWorker,
+  syntheticAccess,
+  syntheticAccessFront,
+  syntheticVapid,
+} from "./built-worker.mjs";
 
 // Opens the built web client in Chromium at phone and laptop size, light and dark, with a
 // synthetic Access identity. Chromium resolves the synthetic host name to Miniflare over
@@ -30,6 +36,8 @@ const access = await syntheticAccess(
   { "user:synthetic": { scopes: ["mail:read", "mail:draft", "mail:send"], fromAddresses: [] } },
   `https://mail.example.invalid:${port}`,
 );
+// With the key pair the page shows its notification controls, which read D1.
+config.env["WEB_PUSH_VAPID"] = { type: "text", value: await syntheticVapid() };
 const worker = new Miniflare({
   host: "127.0.0.1",
   port,
@@ -40,6 +48,10 @@ const worker = new Miniflare({
   ],
 });
 await worker.ready;
+const catalog = await worker.getD1Database("MAIL_CATALOG", config.name);
+for (const migration of await readD1Migrations("migrations"))
+  // oxlint-disable-next-line no-await-in-loop -- Migrations must run in order.
+  await catalog.batch(migration.queries.map((query) => catalog.prepare(query)));
 // PLAYWRIGHT_CHROMIUM_EXECUTABLE names a Chromium that Playwright did not install itself.
 const executablePath = process.env["PLAYWRIGHT_CHROMIUM_EXECUTABLE"];
 const browser = await chromium.launch({
@@ -102,6 +114,15 @@ async function visit(size, colorScheme) {
   // Move the pointer away so the screenshot shows no hover state.
   await page.mouse.move(0, 0);
   await page.screenshot({ path: `${screens}/${name}.png` });
+  // No device is registered, so there is nothing to test yet; this Chromium refuses the
+  // permission, and the page says so instead of failing.
+  assert.equal(
+    await page.getByRole("button", { name: "Send a test notification" }).isDisabled(),
+    true,
+    name,
+  );
+  await page.getByRole("button", { name: "Allow notifications on this device" }).click();
+  await page.getByText("Notifications are blocked for this site").waitFor();
   await context.close();
   assert.deepEqual(problems, [], name);
   console.log(`${screens}/${name}.png`);

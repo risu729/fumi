@@ -9,11 +9,11 @@ is implemented. The order of the remaining work is in the
 ## Status
 
 Implemented: the build, one server-rendered page at `/` that shows the signed-in
-identity and its scopes, the web app manifest, the icons and the service worker.
+identity and its scopes, the web app manifest, the icons, the service worker, and
+[notifications](#notifications) up to a test notification.
 
-Not implemented: the mail list, the mail page, mail HTML, search, sending, Web Push
-subscriptions and sending. The service worker's `push` handler has nothing to receive
-until fumi stores a subscription and sends a push.
+Not implemented: the mail list, the mail page, mail HTML, search, sending, and any
+notification about mail.
 
 ## Requests
 
@@ -77,11 +77,43 @@ such features are turned off for personal-use sites in the Cloudflare configurat
 
 ## Server code and the principal
 
-The Worker passes `{ principal, nonce }` (`src/web-context.ts`) to Start for each
+The Worker passes `{ principal, nonce, push }` (`src/web-context.ts`) to Start for each
 request. Server functions read it with `requestContext()` (`web/request-context.ts`);
-the principal never comes from the request's own content. `web/start.ts` lists Start's
-own same-origin check for server functions, the header check above, and adds
-`X-Requested-With` to the browser's calls.
+the principal never comes from the request's own content. `push` is a set of functions
+already bound to that principal, not the Worker's bindings: the UI code cannot name
+another principal, and the browser's program needs no Workers types. `web/start.ts`
+lists Start's own same-origin check for server functions, the header check above, and
+adds `X-Requested-With` to the browser's calls.
+
+## Notifications
+
+Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser and
+sending one test notification. Nothing about mail is pushed yet.
+
+- **Keys.** The optional secret `WEB_PUSH_VAPID` holds one VAPID key pair as JSON:
+  `{"publicKey":"B…","privateKey":"…"}`, the public key as an uncompressed P-256 point
+  (87 base64url characters) and the private scalar (43). The page gives the public key
+  to the browser; the Worker signs each push request with the private key, with the API
+  origin as the VAPID subject. Without the secret, or with one that is not such a pair,
+  the page says "Notifications are not set up on the server." and reads no table.
+- **Subscriptions.** "Allow notifications on this device" asks the browser for
+  permission, subscribes through the service worker and stores what the browser
+  returns in D1 `web_push_subscriptions` (migration 0034): the push service's endpoint
+  URL and the browser's two keys, under the signed-in principal. Only an endpoint on
+  `https://fcm.googleapis.com/` is stored (Chrome on Android and on desktop), and the
+  host is checked again before each request, so a row cannot make the Worker call
+  another host. A principal has at most 10 subscriptions; the same browser subscribing
+  again replaces its row.
+- **Test notification.** "Send a test notification" pushes
+  `{"title":"fumi","body":"Test notification","path":"/"}` to each of the principal's
+  subscriptions, encrypted to that browser's keys (`aes128gcm`, RFC 8291), with a
+  lifetime of 300 seconds at the push service, and shows how many the push service
+  accepted. The service worker shows it; a tap opens `/`.
+- **Logs** name no endpoint: its path is the device's push address.
+
+Not implemented: removing a device, dropping a subscription the push service reports as
+gone, and pushes for mail (roadmap step D and
+[verification codes](verification-codes.md)).
 
 ## Files
 
@@ -89,7 +121,7 @@ own same-origin check for server functions, the header check above, and adds
 | --- | --- |
 | `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts` | The Worker's side. |
+| `src/web-app.ts`, `src/web-context.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
 `body` and `path`) and `notificationclick` (opens that path if the URL parser places it
@@ -108,6 +140,9 @@ The text is English. Colours follow the system's light or dark setting
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
   escaping of the identity text, cache headers, the server function's header checks,
   also under encoded spellings of its path, and no redirect to another host.
+- `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
+  see each other's, and a sent test notification: the VAPID signature verifies with the
+  public key, and the body opens with the subscribing browser's keys and no other.
 - `test/artifact.mjs` (in `mise run test:artifact`) runs the production build: the
   page and files need the JWT, every file the page names is in the build, the built
   server function answers only a script's call under each spelling of its path, and
