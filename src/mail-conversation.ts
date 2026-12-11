@@ -13,7 +13,9 @@ import {
   conversationAnchor,
   conversationMail,
   HEADER_MESSAGE_ID,
+  MailReadError,
   type MailReadEnvironment,
+  readMailRows,
   SENT_STATES_SQL,
   SENT_TIME_SQL,
 } from "./mail-read.ts";
@@ -294,4 +296,117 @@ export async function readSentConversation(
     messageIds(value).slice(0, 1),
   );
   return gather(env, principal, { id: `sent_${operation}`, rawKey: null }, start, found, null);
+}
+
+/** Subject and first To address (in address order) of this principal's sends, by operation ID. */
+export async function sentSummaries(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  operations: string[],
+) {
+  const summaries = new Map<
+    string,
+    { subject: string | null; to: { address: string; others: number } | null }
+  >();
+  if (!operations.length) return summaries;
+  const { results } = await env.MAIL_CATALOG.prepare(
+    `SELECT o.operation_id,o.subject,
+       (SELECT MIN(r.address) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS first_to,
+       (SELECT COUNT(*) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS to_count
+     FROM outbound_operations o WHERE o.principal_id=? AND o.operation_id IN (SELECT value FROM json_each(?))`,
+  )
+    .bind(principal.id, JSON.stringify(operations))
+    .all<{
+      operation_id: string;
+      subject: string | null;
+      first_to: string | null;
+      to_count: number;
+    }>();
+  for (const row of results)
+    summaries.set(row.operation_id, {
+      subject: row.subject,
+      to: row.first_to === null ? null : { address: row.first_to, others: row.to_count - 1 },
+    });
+  return summaries;
+}
+
+const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
+
+/** One other message of a conversation in an MCP read. */
+interface ConversationMessage {
+  id: string;
+  at: string | null;
+  /** A mail's sender address. */
+  from: string | null;
+  /** A send's first To address in address order. */
+  to: string | null;
+  subject: string | null;
+}
+const text = (value: unknown) => (typeof value === "string" ? value : null);
+const address = (value: unknown) =>
+  value !== null && typeof value === "object"
+    ? text((value as { address?: unknown }).address)
+    : null;
+
+/**
+ * The conversation of a `mail_` or `sent_` message as the MCP reads return it beside the
+ * message (docs/agent-mail.md, "Conversation"): the other members, oldest first, with
+ * who sent them (mail) or the first To address (this principal's sends) and the subject,
+ * all untrusted header values. Null when the message has none to read.
+ */
+export async function conversationSummary(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+) {
+  let found: Conversation | null;
+  try {
+    found = SENT_ID.test(id)
+      ? await readSentConversation(env, principal, id.slice(5))
+      : await readMailConversation(env, principal, id);
+  } catch (error) {
+    if (error instanceof MailReadError && error.code === "message_not_found") return null;
+    throw error;
+  }
+  if (!found) return null;
+  const others = found.members.filter((member) => member.id !== id);
+  const mailIds = others.flatMap((member) => (SENT_ID.test(member.id) ? [] : [member.id]));
+  const operations = others.flatMap((member) =>
+    SENT_ID.test(member.id) ? [member.id.slice(5)] : [],
+  );
+  const [mail, sends] = await Promise.all([
+    readMailRows(env, principal, mailIds),
+    sentSummaries(env, principal, operations),
+  ]);
+  // A member the summary reads no row for (gone, or two sources share its ID) is left out.
+  let dropped = false;
+  const messages = others.flatMap((member): ConversationMessage[] => {
+    const send = SENT_ID.test(member.id) ? sends.get(member.id.slice(5)) : undefined;
+    if (send)
+      return [
+        {
+          id: member.id,
+          at: member.at,
+          from: null,
+          to: send.to?.address ?? null,
+          subject: send.subject,
+        },
+      ];
+    const row = mail.get(member.id);
+    if (!row) {
+      dropped = true;
+      return [];
+    }
+    const metadata: Record<string, unknown> = row.metadata ?? {};
+    return [
+      {
+        id: member.id,
+        at: member.at,
+        from: address(metadata["from"]),
+        to: null,
+        subject: text(metadata["subject"]),
+      },
+    ];
+  });
+  return { messages, truncated: found.truncated || dropped };
 }
