@@ -191,19 +191,29 @@ export const SIGN_IN_IDENTITY_STEMS = [
  */
 export const SIGN_IN_CROSS_DEVICE_STEMS = [
   "device",
-  "anotherbrowser",
-  "otherbrowser",
-  "newbrowser",
+  "browser",
+  "computer",
+  "newphone",
+  "anotherphone",
+  "otherphone",
+  "newlocation",
   "approv",
   "wasthisyou",
   "isthisyou",
   "thisisyou",
+  "thiswasyou",
   "itwasyou",
+  "wasityou",
+  "isityou",
   "wasthatyou",
   "isthatyou",
   "areyoutrying",
+  "someoneistrying",
   "デバイス",
   "端末",
+  "ブラウザ",
+  "スマートフォン",
+  "パソコン",
   "承認",
   "あなたによる",
   "お客様による",
@@ -329,24 +339,32 @@ interface Labels {
  * exclusion word or unreadable labels), which refuses the URL wherever it appears. */
 type Verdict = SignInLink | "no" | "excluded";
 
-/** A label form of `pattern` whose `<name>` appears in the subject. */
 /** Words that make "Sign in to <word>" an action rather than a service name. */
 const NAME_VERBS = new Set(
-  "pay link connect transfer switch continue view approve confirm add accept manage change update verify finish complete authorize allow join send buy".split(
-    " ",
-  ),
+  (
+    "pay link connect transfer switch continue view approve confirm add accept manage " +
+    "change update verify finish complete authorize allow join send buy withdraw " +
+    "purchase grant pair share sign upgrade enable subscribe redeem"
+  ).split(" "),
 );
 
-/** A label form of `pattern` whose `<name>` appears in the subject as whole words and
- * does not start with a verb ("Log in to pay"). */
+/** A label form of `pattern` whose `<name>` the subject names right after "to " or
+ * "for " ("Sign in to Acme requested", "Your sign-in link for Acme"), ending at a word
+ * boundary. A name with a verb, "to" or "and" in it is not a service name ("Log in to
+ * pay", "Log in to Acme to pay"). */
 function named(form: string, pattern: RegExp, subject: string): boolean {
   const name = pattern.exec(form)?.[1];
   if (name === undefined || name.length > NAME_LENGTH) return false;
-  if (NAME_VERBS.has(name.split(" ")[0]!)) return false;
-  const at = subject.indexOf(name);
-  if (at === -1) return false;
+  if (name.split(" ").some((word) => NAME_VERBS.has(word) || word === "to" || word === "and"))
+    return false;
   const edge = /[\p{L}\p{N}]/u;
-  return !edge.test(subject[at - 1] ?? "") && !edge.test(subject[at + name.length] ?? "");
+  for (const lead of ["to ", "for "]) {
+    const needle = `${lead}${name}`;
+    for (let at = subject.indexOf(needle); at !== -1; at = subject.indexOf(needle, at + 1))
+      if (!edge.test(subject[at - 1] ?? "") && !edge.test(subject[at + needle.length] ?? ""))
+        return true;
+  }
+  return false;
 }
 
 function judge(url: URL, subject: string, labels: () => Labels | null): Verdict {
@@ -414,21 +432,16 @@ export function extractSignInLinks(
     (body.text?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters
   )
     return [];
-  // A mail about another device's sign-in offers no link.
-  if (
-    [subject, body.html === null ? "" : htmlText(body.html), body.text ?? ""].some((value) =>
-      excluded(value, SIGN_IN_CROSS_DEVICE_STEMS),
-    )
-  )
-    return [];
   const verdicts = new Map<string, { link: SignInLink | null; excluded: boolean }>();
   let examined = 0;
   let hyperlinks: Set<string> | null = null;
   /** False once the mail has too many URL occurrences. */
   const consider = (href: string, labels: () => Labels | null): boolean => {
     const url = normalizeLinkUrl(href.trim());
-    // Even fully percent-encoded, an offerable URL is under four times the length limit.
-    if (!url || url.href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return true;
+    if (!url) return true;
+    // An overlong spelling could be another spelling of an offerable URL, and reading it
+    // costs time: the mail offers nothing.
+    if (url.href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return false;
     if (++examined > SIGN_IN_LINK_LIMITS.candidates) return false;
     const key = urlKey(url);
     const verdict = judge(url, subjectForm, labels);
@@ -459,5 +472,14 @@ export function extractSignInLinks(
   for (const entry of verdicts.values())
     if (entry.link && !entry.excluded && links.length < SIGN_IN_LINK_LIMITS.links)
       links.push(entry.link);
+  // A mail about another device's sign-in offers no link. Read last, and only when a link
+  // would be offered: it reads the whole mail.
+  if (
+    links.length > 0 &&
+    [subject, body.html === null ? "" : htmlText(body.html), body.text ?? ""].some((value) =>
+      excluded(value, SIGN_IN_CROSS_DEVICE_STEMS),
+    )
+  )
+    return [];
   return links;
 }

@@ -517,6 +517,46 @@ describe("sign-in links (ADR 0014)", () => {
     expect(extractSignInLinks(`Sign in ${"x".repeat(1020)}`, body)).toEqual([]);
     expect(extractSignInLinks(`Sign in ${"x".repeat(1000)}`, body)).toHaveLength(1);
   });
+  it.each([
+    "<h1>Was it you?</h1>",
+    "<p>If this was you, continue below.</p>",
+    "<p>Someone is trying to sign in to your account from a new location.</p>",
+    "<p>We noticed a sign-in from a different browser.</p>",
+    "<p>We noticed a sign-in from a new computer.</p>",
+    "<p>新しいブラウザからAcmeへのログインがありました。</p>",
+    '<img src="https://cdn.example.com/h.png" alt="New device sign-in">',
+  ])("refuses every link of a mail with cross-device wording far above it: %s", (head) => {
+    const filler = `<p>${"Details about the request follow here. ".repeat(8)}</p>`;
+    expect(
+      html(`${head}${filler}<a href="https://app.example.com/l/${token}">Sign in</a>`),
+    ).toEqual([]);
+  });
+  it.each([
+    ["Log in to withdraw", "Log in to withdraw code"],
+    ["Log in to Acme to pay", "Sign in to Acme"],
+    ["Log in to Acme and pay", "Sign in to Acme"],
+  ])("does not read %j as a service name under the subject %j", (label, subject) => {
+    expect(
+      extractSignInLinks(subject, {
+        text: null,
+        html: `<a href="https://app.example.com/l/${token}">${label}</a>`,
+      }),
+    ).toEqual([]);
+  });
+  it("finds a service name after any of its mentions in the subject", () => {
+    expect(
+      extractSignInLinks("Acmepay: sign in to Acme", {
+        text: null,
+        html: `<a href="https://app.example.com/l/${token}">Sign in to Acme</a>`,
+      }),
+    ).toHaveLength(1);
+  });
+  it("offers nothing in a mail with a URL over 8,192 characters", () => {
+    const url = `https://app.example.com/l/${token}`;
+    expect(
+      html(`<a href="${url}">Sign in</a><a href="${url}${"/".repeat(8200)}">This wasn't me</a>`),
+    ).toEqual([]);
+  });
   it("refuses every stem of the link policy's action list in a path", () => {
     for (const stem of ACTION_STEMS)
       expect(html(`<a href="https://app.example.com/login/${stem}/${token}">Sign in</a>`)).toEqual(

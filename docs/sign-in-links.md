@@ -25,11 +25,15 @@ stricter than decision 6 of the ADR as accepted; see its
    `code` or `コード`. Otherwise the mail has no sign-in links.
 2. **Not another device's sign-in.** A link that approves a sign-in started on another
    device or browser looks exactly like a magic link: same label, same kind of path. So
-   no cross-device stem may appear in the subject, the visible text of the HTML part or
-   the text part (`SIGN_IN_CROSS_DEVICE_STEMS`: device, another, other or new browser,
-   approve, "was this you", "is this you", "this is you", "it was you", "was that you",
-   "is that you", "are you trying", `デバイス`, `端末`, `承認`, `あなたによる`,
-   `お客様による`), compared as in rule 6. Otherwise the mail has no sign-in links.
+   no cross-device stem may appear in the subject, the text of the HTML part (with the
+   `alt`, `aria-label`, `title` and `value` of its elements) or the text part
+   (`SIGN_IN_CROSS_DEVICE_STEMS`: device, browser, computer, new, another or other
+   phone, new location, approve, "was this you", "is this you", "this is you", "this was
+   you", "it was you", "was it you", "is it you", "was that you", "is that you", "are
+   you trying", "someone is trying", `デバイス`, `端末`, `ブラウザ`, `スマートフォン`,
+   `パソコン`, `承認`, `あなたによる`, `お客様による`), compared as in rule 6. Otherwise
+   the mail has no sign-in links. This is checked last, only for a mail that would offer
+   a link.
 3. **Destination.** After normalization (userinfo and fragment dropped, as in
    [link downloads](link-downloads.md)): `https:`, no port other than 443, a host that
    the link policy's `isBlockedHostname` accepts, and at most 2,048 characters.
@@ -41,11 +45,13 @@ stricter than decision 6 of the ADR as accepted; see its
    sign-in phrase: `sign in`, `log in`, `sign in now`, `log in now`, `use this link`,
    `ログイン`, `サインイン`, `ログインする`, `サインインする`, `ログインはこちら`,
    `こちらからログイン`, or `sign in to <name>` and `log in to <name>` where the name is
-   one to four words of at most 41 characters that appear in the subject as whole words
-   and do not start with a verb such as `pay`, `link` or `transfer` ("Log in to pay").
+   one to four words of at most 41 characters that the subject has right after `to` or
+   `for `, ending at a word boundary ("Sign in to Acme requested", "Your sign-in link
+   for Acme"). A name with `to`, `and` or a verb such as `pay`, `link`, `transfer` or
+   `withdraw` is not a service name ("Log in to pay", "Log in to Acme to pay").
    Every other label is a sign-in phrase too or neutral (`click here`, `here`,
    `continue`, `open`, `link`, `こちら`, `ここをクリック`, a URL, `continue to <name>`
-   with the name in the subject, ...). A link labelled only "Click here", or an image
+   with the name as above, ...). A link labelled only "Click here", or an image
    without `alt`, is not offered, whatever its path says.
 6. **No exclusion.** No exclusion stem appears in the whole path and query (tokens
    included, percent-decoded up to four times), in any label or image file name inside
@@ -59,11 +65,13 @@ stricter than decision 6 of the ADR as accepted; see its
      restore, unlink, destroy, remember, approve, allow, authorize, consent, trust,
      invite, join, settings, preferences, privacy, help, FAQ, terms, legal, support,
      secure, stop, block, suspend, terminate, termination, protect, suspicious, fraud,
-     and Japanese words for the same (`不正`, `保護`, `解除`, `取り消`, ...).
+     and Japanese words for the same (`不正`, `保護`, `解除`, `取り消`, `連携`, ...).
    - Identity stems (`SIGN_IN_IDENTITY_STEMS`): "not me", "not you", "wasn't", "isn't",
-     "was me", "it's me", "was this you", "is this you", "this was you", "didn't", "did
-     not", "not my", "recognize", `身に覚え`, `心当たり`, `覚えのない`, `本人`, `確認`,
-     `私では`, `私です`, `ご自身`, `あなたですか`.
+     "was me", "it's me", "was this you", "is this you", "this was you", "was it you",
+     "is it you", "this is you", "it was you", "was that you", "is that you", "are you
+     trying", "didn't", "did not", "not my", "recognize", `身に覚え`, `心当たり`,
+     `覚えのない`, `本人`, `確認`, `私では`, `私です`, `ご自身`, `あなたですか`,
+     `あなたでしょうか`, `あなたによる`, `お客様による`.
    - Text is compared after mapping Cyrillic, Greek and Armenian letters that look
      Latin to those letters, removing Latin accents, NFKC, lowercasing and removing
      everything but letters, digits, kana and CJK ideographs ("This wasn't me" becomes
@@ -86,8 +94,8 @@ stricter than decision 6 of the ADR as accepted; see its
 8. **Limits.** At most three links, in the order they first appear (HTML hyperlinks
    first, then the text part). A mail with a subject over 1,024 characters, a part over
    512 KiB or more than 128 URL occurrences has no sign-in links: what is left unread
-   could exclude a URL. A URL over 8,192 characters after normalization is skipped; even
-   fully percent-encoded, an offerable URL is shorter.
+   could exclude a URL. So has a mail with a URL over 8,192 characters after
+   normalization: it could be another spelling of an offerable URL.
 
 The labels of an HTML hyperlink are the text of its `<a>` element (comments and the
 content of `script` and `style` left out), the `alt`, `aria-label`, `title` and `value`

@@ -351,12 +351,18 @@ function* htmlLinkTags(html: string, withText = false): Generator<LinkTag> {
   }
 }
 
-/** The visible text of an HTML part: tags read as spaces, comments and raw-text element
- * content left out, character references decoded and whitespace collapsed. */
+/** The text of an HTML part a reader sees or hears: its text and the `alt`,
+ * `aria-label`, `title` and `value` of its elements, with tags read as spaces, comments
+ * and raw-text element content left out, character references decoded and whitespace
+ * collapsed. */
 export function htmlText(html: string): string {
   let text = "";
-  for (const token of htmlTokens(html))
-    text += token.kind === "text" ? decodeAttributeValue(token.value) : " ";
+  for (const token of htmlTokens(html)) {
+    if (token.kind === "text") text += decodeAttributeValue(token.value);
+    else if (token.kind === "start")
+      for (const value of labelValues(token.attributes)) text += ` ${decodeAttributeValue(value)}`;
+    text += " ";
+  }
   return text.replace(/\s+/gu, " ");
 }
 
