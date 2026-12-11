@@ -1,6 +1,8 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
+import FileText from "lucide-react/icons/file-text";
 import Paperclip from "lucide-react/icons/paperclip";
+import { useEffect, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
 import { Code, Glyph, Outcome, To } from "../mail-parts.tsx";
 import { getMail } from "../mail.ts";
@@ -70,6 +72,8 @@ type Loaded = Extract<Awaited<ReturnType<typeof getMail>>, { status: "ready" }>;
 function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; timeZone: string }) {
   const received = receivedTime(mail.receivedAt, now, timeZone);
   const first = mail.to[0];
+  // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
+  const [asText, setAsText] = useState(false);
   return (
     <main>
       <div className="border-b border-line px-5 py-4">
@@ -101,35 +105,18 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             )}
           </p>
         ) : null}
+        {mail.html ? (
+          <button
+            type="button"
+            aria-pressed={asText}
+            onClick={() => setAsText(!asText)}
+            className="mt-2 -ml-2 flex h-9 items-center rounded-full px-2 text-[13px] text-muted hover:bg-hover aria-pressed:font-medium aria-pressed:text-accent"
+          >
+            <Glyph icon={FileText} word="Text only" alone />
+          </button>
+        ) : null}
       </div>
-      {mail.body === null ? (
-        <p className="px-5 py-6 text-sm text-muted">The body of this mail is not available.</p>
-      ) : (
-        <div className="px-5 py-5">
-          {mail.body.text.trim() === "" ? (
-            mail.body.omitted > 0 ? null : (
-              <p className="text-sm text-muted">This mail has no text.</p>
-            )
-          ) : (
-            <p className="text-[15px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
-              {mail.body.text}
-            </p>
-          )}
-          {mail.body.truncated ? (
-            <p className="mt-4 text-sm text-muted">The mail is longer than what is shown here.</p>
-          ) : null}
-          {mail.body.omitted > 0 ? (
-            <p className="mt-4 text-sm text-muted first:mt-0">
-              {mail.body.text.trim() === ""
-                ? "The text of this mail is too large to show here."
-                : "Part of the text of this mail is too large to show here."}
-            </p>
-          ) : null}
-          {mail.body.from === "html" ? (
-            <p className="mt-4 text-sm text-muted">Shown as text; the mail is written in HTML.</p>
-          ) : null}
-        </div>
-      )}
+      {mail.html && !asText ? <MailFrame id={mail.id} /> : <Body body={mail.body} />}
       {mail.attachments.length > 0 ? (
         <ul className="border-t border-line px-5 py-3 text-sm">
           {mail.attachments.map((file, index) => (
@@ -144,5 +131,92 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
         </ul>
       ) : null}
     </main>
+  );
+}
+
+/** The body as text: the text part, or the HTML part read as text. */
+function Body({ body }: { body: Loaded["mail"]["body"] }) {
+  if (body === null)
+    return <p className="px-5 py-6 text-sm text-muted">The body of this mail is not available.</p>;
+  return (
+    <div className="px-5 py-5">
+      {body.text.trim() === "" ? (
+        body.omitted > 0 ? null : (
+          <p className="text-sm text-muted">This mail has no text.</p>
+        )
+      ) : (
+        <p className="text-[15px] leading-relaxed wrap-anywhere whitespace-pre-wrap">{body.text}</p>
+      )}
+      {body.truncated ? (
+        <p className="mt-4 text-sm text-muted">The mail is longer than what is shown here.</p>
+      ) : null}
+      {body.omitted > 0 ? (
+        <p className="mt-4 text-sm text-muted first:mt-0">
+          {body.text.trim() === ""
+            ? "The text of this mail is too large to show here."
+            : "Part of the text of this mail is too large to show here."}
+        </p>
+      ) : null}
+      {body.from === "html" ? (
+        <p className="mt-4 text-sm text-muted">Shown as text; the mail is written in HTML.</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The tallest the frame grows; a mail whose CSS sizes it by the frame stops here. */
+const FRAME_MAX = 20_000;
+
+/**
+ * The mail's HTML in a frame that runs no scripts (ADR 0013), as tall as the mail. The
+ * frame shares fumi's origin (`allow-same-origin`) so this page can read its height;
+ * its document's policy and the sandbox keep scripts, forms and remote loads out.
+ */
+function MailFrame({ id }: { id: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    let observer: ResizeObserver | undefined;
+    const fit = () => {
+      const root = element.contentDocument?.documentElement;
+      const body = element.contentDocument?.body;
+      if (!root || !body) return;
+      const content = Math.max(Math.ceil(root.getBoundingClientRect().height), body.scrollHeight);
+      // Set on the element, not as a `style` attribute: the page's policy refuses inline
+      // styles in its HTML, but not a script's.
+      element.style.height = `${Math.min(FRAME_MAX, Math.max(content, 80))}px`;
+    };
+    const loaded = () => {
+      fit();
+      observer?.disconnect();
+      // Images and fonts settle after the load event.
+      const body = element.contentDocument?.body;
+      if (body) {
+        observer = new ResizeObserver(fit);
+        observer.observe(body);
+      }
+    };
+    element.addEventListener("load", loaded);
+    // The server's HTML can have loaded the frame before this page's script ran.
+    if (
+      element.contentDocument?.readyState === "complete" &&
+      element.contentDocument.URL.endsWith("/html")
+    )
+      loaded();
+    return () => {
+      element.removeEventListener("load", loaded);
+      observer?.disconnect();
+    };
+  }, []);
+  return (
+    <iframe
+      ref={frame}
+      src={`/api/web/mail/${id}/html`}
+      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+      referrerPolicy="no-referrer"
+      title="The mail as its sender wrote it"
+      className="block h-80 w-full border-0 bg-white"
+    />
   );
 }

@@ -436,17 +436,25 @@ describe("web client", () => {
       /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
     );
 
-    // An HTML-only mail is shown as text until its HTML has a frame, and says so.
+    // A mail with HTML shows it in a frame that runs no scripts, with a switch to text.
     await env.MAIL_ARCHIVE.put(
       "synthetic/web-app/html",
       "<p>Your order <b>shipped</b>.</p><img src=https://example.invalid/pixel.png>",
     );
     await insertMail(env.MAIL_CATALOG, "synthetic-html", { bodyHtmlKey: "synthetic/web-app/html" });
     const html = await send("/m/mail_synthetic-html", { as: "reader" });
-    expect(await spoken(html.text)).toContain("Your order shipped.");
-    expect(html.text).toContain("Shown as text; the mail is written in HTML.");
+    const frames = [...html.text.matchAll(/<iframe\b[^>]*>/g)].map((match) => match[0]);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toContain('src="/api/web/mail/mail_synthetic-html/html"');
+    expect(frames[0]).toContain(
+      'sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"',
+    );
+    expect(html.text).toMatch(/<button type="button" aria-pressed="false"[^>]*>.*Text only/s);
+    // The page's HTML has the mail's HTML in no form; the frame loads it on its own.
     expect(html.text).not.toContain("pixel.png");
-    expect(text).not.toContain("Shown as text");
+    expect(html.text).not.toContain("<b>shipped");
+    expect(text).not.toMatch(/<iframe\b/);
+    expect(text).not.toContain("Text only");
     expect(text).not.toContain("too large to show");
 
     // A text part too large for the body: a note instead of "no text" and an attachment.
@@ -499,6 +507,114 @@ describe("web client", () => {
     expect(failed.text).toContain("The mail could not be loaded. Reload to try again.");
     expect(failed.text).not.toContain("Synthetic D1 failure");
     await clearMail(env.MAIL_CATALOG);
+  });
+
+  it("serves a mail's cleaned HTML only to the frame of its page", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/frame-html",
+      '<p onclick="x()">Your <b>order</b></p><script>alert(1)</script><a href="https://mail.example.invalid/settings">Own</a><a href="https://shop.example.invalid/">Shop</a>',
+    );
+    await env.MAIL_ARCHIVE.put("synthetic/web-app/frame-text", "Your order, as text <b>");
+    await insertMail(env.MAIL_CATALOG, "synthetic-frame", {
+      bodyHtmlKey: "synthetic/web-app/frame-html",
+      bodyTextKey: "synthetic/web-app/frame-text",
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-plain", {
+      bodyTextKey: "synthetic/web-app/frame-text",
+    });
+    const frame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+    const path = "/api/web/mail/mail_synthetic-frame/html";
+
+    const { response, text } = await send(path, { as: "reader", headers: frame });
+    expect(response.status).toBe(200);
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy":
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+    });
+    expect(text).toContain("<p>Your <b>order</b></p>");
+    expect(text).not.toContain("<script");
+    expect(text).not.toContain("onclick");
+    // A link to fumi's own host loses its target; another host's opens in a new window.
+    expect(text).toContain('<a target="_blank" rel="noopener noreferrer">Own</a>');
+    expect(text).toContain(
+      '<a href="https://shop.example.invalid/" target="_blank" rel="noopener noreferrer">Shop</a>',
+    );
+    const head = await send(path, { method: "HEAD", as: "reader", headers: frame });
+    expect([head.response.status, head.text]).toEqual([200, ""]);
+
+    // Only a frame of this origin gets it: not a page, a script, an image or another site.
+    for (const headers of [
+      {},
+      { "sec-fetch-dest": "document", "sec-fetch-site": "same-origin" },
+      scriptCall,
+      { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" },
+      { "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" },
+      { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const refused = await send(path, { as: "reader", headers });
+      expect([headers, refused.response.status]).toEqual([headers, 403]);
+      expect(refused.text).not.toContain("order");
+    }
+    expect(
+      (await send(path, { method: "POST", as: "reader", headers: frame })).response.status,
+    ).toBe(405);
+    // A sign-in without mail:read, and no sign-in at all.
+    const limited = await send(path, { as: "events", headers: frame });
+    expect([limited.response.status, limited.text]).toEqual([
+      403,
+      JSON.stringify({ error: { code: "forbidden" } }),
+    ]);
+    expect((await send(path, { headers: frame })).response.status).toBe(401);
+    // No such mail, a mail without HTML, an ID that is none, and encoded spellings.
+    for (const other of [
+      "/api/web/mail/mail_synthetic-absent/html",
+      "/api/web/mail/mail_synthetic-plain/html",
+      "/api/web/mail/synthetic-frame/html",
+      "/api/web/mail/mail_synthetic-frame/%68tml",
+      "/api/web/mail/mail_synthetic%2Dframe/html",
+      "/api/web/mail/mail_synthetic-frame/html/",
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const absent = await send(other, { as: "reader", headers: frame });
+      expect([other, absent.response.status]).toEqual([other, 404]);
+      expect(absent.text).not.toContain("order");
+    }
+
+    // When the cleaner cannot parse the HTML, the frame shows the mail's text as text.
+    vi.stubGlobal(
+      "HTMLRewriter",
+      class {
+        on() {
+          return this;
+        }
+        onDocument() {
+          return this;
+        }
+        transform(): Response {
+          throw new Error("synthetic parser failure");
+        }
+      },
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const fallback = await send(path, { as: "reader", headers: frame });
+      expect(fallback.response.status).toBe(200);
+      expect(fallback.response.headers.get("content-security-policy")).toContain("sandbox");
+      expect(fallback.text).toContain("Your order, as text &lt;b&gt;</pre>");
+      expect(fallback.text).not.toContain("<b>order");
+      expect(logged.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+        { event: "web_mail_html_unclean", error: "Error" },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      logged.mockRestore();
+    }
   });
 
   it("serves files with cache headers that fit their names", async () => {

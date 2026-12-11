@@ -9,13 +9,14 @@ is implemented. The order of the remaining work is in the
 ## Status
 
 Implemented: the build, the [mail list](#mail-list) at `/`, the
-[mail page](#mail-page) at `/m/<id>` with the body as text, the settings screen at
+[mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that runs no
+scripts, or its text, the settings screen at
 `/settings` (the signed-in identity, its scopes and
 [notifications](#notifications) up to a test notification), the web app manifest, the
 icons and the service worker.
 
-Not implemented: mail HTML, search, attachment download, the date range and To
-address filters of the list, sending, and any notification about mail.
+Not implemented: inline images of mail HTML, search, attachment download, the date range
+and To address filters of the list, sending, and any notification about mail.
 
 ## Requests
 
@@ -272,19 +273,21 @@ failed mail, and mail without an outcome.
 `/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`, `web/routes/m.$id.tsx`):
 its subject, the sender's name and address, the full time, the verification code with
 its copy button, the outcome line of its row with the first To address and how many
-further To and Cc addresses there are, the body as text, and the attachments' names and
-sizes. The window's title is the subject. The page reads any mail ID the MCP tools read,
-imported mail too; that mail has no code or outcome.
+further To and Cc addresses there are, the body (its [HTML](#mail-html) in a frame, or
+its text), and the attachments' names and sizes. The window's title is the subject. The
+page reads any mail ID the MCP tools read, imported mail too; that mail has no code or
+outcome.
 
-- **Body.** The extraction's text part, or, for mail with only an HTML part, that part
+- **Text.** Mail without an HTML part, and any mail after "Text only" (a button with a
+  page icon, shown for mail with an HTML part), shows its text: the extraction's text
+  part, or, for mail with only an HTML part, that part
   read as text by `htmlToText` (the reader of the list's preview), with the note "Shown
   as text; the mail is written in HTML." The text is the sender's and is written as
   text, never as markup: links in it are not links. At most 256 KiB of the text part and
   512 KiB of the HTML part are read (`MAIL_PAGE_LIMITS`), from the start of the stored
   object, and a longer mail says "The mail is longer than what is shown here." Mail
   without a current extraction, or whose stored part is missing, says "The body of this
-  mail is not available." Mail HTML in a sandboxed frame comes in a later part of the
-  roadmap ([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)).
+  mail is not available."
 - **Text kept beside the attachments.** A body text part beyond the extractor's budget
   is stored beside the attachments (`representation: "mime-body-text-part"`, in its
   declared charset). The page does not list it as an attachment and does not read it:
@@ -299,6 +302,77 @@ imported mail too; that mail has no code or outcome.
   the MCP tools refuse too): "There is no such mail." When the Worker cannot read it:
   "The mail could not be loaded. Reload to try again.", and the log has
   `web_mail_read_failed` with the error's name only.
+
+### Mail HTML
+
+A mail with an HTML part in its current extraction (`html: true`) shows that part in an
+`<iframe>` from `/api/web/mail/<id>/html`, as decided in
+[ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)
+(`src/mail-html.ts`, `readMailHtml` in `src/mail-read.ts`). Mail HTML is never part of
+the page's own HTML.
+
+- **Frame.** `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`:
+  no scripts, no forms, no navigation of the page; links open in a new window. The
+  frame shares fumi's origin so the page can fit its height to the mail (on load and
+  whenever the mail's body changes size), up to 20,000 px, past which the frame scrolls.
+  The height is set by script, because the page's policy refuses inline `style`
+  attributes in its HTML. The frame's page is white in either colour scheme: mail is
+  written for one.
+
+- **Route.** Only for `GET`/`HEAD` with `Sec-Fetch-Dest: iframe` and `Sec-Fetch-Site:
+  same-origin`, which a navigation, a script, an image or another site cannot send
+  (403 otherwise), under `mail:read` (403), for a mail ID of the form
+  `mail_[A-Za-z0-9-]{1,128}` with a current HTML part (404 otherwise). It reads at most
+  4 MiB (`MAIL_PAGE_LIMITS.frameBytes`, what the extractor keeps of a body part).
+
+- **Headers.** `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, and this policy:
+
+  ```text
+  default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none';
+  base-uri 'none'; frame-ancestors 'self';
+  sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox
+  ```
+
+- **Cleaner.** `HTMLRewriter` with two lists. Elements whose content a parser does not
+  read as markup or that hold a page, object or form control of their own (`script`,
+  `noscript`, `template`, `xmp`, `plaintext`, `textarea`, `title`, frames, `object`,
+  `embed`, `select`, `audio`, `video`, `canvas`, `dialog`), and anything outside the
+  HTML namespace (`svg`, `math`), are removed with their content: unwrapping them would
+  turn their text into markup past the cleaner. Elements on the allow-list (text,
+  tables, lists, `style` and the like) are kept. Any other element, also one fumi does
+  not know (`o:p`, `form`, `button`, `marquee`, `custom-element`), is unwrapped: its
+  tags go and its content stays, cleaned the same way; `meta`, `link` and `base` have
+  no content and so disappear. Kept elements keep only attributes that name no URL and
+  run nothing (`class`, `style`, `align`, `width`, `name`, `role`, `aria-*`, `data-*`
+  and the like), plus a link's `href` when it is `mailto:`, `tel:`, a place in the mail
+  (`#top`) or absolute `http(s)` on another host than fumi's own, and an image's `src`
+  when it is a PNG, JPEG, GIF or WebP `data:` URL. Every link but one to a place in the
+  mail gets `target="_blank" rel="noopener noreferrer"`. A link's `href` is checked
+  after its character references are decoded, as a browser reads it
+  (`https://fumi.example&sol;x` names fumi's own host), and written back with `&`
+  escaped; a host with a root dot (`fumi.example.`) is the same host. Comments are
+  removed. Every `<` that HTMLRewriter reads as text is written as `&lt;`: it passes
+  such text through as it is, so in `<<!---->img …>` removing the comment would
+  otherwise join the two into a tag no handler saw (found in review, 2026-12-11). The
+  mail's CSS is kept, so remote images it names are refused by the policy
+  (`img-src data:`), as are remote images in general; images attached to the mail
+  (`cid:`) are not shown yet. The document starts with fumi's own doctype,
+  `<meta charset="utf-8">` and a white page.
+
+- **Strictness.** The owner asked on 2026-12-11 at 11:30 UTC to loosen the first version
+  within what is safe, since many mails would break
+  ("厳しすぎるから安全な範囲で緩めて。今のままだと壊れるメールが多そう"): unknown
+  elements are unwrapped instead of removed with their content, more attributes stay,
+  and phone and in-mail links stay. On remote images the owner chose at 11:44 UTC to
+  show them automatically through fumi, as Gmail does, and to block the ones that are
+  plainly for tracking, such as 1 px images
+  ("1pxとかそういう明らかに追跡目的のはブロックしましょう。他はこれで"). Not implemented
+  yet: until then remote images stay blocked.
+
+- **Failures.** When `HTMLRewriter` cannot parse the document, the frame shows the
+  mail's text (the text part, or the HTML read as text) as escaped text, and the log has
+  `web_mail_html_unclean` with the error's name.
 
 A mail, as the server function returns it:
 
@@ -315,6 +389,7 @@ A mail, as the server function returns it:
     "category": "security", "owner": null, "reason": null },
   "body": { "text": "Hey synthetic-user! …", "from": "text", "truncated": false,
     "omitted": 0 },
+  "html": false,
   "attachments": [{ "name": "report.pdf", "type": "application/pdf", "size": 48213 }]
 }
 ```
@@ -405,25 +480,32 @@ The text is English. Colours follow the system's light or dark setting
   icon stands for each word and which words stay on screen,
   which of "All" and "Not notified" is marked as shown, the link of each row to its mail
   page, the copy button lying above the row's link, the mail page's escaping, time,
-  outcome line, attachments, HTML-only note and marked place,
-  and its answers for no such mail, no scope and a failed read,
+  outcome line, attachments, frame for HTML and "Text only" button, and marked place,
+  and its answers for no such mail, no scope and a failed read, the mail HTML route
+  (its headers, the cleaned body, `HEAD`, the refused `Sec-Fetch-*` combinations,
+  methods, scope and sign-in, IDs that name no mail or no HTML, encoded spellings, and
+  the text it sends when the cleaner fails),
   cache headers, the server function's header checks, also under encoded spellings of
   its path, and no redirect to another host.
+- `test/mail-html.test.ts` cleans the hostile mail of `test/hostile-mail.mjs` and reads
+  the result back with `HTMLRewriter`: removed elements, the one `meta`, no handler or
+  URL attribute, which links and images keep their target, what text stays, and the
+  preface, the text document and the policy. That is not a browser's parser: the
+  browser check is in `mise run test:screens` below.
 - `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
   out, that a preview and a code come only from the current extraction of the live
-  original, the
-  outcome of every recorded state (also a lane settled before its job, a job for other
-  bytes, an import sharing the ID, and classifier's words and IDs that are no symbols),
-  which of those the "Not notified" list keeps, its pages and the catalog rows it reads,
-  the mail page's fields, body (text part, HTML part read as text, the cuts at both
-  limits, empty and missing parts, text parts kept beside the attachments, no current
-  extraction) and attachments, its answers
-  for imported mail and IDs that name no mail,
-  the header fields of a mail without an extraction, one row per original, metadata of
-  unexpected shapes, paging (also across mail of equal or missing times), refused
-  positions, that the catalog rows read for a page do not grow with the catalog or with
-  the page's depth, the `mail:read` check, a failed catalog read, the request's time
-  zone and the text of times.
+  original, the outcome of every recorded state (also a lane settled before its job, a
+  job for other bytes, an import sharing the ID, and classifier's words and IDs that are
+  no symbols), which of those the "Not notified" list keeps, its pages and the catalog
+  rows it reads, the mail page's fields, whether it has HTML, the HTML read for the
+  frame (with its text, its limit, missing parts and scope), body (text part, HTML part
+  read as text, the cuts at both limits, empty and missing parts, text parts kept beside
+  the attachments, no current extraction) and attachments, its answers for imported mail
+  and IDs that name no mail, the header fields of a mail without an extraction, one row
+  per original, metadata of unexpected shapes, paging (also across mail of equal or
+  missing times), refused positions, that the catalog rows read for a page do not grow
+  with the catalog or with the page's depth, the `mail:read` check, a failed catalog
+  read, the request's time zone and the text of times.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's
@@ -446,15 +528,19 @@ The text is English. Colours follow the system's light or dark setting
   when the window comes back to the front, that the rows stay when that read fails, and
   the message and "Try again" when "Refresh" fails. On the mail page it checks that a
   click on a row's last line opens it, the outcome line, the body, the copy button, the
-  marked place, the back arrow, a mail in HTML only (its note, its text, the title its
-  script would have changed, its Cc count, its attachments), a reload and an ID that
-  names no mail. On the settings screen it checks
-  that a device stored meanwhile shows when the screen is opened again, that the test
-  button then reaches the push service's stand-in, and that an action updates the count.
-  Nothing in `mise run ci` covers the checks of this paragraph. The task fails on a
-  script error, a policy violation, a failed request or sideways scrolling. It is not
-  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  marked place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
+  height, its link opening outside the frame, its tracking image gone, the title and the
+  page variable its script would have changed, "Text only" and back, its Cc count, its
+  attachments), a reload, an ID that names no mail, and a hostile mail
+  (`test/hostile-mail.mjs`): every element and attribute the browser parses in the frame
+  is on the allow-list, its only links are the allowed ones, nothing in it runs, and its
+  only reported problems are the policy's refusals of its CSS's remote image. On the
+  settings screen it checks that a device stored meanwhile shows when the screen is
+  opened again, that the test button then reaches the push service's stand-in, and that
+  an action updates the count. Nothing in `mise run ci` covers the checks of this
+  paragraph. The task fails on a script error, a policy violation, a failed request or
+  sideways scrolling. It is not part of `mise run ci`: it needs a Chromium
+  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.
