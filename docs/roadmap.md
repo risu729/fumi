@@ -211,16 +211,16 @@ establish production delivery.
       ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)) come first; then the
       Email Routing cutover, after the owner's OK, and the first handled offer.
 - [ ] Offer sign-in codes and links to Pateat as a second exclusive owner
-      ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), owner
-      2026-12-11 04:38 UTC), in this order: named RPC owner bindings; `channel`, SMS
-      offers and immediate SMS owner lanes with two-owner tests; owner failures always
-      notified; the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the
-      15-minute payload scrub; then the SMS latency record and Pateat's adoption once
-      Pateat publishes its manifest. Done except the SMS latency record: Pateat
-      (`pluginId` `pateat`, `ref` `pateat`, after Kogane) is adopted in production
-      revision 8, active 2026-12-11 15:21 UTC (owner, 15:13 UTC). Pateat takes no code
-      until the owner sets its `FUMI_OWNER_ID`; the latency record follows its first SMS
-      offers.
+      ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), owner 2026-12-11
+      04:38 UTC), in this order: named RPC owner bindings; `channel`, SMS offers and
+      immediate SMS owner lanes with two-owner tests; owner failures always notified;
+      the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the 15-minute
+      payload scrub; then the SMS latency record and Pateat's adoption once Pateat
+      publishes its manifest. Done except the SMS latency record: Pateat (`pluginId`
+      `pateat`, `ref` `pateat`, after Kogane) is adopted in production revision 8,
+      active 2026-12-11 15:21 UTC (owner, 15:13 UTC). Pateat takes codes since its
+      `FUMI_OWNER_ID` was set at 15:34 UTC (owner, 15:33 UTC); the latency record
+      follows its first SMS offers.
 - [x] Name each owner once and trust its manifest
       ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), owner
       2026-12-11 12:29 UTC), in this order: the artifact and shadow candidate read the
@@ -504,9 +504,15 @@ is Android and verification codes arrive by Web Push.
       2026-12-10. The row's outcome comes before the rest of A (owner, 2026-12-11 08:49
       UTC, on seeing the list without it: "え、どう対応されたかわかんないじゃん"), then
       the "not notified" filter. Done so far: the outcome and deciding rule on each row
-      ([web client: outcome](web-client.md#outcome)), the rule's ID being kept from
-      then on, and the "not notified" filter
-      ([web client: not notified](web-client.md#not-notified)).
+      ([web client: outcome](web-client.md#outcome)), the rule's ID being kept from then
+      on, and the "not notified" filter
+      ([web client: not notified](web-client.md#not-notified)), and the mail page's
+      detailed handling under `mail:routing`: rule with its expression, classifier
+      policy, notification and owner lanes (owner, 2026-12-11 15:03 UTC;
+      [web client: handling](web-client.md#handling)). Next: the authentication results
+      on the mail page, as Cloudflare's own `Authentication-Results` at receipt read
+      from the original (owner, 2026-12-11 15:19 UTC:
+      "cloudflare信じたらいいんじゃないの").
 - [ ] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
       page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
       mail of its thread and its replies, linked by Message-IDs in In-Reply-To and

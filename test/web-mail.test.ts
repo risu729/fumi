@@ -118,6 +118,7 @@ describe("web mail list", () => {
       now,
       timeZone: "Asia/Tokyo",
       older: null,
+      newer: null,
       rows: [
         {
           id: "mail_synthetic-newer",
@@ -128,6 +129,7 @@ describe("web mail list", () => {
           preview: null,
           code: null,
           outcome: null,
+          files: 0,
         },
         {
           id: "mail_synthetic-older",
@@ -138,6 +140,7 @@ describe("web mail list", () => {
           preview: "Your sign-in code is L-236213.",
           code: { value: "236213", display: "L-236213" },
           outcome: null,
+          files: 0,
         },
       ],
     });
@@ -201,6 +204,7 @@ describe("web mail list", () => {
         preview: null,
         code: null,
         outcome: null,
+        files: 0,
       },
     ]);
   });
@@ -614,6 +618,97 @@ describe("web mail list", () => {
       expect([page, await mail().list(page)]).toEqual([page, { status: "page_gone" }]);
   });
 
+  it("reads upwards from any page to the newest without skipping or repeating mail", async () => {
+    const newest = "2026-12-01T01:00:00.000Z";
+    // Two equal times across a page boundary, and mail without a time at the bottom.
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", [
+      ...numbered("synthetic", 120, newest).map((row, index) =>
+        index === 49 || index === 50 ? { ...row, receivedAt: minutesBefore(newest, 49) } : row,
+      ),
+      { id: "synthetic-none", receivedAt: null },
+    ]);
+    const { ids } = await everyPage();
+    expect(ids).toHaveLength(121);
+    // The newest page has nothing above it; a page further down has.
+    const first = ready(await mail().list(null));
+    expect(first.newer).toBeNull();
+    const second = ready(await mail().list(first.older));
+    expect(second.newer).toBe(positionOf([second.rows[0]!.receivedAt, second.rows[0]!.id]));
+    // From the last page, upwards page by page.
+    let page = ready(await mail().list(second.older));
+    expect(page.older).toBeNull();
+    const upwards = [...page.rows.map((row) => row.id)];
+    let newer = page.newer;
+    let pages = 0;
+    while (newer !== null) {
+      // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
+      page = ready(await mail().list(newer, "all", "newer"));
+      upwards.unshift(...page.rows.map((row) => row.id));
+      expect(page.rows.length).toBeLessThanOrEqual(WEB_MAIL_LIMITS.rows);
+      // Downwards from any of them continues below them.
+      expect(page.older).not.toBeNull();
+      newer = page.newer;
+      pages += 1;
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(upwards).toEqual(ids);
+    // Above the newest row there is nothing, and the page says where older mail goes on.
+    const top = ready(
+      await mail().list(positionOf([newest, "mail_synthetic-0000"]), "all", "newer"),
+    );
+    expect(top).toMatchObject({
+      rows: [],
+      newer: null,
+      older: positionOf([newest, "mail_synthetic-0000"]),
+    });
+    // Below the last row there is nothing, yet the mail above it is still there to read.
+    const bottom = positionOf(["", "mail_synthetic-none"]);
+    expect(ready(await mail().list(bottom))).toMatchObject({
+      rows: [],
+      older: null,
+      newer: bottom,
+    });
+    // The narrowed list reads upwards too, and a position is checked as downwards.
+    const narrowed = ready(await mail().list(second.older, "not_notified", "newer"));
+    expect(narrowed.rows).toEqual([]);
+    expect(await mail().list("not a position", "all", "newer")).toEqual({ status: "page_gone" });
+  });
+
+  it("counts a mail's attachments as files, not its body parts or the images its HTML shows", async () => {
+    const part = (fields: Record<string, unknown>) => ({
+      index: 0,
+      key: "synthetic/part",
+      size: 1,
+      sha256: "a".repeat(64),
+      filename: null,
+      mimeType: "application/octet-stream",
+      ...fields,
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-files", {
+      attachments: [
+        part({ filename: "report.pdf", mimeType: "application/pdf" }),
+        // A picture attached with a name, even one the HTML could show.
+        part({
+          filename: "photo.jpg",
+          mimeType: "image/jpeg",
+          contentId: "<photo@example.invalid>",
+        }),
+        // The logo the HTML shows, and a body text part too large for the body.
+        part({ mimeType: "image/png", contentId: "<logo@example.invalid>" }),
+        part({ mimeType: "text/plain", representation: "mime-body-text-part" }),
+        // A nameless part that is no image is still a file.
+        part({ mimeType: "application/zip" }),
+      ],
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-no-files", {
+      receivedAt: "2026-12-11T02:00:00.000Z",
+    });
+    expect(ready(await mail().list(null)).rows.map((row) => [row.id, row.files])).toEqual([
+      ["mail_synthetic-files", 3],
+      ["mail_synthetic-no-files", 0],
+    ]);
+  });
+
   it("neither skips nor repeats mail whose times are equal or missing", async () => {
     const newest = "2026-12-01T01:00:00.000Z";
     const tied = minutesBefore(newest, 48);
@@ -756,6 +851,8 @@ describe("web mail list", () => {
           owner: null,
           reason: null,
         },
+        // The details need mail:routing (test/mail-handling.test.ts).
+        handling: null,
         body: {
           text: "Hello.\n\nYour sign-in code is L-236213.\n",
           from: "text",
@@ -1265,6 +1362,7 @@ describe("web mail search", () => {
         preview: null,
         code: null,
         outcome: null,
+        files: 0,
         excerpt: "Copy of INVOICE 4821 for your records.",
         imported: true,
       },
@@ -1277,6 +1375,7 @@ describe("web mail search", () => {
         preview: "Thank you.",
         code: { value: "4821", display: "4821" },
         outcome: expect.objectContaining({ result: "notified", by: "rule" }),
+        files: 1,
         excerpt: "Invoice 4821, details.",
         imported: false,
       },

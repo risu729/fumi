@@ -37,7 +37,13 @@ const port = await new Promise((resolve) => {
 const config = await readBuiltWorker();
 const access = await syntheticAccess(
   config,
-  { "user:synthetic": { scopes: ["mail:read", "mail:draft", "mail:send"], fromAddresses: [] } },
+  {
+    "user:synthetic": {
+      // mail:routing shows a mail page's "How fumi handled it" with the rule's expression.
+      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing"],
+      fromAddresses: [],
+    },
+  },
   `https://mail.example.invalid:${port}`,
 );
 /** A PNG of one colour, as a synthetic remote image. */
@@ -219,6 +225,35 @@ const outcomes = [
   { state: "ignored", failureCode: "static_rule" },
 ];
 const archive = await worker.getR2Bucket("MAIL_ARCHIVE", config.name);
+// The active rules the mail page names (synthetic, like every mail here).
+await archive.put(
+  "config/routing-dispatch-v1.json",
+  JSON.stringify({
+    schemaVersion: 1,
+    revision: 1,
+    generation: 1,
+    enabled: true,
+    routing: {
+      configJson: JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [],
+        rules: [
+          {
+            id: "synthetic-sign-in",
+            priority: 10,
+            match: 'from.endsWith("@example.invalid") && subject.contains("verify")',
+            outcome: "review",
+            category: "security",
+            urgent: true,
+          },
+        ],
+        fallback: "unresolved",
+      }),
+      manifests: [],
+    },
+    destination: null,
+  }),
+);
 async function insertMail(id, receivedAt, [name, to, subject, preview, code, body], outcome) {
   const rawKey = `ingest/2026-12-11/${id}/raw.eml`;
   const part = async (kind, content) => {
@@ -291,7 +326,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
           catalog
             .prepare(
               `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,rule_id,updated_at)
-               VALUES(?,?,0,1,?,?,?,0)`,
+               VALUES(?,?,0,1,?,?,?,?)`,
             )
             .bind(
               rawKey,
@@ -299,6 +334,8 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
               outcome.state,
               outcome.failureCode ?? null,
               outcome.ruleId ?? null,
+              // Decided a little after it arrived, as the mail page shows.
+              receivedAt + 20_000,
             ),
           ...[
             outcome.action && [
@@ -314,7 +351,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
               catalog
                 .prepare(
                   `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
-                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,0,0)`,
+                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,0,?)`,
                 )
                 .bind(
                   `${id}#${lane}`,
@@ -325,6 +362,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
                   "a".repeat(64),
                   ruleId,
                   state,
+                  receivedAt + 15_000,
                 ),
             ),
         ]
@@ -510,6 +548,24 @@ async function visit(size, colorScheme) {
   );
   assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
   await shot("mail");
+  // Each control of the list's header is a finger's target of at least 44 px: the
+  // pills by their `::after` above and below what they draw.
+  const targets = await page.evaluate(() =>
+    [...document.querySelectorAll("header a, header button, nav[aria-label='Shown mail'] a")].map(
+      (control) => {
+        const box = control.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const reach = (y) => control.contains(document.elementFromPoint(x, y));
+        let top = box.top;
+        while (reach(top - 1)) top -= 1;
+        let bottom = box.bottom - 1;
+        while (reach(bottom + 1)) bottom += 1;
+        return [control.textContent, bottom - top + 1];
+      },
+    ),
+  );
+  assert.equal(targets.length, 4, name);
+  for (const [label, height] of targets) assert.ok(height >= 44, `${name} ${label} ${height}`);
   // Coming back to the window reads the list again: mail that arrived meanwhile shows
   // without a reload, and mail that is gone leaves.
   const shown = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -521,7 +577,8 @@ async function visit(size, colorScheme) {
   ]);
   await shown();
   await page.getByText("Arrived while the list was open").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), 50, name);
+  // It comes on top; the row it pushed off the newest page stays below.
+  assert.equal(await page.getByRole("listitem").count(), 51, name);
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(arrived),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(arrived),
@@ -552,31 +609,56 @@ async function visit(size, colorScheme) {
   );
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   await shot("not-notified");
-  // The narrowed list has its own older page, and stays narrowed there.
-  await page.getByRole("link", { name: "Older mail" }).click();
+  // Near the end of the narrowed list its older mail loads by itself, still narrowed.
+  const toBottom = () =>
+    page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), rows - 3 - 50, name);
-  assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
+  assert.equal(await page.getByRole("listitem").count(), rows - 3, name);
+  assert.equal(new URL(page.url()).search, "?show=not-notified", name);
   await page.getByRole("link", { name: "All", exact: true }).click();
   await page.getByText("synthetic-sign-in").waitFor();
   assert.equal(new URL(page.url()).search, "", name);
   assert.deepEqual(problems, [], name);
-  // Older mail is a link to the next page of the list, and back.
-  await page.getByRole("link", { name: "Older mail" }).click();
+  // The link to older mail is a real address before the script runs; the script reads
+  // the rows instead when the screen nears it, and the list ends without one.
+  const olderAddress = await page.getByRole("link", { name: "Older mail" }).getAttribute("href");
+  assert.match(olderAddress, /^\/\?before=/, name);
+  await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), rows - 50, name);
-  assert.ok(new URL(page.url()).searchParams.get("before"), name);
-  assert.equal(await page.getByRole("link", { name: "Older mail" }).count(), 0, name);
-  // Of the links, only the place in the navigation and the shown list are marked.
-  assert.deepEqual(
-    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail", "All"],
-    name,
-  );
-  await page.reload();
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  assert.equal(new URL(page.url()).search, "", name);
+  await page.getByRole("link", { name: "Older mail" }).waitFor({ state: "detached" });
+  // A mail opened from far down the list, and back: the rows and the place are kept.
+  const deep = page.getByText("Synthetic subject 54", { exact: true });
+  await deep.scrollIntoViewIfNeeded();
+  const placed = await page.evaluate(() => window.scrollY);
+  const rowAt = (await deep.boundingBox()).y;
+  await deep.click();
+  await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+  await page.getByRole("link", { name: "Back to the mail list" }).click();
+  await deep.waitFor();
+  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, placed);
+  assert.ok(Math.abs((await deep.boundingBox()).y - rowAt) < 2, name);
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  // So is a return by the browser's own Back.
+  await deep.click();
+  await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+  await page.goBack();
+  await deep.waitFor();
+  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, placed);
+  // Opened at an older page, the list reads newer mail above it when the screen nears
+  // its top, and the rows on screen stay where they are.
+  await page.goto(`${access.origin}${olderAddress}`);
   await page.getByText("Synthetic subject 56").waitFor();
-  await page.getByRole("link", { name: "Newest mail" }).click();
+  const firstOlder = page.getByRole("listitem").getByText("Synthetic subject 50", { exact: true });
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  await page.getByText("Newest first").waitFor();
+  const { y } = await firstOlder.boundingBox();
+  assert.ok(y > 0 && y < sizes[size].viewport.height, `${name} ${y}`);
+  await page.getByRole("link", { name: "Newer mail" }).waitFor({ state: "detached" });
+  // Of the links, only the place in the navigation and the shown list are marked.
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
     ["Mail", "All"],
@@ -616,6 +698,23 @@ async function visit(size, colorScheme) {
   assert.equal(
     await page.locator("main p:has(span[title='Notified'])").textContent(),
     "Notified security · rule synthetic-sign-inTo codehost@example.invalid",
+    name,
+  );
+  // How fumi handled it: the rule as configured, the notification's lane and the job.
+  const handled = await page
+    .getByRole("region", { name: "How fumi handled it" })
+    .locator("dt, dd")
+    .allTextContents();
+  assert.deepEqual(
+    handled.map((text) => text.replace(/\d{1,2} \w{3} \d{4}, \d\d:\d\d$/, "<time>")),
+    [
+      "Rule",
+      'synthetic-sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
+      "Notification",
+      "accepted · security<time>",
+      "Routing",
+      "done · revision 1<time>",
+    ],
     name,
   );
   await page.getByText("Device: Chromium on Linux").waitFor();
@@ -912,8 +1011,9 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("listitem").count(), 1, name);
   await box.fill("subject:注文");
   await Promise.all([called(), box.press("Enter")]);
+  // The mail found before is found again, so the marks going away tell the new answer.
+  await page.locator("main li mark").first().waitFor({ state: "detached" });
   await page.getByText("ご注文の確認（注文番号 K-20481）").waitFor();
-  assert.equal(await page.locator("main li mark").count(), 0, name);
   await box.fill("ab");
   await Promise.all([called(), box.press("Enter")]);
   await page.getByText("Search for at least 3 characters.").waitFor();

@@ -909,6 +909,81 @@ describe("explain_routing", () => {
     });
   });
 
+  it("reports the rule dispatch stored with its decision, and each lane's attempts and manifest", async () => {
+    await configureActive();
+    const notified = await source(day(0), "notified");
+    const quiet = await source(day(0), "quiet");
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
+        revision,state,failure_code,rule_id,updated_at) VALUES (?,?,1,2,'complete',NULL,NULL,?),(?,?,1,2,'ignored','static_rule','synthetic-beta',?)`).bind(
+        notified.rawKey,
+        "a".repeat(64),
+        NOW,
+        quiet.rawKey,
+        "a".repeat(64),
+        NOW,
+      ),
+      offer(notified.rawKey, "action", "accepted", {
+        input: {},
+        classification: {
+          outcome: "review",
+          category: "notice",
+          urgent: false,
+          evidenceCode: "static_rule",
+        },
+      }),
+      offer(notified.rawKey, "owner:synthetic-owner", "not_applicable", {
+        pluginId: "synthetic-owner",
+        manifestVersion: "2.1.0",
+        input: { subject: SECRET },
+      }),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_outbox SET rule_id=?,attempts=2 WHERE raw_key=? AND lane='action'",
+      ).bind("synthetic-alpha", notified.rawKey),
+      // A malformed stored ID reads as missing.
+      env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_outbox SET rule_id='Not An ID' WHERE raw_key=? AND lane!='action'",
+      ).bind(notified.rawKey),
+    ]);
+    // No shadow decision exists: the stored rule decides, under an older revision too.
+    const explained = await explainRouting(env, notified.messageId);
+    expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
+    expect(explained.decided_by).toEqual({
+      kind: "rule",
+      source: "dispatch",
+      plugin_id: null,
+      rule_id: "synthetic-alpha",
+      outcome: "review",
+      category: "notice",
+      evidence_code: "static_rule",
+      configuration_sha256: null,
+      revision: 2,
+    });
+    expect(explained.dispatch.offers).toEqual([
+      expect.objectContaining({
+        lane: "action",
+        rule_id: "synthetic-alpha",
+        attempts: 2,
+        manifest_version: null,
+      }),
+      expect.objectContaining({
+        lane: "owner:synthetic-owner",
+        rule_id: null,
+        attempts: 0,
+        manifest_version: "2.1.0",
+      }),
+    ]);
+    expect(JSON.stringify(explained)).not.toContain(SECRET);
+    const ignored = await explainRouting(env, quiet.messageId);
+    expect(v.is(toolOutputSchemas.explain_routing, ignored)).toBe(true);
+    expect(ignored.dispatch.job).toMatchObject({ state: "ignored", rule_id: "synthetic-beta" });
+    expect(ignored.decided_by).toMatchObject({
+      kind: "rule",
+      rule_id: "synthetic-beta",
+      outcome: "ignore",
+    });
+  });
+
   it("keeps the candidate and active decisions after more than explainRows later configurations", async () => {
     await configureActive();
     await configureCandidate(activeConfig);
