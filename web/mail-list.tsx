@@ -146,7 +146,8 @@ export function MailList(props: {
     return <p className="px-5 py-6 text-sm text-muted">{props.empty ?? "No mail."}</p>;
   return (
     // One framed panel of lines: denser than a card for each mail (owner, 16:16 UTC).
-    <ul className="mx-2 overflow-hidden rounded-xl border border-line bg-surface">
+    // `isolate`: the icons lifted above the rows' links stay below a sticky header.
+    <ul className="isolate mx-2 overflow-hidden rounded-xl border border-line bg-surface">
       {props.rows.map((mail) => (
         <Row
           key={mail.id}

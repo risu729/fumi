@@ -319,8 +319,8 @@ function List({ listKey }: { listKey: string }) {
     return () => observer.disconnect();
   }, [hasOlder, hasNewer]);
 
-  // Reads the newest page again and merges it into the screen: once a minute while the
-  // screen reaches the newest mail and the page is on screen, when the window comes back
+  // Reads the newest page again and merges it into the screen: every 5 s or every minute
+  // (below) while the screen reaches the newest mail and the page is on screen, when the window comes back
   // to the front, and when the owner pulls the list down at its top. Away from the
   // newest mail, a pull reads the next newer rows instead. A read that fails leaves the
   // rows as they are and says so beside the time of the last read.
@@ -381,7 +381,9 @@ function List({ listKey }: { listKey: string }) {
     let timer = 0;
     let stopped = false;
     const arm = () => {
-      const fresh = newestAt !== null && Date.now() - Date.parse(newestAt) < FRESH_MS;
+      // By the server's clock of the last read, not the device's, which can be off.
+      const now = latest.current?.now;
+      const fresh = newestAt !== null && now !== undefined && now - Date.parse(newestAt) < FRESH_MS;
       timer = window.setTimeout(() => void turn(), fresh ? FAST_MS : REFRESH_MS);
     };
     const turn = async () => {
@@ -428,7 +430,7 @@ function List({ listKey }: { listKey: string }) {
         {/* The search box is the top of the list (design E, 2026-12-11 16:25 UTC). A form
             that works before the page's script runs; the script then moves within the
             app. */}
-        <header className="sticky top-0 z-[1] bg-page px-2 pt-2 pb-1">
+        <header className="sticky top-0 z-[2] bg-page px-2 pt-2 pb-1">
           <search>
             <form
               action="/search"
@@ -518,7 +520,10 @@ function List({ listKey }: { listKey: string }) {
             <p className="px-5 py-6 text-sm text-muted">
               Mail could not be loaded.{" "}
               {/* A reload, so that an ended sign-in goes through Access again. */}
-              <a href="/" className="inline-flex min-h-11 items-center text-accent">
+              <a
+                href={narrowed ? `/?show=${NOT_NOTIFIED}` : "/"}
+                className="inline-flex min-h-11 items-center text-accent"
+              >
                 Try again
               </a>
             </p>
@@ -585,8 +590,13 @@ function Updated(props: {
         type="button"
         aria-label={props.stale ? "Reload the page" : "Update now"}
         title={props.stale ? "Reload the page" : "Update now"}
-        disabled={props.updating}
-        onClick={() => (props.stale ? window.location.reload() : props.onUpdate())}
+        // Not `disabled`, which would take a keyboard's focus away at every read.
+        aria-disabled={props.updating}
+        onClick={() => {
+          if (props.updating) return;
+          if (props.stale) window.location.reload();
+          else props.onUpdate();
+        }}
         className="flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-hover"
       >
         <RefreshCw
@@ -597,7 +607,9 @@ function Updated(props: {
         />
       </button>
       {/* Only a change of state is read out, not the count. */}
-      <output>{props.updating ? "Updating · " : props.stale ? "Could not update · " : ""}</output>
+      {/* The turning icon says a read runs; only a failure is read out, not the count
+          nor each read. */}
+      <output>{props.stale ? "Could not update · " : ""}</output>
       <span>{ago ?? `Updated ${clockTime(props.time, props.timeZone)}`}</span>
     </p>
   );

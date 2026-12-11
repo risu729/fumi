@@ -194,7 +194,7 @@ A row, as the server function returns it:
   read ("Updated 16:32"). The icon is also a 44 px button, "Update now", for a keyboard
   and a screen reader, which have no pull; after a failed read it is "Reload the page",
   which loads the page anew so that an ended sign-in goes through Access again. Only
-  "Updating" and "Could not update" are read out, not the count. The owner asked on
+  "Could not update" is read out, not the count nor each read. The owner asked on
   2026-12-11 at 16:02 UTC for no "Search" and "Refresh" words and icons in place of
   "Loading…": an end of the list that is being read shows a turning icon, with its words
   kept for a screen reader. Sent is a place of the app beside Mail and Settings. The
@@ -216,9 +216,10 @@ A row, as the server function returns it:
   below it stay. When that read fails (offline, or the sign-in ended), the rows stay as
   they are, the line under the search box says "Could not update · Updated 3 min ago",
   and the next turn tries again.
-- **Pull to update.** There is no Refresh button: the list pulled down at its top reads
-  the newest page again, as the owner asked on 2026-12-11 at 16:02 UTC (no button, and
-  not the browser's reload). A finger pulls it at half its own way, and letting go past
+- **Pull to update.** The list pulled down at its top reads the newest page again, as
+  the owner asked on 2026-12-11 at 16:02 UTC (no Refresh button, and not the browser's
+  reload); the small icon button beside "Updated" is there for a keyboard and a screen
+  reader. A finger pulls it at half its own way, and letting go past
   72 px reads, and a cancelled touch reads nothing; a wheel or touchpad turned up at the
   top reads once it has gone the same way, only when the turn started at the top (a
   fling that reaches the top reads nothing) and not with Ctrl (a pinch).
