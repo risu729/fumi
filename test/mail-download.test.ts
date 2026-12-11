@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   attachmentDisposition,
+  cleanFileName,
   attachmentResponse,
   downloadName,
   downloadRequestRefusal,
   MAIL_ATTACHMENT_ROUTE,
 } from "../src/mail-download.ts";
+
+// Invisible characters are written by code point: in the source they would hide.
+const RLO = String.fromCodePoint(0x202e);
+const ZWJ = String.fromCodePoint(0x200d);
 
 describe("attachment downloads", () => {
   it("names the file after the sender's name, made safe to save", () => {
@@ -13,15 +18,22 @@ describe("attachment downloads", () => {
     // Path separators, controls and direction marks are no part of a name; nor are
     // leading dots, which would hide the file.
     expect(downloadName("../../etc/passwd", 1)).toBe("etc passwd");
-    expect(downloadName("..\\x\u0000y‮gpj.exe", 1)).toBe("x y gpj.exe");
+    expect(downloadName(`..\\x\u0000y${RLO}gpj.exe`, 1)).toBe("x y gpj.exe");
     expect(downloadName("a\r\nb.txt", 1)).toBe("a b.txt");
-    for (const nothing of [null, "", "   ", "...", "/", "​"])
+    // A lone surrogate, which no file name can hold; joiners of emoji stay.
+    expect(downloadName("x\uD800y.pdf", 1)).toBe("x y.pdf");
+    expect(downloadName(`\u{1F468}${ZWJ}\u{1F469}.png`, 1)).toBe(`\u{1F468}${ZWJ}\u{1F469}.png`);
+    for (const nothing of [null, "", "   ", "...", "/", String.fromCodePoint(0x200b), RLO])
       expect(downloadName(nothing, 3), String(nothing)).toBe("attachment-3");
-    // At most 150 characters, its extension kept.
+    expect(cleanFileName(null)).toBeNull();
+    expect(cleanFileName(`invoice${RLO}fdp.exe`)).toBe("invoice fdp.exe");
+    // At most 200 UTF-8 bytes, its extension kept.
+    const encoded = (text: string) => new TextEncoder().encode(text).byteLength;
     const long = downloadName(`${"あ".repeat(400)}.xlsx`, 0);
-    expect([...long].length).toBe(150);
+    expect(encoded(long)).toBe(200);
     expect(long.endsWith("あ.xlsx")).toBe(true);
-    expect([...downloadName("x".repeat(400), 0)].length).toBe(150);
+    expect(downloadName("x".repeat(400), 0)).toBe("x".repeat(200));
+    expect(encoded(downloadName(`${"x".repeat(300)}.${"y".repeat(40)}`, 0))).toBe(200);
   });
 
   it("writes the name for any browser: ASCII, and UTF-8 for those that read it", () => {

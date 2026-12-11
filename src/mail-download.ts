@@ -6,28 +6,42 @@ import { HttpError } from "./auth.ts";
 export const MAIL_ATTACHMENT_ROUTE =
   /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/attachment\/(0|[1-9]\d{0,3})$/;
 
-const MAX_NAME = 150;
+/** At most this many UTF-8 bytes, which file systems take (most allow 255). */
+const MAX_NAME_BYTES = 200;
+const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 
 /**
- * The name to save an attachment under: the sender's file name without control
- * characters, path separators or leading dots, at most 150 characters with its extension
- * kept, or `attachment-<index>` when nothing is left.
+ * Characters no file name shows as written: controls, lone surrogates, line and
+ * paragraph separators, path separators, and format characters such as direction
+ * marks, except the joiners that emoji sequences need.
  */
-export function downloadName(filename: string | null, index: number): string {
+const UNSHOWN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}/\\]|(?![\u200C\u200D])\p{Cf}/u;
+
+/**
+ * The sender's file name as fumi shows and saves it: each character above as a space,
+ * spaces joined, no leading dots (a hidden file) and at most 200 UTF-8 bytes with its
+ * extension kept. Null when nothing is left.
+ */
+export function cleanFileName(filename: string | null): string | null {
   let name = [...(filename ?? "")]
-    .map((character) => (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}/\\]/u.test(character) ? " " : character))
+    .map((character) => (UNSHOWN.test(character) ? " " : character))
     .join("")
     .replace(/\s+/gu, " ")
     .trim()
     .replace(/^[.\s]+/u, "");
-  const characters = [...name];
-  if (characters.length > MAX_NAME) {
+  if (bytes(name) > MAX_NAME_BYTES) {
     const dot = name.lastIndexOf(".");
-    const extension = dot > 0 ? [...name.slice(dot)] : [];
-    const kept = extension.length > 0 && extension.length <= 16 ? extension : [];
-    name = (characters.slice(0, MAX_NAME - kept.length).join("") + kept.join("")).trim();
+    const extension = dot > 0 && bytes(name.slice(dot)) <= 16 ? name.slice(dot) : "";
+    const stem = [...name.slice(0, name.length - extension.length)];
+    while (stem.length > 0 && bytes(stem.join("") + extension) > MAX_NAME_BYTES) stem.pop();
+    name = (stem.join("").trimEnd() + extension).trim();
   }
-  return name === "" ? `attachment-${index}` : name;
+  return name === "" ? null : name;
+}
+
+/** The name to save an attachment under: its clean name, or `attachment-<index>`. */
+export function downloadName(filename: string | null, index: number): string {
+  return cleanFileName(filename) ?? `attachment-${index}`;
 }
 
 /** RFC 6266 `Content-Disposition` naming the file, with an ASCII fallback. */

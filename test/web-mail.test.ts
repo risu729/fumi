@@ -709,6 +709,14 @@ describe("web mail list", () => {
           sha256: "b".repeat(64),
         },
         { index: 1, filename: null, mimeType: 7, key: "synthetic/page/other", size: "large" },
+        // Written without an index: shown, not downloaded. A direction mark is no part of
+        // the name shown.
+        {
+          filename: `invoice${String.fromCodePoint(0x202e)}fdp.exe`,
+          mimeType: "application/pdf",
+          key: "x",
+          size: 1,
+        },
       ],
     });
     await insertOutcome(env.MAIL_CATALOG, key, {
@@ -762,6 +770,7 @@ describe("web mail list", () => {
             size: 0,
             download: "/api/web/mail/mail_synthetic-page/attachment/1",
           },
+          { name: "invoice fdp.exe", type: "application/pdf", size: 1, download: null },
         ],
       },
     });

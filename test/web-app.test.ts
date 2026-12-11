@@ -859,11 +859,23 @@ describe("web client", () => {
       scriptCall,
       { ...link, "sec-fetch-dest": "iframe" },
       { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin", "sec-fetch-mode": "no-cors" },
-      { ...link, "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" },
+      { ...link, "sec-fetch-site": "cross-site", "sec-fetch-dest": "empty" },
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
       const refused = await send(path, { as: "reader", headers });
       expect([headers, refused.response.status]).toEqual([headers, 403]);
+    }
+    // A followed link from elsewhere (pasted, or back from a sign-in) gets the mail's page.
+    for (const site of ["cross-site", "none"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Two requests in a fixed order.
+      const elsewhere = await send(path, {
+        as: "reader",
+        headers: { ...link, "sec-fetch-site": site, "sec-fetch-dest": "document" },
+      });
+      expect([elsewhere.response.status, elsewhere.response.headers.get("location")]).toEqual([
+        303,
+        "/m/mail_synthetic-attachment",
+      ]);
     }
     expect(
       (await send(path, { as: "reader", method: "POST", headers: asDownload })).response.status,

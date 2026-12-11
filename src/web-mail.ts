@@ -1,5 +1,6 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
+import { cleanFileName } from "./mail-download.ts";
 import * as v from "valibot";
 import {
   listLiveMail,
@@ -45,9 +46,9 @@ const metadataSchema = v.fallback(
 type Addresses = v.InferOutput<typeof metadataSchema>["to"];
 const addresses = (entries: Addresses) =>
   entries.flatMap((entry) => (entry?.address ? [entry.address] : []));
-// What the extraction stored for an attachment; the name is the sender's.
 /** A mail ID the web routes take; others name no route. */
 const MAIL_ID = /^mail_[A-Za-z0-9-]{1,128}$/;
+// What the extraction stored for an attachment; the name is the sender's.
 const attachmentSchema = v.object({
   index: v.fallback(
     v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(9999))),
@@ -229,7 +230,8 @@ async function read(
       attachments: mail.attachments.map((entry) => {
         const { index, filename, mime_type: type, size } = v.parse(attachmentSchema, entry);
         return {
-          name: filename,
+          // As it is saved: no direction marks that would show another extension.
+          name: cleanFileName(filename),
           type,
           size,
           download:

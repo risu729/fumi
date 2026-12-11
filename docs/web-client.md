@@ -40,6 +40,7 @@ to the web client:
 | Request | Answer |
 | --- | --- |
 | `/api/web/fn/…` | A TanStack Start server function. `GET` or `POST` only (`405 method_not_allowed`). `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and `X-Requested-With: XMLHttpRequest` are all required, and a `POST` also needs an `Origin` header that names the API origin (`403 cross_site_request`). `Cache-Control: no-store`. |
+| `/api/web/mail/<id>/html`, `…/image/<key>`, `…/inline/<index>`, `…/attachment/<index>` | A mail's cleaned HTML for its frame, its remote images, its attached images and its attachments: see [Mail HTML](#mail-html) and [Mail page](#mail-page). |
 | another `/api/web/…` path | `404 not_found` |
 | not `GET` or `HEAD` | `405 method_not_allowed` |
 | a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable`. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
@@ -303,21 +304,27 @@ outcome.
   headers make the browser save the file and the page stays (`src/mail-download.ts`).
 - **Downloads.** The route answers `GET` and `HEAD` (405 otherwise) only to a
   navigation from fumi's own pages: `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode:
-  navigate` and `Sec-Fetch-Dest` `document` or `empty` (Chromium sends `empty` for a
-  link whose response is a download), so no script, frame, image or other site's link
-  gets the bytes (403). It needs `mail:read` (403) and serves only a part of the current
-  extraction that is not a body text part, whose stored object has the recorded size
-  (404 otherwise). The bytes are streamed as they are stored, as
-  `application/octet-stream` with `Content-Disposition: attachment` naming the file,
-  `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`,
+  navigate` and `Sec-Fetch-Dest` `document` (a followed link) or `empty` (a request
+  started as a download, such as a browser's "save link"), so no script, frame, image
+  or other site's link gets the bytes (403). A followed link that did not start on
+  fumi's page (`Sec-Fetch-Site` `cross-site` or `none`: pasted, or back from an Access
+  sign-in on Cloudflare's site) gets `303` to the mail's page instead, where the link
+  works. It needs `mail:read` (403) and serves only a part of the current extraction
+  that is not a body text part, whose stored object has the recorded size (404
+  otherwise). The bytes are streamed as they are stored, so their hash is not checked
+  (the object's key holds it), as `application/octet-stream` with
+  `Content-Disposition: attachment` naming the file, `nosniff`,
+  `Content-Security-Policy: default-src 'none'; sandbox`,
   `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer` and
   `Cache-Control: no-store`, so the browser saves even an HTML or SVG attachment and
-  shows nothing. The name is the sender's file name without control, format or
-  separator characters, path separators and leading dots, at most 150 characters with
-  its extension kept, or `attachment-<index>`; it is written as an ASCII `filename`
-  (other characters as `_`) and as UTF-8 `filename*` (RFC 6266). When the stored
-  object is missing, the link opens the 404 answer in place of the page; the back
-  arrow of the browser returns.
+  shows nothing. The name, as the page shows it and the file is saved
+  (`cleanFileName`), is the sender's file name with controls, lone surrogates, line
+  and paragraph separators, path separators and format characters (direction marks
+  among them, but not the joiners of emoji) as spaces, without leading dots, and at
+  most 200 UTF-8 bytes with its extension kept; the saved file is `attachment-<index>`
+  when nothing is left. It is written as an ASCII `filename` (other characters as `_`)
+  and as UTF-8 `filename*` (RFC 6266). When the stored object is missing, the link
+  opens the 404 answer in place of the page; the browser's back button returns.
 - **Back.** An arrow at the top, named "Back to the mail list", goes to `/`. The "Mail"
   place of the navigation stays marked while a mail is open.
 - **Failures.** Without `mail:read`: "This sign-in may not read mail." An ID that names
@@ -593,11 +600,13 @@ The text is English. Colours follow the system's light or dark setting
   combinations, method, scope, sign-in, and 404 for bytes that are no image, a part
   without `Content-ID`, an unknown part, a mail that does not exist and an encoded
   path); and the download route (the page's links, the bytes and headers, a file
-  without a name, `HEAD`, refused `Sec-Fetch-*` combinations, method, scope, sign-in,
+  without a name, `HEAD`, refused `Sec-Fetch-*` combinations, the `303` for a link
+  followed from elsewhere, method, scope, sign-in,
   and 404 for a body text part, an unknown part, `00`, a mail that does not exist and
   an encoded path).
 - `test/mail-download.test.ts` checks the saved file's name (separators, controls,
-  direction marks, leading dots, empty names, the length and extension), its
+  direction marks, lone surrogates, emoji joiners, leading dots, empty names, the length
+  in bytes and the extension), its
   `Content-Disposition` in ASCII and UTF-8, which `Sec-Fetch-*` combinations and methods
   are refused, the response headers and the route's one spelling of an index.
 - `test/mail-image.test.ts` checks which addresses fumi may fetch (also fumi's own host
@@ -632,14 +641,15 @@ The text is English. Colours follow the system's light or dark setting
   scope, an extraction that is no longer current), body (text part, HTML part read as
   text, the cuts at both limits, empty and missing parts, text parts kept beside the
   attachments, no current extraction) and attachments (their download paths, none
-  without a current extraction), an attachment's download read (the bytes, `HEAD`, a
-  body text part, a size other than recorded, a missing object, scope, a mail that does
-  not exist, an extraction that is no longer current), its answers for imported mail and
-  IDs that name no mail, the header fields of a mail without an extraction, one row per
-  original, metadata of unexpected shapes, paging (also across mail of equal or missing
-  times), refused positions, that the catalog rows read for a page do not grow with the
-  catalog or with the page's depth, the `mail:read` check, a failed catalog read, the
-  request's time zone and the text of times.
+  without a current extraction or an index, names without direction marks), an
+  attachment's download read (the bytes, `HEAD`, a body text part, a size other than
+  recorded, a missing object, scope, a mail that does not exist, an extraction that is
+  no longer current), its answers for imported mail and IDs that name no mail, the
+  header fields of a mail without an extraction, one row per original, metadata of
+  unexpected shapes, paging (also across mail of equal or missing times), refused
+  positions, that the catalog rows read for a page do not grow with the catalog or with
+  the page's depth, the `mail:read` check, a failed catalog read, the request's time
+  zone and the text of times.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's
