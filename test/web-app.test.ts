@@ -226,6 +226,32 @@ describe("web client", () => {
     expect((await send(`/sms/${sms!.id}`, { as: "reader" })).text).toContain(
       "This sign-in may not read SMS.",
     );
+    // Each kind alone, with a chip that takes it off; any other value shows both.
+    const smsOnly = await send("/?type=sms", { as: "texts" });
+    expect(smsOnly.text).toContain(sms!.id);
+    expect(smsOnly.text).not.toContain("mail_synthetic-beside");
+    expect(smsOnly.text).toContain('aria-label="SMS: show mail too"');
+    // SMS go with no filter of the search's.
+    expect(smsOnly.text).not.toContain(">From<");
+    const mailAlone = await send("/?type=mail", { as: "texts" });
+    expect(mailAlone.text).not.toContain(sms!.id);
+    expect(mailAlone.text).toContain("mail_synthetic-beside");
+    expect(mailAlone.text).toContain('aria-label="Mail: show SMS too"');
+    expect(mailAlone.text).toContain(">From<");
+    const both = await send("/?type=synthetic", { as: "texts" });
+    expect(both.text).toContain(sms!.id);
+    expect(both.text).not.toContain("show mail too");
+    // With "Not notified" too, each chip keeps the other narrowing.
+    const twice = await send("/?show=not-notified&type=sms", { as: "texts" });
+    expect(twice.text).toContain(sms!.id);
+    const chipOf = (label: string) =>
+      new RegExp(`<a aria-label="${label}"[^>]*>`).exec(twice.text)![0];
+    expect(chipOf("SMS: show mail too")).toContain('href="/?show=not-notified"');
+    expect(chipOf("Not notified: show all SMS")).toContain('href="/?type=sms"');
+    // Neither is the page itself.
+    expect(chipOf("SMS: show mail too")).not.toContain("aria-current");
+    // SMS alone to a sign-in that may not read them is an empty list.
+    expect((await send("/?type=sms", { as: "reader" })).text).toContain("No SMS.");
     // The page: the sender, the line, the outcome, the code and the whole text, as text.
     const page = await send(`/sms/${sms!.id}`, { as: "texts" });
     expect(page.response.status).toBe(200);

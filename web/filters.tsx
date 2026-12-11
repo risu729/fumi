@@ -2,6 +2,8 @@ import AtSign from "lucide-react/icons/at-sign";
 import BellOff from "lucide-react/icons/bell-off";
 import Calendar from "lucide-react/icons/calendar";
 import Check from "lucide-react/icons/check";
+import MailIcon from "lucide-react/icons/mail";
+import MessageSquareText from "lucide-react/icons/message-square-text";
 import ChevronDown from "lucide-react/icons/chevron-down";
 import Paperclip from "lucide-react/icons/paperclip";
 import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
@@ -223,8 +225,9 @@ const FIELD =
 
 /**
  * The filter sheet: a bottom sheet on a phone and a box in the middle of a wider window,
- * like the mail page's details. The list offers "Not notified" too, which narrows the
- * list itself and goes with no other filter (the search has no such filter).
+ * like the mail page's details. The list offers "Not notified" and the kind (Mail or SMS
+ * alone) too, which narrow the list itself (the search finds mail alone and has neither).
+ * "Not notified" and SMS go with no other filter: the others are the search's.
  */
 export function FilterSheet(props: {
   open: boolean;
@@ -233,7 +236,9 @@ export function FilterSheet(props: {
   now: number;
   /** Only on the list: whether it shows "Not notified" mail alone. */
   notNotified?: boolean;
-  onApply: (filters: Filters, notNotified: boolean) => void;
+  /** Only on the list: the kind it keeps alone, or null for both. */
+  kind?: "mail" | "sms" | null;
+  onApply: (filters: Filters, notNotified: boolean, kind: "mail" | "sms" | null) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const senders = useCorrespondents("from", props.open);
@@ -241,6 +246,7 @@ export function FilterSheet(props: {
   const [draft, setDraft] = useState(props.filters);
   const [range, setRange] = useState<Range>(() => rangeOf(props.filters, props.now));
   const [narrow, setNarrow] = useState(props.notNotified === true);
+  const [kind, setKind] = useState(props.kind ?? null);
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -255,6 +261,7 @@ export function FilterSheet(props: {
       setDraft(props.filters);
       setRange(rangeOf(props.filters, props.now));
       setNarrow(props.notNotified === true);
+      setKind(props.kind ?? null);
     }
   }
   const pick = (next: Range) => {
@@ -266,8 +273,8 @@ export function FilterSheet(props: {
   const text = (key: "from" | "to") => (value: string) =>
     setDraft((current) => ({ ...current, [key]: value.trim() === "" ? null : value }));
   const list = props.notNotified !== undefined;
-  // "Not notified" narrows the list alone.
-  const others = list && narrow;
+  // "Not notified" and SMS narrow the list with no filter of the search's.
+  const others = list && (narrow || kind === "sms");
   return (
     <dialog
       ref={dialog}
@@ -283,7 +290,7 @@ export function FilterSheet(props: {
             event.preventDefault();
             // Shut first, so that the focus goes back to what opened the sheet.
             dialog.current?.close();
-            props.onApply(others ? NO_FILTERS : draft, list && narrow);
+            props.onApply(others ? NO_FILTERS : draft, list && narrow, list ? kind : null);
           }}
           className="flex flex-col"
         >
@@ -301,6 +308,23 @@ export function FilterSheet(props: {
           </div>
           <div className="flex flex-col gap-4 px-5 pt-4 pb-5">
             {list ? (
+              <Section title="Type">
+                <Option on={kind === null} label="Mail and SMS" onClick={() => setKind(null)} />
+                <Option
+                  on={kind === "mail"}
+                  icon={MailIcon}
+                  label="Mail"
+                  onClick={() => setKind("mail")}
+                />
+                <Option
+                  on={kind === "sms"}
+                  icon={MessageSquareText}
+                  label="SMS"
+                  onClick={() => setKind("sms")}
+                />
+              </Section>
+            ) : null}
+            {list ? (
               <Section title="How fumi handled it">
                 <Option on={!narrow} label="Any" onClick={() => setNarrow(false)} />
                 <Option
@@ -313,7 +337,8 @@ export function FilterSheet(props: {
             ) : null}
             {others ? (
               <p className="text-sm text-muted">
-                &ldquo;Not notified&rdquo; lists the newest mail and goes with no other filter.
+                {narrow ? "“Not notified”" : "SMS alone"} lists the newest and goes with no other
+                filter.
               </p>
             ) : (
               <>
@@ -403,6 +428,7 @@ export function FilterSheet(props: {
                 setDraft(NO_FILTERS);
                 setRange("any");
                 setNarrow(false);
+                setKind(null);
               }}
               className="min-h-12 rounded-xl border border-line px-5 font-semibold hover:bg-hover"
             >

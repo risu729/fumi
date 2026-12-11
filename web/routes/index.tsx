@@ -1,9 +1,12 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import BellOff from "lucide-react/icons/bell-off";
 import LoaderCircle from "lucide-react/icons/loader-circle";
+import MailIcon from "lucide-react/icons/mail";
+import MessageSquareText from "lucide-react/icons/message-square-text";
 import RefreshCw from "lucide-react/icons/refresh-cw";
 import X from "lucide-react/icons/x";
 import {
+  type ComponentType,
   type MouseEvent,
   useEffect,
   useLayoutEffect,
@@ -38,23 +41,41 @@ const position = (search: Record<string, unknown>) =>
   typeof search["before"] === "string" && search["before"] !== "" ? search["before"] : null;
 
 /** `?show=not-notified` narrows the list; any other value shows all of it. */
-const NOT_NOTIFIED = "not-notified";
+const NOT_NOTIFIED = "not-notified" as const;
 const notNotified = (search: Record<string, unknown>) => search["show"] === NOT_NOTIFIED;
+/** `?type=mail` or `?type=sms` keeps that kind alone; any other value shows both. */
+type Kind = "mail" | "sms";
+const kindOf = (search: Record<string, unknown>): Kind | null =>
+  search["type"] === "mail" || search["type"] === "sms" ? search["type"] : null;
+/** The address's narrowing of the list, as the list's own links carry it on. */
+const narrowing = (
+  search: Record<string, unknown>,
+): { show?: typeof NOT_NOTIFIED; type?: Kind } => {
+  const kind = kindOf(search);
+  return {
+    ...(notNotified(search) ? { show: NOT_NOTIFIED } : {}),
+    ...(kind === null ? {} : { type: kind }),
+  };
+};
 
 export const Route = createFileRoute("/")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { before?: string; show?: typeof NOT_NOTIFIED } => {
+  ): { before?: string; show?: typeof NOT_NOTIFIED; type?: Kind } => {
     const before = position(search);
-    return {
-      ...(notNotified(search) ? { show: NOT_NOTIFIED } : {}),
-      ...(before === null ? {} : { before }),
-    };
+    return { ...narrowing(search), ...(before === null ? {} : { before }) };
   },
   // The router hands on what the address held beside the validated value, so each
   // value is taken with the same check everywhere it is read.
-  loaderDeps: ({ search }) => ({ before: position(search), notNotified: notNotified(search) }),
-  loader: ({ deps }) => getMailList({ data: { page: deps.before, notNotified: deps.notNotified } }),
+  loaderDeps: ({ search }) => ({
+    before: position(search),
+    notNotified: notNotified(search),
+    kind: kindOf(search),
+  }),
+  loader: ({ deps }) =>
+    getMailList({
+      data: { page: deps.before, notNotified: deps.notNotified, kind: deps.kind },
+    }),
   component: Mail,
   errorComponent: LoadFailed,
 });
@@ -116,10 +137,38 @@ function merged(current: Shown, fresh: Shown): Shown {
  */
 let kept: { key: string; shown: Shown; anchor: Anchor | null } | null = null;
 
+/**
+ * The chip of a narrowing of the list itself, which takes it off: a link to the list
+ * with `search`, the narrowing that stays.
+ */
+function Narrowing(props: {
+  search: { show?: typeof NOT_NOTIFIED; type?: Kind };
+  icon: ComponentType<{ "aria-hidden"?: "true"; size?: number; strokeWidth?: number }>;
+  label: string;
+  /** What the list shows once the chip is off, for a screen reader. */
+  rest: string;
+}) {
+  const Glyph = props.icon;
+  return (
+    <Link
+      to="/"
+      search={props.search}
+      // It goes elsewhere than this list: no `aria-current` from a partial match.
+      activeOptions={{ exact: true }}
+      aria-label={`${props.label}: ${props.rest}`}
+      className="relative flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-accent bg-surface px-3 text-sm font-medium text-accent after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover"
+    >
+      <Glyph aria-hidden="true" size={15} strokeWidth={1.8} />
+      {props.label}
+      <X aria-hidden="true" size={14} strokeWidth={2} />
+    </Link>
+  );
+}
+
 function Mail() {
   const search = Route.useSearch();
   // One list for each starting position and narrowing; another one starts afresh.
-  const key = JSON.stringify([position(search), notNotified(search)]);
+  const key = JSON.stringify([position(search), notNotified(search), kindOf(search)]);
   return <List key={key} listKey={key} />;
 }
 
@@ -177,18 +226,21 @@ function List({ listKey }: { listKey: string }) {
   const loaded = Route.useLoaderData();
   const search = Route.useSearch();
   const narrowed = notNotified(search);
-  const show = narrowed ? ({ show: NOT_NOTIFIED } as const) : {};
+  const kind = kindOf(search);
+  const show = narrowing(search);
   const navigate = useNavigate();
   // When the filter sheet was opened, which its "last days" count from; null when shut.
   const [sheetAt, setSheetAt] = useState<number | null>(null);
   const openSheet = () => setSheetAt(Date.now());
-  // Words or a filter search (the same as the search's own box and chips); "Not notified"
-  // narrows the list itself, and nothing at all is the whole list.
-  const go = (text: string, filters: Filters, notNotifiedOnly: boolean) => {
+  // Words or a filter search (the same as the search's own box and chips), which finds
+  // mail alone; "Not notified" and SMS alone narrow the list itself, and nothing at all
+  // is the whole list.
+  const go = (text: string, filters: Filters, notNotifiedOnly: boolean, only: Kind | null) => {
     const q = writeQuery(text, filters);
-    if (notNotifiedOnly) void navigate({ to: "/", search: { show: NOT_NOTIFIED } });
-    else if (q !== "") void navigate({ to: "/search", search: { q } });
-    else void navigate({ to: "/", search: {} });
+    const type = only === null ? {} : { type: only };
+    if (notNotifiedOnly) void navigate({ to: "/", search: { show: NOT_NOTIFIED, ...type } });
+    else if (only !== "sms" && q !== "") void navigate({ to: "/search", search: { q } });
+    else void navigate({ to: "/", search: type });
   };
   const [restored] = useState(() => (kept?.key === listKey ? kept : null));
   // The rows, and the row whose place on screen holds while rows come and go above it.
@@ -296,7 +348,7 @@ function List({ listKey }: { listKey: string }) {
     setFailed(null);
     try {
       const next = await getMailList({
-        data: { page, notNotified: narrowed, newer: direction === "newer" },
+        data: { page, notNotified: narrowed, kind, newer: direction === "newer" },
       });
       if (next?.status !== "ready") throw new Error(String(next?.status));
       change((current) => {
@@ -363,7 +415,7 @@ function List({ listKey }: { listKey: string }) {
     updatingRef.current = true;
     setUpdating(true);
     try {
-      const next = await getMailList({ data: { page: null, notNotified: narrowed } });
+      const next = await getMailList({ data: { page: null, notNotified: narrowed, kind } });
       // Anything that is not the function's own answer (another server's page under
       // this address) counts as a failed read.
       if (next?.status !== "ready") throw new Error(String(next?.status));
@@ -460,7 +512,7 @@ function List({ listKey }: { listKey: string }) {
                 void navigate({ to: "/search", search: text === "" ? {} : { q: text } })
               }
             >
-              <FilterButton on={narrowed} onOpen={openSheet} />
+              <FilterButton on={narrowed || kind !== null} onOpen={openSheet} />
             </SearchBox>
           </div>
           {shown ? (
@@ -478,27 +530,32 @@ function List({ listKey }: { listKey: string }) {
             there is nothing to bring up to date: the browser's reload stays. */}
         {shown ? <Pull onPull={() => void updateRef.current()} /> : null}
         <main>
-          {/* The list has no filter but "Not notified": the others search (docs/web-client.md,
-              "Filters"). */}
-          {/* While "Not notified" narrows the list, its chip stands alone: it goes with no
-              other filter, and the sheet changes it. */}
+          {/* The list's own filters are "Not notified" and the kind (Mail or SMS alone); the
+              others search, which finds mail alone (docs/web-client.md, "Filters"). While
+              one narrows the list, its chip takes it off and keeps the other; SMS and "Not
+              notified" go with no filter of the search's. */}
           <FilterChips
             filters={NO_FILTERS}
-            others={!narrowed}
+            others={!narrowed && kind !== "sms"}
             now={shown?.now ?? null}
             onOpen={openSheet}
-            onChange={(filters) => go("", filters, false)}
+            onChange={(filters) => go("", filters, false, kind)}
           >
+            {kind === null ? null : (
+              <Narrowing
+                search={narrowed ? { show: NOT_NOTIFIED } : {}}
+                icon={kind === "sms" ? MessageSquareText : MailIcon}
+                label={kind === "sms" ? "SMS" : "Mail"}
+                rest={kind === "sms" ? "show mail too" : "show SMS too"}
+              />
+            )}
             {narrowed ? (
-              <Link
-                to="/"
-                aria-label="Not notified: show all mail"
-                className="relative flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-accent bg-surface px-3 text-sm font-medium text-accent after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover"
-              >
-                <BellOff aria-hidden="true" size={15} strokeWidth={1.8} />
-                Not notified
-                <X aria-hidden="true" size={14} strokeWidth={2} />
-              </Link>
+              <Narrowing
+                search={kind === null ? {} : { type: kind }}
+                icon={BellOff}
+                label="Not notified"
+                rest={kind === "sms" ? "show all SMS" : "show all mail"}
+              />
             ) : null}
           </FilterChips>
           <FilterSheet
@@ -507,9 +564,10 @@ function List({ listKey }: { listKey: string }) {
             filters={NO_FILTERS}
             now={sheetAt ?? 0}
             notNotified={narrowed}
-            onApply={(filters, notNotifiedOnly) => {
+            kind={kind}
+            onApply={(filters, notNotifiedOnly, only) => {
               setSheetAt(null);
-              go("", filters, notNotifiedOnly);
+              go("", filters, notNotifiedOnly, only);
             }}
           />
           {shown ? (
@@ -527,7 +585,12 @@ function List({ listKey }: { listKey: string }) {
                   </Link>
                 </p>
               )}
-              <MailList rows={shown.rows} now={shown.now} timeZone={shown.timeZone} />
+              <MailList
+                rows={shown.rows}
+                now={shown.now}
+                timeZone={shown.timeZone}
+                {...(kind === "sms" ? { empty: "No SMS." } : {})}
+              />
               {shown.older === null ? null : (
                 <p ref={bottom} aria-live="polite" className="text-sm">
                   <Link
@@ -549,7 +612,7 @@ function List({ listKey }: { listKey: string }) {
               Mail could not be loaded.{" "}
               {/* A reload, so that an ended sign-in goes through Access again. */}
               <a
-                href={narrowed ? `/?show=${NOT_NOTIFIED}` : "/"}
+                href={`/${Object.keys(show).length === 0 ? "" : `?${new URLSearchParams(show)}`}`}
                 className="inline-flex min-h-11 items-center text-accent"
               >
                 Try again
