@@ -53,14 +53,16 @@ reconstruction cannot recreate evidence absent from R2.
 
 ## Bounded reconciliation
 
-The Email handler schedules background D1/Workflow job creation after delivery
-outcomes settle. A D1 outage or schema failure cannot fail Gmail forwarding.
-See [processing Workflows](processing-workflows.md) for immediate indexing and
-missing-start repair. The scheduled handler also performs one R2 list
-page of at most 20 objects, inspecting candidates discovered from either sibling
-filename. It reads raw metadata only and bounds receipt reads to 16 KiB. It
-validates the schema, ingest ID, date and sibling key before indexing. It never
-follows an arbitrary object reference from a receipt.
+The Email handler schedules background D1/Workflow job creation once the original and
+receipt writes settle, without waiting for the Gmail forward
+([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). A D1 outage
+or schema failure cannot fail Gmail forwarding. See
+[processing Workflows](processing-workflows.md) for immediate indexing and missing-start
+repair. The scheduled handler also performs one R2 list page of at most 20 objects,
+inspecting candidates discovered from either sibling filename. It reads raw metadata
+only and bounds receipt reads to 16 KiB. It validates the schema, ingest ID, date and
+sibling key before indexing. It never follows an arbitrary object reference from a
+receipt.
 
 Each page's catalog writes and scan-checkpoint advancement share one D1 batch.
 Every mutation is guarded by the checkpoint revision, including the final

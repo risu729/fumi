@@ -69,8 +69,10 @@ Date: 2026-12-11
   no-effect owner as a decline would be a separate decision. A sent ingress offer is
   also retried before a MIME failure of the same message is notified.
 - **The email result never depends on it.** The work runs in `ctx.waitUntil` after
-  delivery and archival; messages over 256 KiB are not decoded for it; every failure
-  leaves the message to the Workflow.
+  archival (after delivery too until 2026-12-11; since then it no longer waits for the
+  Gmail forward, see
+  [v5 receipts](../ingress.md#receipts-written-before-the-forward-settles-v5)); messages
+  over 256 KiB are not decoded for it; every failure leaves the message to the Workflow.
 - **Acceptance (owner's proposed criteria).** Receipt to offer within 5 seconds when
   idle, and send to offer within 30 seconds while a historical import is running,
   measured in production and recorded in [plugins](../plugins.md).

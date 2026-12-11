@@ -52,7 +52,8 @@ single long synchronous workflow.
 Keep the email handler small: archive bytes, record receipt, preserve forwarding.
 The email handler records receipts in R2. The separate D1 catalog indexes that
 evidence through Workflows and bounded scheduled scans. Background job creation
-runs after the delivery outcomes settle; it cannot change them. The D1
+runs once the original and receipt writes settle (in forwarding mode without waiting for
+the Gmail forward since 2026-12-11); it cannot change the delivery outcomes. The D1
 outbox design below is for later processing stages.
 Do not run model inference, extraction or decryption on the SMTP path. Forwarding
 and R2/D1/Queue writes are separate operations, not one transaction. The initial

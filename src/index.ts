@@ -221,18 +221,25 @@ async function storeRaw(
   }
 }
 
+/** A single private, verified Gmail destination is the only first-phase route. */
+function validTarget(
+  message: ForwardableEmailMessage,
+  target: string | undefined,
+): target is string {
+  return (
+    !!target &&
+    /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(gmail\.com|googlemail\.com)$/i.test(target) &&
+    target.toLowerCase() !== message.to.toLowerCase()
+  );
+}
+
 async function forward(
   message: ForwardableEmailMessage,
   target: string | undefined,
   ingestId: string,
 ): Promise<ForwardOutcome> {
-  // A single private, verified Gmail destination is the only first-phase route.
   // Incoming X-Fumi-Ingest-ID values never control forwarding.
-  if (
-    !target ||
-    !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(gmail\.com|googlemail\.com)$/i.test(target) ||
-    target.toLowerCase() === message.to.toLowerCase()
-  ) {
+  if (!validTarget(message, target)) {
     return { status: "failed", code: "invalid_target" };
   }
   try {
@@ -516,6 +523,8 @@ export default {
     };
     let archive: ArchiveOutcome;
     let forwarding: ForwardOutcome | undefined;
+    // A forward the receipt does not wait for (v5): its outcome is only logged.
+    let unawaited: Promise<ForwardOutcome> | undefined;
     let captured: Uint8Array | null = null;
     if (relay) {
       const bytes = await captureOutcome(message);
@@ -555,16 +564,22 @@ export default {
       } else archive = bytes;
     } else {
       // Neither outcome gates the other. Both stay in the email event's awaited lifetime.
-      [[archive, captured], forwarding] = await Promise.all([
-        archiveRaw(
-          message,
-          env.MAIL_ARCHIVE,
-          `${prefix}/raw.eml`,
-          rawMetadata,
-          mode === "archive-only",
-        ),
-        mode === "forward" ? forward(message, env.FORWARD_TO, ingestId) : undefined,
-      ]);
+      // The capture starts first, as when both ran in one Promise.all.
+      const archived = archiveRaw(
+        message,
+        env.MAIL_ARCHIVE,
+        `${prefix}/raw.eml`,
+        rawMetadata,
+        mode === "archive-only",
+      );
+      const forwarded = mode === "forward" ? forward(message, env.FORWARD_TO, ingestId) : undefined;
+      [archive, captured] = await archived;
+      // Once the original is stored, the receipt and everything after it no longer wait
+      // for Gmail (owner, 2026-12-11 16:35 UTC). An unstored original or a bad target
+      // keeps the outcome in the receipt: then the receipt is the failure's record.
+      if (forwarded && archive.status === "stored" && validTarget(message, env.FORWARD_TO))
+        unawaited = forwarded;
+      else forwarding = await forwarded;
     }
     const receipt: Receipt = {
       ingestId,
@@ -572,7 +587,9 @@ export default {
       envelope: { from: message.from, to: message.to },
       reportedRawSize: Number.isSafeInteger(message.rawSize) ? message.rawSize : null,
       archive,
-      ...forwardReceipt(forwarding, relay),
+      ...(unawaited
+        ? ({ schemaVersion: 5, forward: { status: "skipped", reason: "not_awaited" } } as const)
+        : forwardReceipt(forwarding, relay)),
     };
     // setReject is permanent, not a request for SMTP retry. Do this before the
     // best-effort receipt write so its failure cannot hide missing raw bytes.
@@ -591,31 +608,6 @@ export default {
       if (!stored) receiptStatus = "failed";
     } catch {
       receiptStatus = "failed";
-    }
-    // Logs exclude envelopes, headers, payloads, hashes, recipients, and exception text.
-    // A failed forward adds only its fixed code and enhanced status code.
-    const outcome = {
-      event: "ingest",
-      ingestId,
-      ...(relay ? { relay: "gmail" } : {}),
-      archive: archive.status,
-      forward: receipt.forward.status,
-      ...(forwarding?.status === "failed"
-        ? {
-            forwardCode: forwarding.code,
-            ...("smtpStatus" in forwarding ? { smtpStatus: forwarding.smtpStatus } : {}),
-          }
-        : {}),
-      receipt: receiptStatus,
-    };
-    if (
-      archive.status === "failed" ||
-      forwarding?.status === "failed" ||
-      receiptStatus === "failed"
-    ) {
-      console.error(JSON.stringify(outcome));
-    } else {
-      console.log(JSON.stringify(outcome));
     }
     if (relay) {
       const stored = archive.status === "stored";
@@ -644,9 +636,39 @@ export default {
         afterStore(env, `${prefix}/raw.eml`, ingestId, receivedAt, owner).catch(() => undefined),
       );
     }
+    // The email event still waits for the forward: its result decides a retry below.
+    if (unawaited) forwarding = await unawaited;
+    // Logs exclude envelopes, headers, payloads, hashes, recipients, and exception text.
+    // A failed forward adds only its fixed code and enhanced status code.
+    const outcome = {
+      event: "ingest",
+      ingestId,
+      ...(relay ? { relay: "gmail" } : {}),
+      archive: archive.status,
+      // The forward's own outcome, also when the receipt did not wait for it.
+      forward: forwarding?.status ?? receipt.forward.status,
+      ...(unawaited ? { receiptForward: "not_awaited" } : {}),
+      ...(forwarding?.status === "failed"
+        ? {
+            forwardCode: forwarding.code,
+            ...("smtpStatus" in forwarding ? { smtpStatus: forwarding.smtpStatus } : {}),
+          }
+        : {}),
+      receipt: receiptStatus,
+    };
+    if (
+      archive.status === "failed" ||
+      forwarding?.status === "failed" ||
+      receiptStatus === "failed"
+    ) {
+      console.error(JSON.stringify(outcome));
+    } else {
+      console.log(JSON.stringify(outcome));
+    }
     // Gmail forwarding is optional and fumi's archive is the copy that counts (owner,
     // 2026-11-23 17:53 UTC). A failed forward asks the sender to retry only when the
-    // original or its receipt (the failure's only durable record) is not stored: a retry
+    // original or its receipt is not stored (a v1/v3 receipt is the failure's record; a
+    // v5 one leaves it to the log line above, owner 2026-12-11 16:35 UTC): a retry
     // cannot fix a forward that fails every time (a DMARC-strict sender) and only
     // archives another copy. Successful forwarding is preserved across R2 failures.
     if (
