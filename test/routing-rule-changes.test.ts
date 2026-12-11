@@ -60,7 +60,6 @@ const dispatchArtifact = JSON.stringify({
   enabled: true,
   routing: { configJson: JSON.stringify(baseConfig), manifests: [] },
   destination: null,
-  owners: [],
 });
 
 async function configure(config: unknown = baseConfig) {

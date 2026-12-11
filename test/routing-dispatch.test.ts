@@ -60,7 +60,6 @@ function artifact(): Artifact & { destination: NonNullable<Artifact["destination
     },
     destination: { id: "active-a", adapter: rpcAdapter("active-a"), offerFields: ["subject"] },
     notifyReceivedAfter: "2026-11-01T00:00:00.000Z",
-    owners: [],
   };
 }
 async function configure(config: Artifact) {
@@ -72,6 +71,7 @@ async function withOwner<T extends Artifact>(
   version = "1.0.0",
   match = 'subject.contains("確認")',
   inputFields = ["subject"],
+  ref = "owner",
 ) {
   const manifest = {
     schemaVersion: 1,
@@ -86,44 +86,16 @@ async function withOwner<T extends Artifact>(
   };
   const json = JSON.stringify(manifest);
   const rules = JSON.parse(config.routing.configJson) as { adoptions: unknown[] };
-  rules.adoptions = [
-    {
-      pluginId: manifest.pluginId,
-      origin: "https://owner.example.com",
-      version,
-      manifestSha256: await dispatchDigest(json),
-      enabled: true,
-      priority: 1,
-      inputFields,
-      offerInputFields: fields,
-      capabilities: ["offer"],
-      handlerRef: "synthetic-owner",
-      timeoutMs: 5000,
-      onFailure: "hold",
-    },
-  ];
+  rules.adoptions = [{ pluginId: manifest.pluginId, ref, priority: 1, enabled: true }];
   config.routing.configJson = JSON.stringify(rules);
-  config.routing.manifests = [{ json, authenticatedOrigin: "https://owner.example.com" }];
-  config.owners = [
-    { handlerRef: "synthetic-owner", adapter: rpcAdapter("owner"), offerFields: fields },
-  ];
+  config.routing.manifests = [{ json }];
   return config;
 }
-/** Rewrite withOwner's adoption in the shape of ADR 0015: the owner named once by its
- * binding reference, its version and fields read from its pinned manifest. */
-function named(config: Artifact, ref = "owner"): Artifact {
-  const rules = JSON.parse(config.routing.configJson) as {
-    adoptions: { pluginId: string; priority: number; enabled: boolean }[];
-  };
-  rules.adoptions = rules.adoptions.map(({ pluginId, priority, enabled }) => ({
-    pluginId,
-    ref,
-    priority,
-    enabled,
-  }));
+/** Point every adopted owner at another deploy-time binding. */
+function withRef<T extends Artifact>(config: T, ref: string) {
+  const rules = JSON.parse(config.routing.configJson) as { adoptions: { ref: string }[] };
+  for (const adoption of rules.adoptions) adoption.ref = ref;
   config.routing.configJson = JSON.stringify(rules);
-  config.routing.manifests = config.routing.manifests.map(({ json }) => ({ json }));
-  config.owners = [];
   return config;
 }
 /** A source received at the test clock: an owner lane open 15 minutes after receipt is
@@ -456,7 +428,7 @@ describe("durable routing dispatch in workerd", () => {
     async (outcome) => {
       const config: Artifact = await withOwner(artifact());
       config.destination = null;
-      config.owners[0]!.adapter = rpcAdapter("default");
+      withRef(config, "default");
       await configure(config);
       await source();
       const oldOwner = service(outcome),
@@ -501,7 +473,7 @@ describe("durable routing dispatch in workerd", () => {
   it("maps only the native default RPC capability to an explicitly configured owner", async () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
-    config.owners[0]!.adapter = rpcAdapter("default");
+    withRef(config, "default");
     await configure(config);
     await source();
     const owner = service();
@@ -513,14 +485,14 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests).toHaveLength(1);
     expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
   });
-  it("offers an owner named once what its pinned manifest asks for, through its ref (ADR 0015)", async () => {
-    const config = named(await withOwner(artifact(), ["subject", "envelope"]));
+  it("offers an owner what its pinned manifest asks for, through its ref (ADR 0015)", async () => {
+    const config: Artifact = await withOwner(artifact(), ["subject", "envelope"]);
     config.destination = null;
     await configure(config);
     const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
     expect(loaded?.owners).toEqual([
       {
-        handlerRef: "synthetic-owner",
+        pluginId: "synthetic-owner",
         adapter: rpcAdapter("owner"),
         offerFields: ["subject", "envelope"],
       },
@@ -542,21 +514,36 @@ describe("durable routing dispatch in workerd", () => {
     ]);
     // A new pinned manifest is the new grant: no other place lists the fields.
     config.revision = 2;
-    named(await withOwner(config, ["subject"], "2.0.0"));
+    await withOwner(config, ["subject"], "2.0.0");
     await configure(config);
     expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners[0]?.offerFields).toEqual([
       "subject",
     ]);
   });
-  it("refuses a listed owner for an owner named once and derives none while it is disabled", async () => {
-    const listed = named(await withOwner(artifact()));
-    listed.destination = null;
-    listed.owners = [
+  it("keeps the artifact digest that fences activation stable", async () => {
+    // The control row stores this digest; a change in how the artifact is parsed would
+    // make the stored revision stale and stop dispatch until a new revision.
+    await configure(await withOwner(artifact()));
+    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.configurationSha256).toBe(
+      "8828111f23c353270a6804793b260a877414477a6220968e989ee16e945479d4",
+    );
+  });
+  it("refuses the original adoption shape and derives no owner while one is disabled", async () => {
+    const legacy: Artifact = await withOwner(artifact());
+    legacy.destination = null;
+    // The shape before ADR 0015: an owner list, and an origin attested on the manifest.
+    const owners = [
       { handlerRef: "synthetic-owner", adapter: rpcAdapter("owner"), offerFields: ["subject"] },
     ];
-    await configure(listed);
+    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify({ ...legacy, owners }));
     await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
-    const disabled = named(await withOwner(artifact()));
+    const attested = { ...legacy.routing.manifests[0]!, authenticatedOrigin: "https://x.invalid" };
+    await env.MAIL_ARCHIVE.put(
+      DISPATCH_CONFIG_KEY,
+      JSON.stringify({ ...legacy, routing: { ...legacy.routing, manifests: [attested] } }),
+    );
+    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    const disabled: Artifact = await withOwner(artifact());
     disabled.destination = null;
     disabled.routing.configJson = disabled.routing.configJson.replace(
       '"enabled":true',
@@ -566,56 +553,7 @@ describe("durable routing dispatch in workerd", () => {
     const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
     expect(loaded?.owners).toEqual([]);
     expect(loaded?.adoptions[0]?.enabled).toBe(false);
-    // A legacy adoption whose handler reference is the named owner's plugin ID would
-    // resolve to the same owner entry, so one binding would serve both plugins.
-    const mixed = named(await withOwner(artifact()));
-    mixed.destination = null;
-    const second = JSON.stringify({
-      ...(JSON.parse(mixed.routing.manifests[0]!.json) as object),
-      pluginId: "second-owner",
-    });
-    const rules = JSON.parse(mixed.routing.configJson) as { adoptions: unknown[] };
-    rules.adoptions.push({
-      pluginId: "second-owner",
-      origin: "https://owner.example.com",
-      version: "1.0.0",
-      manifestSha256: await dispatchDigest(second),
-      enabled: true,
-      priority: 2,
-      inputFields: ["subject"],
-      offerInputFields: ["subject"],
-      capabilities: ["offer"],
-      handlerRef: "synthetic-owner",
-      timeoutMs: 5000,
-      onFailure: "hold",
-    });
-    mixed.routing.configJson = JSON.stringify(rules);
-    mixed.routing.manifests.push({
-      json: second,
-      authenticatedOrigin: "https://owner.example.com",
-    });
-    mixed.owners = [
-      { handlerRef: "synthetic-owner", adapter: rpcAdapter("other"), offerFields: ["subject"] },
-    ];
-    await configure(mixed);
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
-    // With its own handler reference the legacy adoption sits beside the named owner.
-    rules.adoptions[1] = { ...(rules.adoptions[1] as object), handlerRef: "second-owner" };
-    mixed.routing.configJson = JSON.stringify(rules);
-    mixed.owners = [
-      { handlerRef: "second-owner", adapter: rpcAdapter("other"), offerFields: ["subject"] },
-    ];
-    await configure(mixed);
-    expect(
-      (await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners.map((owner) => [
-        owner.handlerRef,
-        owner.adapter.serviceRef,
-      ]),
-    ).toEqual([
-      ["second-owner", "other"],
-      ["synthetic-owner", "owner"],
-    ]);
-    // A disabled owner named once still needs its manifest.
+    // A disabled owner still needs its manifest.
     disabled.routing.manifests = [];
     await configure(disabled);
     await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
@@ -623,7 +561,7 @@ describe("durable routing dispatch in workerd", () => {
   it("maps a named native RPC owner by its serviceRef and binding index", async () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
-    config.owners[0]!.adapter = rpcAdapter("synthetic-b");
+    withRef(config, "synthetic-b");
     await configure(config);
     await source();
     const other = service(),
@@ -648,7 +586,7 @@ describe("durable routing dispatch in workerd", () => {
   it("never lets named metadata replace the default RPC capability", async () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
-    config.owners[0]!.adapter = rpcAdapter("default");
+    withRef(config, "default");
     await configure(config);
     await source();
     const legacy = service(),
@@ -671,7 +609,7 @@ describe("durable routing dispatch in workerd", () => {
     async (_case, worker, offers) => {
       const config: Artifact = await withOwner(artifact());
       config.destination = null;
-      config.owners[0]!.adapter = rpcAdapter("default");
+      withRef(config, "default");
       await configure(config);
       await source(1, atClock());
       const legacy = service("retryable_error"),
@@ -689,7 +627,7 @@ describe("durable routing dispatch in workerd", () => {
       expect(legacy.requests).toHaveLength(1);
       expect((await rows()).map((row) => row.state)).toEqual(["retry"]);
       config.revision = 2;
-      config.owners[0]!.adapter = rpcAdapter("synthetic-a");
+      withRef(config, "synthetic-a");
       await configure(config);
       await advance();
       const moved = {
@@ -731,7 +669,7 @@ describe("durable routing dispatch in workerd", () => {
   ])("holds a named RPC owner before any offer when the runtime has %s", async (_case, owners) => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
-    config.owners[0]!.adapter = rpcAdapter("synthetic-b");
+    withRef(config, "synthetic-b");
     await configure(config);
     await source();
     const owner = service();
@@ -1365,7 +1303,7 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run, item.rawKey);
     expect(destination.requests).toHaveLength(1);
   });
-  it("rejects ambiguous enabled handler references before any disclosure", async () => {
+  it("rejects two owners behind one binding before any disclosure", async () => {
     const config = await withOwner(artifact());
     const routing = JSON.parse(config.routing.configJson) as {
       adoptions: Record<string, unknown>[];
@@ -1375,15 +1313,16 @@ describe("durable routing dispatch in workerd", () => {
       pluginId: "other-owner",
     };
     const json = JSON.stringify(otherManifest);
-    routing.adoptions.push({
-      ...routing.adoptions[0],
-      pluginId: "other-owner",
-      manifestSha256: await dispatchDigest(json),
-    });
+    // Both name the same binding.
+    routing.adoptions.push({ ...routing.adoptions[0], pluginId: "other-owner", priority: 2 });
     config.routing.configJson = JSON.stringify(routing);
-    config.routing.manifests.push({ json, authenticatedOrigin: "https://owner.example.com" });
+    config.routing.manifests.push({ json });
     await configure(config);
     await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    routing.adoptions[1]!["ref"] = "other";
+    config.routing.configJson = JSON.stringify(routing);
+    await configure(config);
+    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners).toHaveLength(2);
   });
   it("signs one accepted webhook with identifiers and classification only", async () => {
     const config = artifact();
@@ -1775,7 +1714,7 @@ describe("durable routing dispatch in workerd", () => {
     async (ref) => {
       const config: Artifact = await withOwner(artifact());
       config.destination = null;
-      config.owners[0]!.adapter = rpcAdapter(ref);
+      withRef(config, ref);
       await configure(config);
       const item = await source(1, atClock());
       const owner = service();
@@ -1982,7 +1921,6 @@ describe("durable routing dispatch in workerd", () => {
     const routing = JSON.parse(config.routing.configJson) as { adoptions: { enabled: boolean }[] };
     routing.adoptions[0]!.enabled = false;
     config.routing.configJson = JSON.stringify(routing);
-    config.owners = [];
     config.revision = 2;
     await configure(config);
     await advance();
@@ -2001,7 +1939,6 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("a timed-out owner never falls through to an ordinary notification", async () => {
     const config = await withOwner(artifact());
-    config.owners[0]!.adapter = { kind: "rpc", serviceRef: "owner", timeoutMs: 5 };
     await configure(config);
     await source(1, atClock());
     const destination = service();
@@ -2009,7 +1946,26 @@ describe("durable routing dispatch in workerd", () => {
       offer: () => new Promise(() => undefined),
       receipt: async (request) => ({ ...request, result: "uncertain" }),
     };
-    await repairRoutingDispatch(env, runtime({ owner, "active-a": destination.binding }));
+    // An owner has 5,000 ms (ADR 0015); only the timers move, not the test.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const repair = repairRoutingDispatch(
+        env,
+        runtime({ owner, "active-a": destination.binding }),
+      );
+      const state = { settled: false };
+      void repair.finally(() => {
+        state.settled = true;
+      });
+      // Well past the deadline, a second at a time, until the repair settles.
+      for (let second = 0; second < 30 && !state.settled; second++)
+        // oxlint-disable-next-line no-await-in-loop -- Each step lets the repair run.
+        await vi.advanceTimersByTimeAsync(1000);
+      expect(state.settled).toBe(true);
+      await repair;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(destination.requests).toHaveLength(0);
     expect((await rows())[0]?.state).toBe("uncertain");
   });
@@ -2703,9 +2659,8 @@ describe("durable routing dispatch in workerd", () => {
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(0);
   });
-  it("rejects payload grants not explicitly requested and adopted", async () => {
-    const config = await withOwner(artifact());
-    config.owners[0]!.offerFields.push("text");
+  it("rejects an owner manifest asking for a field outside fumi's fixed list", async () => {
+    const config = await withOwner(artifact(), ["subject", "body" as OfferField]);
     await configure(config);
     await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
   });
@@ -3291,23 +3246,9 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     const manifest = JSON.parse(config.routing.manifests[0]!.json) as Record<string, unknown>;
     const second = { ...manifest, pluginId: "second-owner" };
     const secondJson = JSON.stringify(second);
-    routing.adoptions.push({
-      ...routing.adoptions[0],
-      pluginId: "second-owner",
-      handlerRef: "second-owner",
-      priority: 2,
-      manifestSha256: await dispatchDigest(secondJson),
-    });
+    routing.adoptions.push({ pluginId: "second-owner", ref: "second", priority: 2, enabled: true });
     config.routing.configJson = JSON.stringify(routing);
-    config.routing.manifests.push({
-      json: secondJson,
-      authenticatedOrigin: "https://owner.example.com",
-    });
-    config.owners.push({
-      handlerRef: "second-owner",
-      adapter: rpcAdapter("second"),
-      offerFields: fields,
-    });
+    config.routing.manifests.push({ json: secondJson });
     await configure(config);
     const item = await unextracted();
     const first = service("not_applicable"),
@@ -3486,12 +3427,11 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     offerFields: OfferField[];
     enabled?: boolean;
   }
-  /** Adopts each owner with its own manifest and an RPC adapter named after it. */
+  /** Adopts each owner with its own manifest, behind a binding named after it. */
   async function withOwners<T extends Artifact>(config: T, owners: OwnerSpec[]) {
     const rules = JSON.parse(config.routing.configJson) as { adoptions: unknown[] };
     config.routing.manifests = [];
     rules.adoptions = [];
-    config.owners = [];
     for (const owner of owners) {
       const manifest = JSON.stringify({
         schemaVersion: 1,
@@ -3504,31 +3444,13 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
         capabilities: ["offer"],
         match: owner.match,
       });
-      config.routing.manifests.push({
-        json: manifest,
-        authenticatedOrigin: "https://owner.example.com",
-      });
+      config.routing.manifests.push({ json: manifest });
       rules.adoptions.push({
         pluginId: owner.id,
-        origin: "https://owner.example.com",
-        version: "1.0.0",
-        // oxlint-disable-next-line no-await-in-loop -- A handful of synthetic manifests.
-        manifestSha256: await dispatchDigest(manifest),
-        enabled: owner.enabled ?? true,
+        ref: owner.id,
         priority: owner.priority,
-        inputFields: owner.inputFields,
-        offerInputFields: owner.offerFields,
-        capabilities: ["offer"],
-        handlerRef: owner.id,
-        timeoutMs: 5000,
-        onFailure: "hold",
+        enabled: owner.enabled ?? true,
       });
-      if (owner.enabled ?? true)
-        config.owners.push({
-          handlerRef: owner.id,
-          adapter: rpcAdapter(owner.id),
-          offerFields: owner.offerFields,
-        });
     }
     config.routing.configJson = JSON.stringify(rules);
     return config;
@@ -3798,9 +3720,8 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     expect(await offerSmsOwners(env, late.rawKey, run)).toEqual({ status: "late" });
     expect(owner.requests).toHaveLength(1);
   });
-  it("sends nothing to an owner whose adapter entry is gone while its adoption stays", async () => {
-    const config = await withOwners(artifact(), [otp, signIn]);
-    config.owners = config.owners.filter((owner) => owner.handlerRef !== "synthetic-sign-in");
+  it("sends nothing to an owner whose adoption is disabled", async () => {
+    const config = await withOwners(artifact(), [otp, { ...signIn, enabled: false }]);
     await configure(config);
     const item = await source();
     const first = service("not_applicable"),
@@ -3820,8 +3741,8 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     expect(destination.requests).toHaveLength(1);
   });
   it("refuses a configuration that offers an SMS-reading owner no channel", async () => {
-    const config = await withOwners(artifact(), [signIn]);
-    config.owners[0]!.offerFields = ["envelope"];
+    // Its own manifest reads `channel` but does not ask to be offered it.
+    const config = await withOwners(artifact(), [{ ...signIn, offerFields: ["envelope"] }]);
     await configure(config);
     await sms("Synthetic code 000000");
     const owner = service("handled");

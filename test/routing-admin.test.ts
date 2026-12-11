@@ -211,7 +211,6 @@ describe("authenticated routing controls", () => {
           manifests: [],
         },
         destination: null,
-        owners: [],
       }),
     );
     try {

@@ -223,7 +223,8 @@ establish production delivery.
       new owner shape (`{ref, pluginId, priority, enabled}` plus the pinned manifest) as
       well as the old one; the production artifacts move to it and the old shape is
       removed; then the 5-minute pass applies manifest updates by itself, with its
-      guards. Pateat's adoption uses the new shape. Done: both shapes are read.
+      guards. Pateat's adoption uses the new shape. Done: the new shape is the only one,
+      and production moved to it.
 - [x] Deterministic rules first, optional bounded Claude structured classification
       for unresolved cases, then one administrator-configured generic webhook.
       Actual classifier credentials and webhook receiver are deferred. A webhook

@@ -151,28 +151,13 @@ describe("scheduled private routing shadow persistence in workerd", () => {
       new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json))),
       (byte) => byte.toString(16).padStart(2, "0"),
     ).join("");
-    const ownerOrigin = "https://owner.example.invalid";
     await configure({
       schemaVersion: 1,
       configJson: JSON.stringify({
         ...config,
-        adoptions: [
-          {
-            pluginId: "synthetic-owner",
-            origin: ownerOrigin,
-            version: "1.0.0",
-            manifestSha256: digest,
-            enabled: true,
-            priority: 1,
-            inputFields: ["subject"],
-            capabilities: ["offer"],
-            handlerRef: "synthetic-binding",
-            timeoutMs: 1000,
-            onFailure: "hold",
-          },
-        ],
+        adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
       }),
-      manifests: [{ json, authenticatedOrigin: ownerOrigin }],
+      manifests: [{ json }],
     });
     await source(1);
     const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("No owner requests"));

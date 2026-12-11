@@ -9,8 +9,8 @@ come from the [verification code](verification-codes.md) extractor instead.
 Status: the extractor (`extractSignInLinks` in `src/sign-in-link.ts`) is implemented and
 tested, and its links are offered in the `signIn` field to an owner granted both
 `signIn` and `authenticatedDomain`, only when the sender's domain is verified
-([sign-in offers](routing-dispatch.md#sign-in-offers)). No adoption grants the field in
-production yet.
+([sign-in offers](routing-dispatch.md#sign-in-offers)). No adopted owner manifest
+requests the field in production yet.
 
 ## Rule
 

@@ -8,16 +8,11 @@ const CONFIG_BYTES = 256 * 1024;
 const configArtifactSchema = v.strictObject({
   schemaVersion: v.literal(1),
   configJson: v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.configBytes)),
-  // These are administrator attestations after channel verification, not proof
-  // that a self-asserted origin authenticates the owner. Only admin R2 writes may
-  // provision this fixed key; mail and model outputs cannot update it.
+  // Manifest bytes exactly as each owner's binding returned them (ADR 0015). Only admin
+  // R2 writes may provision this fixed key; mail and model outputs cannot update it.
   manifests: v.pipe(
     v.array(
-      v.strictObject({
-        json: v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.manifestBytes)),
-        // Absent for an owner named once (ADR 0015): its binding authenticates it.
-        authenticatedOrigin: v.optional(v.pipe(v.string(), v.maxLength(256))),
-      }),
+      v.strictObject({ json: v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.manifestBytes)) }),
     ),
     v.maxLength(ROUTING_LIMITS.plugins),
   ),

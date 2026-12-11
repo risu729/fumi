@@ -8,55 +8,44 @@ or private rules are included.
 ## Administrator and owner boundary
 
 `compileShadowRouter(configJson, published)` validates administrator-owned JSON and
-authenticated owner manifest snapshots. Configuration and manifests must never come
-from mail, retrieved documents, or model output. The caller authenticates the owner
-distribution channel before providing `authenticatedOrigin`; a claimed origin string
-alone is not authentication. This module performs no network request.
+owner manifest snapshots. Configuration and manifests must never come from mail,
+retrieved documents, or model output. A snapshot is `{json}`: the manifest bytes exactly
+as the owner's deploy-time binding returned them
+([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)). The binding, not
+the bytes, authenticates the owner. This module performs no network request.
 
 The strict manifest v1 contract contains `schemaVersion: 1`, `pluginId`, `version`,
-`protocol: "fumi-offer-v1"`, `mode: "exclusive" | "observer"`, `inputFields`,
+`protocol: "fumi-offer-v1"`, `mode`, `inputFields`, optional `offerInputFields`,
 `capabilities: ["offer"]`, and a CEL `match` expression. `inputFields` name at most five
 of `subject`, `from`, `to`, `hasAttachments` and `channel`; a manifest is evaluated for
 an SMS only when it lists `channel`
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), and must then also
 request `channel` as an offer field. For an SMS, `from` is the number the phone
 reported, which anyone can choose; a manifest that reads `channel` guards its mail-only
-clauses with `channel == "mail" && ...`. Owners publish and
-maintain these exact bytes. Administrator adoptions separately contain `pluginId`, HTTPS
-`origin`, `version`, `manifestSha256`, `enabled`, `priority`, `inputFields`,
-`capabilities: ["offer"]`, `handlerRef`, `timeoutMs`, and `onFailure: "hold"`. The
-handler reference is a symbolic, administrator-owned binding name, never a URL selected
-by a message or manifest. It is reserved for a future adapter; this library neither
-resolves it nor calls it. No other capability is currently accepted.
+clauses with `channel == "mail" && ...`. Owners publish and maintain these exact bytes.
 
-An adoption can instead name its owner once
-([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)):
-`{pluginId, ref, priority, enabled}` and nothing else. `ref` names the deploy-time RPC
-binding (`default` or a named RPC owner, see
-[routing dispatch](routing-dispatch.md#private-administrator-artifact)), which
-authenticates the owner, so its pinned manifest snapshot must not carry an
-`authenticatedOrigin`. Its version, SHA-256, `inputFields` and offer fields are read
-from that snapshot: no second list grants them. The manifest's own checks still apply
-(fields the rule language knows, `channel` offered when read). Such an adoption needs
-its manifest even while disabled, and the configuration fingerprint then also covers
-`[pluginId, manifestSha256]` of each named owner, so new manifest bytes are a new
-configuration. One configuration may mix both shapes during the move to the new one.
-
-An enabled adoption in the original shape must have an authenticated matching origin,
-exact version and SHA-256 of the original manifest UTF-8 bytes. Required owner input
-fields must be a subset of administrator grants. Duplicate plugin IDs, rule IDs and
-field grants are rejected. Disabled adoptions do not load or evaluate owner rules.
-Revocation requires replacing the compiled snapshot in the eventual caller; an old
-snapshot is not a live grant store. Invalid configuration rejects the whole compilation
-with a generic error and cannot become an empty set of successful matches. Error text
-excludes private expressions, addresses and configuration values.
+An adoption names its owner once: `{pluginId, ref, priority, enabled}` and nothing
+else. `ref` names the deploy-time RPC binding (`default` or a named RPC owner, see
+[routing dispatch](routing-dispatch.md#private-administrator-artifact)); a manifest or a
+message never selects it, and no two adoptions share one. The manifest is the only
+grant: the version, SHA-256, `inputFields` and offer fields come from the pinned
+snapshot, and no second list repeats them. An adopted manifest must have `mode:
+"exclusive"`. Every adoption needs its manifest, even while disabled. The configuration
+fingerprint covers `[pluginId, manifestSha256]` of each adopted owner, so new manifest
+bytes are a new configuration. Duplicate plugin IDs, references, rule IDs and field
+lists are rejected. A disabled adoption is never evaluated. Revocation requires
+replacing the compiled snapshot in the eventual caller; an old snapshot is not a live
+grant store. Invalid configuration rejects the whole compilation with a generic error
+and cannot become an empty set of successful matches. Error text excludes private
+expressions, addresses and configuration values.
 
 Administrator configuration also contains `schemaVersion: 1`, `rules`, and `fallback`.
 Each ordinary rule has `id`, `priority`, `match`, and `outcome`. Symbolic outcomes are
 `review`, `ignore`, and `unresolved`; none names an external account or destination.
 Lower numeric priority wins; equal priorities use binary ID order. Specialist
-candidates are ordered independently before ordinary fallback. Observers are
-explicitly identified and never consume the exclusive lane.
+candidates are ordered independently before ordinary fallback. The router still
+labels an observer candidate, which never consumes the exclusive lane, but no observer
+manifest can be adopted.
 
 ## CEL implementation and bounds
 
@@ -141,11 +130,9 @@ acknowledgements and urgent escalation are not ported by this foundation.
 `repairRoutingShadow(env)` reads only the fixed private R2 object
 `config/routing-shadow-v1.json`. Its strict JSON shape is `schemaVersion: 1`,
 `configJson` (a string containing administrator configuration), and `manifests`
-(an array of `{json, authenticatedOrigin}`, where an owner named once leaves
-`authenticatedOrigin` out). Provisioning this object is an explicit
-administrator action outside this change. Only the administrator may write that
-key, and must verify each owner's authenticated distribution channel before
-attesting `authenticatedOrigin`. The JSON value itself is not authentication.
+(an array of `{json}`). Provisioning this object is an explicit administrator action
+outside this change. Only the administrator may write that key, and takes each manifest
+from the owner's own binding. The JSON value itself is not authentication.
 No HTTP origin fetch or key selected by message content is permitted.
 
 The artifact is bounded to 256 KiB and read through an exact-size buffer with a

@@ -178,24 +178,19 @@ The only configuration object is `config/routing-dispatch-v1.json` in private R2
 Its strict v1 fields are:
 
 - `schemaVersion: 1`, positive integer `revision` and `generation`, and `enabled`.
-- `routing: {configJson, manifests}`: the existing strict adopted CEL configuration
-  and authenticated owner snapshots. A manifest-origin string is an administrator
-  attestation after authenticating the owner channel, not self-authentication. The
-  snapshot of an owner named once must not carry an origin: its binding authenticates
-  it.
+- `routing: {configJson, manifests}`: the strict CEL configuration, whose adoptions
+  name each owner once as `{pluginId, ref, priority, enabled}`
+  ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)), and the pinned
+  owner manifests as `[{json}]`, the bytes exactly as each owner's binding returned
+  them. The binding authenticates the owner; a snapshot carries no origin.
 - `destination: {id, adapter, offerFields}` or explicit `null`: one configured
   generic endpoint, or owner-only dispatch without ordinary notifications. The
   field remains required; omission is invalid.
-- `owners: [{handlerRef, adapter, offerFields}]`: administrator-provisioned adapters
-  for enabled adoptions in the original shape. There are at most sixteen. The field
-  may be left out; it reads as `[]`. An owner named once
-  ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md),
-  `{pluginId, ref, priority, enabled}` in `configJson`) has no entry here: fumi derives
-  `{handlerRef: pluginId, adapter: {kind: "rpc", serviceRef: ref, timeoutMs: 5000},
-  offerFields}` from it, with the offer fields its pinned manifest requests
-  (`offerInputFields`, else `inputFields`) in the manifest's order. Listing an entry
-  for such an owner, or two owners under one `handlerRef`, is invalid. A disabled
-  owner named once gets no adapter.
+- There is no owner list. fumi derives each enabled owner's adapter from its adoption:
+  `{kind: "rpc", serviceRef: ref, timeoutMs: 5000}`, offered the fields its pinned
+  manifest requests (`offerInputFields`, else `inputFields`) in the manifest's order. A
+  disabled owner gets no adapter. An artifact that still lists `owners` or attests an
+  origin is invalid.
 - `notifyReceivedAfter`: a UTC instant in `toISOString` form, for example
   `"2026-11-29T00:00:00.000Z"`. It is required whenever `destination` is not `null`
   and optional with `destination: null`. See
@@ -237,7 +232,8 @@ archive and Gmail-forwarding lanes are unchanged. Deploying this support does no
 create a Service Binding, pin/adopt an owner manifest, activate private policy or
 perform a real OTP/provider operation; each remains a separate operator step.
 
-An adapter is either `{kind: "rpc", serviceRef, timeoutMs}` or
+An owner's adapter is always the derived `{kind: "rpc", serviceRef, timeoutMs}`. A
+destination adapter is that, a webhook (below), or
 `{kind: "https" | "service", offerUrl, statusUrl, authRef, serviceRef, timeoutMs}`.
 HTTPS uses only the exact administrator URLs, HTTPS without credentials, fragments,
 query strings, custom ports or private/reserved host syntax. Its DNS must be trusted
@@ -278,17 +274,17 @@ nothing; anything malformed fails the build. The owner at index `i` is bound as
 therefore keeps its credential fingerprint when its adoption moves from `default` to its
 own `ref` in a new activated revision: an unfinished row keeps its operation and is
 retried through the new binding, while a different identity is held as changed
-credentials. An adapter's `serviceRef` picks the binding. Malformed runtime metadata
-exposes no named owner, so an adoption that uses one is held. Keep `default` until no
-unfinished outbox row uses it. Add an owner only after its Worker deploys the
-entrypoint: a missing entrypoint is not a quiet hold but an unknown result.
+credentials. An adoption's `ref` picks the binding. Malformed runtime metadata exposes
+no named owner, so an adoption that uses one is held. Keep `default` until no unfinished
+outbox row uses it. Add an owner only after its Worker deploys the entrypoint: a missing
+entrypoint is not a quiet hold but an unknown result.
 
-Before owner activation, verify the target deployment and named entrypoint,
-authenticate its manifest distribution, pin the exact manifest bytes/version/hash,
-and explicitly adopt only the required match/offer fields. Then privately configure
-the matching owner adapter and `destination: null` with a reviewed revision and
-generation. The native artifact test can bind a synthetic local named export to
-prove opt-in serialization/RPC wiring; it does not exercise a production owner.
+Before owner activation, verify the target deployment and named entrypoint, read its
+manifest through the binding (below) and pin those exact bytes in a reviewed revision
+with the owner's `{pluginId, ref, priority, enabled}`, and `destination: null` or the
+existing destination with a reviewed generation. The native artifact test can bind a
+synthetic local named export to prove opt-in serialization/RPC wiring; it does not
+exercise a production owner.
 
 HTTP endpoint credentials are fingerprinted privately without persisting their
 values. The fingerprint participates in active destination generation identity and
@@ -543,8 +539,8 @@ mail.
 - **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). An SMS
   is evaluated only against owner manifests whose `inputFields` list `channel`; a
   manifest without it (Kogane's OTP owner today) never sees an SMS, even when its
-  `match` would. A manifest that reads `channel` must also be offered it, and the
-  dispatch artifact must grant it to that owner, so every offer says whether it is
+  `match` would. A manifest that reads `channel` must also request it in its offer
+  fields, so every offer says whether it is
   `"mail"` or `"sms"`. For an SMS an owner granted `envelope` gets `{from, to,
   receivedAt}` with `from` = the sender **as the phone reported it** (not
   authenticated: anyone can send an SMS that shows any number, and an email-to-SMS
@@ -590,15 +586,13 @@ mail.
 ## Input disclosure and source integrity
 
 Match `inputFields` are the four bounded metadata fields and `channel` (`"mail"` or
-`"sms"`, ADR 0014); ordinary rules read only the four. The owner manifest and adoption
-can separately declare `offerInputFields`, defaulting to their existing metadata input
-grants for compatibility. Allowed offer fields are `subject`, `from`, `to`,
-`hasAttachments`, `channel`, `envelope`, `text`, `signIn` and `authenticatedDomain`
-([sign-in offers](#sign-in-offers)); at most nine. The dispatch adapter's `offerFields`
-must be a subset of both the owner's requested fields and the explicit administrator
-adoption grant. An owner named once
-([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)) has no separate
-grant: it is offered exactly what its pinned manifest requests. A notification
+`"sms"`, ADR 0014); ordinary rules read only the four. The owner manifest can
+separately declare `offerInputFields`, defaulting to its `inputFields`. Allowed offer
+fields are `subject`, `from`, `to`, `hasAttachments`, `channel`, `envelope`, `text`,
+`signIn` and `authenticatedDomain` ([sign-in offers](#sign-in-offers)); at most nine.
+An owner is offered exactly what its pinned manifest requests
+([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)); no second list
+grants it. The destination's `offerFields` are its own grant. A notification
 destination is never granted `signIn` or `authenticatedDomain`: a configuration that
 grants either is refused. No arbitrary JavaScript or private archive credential is
 supplied to an owner.
@@ -806,9 +800,8 @@ verifies its exact-byte SHA-256 before returning the unchanged JSON, digest and 
 binding attestation. Missing capability is 503; invalid, unavailable or timed-out
 publication is a redacted 502. This read invokes neither offer nor receipt and grants no
 adoption. The binding attestation identifies a private RPC capability, not an
-authenticated public website origin. The administrator still reviews the publication,
-pins its exact bytes/version/hash and supplies the explicit adoption origin and field
-grants before activation.
+authenticated public website origin. The administrator pins the returned `json` bytes
+as the owner's snapshot in a new revision.
 
 Each native RPC binding also emits its Worker/export identity as deploy metadata.
 Dispatch snapshots and hashes that identity into the existing durable credential

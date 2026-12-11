@@ -3,7 +3,7 @@ import * as v from "valibot";
 /**
  * Named RPC owner capabilities (ADR 0014). The build writes `ROUTING_RPC_OWNERS`, a JSON
  * list of `{ref, identity}`, and binds the owner at index `i` as `ROUTING_OWNER_RPC_<i>`.
- * Neither mail nor a manifest selects these names; an adoption's `serviceRef` picks one.
+ * Neither mail nor a manifest selects these names; an adoption's `ref` picks one.
  */
 export const ROUTING_RPC_OWNER_LIMIT = 16;
 export const ROUTING_RPC_OWNER_REF = /^[a-z][a-z0-9-]{0,31}$/;
