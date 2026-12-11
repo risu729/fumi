@@ -1991,6 +1991,11 @@ async function visit(size, colorScheme) {
   await smsRow.waitFor();
   await mailRows.first().waitFor({ state: "detached" });
   assert.equal(await page.getByRole("button", { name: "From", exact: true }).count(), 0, name);
+  // A fresh read keeps SMS alone.
+  await Promise.all([called(), page.getByRole("button", { name: "Update now" }).click()]);
+  await page.waitForTimeout(200);
+  assert.equal(await mailRows.count(), 0, name);
+  await smsRow.waitFor();
   await page.getByRole("link", { name: "SMS: show mail too" }).click();
   await mailRows.first().waitFor();
   assert.equal(new URL(page.url()).search, "", name);

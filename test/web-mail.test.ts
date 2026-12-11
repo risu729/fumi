@@ -1692,6 +1692,18 @@ describe("web mail list with SMS", () => {
     expect(fromMail.rows[0]!.id).toBe(
       down.slice(order("mail_synthetic-0003")).find((id) => id.startsWith("sms_")),
     );
+    // And upwards, from an SMS, the mail alone takes every mail of that time.
+    const aboveSms = ready(
+      await mail(both).list(
+        positionOf([minutesBefore(newest, 3), sms[1]!.id]),
+        "all",
+        "newer",
+        "mail",
+      ),
+    );
+    expect(aboveSms.rows.map((row) => row.id)).toEqual(
+      down.slice(0, order(sms[1]!.id)).filter((id) => id.startsWith("mail_")),
+    );
     // A sign-in without `sms:read` given a position at an SMS reads on in the mail.
     expect(
       ready(await mail().list(positionOf([minutesBefore(newest, 3), sms[1]!.id]))).rows[0]!.id,

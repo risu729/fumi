@@ -228,6 +228,8 @@ function List({ listKey }: { listKey: string }) {
   const narrowed = notNotified(search);
   const kind = kindOf(search);
   const show = narrowing(search);
+  // What the list's own words call its rows.
+  const noun = kind === "sms" ? "SMS" : "mail";
   const navigate = useNavigate();
   // When the filter sheet was opened, which its "last days" count from; null when shut.
   const [sheetAt, setSheetAt] = useState<number | null>(null);
@@ -488,7 +490,7 @@ function List({ listKey }: { listKey: string }) {
   // While a read runs, a turning icon in place of the words, which stay for a screen
   // reader.
   const end = (direction: "older" | "newer") => {
-    const words = direction === "older" ? "Older mail" : "Newer mail";
+    const words = `${direction === "older" ? "Older" : "Newer"} ${noun}`;
     if (failed === direction) return `${words} could not be loaded. Try again`;
     if (busy !== direction) return words;
     return (
@@ -609,7 +611,7 @@ function List({ listKey }: { listKey: string }) {
             <p className="px-5 py-6 text-sm text-muted">This sign-in may not read mail.</p>
           ) : loaded.status === "unavailable" ? (
             <p className="px-5 py-6 text-sm text-muted">
-              Mail could not be loaded.{" "}
+              {`${kind === "sms" ? "SMS" : "Mail"} could not be loaded.`}{" "}
               {/* A reload, so that an ended sign-in goes through Access again. */}
               <a
                 href={`/${Object.keys(show).length === 0 ? "" : `?${new URLSearchParams(show)}`}`}
@@ -622,7 +624,7 @@ function List({ listKey }: { listKey: string }) {
             <p className="px-5 py-6 text-sm text-muted">
               This part of the list is no longer available.{" "}
               <Link to="/" search={show} activeOptions={{ exact: true }} className="text-accent">
-                Newest mail
+                {`Newest ${noun}`}
               </Link>
             </p>
           )}

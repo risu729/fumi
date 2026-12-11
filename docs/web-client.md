@@ -385,13 +385,13 @@ is restated only on the next routing pass.
 ### Not notified
 
 `/?show=not-notified` lists the mail nobody was told about; a chip above its rows, "Not
-notified" with a cross, leads back to `/`. The full list shows no such chip: the owner
-asked for "Not notified" not to be shown by default (2026-12-11 16:25 UTC); the
-[filter sheet](#filters) chooses it. It leaves out the mail whose `action`
-lane is `accepted` or `handled` and the mail an owner lane `handled`: the first two rows
-of the table above, read by the same query (`notNotified` of `listLiveMail`), so no row
-it lists says "Notified" or "Handled by". Everything else stays: ignored, held, pending
-and failed mail, and mail without an outcome.
+notified" with a cross, leads back to `/` (keeping the [type](#sms), if one is set). The
+full list shows no such chip: the owner asked for "Not notified" not to be shown by
+default (2026-12-11 16:25 UTC); the [filter sheet](#filters) chooses it. It leaves out
+the mail whose `action` lane is `accepted` or `handled` and the mail an owner lane
+`handled`: the first two rows of the table above, read by the same query (`notNotified`
+of `listLiveMail`), so no row it lists says "Notified" or "Handled by". Everything else
+stays: ignored, held, pending and failed mail, and mail without an outcome.
 
 - **Address.** `show` is kept by "Older mail", "Newest mail" and the once-a-minute read.
   Any other value of `show` lists all mail. The server function takes it as
@@ -429,13 +429,15 @@ address says what is shown, and the MCP tools take the same query
   sliders button at the end of the box opens the sheet, with a dot while a filter is
   set.
 - **Sheet.** A bottom sheet on a phone and a box in the middle of a wider window, like
-  the mail page's details. "Show results" applies it; "Clear" empties it. On the list
-  it also has "How fumi handled it": Any or Not notified. Not notified narrows the list
-  itself (`/?show=not-notified`) and goes with no other filter, so the sheet hides the
-  others while it is chosen.
-- **From the list.** The list has no filter but Not notified: a chip or the sheet with
-  any other filter opens the search with that query (`/search?q=has:attachment`), with
-  the box empty. While the list is narrowed, its "Not notified" chip stands alone.
+  the mail page's details. "Show results" applies it; "Clear" empties it. On the list it
+  also has "Type" (below) and "How fumi handled it": Any or Not notified. Not notified
+  narrows the list itself (`/?show=not-notified`) and goes with no other filter, so the
+  sheet hides the others while it is chosen.
+- **From the list.** The list's own filters are Not notified and the type: a chip or the
+  sheet with any other filter opens the search with that query
+  (`/search?q=has:attachment`), with the box empty. While the list is narrowed to Not
+  notified or SMS, its chips ("Not notified", "SMS") stand alone; with Mail alone, the
+  "Mail" chip comes before the others.
 - **On the search.** The box shows the words and the chips the filters: the first
   `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day) and `has:attachment` of
   the query. An operator given more than once (every copy of it), a day not on the
@@ -525,7 +527,7 @@ may not read SMS."
 - **Type.** `?type=sms` lists the SMS alone and `?type=mail` the mail alone
   (`kind` of the list's server function and of `list` in `WebMail`; any other value is
   both). The other kind's query is not run, and a position of either kind is read as
-  above, so a list switched from both keeps paging. SMS alone to a sign-in without
+  above. SMS alone to a sign-in without
   `sms:read` is an empty list ("No SMS."). "Older mail", "Newest mail", the refresh
   and "Try again" keep `type` beside `show`; the [filters](#filters) set it.
 - **Page.** `/sms/<id>` (`web/routes/sms.$id.tsx`, server function `getSms`, `readSms`
