@@ -1993,7 +1993,8 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("button", { name: "From", exact: true }).count(), 0, name);
   // A fresh read keeps SMS alone.
   await Promise.all([called(), page.getByRole("button", { name: "Update now" }).click()]);
-  await page.waitForTimeout(200);
+  // The button is free again once the answer is on screen.
+  await page.locator('button[aria-label="Update now"][aria-disabled="false"]').waitFor();
   assert.equal(await mailRows.count(), 0, name);
   await smsRow.waitFor();
   await page.getByRole("link", { name: "SMS: show mail too" }).click();

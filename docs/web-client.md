@@ -528,7 +528,8 @@ may not read SMS."
   (`kind` of the list's server function and of `list` in `WebMail`; any other value is
   both). The other kind's query is not run, and a position of either kind is read as
   above. SMS alone to a sign-in without
-  `sms:read` is an empty list ("No SMS."). "Older mail", "Newest mail", the refresh
+  `sms:read` is an empty list ("No SMS."), and its words say SMS ("Older SMS", "SMS
+  could not be loaded"). "Older mail", "Newest mail", the refresh
   and "Try again" keep `type` beside `show`; the [filters](#filters) set it.
 - **Page.** `/sms/<id>` (`web/routes/sms.$id.tsx`, server function `getSms`, `readSms`
   of `WebMail`): the sender, the time, "To" and the line, how fumi handled it, the code
