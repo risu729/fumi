@@ -902,27 +902,62 @@ async function visit(size, colorScheme) {
   await page.mouse.click(column.x + column.width / 2, column.y + column.height - 3);
   await page.getByRole("heading", { name: "[Example] Please verify your device" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-0", name);
-  // The page says who sent it, what fumi did with it, and its text as the mail wrote it.
-  await page.getByText("codehost@example.invalid").waitFor();
-  assert.equal(
-    await page.locator("main p:has(span[title='Notified'])").textContent(),
-    "How fumi handled it: Notified security · rule Device sign-inTo codehost@example.invalid",
-    name,
-  );
-  // A tap on the sender shows who sent it: the envelope, the server that handed the mail
-  // to Cloudflare and Cloudflare's verdict.
-  const facts = async (dialog) =>
-    (await dialog.locator("dt, dd").allTextContents()).map((text) =>
+  // The page says who sent it and its text as the mail wrote it; the rest of what is known
+  // about the mail is folded behind the sender (the owner, 2026-12-11 17:13 UTC).
+  const about = page.getByRole("button", { name: /^Example Code Host ?, about this mail$/ });
+  await about.waitFor();
+  assert.equal(await about.getAttribute("aria-expanded"), "false", name);
+  assert.equal(await page.getByText("codehost@example.invalid").count(), 0, name);
+  assert.equal(await page.locator("main span[title='Notified']").count(), 0, name);
+  // A tap on the sender opens it in place: whom it was sent to, the envelope, the server
+  // that handed the mail to Cloudflare, Cloudflare's verdict, then how fumi handled it: the
+  // rule as configured, the notification's lane and the job.
+  const facts = async (part) =>
+    (await part.locator("dt, dd").allTextContents()).map((text) =>
       text.replace(/\d{1,2} \w{3} \d{4}, \d\d:\d\d$/, "<time>"),
     );
-  await page.getByRole("button", { name: "About the sender Example Code Host" }).click();
-  const senderSheet = page.getByRole("dialog", { name: "About the sender" });
-  await senderSheet.getByText("Envelope from").waitFor();
+  const target = await about.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44, `${name} ${JSON.stringify(target)}`);
+  // A read that fails says so in place, with what came with the page above it, and a tap
+  // on "Try again" reads again.
+  await page.route("**/api/web/fn/**", (route) => route.abort());
+  await about.click();
+  const info = page.getByRole("region", { name: "About this mail" });
+  await info.getByText("The details could not be loaded.").waitFor();
+  assert.equal(await about.getAttribute("aria-expanded"), "true", name);
+  assert.equal(
+    await info.locator("p:has(span[title='Notified'])").textContent(),
+    "Notified security · rule Device sign-in",
+    name,
+  );
+  await page.unroute("**/api/web/fn/**");
+  // The refused read is the only problem so far.
+  assert.ok(
+    problems.every(
+      (entry) =>
+        entry.startsWith("failed: ") ||
+        entry === "console: Failed to load resource: net::ERR_FAILED",
+    ),
+    `${name} ${JSON.stringify(problems)}`,
+  );
+  problems.length = 0;
+  await info.getByRole("button", { name: "Try again" }).click();
+  await info.getByText("Envelope from").waitFor();
   assert.deepEqual(
-    await facts(senderSheet),
+    await facts(info),
     [
       "From",
       "Example Code Host <sender@example.invalid>",
+      "To",
+      "codehost@example.invalid",
+      "Rule",
+      'Device sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
+      "Classifier",
+      "review · security · urgent · action requiredcurrent policy · claude-synthetic-model · <time>",
+      "Notification",
+      "accepted · security<time>",
+      "Routing",
+      "done · revision 1<time>",
       "Envelope from",
       "bounce@codehost.exampleThe address the sending server gave for replies about delivery",
       "Sent by",
@@ -938,44 +973,27 @@ async function visit(size, colorScheme) {
     ],
     name,
   );
-  await shot("mail-sender");
-  await page.keyboard.press("Escape");
-  await senderSheet.waitFor({ state: "hidden" });
-  // Opened again, it shows what was read without reading again; a tap beside it closes it.
+  assert.equal(
+    await info.locator("p:has(span[title='Notified'])").textContent(),
+    "Notified security · rule Device sign-in",
+    name,
+  );
+  assert.doesNotMatch(await info.textContent(), new RegExp(policySha.slice(0, 8)), name);
+  await shot("mail-info");
+  // A second tap folds it; opened again, it shows what was read without reading again.
+  await about.click();
+  await info.waitFor({ state: "detached" });
   const reads = [];
   const count = (request) => {
     if (request.url().includes("/api/web/fn/")) reads.push(request.url());
   };
   page.on("request", count);
-  await page.getByRole("button", { name: "About the sender Example Code Host" }).click();
-  await senderSheet.getByText("Envelope from").waitFor();
+  await about.click();
+  await info.getByText("Envelope from").waitFor();
   page.off("request", count);
   assert.deepEqual(reads, [], name);
-  await page.mouse.click(4, 4);
-  await senderSheet.waitFor({ state: "hidden" });
-  // A tap on what fumi did shows how: the rule as configured, the notification's lane and
-  // the job.
-  await page.getByRole("button", { name: /^How fumi handled it: Notified/ }).click();
-  const handlingSheet = page.getByRole("dialog", { name: "How fumi handled it" });
-  await handlingSheet.getByText("Notification").waitFor();
-  assert.deepEqual(
-    await facts(handlingSheet),
-    [
-      "Rule",
-      'Device sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
-      "Classifier",
-      "review · security · urgent · action requiredcurrent policy · claude-synthetic-model · <time>",
-      "Notification",
-      "accepted · security<time>",
-      "Routing",
-      "done · revision 1<time>",
-    ],
-    name,
-  );
-  assert.doesNotMatch(await handlingSheet.textContent(), new RegExp(policySha.slice(0, 8)), name);
-  await shot("mail-handling");
-  await handlingSheet.getByRole("button", { name: "Close" }).click();
-  await handlingSheet.waitFor({ state: "hidden" });
+  await about.click();
+  await info.waitFor({ state: "detached" });
   await page.getByText("Device: Chromium on Linux").waitFor();
   assert.equal(await page.getByText("the mail is written in HTML").count(), 0, name);
   // The code copies here as on the row.
@@ -1043,7 +1061,24 @@ async function visit(size, colorScheme) {
   // The script of that HTML would have renamed the window.
   assert.equal(await page.title(), "【約定のお知らせ】国内株式 · fumi", name);
   assert.equal(await page.evaluate(() => window.pwnedBy), undefined, name);
-  await page.getByText("sample-sec@example.invalid and 1 more").waitFor();
+  // Its Cc address is among the details its sender opens.
+  await page.getByRole("button", { name: /^サンプル証券 ?, about this mail$/ }).click();
+  const ccInfo = page.getByRole("region", { name: "About this mail" });
+  await ccInfo.getByText("family@example.invalid").waitFor();
+  assert.deepEqual(
+    (await facts(ccInfo)).slice(0, 6),
+    [
+      "From",
+      "サンプル証券 <sender@example.invalid>",
+      "To",
+      "sample-sec@example.invalid",
+      "Cc",
+      "family@example.invalid",
+    ],
+    name,
+  );
+  await page.getByRole("button", { name: /^サンプル証券 ?, about this mail$/ }).click();
+  await ccInfo.waitFor({ state: "detached" });
   // The attachments are tiles: each image whole, as fumi serves it, and a file icon with
   // its extension for the rest.
   const tiles = page.locator("section[aria-label=Attachments] li");
@@ -1177,8 +1212,10 @@ async function visit(size, colorScheme) {
   // mail says so.
   await page.reload();
   await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
-  // PDF.js has read the PDF before the page is left, which would end its requests.
+  // PDF.js has read the PDF, and the character maps its text asks for, before the page is
+  // left, which would end their requests.
   await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).waitFor();
+  await page.waitForLoadState("networkidle");
   await page.goto(`${access.origin}/m/mail_synthetic-none`);
   await page.getByText("There is no such mail.").waitFor();
   await page.getByRole("link", { name: "Back to the mail list" }).click();

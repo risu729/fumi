@@ -525,14 +525,15 @@ is Android and verification codes arrive by Web Push.
       behind a tap on the sender (with the envelope sender and the sending server) and
       on the outcome, with no policy IDs (owner, 2026-12-11 16:05 UTC;
       [web client: details](web-client.md#details)).
-- [ ] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
+- [x] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
       page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
       mail of its thread and its replies, linked by Message-IDs in In-Reply-To and
       References, fumi-sent mail included, without subject matching (owner, 15:27 UTC,
-      [web client: conversation](web-client.md#conversation)). One PR per part; done so
-      far: the reply links in D1, imported sent mail in `in:sent`, the Sent list and
-      the page of a send ([web client: sent](web-client.md#sent)), the conversation on
-      both pages. Next: related mail in MCP reads (owner, 15:33 UTC).
+      [web client: conversation](web-client.md#conversation)). Done in parts: the reply
+      links in D1, imported sent mail in `in:sent`, the Sent list and the page of a send
+      ([web client: sent](web-client.md#sent)), the conversation on both pages, and the
+      conversation in MCP `read_email` (owner, 15:33 UTC;
+      [agent mail: conversation](agent-mail.md#conversation)).
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.

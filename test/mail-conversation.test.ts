@@ -7,6 +7,7 @@ import {
   readSentConversation,
 } from "../src/mail-conversation.ts";
 import { buildMailReplyLinks } from "../src/mail-reply-links.ts";
+import { dispatchMailTool } from "../src/mcp.ts";
 import { sendMail, type OutboundContext } from "../src/outbound.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { ConversationResult } from "../src/web-context.ts";
@@ -350,5 +351,64 @@ describe("web conversation", () => {
     expect(await web({ ...owner, scopes: ["mail:send"] }).conversation("mail_x")).toEqual({
       status: "not_allowed",
     });
+  });
+});
+
+describe("MCP read_email conversation", () => {
+  const read = (id: string, format: string, principal = owner) =>
+    dispatchMailTool(
+      "read_email",
+      { message_id: id, format },
+      {
+        MAIL_CATALOG: env.MAIL_CATALOG,
+        MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+        EMAIL: { send: vi.fn() },
+      } as never,
+      principal,
+      "https://mail.example.invalid",
+    );
+
+  it("returns the other messages of the conversation beside a mail and a send", async () => {
+    const root = await mail("root", 0, { messageId: "<root@example.invalid>" });
+    const send = await sent(owner, "send", 5, "<send@fumi.invalid>", "<root@example.invalid>");
+    const desk = await mail("desk", 10, {
+      messageId: "<desk@example.invalid>",
+      inReplyTo: "<send@fumi.invalid> <ticket@desk.invalid>",
+    });
+    expect((await read(desk, "metadata"))["conversation"]).toEqual({
+      messages: [
+        { id: root, at: at(0), from: "root@example.invalid", to: null, subject: "Subject root" },
+        { id: send, at: at(5), from: null, to: "recipient@example.invalid", subject: "Sent send" },
+      ],
+      truncated: false,
+    });
+    expect((await read(send, "full"))["conversation"]).toEqual({
+      messages: [
+        expect.objectContaining({ id: root }),
+        expect.objectContaining({ id: desk, from: "desk@example.invalid" }),
+      ],
+      truncated: false,
+    });
+    // Another principal's read never lists this principal's send.
+    expect((await read(desk, "metadata", other))["conversation"]).toEqual({
+      messages: [],
+      truncated: false,
+    });
+    // The bodiless formats stay as they were.
+    expect((await read(desk, "minimal"))["conversation"]).toBeUndefined();
+  });
+
+  it("reads the message even when its conversation cannot be read", async () => {
+    const root = await mail("root", 0, { messageId: "<root@example.invalid>" });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const batch = vi.spyOn(env.MAIL_CATALOG, "batch").mockRejectedValue(new Error("synthetic"));
+    const result = await read(root, "metadata");
+    batch.mockRestore();
+    expect(result["id"]).toBe(root);
+    expect(result["conversation"]).toBeNull();
+    expect(logged.mock.calls).toEqual([
+      [JSON.stringify({ event: "mcp_conversation_failed", error: "Error" })],
+    ]);
+    logged.mockRestore();
   });
 });
