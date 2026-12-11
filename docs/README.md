@@ -54,6 +54,7 @@ code or evidence shows a better option.
 - [0008: fumi's own web client for the owner, and Gmail as a backup only](adr/0008-owner-web-client-and-gmail-as-backup.md)
 - [0009: Upload attachment bytes to a single-use PUT target](adr/0009-attachment-upload-target.md)
 - [0010: Receive SMS from the owner's phone as its own record type](adr/0010-sms-from-the-owners-phone.md)
+- [0011: Verification codes and previews for the web client](adr/0011-verification-codes-in-the-web-client.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR
@@ -95,6 +96,10 @@ Agent API and outbound mail:
 - [Agent mail API](agent-mail.md)
 - [Outbound email through MCP](outbound-mcp.md)
 - [Sent mail body search](sent-body-search.md)
+
+Web client:
+
+- [Verification codes](verification-codes.md)
 
 Routing:
 
