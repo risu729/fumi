@@ -81,8 +81,9 @@ async function write(
   const chunks: (typeof rows)[] = [];
   let chunk: typeof rows = [];
   let size = 0;
-  // Sized by the links JSON, which repeats both keys for every ID: a mail can name
-  // hundreds of short IDs, and D1 refuses a bound string over 2 MB.
+  // Sized by the links JSON, which repeats both keys for every ID: a pass of 500 mails
+  // naming 21 IDs of up to 998 bytes would bind about 10 MB, and D1 refuses a bound
+  // string over 2 MB.
   for (const row of rows) {
     const keys = encoder.encode(JSON.stringify([row.raw_key, row.manifest_key])).byteLength;
     const bytes = row.ids.reduce(

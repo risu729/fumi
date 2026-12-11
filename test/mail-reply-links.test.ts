@@ -223,10 +223,16 @@ describe("reply link writes", () => {
     for (let n = 0; n < 20; n++)
       // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic inserts.
       keys.push(await insert(`many-${n}`, { inReplyTo: ids.join(" ") }));
-    expect(await repairMailReplyLinks(env, 1)).toMatchObject({
-      selected: 20,
-      links: 20 * REPLY_LINK_IDS,
-    });
+    const batch = vi.spyOn(env.MAIL_CATALOG, "batch");
+    try {
+      expect(await repairMailReplyLinks(env, 1)).toMatchObject({
+        selected: 20,
+        links: 20 * REPLY_LINK_IDS,
+      });
+      expect(batch).toHaveBeenCalledTimes(2);
+    } finally {
+      batch.mockRestore();
+    }
     for (const key of keys)
       // oxlint-disable-next-line no-await-in-loop -- Sequential reads.
       expect(await links(key)).toHaveLength(REPLY_LINK_IDS);
