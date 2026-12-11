@@ -4,10 +4,12 @@
  *
  * Fixed rules only, no model, and nothing is fetched: a GET can consume a one-time
  * token. The danger is offering the wrong link, such as a "This wasn't me" reset link, an
- * account-freeze link or an "approve this sign-in" link that sits beside a sign-in code,
- * so a link needs a sign-in subject, a token, a sign-in label or path segment, and no
- * exclusion word anywhere in its label, path or query. Mail only: an SMS sender is
- * unauthenticated, so there is no domain to check a link against.
+ * account-freeze link or an "approve this sign-in" link that sits beside a sign-in code.
+ * So the label a reader sees must be a sign-in phrase, or, for a link whose path names a
+ * sign-in endpoint, empty or neutral ("Click here", the URL itself); any other wording
+ * refuses the link. Exclusion words in the label, the path, the query or the lines
+ * around a text URL refuse it too. Mail only: an SMS sender is unauthenticated, so there
+ * is no domain to check a link against.
  */
 import { htmlAnchors, normalizeLinkUrl, textLinks } from "./link-extraction.ts";
 import { ACTION_STEMS, isBlockedHostname, percentDecodeRepeatedly } from "./link-policy.ts";
@@ -15,13 +17,16 @@ import { ACTION_STEMS, isBlockedHostname, percentDecodeRepeatedly } from "./link
 export interface SignInLink {
   /** Absolute https URL without userinfo or fragment. */
   url: string;
-  /** Its hostname, for an owner that opens only links of the sender's site. */
+  /** Its hostname without a trailing dot, for an owner that opens only links of the
+   * sender's site. */
   host: string;
 }
 
 export const SIGN_IN_LINK_LIMITS = {
   /** Links kept per mail, in document order. */
   links: 3,
+  /** URL occurrences examined per mail; later ones are not offered. */
+  candidates: 64,
   /** Longest URL, in UTF-16 code units, after normalization. */
   urlLength: 2048,
   /** Shortest run of letters, digits, `-` and `_` that counts as a token. */
@@ -39,21 +44,22 @@ const SIGN_IN_LABEL =
 /** A whole path segment that names a sign-in endpoint. */
 const SIGN_IN_SEGMENT =
   /^(?:login|log-in|signin|sign-in|sign_in|magic|magic_links?|magic-links?|magiclink|callback|otp|passwordless)$/iu;
+/** A label that only points at the link: neither a sign-in phrase nor a warning. */
+const NEUTRAL_LABEL =
+  /^(?:|click here|click|here|continue|continue to \S.{0,40}|open|open link|link|go|こちら|ここ|こちらをクリック|ここをクリック|https?:\/\/\S+)$/u;
 /**
- * Exclusion stems, matched against the compacted labels and the compacted path and
- * query: every stem of the link policy's action list, and words of
- * resetting, freezing, reporting, cancelling, approving, signing out, inviting,
- * settings, help, trusting a device and "it was (not) me", in English and Japanese.
+ * Action stems: resetting, freezing, locking, stopping, blocking, reporting, cancelling,
+ * deleting, denying, approving, trusting a device, signing out, inviting, settings and
+ * help, in English and
+ * Japanese, with every stem of the link policy's action list. Matched against compacted
+ * labels, the compacted path and query, and the lines around a text URL.
  */
-export const SIGN_IN_EXCLUSION_STEMS = [
+export const SIGN_IN_ACTION_STEMS = [
   ...ACTION_STEMS,
   "password",
   "frozen",
   "freeze",
   "lock",
-  "notme",
-  "notyou",
-  "wasnt",
   "report",
   "cancel",
   "delete",
@@ -68,6 +74,7 @@ export const SIGN_IN_EXCLUSION_STEMS = [
   "allow",
   "authoriz",
   "consent",
+  "trust",
   "invite",
   "join",
   "setting",
@@ -79,11 +86,10 @@ export const SIGN_IN_EXCLUSION_STEMS = [
   "legal",
   "support",
   "secure",
-  "trust",
-  "itwasme",
-  "itsme",
-  "didnt",
-  "didnot",
+  "stop",
+  "block",
+  "suspend",
+  "terminat",
   "キャンセル",
   "解約",
   "退会",
@@ -99,10 +105,6 @@ export const SIGN_IN_EXCLUSION_STEMS = [
   "停止",
   "無効",
   "ログアウト",
-  "身に覚え",
-  "心当たり",
-  "本人",
-  "確認",
   "承諾",
   "招待",
   "参加",
@@ -114,19 +116,52 @@ export const SIGN_IN_EXCLUSION_STEMS = [
   "規約",
   "プライバシー",
 ] as const;
+/**
+ * Identity stems: "this (was / wasn't / isn't) me", "not you", "didn't", "not my
+ * account", "recognize" and their Japanese equivalents. Matched against labels and the
+ * path and query, not the lines around a text URL, where "If you didn't request this,
+ * ignore this mail" is ordinary.
+ */
+export const SIGN_IN_IDENTITY_STEMS = [
+  "notme",
+  "notyou",
+  "wasnt",
+  "isnt",
+  "wasme",
+  "itsme",
+  "didnt",
+  "didnot",
+  "notmy",
+  "recogni",
+  "身に覚え",
+  "心当たり",
+  "覚えのない",
+  "本人",
+  "確認",
+  "私では",
+  "私です",
+] as const;
+const ALL_STEMS = [...SIGN_IN_ACTION_STEMS, ...SIGN_IN_IDENTITY_STEMS];
 
-/** NFKC, lowercase, and only `a-z`, `0-9`, kana and CJK ideographs kept, so separators
- * cannot split a word: "This wasn't me" becomes `thiswasntme`. */
+/** NFKD without Latin diacritics, then NFKC, lowercase, and only `a-z`, `0-9`, kana and
+ * CJK ideographs kept, so separators and accents cannot split a word: "This wasn't me"
+ * becomes `thiswasntme`. */
 function compact(value: string): string {
   return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/gu, "")
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^a-z0-9぀-ヿ一-鿿]+/gu, "");
+    .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9fff]+/gu, "");
 }
 
-function excluded(value: string): boolean {
+/** Bidirectional controls can show a word reversed; a label with one is refused. */
+const BIDI_CONTROL = /[\u202a-\u202e\u2066-\u2069]/u;
+
+function excluded(value: string, stems: readonly string[] = ALL_STEMS): boolean {
+  if (BIDI_CONTROL.test(value)) return true;
   const compacted = compact(value);
-  return SIGN_IN_EXCLUSION_STEMS.some((stem) => compacted.includes(stem));
+  return stems.some((stem) => compacted.includes(stem));
 }
 
 const TRIMMED = new Set([..." >»→▶►-–—:：!.。"]);
@@ -159,68 +194,106 @@ function hasToken(value: string): boolean {
   return false;
 }
 
-/** The sign-in link a candidate is, or null. `labels` reads the texts a reader sees for
- * it, only once the URL itself qualifies; `null` labels refuse it. */
-function signInLink(href: string, labels: () => string[] | null): SignInLink | null {
-  if (href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return null;
-  const url = normalizeLinkUrl(href.trim());
+/** What a reader sees for a link: `own` labels (an anchor's text and attributes, or the
+ * rest of a text URL's line), and for a text URL the two non-empty lines `before` it
+ * (nearest first) and the one `after` it. */
+interface Labels {
+  own: string[];
+  before: string[];
+  after: string[];
+}
+
+/** How one occurrence of a URL reads: offered, not a sign-in link, or excluded (an
+ * exclusion word or unreadable labels), which refuses the URL wherever it appears. */
+type Verdict = SignInLink | "no" | "excluded";
+
+function judge(url: URL, labels: () => Labels | null): Verdict {
   if (
-    !url ||
     url.protocol !== "https:" ||
     url.port !== "" ||
     url.href.length > SIGN_IN_LINK_LIMITS.urlLength ||
     isBlockedHostname(url.hostname)
   )
-    return null;
+    return "no";
   const segments = url.pathname
     .split("/")
     .filter(Boolean)
     .map((segment) => percentDecodeRepeatedly(segment));
   const query = [...url.searchParams.entries()];
-  if (!segments.some(hasToken) && !query.some(([, value]) => hasToken(value))) return null;
+  if (!segments.some(hasToken) && !query.some(([, value]) => hasToken(value))) return "no";
   // The whole path and query, tokens included: a word glued to a token
   // (`deny-<token>`) or written beside one must not hide. A random token spells a stem
   // only rarely, and then the link is not offered, which is the safe side.
   if (excluded(percentDecodeRepeatedly(`${url.pathname}${url.search}`.replaceAll("+", " "))))
-    return null;
+    return "excluded";
   const read = labels();
-  if (read === null) return null;
-  const forms = read.map(labelForm);
-  if (forms.some(excluded)) return null;
-  if (
-    !forms.some((form) => SIGN_IN_LABEL.test(form)) &&
-    !segments.some((segment) => SIGN_IN_SEGMENT.test(segment))
-  )
-    return null;
-  // Without the trailing dot, so that a later same-site check compares plain names.
+  if (read === null) return "excluded";
+  if (read.own.some((label) => excluded(label))) return "excluded";
+  if ([...read.before, ...read.after].some((line) => excluded(line, SIGN_IN_ACTION_STEMS)))
+    return "excluded";
+  const own = read.own.map(labelForm);
+  const neutral = own.every((form) => NEUTRAL_LABEL.test(form));
+  const signIn =
+    own.some((form) => SIGN_IN_LABEL.test(form)) ||
+    // "Log in:" on the line above the URL.
+    (neutral && read.before.length > 0 && SIGN_IN_LABEL.test(labelForm(read.before[0]!))) ||
+    (neutral && segments.some((segment) => SIGN_IN_SEGMENT.test(segment)));
+  if (!signIn) return "no";
   let host = url.hostname;
   while (host.endsWith(".")) host = host.slice(0, -1);
   return { url: url.href, host };
 }
 
 /**
- * The sign-in links of a mail, at most three distinct ones: HTML hyperlinks first, then
- * URLs written in the text part, each in document order. None unless the subject has
- * sign-in or code wording. Only the first 512 KiB of each part is examined.
+ * The sign-in links of a mail, at most three distinct ones, in the order they first
+ * appear: HTML hyperlinks first, then URLs written in the text part. A URL is offered
+ * when one occurrence qualifies and none is excluded; a URL that appears as an HTML
+ * hyperlink is judged by its hyperlinks only. None unless the subject has sign-in or
+ * code wording. Only the first 512 KiB of each part and the first 64 URL occurrences are
+ * examined.
  */
 export function extractSignInLinks(
   subject: string,
   body: { text: string | null; html: string | null },
 ): SignInLink[] {
   if (!SUBJECT.test(subject.normalize("NFKC"))) return [];
-  const links: SignInLink[] = [];
-  const seen = new Set<string>();
-  const sources = [
-    body.html ? htmlAnchors(body.html.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters)) : [],
-    body.text ? textLinks(body.text.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters)) : [],
-  ];
-  for (const source of sources)
-    for (const candidate of source) {
-      if (links.length >= SIGN_IN_LINK_LIMITS.links) return links;
-      const link = signInLink(candidate.href, candidate.labels);
-      if (!link || seen.has(link.url)) continue;
-      seen.add(link.url);
-      links.push(link);
+  const verdicts = new Map<string, { link: SignInLink | null; excluded: boolean }>();
+  let examined = 0;
+  const consider = (href: string, labels: () => Labels | null, skip?: Set<string>) => {
+    if (href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return;
+    const url = normalizeLinkUrl(href.trim());
+    if (!url || skip?.has(url.href)) return;
+    examined++;
+    const verdict = judge(url, labels);
+    let entry = verdicts.get(url.href);
+    if (!entry) verdicts.set(url.href, (entry = { link: null, excluded: false }));
+    if (verdict === "excluded") entry.excluded = true;
+    else if (verdict !== "no") entry.link ??= verdict;
+  };
+  if (body.html)
+    for (const anchor of htmlAnchors(body.html.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters))) {
+      if (examined >= SIGN_IN_LINK_LIMITS.candidates) break;
+      consider(anchor.href, () => {
+        const own = anchor.labels();
+        return own && { own, before: [], after: [] };
+      });
     }
+  const hyperlinks = new Set(verdicts.keys());
+  if (body.text)
+    for (const link of textLinks(body.text.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters))) {
+      if (examined >= SIGN_IN_LINK_LIMITS.candidates) break;
+      consider(
+        link.href,
+        () => {
+          const read = link.labels();
+          return read && { own: [read.own], before: read.before, after: read.after };
+        },
+        hyperlinks,
+      );
+    }
+  const links: SignInLink[] = [];
+  for (const entry of verdicts.values())
+    if (entry.link && !entry.excluded && links.length < SIGN_IN_LINK_LIMITS.links)
+      links.push(entry.link);
   return links;
 }

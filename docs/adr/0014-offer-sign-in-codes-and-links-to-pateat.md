@@ -15,7 +15,8 @@ but so that it is clear it failed; I can usually ignore those"). Not implemented
 [ADR 0011](0011-verification-codes-in-the-web-client.md): codes are now offered to
 owners granted the new field, and fumi now records an authenticated sender domain.
 Amends [ADR 0012](0012-offer-exclusive-owners-at-ingress.md): an owner that exhausts
-its retries no longer holds the mail silently; it is a failure and is notified.
+its retries no longer holds the mail silently; it is a failure and is notified. Amended
+on 2026-12-11 by an agent (not confirmed by the owner): a stricter sign-in link rule.
 
 Date: 2026-12-11
 
@@ -162,3 +163,31 @@ code), and the 15-minute limits.
   the owner's decision to always notify a failure.
 - **Run the whole routing for an SMS at once.** The classifier and the notification
   gain little from it and would duplicate the scheduled pass.
+
+## Amendment 2026-12-11: a stricter sign-in link rule (agent)
+
+Not confirmed by the owner. Two independent reviews of the implementation found that
+decision 6 as written offers destructive links: any label that avoids the exclusion
+words passes when the path has a sign-in segment ("This isn't me", "Yes, that was me",
+"End all sessions"), and removing token values before the exclusion check hides words
+glued to a token (`deny-<token>`) or written in a non-ASCII path segment. The
+implementation is stricter, always on the side of offering fewer links:
+
+- A label must be a sign-in phrase. A link whose path names a sign-in endpoint may
+  instead have an empty or neutral label ("Click here", "Continue", `こちら`, the URL
+  itself). Any other wording refuses it.
+- The exclusion words are checked against the whole path and query, tokens included,
+  and against every label, including image `alt`, `aria-label` and `title`. A link whose
+  labels cannot be read refuses its URL. The word list also covers identity wording
+  ("isn't me", "it was me", "not my account", "recognize", `本人`, `確認`) and stopping,
+  blocking and trusting a device.
+- A URL written in text is judged with the two lines before it and the one after it;
+  those lines refuse it only on action words, not on "If you didn't request this,
+  ignore this mail". A URL that is also an HTML hyperlink is judged by its hyperlinks
+  only, and an excluded occurrence refuses the URL everywhere.
+
+Over the same 521 live mails the stricter rule finds 7 genuine sign-in links and the
+same doubtful one, and no destructive link. It no longer offers one sender's links
+(3 mails) labelled "Confirm Login": `confirm` is a link-policy action word, and the same
+wording is used to approve another device's sign-in. Details are in
+[sign-in links](../sign-in-links.md).

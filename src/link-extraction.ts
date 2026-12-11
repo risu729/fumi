@@ -186,27 +186,25 @@ const rawTextElements = new Set([
   "plaintext",
 ]);
 // Attributes that give a hyperlink text a reader sees or hears.
-const labelAttributes = new Set(["alt", "aria-label", "title"]);
+const labelAttributes = ["alt", "aria-label", "title", "value"] as const;
 // Only hyperlinks. Forms, buttons, `<base>`, `<link>` and resource URLs are ignored.
 const linkElements = new Set(["a", "area"]);
 
-interface LinkTag {
-  name: string;
-  /** The decoded `href`. */
-  href: string;
-  /** The raw values of the label attributes `alt`, `aria-label` and `title`. */
-  labels: string[];
-  /** The index just after the start tag's `>`. */
-  end: number;
-}
+/** A piece of HTML, as the tokenizer below reads it. */
+type HtmlToken =
+  | { kind: "text"; value: string }
+  | { kind: "start"; name: string; attributes: Map<string, string>; end: number }
+  | { kind: "end"; name: string };
 
 /**
- * Yield each `<a>` and `<area>` start tag that has an `href`. A small tokenizer that
- * follows the HTML tag and attribute syntax: comments and raw-text elements are
- * skipped, attribute values may be double-quoted, single-quoted or unquoted, and
- * the first of duplicate attributes wins.
+ * A small tokenizer that follows the HTML tag and attribute syntax: comments are
+ * skipped, the content of raw-text elements (`script`, `style`, `title`, ...) is skipped
+ * up to their end tag, attribute values may be double-quoted, single-quoted or unquoted,
+ * and the first of duplicate attributes wins. Attribute values and text stay raw
+ * (character references undecoded). It stops at a comment, tag or raw-text element cut
+ * off by the end of input, as HTML drops them.
  */
-function* htmlLinkTags(html: string): Generator<LinkTag> {
+function* htmlTokens(html: string): Generator<HtmlToken> {
   const length = html.length;
   // ASCII-only lowering keeps every index equal to `html` (full Unicode lowering
   // can change the length, for example of U+0130).
@@ -214,7 +212,11 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
   let position = 0;
   while (position < length) {
     const open = html.indexOf("<", position);
-    if (open === -1) return;
+    if (open === -1) {
+      yield { kind: "text", value: html.slice(position) };
+      return;
+    }
+    if (open > position) yield { kind: "text", value: html.slice(position, open) };
     if (html.startsWith("<!--", open)) {
       const close = html.indexOf("-->", open + 4);
       if (close === -1) return;
@@ -223,13 +225,19 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
     }
     const first = html[open + 1] ?? "";
     if (first === "!" || first === "?" || first === "/") {
-      // Doctype, bogus comment or end tag: nothing to extract.
+      // Doctype, bogus comment or end tag.
       const close = html.indexOf(">", open + 2);
       if (close === -1) return;
+      if (first === "/") {
+        let nameEnd = open + 2;
+        while (nameEnd < close && !isSpace(html[nameEnd]) && html[nameEnd] !== "/") nameEnd++;
+        yield { kind: "end", name: lower.slice(open + 2, nameEnd) };
+      }
       position = close + 1;
       continue;
     }
     if (!/[A-Za-z]/u.test(first)) {
+      yield { kind: "text", value: "<" };
       position = open + 1;
       continue;
     }
@@ -241,10 +249,8 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
       html[cursor] !== ">"
     )
       cursor++;
-    const name = html.slice(open + 1, cursor).toLowerCase();
-    let href: string | undefined;
-    const labels: string[] = [];
-    const seen = new Set<string>();
+    const name = lower.slice(open + 1, cursor);
+    const attributes = new Map<string, string>();
     // Attributes, until `>` or the end of input.
     while (cursor < length && html[cursor] !== ">") {
       const character = html[cursor] ?? "";
@@ -260,7 +266,7 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
         if (isSpace(next) || next === "/" || next === ">" || next === "=") break;
         cursor++;
       }
-      const attribute = html.slice(nameStart, cursor).toLowerCase();
+      const attribute = lower.slice(nameStart, cursor);
       let rawValue = "";
       let afterName = cursor;
       while (afterName < length && isSpace(html[afterName])) afterName++;
@@ -279,22 +285,53 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
           rawValue = html.slice(valueStart, cursor);
         }
       }
-      if (seen.has(attribute)) continue;
-      seen.add(attribute);
-      if (attribute === "href") href = rawValue;
-      if (labelAttributes.has(attribute)) labels.push(rawValue);
+      if (!attributes.has(attribute)) attributes.set(attribute, rawValue);
     }
     // A tag cut off by the end of input is dropped, as in HTML.
     if (cursor >= length) return;
     position = cursor + 1;
-    if (href !== undefined && linkElements.has(name))
-      yield { name, href: decodeAttributeValue(href), labels, end: position };
+    yield { kind: "start", name, attributes, end: position };
     if (rawTextElements.has(name)) {
       if (name === "plaintext") return;
       const close = lower.indexOf(`</${name}`, position);
       if (close === -1) return;
       position = close;
     }
+  }
+}
+
+interface LinkTag {
+  name: string;
+  /** The decoded `href`. */
+  href: string;
+  /** The raw values of its label attributes (`alt`, `aria-label`, `title`). */
+  labels: string[];
+  /** The index just after the start tag's `>`. */
+  end: number;
+}
+
+/** The raw values of an element's label attributes, in a fixed order. */
+function labelValues(attributes: Map<string, string>): string[] {
+  const values: string[] = [];
+  for (const name of labelAttributes) {
+    const value = attributes.get(name);
+    if (value !== undefined) values.push(value);
+  }
+  return values;
+}
+
+/** Each `<a>` and `<area>` start tag that has an `href`, in document order. */
+function* htmlLinkTags(html: string): Generator<LinkTag> {
+  for (const token of htmlTokens(html)) {
+    if (token.kind !== "start" || !linkElements.has(token.name)) continue;
+    const href = token.attributes.get("href");
+    if (href === undefined) continue;
+    yield {
+      name: token.name,
+      href: decodeAttributeValue(href),
+      labels: labelValues(token.attributes),
+      end: token.end,
+    };
   }
 }
 
@@ -307,28 +344,27 @@ function* htmlHrefs(html: string): Generator<string> {
 const LABEL_WINDOW = 4096;
 
 /** Decode character references in text a reader sees, and drop the named references
- * that `decodeAttributeValue` leaves literal (`&rsquo;`, `&shy;`, ...): their
- * characters are punctuation or invisible, and left literal they would split a word. */
+ * with a semicolon that `decodeAttributeValue` leaves literal (`&rsquo;`, `&shy;`, ...):
+ * their characters are punctuation or invisible, and left literal they would split a
+ * word. */
 function decodeLabel(value: string): string {
   return decodeAttributeValue(value)
-    .replace(/&[A-Za-z][A-Za-z0-9]{0,31};?/gu, "")
+    .replace(/&[A-Za-z][A-Za-z0-9]{0,31};/gu, "")
     .replace(/\s+/gu, " ")
     .trim();
 }
-
-const imageTag = /<img\b[^<>]*>/giu;
-const altAttribute = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/iu;
 
 /** A hyperlink and the texts a reader sees or hears for it. */
 export interface HtmlAnchor {
   /** The decoded `href`, not yet parsed or normalized. */
   href: string;
   /**
-   * Its labels, read only when called: the text between `<a>` and `</a>` without tags
-   * and comments, the `alt` of each image inside, and the link's own `alt`, `aria-label`
-   * and `title`, each with character references decoded and whitespace collapsed. Empty
-   * strings are left out. `null` when they cannot be read: no `</a>` within 4,096
-   * characters, a `<` left over from a broken tag, or a label over 4,096 characters.
+   * Its labels, read only when called: the text between `<a>` and `</a>` (comments and
+   * the content of `script` and `style` left out), the `alt`,
+   * `aria-label`, `title` and `value` of each element inside, and the link's own, each
+   * with character references decoded and whitespace collapsed. Empty strings are left
+   * out. `null` when they cannot be read: no `</a>` within 4,096 characters, a raw-text
+   * element other than `script` and `style` inside, or a label over 4,096 characters.
    */
   labels: () => string[] | null;
 }
@@ -336,18 +372,28 @@ export interface HtmlAnchor {
 function anchorLabels(html: string, tag: LinkTag): string[] | null {
   const labels = [...tag.labels];
   if (tag.name === "a") {
-    const window = html
-      .slice(tag.end, tag.end + LABEL_WINDOW)
-      .replace(/<!--[\s\S]*?(?:-->|$)/gu, " ");
-    const close = /<\/a[\s/>]/iu.exec(window);
-    if (!close) return null;
-    const inner = window.slice(0, close.index);
-    for (const image of inner.matchAll(imageTag)) {
-      const alt = altAttribute.exec(image[0]);
-      if (alt) labels.push(alt[1] ?? alt[2] ?? alt[3] ?? "");
+    let text = "";
+    let closed = false;
+    for (const token of htmlTokens(html.slice(tag.end, tag.end + LABEL_WINDOW))) {
+      if (token.kind === "text") {
+        text += token.value;
+        continue;
+      }
+      // `</a>`, or another `<a>`, which ends this one.
+      if (token.name === "a") {
+        closed = true;
+        break;
+      }
+      if (token.kind === "start") {
+        // The tokenizer skips the content of raw-text elements; inside a link, `title`,
+        // `textarea` or `noscript` text may be what a reader sees, so it is unreadable.
+        if (rawTextElements.has(token.name) && token.name !== "script" && token.name !== "style")
+          return null;
+        labels.push(...labelValues(token.attributes));
+      }
+      text += " ";
     }
-    const text = inner.replace(/<[^<>]*>/gu, " ");
-    if (text.includes("<")) return null;
+    if (!closed) return null;
     labels.unshift(text);
   }
   if (labels.some((label) => label.length > LABEL_WINDOW)) return null;
@@ -363,25 +409,33 @@ export function* htmlAnchors(html: string): Generator<HtmlAnchor> {
 /** A URL written in plain text and the texts a reader sees for it. */
 export interface TextLink {
   href: string;
-  /** Read only when called: the rest of its line and the two nearest non-empty lines
-   * before it. `null` when one of them is over 4,096 characters. */
-  labels: () => string[] | null;
+  /** Read only when called: the rest of its own line, the two nearest non-empty lines
+   * before it (nearest first) and the nearest one after it. `null` when one of them is
+   * over 4,096 characters. */
+  labels: () => { own: string; before: string[]; after: string[] } | null;
 }
 
 /** Each URL written in plain text, in document order. */
 export function* textLinks(text: string): Generator<TextLink> {
-  let previous: string[] = [];
-  for (const line of text.split(/\r?\n/u)) {
-    const before = previous;
+  const lines = text.split(/\r?\n/u);
+  const filled = (index: number) => lines[index]!.trim() !== "";
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
     for (const href of textUrls(line))
       yield {
         href,
-        labels: () =>
-          line.length > LABEL_WINDOW || before.some((item) => item.length > LABEL_WINDOW)
+        labels: () => {
+          const before: string[] = [];
+          const after: string[] = [];
+          for (let back = index - 1; back >= 0 && before.length < 2; back--)
+            if (filled(back)) before.push(lines[back]!);
+          for (let next = index + 1; next < lines.length && after.length < 1; next++)
+            if (filled(next)) after.push(lines[next]!);
+          return [line, ...before, ...after].some((item) => item.length > LABEL_WINDOW)
             ? null
-            : [line.replace(href, " "), ...before],
+            : { own: line.replace(href, " "), before, after };
+        },
       };
-    if (line.trim()) previous = [line, ...previous].slice(0, 2);
   }
 }
 
