@@ -1,3 +1,9 @@
 [install]
 exact = true
 linker = "isolated"
+# Resolve only versions published at least a day ago, transitive dependencies included,
+# like the shared Renovate preset's minimumReleaseAge. Versions bun.lock already pins
+# keep installing as locked.
+minimumReleaseAge = "1d"
+# The shared Renovate preset updates @risu729/** packages right after their release.
+minimumReleaseAgeExcludes = ["@risu729/tsconfigs"]

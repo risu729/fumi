@@ -49,7 +49,11 @@ and generated lockfiles to their dedicated tools. Existing spelling, hygiene,
 secret scanning and workflow security checks remain enabled. Windows overrides
 only replace POSIX wrappers with equivalent direct tool invocations.
 
-Bun records exact dependency versions and uses the frozen isolated lockfile. Renovate
+Bun records exact dependency versions and uses the frozen isolated lockfile. When it
+resolves a new version (`bun install` after a `package.json` edit, Renovate's lock
+updates), `bunfig.toml` limits it to versions published at least a day ago
+(`minimumReleaseAge`, transitive dependencies included), except `@risu729/tsconfigs`,
+which the shared Renovate preset updates right after a release. Renovate
 follows the shared configuration, groups Cloudflare runtime/build/test dependencies and
 TypeScript dependencies. It followed the Vite plugin's beta tag until `cf` 1.0.0, which
 requires the stable `@cloudflare/vite-plugin` 2.x (2026-12-09).
