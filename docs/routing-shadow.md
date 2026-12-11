@@ -15,13 +15,19 @@ alone is not authentication. This module performs no network request.
 
 The strict manifest v1 contract contains `schemaVersion: 1`, `pluginId`, `version`,
 `protocol: "fumi-offer-v1"`, `mode: "exclusive" | "observer"`, `inputFields`,
-`capabilities: ["offer"]`, and a CEL `match` expression. Owners publish and maintain
-these exact bytes. Administrator adoptions separately contain `pluginId`, HTTPS
+`capabilities: ["offer"]`, and a CEL `match` expression. `inputFields` name at most five
+of `subject`, `from`, `to`, `hasAttachments` and `channel`; a manifest is evaluated for
+an SMS only when it lists `channel`
+([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), and must then also
+request `channel` as an offer field. For an SMS, `from` is the number the phone
+reported, which anyone can choose; a manifest that reads `channel` guards its mail-only
+clauses with `channel == "mail" && ...`. Owners publish and
+maintain these exact bytes. Administrator adoptions separately contain `pluginId`, HTTPS
 `origin`, `version`, `manifestSha256`, `enabled`, `priority`, `inputFields`,
-`capabilities: ["offer"]`, `handlerRef`, `timeoutMs`, and `onFailure: "hold"`.
-The handler reference is a symbolic, administrator-owned binding name, never a URL
-selected by a message or manifest. It is reserved for a future adapter; this library
-neither resolves it nor calls it. No other capability is currently accepted.
+`capabilities: ["offer"]`, `handlerRef`, `timeoutMs`, and `onFailure: "hold"`. The
+handler reference is a symbolic, administrator-owned binding name, never a URL selected
+by a message or manifest. It is reserved for a future adapter; this library neither
+resolves it nor calls it. No other capability is currently accepted.
 
 An enabled adoption must have an authenticated matching origin, exact version and
 SHA-256 of the original manifest UTF-8 bytes. Required owner input fields must be a

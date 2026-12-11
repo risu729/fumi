@@ -13,6 +13,7 @@ export const offerFieldSchema = v.picklist([
   "from",
   "to",
   "hasAttachments",
+  "channel",
   "envelope",
   "text",
 ]);
@@ -21,7 +22,7 @@ const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const grant = v.pipe(
   v.array(offerFieldSchema),
-  v.maxLength(6),
+  v.maxLength(7),
   v.check((fields) => new Set(fields).size === fields.length),
 );
 /** A UTC instant in `Date.prototype.toISOString` form, the form of `received_at`. */
@@ -66,7 +67,7 @@ const adoptionProjection = v.object({
       pluginId: id,
       enabled: v.boolean(),
       handlerRef: id,
-      inputFields: v.array(v.picklist(["subject", "from", "to", "hasAttachments"])),
+      inputFields: v.array(v.picklist(["subject", "from", "to", "hasAttachments", "channel"])),
       offerInputFields: v.optional(v.array(offerFieldSchema)),
     }),
   ),
@@ -137,7 +138,9 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
           !(adoption.offerInputFields ?? adoption.inputFields).some(
             (allowed) => allowed === field,
           ) || !(manifest.offerInputFields ?? manifest.inputFields).includes(field),
-      )
+      ) ||
+      // An owner evaluated for SMS receives `channel` with every offer (ADR 0014).
+      (manifest.inputFields.includes("channel") && !owner.offerFields.includes("channel"))
     )
       throw new Error("Invalid dispatch configuration");
   }

@@ -368,9 +368,10 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       2026-12-10 13:55 UTC; [routing dispatch](routing-dispatch.md#sms)).
 - [ ] The inbox bots read an `sms_` notification with `read_sms` (techo rules), and
       one real SMS is notified end to end.
-- [ ] Offer SMS to owners whose manifest matches `channel`
-      ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), and later
-      notify new SMS through `mail:events`.
+- [x] Offer SMS to owners whose manifest reads `channel`, right after ingest
+      ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md),
+      [routing dispatch](routing-dispatch.md#sms)).
+- [ ] Later: notify new SMS through `mail:events`.
 
 ## Phase 3: encrypted attachments
 

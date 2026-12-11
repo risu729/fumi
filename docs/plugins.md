@@ -108,14 +108,22 @@ within 30 seconds while a historical import runs. The direct Kogane route stays
 authoritative until the owner approves the cutover; the change does not weaken the
 owner's freshness checks.
 
+SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is offered
+only to owners whose manifest reads `channel`, from the ingest request itself right
+after fumi stores it (the five-minute scheduled pass only repairs what that did not
+finish), and never through the mail Workflow, so a mail backlog does not delay it. Its
+receive-to-answer time is logged as `sms_owner` and is not measured yet.
+
 While Gmail forwarding remains enabled, designate exactly one forwarding owner
 to prevent duplicate delivery. Retirement must also remove specialist forwarding
 so adopted routes do not retain a hidden Gmail dependency.
 
 ## Acceptance cases
 
-Requested OTP is handled once; unrelated OTP falls through; expired request is
-not accepted; two simultaneous offers cannot consume one request twice; a timeout
-after commit does not fall through; revoked adoption leaks no payload; version or
-digest mismatch is held for review; invalid rules cannot block the Gmail lane;
-plugin upgrade and rollback remain reproducible.
+Requested OTP is handled once; unrelated OTP falls through; expired request is not
+accepted; two simultaneous offers cannot consume one request twice; a timeout after
+commit does not fall through to rules or the classifier, and is notified as an owner
+failure once it is exhausted or 15 minutes old
+([owner failures](routing-dispatch.md#owner-failures)); revoked adoption leaks no
+payload; version or digest mismatch is held for review; invalid rules cannot block the
+Gmail lane; plugin upgrade and rollback remain reproducible.

@@ -298,7 +298,7 @@ const ruleSetOutput = {
       manifest_sha256: sha256,
       enabled: v.boolean(),
       priority: count,
-      input_fields: v.array(v.picklist(["subject", "from", "to", "hasAttachments"])),
+      input_fields: v.array(v.picklist(["subject", "from", "to", "hasAttachments", "channel"])),
     }),
   ),
 };

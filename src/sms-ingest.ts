@@ -379,11 +379,14 @@ async function finalizeRaw(
  * signature or a stale timestamp; 403 for a signed body from a device not on the
  * allowlist and 422 for another event, both retried by the phone until the
  * configuration is fixed; 413 above 16 KiB; 503 while the path is not configured.
+ * A newly stored SMS is handed to `onStored`, which offers it to owners (ADR 0014).
  */
 export async function handleSmsIngest(
   request: Request,
   env: SmsIngestEnvironment,
   now = () => Date.now(),
+  /** Called once this request stored a new SMS, with its raw key and receipt time. */
+  onStored?: (rawKey: string, receivedAt: string) => void,
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname !== SMS_INGEST_PATH || url.search) return refuse(request, 404, "not_found");
@@ -467,6 +470,7 @@ export async function handleSmsIngest(
   }
   // A malformed body is answered 200 so the phone stops; its raw copy is the only one.
   log({ status }, status === "malformed");
+  if (status === "stored") onStored?.(`${prefix}/raw.json`, receivedAt);
   return reply(200, { status });
 }
 
