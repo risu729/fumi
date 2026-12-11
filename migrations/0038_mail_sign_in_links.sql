@@ -9,7 +9,8 @@ CREATE TABLE mail_sign_in_links (
   -- The original the row was read from: a reader uses it only while it is the source's.
   raw_sha256 TEXT NOT NULL,
   -- The one link the strict rule offers, when fumi's own DKIM check verified the From
-  -- domain and the signed To holds the address the mail was delivered to; NULL otherwise or once expired.
+  -- domain and the signed To holds the address the mail was delivered to; NULL
+  -- otherwise or once expired.
   link_url TEXT,
   link_host TEXT,
   -- The From domain fumi's own DKIM check verified, NULL when it verified none.
