@@ -68,7 +68,10 @@ export async function handleWeb(
     });
 
   return withHeaders(await start.fetch(request, { context }), {
-    "Cache-Control": "no-store",
+    // no-transform: Cloudflare's edge adds scripts of its own to HTML it proxies (its
+    // Web Analytics beacon, with this response's nonce, so the policy does not stop
+    // it). A page that shows mail carries only what this Worker wrote.
+    "Cache-Control": "no-store, no-transform",
     "Content-Security-Policy": pagePolicy(nonce),
   });
 }

@@ -39,7 +39,7 @@ to the web client:
 | another `/api/web/…` path | `404 not_found` |
 | not `GET` or `HEAD` | `405 method_not_allowed` |
 | a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable`. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
-| anything else | The page, rendered by TanStack Start on the Worker. `Cache-Control: no-store` and the Content Security Policy below. A path with no route is Start's 404 page. A request whose `Accept` header excludes HTML gets Start's `406`. |
+| anything else | The page, rendered by TanStack Start on the Worker. `Cache-Control: no-store, no-transform` and the Content Security Policy below. A path with no route is Start's 404 page. A request whose `Accept` header excludes HTML gets Start's `406`. |
 
 Start decodes a path before it looks for a server function, so `/%61pi/web/fn/…` is a
 page path in this table and a server function to Start. `web/start.ts` therefore applies
@@ -52,7 +52,17 @@ Some spellings are redirected, always to a path on this origin (`test/artifact.m
 checks the origin): the `ASSETS` binding answers `//sw.js` with `307` to `/sw.js`, and
 Start answers a trailing slash with `307` and a doubled leading slash with `308` to the
 plain path. A redirect from the `ASSETS` binding under `/assets/` gets
-`Cache-Control: no-cache`, not the long lifetime; Start's redirects get `no-store`.
+`Cache-Control: no-cache`, not the long lifetime; Start's redirects get the page's
+header.
+
+`no-transform` on the page is for Cloudflare's edge, which adds scripts of its own to
+HTML it proxies. On 2026-12-11 the deployed page carried the Web Analytics script
+(`static.cloudflareinsights.com/beacon.min.js`), and the edge had given it the
+response's nonce, so the policy below did not stop it. Cloudflare documents that it
+leaves a response with `no-transform` unchanged
+([Web Analytics FAQ](https://developers.cloudflare.com/web-analytics/faq/)). The same
+directive keeps other edge rewrites, such as email address obfuscation, away from pages
+that will show mail.
 
 Every answer has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 The Worker runs before the files (`assets.runWorkerFirst` in `cloudflare.config.ts`), so

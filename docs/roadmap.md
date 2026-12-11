@@ -436,11 +436,16 @@ is Android and verification codes arrive by Web Push.
       Content Security Policy; the build, Vitest and `test/artifact.mjs` changes ADR
       0013 lists; lint; the screenshot task; the manifest and the service worker
       ([web client](web-client.md)).
-- [ ] Open the deployed page with a real Access sign-in on the laptop and the phone, and
-      install it on the phone. ADR 0013 placed one test push to the phone in the first
-      client PR; it moves to D, which stores the subscription and holds the VAPID keys a
-      push needs (order changed while implementing on 2026-12-11, to be confirmed by
-      the owner).
+- [x] Open the deployed page with a real Access sign-in on the laptop (2026-12-11
+      06:25 UTC, the owner's Chrome on Windows): the page renders and takes over, the
+      Refresh button's server function call answers 200, the service worker registers,
+      the manifest and icons load with the Access cookie, and the headers are the ones
+      [web client](web-client.md) lists. Found there: Cloudflare's edge added its Web
+      Analytics script to the page; the page now sends `no-transform`.
+- [ ] Open it on the phone and install it there (the owner). ADR 0013 placed one test
+      push to the phone in the first client PR; it moves to D, which stores the
+      subscription and holds the VAPID keys a push needs (order changed while
+      implementing on 2026-12-11, to be confirmed by the owner).
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
