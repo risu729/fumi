@@ -820,6 +820,22 @@ describe("web mail list", () => {
           key: "x",
           size: 1,
         },
+        ...(
+          [
+            [3, "photo.jpg", "image/jpeg", 2048],
+            [4, "scan.PNG", "application/octet-stream", 2048],
+            [5, "logo.svg", "image/svg+xml", 2048],
+            [6, "notes.txt", "application/octet-stream", 2048],
+            [7, "huge.jpg", "image/jpeg", MAIL_PAGE_LIMITS.inlineBytes + 1],
+          ] as const
+        ).map(([index, filename, mimeType, size]) => ({
+          index,
+          filename,
+          mimeType,
+          key: `synthetic/page/part-${index}`,
+          size,
+          sha256: "c".repeat(64),
+        })),
       ],
     });
     await insertOutcome(env.MAIL_CATALOG, key, {
@@ -867,6 +883,7 @@ describe("web mail list", () => {
             type: "application/pdf",
             size: 48_213,
             download: "/api/web/mail/mail_synthetic-page/attachment/0",
+            image: null,
           },
           // Stored values of another type read as unknown.
           {
@@ -874,8 +891,52 @@ describe("web mail list", () => {
             type: "application/octet-stream",
             size: 0,
             download: "/api/web/mail/mail_synthetic-page/attachment/1",
+            image: null,
           },
-          { name: "invoice fdp.exe", type: "application/pdf", size: 1, download: null },
+          {
+            name: "invoice fdp.exe",
+            type: "application/pdf",
+            size: 1,
+            download: null,
+            image: null,
+          },
+          // Shown as an image: declared as one, or a file of no type named as one.
+          {
+            name: "photo.jpg",
+            type: "image/jpeg",
+            size: 2048,
+            download: "/api/web/mail/mail_synthetic-page/attachment/3",
+            image: "/api/web/mail/mail_synthetic-page/inline/3",
+          },
+          {
+            name: "scan.PNG",
+            type: "application/octet-stream",
+            size: 2048,
+            download: "/api/web/mail/mail_synthetic-page/attachment/4",
+            image: "/api/web/mail/mail_synthetic-page/inline/4",
+          },
+          // Not shown: an SVG, a file of no type with another name, one recorded too large.
+          {
+            name: "logo.svg",
+            type: "image/svg+xml",
+            size: 2048,
+            download: "/api/web/mail/mail_synthetic-page/attachment/5",
+            image: null,
+          },
+          {
+            name: "notes.txt",
+            type: "application/octet-stream",
+            size: 2048,
+            download: "/api/web/mail/mail_synthetic-page/attachment/6",
+            image: null,
+          },
+          {
+            name: "huge.jpg",
+            type: "image/jpeg",
+            size: MAIL_PAGE_LIMITS.inlineBytes + 1,
+            download: "/api/web/mail/mail_synthetic-page/attachment/7",
+            image: null,
+          },
         ],
       },
     });
@@ -1109,7 +1170,8 @@ describe("web mail list", () => {
       bodyHtmlKey: "synthetic/inline/html",
       attachments: [
         part(0, { contentId: "<logo@example.invalid>", mimeType: "IMAGE/PNG" }),
-        // Not shown in the mail: no Content-ID, not an image fumi serves, a text part.
+        // Not shown in the mail: no Content-ID (served as an attachment's picture), not an
+        // image fumi serves, a text part.
         part(1, { contentId: null }),
         part(2, { mimeType: "image/svg+xml" }),
         part(3, { representation: "mime-body-text-part" }),
@@ -1125,6 +1187,9 @@ describe("web mail list", () => {
         part(9, { mimeType: "image/jpg" }),
         // A Content-ID names its first part, here the SVG one: nothing is shown for it.
         part(10, { contentId: "<part-2@example.invalid>" }),
+        // index 11 is none; files of no declared type, named as an image or not.
+        part(12, { contentId: null, mimeType: "application/octet-stream", filename: "a.PNG" }),
+        part(13, { contentId: null, mimeType: "application/octet-stream", filename: "a.bin" }),
       ],
     });
     const html = await readMailHtml(env, reader, "mail_synthetic-inline");
@@ -1139,7 +1204,11 @@ describe("web mail list", () => {
     );
     expect(await readMailInline(env, reader, "mail_synthetic-inline", 0)).toEqual({ bytes: png });
     expect(await readMailInline(env, reader, "mail_synthetic-inline", 9)).toEqual({ bytes: png });
-    const refused = [1, 2, 3, 4, 5, 6, 7, 11];
+    // An attachment's picture needs no Content-ID, and a file of no type named as an image
+    // is read too; one with another name is not.
+    expect(await readMailInline(env, reader, "mail_synthetic-inline", 1)).toEqual({ bytes: png });
+    expect(await readMailInline(env, reader, "mail_synthetic-inline", 12)).toEqual({ bytes: png });
+    const refused = [2, 3, 4, 5, 6, 7, 11, 13];
     expect(
       await Promise.all(
         refused.map((index) => readMailInline(env, reader, "mail_synthetic-inline", index)),

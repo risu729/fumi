@@ -11,7 +11,8 @@ is implemented. The order of the remaining work is in the
 Implemented: the build, the [mail list](#mail-list) at `/`, [search](#search) at
 `/search`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that
 runs no scripts (its remote images loaded through fumi, and the images attached to it),
-or its text, and its attachments to download, the settings screen at `/settings` (the
+or its text, and its attachments as tiles that show images and download every file, the
+settings screen at `/settings` (the
 signed-in identity, its scopes and [notifications](#notifications) up to a test
 notification), the web app manifest, the icons and the service worker.
 
@@ -201,10 +202,11 @@ A row, as the server function returns it:
   browser.
 - **Link.** The sender, subject and preview of a row are a link to the
   [mail page](#mail-page), and its `::after` covers the whole row, so a click anywhere
-  on the row opens the mail, except on the copy button and, with a mouse, on the icons,
-  which lie above the link for their tooltips. The header's Search and Refresh and the
-  "All" and "Not notified" pills are each a target of at least 44 px: the pills are
-  drawn 32 px tall and their `::after` reaches 8 px above and below the inside of
+  on the row opens the mail, except on the copy button. With a mouse the icons lie above
+  the link for their tooltips, and a click on one follows the link (`Glyph` in
+  `web/mail-parts.tsx`), so no spot of a row is dead. The header's Search and Refresh
+  and the "All" and "Not notified" pills are each a target of at least 44 px: the pills
+  are drawn 32 px tall and their `::after` reaches 8 px above and below the inside of
   their border, a target of 46 px.
 - **Not yet.** The date range and To address filters are later roadmap items.
 
@@ -400,13 +402,33 @@ outcome.
   declared charset). The page does not list it as an attachment and does not read it:
   `body.omitted` counts such parts, and the page says "The text of this mail is too
   large to show here." (or "Part of the text …" when other text is shown).
-- **Attachments.** Name (or "(no name)"), with a paperclip icon in place of the word
-  "Attachment", size in decimal units (`48 kB`), and a download icon in place of the
-  word "Download". Each row of a mail with a current extraction links to
-  `/api/web/mail/<id>/attachment/<index>`, the part's index in the extraction; without
-  one, or for an entry recorded without an index, the rows are text only. The link has
-  no `download` attribute: the Worker's headers make the browser save the file and the
-  page stays (`src/mail-download.ts`).
+- **Attachments.** Tiles below the body, two in a row on a phone and three on a wider
+  window, so the mail shows what it carries when it is opened (owner, 2026-12-11 15:07
+  and 15:17 UTC: "添付ファイルはプレビュー出して", "メール本文開いたときに見えるように…
+  押したら拡大されてほしい"). A tile's upper part is the image itself for a part fumi
+  can show as one, else a file icon with the name's extension (`PDF`); below are the
+  name (or "(no name)", at most two lines), the size in decimal units (`48 kB`) and a
+  download button. A part can be shown as an image when it is declared as PNG, JPEG
+  (also `image/jpg`, `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with
+  a name ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part,
+  is recorded at most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current
+  extraction. Its picture comes from `/api/web/mail/<id>/inline/<index>`, the route of
+  the images attached to the mail (see Attached images), which serves it only when its
+  first bytes are such an image: otherwise the route answers 404 and the tile shows the
+  file icon. The picture is shown whole and never larger than it is. A tap on it opens
+  it over the whole window, on black, as large as it fits, with its name, a download
+  button and a close button; Escape and Android's back gesture close it (a modal
+  `<dialog>`). Each download links to `/api/web/mail/<id>/attachment/<index>`, the
+  part's index in the extraction; without a current extraction, or for an entry recorded
+  without an index, a tile has no download button. On a tile with a file icon, a tap on
+  the icon downloads too. The links have no `download` attribute: the Worker's headers
+  make the browser save the file and the page stays (`src/mail-download.ts`).
+- **Hit targets.** Every link and button of the mail page is at least 44 × 44 CSS px
+  (the back arrow, "Text only", the code's copy button, the download buttons), and the
+  screens test checks it at phone and laptop size. The owner found the download control
+  too small and many hit targets wrong (2026-12-11 15:07 UTC: "DLボタン小さすぎるので
+  なんとかして。他も当たり判定おかしい部分が多い"): the attachment rows were 28 px tall,
+  "Text only" 36 px and the back arrow and copy button 40 px.
 - **Downloads.** The route answers `GET` and `HEAD` (405 otherwise) only to a
   navigation from fumi's own pages: `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode:
   navigate` and `Sec-Fetch-Dest` `document` (a followed link) or `empty` (a request
@@ -589,15 +611,18 @@ the page's own HTML.
   cleaner points it at `/api/web/mail/<id>/inline/<index>`, the part's index in the
   extraction, when the part has a `Content-ID`, is declared as PNG, JPEG (also
   `image/jpg`, `image/pjpeg`), GIF or WebP, is not a text part of the body and is
-  recorded at most 8 MiB (`MAIL_PAGE_LIMITS.inlineBytes`). A `Content-ID` names the
+  recorded at most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`). A `Content-ID` names the
   first part that has it, shown only when that part qualifies. Otherwise the address
   goes (`none` in CSS). A `cid:` in the mail's style sheet is not rewritten, so the
   frame's policy refuses it. A part of the mail tells nobody that it was opened, so the
   tracking rules only keep a hidden one from loading remote images of its style (see
-  Images). The route answers like the image route (`GET`/`HEAD`,
-  `Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`, `mail:read`), reads the part
-  from the current extraction only, only when the stored bytes have the recorded size
-  and SHA-256 and are read within 5 s once R2 answers (the log has
+  Images). The same route serves the pictures of the attachment tiles (see Attachments),
+  so it serves any part that can be shown as an image, with or without a `Content-ID`; a
+  mail's style sheet can name such a part relative to the frame (`url(inline/3)`), which
+  shows the mail's own part and tells nobody. The route answers like the image route
+  (`GET`/`HEAD`, `Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`, `mail:read`),
+  reads the part from the current extraction only, only when the stored bytes have the
+  recorded size and SHA-256 and are read within 5 s once R2 answers (the log has
   `web_mail_inline_unavailable` with `source_missing`, `source_size`, `source_changed`
   or `read_failed` otherwise), and serves them only when their first bytes are PNG,
   JPEG, GIF or WebP, typed by them (mail often declares one as another), with the image
@@ -625,9 +650,53 @@ A mail, as the server function returns it:
     "omitted": 0 },
   "html": false,
   "attachments": [{ "name": "report.pdf", "type": "application/pdf", "size": 48213,
-    "download": "/api/web/mail/mail_<id>/attachment/0" }]
+    "download": "/api/web/mail/mail_<id>/attachment/0", "image": null }]
 }
 ```
+
+### Conversation
+
+The owner asked on 2026-12-11 at 15:11 UTC to see sent mail in the client and, on the
+mail page, the earlier mail of a thread and its replies. After a subagent-reviewed
+measurement of production mail, the owner decided at 15:27 UTC
+("返信についてはそれで進めていいよ", go ahead with replies as proposed): related
+mail is found by the Message-IDs in the In-Reply-To and References headers, fumi-sent
+mail included, plus the Gmail thread ID of imported mail. Subjects are not matched.
+
+Why not subjects (production, 2026-12-11): of 362 live mails with In-Reply-To, 267 (74%)
+name an earlier mail that fumi has, 194 of them a fumi-sent mail; the 95 others name IDs
+of support desks and notification senders that never reached the mailbox. Only 16 live
+mails have a `Re:` subject without reply headers, while subjects such as a sign-in
+notice repeat on more than a hundred unrelated mails.
+
+Implemented so far, the links (migration `0037_mail_reply_links.sql`,
+`src/mail-reply-links.ts`):
+
+- `mail_reply_links`: one row per Message-ID a mail names, parsed ID by ID from its
+  current `mime-v1` extraction: every In-Reply-To ID, then the References root and the
+  newest IDs, at most 21, without the mail's own ID. 46 of the 362 live replies name two
+  IDs in In-Reply-To (a support desk's reply to a fumi-sent mail names the sent mail and
+  its own ticket), so the expression index of migration 0020, which holds the header as
+  one string, cannot find them from either parent. `mail_reply_link_sources` keeps the
+  extraction each mail was parsed from, also for mail that names nothing.
+- The mail processing Workflow parses each new mail in a step after its preview
+  (`link-replies-v1`). A scheduled pass parses at most 500 mails, oldest source first;
+  between full passes (hourly) it reads only sources added since the last clean pass,
+  and a new extraction is parsed again. A write is kept only while its extraction is
+  still current. Rows stay when a source goes missing or is extracted again: a reader
+  uses a mail's links only while `mail_reply_link_sources.manifest_key` names its
+  current extraction.
+- `outbound_operations.reply_parent_message_id`: the In-Reply-To of a fumi-sent reply,
+  `''` for any other send, written with each new send; a scheduled step projects rows
+  stored without it (20 a run) from the verified `input.json`, and gives `''` to one
+  whose input is missing or altered. `reply_message_id` in `input.json` is the parent's
+  archive key, not its Message-ID, so it would miss the parent's other copies.
+
+Header values are claims by the sender: a link never grants access or proves who wrote
+a mail. `mail_reply_links` has no principal: a reader shows linked mail only under
+`mail:read`, and fumi-sent mail only of the reader's own `principal_id` and sent states.
+Not implemented: reading the conversation and showing it on the mail page and in MCP
+reads.
 
 ## Notifications
 

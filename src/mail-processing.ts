@@ -14,6 +14,7 @@ import { dispatchRoutingSource } from "./routing-dispatch.ts";
 import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
 import { buildMailPreview } from "./mail-preview.ts";
+import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { ProcessingParams } from "./processing-jobs.ts";
 
@@ -144,6 +145,14 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       );
     } catch {
       console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
+    }
+    // Reply links for the mail page's conversation; a failure is repaired by Cron.
+    try {
+      await step.do("link-replies-v1", previewRetry, () =>
+        redacted(() => buildMailReplyLinks(this.env, params.rawKey)),
+      );
+    } catch {
+      console.error(JSON.stringify({ event: "mail_reply_links", status: "deferred" }));
     }
     // Lexical indexing owns a separate retry checkpoint and cannot fail MIME completion.
     // Conversion/semantic provider calls remain in their independently bounded repair paths.

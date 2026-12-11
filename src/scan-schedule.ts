@@ -16,7 +16,8 @@ export type ScanName =
   | "mail_identity"
   | "content_search"
   | "routing_dispatch"
-  | "mail_previews";
+  | "mail_previews"
+  | "mail_reply_links";
 
 export interface ScanWindow {
   /** Whether this pass reads the whole driving table. */
