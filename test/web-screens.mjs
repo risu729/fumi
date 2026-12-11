@@ -235,6 +235,9 @@ const written = [
 <div style="background:#0b3d91;color:#fff;padding:10px 16px;font-weight:bold"><img src="https://img.sample-sec.example.com/logo.png" width="120" height="28" alt="サンプル証券" style="display:block"></div>
 <p>サンプル 太郎 様</p><p>ご注文が約定しました。銘柄、数量、約定単価は添付の取引報告書をご確認ください。</p>
 <div class="box"><table><tr><td>銘柄</td><td><b>サンプル工業</b></td></tr><tr><td>数量</td><td>100 株</td></tr><tr><td>約定単価</td><td>1,234 円</td></tr></table></div>
+<p><span style="background:#ffff00">要確認</span>: 受渡日 12月15日</p>
+<p style="background-image:linear-gradient(#ffffff,#eeeeee);color:#333333;padding:8px">グラデーションの上の文字</p>
+<p style="background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==) no-repeat 0 50%;padding-left:12px;color:#333333">アイコン付きの行</p>
 <p><a href="https://sample-sec.example.invalid/reports" style="display:inline-block;background:#0b3d91;color:#fff;padding:8px 16px;border-radius:4px;text-decoration:none">取引報告書を見る</a></p>
 <p style="color:#59636e;font-size:13px"><img src="cid:stamp@sample-sec.example.invalid" width="48" height="48" alt="印" style="float:right"> サンプル証券 カスタマーサポート<br>このメールは送信専用です。</p>
 <img src="https://tracker.example.invalid/open.gif" width="1" height="1" alt="">
@@ -1079,6 +1082,67 @@ async function visit(size, colorScheme) {
     mail: frame.contentDocument.documentElement.getBoundingClientRect().height,
   }));
   assert.ok(Math.abs(fitted.frame - fitted.mail) <= 1, `${name} ${JSON.stringify(fitted)}`);
+  // The frame follows the app's scheme: in the dark one, light grounds and borders become
+  // dark (a yellow highlight too) and text that would be hard to read light, also beside
+  // a small icon, while the brand's dark header and the text on a gradient stay; in the light one, the mail is as
+  // written.
+  const colours = await page.locator("iframe").evaluate((frame) => {
+    const document = frame.contentDocument;
+    const computed = (element, property) =>
+      document.defaultView.getComputedStyle(element).getPropertyValue(property);
+    const header = document.querySelector("body > div");
+    const box = document.querySelector(".box");
+    const highlight = [...document.querySelectorAll("span")].find(
+      (span) => span.textContent === "要確認",
+    );
+    const picture = [...document.querySelectorAll("p")].find(
+      (paragraph) => paragraph.textContent === "グラデーションの上の文字",
+    );
+    const icon = [...document.querySelectorAll("p")].find(
+      (paragraph) => paragraph.textContent === "アイコン付きの行",
+    );
+    return {
+      icon: [computed(icon, "background-image").slice(0, 15), computed(icon, "color")],
+      highlight: computed(highlight, "background-color"),
+      highlightText: computed(highlight, "color"),
+      picture: computed(picture, "color"),
+      ready: frame.hasAttribute("data-ready"),
+      ground: computed(document.documentElement, "background-color"),
+      text: computed(document.querySelector("p"), "color"),
+      header: computed(header, "background-color"),
+      headerText: computed(header, "color"),
+      border: computed(box, "border-top-color"),
+    };
+  });
+  assert.deepEqual(
+    colours,
+    colorScheme === "dark"
+      ? {
+          icon: ['url("data:image', "rgb(214, 214, 214)"],
+          highlight: "rgb(40, 40, 10)",
+          highlightText: "rgb(216, 220, 225)",
+          picture: "rgb(51, 51, 51)",
+          ready: true,
+          ground: "rgb(17, 19, 21)",
+          text: "rgb(216, 220, 225)",
+          header: "rgb(11, 61, 145)",
+          headerText: "rgb(255, 255, 255)",
+          border: "rgb(46, 51, 57)",
+        }
+      : {
+          icon: ['url("data:image', "rgb(51, 51, 51)"],
+          highlight: "rgb(255, 255, 0)",
+          highlightText: "rgb(31, 35, 40)",
+          picture: "rgb(51, 51, 51)",
+          ready: true,
+          ground: "rgb(255, 255, 255)",
+          text: "rgb(31, 35, 40)",
+          header: "rgb(11, 61, 145)",
+          headerText: "rgb(255, 255, 255)",
+          border: "rgb(208, 215, 222)",
+        },
+    name,
+  );
   // The script of that HTML would have renamed the window.
   assert.equal(await page.title(), "【約定のお知らせ】国内株式 · fumi", name);
   assert.equal(await page.evaluate(() => window.pwnedBy), undefined, name);
