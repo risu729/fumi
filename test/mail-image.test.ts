@@ -82,6 +82,12 @@ describe("remote images in mail", () => {
       { style: "max-height: 0" },
       { hidden: "" },
       { hidden: "", class: "x" },
+      { style: "opacity: -1" },
+      { style: "opacity: 0e1" },
+      { style: "opacity: 0%" },
+      { class: " ", style: "display: none" },
+      { style: "width: 0; height: auto" },
+      { width: "0", height: "100%" },
       { class: "logo", width: "1", height: "1" },
     ])
       expect(image(tracker), JSON.stringify(tracker)).toBe(true);

@@ -14,6 +14,8 @@ export const MAIL_IMAGE_LIMITS = {
   maxBytes: 4 * 1024 * 1024,
   timeoutMs: 10_000,
   maxRedirects: 5,
+  /** Remote images one mail may show; each request for one cleans the mail again. */
+  perMail: 100,
 } as const;
 
 /** `/api/web/mail/mail_<id>/image/<key>`: one remote image of one mail. */
@@ -60,6 +62,9 @@ const tiny = (value: string) => {
   const match = /^(\d+(?:\.\d+)?)(?:px)?$/.exec(value.replaceAll(/\s+/g, "").toLowerCase());
   return match !== null && Number(match[1]) <= 2;
 };
+/** A length of nothing, whatever its unit: `0`, `0px`, `0em`, `0%`. */
+const zero = (value: string) =>
+  /^0+(?:\.0*)?(?:[a-z]+|%)?$/.test(value.replaceAll(/\s+/g, "").toLowerCase());
 
 /** An `img`'s declarations, by property, from its decoded `style`. */
 function declarations(style: string): Map<string, string> {
@@ -95,11 +100,17 @@ const TRACKING_PATH =
 export function trackingImage(attributes: Map<string, string>, src: string): boolean {
   const style = declarations(attributes.get("style") ?? "");
   if (attributes.has("hidden")) return true;
-  if (!attributes.has("class") && !attributes.has("id")) {
+  const named = ["class", "id"].some((name) => (attributes.get(name) ?? "").trim() !== "");
+  if (!named) {
     if (style.get("display") === "none") return true;
     if (["hidden", "collapse"].includes(style.get("visibility") ?? "")) return true;
-    const opacity = style.get("opacity");
-    if (opacity !== undefined && /^(?:0+(?:\.0*)?|\.0+)%?$/.test(opacity)) return true;
+    // `0`, `0.0`, `0%`, `-1`, `0e1`: nothing a browser draws.
+    const opacity = style.get("opacity") ?? "";
+    if (
+      /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?%?$/.test(opacity) &&
+      Number.parseFloat(opacity) <= 0
+    )
+      return true;
     for (const most of ["max-width", "max-height"]) {
       const value = style.get(most);
       if (value !== undefined && tiny(value)) return true;
@@ -110,6 +121,8 @@ export function trackingImage(attributes: Map<string, string>, src: string): boo
     .map((side) => style.get(side) ?? attributes.get(side))
     .filter((size) => size !== undefined);
   if (sizes.length > 0 && sizes.every(tiny)) return true;
+  // A side of nothing hides the image whatever the other is.
+  if (sizes.some(zero)) return true;
   try {
     const trimmed = src.trim();
     const url = new URL(trimmed.startsWith("//") ? `https:${trimmed}` : trimmed);

@@ -7,6 +7,7 @@ import { decodeHTMLAttribute } from "entities/decode";
 import {
   DATA_IMAGE,
   imageKey,
+  MAIL_IMAGE_LIMITS,
   imagesInStyle,
   mailImagePrefix,
   remoteImage,
@@ -227,6 +228,8 @@ async function imagePath(value: string, ownHost: string, images: Images): Promis
   const address = remoteImage(value, ownHost);
   if (address === null) return null;
   const key = await imageKey(address);
+  // One mail shows at most so many: each request for one cleans the mail again.
+  if (!images.found.has(key) && images.found.size >= MAIL_IMAGE_LIMITS.perMail) return null;
   images.found.set(key, address);
   return mailImagePrefix(images.mailId) + key;
 }
@@ -282,7 +285,7 @@ export async function cleanMailHtml(
       );
     if (attribute === "style" && /url\s*\(/i.test(decodeHTMLAttribute(value)))
       // Images in inline CSS go through fumi too; the frame's policy refuses any that
-      // this misses.
+      // this misses, unless it names one of this mail's image paths (ADR 0015).
       return (
         await imagesInStyle(decodeHTMLAttribute(value), async (address) =>
           imagePath(address, ownHost, images),
@@ -371,7 +374,29 @@ export async function cleanMailHtml(
       },
     });
   const document = PREFACE + (await rewriter.transform(new Response(html)).text());
-  return { document, images: images.found };
+  // HTMLRewriter runs handlers inside an element it removes too, so an image in a
+  // removed `object` or `svg` was given a key: only the keys the document names stay.
+  const named = new Set<string>();
+  const prefix = mailImagePrefix(mailId);
+  const collect = (value: string | null) => {
+    if (value === null) return;
+    for (let at = value.indexOf(prefix); at >= 0; at = value.indexOf(prefix, at + 1))
+      named.add(value.slice(at + prefix.length, at + prefix.length + 32));
+  };
+
+  await new HTMLRewriter()
+    .on("[src], [background], [style]", {
+      element(element) {
+        for (const attribute of ["src", "background", "style"])
+          collect(element.getAttribute(attribute));
+      },
+    })
+    .transform(new Response(document))
+    .text();
+  return {
+    document,
+    images: new Map([...images.found].filter(([key]) => named.has(key))),
+  };
 }
 
 const escapeText = (text: string) =>

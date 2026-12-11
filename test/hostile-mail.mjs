@@ -48,6 +48,7 @@ export function hostileMailHtml(ownHost) {
 <xmp><img src=x onerror="parent.pwnedBy='xmp'"></xmp>
 <iframe src="https://evil.example/frame" srcdoc="<script>parent.parent.pwnedBy='srcdoc'</script>"></iframe>
 <object data="https://evil.example/object"></object>
+<object><img src="https://evil.example/in-object.png" width="600"></object><canvas><img src="https://evil.example/in-canvas.png"></canvas><svg><foreignObject><img src="https://evil.example/in-svg.png"></foreignObject></svg><template><img src="https://evil.example/in-template.png"></template>
 <embed src="https://evil.example/embed">
 <video src="https://evil.example/video.mp4" poster="https://evil.example/poster.png"></video>
 <audio src="https://evil.example/audio.mp3"></audio>

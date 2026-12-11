@@ -235,6 +235,20 @@ describe("mail HTML cleaner", () => {
     expect(cleaned).toContain("p.kept { font-family: serif; }");
   });
 
+  it("gives at most 100 remote images of one mail a path", async () => {
+    const html = Array.from(
+      { length: 102 },
+      (_, index) => `<img src="https://img.example.com/${index % 101}.png">`,
+    ).join("");
+    const { document, images } = await cleanMailHtml(html, own, "mail_synthetic");
+    expect(images.size).toBe(100);
+    // The same address again keeps its path; the 101st address has none.
+    expect(document.match(/<img src="\/api\/web\/mail\/mail_synthetic\/image\//g)).toHaveLength(
+      101,
+    );
+    expect(document).toContain('<img><img src="/api/web/mail/mail_synthetic/image/');
+  });
+
   it("starts the document with its own doctype, charset and white page", async () => {
     const { document: cleaned } = await cleanMailHtml("<p>Hello</p>", own, "mail_synthetic");
     expect(cleaned.startsWith('<!DOCTYPE html><meta charset="utf-8"><style>')).toBe(true);
