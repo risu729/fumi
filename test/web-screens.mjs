@@ -37,7 +37,13 @@ const port = await new Promise((resolve) => {
 const config = await readBuiltWorker();
 const access = await syntheticAccess(
   config,
-  { "user:synthetic": { scopes: ["mail:read", "mail:draft", "mail:send"], fromAddresses: [] } },
+  {
+    "user:synthetic": {
+      // mail:routing shows a mail page's "How fumi handled it" with the rule's expression.
+      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing"],
+      fromAddresses: [],
+    },
+  },
   `https://mail.example.invalid:${port}`,
 );
 /** A PNG of one colour, as a synthetic remote image. */
@@ -219,6 +225,35 @@ const outcomes = [
   { state: "ignored", failureCode: "static_rule" },
 ];
 const archive = await worker.getR2Bucket("MAIL_ARCHIVE", config.name);
+// The active rules the mail page names (synthetic, like every mail here).
+await archive.put(
+  "config/routing-dispatch-v1.json",
+  JSON.stringify({
+    schemaVersion: 1,
+    revision: 1,
+    generation: 1,
+    enabled: true,
+    routing: {
+      configJson: JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [],
+        rules: [
+          {
+            id: "synthetic-sign-in",
+            priority: 10,
+            match: 'from.endsWith("@example.invalid") && subject.contains("verify")',
+            outcome: "review",
+            category: "security",
+            urgent: true,
+          },
+        ],
+        fallback: "unresolved",
+      }),
+      manifests: [],
+    },
+    destination: null,
+  }),
+);
 async function insertMail(id, receivedAt, [name, to, subject, preview, code, body], outcome) {
   const rawKey = `ingest/2026-12-11/${id}/raw.eml`;
   const part = async (kind, content) => {
@@ -291,7 +326,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
           catalog
             .prepare(
               `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,rule_id,updated_at)
-               VALUES(?,?,0,1,?,?,?,0)`,
+               VALUES(?,?,0,1,?,?,?,?)`,
             )
             .bind(
               rawKey,
@@ -299,6 +334,8 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
               outcome.state,
               outcome.failureCode ?? null,
               outcome.ruleId ?? null,
+              // Decided a little after it arrived, as the mail page shows.
+              receivedAt + 20_000,
             ),
           ...[
             outcome.action && [
@@ -314,7 +351,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
               catalog
                 .prepare(
                   `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
-                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,0,0)`,
+                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,0,?)`,
                 )
                 .bind(
                   `${id}#${lane}`,
@@ -325,6 +362,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
                   "a".repeat(64),
                   ruleId,
                   state,
+                  receivedAt + 15_000,
                 ),
             ),
         ]
@@ -561,6 +599,23 @@ async function visit(size, colorScheme) {
   assert.equal(
     await page.locator("main p:has(span[title='Notified'])").textContent(),
     "Notified security · rule synthetic-sign-inTo codehost@example.invalid",
+    name,
+  );
+  // How fumi handled it: the rule as configured, the notification's lane and the job.
+  const handled = await page
+    .getByRole("region", { name: "How fumi handled it" })
+    .locator("dt, dd")
+    .allTextContents();
+  assert.deepEqual(
+    handled.map((text) => text.replace(/\d{1,2} \w{3} \d{4}, \d\d:\d\d$/, "<time>")),
+    [
+      "Rule",
+      'synthetic-sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
+      "Notification",
+      "accepted · security<time>",
+      "Routing",
+      "done · revision 1<time>",
+    ],
     name,
   );
   await page.getByText("Device: Chromium on Linux").waitFor();

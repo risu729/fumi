@@ -464,6 +464,7 @@ const routingOutputs = {
         v.strictObject({
           state: v.string(),
           reason: routingCode,
+          rule_id: v.nullable(routingId),
           revision: count,
           updated_at: isoTime,
         }),
@@ -478,6 +479,9 @@ const routingOutputs = {
           category: routingCategory,
           urgent: v.nullable(v.boolean()),
           evidence_code: routingCode,
+          rule_id: v.nullable(routingId),
+          attempts: count,
+          manifest_version: v.nullable(v.string()),
           updated_at: isoTime,
         }),
       ),

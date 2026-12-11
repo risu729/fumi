@@ -498,9 +498,15 @@ is Android and verification codes arrive by Web Push.
       2026-12-10. The row's outcome comes before the rest of A (owner, 2026-12-11 08:49
       UTC, on seeing the list without it: "え、どう対応されたかわかんないじゃん"), then
       the "not notified" filter. Done so far: the outcome and deciding rule on each row
-      ([web client: outcome](web-client.md#outcome)), the rule's ID being kept from
-      then on, and the "not notified" filter
-      ([web client: not notified](web-client.md#not-notified)).
+      ([web client: outcome](web-client.md#outcome)), the rule's ID being kept from then
+      on, and the "not notified" filter
+      ([web client: not notified](web-client.md#not-notified)), and the mail page's
+      detailed handling under `mail:routing`: rule with its expression, classifier
+      policy, notification and owner lanes (owner, 2026-12-11 15:03 UTC;
+      [web client: handling](web-client.md#handling)). Next: the authentication results
+      on the mail page, as Cloudflare's own `Authentication-Results` at receipt read
+      from the original (owner, 2026-12-11 15:19 UTC:
+      "cloudflare信じたらいいんじゃないの").
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.

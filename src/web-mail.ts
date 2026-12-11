@@ -2,6 +2,7 @@
 // Worker binds to the request's principal and hands to the server functions.
 import * as v from "valibot";
 import { cleanFileName } from "./mail-download.ts";
+import { readMailHandling } from "./mail-handling.ts";
 import {
   listLiveMail,
   MailReadError,
@@ -13,6 +14,7 @@ import { hasScope, type MailPrincipal } from "./principal.ts";
 import type {
   MailListResult,
   MailListRow,
+  MailHandling,
   MailListShow,
   MailOutcome,
   MailPageResult,
@@ -199,8 +201,13 @@ async function read(
 ): Promise<MailPageResult> {
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let mail: Awaited<ReturnType<typeof readMailPage>>;
+  let handling: MailHandling | null;
   try {
-    mail = await readMailPage(env, principal, id);
+    // The handling never fails the page: it reads as null instead.
+    [mail, handling] = await Promise.all([
+      readMailPage(env, principal, id),
+      readMailHandling(env, principal, id),
+    ]);
   } catch (error) {
     // No such mail, no mail ID at all, or two sources sharing the ID.
     if (
@@ -225,6 +232,7 @@ async function read(
       subject: metadata.subject,
       code: mail.code,
       outcome: mail.routing ? mailOutcome(mail.routing) : null,
+      handling,
       body: mail.body,
       html: mail.html,
       attachments: mail.attachments.map((entry) => {

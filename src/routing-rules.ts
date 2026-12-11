@@ -1,5 +1,10 @@
 import * as v from "valibot";
-import { readRoutingConfig, type RoutingAdoption, type RoutingConfig } from "./routing.ts";
+import {
+  readRoutingConfig,
+  type RoutingAdoption,
+  type RoutingConfig,
+  routingRuleSchema,
+} from "./routing.ts";
 import {
   loadShadowConfiguration,
   ShadowConfigurationUnavailableError,
@@ -15,8 +20,8 @@ import { readRuleRevision, RuleChangeError, type RuleRevision } from "./routing-
  * Authorized read layer for private routing rules and their recorded decisions.
  *
  * Rule bodies (match expressions) are private administrator configuration. They are
- * returned only to an authenticated `mail:routing` principal through the MCP tools,
- * and never logged. Every input is a closed enumeration, a bounded number or a
+ * returned only to an authenticated `mail:routing` principal, through the MCP tools and
+ * the web client's mail page, and never logged. Every input is a closed enumeration, a bounded number or a
  * `mail_` ID; mail content and model output select nothing here.
  */
 export interface RoutingRulesEnvironment {
@@ -283,6 +288,8 @@ function parsed<T extends v.GenericSchema>(schema: T, json: string | null) {
   }
 }
 const evidence = (value: string | null) => (value && v.is(evidenceSchema, value) ? value : null);
+const ruleId = (value: string | null) =>
+  value && v.is(routingRuleSchema.entries.id, value) ? value : null;
 const receivedAt = (value: string | null, rawKey: string) =>
   value ?? `${rawKey.slice("ingest/".length, "ingest/".length + 10)}T00:00:00.000Z`;
 
@@ -547,6 +554,11 @@ interface OfferEvidence {
   category: string | null;
   urgent: boolean | null;
   evidence_code: string | null;
+  /** The rule that sent a notification (migration 0035); null on owner lanes. */
+  rule_id: string | null;
+  attempts: number;
+  /** The owner's manifest version the offer was built under; null on the action lane. */
+  manifest_version: string | null;
   updated_at: string;
 }
 interface ClassificationEvidence {
@@ -562,6 +574,8 @@ interface ClassificationEvidence {
 interface JobEvidence {
   state: string;
   reason: string | null;
+  /** The rule that ended the routing without a notification (migration 0035). */
+  rule_id: string | null;
   revision: number;
   updated_at: string;
 }
@@ -585,6 +599,11 @@ interface ShadowRow {
  * active configurations' decisions are always included; at most `explainRows` decisions
  * of other configurations are, newest first. */
 export async function explainRouting(env: RoutingRulesEnvironment, messageId: string) {
+  return (await routingEvidence(env, messageId)).explanation;
+}
+
+/** `explain_routing`'s answer and the rule sets it was read against, for the mail page. */
+export async function routingEvidence(env: RoutingRulesEnvironment, messageId: string) {
   const db = env.MAIL_CATALOG;
   // The same lookup and conflict rule as read_email. A decision is current when
   // the raw object is present, its extraction is complete, and the row has the same
@@ -637,7 +656,7 @@ export async function explainRouting(env: RoutingRulesEnvironment, messageId: st
       .all<ShadowRow>()
       .then((rows) => rows.results),
     db
-      .prepare(`SELECT source_sha256,extraction_updated_at,state,failure_code,revision,updated_at
+      .prepare(`SELECT source_sha256,extraction_updated_at,state,failure_code,rule_id,revision,updated_at
         FROM routing_dispatch_jobs WHERE raw_key=?`)
       .bind(source.raw_key)
       .first<{
@@ -645,28 +664,33 @@ export async function explainRouting(env: RoutingRulesEnvironment, messageId: st
         extraction_updated_at: number;
         state: string;
         failure_code: string | null;
+        rule_id: string | null;
         revision: number;
         updated_at: number;
       }>(),
     // Only the symbolic classification is read from a frozen payload; granted
     // mail input in owner payloads is never selected.
     db
-      .prepare(`SELECT lane,state,failure_code,revision,generation,updated_at,
+      .prepare(`SELECT lane,state,failure_code,rule_id,attempts,revision,generation,updated_at,
         json_extract(payload_json,'$.classification.category') AS category,
         json_extract(payload_json,'$.classification.urgent') AS urgent,
-        json_extract(payload_json,'$.classification.evidenceCode') AS evidence_code
+        json_extract(payload_json,'$.classification.evidenceCode') AS evidence_code,
+        json_extract(payload_json,'$.manifestVersion') AS manifest_version
         FROM routing_dispatch_outbox WHERE raw_key=? ORDER BY lane LIMIT ?`)
       .bind(source.raw_key, limit + 1)
       .all<{
         lane: string;
         state: string;
         failure_code: string | null;
+        rule_id: string | null;
+        attempts: number;
         revision: number;
         generation: number;
         updated_at: number;
         category: string | null;
         urgent: number | null;
         evidence_code: string | null;
+        manifest_version: unknown;
       }>()
       .then((rows) => rows.results),
     db
@@ -732,6 +756,12 @@ export async function explainRouting(env: RoutingRulesEnvironment, messageId: st
     category: row.category !== null && v.is(categorySchema, row.category) ? row.category : null,
     urgent: row.urgent === null ? null : row.urgent === 1,
     evidence_code: evidence(row.evidence_code),
+    rule_id: ruleId(row.rule_id),
+    attempts: row.attempts,
+    manifest_version:
+      row.lane !== "action" && typeof row.manifest_version === "string"
+        ? row.manifest_version.slice(0, 128)
+        : null,
     updated_at: new Date(row.updated_at).toISOString(),
   }));
   const classifications = classificationRows.slice(0, limit).map((row): ClassificationEvidence => {
@@ -751,12 +781,13 @@ export async function explainRouting(env: RoutingRulesEnvironment, messageId: st
     ? {
         state: job.state,
         reason: evidence(job.failure_code),
+        rule_id: ruleId(job.rule_id),
         revision: job.revision,
         updated_at: new Date(job.updated_at).toISOString(),
       }
     : null;
 
-  return {
+  const explanation = {
     message_id: `mail_${source.external_id}`,
     received_at: source.received_at,
     provenance:
@@ -782,10 +813,14 @@ export async function explainRouting(env: RoutingRulesEnvironment, messageId: st
     dispatch: { job: dispatchJob, offers, offers_truncated: offerRows.length > limit },
     classifications,
     classifications_truncated: classificationRows.length > limit,
-    rule_id_note:
-      "Live dispatch does not store the deciding rule ID. A rule ID is attributed to a dispatch decision only from a current shadow decision under the active configuration's SHA-256, evaluated on the same extraction as the job, while the job's revision is the active revision.",
+    rule_id_note: RULE_ID_NOTE,
   };
+  return { explanation, sets };
 }
+
+/** Exported for the MCP tool's description. */
+export const RULE_ID_NOTE =
+  "Dispatch stores the deciding rule ID since 2026-12-11 (dispatch.job.rule_id for an outcome without a notification, the action offer's rule_id for one with). For older decisions a rule ID is attributed only from a current shadow decision under the active configuration's SHA-256, evaluated on the same extraction as the job, while the job's revision is the active revision. A rule is edited in place: a dispatch revision older than the active one may have used another version of it.";
 
 export interface DecidedBy {
   kind:
@@ -847,6 +882,18 @@ function decidedBy(
           : "hold";
     if (code === "static_rule") {
       const active = sets.active;
+      // The rule dispatch recorded beside its decision (migration 0035).
+      const stored = action ? action.rule_id : job.rule_id;
+      if (stored)
+        return {
+          ...base,
+          kind: "rule",
+          rule_id: stored,
+          outcome,
+          category: action?.category ?? null,
+          evidence_code: code,
+          configuration_sha256: null,
+        };
       const match =
         active.revision === job.revision
           ? jobShadow.find(
