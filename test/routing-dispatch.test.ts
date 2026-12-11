@@ -839,6 +839,114 @@ describe("durable routing dispatch in workerd", () => {
       await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
     }
   });
+  it("keeps the static rule that decided: on the lane of a notification, else on the job", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [
+        {
+          id: "synthetic-notify",
+          priority: 1,
+          match: 'subject == "Notify" || subject == "Gated"',
+          outcome: "review",
+        },
+        {
+          id: "synthetic-drop",
+          priority: 2,
+          match: 'subject.startsWith("Drop")',
+          outcome: "ignore",
+        },
+        // A rule that leaves the decision to the classifier decides nothing itself.
+        { id: "synthetic-ask", priority: 3, match: 'subject == "Ask"', outcome: "unresolved" },
+      ],
+      fallback: "unresolved",
+    });
+    await configure(config);
+    const notified = await source(1, { subject: "Notify" });
+    const dropped = await source(2, { subject: "Drop" });
+    const asked = await source(3, { subject: "Ask" });
+    await source(4, { subject: "Another" });
+    const gated = await source(5, { subject: "Gated" });
+    await source(6, { subject: "Drop too" });
+    const destination = service(),
+      run = runtime({ "active-a": destination.binding });
+    run.resolveFallback = async (item) => ({
+      outcome: item.rawKey === asked.rawKey ? "review" : "ignore",
+      category: null,
+      urgent: false,
+      evidenceCode: "synthetic_model",
+    });
+    run.gateNotification = async (item) =>
+      item.rawKey === gated.rawKey
+        ? { outcome: "ignore", evidenceCode: "synthetic_gate" }
+        : { outcome: "allow", evidenceCode: "synthetic_allowed" };
+    const pass = async () => {
+      await repairRoutingDispatch(env, run);
+      await advance();
+      await repairRoutingDispatch(env, run);
+    };
+    const jobs = async () =>
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT state,failure_code,rule_id FROM routing_dispatch_jobs ORDER BY raw_key",
+        ).all<{ state: string; failure_code: string | null; rule_id: string | null }>()
+      ).results.map((row) => [row.state, row.failure_code, row.rule_id]);
+    const lanes = async () =>
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT raw_key,state,rule_id FROM routing_dispatch_outbox WHERE lane='action' ORDER BY raw_key",
+        ).all()
+      ).results;
+    await pass();
+    expect(await jobs()).toEqual([
+      ["complete", null, null],
+      ["ignored", "static_rule", "synthetic-drop"],
+      ["complete", null, null],
+      ["ignored", "synthetic_model", null],
+      // The gate decided against the notification, not the rule that asked for it.
+      ["ignored", "synthetic_gate", null],
+      ["ignored", "static_rule", "synthetic-drop"],
+    ]);
+    expect(await lanes()).toEqual([
+      { raw_key: notified.rawKey, state: "handled", rule_id: "synthetic-notify" },
+      { raw_key: asked.rawKey, state: "handled", rule_id: null },
+      { raw_key: gated.rawKey, state: "revoked", rule_id: "synthetic-notify" },
+    ]);
+    expect(destination.requests).toHaveLength(2);
+
+    // A later revision restates what was sent and decides the rest again. A source that
+    // can no longer be read is held, and its job forgets the rule.
+    await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET metadata_json='{' WHERE raw_key=?")
+      .bind(dropped.rawKey)
+      .run();
+    config.revision = 2;
+    await configure(config);
+    await pass();
+    expect(await jobs()).toEqual([
+      ["complete", "prior_routing_outcome", null],
+      ["held", "invalid_source", null],
+      ["complete", "prior_routing_outcome", null],
+      ["ignored", "synthetic_model", null],
+      ["ignored", "synthetic_gate", null],
+      ["ignored", "static_rule", "synthetic-drop"],
+    ]);
+    // The notification keeps the rule it was sent under.
+    expect((await lanes())[0]).toEqual({
+      raw_key: notified.rawKey,
+      state: "handled",
+      rule_id: "synthetic-notify",
+    });
+
+    // Without a destination nothing is routed: a hold before the rules has no rule.
+    config.destination = null;
+    config.revision = 3;
+    config.generation = 2;
+    await configure(config);
+    await pass();
+    expect((await jobs()).at(-1)).toEqual(["held", "notification_not_configured", null]);
+    expect(destination.requests).toHaveLength(2);
+  });
   it("ignores the held backlog once a destination arrives with a cutoff, but notifies newer mail", async () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;

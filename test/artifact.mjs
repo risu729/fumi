@@ -572,6 +572,13 @@ try {
         "INSERT INTO mail_previews(raw_key,manifest_key,extractor_version,preview,updated_at) VALUES(?,'synthetic/manifest/web',1,'Synthetic preview text.',0)",
       )
       .bind(rawKey),
+    // The routing dispatch left this mail out on the classifier's answer.
+    catalog
+      .prepare(
+        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,updated_at)
+         VALUES(?,?,0,1,'ignored','model_policy_exclusion',0)`,
+      )
+      .bind(rawKey, "a".repeat(64)),
   ]);
   const get = (path, headers = {}) =>
     webRuntime.dispatchFetch(access.origin + path, { headers, redirect: "manual" });
@@ -598,6 +605,7 @@ try {
   for (const shown of [
     "Synthetic Sender",
     "Synthetic &lt;b&gt;subject&lt;/b&gt;",
+    "Not notified</span> · model: policy exclusion",
     "Synthetic preview text.",
     "service@example.invalid",
   ])

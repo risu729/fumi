@@ -104,7 +104,17 @@ const written = [
     "",
   ],
 ];
-async function insertMail(id, receivedAt, [name, to, subject, preview]) {
+// What the routing dispatch recorded for the newest mails; the rest were left out by
+// the classifier.
+const outcomes = [
+  { state: "complete", action: ["security", "static_rule", "synthetic-sign-in"] },
+  { state: "complete", action: ["schedule", "model_action_required"] },
+  { state: "ignored", failureCode: "model_policy_exclusion" },
+  { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-shop-receipts" },
+  { state: "held", failureCode: "body_not_supported" },
+  { state: "complete", owner: "synthetic-owner" },
+];
+async function insertMail(id, receivedAt, [name, to, subject, preview], outcome) {
   const rawKey = `ingest/2026-12-11/${id}/raw.eml`;
   await catalog.batch([
     catalog
@@ -138,6 +148,49 @@ async function insertMail(id, receivedAt, [name, to, subject, preview]) {
             .bind(rawKey, `synthetic/manifest/${id}`, preview),
         ]
       : []),
+    ...(outcome
+      ? [
+          catalog
+            .prepare(
+              `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,rule_id,updated_at)
+               VALUES(?,?,0,1,?,?,?,0)`,
+            )
+            .bind(
+              rawKey,
+              "a".repeat(64),
+              outcome.state,
+              outcome.failureCode ?? null,
+              outcome.ruleId ?? null,
+            ),
+          ...[
+            outcome.action && [
+              "action",
+              "accepted",
+              { classification: { category: outcome.action[0], evidenceCode: outcome.action[1] } },
+              outcome.action[2] ?? null,
+            ],
+            outcome.owner && [`owner:${outcome.owner}`, "handled", {}, null],
+          ]
+            .filter(Boolean)
+            .map(([lane, state, payload, ruleId]) =>
+              catalog
+                .prepare(
+                  `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
+                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,0,0)`,
+                )
+                .bind(
+                  `${id}#${lane}`,
+                  rawKey,
+                  lane,
+                  "a".repeat(64),
+                  JSON.stringify(payload),
+                  "a".repeat(64),
+                  ruleId,
+                  state,
+                ),
+            ),
+        ]
+      : []),
   ]);
   return rawKey;
 }
@@ -155,6 +208,7 @@ for (let index = 0; index < rows; index += 1)
       `Synthetic subject ${index}`,
       "Synthetic preview text.",
     ],
+    outcomes[index] ?? { state: "ignored", failureCode: "model_policy_exclusion" },
   );
 
 async function visit(size, colorScheme) {
@@ -186,6 +240,21 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await page.getByRole("listitem").count(), 50, name);
+  // Each row says what fumi did with the mail.
+  const outcomeLines = await page.locator("li p:last-child > span:first-child").allTextContents();
+  assert.deepEqual(
+    outcomeLines.slice(0, 7),
+    [
+      "Notified · security · rule synthetic-sign-in",
+      "Notified · schedule · model: action required",
+      "Not notified · model: policy exclusion",
+      "Not notified · rule synthetic-shop-receipts",
+      "Held · body not supported",
+      "Handled by synthetic-owner",
+      "Not notified · model: policy exclusion",
+    ],
+    name,
+  );
   // The button works only after React has taken over the server's HTML, and its click
   // calls a server function from the browser.
   const [refreshed] = await Promise.all([

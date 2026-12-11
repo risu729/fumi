@@ -34,6 +34,33 @@ export type PushSaveResult =
       reason: "not_configured" | "not_allowed" | "invalid_subscription" | "too_many_devices";
     };
 
+/**
+ * What fumi did with a mail's notification (docs/web-client.md, "Outcome"): the job of
+ * the routing dispatch and its lanes, read under `mail:read`.
+ */
+export interface MailOutcome {
+  /**
+   * `notified`: the notification was accepted by its destination. `not_notified`: a
+   * rule, the classifier or a gate decided against one. `owner`: an owner plugin took
+   * the mail. `held`: nothing is sent until something changes. `pending`: an offer or
+   * notification is still under way. `failed`: the notification was refused for good.
+   */
+  result: "notified" | "not_notified" | "owner" | "held" | "pending" | "failed";
+  /**
+   * Where the outcome came from: a static rule, the classifier step (also when it gave
+   * no answer, such as `reason: "budget_exhausted"`), or neither of them.
+   */
+  by: "rule" | "model" | null;
+  /** The ID of the deciding rule; null for the default and for rows from before it was kept. */
+  rule: string | null;
+  /** The category a notification carries, such as `security`. */
+  category: string | null;
+  /** The owner plugin that took the mail. */
+  owner: string | null;
+  /** The symbolic reason otherwise, such as `body_not_supported` or `policy_exclusion`. */
+  reason: string | null;
+}
+
 /** One live mail as the list shows it. Every text field is the sender's, untrusted. */
 export interface MailListRow {
   /** `mail_<id>`, the ID the MCP tools and `/m/<id>` use. */
@@ -47,6 +74,8 @@ export interface MailListRow {
   subject: string | null;
   /** The first characters of the body (docs/verification-codes.md), when stored. */
   preview: string | null;
+  /** Null when the mail has no routing job, or one about other bytes than it holds now. */
+  outcome: MailOutcome | null;
 }
 
 /**

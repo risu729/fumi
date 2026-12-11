@@ -593,16 +593,20 @@ async function job(
   reason: string | null,
   now: number,
   token: string,
+  // The static rule that decided this outcome, when the outcome is the job's own
+  // (ignored or held). A notification's rule is kept on its lane.
+  ruleId: string | null = null,
 ) {
   await db
     .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
-    failure_code=?,next_attempt_at=?,updated_at=? WHERE raw_key=? AND lease_token=?`)
+    failure_code=?,rule_id=?,next_attempt_at=?,updated_at=? WHERE raw_key=? AND lease_token=?`)
     .bind(
       item.rawSha256,
       item.extractionUpdatedAt,
       revision,
       state,
       reason,
+      ruleId,
       now + 30_000,
       now,
       item.rawKey,
@@ -1227,6 +1231,8 @@ async function attempt(
   resolution?: RoutingFallback,
   /** A failure notification (ADR 0007) is sent without the notification gate. */
   gated = true,
+  /** The static rule that decided this notification; kept with the payload it built. */
+  ruleId: string | null = null,
 ): Promise<Outbox["state"] | "held" | { state: "ignored"; evidenceCode: string }> {
   const operationId = await routingOperationId(item.rawKey, lane);
   let row = await db
@@ -1376,8 +1382,8 @@ async function attempt(
     const hash = await dispatchDigest(body);
     await db
       .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
-      extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?)`)
+      extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?)`)
       .bind(
         operationId,
         item.rawKey,
@@ -1393,6 +1399,7 @@ async function attempt(
         body,
         hash,
         JSON.stringify(fields),
+        ruleId,
         now,
         now,
       )
@@ -1819,7 +1826,12 @@ async function routeOne(
     return;
   }
   let resolution: RoutingFallback | null = fixed;
+  // Kept for the web client's list: with the job when the rule ends the routing, with
+  // the notification's lane when it sends one. A decision the classifier resolves, and
+  // a fixed failure notification, have no rule.
+  let ruleId: string | null = null;
   if (!resolution && decision) {
+    if (decision.fallback.outcome !== "unresolved") ruleId = decision.fallback.ruleId;
     resolution =
       decision.fallback.outcome === "review"
         ? {
@@ -1850,6 +1862,7 @@ async function routeOne(
       resolution.evidenceCode,
       now,
       token,
+      ruleId,
     );
     return;
   }
@@ -1876,8 +1889,10 @@ async function routeOne(
     budget,
     resolution,
     fixed !== FAILURE_RESOLUTION && fixed !== OWNER_FAILURE_RESOLUTION,
+    ruleId,
   );
   if (typeof state !== "string") {
+    // The notification gate decided, not the rule.
     await job(db, item, config.artifact.revision, "ignored", state.evidenceCode, now, token);
     return;
   }
@@ -2108,7 +2123,7 @@ export async function repairRoutingDispatch(
         .prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,next_attempt_at,updated_at)
           VALUES(?,?,?,?,'held','invalid_source',?,?) ON CONFLICT(raw_key) DO UPDATE SET
           source_sha256=excluded.source_sha256,extraction_updated_at=excluded.extraction_updated_at,
-          revision=excluded.revision,state='held',failure_code='invalid_source',
+          revision=excluded.revision,state='held',failure_code='invalid_source',rule_id=NULL,
           next_attempt_at=excluded.next_attempt_at,updated_at=excluded.updated_at
           WHERE routing_dispatch_jobs.lease_until<=?`)
         .bind(

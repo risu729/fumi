@@ -50,7 +50,11 @@ principal has no access. Grants contain `scopes`, `fromAddresses` and optional
 does not authorize a caller to select credentials or import scope. See
 [historical Gmail import](gmail-import.md). `mail:routing` is the operator scope for the
 `/api/admin/routing/*` routes, including activation, and the routing rule read tools
-below; it grants no mail read or send. The candidate rule change tools need
+below; it grants no mail read or send. Without it, `mail:read` still shows the
+[outcome of each live mail](web-client.md#outcome) in the web client's list: whether it
+was notified, the deciding rule's ID or the classifier's reason code, the category and
+the owner plugin's ID, but no rule's expression and no policy text (owner, 2026-12-09
+16:44 UTC). The candidate rule change tools need
 `mail:routing:write` in addition to `mail:routing`; `mail:routing:write` alone grants
 nothing. `sms:read` grants only the [SMS](sms.md) tools and the last SMS time in
 `get_profile`; no mail scope grants SMS, and `sms:read` grants no mail. Deploy a release
