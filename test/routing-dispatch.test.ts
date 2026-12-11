@@ -1953,12 +1953,15 @@ describe("durable routing dispatch in workerd", () => {
         env,
         runtime({ owner, "active-a": destination.binding }),
       );
-      let settled = false;
+      const state = { settled: false };
       void repair.finally(() => {
-        settled = true;
+        state.settled = true;
       });
-      // oxlint-disable-next-line no-await-in-loop -- Advance until the repair settles.
-      while (!settled) await vi.advanceTimersByTimeAsync(1000);
+      // Well past the deadline, a second at a time, until the repair settles.
+      for (let second = 0; second < 30 && !state.settled; second++)
+        // oxlint-disable-next-line no-await-in-loop -- Each step lets the repair run.
+        await vi.advanceTimersByTimeAsync(1000);
+      expect(state.settled).toBe(true);
       await repair;
     } finally {
       vi.useRealTimers();
