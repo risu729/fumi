@@ -352,6 +352,61 @@ for (let index = 0; index < rows; index += 1)
     outcomes[index] ?? { state: "ignored", failureCode: "model_policy_exclusion" },
   );
 
+// The content search's index of a few bodies, as the indexer writes it, and one imported
+// mail that only the search shows.
+const importedKey = "gmail/synthetic/synthetic-imported/raw.eml";
+await catalog.batch([
+  catalog
+    .prepare(
+      `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision)
+       VALUES('gmail','gmail:synthetic','synthetic-imported',?1,?1||'.receipt','2026-10-01T00:00:00.000Z','present','missing',?2,0,0)`,
+    )
+    .bind(importedKey, "a".repeat(64)),
+  catalog
+    .prepare(
+      `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
+       VALUES(?1,'mime-v1',?2,1,'synthetic-imported','complete',?3,'[]',0,'synthetic/body-json',NULL,NULL,'synthetic/manifest/synthetic-imported',0)`,
+    )
+    .bind(
+      importedKey,
+      "a".repeat(64),
+      JSON.stringify({
+        subject: "Invoice for September",
+        from: { name: "Example Cloud", address: "cloud@example.invalid" },
+      }),
+    ),
+]);
+for (const [id, rawKey, text] of [
+  [
+    "synthetic-3",
+    "ingest/2026-12-11/synthetic-3/raw.eml",
+    "このたびはご注文ありがとうございます。発送準備が整いましたら改めてご連絡いたします。",
+  ],
+  [
+    "synthetic-4",
+    "ingest/2026-12-11/synthetic-4/raw.eml",
+    "Your invoice is ready to view in the billing console. No action is needed if automatic payment is on. Questions about this invoice go to the billing team.",
+  ],
+  [
+    "synthetic-imported",
+    importedKey,
+    "Hello, your September invoice is attached. The amount will be charged to the card on file on the first business day of the month.",
+  ],
+])
+  // oxlint-disable-next-line no-await-in-loop -- A few rows, in the order the index keeps.
+  await catalog.batch([
+    catalog
+      .prepare(
+        "INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json) VALUES(?,?,'ready','{}')",
+      )
+      .bind(rawKey, `synthetic/manifest/${id}`),
+    catalog
+      .prepare(
+        "INSERT INTO mail_search_chunks(raw_key,part,ordinal,text,sha256) VALUES(?,'body',0,?,?)",
+      )
+      .bind(rawKey, text, createHash("sha256").update(text).digest("hex")),
+  ]);
+
 async function visit(size, colorScheme) {
   const name = `${size}-${colorScheme}`;
   const context = await browser.newContext({ ...sizes[size], colorScheme, deviceScaleFactor: 2 });
@@ -463,6 +518,24 @@ async function visit(size, colorScheme) {
   );
   assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
   await shot("mail");
+  // Each control of the list's header is a finger's target of at least 44 px: the
+  // pills by their `::after` above and below what they draw.
+  const targets = await page.evaluate(() =>
+    [...document.querySelectorAll("header a, header button, nav[aria-label='Shown mail'] a")].map(
+      (control) => {
+        const box = control.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const reach = (y) => control.contains(document.elementFromPoint(x, y));
+        let top = box.top;
+        while (reach(top - 1)) top -= 1;
+        let bottom = box.bottom - 1;
+        while (reach(bottom + 1)) bottom += 1;
+        return [control.textContent, bottom - top + 1];
+      },
+    ),
+  );
+  assert.equal(targets.length, 4, name);
+  for (const [label, height] of targets) assert.ok(height >= 44, `${name} ${label} ${height}`);
   // Coming back to the window reads the list again: mail that arrived meanwhile shows
   // without a reload, and mail that is gone leaves.
   const shown = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -474,7 +547,8 @@ async function visit(size, colorScheme) {
   ]);
   await shown();
   await page.getByText("Arrived while the list was open").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), 50, name);
+  // It comes on top; the row it pushed off the newest page stays below.
+  assert.equal(await page.getByRole("listitem").count(), 51, name);
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(arrived),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(arrived),
@@ -505,31 +579,56 @@ async function visit(size, colorScheme) {
   );
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   await shot("not-notified");
-  // The narrowed list has its own older page, and stays narrowed there.
-  await page.getByRole("link", { name: "Older mail" }).click();
+  // Near the end of the narrowed list its older mail loads by itself, still narrowed.
+  const toBottom = () =>
+    page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), rows - 3 - 50, name);
-  assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
+  assert.equal(await page.getByRole("listitem").count(), rows - 3, name);
+  assert.equal(new URL(page.url()).search, "?show=not-notified", name);
   await page.getByRole("link", { name: "All", exact: true }).click();
   await page.getByText("synthetic-sign-in").waitFor();
   assert.equal(new URL(page.url()).search, "", name);
   assert.deepEqual(problems, [], name);
-  // Older mail is a link to the next page of the list, and back.
-  await page.getByRole("link", { name: "Older mail" }).click();
+  // The link to older mail is a real address before the script runs; the script reads
+  // the rows instead when the screen nears it, and the list ends without one.
+  const olderAddress = await page.getByRole("link", { name: "Older mail" }).getAttribute("href");
+  assert.match(olderAddress, /^\/\?before=/, name);
+  await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), rows - 50, name);
-  assert.ok(new URL(page.url()).searchParams.get("before"), name);
-  assert.equal(await page.getByRole("link", { name: "Older mail" }).count(), 0, name);
-  // Of the links, only the place in the navigation and the shown list are marked.
-  assert.deepEqual(
-    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail", "All"],
-    name,
-  );
-  await page.reload();
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  assert.equal(new URL(page.url()).search, "", name);
+  await page.getByRole("link", { name: "Older mail" }).waitFor({ state: "detached" });
+  // A mail opened from far down the list, and back: the rows and the place are kept.
+  const deep = page.getByText("Synthetic subject 54", { exact: true });
+  await deep.scrollIntoViewIfNeeded();
+  const placed = await page.evaluate(() => window.scrollY);
+  const rowAt = (await deep.boundingBox()).y;
+  await deep.click();
+  await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+  await page.getByRole("link", { name: "Back to the mail list" }).click();
+  await deep.waitFor();
+  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, placed);
+  assert.ok(Math.abs((await deep.boundingBox()).y - rowAt) < 2, name);
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  // So is a return by the browser's own Back.
+  await deep.click();
+  await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+  await page.goBack();
+  await deep.waitFor();
+  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, placed);
+  // Opened at an older page, the list reads newer mail above it when the screen nears
+  // its top, and the rows on screen stay where they are.
+  await page.goto(`${access.origin}${olderAddress}`);
   await page.getByText("Synthetic subject 56").waitFor();
-  await page.getByRole("link", { name: "Newest mail" }).click();
+  const firstOlder = page.getByRole("listitem").getByText("Synthetic subject 50", { exact: true });
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  await page.getByText("Newest first").waitFor();
+  const { y } = await firstOlder.boundingBox();
+  assert.ok(y > 0 && y < sizes[size].viewport.height, `${name} ${y}`);
+  await page.getByRole("link", { name: "Newer mail" }).waitFor({ state: "detached" });
+  // Of the links, only the place in the navigation and the shown list are marked.
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
     ["Mail", "All"],
@@ -905,6 +1004,59 @@ async function visit(size, colorScheme) {
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(hostileKey),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(hostileKey),
   ]);
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+
+  // Search, from the list's header: words are found in bodies, live and imported, and
+  // marked where they were found.
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  const box = page.getByRole("searchbox", { name: "Search mail" });
+  await box.waitFor();
+  assert.equal(new URL(page.url()).pathname, "/search", name);
+  await page.getByText("Words are looked for in bodies").waitFor();
+  await box.fill("invoice");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.getByText("Invoice for September").waitFor();
+  assert.equal(new URL(page.url()).search, "?q=invoice", name);
+  assert.deepEqual(
+    await page.locator("main li a > span:first-child > span").allTextContents(),
+    ["Example Cloud", "Example Cloud"],
+    name,
+  );
+  assert.deepEqual(await page.locator("main li mark").allTextContents(), [
+    "invoice",
+    "invoice",
+    "invoice",
+  ]);
+  assert.equal(await page.locator("main li span[title='Imported']").count(), 1, name);
+  assert.deepEqual(
+    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
+    ["Mail"],
+    name,
+  );
+  await shot("search");
+  // Japanese words, and a search of headers alone, which shows the preview.
+  await box.fill("発送準備");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.locator("main li mark", { hasText: "発送準備" }).waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 1, name);
+  await box.fill("subject:注文");
+  await Promise.all([called(), box.press("Enter")]);
+  // The mail found before is found again, so the marks going away tell the new answer.
+  await page.locator("main li mark").first().waitFor({ state: "detached" });
+  await page.getByText("ご注文の確認（注文番号 K-20481）").waitFor();
+  await box.fill("ab");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.getByText("Search for at least 3 characters.").waitFor();
+  // The address alone renders the results on the Worker, and the mail opens from them.
+  await page.goto(`${access.origin}/search?q=${encodeURIComponent("billing console")}`);
+  await page.locator("main li mark", { hasText: "billing console" }).waitFor();
+  // The page's icon is read after the page itself; a navigation before then cancels it.
+  await page.waitForLoadState("networkidle");
+  await page.getByText("Your invoice for November is available").click();
+  await page.getByRole("heading", { name: "Your invoice for November is available" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-4", name);
+  assert.deepEqual(problems, [], name);
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 

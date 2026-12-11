@@ -133,6 +133,7 @@ function collapsedSql(
  WHERE ${expand ? "1" : "r.copy_rank=1"}${after ? ` AND ${after}` : ""} ORDER BY ${order} LIMIT ?`;
 }
 const NEWEST_FIRST = "COALESCE(s.received_at,'') DESC,s.external_id DESC";
+const OLDEST_FIRST = "COALESCE(s.received_at,'') ASC,s.external_id ASC";
 /** Identity rows at or below this rowid group; the snapshot keeps pages consistent. */
 async function identitySnapshot(env: MailReadEnvironment) {
   return (await env.MAIL_CATALOG.prepare(
@@ -970,9 +971,22 @@ type WebRow = MailRow & {
   list_code_display: string | null;
   job_state: string | null;
 } & Omit<RoutingRecord, "state">;
+/**
+ * The attachments a reader sees as files: the extraction's parts but the body's own
+ * text parts and the images the HTML shows from a `Content-ID` without a file name.
+ */
+function fileCount(row: WebRow) {
+  if (!row.attachments_json) return 0;
+  return (JSON.parse(row.attachments_json) as Attachment[]).filter(
+    (entry) =>
+      entry.representation !== "mime-body-text-part" &&
+      !(entry.filename === null && entry.contentId && entry.mimeType.startsWith("image/")),
+  ).length;
+}
 function webFields(row: WebRow) {
   return {
     preview: row.list_preview,
+    files: fileCount(row),
     // Both or neither (a check of `mail_previews`).
     code:
       row.list_code_value === null || row.list_code_display === null
@@ -994,6 +1008,8 @@ function webFields(row: WebRow) {
   };
 }
 
+const webRow = (row: WebRow) => ({ ...summary(row), ...webFields(row) });
+
 /**
  * Live mail (`email_routing` originals) newest first, one row per original, for the web
  * client's list. `before` is the time and ID of the last row of the page before.
@@ -1011,12 +1027,18 @@ export async function listLiveMail(
   args: {
     limit: number;
     before: { time: string; id: string } | null;
+    /**
+     * Rows newer than this position instead, the nearest first, read upwards from it;
+     * returned newest first as every page is.
+     */
+    after?: { time: string; id: string } | null;
     /** Only mail whose notification was not accepted and that no owner plugin took. */
     notNotified?: boolean;
   },
 ) {
   requireRead(principal);
   const { before } = args;
+  const after = args.after ?? null;
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS}
      FROM archive_sources s INDEXED BY archive_sources_search_kind_order ${MAIL_JOINS}
@@ -1026,7 +1048,9 @@ export async function listLiveMail(
        // it among rows of the same time.
        before
          ? " AND COALESCE(s.received_at,'')<=? AND (COALESCE(s.received_at,'')<? OR s.external_id<?)"
-         : ""
+         : after
+           ? " AND COALESCE(s.received_at,'')>=? AND (COALESCE(s.received_at,'')>? OR s.external_id>?)"
+           : ""
      }${
        // The same two facts the list's outcome line reads first, so the filter and the
        // line agree; the walk skips the other rows.
@@ -1036,13 +1060,48 @@ export async function listLiveMail(
          AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled')`
          : ""
      }
-     ORDER BY ${NEWEST_FIRST} LIMIT ?`,
+     ORDER BY ${after ? OLDEST_FIRST : NEWEST_FIRST} LIMIT ?`,
   )
-    .bind(...(before ? [before.time, before.time, externalId(before.id)] : []), args.limit)
+    .bind(
+      ...(before
+        ? [before.time, before.time, externalId(before.id)]
+        : after
+          ? [after.time, after.time, externalId(after.id)]
+          : []),
+      args.limit,
+    )
     .all<WebRow>();
-  return results.map((row) => ({ ...summary(row), ...webFields(row) }));
+  const rows = results.map(webRow);
+  return after ? rows.reverse() : rows;
 }
 
+/**
+ * The list's fields of the given mails, live or imported, for the web client's search
+ * results, in one read. An ID that names no mail, or two sources, is left out.
+ */
+export async function readMailRows(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  ids: string[],
+) {
+  requireRead(principal);
+  // D1 binds at most 100 values to one statement.
+  if (ids.length > 50) throw new MailReadError("invalid_limit");
+  if (ids.length === 0) return new Map<string, ReturnType<typeof webRow>>();
+  const { results } = await env.MAIL_CATALOG.prepare(
+    `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}
+     WHERE s.external_id IN (${ids.map(() => "?").join(",")})`,
+  )
+    .bind(...ids.map(externalId))
+    .all<WebRow>();
+  const rows = new Map<string, ReturnType<typeof webRow> | null>();
+  for (const row of results) {
+    const id = inboundMessageId(row.external_id);
+    // As sourceRow: never pick one of two sources that share the ID.
+    rows.set(id, rows.has(id) ? null : webRow(row));
+  }
+  return new Map([...rows].flatMap(([id, row]) => (row === null ? [] : [[id, row] as const])));
+}
 /** Bytes of a body the web client's mail page reads: the text part, or else the HTML. */
 export const MAIL_PAGE_LIMITS = {
   textBytes: 256 * 1024,

@@ -8,15 +8,16 @@ is implemented. The order of the remaining work is in the
 
 ## Status
 
-Implemented: the build, the [mail list](#mail-list) at `/`, the [mail page](#mail-page)
-at `/m/<id>` with the mail's HTML in a frame that runs no scripts (its remote images
-loaded through fumi, and the images attached to it), or its text, and its attachments as
-tiles that show images and download every file, the settings screen at `/settings` (the
+Implemented: the build, the [mail list](#mail-list) at `/`, [search](#search) at
+`/search`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that
+runs no scripts (its remote images loaded through fumi, and the images attached to it),
+or its text, and its attachments as tiles that show images and download every file, the
+settings screen at `/settings` (the
 signed-in identity, its scopes and [notifications](#notifications) up to a test
 notification), the web app manifest, the icons and the service worker.
 
-Not implemented: search, the
-date range and To address filters of the list, sending, and any notification about mail.
+Not implemented: the date range and To address filters of the list, sending, and any
+notification about mail.
 
 ## Requests
 
@@ -95,7 +96,7 @@ adds `X-Requested-With` to the browser's calls.
 `/` lists live mail (`email_routing` originals), newest first, 50 rows a page
 (`src/web-mail.ts`, `web/routes/index.tsx`). One row per original, so two deliveries of
 one message to two addresses are two rows, each with its own To address and, later, its
-own dispatch outcome. Imported mail is reached by search, which is not implemented.
+own dispatch outcome. Imported mail is reached by [search](#search).
 
 These are the rows the MCP tool `search_emails` returns for
 `archive_source: "email_routing"` with `expand_copies: true`, but the list has its own
@@ -123,7 +124,8 @@ A row, as the server function returns it:
     "category": "security",
     "owner": null,
     "reason": null
-  }
+  },
+  "files": 1
 }
 ```
 
@@ -133,8 +135,11 @@ A row, as the server function returns it:
   identity row while there is no extraction (ADR 0007); each is checked for its type,
   and anything else reads as missing. `preview` is the `mail_previews` row of the
   current extraction ([verification codes](verification-codes.md#storage)), so mail
-  from before 2026-11-11 and mail whose row is not built yet have none. Every text is
-  the sender's: the page writes it as text, never as markup.
+  from before 2026-11-11 and mail whose row is not built yet have none. `files` counts
+  the extraction's attachments a reader sees as files: not the body's own text parts,
+  and not a nameless image with a `Content-ID`, which the HTML shows. A row with files
+  shows a paperclip beside its time, read as "2 attachments". Every text is the
+  sender's: the page writes it as text, never as markup.
 - **Code.** `code` is the verification code of the same `mail_previews` row, or `null`.
   The row shows `display`, the code as the mail wrote it (`L-236213`), with a copy
   button: the copy icon alone, named "Copy code 236213" after `value`, which is what it
@@ -147,11 +152,32 @@ A row, as the server function returns it:
   and reads no table. The outcome needs no `mail:routing` (owner, 2026-12-09 16:44 UTC):
   it names a rule by its ID and gives the classifier's reason code, never a rule's
   expression or the policy text, which stay behind `mail:routing`.
-- **Pages.** "Older mail" links to `/?before=<position>`. A position is the time and
-  ID of the last row of the page before, as base64url JSON
-  (`["2026-12-11T06:30:00.000Z","mail_<id>"]`), and the next page is the mail that sorts
-  after it. Pages are not a snapshot: mail that arrives meanwhile shows on the newest
-  page and moves no older page. A `before` that is text but no such position shows
+- **Scrolling.** The list reads more rows by itself as the screen nears either end (800
+  px ahead), one page of 50 at a time, so it scrolls through all live mail without a
+  page change. The server function's answer carries `older`, the position below its last
+  row, and `newer`, the position above its first row (null when the answer starts at the
+  newest mail or an upward read reached it; a page with nothing below keeps its own
+  position, since the mail above it is still there); `newer: true` reads the 50 rows
+  nearest above a position, from the same index walked upwards. Rows put above the
+  screen move it back by their height, so what was on screen stays there. New mail from
+  a refresh does the same, except at the very top of the list, where it comes into view.
+  A read that fails turns its end into "Older mail could not be loaded. Try again". The
+  owner asked for scrolling both ways on 2026-12-11 at 15:07 UTC
+  ("一覧は上下無限スクロールにして").
+- **Coming back.** The rows the list has read and its place stay in the browser's memory
+  while the app is open, one list (its starting position and "Not notified") at a time.
+  A return to it, by the mail page's back arrow, the browser's Back, or the Mail link,
+  shows those rows at that place and brings them up to date with a fresh read. The mail
+  page's back arrow goes back in the app's history when there is one, else to `/`. The
+  owner asked for the place to be kept on 2026-12-11 at 15:07 UTC. Nothing is kept
+  across a reload, and the Worker keeps nothing.
+- **Pages.** At the bottom of the rows read so far is a link to `/?before=<position>`,
+  which works before the page's script runs; the script reads the rows instead. At the
+  top of a list opened at an older position is "Newer mail", which leads to `/` without
+  the script. A position is the time and ID of a row, as base64url JSON
+  (`["2026-12-11T06:30:00.000Z","mail_<id>"]`), and `before` lists the mail that sorts
+  after it. Pages are not a snapshot: mail that arrives meanwhile shows on top and
+  moves no row below it. A `before` that is text but no such position shows
   "This part of the list is no longer available." with a link to the newest page; a
   `before` that is not text (`?before=123`) is ignored. A position written by hand
   lists the mail older than it, which the same sign-in can read anyway.
@@ -159,12 +185,14 @@ A row, as the server function returns it:
   loaded. Refresh to try again." and the log has `web_mail_list_failed` with the error's
   name. The error itself is not thrown to the screen: its message would be sent to the
   browser, and a catalog or parsing error can quote what it read.
-- **Refreshing.** The newest page reads the list again once a minute while it is on
-  screen and when the window comes back to the front. When that read fails (offline, or
-  the sign-in ended), the rows stay as they are, "updated" keeps the time of the last
-  read, and the next turn tries again. "Refresh" runs the loader: when its call fails,
-  the page shows "The page could not be loaded." with "Try again", which loads the
-  address anew, so an ended sign-in goes through Access again.
+- **Refreshing.** Once the rows reach the newest mail, the list reads its newest page
+  again once a minute while it is on screen and when the window comes back to the front.
+  That page is the truth for the rows it spans: new mail comes on top, mail that left
+  the list (deleted, or notified in "Not notified") leaves, and rows below it stay. When
+  that read fails (offline, or the sign-in ended), the rows stay as they are, "updated"
+  keeps the time of the last read, and the next turn tries again. "Refresh" runs the
+  loader: when its call fails, the page shows "The page could not be loaded." with "Try
+  again", which loads the address anew, so an ended sign-in goes through Access again.
 - **Times.** A row shows the time of day for today, the day for this year and the day
   with its year before that, in the time zone Cloudflare derives from the request's IP
   address (`request.cf.timezone`, UTC without it). The Worker sends that zone and its
@@ -176,7 +204,10 @@ A row, as the server function returns it:
   [mail page](#mail-page), and its `::after` covers the whole row, so a click anywhere
   on the row opens the mail, except on the copy button. With a mouse the icons lie above
   the link for their tooltips, and a click on one follows the link (`Glyph` in
-  `web/mail-parts.tsx`), so no spot of a row is dead.
+  `web/mail-parts.tsx`), so no spot of a row is dead. The header's Search and Refresh
+  and the "All" and "Not notified" pills are each a target of at least 44 px: the pills
+  are drawn 32 px tall and their `::after` reaches 8 px above and below the inside of
+  their border, a target of 46 px.
 - **Not yet.** The date range and To address filters are later roadmap items.
 
 ### Outcome
@@ -269,6 +300,72 @@ failed mail, and mail without an outcome.
   older and imported mail adds nothing. A page with fewer than 51 rows left, which is
   the last one, reads on to the oldest live mail, in one query and without a cap: the
   notified mail older than the oldest mail that was not notified.
+
+## Search
+
+`/search?q=<text>` (`web/routes/search.tsx`, `search` in `src/web-mail.ts`) finds live
+and imported mail. The owner chose it to be the MCP tools' search, words in bodies and
+the `from:`, `subject:` and other operators alike (2026-12-11 15:02 UTC). The list's
+header links to it. The box is a `GET` form to the same address, so a search also works
+before the page's script runs; the script then moves within the app. The router reads
+the other values of an address as JSON where it can; `q` is read and written as the text
+it is (`web/search-params.ts`), so `?q=12345678901234567890` and `?q="subject:x y"` stay
+as typed.
+
+- The text is split into tokens as the MCP search tools split it. A token that starts
+  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:` or `in:` and has a value
+  is an operator ([content search](content-search.md) has their meaning); every
+  other token is a word. Quotes group words and are not searched for, so
+  `"subject:x y"` is the phrase `subject:x y`.
+- With words, the words joined by one space are searched as one phrase, as typed, in
+  bodies and text attachments (`searchMailContent`, at least 3 characters, at most 200),
+  and the operators narrow it. Each row shows the mail's first match on the page as an
+  excerpt, with each place that reads the words marked, ignoring letter case.
+- With operators alone, the headers are searched (`searchMail` with
+  `archive_source: "all"`), and each row shows its preview as the list does.
+- A row is the list's row ([mail list](#mail-list)), with an archive-box icon and the
+  word "Imported" for mail from an import. 30 matches a page; a mail matched by several
+  chunks shows once per page, and copies of one message once (ADR 0004), as the live
+  copy when it is among them, so the row has its outcome and code. A mail matched
+  again on a later page shows again there.
+- Mail fumi sent is left out of both searches (`sent: false` of `searchMailContent`),
+  because the client shows no sent mail yet: sending is part C. `in:sent` finds imported
+  Gmail mail labelled `SENT`.
+- A search that cannot run says why: fewer than 3 characters of words, too long (1,000
+  characters in all), control characters (only an address can carry them), an operator
+  value fumi does not know (`in:trash`, `has:link`), a
+  date not written `YYYY-MM-DD`, or nothing to search. A page position that the search
+  did not give out, or one of another search, says the results are no longer available.
+
+A result, as the server function returns it (`MailSearchResult` in
+`src/web-context.ts`; the rows have the list's fields and these two):
+
+```json
+{
+  "status": "ready",
+  "words": "invoice 4821",
+  "rows": [
+    {
+      "id": "mail_synthetic-import",
+      "receivedAt": "2026-11-01T00:00:00.000Z",
+      "from": "records@example.invalid",
+      "to": null,
+      "subject": "Records",
+      "preview": null,
+      "code": null,
+      "outcome": null,
+      "excerpt": "Copy of INVOICE 4821 for your records.",
+      "imported": true
+    }
+  ],
+  "older": null,
+  "now": 1797000000000,
+  "timeZone": "Asia/Tokyo"
+}
+```
+
+The rows' fields are read in one catalog query for the page's mails (`readMailRows` in
+`src/mail-read.ts`); an ID that two sources share names no mail and is left out.
 
 ## Mail page
 
@@ -675,6 +772,17 @@ The text is English. Colours follow the system's light or dark setting
   positions, that the catalog rows read for a page do not grow with the catalog or with
   the page's depth, the `mail:read` check, a failed catalog read, the request's time
   zone and the text of times.
+- `test/web-mail.test.ts` also checks reading upwards from the last page to the newest
+  (equal times across a page boundary, mail without a time, the narrowed list, a
+  position above the newest row, a refused position) and the files a row counts.
+- `test/web-mail.test.ts` also checks search: the split into words and operators,
+  words found in a body and a text attachment of live and imported mail with one row
+  per mail and its excerpt, operators narrowing words, a search of headers alone and
+  its pages, each reason a search cannot run, refused positions (another search's,
+  a headers search's position for words, too long), the one read of the rows' fields
+  (two sources sharing an ID, an unknown ID), the scope and a failed read.
+  `test/sent-body-search.test.ts` checks that `sent: false` leaves sent mail out and
+  refuses a token of the sent phase.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's
@@ -691,11 +799,19 @@ The text is English. Colours follow the system's light or dark setting
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50 rows
   of 57, the outcome line of nine rows and the words that stay on screen, that the copy
-  button puts the code on the clipboard and says so, the "Not notified" list (its first
-  rows, its second page and back to "All"), "Older mail" and back, a reload of an older
-  page, a `before` that is not text, that mail arriving while the list is open shows
-  when the window comes back to the front, that the rows stay when that read fails, and
-  the message and "Try again" when "Refresh" fails. On the mail page it checks that a
+  button puts the code on the clipboard and says so, that each header control is a
+  44 px target, the "Not notified" list (its first rows, its older rows read by
+  scrolling, still narrowed, and back to "All"), older rows read by scrolling to the end
+  of all 57, a mail opened far down and the return by the back arrow and by the
+  browser's Back to the same rows at the same place, a list opened at an older position
+  reading newer rows above without moving the rows on screen, a `before` that is not
+  text, that mail arriving while the list is open shows on top when the window comes
+  back to the front and leaves again, that the rows stay when that read fails, and
+  the message and "Try again" when "Refresh" fails. On search it checks the list's link
+  to it, the hint of an empty search, a search typed in the box (its address, two rows
+  of live and imported mail, the marked words, the "Imported" icon, the marked place),
+  Japanese words, a search of headers alone, a search that is too short, and results
+  rendered from the address alone opening their mail. On the mail page it checks that a
   click on a row's last line opens it, the outcome line, the body, the copy button, the
   marked place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
   height, its link opening outside the frame, its logo loaded through fumi from a
@@ -703,19 +819,18 @@ The text is English. Colours follow the system's light or dark setting
   tracking image gone and never asked for, the title and the page variable its script
   would have changed, "Text only" and back, its Cc count, its attachments, and a tap on
   one saving it under its Japanese name with its bytes while the page stays), a reload,
-  an
-  ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
-  attribute the browser parses in the frame is on the allow-list, its only links are the
-  allowed ones, its images come only from `data:`, fumi's image route or its attached
-  raster part (not its SVG part), nothing in it runs, the Worker asked for exactly its
-  ten public remote images and none of its tracking ones, and its only reported problems
-  are the policy's refusals of its style sheet's remote image. On the settings screen it
-  checks that a device stored meanwhile shows when the screen is opened again, that the
-  test button then reaches the push service's stand-in, and that an action updates the
-  count. Nothing in `mise run ci` covers the checks of this paragraph. The task fails on
-  a script error, a policy violation, a failed request or sideways scrolling. It is not
-  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  an ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element
+  and attribute the browser parses in the frame is on the allow-list, its only links are
+  the allowed ones, its images come only from `data:`, fumi's image route or its
+  attached raster part (not its SVG part), nothing in it runs, the Worker asked for
+  exactly its ten public remote images and none of its tracking ones, and its only
+  reported problems are the policy's refusals of its style sheet's remote image. On the
+  settings screen it checks that a device stored meanwhile shows when the screen is
+  opened again, that the test button then reaches the push service's stand-in, and that
+  an action updates the count. Nothing in `mise run ci` covers the checks of this
+  paragraph. The task fails on a script error, a policy violation, a failed request or
+  sideways scrolling. It is not part of `mise run ci`: it needs a Chromium
+  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.
