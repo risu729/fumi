@@ -3,6 +3,7 @@ import { htmlAnchors, textLinks } from "../src/link-extraction.ts";
 import { ACTION_STEMS } from "../src/link-policy.ts";
 import {
   extractSignInLinks,
+  readSignInLinks,
   SIGN_IN_ACTION_STEMS,
   SIGN_IN_LINK_LIMITS,
 } from "../src/sign-in-link.ts";
@@ -688,5 +689,69 @@ describe("sign-in links (ADR 0014)", () => {
         [],
       );
     expect(SIGN_IN_ACTION_STEMS).toEqual(expect.arrayContaining([...ACTION_STEMS]));
+  });
+});
+
+describe("candidates for the mail page (owner, 2026-12-11 17:37 UTC)", () => {
+  const url = `https://app.example.com/login/${token}`;
+  const read = (markup: string, subject = "Sign in to Example", plain: string | null = null) =>
+    readSignInLinks(subject, { html: markup, text: plain });
+  it("marks an offered link as offered, with no words", () => {
+    expect(read(`<a href="${url}">Sign in</a>`)).toEqual({
+      links: [{ url, host: "app.example.com" }],
+      candidates: [{ url, host: "app.example.com", label: "sign_in", words: [], offered: true }],
+      crossDevice: null,
+    });
+  });
+  it("keeps a link refused by a word in its URL or around it, with the word", () => {
+    expect(read(`<p>To freeze your account, <a href="${url}">sign in</a>.</p>`)).toEqual({
+      links: [],
+      candidates: [
+        { url, host: "app.example.com", label: "sign_in", words: ["freeze"], offered: false },
+      ],
+      crossDevice: null,
+    });
+    const reset = `https://app.example.com/reset/${token}`;
+    expect(read(`<a href="${reset}">Sign in</a>`).candidates).toEqual([
+      { url: reset, host: "app.example.com", label: "sign_in", words: ["reset"], offered: false },
+    ]);
+  });
+  it("keeps the links of a mail about another device, and names the word", () => {
+    expect(read(`<p>A new device wants to sign in.</p><a href="${url}">Sign in</a>`)).toEqual({
+      links: [],
+      candidates: [{ url, host: "app.example.com", label: "sign_in", words: [], offered: false }],
+      crossDevice: "device",
+    });
+  });
+  it("keeps a link labelled only as a link, after the sign-in ones", () => {
+    const other = `https://app.example.com/l/${otherToken}`;
+    expect(
+      read(`<a href="${other}">${other}</a> <a href="${url}">Sign in</a>`, "ログイン確認メール")
+        .candidates,
+    ).toEqual([
+      { url, host: "app.example.com", label: "sign_in", words: [], offered: true },
+      { url: other, host: "app.example.com", label: "neutral", words: [], offered: false },
+    ]);
+    expect(read("", "ログイン確認メール", `ログインを完了するには\n${url}\n`).candidates).toEqual([
+      { url, host: "app.example.com", label: "neutral", words: [], offered: false },
+    ]);
+  });
+  it.each([
+    `<a href="URL">This wasn't me</a>`,
+    `<a href="URL">Reset your password</a>`,
+    `<a href="URL">Sign in</a><a href="URL">Not you?</a>`,
+    `<a href="URL"><img src="https://cdn.example.com/this-wasnt-me.png" alt="Sign in"></a>`,
+    `<a href="URL">View details</a>`,
+    `<a href="https://app.example.com/login">Sign in</a>`,
+    `<a href="http://app.example.com/login/${token}">Sign in</a>`,
+  ])("never keeps a link whose own labels refuse it or that cannot be offered: %s", (markup) => {
+    expect(read(markup.replaceAll("URL", url)).candidates).toEqual([]);
+  });
+  it("keeps nothing without sign-in wording in the subject", () => {
+    expect(read(`<a href="${url}">Sign in</a>`, "Weekly digest")).toEqual({
+      links: [],
+      candidates: [],
+      crossDevice: null,
+    });
   });
 });

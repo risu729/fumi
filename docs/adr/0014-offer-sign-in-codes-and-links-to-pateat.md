@@ -261,3 +261,30 @@ Measured with an approximation of the rule over the 557 live mails of the period
 subject has sign-in, link or code wording: 7 mails offered a link before, 17 after (the
 10 Anthropic mails added, links to `claude.ai` and `platform.claude.com`), and no other
 link. See [sign-in links](../sign-in-links.md).
+
+## Amendment 2026-12-11: sign-in links in the owner's web client
+
+Accepted by the owner: asked at 16:03 UTC ("magic linkもコピー or
+開くできるようにして"), answered at 16:13-17:37 UTC and approved at 17:38 UTC (card "v2
+で進める"). The design was reviewed by an independent subagent before it went to the
+owner. Besides owners granted `signIn`, the owner's own web client now shows sign-in
+links:
+
+- **The list** shows the strict rule's link when the mail has exactly one, fumi's own
+  DKIM check verifies the From domain on the routed original, and the signed `To` holds
+  the envelope recipient. It is kept in D1 only until the link expires, not about 15
+  minutes as in decision 9: the owner, not an automated owner, taps it.
+- **The mail page** also shows the looser candidates of
+  [sign-in links](../sign-in-links.md#in-the-web-client), with the exclusion or
+  cross-device word as a warning, and an unverified sender as a warning (owner, 17:36
+  and 17:37 UTC: the strict rule is too strict for a page the owner reads).
+- **Expiry.** The link is shown until the expiry the mail states (fixed patterns), then
+  15 minutes as expired without Open or Copy, then not at all; with no stated expiry,
+  30 minutes after receipt (owner, 16:20 UTC). The time since receipt is shown small.
+- Shown whether or not an owner lane handled the mail: an owner's use may have failed
+  (owner, 16:18 UTC).
+
+Measured over 300 live mails of 2026-11-11 to 2026-12-11 with sign-in wording in the
+subject: 14 had a link with a sign-in label, none of which an exclusion or cross-device
+word refused; the other links were labelled "this wasn't me", "reset your password",
+"reactivate your account" or "remove", or only with the URL (one sender, 3 mails).

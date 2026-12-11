@@ -136,6 +136,50 @@ arrived, and must never open one for a mail it did not expect.
 Links come from mail only. An SMS sender is unauthenticated, so there is no domain to
 check a link against.
 
+## In the web client
+
+The owner asked (2026-12-11 16:03 UTC) that the web client let them open or copy a
+sign-in link, and approved the design at 17:38 UTC (see the
+[ADR 0014 amendment](adr/0014-offer-sign-in-codes-and-links-to-pateat.md#amendment-2026-12-11-sign-in-links-in-the-owners-web-client)).
+`readSignInLinks` returns the strict `links` above and, for the mail page,
+`candidates`:
+
+```json
+{
+  "links": [],
+  "candidates": [
+    {
+      "url": "https://app.example.com/login/a1a1a1a1a1a1a1a1a1a1",
+      "host": "app.example.com",
+      "label": "sign_in",
+      "words": ["freeze"],
+      "offered": false
+    }
+  ],
+  "crossDevice": null
+}
+```
+
+- A candidate is a URL that passes rules 1, 3, 4 and 8 and whose labels are a sign-in
+  phrase or neutral (`label` `sign_in` or `neutral`: "Click here", `こちら`, the URL
+  itself, a text URL alone on its line). Exclusion words in its URL or the text around
+  it, and the mail-wide cross-device words, do not remove it: they are reported in
+  `words` and `crossDevice` for the page to show as a warning (owner, 17:37 UTC: "除外
+  後も同様"). A URL that any occurrence labels with an exclusion word ("This wasn't
+  me", "Reset your password"), or whose labels cannot be read, is never a candidate.
+- At most three, sign-in labels first. `offered` marks the one the strict rule offers.
+- The strict `links` are what the mail list shows and owners are offered.
+
+`linkLifetimeMinutes` (`src/link-expiry.ts`) reads how long the link is valid from the
+first 8,000 characters of the text, with fixed patterns: "This link expires in 10
+minutes", "valid for 1 hour", `有効期限は30分`, `60分以内`. The shortest stated wins,
+capped at 24 hours; `null` when the mail states none. The page shows a link until then,
+then for 15 minutes as expired without Open or Copy, then not at all; with no lifetime,
+for 30 minutes after receipt and then not at all (owner, 16:20 UTC).
+
+Status: both functions are implemented and tested; the storage and the pages that use
+them follow.
+
 ## Evaluation
 
 After the secure-link, fragment and notice changes (2026-12-11, owner 16:18 UTC), over
