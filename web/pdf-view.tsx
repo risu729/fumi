@@ -2,11 +2,12 @@
 // (owner, 2026-12-11 15:16 UTC). PDF.js is loaded only in the browser, and only when a
 // mail has a PDF (web/pdf.ts).
 import { useEffect, useRef, useState } from "react";
-import type { drawPage as DrawPage, PDFDocumentProxy } from "./pdf.ts";
+import type { drawPage as DrawPage, PDFDocumentProxy, pageSize as PageSize } from "./pdf.ts";
 
 interface Loaded {
   document: PDFDocumentProxy;
   drawPage: typeof DrawPage;
+  pageSize: typeof PageSize;
 }
 
 /** The PDFs of the open mail, read once each for its tile and its viewer. */
@@ -16,9 +17,10 @@ function load(path: string): Promise<Loaded> {
   let entry = open.get(path);
   if (!entry) {
     const stop = new AbortController();
-    const loaded = import("./pdf.ts").then(async ({ openPdf, drawPage }) => ({
+    const loaded = import("./pdf.ts").then(async ({ openPdf, drawPage, pageSize }) => ({
       document: await openPdf(path, stop.signal),
       drawPage,
+      pageSize,
     }));
     entry = { loaded, stop };
     open.set(path, entry);
@@ -61,44 +63,76 @@ export function usePdf(path: string | null): PdfState {
 }
 
 /**
- * Page `number` of a PDF on a canvas, drawn at the width its box gives it once it is
- * near the screen. `fit` keeps it inside its box (a tile); otherwise it is as wide as
- * its box (the viewer).
+ * Page `number` of a PDF on a canvas. It is drawn, at the width its box gives it, when it
+ * comes within 400 px of what its scroll box (`data-pdf-scroll`) or the window shows, and
+ * emptied again when it is 2,000 px away, so a long PDF holds only the pages near the
+ * screen. `fit` keeps it inside its box (a tile); otherwise it is as wide as its box (the
+ * viewer) and keeps its height while empty.
  */
-export function PdfPage(props: { loaded: Loaded; number: number; fit?: boolean }) {
+export function PdfPage({
+  loaded,
+  number,
+  fit,
+}: {
+  loaded: Loaded;
+  number: number;
+  fit?: boolean;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [drawn, setDrawn] = useState(false);
   useEffect(() => {
     const element = canvas.current;
     const box = element?.parentElement;
     if (!element || !box) return;
-    let done = false;
-    const observer = new IntersectionObserver(
+    const root = element.closest("[data-pdf-scroll]");
+    let drawing: ReturnType<Loaded["drawPage"]> | null = null;
+    let stopped = false;
+    // The page's own proportions, so the list does not jump while pages are drawn.
+    loaded
+      .pageSize(loaded.document, number)
+      .then(({ width, height }) => {
+        if (!stopped) element.style.aspectRatio = `${width} / ${height}`;
+        return undefined;
+      })
+      .catch(() => {});
+    const near = new IntersectionObserver(
       (entries) => {
-        if (done || !entries.some((entry) => entry.isIntersecting)) return;
-        done = true;
-        observer.disconnect();
-        props.loaded.drawPage(props.loaded.document, props.number, element, box.clientWidth).then(
-          () => setDrawn(true),
-          () => {},
-        );
+        if (drawing || !entries.some((entry) => entry.isIntersecting)) return;
+        // The tile's button pads the page inside its box.
+        const style = getComputedStyle(box);
+        const width =
+          box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        drawing = loaded.drawPage(loaded.document, number, element, width);
+        // A page PDF.js cannot draw, or a drawing cancelled, stays blank.
+        drawing.done.catch(() => {});
       },
-      { rootMargin: "400px" },
+      { root, rootMargin: "400px" },
     );
-    observer.observe(box);
+    const far = new IntersectionObserver(
+      (entries) => {
+        if (!drawing || entries.some((entry) => entry.isIntersecting)) return;
+        drawing.cancel();
+        drawing = null;
+        // An empty canvas frees its pixels.
+        element.width = 0;
+        element.height = 0;
+      },
+      { root, rootMargin: "2000px" },
+    );
+    near.observe(box);
+    far.observe(box);
     return () => {
-      done = true;
-      observer.disconnect();
+      stopped = true;
+      near.disconnect();
+      far.disconnect();
+      drawing?.cancel();
     };
-  }, [props.loaded, props.number]);
+  }, [loaded, number]);
   return (
     <canvas
       ref={canvas}
       aria-hidden="true"
       className={
-        props.fit
-          ? "h-auto max-h-full w-auto max-w-full bg-white"
-          : `block h-auto w-full bg-white ${drawn ? "" : "aspect-[1/1.414]"}`
+        fit ? "h-auto max-h-full w-auto max-w-full bg-white" : "block h-auto w-full bg-white"
       }
     />
   );

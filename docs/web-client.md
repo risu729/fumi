@@ -43,7 +43,7 @@ to the web client:
 | `/api/web/mail/<id>/html`, `…/image/<key>`, `…/inline/<index>`, `…/attachment/<index>`, `…/pdf/<index>` | A mail's cleaned HTML for its frame, its remote images, its attached images, its attachments and the bytes of its PDFs for PDF.js: see [Mail HTML](#mail-html) and [Mail page](#mail-page). |
 | another `/api/web/…` path | `404 not_found` |
 | not `GET` or `HEAD` | `405 method_not_allowed` |
-| a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable`. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
+| a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable` and `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'`, the policy of PDF.js's worker, which a worker takes from its own response and not from the page. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
 | anything else | The page, rendered by TanStack Start on the Worker. `Cache-Control: no-store` and the Content Security Policy below. A path with no route is Start's 404 page. A request whose `Accept` header excludes HTML gets Start's `406`. |
 
 Start decodes a path before it looks for a server function, so `/%61pi/web/fn/…` is a
@@ -429,17 +429,22 @@ outcome.
   (`/assets/pdf.worker.min-<hash>.mjs`) and draws each page on a canvas: the tile shows
   page 1 inside its box, and a tap opens the pages one below the other over the window,
   as wide as it allows up to 900 px, each drawn when it comes within 400 px of the
-  screen, at most 100 (`PDF_PAGES`; a longer PDF says how many are shown). A PDF PDF.js
-  cannot read (not a PDF, or one with a password) is shown as a file. PDF.js runs no
-  script of the PDF and keeps no links: this build has no scripting, its script engine
-  (`quickjs-eval.wasm`) is not copied, and nothing but the canvas reaches the page. Its
+  viewer's visible area and emptied again when it is more than 2,000 px away, at most
+  100 (`PDF_PAGES`; a longer PDF says how many are shown). A page's canvas holds at most
+  2048 × 2048 pixels (`MAX_CANVAS_PIXELS` in `web/pdf.ts`): a larger page is drawn less
+  sharp, not past the browser's canvas limit. A PDF PDF.js cannot read (not a PDF, or
+  one with a password) is shown as a file. PDF.js runs no script of the PDF and keeps no
+  links: fumi never loads PDF.js's scripting module (`pdf.sandbox.mjs`), its script
+  engine (`quickjs-eval.wasm`) is not copied, and nothing but the canvas reaches the
+  page; `test/web-screens.mjs` opens a PDF that asks to run script, launch a program and
+  follow a `javascript:` link over the whole page, and a tap on it does nothing. Its
   data files are copied by `vite.config.ts` from the package into
   `/assets/pdfjs-<version>/` (CMaps, which Japanese PDFs that name a predefined CMap
   need, the standard fonts, the JPEG 2000, JBIG2 and colour decoders as `.wasm`, and a
-  colour profile, with their licences), about 4 MB, read only when a PDF needs one.
-  Leaving the mail ends the reads and frees the documents. The route answers only `GET`
-  (405 otherwise) with `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and
-  `X-Requested-With: XMLHttpRequest`, a script's request that a link, frame, image,
+  colour profile, with their licences), about 2.4 MB in 196 files, read only when a PDF
+  needs one. Leaving the mail ends the reads and frees the documents. The route answers
+  only `GET` (405 otherwise) with `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty`
+  and `X-Requested-With: XMLHttpRequest`, a script's request that a link, frame, image,
   embed or other site cannot send (403), under `mail:read` (403), for such a part (404
   otherwise). It streams the stored bytes as `application/pdf` with
   `Content-Disposition: attachment`,

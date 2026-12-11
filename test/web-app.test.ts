@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
 import { digest } from "../src/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail-image.ts";
+import { MAIL_PAGE_LIMITS } from "../src/mail-read.ts";
 import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
 import { getSession } from "../web/session.ts";
@@ -999,9 +1000,12 @@ describe("web client", () => {
         part(0, {}),
         // A file of no declared type, named as a PDF.
         part(1, { mimeType: "application/octet-stream", filename: "scan.PDF" }),
-        // Not drawn as a PDF: another type, a body text part.
+        // Not drawn as a PDF: another type, a body text part, recorded too large.
         part(2, { mimeType: "text/html", filename: "statement.pdf" }),
         part(3, { representation: "mime-body-text-part" }),
+        part(4, { size: MAIL_PAGE_LIMITS.pdfBytes + 1 }),
+        // The older name of the type.
+        part(5, { mimeType: "application/x-pdf" }),
       ],
     });
     const path = "/api/web/mail/mail_synthetic-pdf/pdf/0";
@@ -1022,6 +1026,11 @@ describe("web client", () => {
       headers: scriptCall,
     });
     expect(named.response.status).toBe(200);
+    const older = await send("/api/web/mail/mail_synthetic-pdf/pdf/5", {
+      as: "reader",
+      headers: scriptCall,
+    });
+    expect(older.response.status).toBe(200);
     // Only a script's same-origin request, under mail:read, after sign-in.
     const link = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate" };
     for (const headers of [
@@ -1048,6 +1057,7 @@ describe("web client", () => {
       "/api/web/mail/mail_synthetic-pdf/pdf/2",
       "/api/web/mail/mail_synthetic-pdf/pdf/3",
       "/api/web/mail/mail_synthetic-pdf/pdf/4",
+      "/api/web/mail/mail_synthetic-pdf/pdf/6",
       "/api/web/mail/mail_synthetic-pdf/pdf/00",
       "/api/web/mail/mail_synthetic-absent/pdf/0",
       "/api/web/mail/mail_synthetic-pdf/%70df/0",
@@ -1056,6 +1066,11 @@ describe("web client", () => {
       const refused = await send(absent, { as: "reader", headers: scriptCall });
       expect([absent, refused.response.status]).toEqual([absent, 404]);
     }
+    // Not from an extraction that is no longer current.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE archive_sources SET raw_state='missing' WHERE external_id='synthetic-pdf'",
+    ).run();
+    expect((await send(path, { as: "reader", headers: scriptCall })).response.status).toBe(404);
   });
 
   it("serves files with cache headers that fit their names", async () => {
@@ -1065,6 +1080,10 @@ describe("web client", () => {
       "private, max-age=31536000, immutable",
     );
     expect(hashed.response.headers.get("x-content-type-options")).toBe("nosniff");
+    // A worker among the files runs under this policy, not the page's.
+    expect(hashed.response.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
+    );
     const named = await Promise.all(
       ["/sw.js", "/manifest.webmanifest"].map(async (path) => send(path, { as: "reader" })),
     );
@@ -1073,6 +1092,10 @@ describe("web client", () => {
     ).toEqual([
       [200, "no-cache"],
       [200, "no-cache"],
+    ]);
+    expect(named.map(({ response }) => response.headers.get("content-security-policy"))).toEqual([
+      null,
+      null,
     ]);
     expect((await send("/sw.js", { as: "reader", method: "POST" })).text).toBe(
       '{"error":{"code":"method_not_allowed"}}',

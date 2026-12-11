@@ -348,6 +348,7 @@ function PdfPages({ path, name }: { path: string; name: string }) {
     <div
       role="document"
       aria-label={name}
+      data-pdf-scroll
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4"
     >
       <ol className="mx-auto flex max-w-[900px] flex-col gap-3">

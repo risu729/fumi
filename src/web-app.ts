@@ -120,6 +120,9 @@ async function mailAttachment(
   return attachmentResponse(downloadName(file.filename, index), file.size, file.body);
 }
 
+/** The policy of the files under `/assets/`, for the workers among them. */
+const ASSET_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
+
 /** One PDF attachment of a mail, for PDF.js in its page to draw, under `mail:read`. */
 async function mailPdf(
   request: Request,
@@ -235,6 +238,13 @@ export async function handleWeb(
         pathname.startsWith("/assets/") && (file.ok || file.status === 304)
           ? "private, max-age=31536000, immutable"
           : "no-cache",
+      // A worker started from a file runs under the policy of the file's own response,
+      // not the page's: PDF.js's worker, which parses a sender's PDF, may load only
+      // fumi's files and compile their WebAssembly. A script or style the page loads
+      // ignores this header.
+      ...(pathname.startsWith("/assets/") && {
+        "Content-Security-Policy": ASSET_POLICY,
+      }),
     });
 
   return withHeaders(await start.fetch(request, { context }), {
