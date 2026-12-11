@@ -2774,7 +2774,7 @@ describe("exclusive owner offers at ingress (ADR 0011)", () => {
       status: "offered",
       result: "handled",
       sends: 1,
-      firstRoundAt: clock,
+      firstSentAt: clock,
     });
     expect(owner.requests).toHaveLength(1);
     const request = owner.requests[0]!;
@@ -2820,7 +2820,7 @@ describe("exclusive owner offers at ingress (ADR 0011)", () => {
       status: "offered",
       result: "retry",
       sends: 3,
-      firstRoundAt: start,
+      firstSentAt: start,
     });
     expect(waits).toEqual([1000, 2000]);
     expect(owner.requests).toHaveLength(3);
@@ -3019,6 +3019,34 @@ describe("exclusive owner offers at ingress (ADR 0011)", () => {
     expect(owner.requests[1]!.requestSha256).toBe(owner.requests[0]!.requestSha256);
     expect(sent).toHaveLength(0);
     expect(await jobRow(item.rawKey)).toMatchObject({ state: "complete" });
+  });
+
+  it("notifies a MIME failure after a sent ingress offer ends in a decline", async () => {
+    const config = await withOwner(artifact(), fields);
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    const item = await unextracted();
+    const owner = service("retryable_error");
+    const sent: string[] = [];
+    const run: RoutingDispatchRuntime = {
+      ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+        sent.push(await request.text());
+        return new Response(null, { status: 200 });
+      }),
+    };
+    run.transport = { ...run.transport!, rpcServices: { owner: owner.binding } };
+    sleeping(run);
+    await offer(item.rawKey, run, { deadline: clock });
+    await processing(item.rawKey, "failed");
+    owner.setOffer("not_applicable");
+    clock += 1000;
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect(owner.requests).toHaveLength(2);
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!)).toMatchObject({
+      classification: { evidenceCode: "extraction_failed" },
+    });
   });
 
   it("starts no offer after the deadline", async () => {

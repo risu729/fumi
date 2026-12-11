@@ -58,10 +58,12 @@ Date: 2026-12-11
 - **Faster owner retries.** A guaranteed no-effect owner answer is retried after 1, 2
   and 4 seconds (offers at 0, 1, 3 and 7 seconds), at ingress and in the Workflow hook,
   instead of 2 and 4 seconds and then the repair cadence. The fifth and last offer of
-  the attempt budget waits 60 seconds, past the owner's window, so an owner that stays
-  busy ends with a durable `not_applicable` and ordinary routing rather than an
-  exhausted budget, which holds the source. A sent ingress offer is also retried before
-  a MIME failure of the same message is notified.
+  the attempt budget is due 60 seconds later and is sent by the next Cron pass, past the
+  owner's window, so an owner whose code request has expired by then ends with a durable
+  `not_applicable` and ordinary routing. An owner that still answers `retryable_error`
+  exhausts the budget and the source is held as `dead`, as before; treating an exhausted
+  no-effect owner as a decline would be a separate decision. A sent ingress offer is
+  also retried before a MIME failure of the same message is notified.
 - **The email result never depends on it.** The work runs in `ctx.waitUntil` after
   delivery and archival; messages over 256 KiB are not decoded for it; every failure
   leaves the message to the Workflow.
@@ -84,9 +86,10 @@ commits do not race.
 
 - An owner no longer waits for Workflow queueing, catalog registration or MIME
   extraction. A Workflow backlog no longer delays it; D1 and the owner's RPC still do.
-- The email event's background work now includes up to five owner RPC calls and the
-  catalog commit for matching mail. Non-matching mail costs one R2 read of the dispatch
-  configuration and one MIME decode of at most 256 KiB.
+- The email event's background work now includes at most four RPC calls per matching
+  owner (more when several owners match and decline) and the catalog commit for matching
+  mail. Non-matching mail costs one R2 read of the dispatch configuration and one MIME
+  decode of at most 256 KiB.
 - An owner can see a body decoded by a plain parse of the original rather than the
   bounded extraction's text. Both use postal-mime with the same nesting, header and
   part limits.

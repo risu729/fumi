@@ -22,21 +22,23 @@ not wait for the five-minute scheduled sweep. This targeted path evaluates the b
 CEL router against the current source directly, independently of shadow-row persistence.
 It reads that one source by its key, so a hook call costs a few D1 rows whatever the
 catalog size; a filter of the form `? IS NULL OR e.raw_key=?` could not use the key and
-read every extraction for each call.
-It uses the same durable leases and outbox as `repairRoutingDispatch(env, runtime)`, the
-bounded Cron repair path. Between full passes at the
-[scan cadence](processing-workflows.md#scheduled-scan-cadence), which a new
+read every extraction for each call. It uses the same durable leases and outbox as
+`repairRoutingDispatch(env, runtime)`, the bounded Cron repair path. Between full passes
+at the [scan cadence](processing-workflows.md#scheduled-scan-cadence), which a new
 configuration revision also starts, Cron reads only the `waiting` and `held` jobs that
 are due. A guaranteed-no-effect owner answer (`retryable_error`, or `not_found` from a
 status query) is retried after 1, 2 and 4 seconds, inside an OTP owner's sixty-second
-window, and the fifth and last offer of the budget after 60 more seconds, past it: an
-owner that stays busy then declines durably and ordinary routing goes ahead, instead of
-the budget running out inside the window and holding the source as `dead`. Other lanes
-keep their backoff. The hook waits in place for a retry that is due within four
-seconds, and for up to four seconds when another pass holds the source's lease, at
-most four times. Neither helper starts a detached promise; the only background work is
-the email handler's offer at ingress, below, which runs in the email event's
-`ctx.waitUntil`.
+window. The fifth and last offer of the budget is due 60 seconds later, past the window,
+and goes out from the next Cron pass after that. An owner whose code request has expired
+by then declines durably and ordinary routing goes ahead, instead of the budget running
+out inside the window. An owner that still answers `retryable_error` to the fifth offer
+exhausts the budget, and the source is held as `dead`, as before. Other lanes keep their
+backoff. The hook waits in place for a retry that is due within four seconds, and for up
+to four seconds when another pass holds the source's lease, at most four times. Neither
+helper starts a promise of its own; the only background work is the email handler's
+offer at ingress, below, which runs in the email event's `ctx.waitUntil`. There, a
+preparation that outlives its 5-second bound is no longer awaited but can still run
+until its next deadline check, and commits nothing after it.
 
 ### Owner offers at ingress
 
@@ -54,7 +56,8 @@ the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it
 - **Catalog first.** A matching message is catalogued with `indexArchiveSource` (up to
   three tries when another commit changed the catalog revision) before the Workflow is
   requested, so the two catalog commits do not race; the Workflow is requested at the
-  latest 5 seconds after this preparation starts, and then runs alongside the offer.
+  latest 5 seconds after this preparation starts, and then runs alongside the offer. A
+  preparation past that bound starts no further catalog commit.
   Like the extraction, input that does not start with a header line is not decoded. The
   offer then needs the live `archive_sources` row (`email_routing`, `notify_events=1`,
   original present) holding the SHA-256 of the decoded bytes; its `receipt_snapshot`
@@ -78,12 +81,16 @@ the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it
   same original bytes. An ingress row that was never claimed is rebuilt from the
   extraction. Rules, the classifier and notifications run only there. When the
   message's MIME processing fails instead, a sent ingress offer that may still be
-  retried is retried from its frozen body before the failure notification, and only a
-  durable decline lets that notification go.
+  retried (`retry` or `revoked`) is retried from its frozen body before the failure
+  notification, whatever the current rules and adoptions say: the operation already
+  reached the owner. A durable decline lets the notification go; a `handled`,
+  uncertain or exhausted owner stops it as in the extracted path. A message with no
+  such ingress row is notified as before.
 - **Logs.** One `owner_ingress` line for each message an owner rule matched: a fixed
-  status (`offered`, `busy`, `inactive`, `not_live`, `input_unavailable`, `late`, or
-  `deferred` on an error), the owner lane result, the offers sent (`sends`), and
-  `firstOfferMs` and `elapsedMs` since receipt; no mail content.
+  status (`offered`, `busy`, `inactive`, `not_live`, `no_owner`, `input_unavailable`,
+  `late`, or `deferred` when the preparation timed out or anything threw), the owner
+  lane result, the offers sent (`sends`), and `firstOfferMs` and `elapsedMs` since
+  receipt; no mail content.
 
 Live sources (`source_kind=email_routing`, `notify_events=1`, a present original) enter
 the path at their MIME outcome: a complete current extraction with a matching

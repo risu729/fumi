@@ -180,7 +180,7 @@ afterEach(() => {
 });
 
 describe("exclusive owner offer from the email handler (ADR 0011)", () => {
-  it("catalogues a matching message and offers it from the original bytes before the Workflow starts", async () => {
+  it("catalogues a matching message, then requests the Workflow and offers it from the original bytes", async () => {
     const log = vi.spyOn(console, "log");
     const target = owner(async () => "handled");
     const { incoming, createBatch } = await run(mime(), target.service);
@@ -235,13 +235,23 @@ describe("exclusive owner offer from the email handler (ADR 0011)", () => {
     expect(JSON.stringify(error.mock.calls)).not.toMatch(/private owner/);
   });
 
-  it("leaves unmatched and oversized mail to the Workflow without cataloguing it", async () => {
+  it("does not decode input without a header line", async () => {
     const target = owner(async () => "handled");
-    await run(mime("unrelated subject"), target.service);
-    const padding = "x".repeat(INGRESS_OWNER_LIMITS.rawBytes);
-    const { createBatch } = await run(mime(SUBJECT, padding), target.service);
+    const body = new TextEncoder().encode(`\r\n${new TextDecoder().decode(mime())}`);
+    const { createBatch } = await run(body, target.service);
     expect(target.requests).toHaveLength(0);
     expect(createBatch).toHaveBeenCalledOnce();
+    expect(await storedSource()).toBeNull();
+  });
+
+  it("leaves unmatched and oversized mail to the Workflow without cataloguing it", async () => {
+    const target = owner(async () => "handled");
+    const unmatched = await run(mime("unrelated subject"), target.service);
+    const padding = "x".repeat(INGRESS_OWNER_LIMITS.rawBytes);
+    const oversized = await run(mime(SUBJECT, padding), target.service);
+    expect(target.requests).toHaveLength(0);
+    expect(unmatched.createBatch).toHaveBeenCalledOnce();
+    expect(oversized.createBatch).toHaveBeenCalledOnce();
     expect(await storedSource()).toBeNull();
   });
 });

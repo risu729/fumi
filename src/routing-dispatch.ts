@@ -1821,12 +1821,13 @@ export async function repairRoutingDispatch(
 /** The longest a hook waits in place for one retry to come due: an owner's quick retries
  * and a strict adapter's first backoffs, not a webhook's minutes. */
 const RETRY_WAIT_LIMIT = 4000;
-/** The earliest due time of a retryable offer of this source, or null. */
-async function dueRetry(db: Session, rawKey: string): Promise<number | null> {
+/** The earliest due time of a retryable offer of this source (or of one operation), or
+ * null. */
+async function dueRetry(db: Session, rawKey: string, operationId?: string): Promise<number | null> {
   const row = await db
     .prepare(`SELECT MIN(next_attempt_at) AS due FROM routing_dispatch_outbox WHERE raw_key=?
-    AND state='retry' AND attempts<?`)
-    .bind(rawKey, MAX_ATTEMPTS)
+    AND state='retry' AND attempts<? AND (? IS NULL OR operation_id=?)`)
+    .bind(rawKey, MAX_ATTEMPTS, operationId ?? null, operationId ?? null)
     .first<{ due: number | null }>();
   return row?.due ?? null;
 }
@@ -1847,17 +1848,22 @@ export async function dispatchRoutingSource(
   for (let retries = 0; retries < MAX_ATTEMPTS - 1; retries++) {
     if (result.status !== "complete") break;
     const db = env.MAIL_CATALOG.withSession("first-primary");
-    const now = runtime.now?.() ?? Date.now();
-    // oxlint-disable-next-line no-await-in-loop -- At most four brief waits after guaranteed no-effect answers or a held lease.
-    const due = await dueRetry(db, rawKey);
-    let wait = due === null ? null : due - now;
-    if (wait === null && result.processed === 0) {
-      // oxlint-disable-next-line no-await-in-loop -- Only when this pass found the source leased.
-      const leased = await db
-        .prepare("SELECT 1 FROM routing_dispatch_jobs WHERE raw_key=? AND lease_until>?")
+    let wait: number | null;
+    if (result.processed === 0) {
+      // This pass routed nothing. Only a source held by a short lease, such as the email
+      // handler's offer at ingress, is worth waiting for; a Cron classification's lease
+      // is not, and neither is a retry row no current pass picks up.
+      // oxlint-disable-next-line no-await-in-loop -- Only when this pass routed nothing.
+      const lease = await db
+        .prepare("SELECT lease_until FROM routing_dispatch_jobs WHERE raw_key=? AND lease_until>?")
         .bind(rawKey, Date.now())
-        .first();
-      if (leased) wait = RETRY_WAIT_LIMIT;
+        .first<{ lease_until: number }>();
+      const left = lease ? lease.lease_until - Date.now() : null;
+      wait = left !== null && left <= INGRESS_LEASE ? Math.min(left, RETRY_WAIT_LIMIT) : null;
+    } else {
+      // oxlint-disable-next-line no-await-in-loop -- At most four brief waits after guaranteed no-effect answers.
+      const due = await dueRetry(db, rawKey);
+      wait = due === null ? null : due - (runtime.now?.() ?? Date.now());
     }
     if (wait === null || wait > RETRY_WAIT_LIMIT) break;
     // oxlint-disable-next-line no-await-in-loop -- Each wait is at most four seconds, with no detached work.
@@ -1900,9 +1906,10 @@ export type IngressOwnerResult =
   | {
       status: "offered";
       result: Outbox["state"] | "held";
-      /** Offers this call sent, and when its first round started (epoch milliseconds). */
+      /** Offers this call sent, and when the round that sent the first one started (epoch
+       * milliseconds, 0 when none was sent). */
       sends: number;
-      firstRoundAt: number;
+      firstSentAt: number;
     };
 
 /** One owner offer of a source at ingress, under the source's job lease: the lane state
@@ -2046,14 +2053,15 @@ export async function offerOwnerAtIngress(
     envelope: trustedEnvelope(row),
     ingressText: input.text,
   };
+  let rounds = 0;
   let sends = 0;
-  let firstRoundAt = 0;
+  let firstSentAt = 0;
   let state: Outbox["state"] | "held" = "not_applicable";
   const done = (result: Outbox["state"] | "held"): IngressOwnerResult => ({
     status: "offered",
     result,
     sends,
-    firstRoundAt,
+    firstSentAt,
   });
   // Owners in priority order, as routeOne offers them: only a durable `not_applicable`
   // moves on to the next one.
@@ -2065,19 +2073,24 @@ export async function offerOwnerAtIngress(
       (fields.includes("text") && input.text === null) ||
       (fields.includes("envelope") && (!item.envelope || !item.receivedAt))
     )
-      return firstRoundAt ? done(state) : { status: "input_unavailable" };
+      return rounds ? done(state) : { status: "input_unavailable" };
+    const operationId = await routingOperationId(item.rawKey, `owner:${match.candidate.pluginId}`);
     for (;;) {
       const now = runtime.now?.() ?? Date.now();
-      if (now > input.deadline) return firstRoundAt ? done(state) : { status: "late" };
-      firstRoundAt ||= now;
+      if (now > input.deadline) return rounds ? done(state) : { status: "late" };
       // oxlint-disable-next-line no-await-in-loop -- One offer per round; a retry waits for its due time.
       const round = await ingressRound(env, db, config, item, match, runtime);
-      if (round === "busy") return firstRoundAt === now ? { status: "busy" } : done(state);
+      // Another pass holds the source: it carries on from the recorded state.
+      if (round === "busy") return rounds ? done(state) : { status: "busy" };
+      rounds++;
       state = round.state;
-      if (round.sent) sends++;
+      if (round.sent) {
+        sends++;
+        firstSentAt ||= now;
+      }
       if (state !== "retry") break;
-      // oxlint-disable-next-line no-await-in-loop -- The due time the retry recorded.
-      const due = await dueRetry(db, item.rawKey);
+      // oxlint-disable-next-line no-await-in-loop -- The due time this owner's retry recorded.
+      const due = await dueRetry(db, item.rawKey, operationId);
       if (due === null || due > input.deadline) return done(state);
       // oxlint-disable-next-line no-await-in-loop -- Bounded by the deadline and the attempt budget.
       await (runtime.sleep ?? sleep)(Math.max(0, due - (runtime.now?.() ?? Date.now())));

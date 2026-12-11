@@ -145,9 +145,12 @@ async function afterStore(
   owner: { bytes: Uint8Array; rawSha256: string } | null,
 ): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // A preparation that outlives its bound commits nothing more: the Workflow's own catalog
+  // commit must not race with it.
+  const deadline = Date.now() + INGRESS_OWNER_LIMITS.prepareMs;
   const prepared = owner
     ? await Promise.race([
-        prepareOwnerOffer(env, rawKey, owner.bytes).catch(() => null),
+        prepareOwnerOffer(env, rawKey, owner.bytes, deadline).catch(() => null),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), INGRESS_OWNER_LIMITS.prepareMs);
         }),
@@ -166,14 +169,14 @@ async function afterStore(
         receivedAt,
       });
       // Latency evidence: fixed states and milliseconds since receipt, no mail content.
-      const { firstRoundAt, ...outcome } =
-        offered.status === "offered" ? offered : { ...offered, firstRoundAt: 0 };
+      const { firstSentAt, ...outcome } =
+        offered.status === "offered" ? offered : { ...offered, firstSentAt: 0 };
       console.log(
         JSON.stringify({
           event: "owner_ingress",
           ingestId,
           ...outcome,
-          ...(firstRoundAt ? { firstOfferMs: firstRoundAt - received } : {}),
+          ...(firstSentAt ? { firstOfferMs: firstSentAt - received } : {}),
           elapsedMs: Date.now() - received,
         }),
       );

@@ -47,7 +47,8 @@ export type PreparedOwnerOffer =
         | "invalid_mime"
         | "no_match"
         | "text_unavailable"
-        | "catalog_unavailable";
+        | "catalog_unavailable"
+        | "late";
     };
 
 const encoder = new TextEncoder();
@@ -62,6 +63,8 @@ export async function prepareOwnerOffer(
   env: Env,
   rawKey: string,
   bytes: Uint8Array,
+  /** No catalog commit starts after this instant (epoch milliseconds). */
+  deadline = Number.POSITIVE_INFINITY,
 ): Promise<PreparedOwnerOffer> {
   // Checked before any parsing, so a large message costs nothing here.
   if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes)
@@ -109,6 +112,7 @@ export async function prepareOwnerOffer(
   if (matches[0]!.owner.offerFields.includes("text") && text === null)
     return { status: "skipped", reason: "text_unavailable" };
   for (let tries = 1; ; tries++) {
+    if (Date.now() > deadline) return { status: "skipped", reason: "late" };
     try {
       // oxlint-disable-next-line no-await-in-loop -- A commit that lost a revision race is tried again.
       await indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, rawKey);
