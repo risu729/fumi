@@ -829,9 +829,9 @@ notification's status bar icon from the alpha alone.
 | File | What |
 | --- | --- |
 | `public/icon.svg` | The favicon and the source of the others: the knot alone on a 24 × 24 grid, stroke 2.2, `#1b1d1f`, or `#e8eaed` under `prefers-color-scheme: dark`. |
-| `public/icon-192.png`, `public/icon-512.png` | The manifest's `any` icons: the knot in `#e8eaed`, 62 % of the side, on a `#111315` square with corners of 22 % of the side, transparent outside. |
-| `public/icon-maskable-512.png` | The manifest's `maskable` icon: the same knot at 56 % of the side on a full `#111315` square, so it stays inside the 80 % safe circle. |
-| `public/badge-96.png` | The notification `badge` in `public/sw.js`: the knot in white at 92 % on transparent. |
+| `public/icon-192.png`, `public/icon-512.png` | The manifest's `any` icons: the knot in `#e8eaed`, its 24 × 24 grid at 62% of the side (the knot itself about 49%), on a `#111315` square with corners of 22% of the side, transparent outside. |
+| `public/icon-maskable-512.png` | The manifest's `maskable` icon: the same knot, its grid at 56% of the side, on a full `#111315` square; its farthest pixel is 26% of the side from the centre, inside the safe circle of 40%. |
+| `public/badge-96.png` | The notification `badge` in `public/sw.js`: the knot in white, its grid at 92% of the side, on transparent. |
 
 The PNG files are Chromium screenshots of SVG files built from `icon.svg`'s paths at
 those sizes; nothing in the build generates them.
