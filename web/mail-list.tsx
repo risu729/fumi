@@ -50,7 +50,7 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
   const { mail } = props;
   const received = receivedTime(mail.receivedAt, props.now, props.timeZone);
   return (
-    <li className="relative border-b border-line px-5 py-3.5 hover:bg-hover">
+    <li data-mail={mail.id} className="relative border-b border-line px-5 py-3.5 hover:bg-hover">
       <Link
         to="/m/$id"
         params={{ id: mail.id }}

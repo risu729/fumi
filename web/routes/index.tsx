@@ -75,10 +75,12 @@ function merged(current: Shown, fresh: Shown): Shown {
     const last = fresh.rows.at(-1);
     const below =
       fresh.older === null || !last ? [] : current.rows.filter((row) => newerThan(last, row));
+    // Below the fresh rows, the screen's rows go on as far as they reached; when the
+    // fresh page reaches further, its own position continues it.
     return {
       ...at,
       rows: [...fresh.rows, ...below],
-      older: fresh.older === null ? null : current.older,
+      older: below.length > 0 ? current.older : fresh.older,
     };
   }
   const byId = new Map(fresh.rows.map((row) => [row.id, row]));
@@ -91,7 +93,7 @@ function merged(current: Shown, fresh: Shown): Shown {
  * effect writes it, and effects run in the browser alone, so the Worker's copy of this
  * module, which serves every request, never holds one.
  */
-let kept: { key: string; shown: Shown; scrollY: number } | null = null;
+let kept: { key: string; shown: Shown; anchor: Anchor | null } | null = null;
 
 function Mail() {
   const search = Route.useSearch();
@@ -100,8 +102,29 @@ function Mail() {
   return <List key={key} listKey={key} />;
 }
 
-/** How far beyond the screen a row is read before it comes into view. */
-const AHEAD = "800px";
+/** How far beyond the screen, in pixels, a row is read before it comes into view. */
+const AHEAD = 800;
+
+interface Anchor {
+  id: string;
+  top: number;
+}
+const rowsOnScreen = () => [...document.querySelectorAll<HTMLElement>("li[data-mail]")];
+/** The first row below the list's sticky header, and how far from the top it is. */
+function firstOnScreen(): Anchor | null {
+  if (typeof document === "undefined") return null;
+  const below = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+  for (const row of rowsOnScreen()) {
+    const box = row.getBoundingClientRect();
+    if (box.bottom > below) return { id: row.dataset["mail"] ?? "", top: box.top };
+  }
+  return null;
+}
+/** Scrolls so that the anchor's row is as far from the top as it was. */
+function placeAt(anchor: Anchor) {
+  const row = rowsOnScreen().find((element) => element.dataset["mail"] === anchor.id);
+  if (row) window.scrollBy(0, row.getBoundingClientRect().top - anchor.top);
+}
 
 function List({ listKey }: { listKey: string }) {
   const loaded = Route.useLoaderData();
@@ -110,38 +133,72 @@ function List({ listKey }: { listKey: string }) {
   const show = narrowed ? ({ show: NOT_NOTIFIED } as const) : {};
   const router = useRouter();
   const [restored] = useState(() => (kept?.key === listKey ? kept : null));
-  const [shown, setShown] = useState<Shown | null>(() => {
-    if (loaded.status !== "ready") return null;
-    return restored ? merged(restored.shown, shownOf(loaded)) : shownOf(loaded);
+  // The rows, and the row whose place on screen holds while rows come and go above it.
+  const [view, setView] = useState<{ shown: Shown | null; anchor: Anchor | null }>(() => {
+    if (!restored)
+      return { shown: loaded.status === "ready" ? shownOf(loaded) : null, anchor: null };
+    // The router shows the answer it kept from before until it has read again: one older
+    // than the rows kept is no news.
+    const fresh = loaded.status === "ready" && loaded.now >= restored.shown.now;
+    return {
+      shown: fresh ? merged(restored.shown, shownOf(loaded)) : restored.shown,
+      anchor: restored.anchor,
+    };
   });
-  // The loader's answer once more (the Refresh button): the screen takes what changed.
+  const shown = view.shown;
+  const change = (next: (current: Shown) => Shown) =>
+    setView((current) =>
+      current.shown ? { shown: next(current.shown), anchor: firstOnScreen() } : current,
+    );
+  // The loader's answer once more (the Refresh button, or the read after a return): the
+  // screen takes what changed.
   const [base, setBase] = useState(loaded);
   if (base !== loaded) {
     setBase(loaded);
     if (loaded.status === "ready")
-      setShown((current) => (current ? merged(current, shownOf(loaded)) : shownOf(loaded)));
+      setView((current) =>
+        !current.shown
+          ? { shown: shownOf(loaded), anchor: null }
+          : loaded.now >= current.shown.now
+            ? { shown: merged(current.shown, shownOf(loaded)), anchor: firstOnScreen() }
+            : current,
+      );
   }
 
-  // The place on screen, and the rows, kept for a return to this list.
+  // The rows, and the row at the top of the screen, kept for a return to this list.
   const latest = useRef(shown);
   useEffect(() => {
     latest.current = shown;
   }, [shown]);
-  const scrolled = useRef(restored?.scrollY ?? 0);
+  const onScreen = useRef(restored?.anchor ?? null);
   useEffect(() => {
+    let frame = 0;
     const onScroll = () => {
-      scrolled.current = window.scrollY;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        onScreen.current = firstOnScreen();
+      });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("scroll", onScroll);
-      if (latest.current) kept = { key: listKey, shown: latest.current, scrollY: scrolled.current };
+      if (latest.current) kept = { key: listKey, shown: latest.current, anchor: onScreen.current };
     };
   }, [listKey]);
-  // Back at the place it had, once the router has placed the page itself.
+  // Rows put above the screen move it down by their height: the screen moves back so
+  // the row it showed stays where it was.
+  const placed = useRef<typeof view | null>(null);
   useLayoutEffect(() => {
-    if (!restored) return undefined;
-    const frame = requestAnimationFrame(() => window.scrollTo(0, restored.scrollY));
+    if (placed.current === view) return;
+    placed.current = view;
+    if (view.anchor) placeAt(view.anchor);
+  }, [view]);
+  // On a return, once more after the router has placed the page itself.
+  useLayoutEffect(() => {
+    const anchor = restored?.anchor;
+    if (!anchor) return undefined;
+    const frame = requestAnimationFrame(() => placeAt(anchor));
     return () => cancelAnimationFrame(frame);
   }, [restored]);
 
@@ -150,8 +207,6 @@ function List({ listKey }: { listKey: string }) {
   const [busy, setBusy] = useState<"older" | "newer" | null>(null);
   const [failed, setFailed] = useState<"older" | "newer" | null>(null);
   const reading = useRef(false);
-  // Rows put above the screen move it down by their height, so the screen moves back.
-  const above = useRef<{ height: number; y: number } | null>(null);
   const loadRef = useRef<(direction: "older" | "newer") => Promise<void>>(async () => {});
   const load = async (direction: "older" | "newer") => {
     const page = direction === "older" ? latest.current?.older : latest.current?.newer;
@@ -159,38 +214,40 @@ function List({ listKey }: { listKey: string }) {
     reading.current = true;
     setBusy(direction);
     setFailed(null);
+    let done = false;
     try {
       const next = await getMailList({
         data: { page, notNotified: narrowed, newer: direction === "newer" },
       });
       if (next?.status !== "ready") throw new Error(String(next?.status));
-      if (direction === "newer")
-        above.current = { height: document.documentElement.scrollHeight, y: window.scrollY };
-      setShown((current) => {
-        if (!current) return current;
+      change((current) => {
         const known = new Set(current.rows.map((row) => row.id));
         const rows = next.rows.filter((row) => !known.has(row.id));
         return direction === "older"
           ? { ...current, rows: [...current.rows, ...rows], older: next.older }
           : { ...current, rows: [...rows, ...current.rows], newer: next.newer };
       });
+      done = true;
     } catch {
       setFailed(direction);
     } finally {
       reading.current = false;
       setBusy(null);
     }
+    // An end that came near while this read ran is not reported again while it stays
+    // near, so the ends are measured once the rows are on screen.
+    if (done) requestAnimationFrame(() => nearEnd());
   };
-  useLayoutEffect(() => {
-    const before = above.current;
-    if (!before || !shown) return;
-    above.current = null;
-    window.scrollTo(0, before.y + document.documentElement.scrollHeight - before.height);
-  }, [shown]);
   const top = useRef<HTMLParagraphElement>(null);
   const bottom = useRef<HTMLParagraphElement>(null);
   const hasOlder = shown?.older != null;
   const hasNewer = shown?.newer != null;
+  const nearEnd = () => {
+    const above = top.current?.getBoundingClientRect();
+    const below = bottom.current?.getBoundingClientRect();
+    if (above && above.bottom > -AHEAD) void loadRef.current("newer");
+    else if (below && below.top < window.innerHeight + AHEAD) void loadRef.current("older");
+  };
   useEffect(() => {
     loadRef.current = load;
   });
@@ -203,7 +260,7 @@ function List({ listKey }: { listKey: string }) {
           if (entry.isIntersecting)
             void loadRef.current(entry.target === ends[0] ? "newer" : "older");
       },
-      { rootMargin: `${AHEAD} 0px` },
+      { rootMargin: `${AHEAD}px 0px` },
     );
     for (const element of ends) if (element) observer.observe(element);
     return () => observer.disconnect();
@@ -223,7 +280,11 @@ function List({ listKey }: { listKey: string }) {
         // Anything that is not the function's own answer (another server's page under
         // this address) counts as a failed read.
         if (live && next?.status === "ready")
-          setShown((current) => (current ? merged(current, shownOf(next)) : current));
+          setView((current) =>
+            current.shown
+              ? { shown: merged(current.shown, shownOf(next)), anchor: firstOnScreen() }
+              : current,
+          );
       } catch {
         // Offline, or the sign-in ended: "updated" keeps the time of the last read.
       }
@@ -241,6 +302,9 @@ function List({ listKey }: { listKey: string }) {
 
   // The links also work before the page's script runs; then they read the next rows.
   const more = (direction: "older" | "newer") => (event: MouseEvent) => {
+    // A click that opens a new tab or window keeps the link's own address.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
     event.preventDefault();
     void load(direction);
   };
@@ -309,10 +373,16 @@ function List({ listKey }: { listKey: string }) {
               </Link>
             ))}
           </nav>
+          {shown && loaded.status !== "ready" ? (
+            // A Refresh that the Worker could not answer; the rows stay.
+            <output className="block border-b border-line px-5 py-3 text-sm text-muted">
+              Mail could not be loaded. Refresh to try again.
+            </output>
+          ) : null}
           {shown ? (
             <>
               {shown.newer === null ? null : (
-                <p ref={top} className="border-b border-line text-sm">
+                <p ref={top} aria-live="polite" className="border-b border-line text-sm">
                   <Link
                     to="/"
                     search={show}
@@ -326,7 +396,7 @@ function List({ listKey }: { listKey: string }) {
               )}
               <MailList rows={shown.rows} now={shown.now} timeZone={shown.timeZone} />
               {shown.older === null ? null : (
-                <p ref={bottom} className="text-sm">
+                <p ref={bottom} aria-live="polite" className="text-sm">
                   <Link
                     to="/"
                     search={{ ...show, before: shown.older }}

@@ -151,15 +151,16 @@ A row, as the server function returns it:
   and reads no table. The outcome needs no `mail:routing` (owner, 2026-12-09 16:44 UTC):
   it names a rule by its ID and gives the classifier's reason code, never a rule's
   expression or the policy text, which stay behind `mail:routing`.
-- **Scrolling.** The list reads more rows by itself as the screen nears either end
-  (800 px ahead), one page of 50 at a time, so it scrolls through all live mail without
-  a page change. The server function's answer carries `older`, the position below its
-  last row, and `newer`, the position above its first row (null on the newest page and
-  when nothing is above); `newer: true` reads the 50 rows nearest above a position, from
-  the same index walked upwards. Rows put above the screen move it back by their height,
-  so what was on screen stays there. A read that fails turns its end into "Older mail
-  could not be loaded. Try again". The owner asked for scrolling both ways on
-  2026-12-11 at 15:07 UTC ("一覧は上下無限スクロールにして").
+- **Scrolling.** The list reads more rows by itself as the screen nears either end (800
+  px ahead), one page of 50 at a time, so it scrolls through all live mail without a
+  page change. The server function's answer carries `older`, the position below its last
+  row, and `newer`, the position above its first row (null when the answer starts at the
+  newest mail, when an upward read reached it, or when it has no rows); `newer: true`
+  reads the 50 rows nearest above a position, from the same index walked upwards. Rows
+  put above the screen move it back by their height, so what was on screen stays there.
+  A read that fails turns its end into "Older mail could not be loaded. Try again". The
+  owner asked for scrolling both ways on 2026-12-11 at 15:07 UTC
+  ("一覧は上下無限スクロールにして").
 - **Coming back.** The rows the list has read and its place stay in the browser's memory
   while the app is open, one list (its starting position and "Not notified") at a time.
   A return to it, by the mail page's back arrow, the browser's Back, or the Mail link,

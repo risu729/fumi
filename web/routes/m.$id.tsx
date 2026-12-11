@@ -50,11 +50,20 @@ function MailPage() {
             // Back in the app's history where there is one, so the list (or the search)
             // comes back as it was, at its place; else to the newest mail.
             onClick={(event) => {
-              if (!router.history.canGoBack()) return;
+              // A click that opens a new tab or window keeps the link's own address.
+              if (
+                !router.history.canGoBack() ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
               event.preventDefault();
               router.history.back();
             }}
-            className="flex size-10 items-center justify-center rounded-full text-muted hover:bg-hover"
+            className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
           >
             <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
           </Link>
