@@ -306,8 +306,9 @@ establish production delivery.
       [sent mail body search](sent-body-search.md), which keeps
       `search_mail_semantic` archive-only). Migration `0024` adds the index; a
       scheduled stage fills it. Verified in production on 2026-11-24.
-- [ ] Find Takeout-imported Gmail SENT mail with `in:sent` once the owner confirms
-      the Takeout label name of Gmail's Sent label.
+- [x] Find Takeout-imported Gmail SENT mail with `in:sent`: the whole Takeout label
+      `Sent`, and PST items of a top-level `Sent Items` folder (owner, 2026-12-11 15:32
+      UTC, [searching sent mail](agent-mail.md#searching-sent-mail)).
 - [ ] Deferred: verify signed MCP Events end to end with ChatGPT, the only known
       client of the draft MCP Events proposal, once the owner's ChatGPT
       subscription resumes. Until then the implementation stays in place, unused,
@@ -501,8 +502,10 @@ is Android and verification codes arrive by Web Push.
       route for the mail's own `cid:` images, and attachment download, and search of
       live and imported mail by words in bodies and text attachments or by header
       operators ([web client: search](web-client.md#search)), and image attachments
-      shown as tiles on the mail page with hit targets of at least 44 px, and PDF
-      attachments drawn there by PDF.js.
+      shown as tiles on the mail page with hit targets of at least 44 px, PDF
+      attachments drawn there by PDF.js, and legacy charsets, which the MIME extraction
+      already decodes to UTF-8 ([web client: mail page](web-client.md#mail-page),
+      checked for ISO-2022-JP, Shift_JIS and EUC-JP).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
@@ -515,10 +518,10 @@ is Android and verification codes arrive by Web Push.
       ([web client: not notified](web-client.md#not-notified)), and the mail page's
       detailed handling under `mail:routing`: rule with its expression, classifier
       policy, notification and owner lanes (owner, 2026-12-11 15:03 UTC;
-      [web client: handling](web-client.md#handling)). Next: the authentication results
-      on the mail page, as Cloudflare's own `Authentication-Results` at receipt read
-      from the original (owner, 2026-12-11 15:19 UTC:
-      "cloudflare信じたらいいんじゃないの").
+      [web client: handling](web-client.md#handling)). Then the authentication
+      results on the mail page and in `read_email`, as Cloudflare's own
+      `Authentication-Results` at receipt (owner, 2026-12-11 15:19 UTC;
+      [web client: authentication](web-client.md#authentication)).
 - [ ] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
       page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
       mail of its thread and its replies, linked by Message-IDs in In-Reply-To and

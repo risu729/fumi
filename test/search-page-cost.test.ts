@@ -21,6 +21,11 @@ interface Original {
   from: string;
   subject: string;
   labels: string[];
+  /** Takeout labels of a Gmail original, as gmail_takeout_labels stores them. */
+  takeoutLabels?: string;
+  /** Top-level PST folder and node of a mailbox_export original. */
+  folder?: string;
+  node?: number;
   attachments: number;
   /**
    * The identity row: a complete row of this group, one for another SHA-256, a blocked
@@ -44,6 +49,17 @@ async function insertOriginals(originals: Original[]) {
        SELECT 'synthetic/'||(value->>'id'),value->>'namespace',value->>'id','t'||(value->>'id'),'0',value->'labels','2026-01-01T00:00:00.000Z'
        FROM json_each(?) WHERE value->>'kind'='gmail' ORDER BY key`,
     ).bind(rows),
+    env.MAIL_CATALOG.prepare(
+      `INSERT INTO gmail_takeout_labels (raw_key,account_namespace,message_id,labels,run_id,entry_offset)
+       SELECT 'synthetic/'||(value->>'id'),value->>'namespace',value->>'id',value->>'takeoutLabels','run',0
+       FROM json_each(?) WHERE value->>'takeoutLabels' IS NOT NULL ORDER BY key`,
+    ).bind(rows),
+    env.MAIL_CATALOG.prepare(
+      `INSERT INTO pst_messages (raw_key,account_namespace,pst_node_id,folder_json,item_kind,headers,delivered_at,export_sha256,run_id,manifest_line,imported_at)
+       SELECT 'synthetic/'||(value->>'id'),value->>'namespace',value->>'node',json_array(value->>'folder'),'note','transport',
+       '2026-01-01T00:00:00.000Z',?,'run',1,'2026-01-01T00:00:00.000Z'
+       FROM json_each(?) WHERE value->>'folder' IS NOT NULL ORDER BY key`,
+    ).bind(SHA, rows),
     env.MAIL_CATALOG.prepare(
       `INSERT INTO mail_extractions (raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at)
        SELECT 'synthetic/'||(value->>'id'),'mime-v1',?,1,value->>'id','complete',
@@ -126,6 +142,13 @@ function archiveMessages(
         from,
         subject,
         labels: live || exported ? [] : random.pick(LABEL_SETS),
+        // Takeout labels on some Gmail copies; whole labels only count as sent.
+        ...(!live && !exported && random.next() < 0.3
+          ? { takeoutLabels: random.pick(["Archived,Sent,Opened", "Inbox", "Sent items,Unsent"]) }
+          : {}),
+        ...(exported
+          ? { folder: random.pick(["Inbox", "Sent Items", "Archive"]), node: serial * 32 + copy }
+          : {}),
         attachments: random.int(2),
         ...(copies > 1 || random.next() < 0.5
           ? {
@@ -175,7 +198,13 @@ const OLD_FILTERS: Record<string, { sql: string; values: string[] }> = {
   },
   "has:attachment": { sql: "COALESCE(e.attachment_count,0)>0", values: [] },
   "in:inbox": { sql: `(s.source_kind='email_routing' OR ${gmailLabel("INBOX")})`, values: [] },
-  "in:sent": { sql: gmailLabel("SENT"), values: [] },
+  "in:sent": {
+    sql: `(${gmailLabel("SENT")} OR (s.source_kind='gmail' AND EXISTS(SELECT 1 FROM gmail_takeout_labels t
+      WHERE t.raw_key=s.raw_key AND instr(','||t.labels||',',',Sent,')>0))
+      OR (s.source_kind='mailbox_export' AND EXISTS(SELECT 1 FROM pst_messages p
+      WHERE p.raw_key=s.raw_key AND p.folder_json IN ('["Sent Items"]','["送信済みアイテム"]'))))`,
+    values: [],
+  },
   "after:2020-01-01": { sql: "s.received_at >= ?", values: ["2020-01-01T00:00:00.000Z"] },
   "before:2019-12-30": { sql: "s.received_at < ?", values: ["2019-12-30T00:00:00.000Z"] },
 };
@@ -283,7 +312,7 @@ function countingEnvironment() {
 async function clear() {
   serial = 0;
   await env.MAIL_CATALOG.exec(
-    "DELETE FROM mail_identity; DELETE FROM gmail_messages; DELETE FROM mail_extractions; DELETE FROM archive_sources;",
+    "DELETE FROM mail_identity; DELETE FROM gmail_messages; DELETE FROM gmail_takeout_labels; DELETE FROM pst_messages; DELETE FROM mail_extractions; DELETE FROM archive_sources;",
   );
 }
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
@@ -410,11 +439,19 @@ describe("search page cost", () => {
         expect(pages).toHaveLength(10);
         run.push([pages[0], pages[9]]);
       }
+      // in:sent matches few recent originals (Gmail SENT, Takeout Sent, PST Sent Items),
+      // so a page walks further back through the recent archive than the searches above;
+      // what matters is that the older archive adds nothing.
+      // oxlint-disable-next-line no-await-in-loop -- One search at a time.
+      const sent = await pageCosts({ query: "in:sent" }, 10);
+      expect(sent).toHaveLength(10);
+      run.push([sent[0], sent[9]]);
       costs.push(run);
     }
     // Page 1 and page 10 of each search read exactly as many rows at both archive sizes.
     expect(costs[1]).toEqual(costs[0]);
-    for (const page of costs[0]!.flat()) expect(page).toBeLessThan(3000);
+    for (const page of costs[0]!.slice(0, -1).flat()) expect(page).toBeLessThan(3000);
+    for (const page of costs[0]!.at(-1)!) expect(page).toBeLessThan(6000);
   }, 30_000);
 
   it("reads no older Gmail-only import when archive_source keeps to live captures", async () => {

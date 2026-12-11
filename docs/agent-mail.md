@@ -94,7 +94,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `sms:read`, `sms.last_received_at` |
 | `search_emails`, `search_email_ids` | Archived mail and the caller's own [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations |
-| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors |
+| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt) in full and metadata, see [web client: authentication](web-client.md#authentication) |
 | `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies` |
 | `read_attachment` | Parent message plus attachment ID; authenticated download |
 | `preview_email` | Validate without sending |
@@ -135,15 +135,17 @@ D1's expression depth limit of 100. It searches extracted metadata, not full bod
 attachments. Without a source filter it includes live and imported archive sources and
 the caller's own sent mail. `archive_source` can be `all`, `gmail`, `email_routing` or
 `mailbox_export`; giving it searches only those archive sources. A `mailbox_export`
-original ([Outlook PST import](outlook-pst-import.md)) has no labels, so `label_ids`,
-`in:inbox` and `in:sent` never select it; its `provenance` carries the mailbox `folder`
+original ([Outlook PST import](outlook-pst-import.md)) has no labels, so `label_ids`
+and `in:inbox` never select it (`in:sent` does in a sent folder, below); its
+`provenance` carries the mailbox `folder`
 (the PST's own, possibly localized names), `item_kind`, `headers` (`synthesized` when
 the converter built them from item properties) and `mime_rebuilt: true`. Its thread read
 follows header links among the PST originals of the same mailbox (every export of
 one mailbox shares its namespace). Up to ten `label_ids` combine with
 AND: imported messages retain provider label IDs; live ingress has `INBOX` and a `sent_`
 record `SENT`. Gmail SENT messages imported through the Gmail API carry `SENT`;
-`in:sent` finds them together with fumi-sent mail. For compatibility, `SENT` in
+`in:sent` finds them together with fumi-sent mail; `SENT` in `label_ids` still means
+the Gmail API label only. For compatibility, `SENT` in
 `label_ids` without `archive_source` still lists every outgoing operation of the caller
 over MCP and accepts only an empty query. Continuation tokens bind query, source, labels
 and `expand_copies`; changing filters requires a new search. Other Gmail query syntax is
@@ -197,13 +199,17 @@ owner. Coverage adds `sent_operations`: `{ searched, principal: "this_principal_
 states, metadata_unavailable }`, or `{ searched: false }` when the filters exclude
 sent mail.
 
-- **Mailboxes.** `in:sent` selects `sent_` records and imported Gmail mail labeled
-  `SENT`. `in:inbox` selects live ingress and Gmail mail labeled `INBOX`. Values ignore
-  case; other values fail with `unsupported_query`. Without `in:` both are searched,
-  as Gmail's search box searches All Mail, Sent included. Imported Gmail SENT already
-  appeared in the default search, so leaving fumi-sent mail out by default would split
-  one person's sent mail by the path it took. Giving `archive_source` excludes sent
-  records, so `archive_source: "all"` keeps returning archived `mail_` IDs only, as
+- **Mailboxes.** `in:sent` selects `sent_` records, imported Gmail mail labeled `SENT`,
+  Takeout mail whose labels include the whole label `Sent`, and
+  PST items whose top-level folder is `Sent Items` (or `送信済みアイテム`). The owner
+  chose the Takeout and PST part on 2026-12-11 at 15:32 UTC, for the web client's sent
+  list and MCP alike; production then held 2,808 Takeout `Sent` and 33 PST `Sent Items`
+  messages. `in:inbox` selects live ingress and Gmail mail labeled `INBOX`. Values
+  ignore case; other values fail with `unsupported_query`. Without `in:` both are
+  searched, as Gmail's search box searches All Mail, Sent included. Imported Gmail SENT
+  already appeared in the default search, so leaving fumi-sent mail out by default would
+  split one person's sent mail by the path it took. Giving `archive_source` excludes
+  sent records, so `archive_source: "all"` keeps returning archived `mail_` IDs only, as
   before this change; callers that pass search results to `forward_emails`,
   `copy_attachment`, `read_attachment` or a reply, which take `mail_` IDs, can use it.
 - **Authorization.** `mail:read` is required, as for `read_email` on a `sent_` ID. Sent
@@ -251,10 +257,9 @@ without `subject:` and `has:attachment`, which it never matches, and
 Known gaps:
 
 - Mail imported from Google Takeout has no label IDs (Takeout holds localized label
-  names, [ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)), so `in:sent`,
-  `in:inbox` and `label_ids` do not find its messages; searches without them do.
-  Proposed, not implemented: match the Takeout label name of Gmail's Sent label once the
-  owner confirms the exact name from their exports.
+  names, [ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)), so `in:inbox`
+  and `label_ids` do not find its messages; `in:sent` finds those labeled `Sent` (see
+  Mailboxes above).
 - A fumi send that also reached ingress, such as one to an owner address, appears both
   as its `sent_` record and as the archived `mail_` copy.
 - `read_email_thread` does not accept `sent_` IDs.

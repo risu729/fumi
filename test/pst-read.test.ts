@@ -174,14 +174,21 @@ describe("reading PST originals", () => {
       "mailbox_export",
     ]);
     expect(archived(exported.emails)[1]!.provenance).toMatchObject({ folder: ["受信トレイ"] });
-    // No labels: neither in:inbox nor in:sent nor a label filter selects them.
-    for (const args of [{ query: "in:inbox" }, { query: "in:sent" }, { label_ids: ["INBOX"] }])
+    // No labels: neither in:inbox nor a label filter selects them. in:sent selects an
+    // item of a top-level sent folder (owner, 2026-12-11 15:32 UTC).
+    for (const args of [{ query: "in:inbox" }, { label_ids: ["INBOX"] }])
       expect(
-        // oxlint-disable-next-line no-await-in-loop -- Three small searches in turn.
+        // oxlint-disable-next-line no-await-in-loop -- Two small searches in turn.
         archived((await searchMail(env, principal, { ...args, archive_source: "all" })).emails).map(
           (email) => email.provenance.source_kind,
         ),
       ).not.toContain("mailbox_export");
+    expect(
+      archived(
+        (await searchMail(env, principal, { query: "in:sent", archive_source: "mailbox_export" }))
+          .emails,
+      ).map((email) => email.id),
+    ).toEqual([sentOnly.id]);
 
     // A thread read of a PST original stays within its mailbox export.
     const thread = await readMailThread(

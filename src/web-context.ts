@@ -176,6 +176,23 @@ export interface MailHandling {
   } | null;
 }
 
+/**
+ * Cloudflare's verdict on a live mail at receipt (docs/web-client.md, "Authentication"):
+ * its `Authentication-Results` field, read fail-closed from the original. `found` is
+ * false when the original holds none that passes the checks. `relayed`: Gmail forwarded
+ * the mail to fumi, so the verdict is on that delivery. `properties` hold domains and
+ * the DMARC policy only, lowercased.
+ */
+export interface MailAuth {
+  found: boolean;
+  relayed: boolean;
+  results: {
+    method: "dkim" | "spf" | "dmarc" | "arc";
+    result: string;
+    properties: Record<string, string>;
+  }[];
+}
+
 /** One mail as its page shows it. Every text field is the sender's, untrusted. */
 export interface MailPage {
   id: string;
@@ -190,6 +207,8 @@ export interface MailPage {
   outcome: MailOutcome | null;
   /** Null without `mail:routing` and for mail no routing looked at. */
   handling: MailHandling | null;
+  /** Null for mail that is not live (Gmail imports, mailbox exports) and a missing original. */
+  auth: MailAuth | null;
   /**
    * The body as text: the mail's text part, or its HTML part read as text (`from:
    * "html"`) when it has none. `truncated` when the part is longer than what was read.

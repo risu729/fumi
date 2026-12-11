@@ -137,7 +137,9 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           </button>
         ) : null}
       </div>
-      {mail.handling ? <Handling handling={mail.handling} now={now} timeZone={timeZone} /> : null}
+      {mail.handling || mail.auth ? (
+        <Handling handling={mail.handling} auth={mail.auth} now={now} timeZone={timeZone} />
+      ) : null}
       {mail.html && !asText ? <MailFrame id={mail.id} /> : <Body body={mail.body} />}
       {mail.attachments.length > 0 ? (
         // A new mail starts with its own tiles and frees the PDFs of the one before.

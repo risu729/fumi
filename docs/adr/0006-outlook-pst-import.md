@@ -231,3 +231,11 @@ captures them in transit, and no pair in the data needs it. The bound on forgery
 unchanged: as with the other rules, a copy with forged headers can at most hide one copy
 in default listings. Details:
 [copy grouping](../copy-grouping.md#mailbox-copies).
+
+## Amendment 2026-12-11: `in:sent` finds sent folders (owner)
+
+The owner chose on 2026-12-11 at 15:32 UTC, for the web client's sent list, that
+`in:sent` also selects PST originals whose top-level folder is `Sent Items` (or the
+Japanese Outlook name `送信済みアイテム`), in MCP as well; production then held 33. The
+folder comes from `pst_messages.folder_json`. `in:inbox` and `label_ids` still match no
+PST original. Details: [searching sent mail](../agent-mail.md#searching-sent-mail).

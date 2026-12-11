@@ -3,10 +3,11 @@ import Bell from "lucide-react/icons/bell";
 import FlaskConical from "lucide-react/icons/flask-conical";
 import Funnel from "lucide-react/icons/funnel";
 import Route from "lucide-react/icons/route";
+import ShieldCheck from "lucide-react/icons/shield-check";
 import Sparkles from "lucide-react/icons/sparkles";
 import UserCheck from "lucide-react/icons/user-check";
 import type { ReactNode } from "react";
-import type { MailHandling, MailHandlingLane } from "../src/web-context.ts";
+import type { MailAuth, MailHandling, MailHandlingLane } from "../src/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
 
@@ -94,13 +95,80 @@ function Lane({ lane, time }: { lane: MailHandlingLane; time: Time }) {
   );
 }
 
+const METHOD_WORDS = { dkim: "DKIM", spf: "SPF", dmarc: "DMARC", arc: "ARC" } as const;
+
 /**
- * The facts fumi recorded about the mail's routing, one per line in a fixed order: the
- * rule, the classifier, the notification, each owner, the job and the candidate rules. Codes are
+ * Cloudflare's verdict, one result after another: "DKIM pass linear.app · SPF softfail
+ * bounces.example.com · DMARC pass linear.app (policy reject) · ARC pass". An SPF result
+ * of the HELO name alone is left out beside one of the envelope sender.
+ */
+function Authentication({ auth }: { auth: MailAuth }) {
+  if (!auth.found)
+    return <span className="text-muted">This mail holds no result from Cloudflare.</span>;
+  const mailFrom = auth.results.some(
+    (item) => item.method === "spf" && item.properties["smtp.mailfrom"] !== undefined,
+  );
+  const shown = auth.results.filter(
+    (item) =>
+      !(mailFrom && item.method === "spf" && item.properties["smtp.mailfrom"] === undefined),
+  );
+  return (
+    <>
+      {shown.length === 0 ? (
+        <span className="text-muted">Cloudflare recorded no DKIM, SPF, DMARC or ARC result.</span>
+      ) : (
+        shown.map((item, index) => {
+          const what =
+            item.method === "dkim"
+              ? item.properties["header.d"]
+              : item.method === "spf"
+                ? (item.properties["smtp.mailfrom"] ?? item.properties["smtp.helo"])
+                : item.method === "dmarc"
+                  ? item.properties["header.from"]
+                  : undefined;
+          const policy = item.properties["policy.dmarc"];
+          return (
+            // Results repeat (two DKIM signatures); their order never changes.
+            // oxlint-disable-next-line react/no-array-index-key
+            <span key={index}>
+              {index > 0 ? " · " : ""}
+              <span className="font-medium">{`${METHOD_WORDS[item.method]} ${item.result}`}</span>
+              {what ? ` ${what}` : ""}
+              {policy ? ` (policy ${policy})` : ""}
+            </span>
+          );
+        })
+      )}
+      <span className="block text-muted">
+        {auth.relayed
+          ? "Cloudflare at receipt, of the delivery Gmail forwarded"
+          : "Cloudflare at receipt"}
+      </span>
+    </>
+  );
+}
+
+/**
+ * The facts fumi recorded about the mail, one per line in a fixed order: Cloudflare's
+ * authentication results, the rule, the classifier, the notification, each owner, the job and the candidate rules. Codes are
  * fumi's symbols, written as words.
  */
-export function Handling(props: { handling: MailHandling; now: number; timeZone: string }) {
-  const { handling } = props;
+export function Handling(props: {
+  handling: MailHandling | null;
+  auth: MailAuth | null;
+  now: number;
+  timeZone: string;
+}) {
+  const { auth } = props;
+  // Without `mail:routing` only the authentication results show.
+  const handling: MailHandling = props.handling ?? {
+    job: null,
+    rule: null,
+    notification: null,
+    owners: [],
+    classifications: [],
+    candidate: null,
+  };
   const time = { now: props.now, timeZone: props.timeZone };
   return (
     <section aria-labelledby="handling" className="border-b border-line px-5 py-4 text-[13px]">
@@ -108,6 +176,11 @@ export function Handling(props: { handling: MailHandling; now: number; timeZone:
         How fumi handled it
       </h2>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5">
+        {auth ? (
+          <Row icon={ShieldCheck} word="Authentication">
+            <Authentication auth={auth} />
+          </Row>
+        ) : null}
         {handling.rule ? (
           <Row icon={Funnel} word="Rule">
             <span className="font-medium">{handling.rule.id}</span>

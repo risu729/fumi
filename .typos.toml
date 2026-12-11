@@ -8,3 +8,5 @@ THRID = "THRID"
 caf = "caf"
 # The HTML character reference `&curren` (¤).
 curren = "curren"
+# The SMTP command and the `smtp.helo` property of Authentication-Results (RFC 8601).
+helo = "helo"

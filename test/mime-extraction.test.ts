@@ -247,6 +247,46 @@ describe("bounded MIME extraction in workerd", () => {
     expect(stored?.body_html_key).toBeNull();
   });
 
+  it("decodes Japanese legacy charsets in headers and bodies", async () => {
+    // ISO-2022-JP and EUC-JP headers, an ISO-2022-JP text part with an NEC special
+    // character (circled one), and a Shift_JIS HTML part with a full-width tilde, which
+    // Windows writes as 0x8160.
+    const input = await source(
+      [
+        "From: =?EUC-JP?B?uefAriDB97+uvNQ=?= <sender@example.invalid>",
+        "Subject: =?ISO-2022-JP?B?GyRCOWdALiRON29MPiRHJDkbKEI=?=",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/alternative; boundary="legacy"',
+        "",
+        "--legacy",
+        "Content-Type: text/plain; charset=ISO-2022-JP",
+        "Content-Transfer-Encoding: 7bit",
+        "",
+        '\x1b$B$4CmJ8$"$j$,$H$&$4$6$$$^$9!#\x1b(B',
+        "\x1b$B9g@.$NK\\J8-!\x1b(B.",
+        "--legacy",
+        "Content-Type: text/html; charset=Shift_JIS",
+        "Content-Transfer-Encoding: base64",
+        "",
+        "PGh0bWw+PGhlYWQ+PG1ldGEgY2hhcnNldD0ic2hpZnRfamlzIj48L2hlYWQ+PGJvZHk+PHA+jYeQrILMgqiSbYLngrmBYDwvcD48L2JvZHk+PC9odG1sPg==",
+        "--legacy--",
+        "",
+      ].join("\r\n"),
+    );
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    const stored = await row(input.key);
+    expect(JSON.parse(stored!.metadata_json!)).toMatchObject({
+      subject: "合成の件名です",
+      from: { name: "合成 送信者", address: "sender@example.invalid" },
+    });
+    const text = await (await env.MAIL_ARCHIVE.get(stored!.body_text_key!))!.text();
+    expect(text).toContain("ご注文ありがとうございます。");
+    expect(text).toContain("合成の本文①.");
+    expect(await (await env.MAIL_ARCHIVE.get(stored!.body_html_key!))!.text()).toContain(
+      "<p>合成のお知らせ～</p>",
+    );
+  });
+
   it("keeps a body larger than the D1 row limit exclusively in R2", async () => {
     const input = await source(`Subject: Synthetic large body\r\n\r\n${"a".repeat(1_100_000)}`);
     expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });

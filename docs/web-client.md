@@ -329,8 +329,8 @@ as typed.
   copy when it is among them, so the row has its outcome and code. A mail matched
   again on a later page shows again there.
 - Mail fumi sent is left out of both searches (`sent: false` of `searchMailContent`),
-  because the client shows no sent mail yet: sending is part C. `in:sent` finds imported
-  Gmail mail labelled `SENT`.
+  because the client shows no sent mail yet: sending is part C. `in:sent` finds
+  imported sent mail: Gmail `SENT`, Takeout `Sent` and PST `Sent Items`.
 - A search that cannot run says why: fewer than 3 characters of words, too long (1,000
   characters in all), control characters (only an address can carry them), an operator
   value fumi does not know (`in:trash`, `has:link`), a
@@ -389,6 +389,14 @@ outcome.
   object, and a longer mail says "The mail is longer than what is shown here." Mail
   without a current extraction, or whose stored part is missing, says "The body of this
   mail is not available."
+- **Charsets.** The page and the frame read only UTF-8. The MIME extraction
+  (`postal-mime`, in the Worker) decodes headers and body parts from their declared
+  charset when fumi processes the mail (on arrival, import or repair): Japanese legacy
+  charsets (ISO-2022-JP with its NEC characters such as ①, Shift_JIS as Windows writes
+  it, EUC-JP) and the single-byte ones. The frame is served as
+  `text/html; charset=utf-8`, and the cleaner drops the mail's own `<meta charset>`, so
+  the browser never decodes the mail again. `test/mime-extraction.test.ts` checks the
+  three Japanese charsets in workerd.
 - **Text kept beside the attachments.** A body text part beyond the extractor's budget
   is stored beside the attachments (`representation: "mime-body-text-part"`, in its
   declared charset). The page does not list it as an attachment and does not read it:
@@ -498,11 +506,13 @@ policy and the owners' results in detail on the mail page (2026-12-11 15:03 UTC:
 `readMailHandling` (`src/mail-handling.ts`, `web/mail-handling.tsx`) from the same
 evidence as the `explain_routing` tool (`routingEvidence` in `src/routing-rules.ts`),
 only under `mail:routing`, because it shows the private rule expressions. Without that
-scope, and for mail no routing looked at, the section is not shown. Each line starts
+scope, and for mail no routing looked at, the section shows only the
+[authentication](#authentication) line, or is not shown without one. Each line starts
 with an icon and its word, both on screen:
 
 | Line | Icon (lucide) | What it says |
 | --- | --- | --- |
+| "Authentication" | `shield-check` | Cloudflare's verdict at receipt, under `mail:read`: see [Authentication](#authentication). |
 | "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
 | "Classifier" | `sparkles` | One line per policy it ran under: the answer (`review`, `ignore`, "held", "pending"), its category, urgency and evidence code as words, the hold code, and "policy" with the first eight hex digits of the policy's SHA-256, "current" or "earlier policy", and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
 | "Notification" | `bell` | The `action` lane: its state ("accepted", "declined", "withdrawn", "gave up", …), the classification it carried, its failure code (such as "http acceptance only"), its attempts and when it last changed. |
@@ -513,6 +523,50 @@ with an icon and its word, both on screen:
 Times are in the request's time zone like the rest of the page. When the evidence
 cannot be read, the page shows without the section and the log has
 `web_mail_handling_failed` with the error's name only.
+
+### Authentication
+
+The section's first line shows the DKIM, SPF, DMARC and ARC results that Cloudflare's
+MX recorded when it received a live mail: "DKIM pass updates.example.com · DKIM pass
+amazonses.example · DMARC pass updates.example.com (policy reject) · SPF softfail
+example.net · ARC pass", then "Cloudflare at receipt". The owner asked for the DKIM
+results with the rest (2026-12-11 15:03 UTC: "dkimとかの結果もね"), and chose
+Cloudflare's verdict over a check of fumi's own when offered both (15:19 UTC:
+"cloudflare信じたらいいんじゃないの"), and asked for the same in the MCP read results
+(15:33 UTC). No field is stored: `readMailAuth` (`src/mail-auth.ts`) reads the first
+64 KiB of the original when the page or `read_email` (`full` and `metadata`, as
+`authentication`) is read. It is shown, never trusted: no routing or owner decision
+reads it ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) rejected it
+as a gate, and [fumi's own DKIM check](dkim.md) serves owners).
+
+- **Which field.** Cloudflare does not remove an `Authentication-Results` field a sender
+  wrote, so the field is taken by position and fails closed: the original's first field
+  must be Cloudflare's `Received` (`by cloudflare-email.net`), and the unbroken run of
+  Cloudflare's own fields after it (`ARC-Seal`, `ARC-Message-Signature`,
+  `ARC-Authentication-Results`, `Received-SPF`, `Authentication-Results`,
+  `X-CF-Spamh-Score`) must hold exactly one `Authentication-Results`, with the
+  authserv-id `mx.cloudflare.net`. A sender's field sits below the run (not read), or
+  joins it right after Cloudflare's (two fields: nothing is read), so a sender can hide
+  the result but not replace it. The field must not be the run's last (Cloudflare writes
+  `X-CF-Spamh-Score` after it): a sender's first line that starts with whitespace folds
+  into the field before it. A run the 64 KiB read cuts reads nothing, and so does an
+  original that cannot be read (the log has `mail_auth_read_failed`). The values inside
+  the field are Cloudflare's own: fumi trusts its quoting, as the owner chose to trust
+  its verdict. Anything else says "This mail holds no result from Cloudflare."
+  (`found: false`).
+- **What is kept.** The value is read as RFC 8601: folded lines joined, comments
+  (nested, with `;` and `=` inside) dropped, quoted values unquoted. Only the `dkim`,
+  `spf`, `dmarc` and `arc` results are kept, at most 16, each with its result word and
+  only these properties as lowercased domains: `header.d` (DKIM), the domain of
+  `smtp.mailfrom` and `smtp.helo` (SPF), `header.from` and `policy.dmarc` (DMARC). No
+  signature, selector or address is kept. The page leaves out an SPF result of the
+  HELO name beside one of the envelope sender.
+- **Gmail forwarding.** For mail Gmail forwarded to fumi (`provenance.via:
+  gmail_forwarding`, the receipt's `gmail_relay`), Cloudflare judged Gmail's delivery:
+  SPF is Gmail's, and DMARC can rest on Google's ARC result. The page says "Cloudflare
+  at receipt, of the delivery Gmail forwarded".
+- **Other mail.** Gmail imports and mailbox exports carry headers other hosts wrote:
+  no line (`auth: null`, `authentication: null`), as for a missing original.
 
 ### Mail HTML
 
