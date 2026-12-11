@@ -6,6 +6,7 @@ import { sha256Hex } from "../src/model-request.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
+import { compileShadowRouter } from "../src/routing.ts";
 import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
 import { webMail } from "../src/web-mail.ts";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
@@ -144,6 +145,7 @@ describe("mail handling", () => {
         outcome: "review",
         category: "security",
         urgent: true,
+        found: "configured",
         changed: false,
       },
       notification: {
@@ -199,7 +201,60 @@ describe("mail handling", () => {
       outcome: null,
       category: null,
       urgent: false,
-      changed: true,
+      found: "removed",
+      changed: false,
+    });
+    // Rules that cannot be read are not said to be gone.
+    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, "{");
+    expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toMatchObject({
+      id: "synthetic-sign-in",
+      match: null,
+      found: "unreadable",
+    });
+  });
+
+  it("names a rule from a shadow decision only when it was made under the active rules", async () => {
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-shadow");
+    const shadow = (configuration: string, ruleId: string) =>
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO routing_shadow_decisions(raw_key,configuration_sha256,source_sha256,catalog_sha256,
+        extraction_updated_at,source_kind,notify_events,state,failure_code,decision_json,updated_at)
+        VALUES (?,?,?,?,0,'email_routing',0,'complete',NULL,?,0)`,
+      ).bind(
+        key,
+        configuration,
+        "a".repeat(64),
+        "a".repeat(64),
+        JSON.stringify({
+          status: "shadow",
+          candidates: [],
+          fallback: { ruleId, outcome: "review", category: "security", urgent: true },
+        }),
+      );
+    // A candidate that is not the active configuration: its rule is not an active rule.
+    await activate(1);
+    const candidate = {
+      ...rules,
+      rules: [{ id: "synthetic-other", priority: 1, match: "true", outcome: "review" }],
+    };
+    await env.MAIL_ARCHIVE.put(
+      ROUTING_CONFIG_KEY,
+      JSON.stringify({ schemaVersion: 1, configJson: JSON.stringify(candidate), manifests: [] }),
+    );
+    const hash = async (config: unknown) =>
+      (await compileShadowRouter(JSON.stringify(config), [])).configurationSha256;
+    await shadow(await hash(candidate), "synthetic-other").run();
+    expect(await readMailHandling(env, owner, "mail_synthetic-shadow")).toMatchObject({
+      rule: null,
+      candidate: { rule: "synthetic-other", outcome: "review" },
+    });
+    // Under the active configuration's SHA-256 it names the active rule as it is.
+    await env.MAIL_ARCHIVE.delete(ROUTING_CONFIG_KEY);
+    await shadow(await hash(rules), "synthetic-sign-in").run();
+    expect(await readMailHandling(env, owner, "mail_synthetic-shadow")).toMatchObject({
+      job: null,
+      rule: { id: "synthetic-sign-in", found: "configured", changed: false },
+      candidate: null,
     });
   });
 

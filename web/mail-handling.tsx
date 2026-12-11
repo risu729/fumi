@@ -10,7 +10,7 @@ import type { MailHandling, MailHandlingLane } from "../src/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
 
-/** `policy_exclusion` as words; a `model_` prefix is said by the line's icon. */
+/** `policy_exclusion` as words; the line's icon or word says where a `model_` code came from. */
 const words = (code: string) => code.replace(/^model_/, "").replaceAll("_", " ");
 
 /** A lane's state as a person reads it; others as their words. */
@@ -95,8 +95,8 @@ function Lane({ lane, time }: { lane: MailHandlingLane; time: Time }) {
 }
 
 /**
- * The facts fumi recorded about the mail's routing, one per line, the newest decision
- * first: the rule, the classifier, the notification, each owner and the job. Codes are
+ * The facts fumi recorded about the mail's routing, one per line in a fixed order: the
+ * rule, the classifier, the notification, each owner, the job and the candidate rules. Codes are
  * fumi's symbols, written as words.
  */
 export function Handling(props: { handling: MailHandling; now: number; timeZone: string }) {
@@ -117,13 +117,17 @@ export function Handling(props: { handling: MailHandling; now: number; timeZone:
               handling.rule.urgent && "urgent",
             ])}
             {handling.rule.match === null ? (
-              <span className="block text-muted">No longer in the rules.</span>
+              <span className="block text-muted">
+                {handling.rule.found === "unreadable"
+                  ? "The rules could not be read."
+                  : "No longer in the rules."}
+              </span>
             ) : (
               <code className="mt-0.5 block font-mono text-[12px] whitespace-pre-wrap text-muted">
                 {handling.rule.match}
               </code>
             )}
-            {handling.rule.changed && handling.rule.match !== null ? (
+            {handling.rule.changed ? (
               <span className="block text-muted">
                 The rules changed since this decision; it may have used another version.
               </span>
@@ -131,7 +135,7 @@ export function Handling(props: { handling: MailHandling; now: number; timeZone:
           </Row>
         ) : null}
         {handling.classifications.map((row) => (
-          <Row key={row.policy} icon={Sparkles} word="Classifier">
+          <Row key={`${row.policy} ${row.at}`} icon={Sparkles} word="Classifier">
             <span className="font-medium">
               {row.state === "pending"
                 ? "pending"

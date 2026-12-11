@@ -118,9 +118,12 @@ export interface MailHandling {
   /** The dispatch job: `complete`, `ignored`, `held`, `waiting` or `dead`, and why. */
   job: { state: string; reason: string | null; revision: number; at: string } | null;
   /**
-   * The static rule that decided, as the active configuration has it now: `match` and
-   * `outcome` are null when it has no rule of this ID any more. `changed`: the decision
-   * was made under another dispatch revision, which may have held another version of it.
+   * The static rule that decided, as the active configuration has it now. `found`:
+   * `configured`, `removed` (no rule of this ID any more) or `unreadable` (the active
+   * configuration could not be read); `match` and `outcome` are null unless configured.
+   * `changed`: the decision's dispatch revision is not the active one, which may hold
+   * another version of the rule. The revision is the latest pass's, so a lane retried
+   * under a newer revision reads as decided under it.
    */
   rule: {
     id: string;
@@ -128,6 +131,7 @@ export interface MailHandling {
     outcome: string | null;
     category: string | null;
     urgent: boolean;
+    found: "configured" | "removed" | "unreadable";
     changed: boolean;
   } | null;
   notification: MailHandlingLane | null;

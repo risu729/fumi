@@ -53,14 +53,27 @@ export function mailHandling(
   const { dispatch, classifications, shadow } = explanation;
   const job = dispatch.job;
   const action = dispatch.offers.find((offer) => offer.lane === "action") ?? null;
+  const decided = explanation.decided_by;
+  // A rule dispatch decided by, or else one the shadow attributed under the active
+  // configuration itself (mail dispatch never handled). A shadow row of another
+  // configuration names a rule of that one, not of the active rules.
   const ruleId =
-    explanation.decided_by.kind === "rule"
-      ? explanation.decided_by.rule_id
+    decided.kind === "rule" &&
+    (decided.source === "dispatch" ||
+      (decided.configuration_sha256 !== null &&
+        decided.configuration_sha256 === sets.active.configurationSha256))
+      ? decided.rule_id
       : (job?.rule_id ?? null);
   // The rule as the active configuration has it now. Rules are edited in place, so a
   // decision under another revision may have used another version of it.
-  const rule = ruleId ? sets.active.config?.rules.find((item) => item.id === ruleId) : undefined;
-  const decidedRevision = explanation.decided_by.revision ?? job?.revision ?? null;
+  const rules = sets.active.config?.rules;
+  const rule = ruleId ? rules?.find((item) => item.id === ruleId) : undefined;
+  // A shadow decision under the active configuration's SHA-256 used these very rules.
+  const sameRules =
+    decided.source === "shadow" ||
+    (decided.revision !== null &&
+      sets.active.revision !== null &&
+      decided.revision === sets.active.revision);
   // What the candidate rules would do, when they are not the active ones.
   const candidate =
     sets.candidate.configurationSha256 !== null &&
@@ -83,11 +96,8 @@ export function mailHandling(
           outcome: rule?.outcome ?? null,
           category: rule?.category ?? null,
           urgent: rule?.urgent === true,
-          changed:
-            rule === undefined ||
-            decidedRevision === null ||
-            sets.active.revision === null ||
-            decidedRevision !== sets.active.revision,
+          found: rules === undefined ? "unreadable" : rule === undefined ? "removed" : "configured",
+          changed: rule !== undefined && !sameRules,
         }
       : null,
     notification: action && lane(action),
@@ -126,6 +136,7 @@ export function mailHandling(
   };
   // Mail no routing ever looked at, such as an imported one.
   return handling.job === null &&
+    handling.rule === null &&
     handling.owners.length === 0 &&
     handling.notification === null &&
     handling.classifications.length === 0 &&
@@ -145,8 +156,9 @@ export async function readMailHandling(
 ): Promise<MailHandling | null> {
   if (!hasScope(principal, "mail:routing")) return null;
   try {
-    const evidence = await routingEvidence(env, id);
-    const policy = evidence.explanation.classifications.length ? await currentPolicy(env) : null;
+    // The policy is read beside the evidence; it is used only when the mail has an answer.
+    const [evidence, current] = await Promise.all([routingEvidence(env, id), currentPolicy(env)]);
+    const policy = evidence.explanation.classifications.length ? current : null;
     return mailHandling(evidence, policy);
   } catch (error) {
     // No such mail: the page says so itself.
