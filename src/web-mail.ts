@@ -149,6 +149,7 @@ async function list(
       to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
       subject: metadata.subject,
       preview: mail.preview,
+      code: mail.code,
       outcome: mail.routing ? mailOutcome(mail.routing) : null,
     };
   });

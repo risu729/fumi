@@ -948,8 +948,8 @@ export interface RoutingRecord {
  * `expand_copies: true`, but looks up every row's copy group first, which reads about
  * a hundred catalog rows for each one returned. This list is read again once a minute
  * and shows no copies, so it walks the index of the page order and, for each row it
- * returns, reads what the list shows beside the mail: the preview of the current
- * extraction and the routing dispatch's record.
+ * returns, reads what the list shows beside the mail: the preview and verification code
+ * of the current extraction and the routing dispatch's record.
  */
 export async function listLiveMail(
   env: MailReadEnvironment,
@@ -966,7 +966,8 @@ export async function listLiveMail(
   const { results } = await env.MAIL_CATALOG.prepare(
     // Only the classification is read from a lane's payload, never the mail fields it
     // grants. The job counts only when it was decided for the bytes held now.
-    `SELECT ${MAIL_COLUMNS},pv.preview AS list_preview,j.state AS job_state,
+    `SELECT ${MAIL_COLUMNS},pv.preview AS list_preview,pv.code_value AS list_code_value,
+       pv.code_display AS list_code_display,j.state AS job_state,
        j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,a.state AS action_state,
        a.rule_id AS action_rule_id,
        json_extract(a.payload_json,'$.classification.category') AS action_category,
@@ -997,14 +998,21 @@ export async function listLiveMail(
   )
     .bind(...(before ? [before.time, before.time, externalId(before.id)] : []), args.limit)
     .all<
-      MailRow & { list_preview: string | null; job_state: string | null } & Omit<
-          RoutingRecord,
-          "state"
-        >
+      MailRow & {
+        list_preview: string | null;
+        list_code_value: string | null;
+        list_code_display: string | null;
+        job_state: string | null;
+      } & Omit<RoutingRecord, "state">
     >();
   return results.map((row) => ({
     ...summary(row),
     preview: row.list_preview,
+    // Both or neither (a check of `mail_previews`).
+    code:
+      row.list_code_value === null || row.list_code_display === null
+        ? null
+        : { value: row.list_code_value, display: row.list_code_display },
     routing:
       row.job_state === null
         ? null

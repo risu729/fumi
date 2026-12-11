@@ -474,8 +474,8 @@ is Android and verification codes arrive by Web Push.
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
       attachment download. Server functions require the headers ADR 0013 lists. One PR
-      per part; done so far: the live mail list
-      ([web client: mail list](web-client.md#mail-list)).
+      per part; done so far: the live mail list with the verification code and its
+      copy button on each row ([web client: mail list](web-client.md#mail-list)).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
@@ -495,7 +495,8 @@ is Android and verification codes arrive by Web Push.
       [status](verification-codes.md#status)): store each live mail's code and preview
       in D1 from a Workflow step after routing, fill and backfill since 2026-11-11, show
       `code` with a copy button on rows, the mail page and SMS rows, and push code mail
-      once D exists.
+      once D exists. Done so far: the storage, the fill and the backfill, and the code
+      with its copy button on the list's rows.
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 

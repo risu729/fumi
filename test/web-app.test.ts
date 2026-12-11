@@ -160,6 +160,8 @@ describe("web client", () => {
         to: [{ name: "", address: `to${markup}@example.invalid` }],
       },
       preview: `Preview ${markup} </script><script>alert(3)</script>`,
+      // The extractor writes letters and digits; the page does not rely on it.
+      code: { value: "482913", display: `482913${markup}` },
     });
     const plain = await insertMail(env.MAIL_CATALOG, "synthetic-plain", {
       receivedAt: "2026-12-11T06:00:00.000Z",
@@ -168,7 +170,8 @@ describe("web client", () => {
         from: { name: "", address: "plain@example.invalid" },
         to: [{ name: "", address: "service@example.invalid" }],
       },
-      preview: "The first characters of the body.",
+      preview: "Your sign-in code is L-236213.",
+      code: { value: "236213", display: "L-236213" },
     });
     await insertOutcome(env.MAIL_CATALOG, plain, {
       state: "complete",
@@ -211,7 +214,11 @@ describe("web client", () => {
     expect(text.indexOf("Sender &quot;")).toBeLessThan(text.indexOf("plain@example.invalid"));
     for (const shown of [
       "Synthetic subject",
-      "The first characters of the body.",
+      "Your sign-in code is L-236213.",
+      // The code as the mail wrote it, and a button named after what it copies.
+      ">L-236213</span>",
+      'aria-label="Copy code 236213"',
+      "482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;",
       "service@example.invalid",
       "Newest first",
       // What fumi did with the mail, as one line of the row.
@@ -224,6 +231,8 @@ describe("web client", () => {
       "Failed</span></span>",
     ])
       expect(text).toContain(shown);
+    // One button for each mail with a code, none for the others.
+    expect(text.match(/<button type="button" aria-label="Copy code /g)).toHaveLength(2);
     // The request carries no time zone here, so times are UTC.
     expect(text).toContain('<time dateTime="2026-12-11T06:00:00.000Z"');
 
