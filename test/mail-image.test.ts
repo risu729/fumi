@@ -3,6 +3,8 @@ import { HttpError } from "../src/auth.ts";
 import {
   imageKey,
   imagesInStyle,
+  inlineImageResponse,
+  inlinePart,
   MAIL_IMAGE_LIMITS,
   remoteImage,
   remoteImageResponse,
@@ -61,6 +63,51 @@ describe("remote images in mail", () => {
       "https://worker.example.workers.dev/x.png",
     ])
       expect(remoteImage(refused, own), refused).toBeNull();
+  });
+
+  it("finds the image part a cid: address names", () => {
+    const inline = new Map([
+      ["logo@example.invalid", 0],
+      ["Stamp.Part@Example.invalid", 3],
+      ["a b/c@example.invalid", 5],
+    ]);
+    expect(inlinePart("cid:logo@example.invalid", inline)).toBe(0);
+    expect(inlinePart(" CID:logo@example.invalid ", inline)).toBe(0);
+    // Percent-encoded, as RFC 2392 writes it, and in another case.
+    expect(inlinePart("cid:a%20b%2Fc@example.invalid", inline)).toBe(5);
+    expect(inlinePart("cid:stamp.part@example.INVALID", inline)).toBe(3);
+    for (const none of [
+      "cid:",
+      "cid:other@example.invalid",
+      "cid:%E0%A4%A",
+      "logo@example.invalid",
+      "https://x/cid:logo@example.invalid",
+    ])
+      expect(inlinePart(none, inline), none).toBeNull();
+  });
+
+  it("serves an image part only as the type its first bytes and its part agree on", async () => {
+    const response = inlineImageResponse(png, "image/png", false);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "cache-control": "no-store",
+      "content-disposition": "attachment",
+      "content-length": String(png.byteLength),
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "image/png",
+      "cross-origin-resource-policy": "same-origin",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    });
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(png);
+    expect(inlineImageResponse(png, "image/png", true).body).toBeNull();
+    for (const [bytes, declared] of [
+      [png, "image/jpeg"],
+      [ascii("<svg/>"), "image/png"],
+      [ascii("<html>"), "image/gif"],
+    ] as const)
+      expect(() => inlineImageResponse(bytes, declared, false)).toThrow(
+        expect.objectContaining({ status: 404 }),
+      );
   });
 
   it("finds images that are plainly there to report the opening", () => {

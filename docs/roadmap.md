@@ -488,7 +488,8 @@ is Android and verification codes arrive by Web Push.
       Worker in a script-free sandboxed frame, with the hostile-corpus test
       ([web client: mail HTML](web-client.md#mail-html)), and its remote images loaded
       through fumi with tracking images removed (owner, 2026-12-11 11:44 UTC,
-      [ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
+      [ADR 0016](adr/0016-remote-mail-images-through-fumi.md)), and the inline image
+      route for the mail's own `cid:` images.
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy

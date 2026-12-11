@@ -258,6 +258,30 @@ describe("mail HTML cleaner", () => {
     expect(images.has(await imageKey("https://img.example.com/100.png"))).toBe(false);
   });
 
+  it("shows the mail's own image parts (cid:) from fumi's route for them", async () => {
+    const { document, images } = await cleanMailHtml(
+      `<img src="cid:logo@example.invalid" width="1" height="1"><img src="cid:missing@example.invalid" alt="Missing"><td background="cid:logo@example.invalid">Cell</td><div style="background: url(cid:logo@example.invalid)">Box</div>`,
+      own,
+      "mail_synthetic",
+      new Map([["logo@example.invalid", 2]]),
+    );
+    // Even at 1 px: a part of the mail tells nobody anything.
+    expect(document).toContain(
+      '<img src="/api/web/mail/mail_synthetic/inline/2" width="1" height="1" loading="lazy">',
+    );
+    expect(document).toContain('<img alt="Missing">');
+    expect(document).toContain('background="/api/web/mail/mail_synthetic/inline/2"');
+    expect(document).toContain(
+      'style="background: url(&quot;/api/web/mail/mail_synthetic/inline/2&quot;)"',
+    );
+    expect(images.size).toBe(0);
+    expect(
+      mailDocumentHeaders("https://fumi.example", "mail_synthetic")["Content-Security-Policy"],
+    ).toContain(
+      "img-src data: https://fumi.example/api/web/mail/mail_synthetic/image/ https://fumi.example/api/web/mail/mail_synthetic/inline/;",
+    );
+  });
+
   it("starts the document with its own doctype, charset and white page", async () => {
     const { document: cleaned } = await cleanMailHtml("<p>Hello</p>", own, "mail_synthetic");
     expect(cleaned.startsWith('<!DOCTYPE html><meta charset="utf-8"><style>')).toBe(true);
@@ -274,7 +298,7 @@ describe("mail HTML cleaner", () => {
   it("gives the document a policy without scripts, forms or remote loads but fumi's images", () => {
     const headers = mailDocumentHeaders(`https://${own}`, "mail_synthetic-1");
     expect(headers["Content-Security-Policy"]).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; img-src data: https://mail.example.invalid/api/web/mail/mail_synthetic-1/image/; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data: https://mail.example.invalid/api/web/mail/mail_synthetic-1/image/ https://mail.example.invalid/api/web/mail/mail_synthetic-1/inline/; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
     );
     expect(headers["Cache-Control"]).toBe("no-store");
     expect(headers["X-Content-Type-Options"]).toBe("nosniff");

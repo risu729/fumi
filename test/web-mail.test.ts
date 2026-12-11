@@ -7,6 +7,7 @@ import {
   MAIL_PAGE_LIMITS,
   MailReadError,
   readMailHtml,
+  readMailInline,
   readMailPage,
   searchMail,
 } from "../src/mail-read.ts";
@@ -878,6 +879,71 @@ describe("web mail list", () => {
     await expect(readMailHtml(env, events, "mail_synthetic-both")).rejects.toMatchObject({
       code: "forbidden",
     });
+  });
+
+  it("reads the image parts a mail's HTML can show (cid:)", async () => {
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    await env.MAIL_ARCHIVE.put("synthetic/inline/html", '<img src="cid:logo@example.invalid">');
+    await env.MAIL_ARCHIVE.put("synthetic/inline/logo", png);
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/inline/large",
+      new Uint8Array(MAIL_PAGE_LIMITS.inlineBytes + 1),
+    );
+    const part = (index: number, entry: Record<string, unknown>) => ({
+      index,
+      filename: null,
+      mimeType: "image/png",
+      key: "synthetic/inline/logo",
+      size: png.byteLength,
+      sha256: "a".repeat(64),
+      contentId: `<part-${index}@example.invalid>`,
+      representation: "mime-decoded-attachment",
+      ...entry,
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-inline", {
+      bodyHtmlKey: "synthetic/inline/html",
+      attachments: [
+        part(0, { contentId: "<logo@example.invalid>", mimeType: "IMAGE/PNG" }),
+        // Not shown in the mail: no Content-ID, not an image fumi serves, a text part.
+        part(1, { contentId: null }),
+        part(2, { mimeType: "image/svg+xml" }),
+        part(3, { representation: "mime-body-text-part" }),
+        // Too large, as recorded or as stored; its object is missing.
+        part(4, { size: MAIL_PAGE_LIMITS.inlineBytes + 1 }),
+        part(5, { key: "synthetic/inline/large" }),
+        part(6, { key: "synthetic/inline/absent" }),
+      ],
+    });
+    const html = await readMailHtml(env, reader, "mail_synthetic-inline");
+    expect(html?.inline).toEqual(
+      new Map([
+        ["logo@example.invalid", 0],
+        ["part-4@example.invalid", 4],
+        ["part-5@example.invalid", 5],
+        ["part-6@example.invalid", 6],
+      ]),
+    );
+    expect(await readMailInline(env, reader, "mail_synthetic-inline", 0)).toEqual({
+      mimeType: "image/png",
+      bytes: png,
+    });
+    const refused = [1, 2, 3, 4, 5, 6, 7];
+    expect(
+      await Promise.all(
+        refused.map((index) => readMailInline(env, reader, "mail_synthetic-inline", index)),
+      ),
+    ).toEqual(refused.map(() => null));
+    await expect(
+      readMailInline(env, { ...reader, scopes: ["mail:events"] }, "mail_synthetic-inline", 0),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(readMailInline(env, reader, "mail_synthetic-absent", 0)).rejects.toMatchObject({
+      code: "message_not_found",
+    });
+    // Not from an extraction that is no longer current.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE archive_sources SET raw_state='missing' WHERE external_id='synthetic-inline'",
+    ).run();
+    expect(await readMailInline(env, reader, "mail_synthetic-inline", 0)).toBeNull();
   });
 
   it("shows no body that is not the current extraction's, and says when a mail does not exist", async () => {

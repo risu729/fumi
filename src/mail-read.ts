@@ -66,6 +66,8 @@ interface Attachment {
   sha256: string;
   representation?: string;
   charset?: string | null;
+  /** `Content-ID` as written, angle brackets included: `<logo@example.com>`. */
+  contentId?: string | null;
 }
 /** A body text part too large for the body, kept as its bytes beside the attachments. */
 function textPart(a: Attachment) {
@@ -1047,7 +1049,17 @@ export const MAIL_PAGE_LIMITS = {
   htmlBytes: 512 * 1024,
   /** The HTML shown in the mail page's frame: what the extractor keeps of a body part. */
   frameBytes: 4 * 1024 * 1024,
+  /** An image part the frame shows in the mail (`cid:`). */
+  inlineBytes: 8 * 1024 * 1024,
 } as const;
+
+/** Parts the mail's HTML can show as images: PNG, JPEG, GIF or WebP with a Content-ID. */
+const INLINE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const inlinePart = (entry: Attachment) =>
+  typeof entry.contentId === "string" &&
+  entry.contentId !== "" &&
+  INLINE_TYPES.has(entry.mimeType.toLowerCase()) &&
+  entry.representation !== "mime-body-text-part";
 /**
  * One mail for the web client's mail page: the list's fields, the attachments' names
  * and the body as text. `body.from` says where the text came from: the mail's text
@@ -1108,14 +1120,50 @@ export async function readMailHtml(env: MailReadEnvironment, principal: MailPrin
   if (!extractionCurrent(row) || !row.body_html_key) return null;
   const html = await objectPrefix(env.MAIL_ARCHIVE, row.body_html_key, MAIL_PAGE_LIMITS.frameBytes);
   if (html === null) return null;
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   return {
     html: html.text,
+    /** Image parts by Content-ID without its angle brackets, for `cid:` images. */
+    inline: new Map(
+      entries
+        .filter(inlinePart)
+        .map((entry) => [entry.contentId!.replace(/^<(.*)>$/s, "$1"), entry.index] as const),
+    ),
     text: async () => {
       const part = row.body_text_key
         ? await objectPrefix(env.MAIL_ARCHIVE, row.body_text_key, MAIL_PAGE_LIMITS.textBytes)
         : null;
       return part?.text ?? htmlToText(html.text);
     },
+  };
+}
+
+/**
+ * One image part of a mail for a `cid:` image in its frame: PNG, JPEG, GIF or WebP with a
+ * Content-ID, at most `MAIL_PAGE_LIMITS.inlineBytes`. Null when the mail has no current
+ * extraction, no such part, or its stored part is missing or larger.
+ */
+export async function readMailInline(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+) {
+  requireRead(principal);
+  const row = await mailRow(env, id);
+  if (!extractionCurrent(row)) return null;
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
+  const entry = entries.find((candidate) => candidate.index === index);
+  if (!entry || !inlinePart(entry) || entry.size > MAIL_PAGE_LIMITS.inlineBytes) return null;
+  const object = await env.MAIL_ARCHIVE.get(entry.key);
+  if (object === null) return null;
+  if (object.size > MAIL_PAGE_LIMITS.inlineBytes) {
+    await object.body.cancel();
+    return null;
+  }
+  return {
+    mimeType: entry.mimeType.toLowerCase(),
+    bytes: new Uint8Array(await object.arrayBuffer()),
   };
 }
 
