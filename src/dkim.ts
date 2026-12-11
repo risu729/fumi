@@ -621,9 +621,12 @@ async function verifyWithKey(
 /**
  * Streaming RFC 6376 body canonicalization. A CRLF or a bare LF ends a line; a bare CR is
  * an ordinary byte. Empty lines are held back as a count until a non-empty line follows,
- * so the empty lines at the end are dropped, and are then written in blocks of at most
- * 64 KiB, so a body of many empty lines needs no large buffer.
+ * so the empty lines at the end are dropped. Held line ends come out as a count
+ * (`{ lineEnds: 3 }` is `\r\n\r\n\r\n`) for the writer to expand block by block, so a body
+ * of many empty lines needs no large buffer.
  */
+export type CanonicalPiece = Uint8Array | { lineEnds: number };
+
 export class BodyCanonicalizer {
   readonly #relaxed: boolean;
   #lineEnds = 0;
@@ -632,14 +635,14 @@ export class BodyCanonicalizer {
   #wrote = false;
   #out = new Uint8Array(0);
   #length = 0;
-  #pieces: Uint8Array[] = [];
+  #pieces: CanonicalPiece[] = [];
 
   constructor(mode: Canonicalization) {
     this.#relaxed = mode === "relaxed";
   }
 
   /** The canonical bytes for `chunk`, in order. */
-  push(chunk: Uint8Array): Uint8Array[] {
+  push(chunk: Uint8Array): CanonicalPiece[] {
     this.#start(chunk.byteLength);
     for (const byte of chunk) {
       if (this.#cr) {
@@ -659,7 +662,7 @@ export class BodyCanonicalizer {
   }
 
   /** The bytes after the last chunk. */
-  end(): Uint8Array[] {
+  end(): CanonicalPiece[] {
     this.#start(0);
     if (this.#cr) {
       this.#cr = false;
@@ -680,8 +683,9 @@ export class BodyCanonicalizer {
     this.#pieces = [];
   }
 
-  #finish(): Uint8Array[] {
-    if (this.#length > 0) this.#pieces.push(this.#out.slice(0, this.#length));
+  #finish(): CanonicalPiece[] {
+    // #start allocates a new buffer, so the last piece can share this one.
+    if (this.#length > 0) this.#pieces.push(this.#out.subarray(0, this.#length));
     this.#length = 0;
     return this.#pieces;
   }
@@ -690,16 +694,8 @@ export class BodyCanonicalizer {
     if (this.#lineEnds > 0) {
       if (this.#length > 0) this.#pieces.push(this.#out.slice(0, this.#length));
       this.#length = 0;
-      while (this.#lineEnds > 0) {
-        const count = Math.min(this.#lineEnds, PIECE_BYTES / 2);
-        const block = new Uint8Array(2 * count);
-        for (let index = 0; index < block.length; index += 2) {
-          block[index] = CR;
-          block[index + 1] = LF;
-        }
-        this.#pieces.push(block);
-        this.#lineEnds -= count;
-      }
+      this.#pieces.push({ lineEnds: this.#lineEnds });
+      this.#lineEnds = 0;
     }
     if (this.#space) {
       this.#out[this.#length++] = SP;
@@ -715,6 +711,16 @@ export class BodyCanonicalizer {
   }
 }
 
+/** `count` CRLFs, a new buffer each time (a stream write may take ownership of it). */
+export function crlfBlock(count: number): Uint8Array {
+  const block = new Uint8Array(2 * count);
+  for (let index = 0; index < block.length; index += 2) {
+    block[index] = CR;
+    block[index + 1] = LF;
+  }
+  return block;
+}
+
 /** Base64 SHA-256 of the canonical body, for each mode asked. */
 async function hashBody(
   first: Uint8Array,
@@ -725,9 +731,18 @@ async function hashBody(
     const digest = new crypto.DigestStream("SHA-256");
     return { mode, canonicalizer: new BodyCanonicalizer(mode), digest, writer: digest.getWriter() };
   });
-  // Writes queue in order on each lane's writer.
-  const send = (lane: (typeof lanes)[number], pieces: Uint8Array[]) =>
-    Promise.all(pieces.map((piece) => lane.writer.write(piece)));
+  const send = async (lane: (typeof lanes)[number], pieces: CanonicalPiece[]) => {
+    for (const piece of pieces) {
+      if (piece instanceof Uint8Array) {
+        // oxlint-disable-next-line no-await-in-loop -- Pieces are hashed in order.
+        await lane.writer.write(piece);
+        continue;
+      }
+      for (let left = piece.lineEnds; left > 0; left -= PIECE_BYTES / 2)
+        // oxlint-disable-next-line no-await-in-loop -- One 64 KiB block at a time bounds memory.
+        await lane.writer.write(crlfBlock(Math.min(left, PIECE_BYTES / 2)));
+    }
+  };
   const write = (chunk: Uint8Array) =>
     Promise.all(lanes.map((lane) => send(lane, lane.canonicalizer.push(chunk))));
   await write(first);

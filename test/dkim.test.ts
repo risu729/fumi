@@ -3,7 +3,9 @@ import {
   asciiDomain,
   authenticatedDomain,
   BodyCanonicalizer,
+  type CanonicalPiece,
   createDohResolver,
+  crlfBlock,
   type ResolveTxt,
   txtData,
 } from "../src/dkim.ts";
@@ -123,6 +125,12 @@ async function makeKeys(): Promise<Keys> {
 
 const keysPromise = makeKeys();
 
+function trimLineEnds(text: string) {
+  let end = text.length;
+  while (text.endsWith("\r\n", end)) end -= 2;
+  return text.slice(0, end);
+}
+
 function signerBody(body: string, mode: string) {
   let text = body;
   if (mode === "relaxed") {
@@ -130,11 +138,10 @@ function signerBody(body: string, mode: string) {
       .split("\r\n")
       .map((line) => line.replace(/[ \t]+/g, " ").replace(/ $/, ""))
       .join("\r\n");
-    text = text.replace(/(\r\n)+$/, "");
+    text = trimLineEnds(text);
     return text === "" ? "" : `${text}\r\n`;
   }
-  text = text.replace(/(\r\n)+$/, "");
-  return `${text}\r\n`;
+  return `${trimLineEnds(text)}\r\n`;
 }
 
 function signerHeader(field: string, mode: string) {
@@ -494,6 +501,14 @@ describe("authenticatedDomain against review findings", () => {
     await expect(authenticatedDomain(stream, { resolveTxt: resolver({}) })).resolves.toBe(null);
   });
 
+  it("verifies a body with many empty lines inside", async () => {
+    const message = base.replace("It expires", `${"\r\n".repeat(100_000)}It expires`);
+    await expect(check(await sign(message, { canonicalization: "simple/simple" }))).resolves.toBe(
+      "example.com",
+    );
+    await expect(check(await sign(message))).resolves.toBe("example.com");
+  });
+
   it("verifies a large body passed as one array", async () => {
     const big = base.replace(
       "It expires in 10 minutes.",
@@ -549,6 +564,9 @@ describe("dkimpy known answers", () => {
   });
 });
 
+const pieceText = (piece: CanonicalPiece) =>
+  new TextDecoder().decode(piece instanceof Uint8Array ? piece : crlfBlock(piece.lineEnds));
+
 describe("BodyCanonicalizer", () => {
   const canonical = (mode: "simple" | "relaxed", ...chunks: string[]) => {
     const canonicalizer = new BodyCanonicalizer(mode);
@@ -556,7 +574,7 @@ describe("BodyCanonicalizer", () => {
       ...chunks.flatMap((chunk) => canonicalizer.push(bytes(chunk))),
       ...canonicalizer.end(),
     ];
-    return parts.map((part) => new TextDecoder().decode(part)).join("");
+    return parts.map(pieceText).join("");
   };
 
   it("follows RFC 6376 3.4.3 and 3.4.4", () => {
@@ -570,16 +588,13 @@ describe("BodyCanonicalizer", () => {
     expect(canonical("simple", "a\r\n\r\nb")).toBe("a\r\n\r\nb\r\n");
   });
 
-  it("writes many held empty lines in bounded blocks", () => {
+  it("holds many empty lines as a count", () => {
     const canonicalizer = new BodyCanonicalizer("simple");
     const empty = new Uint8Array(64 * 1024).fill(0x0a);
     for (let index = 0; index < 8; index++) expect(canonicalizer.push(empty)).toEqual([]);
-    const pieces = canonicalizer.push(bytes("x"));
-    expect(Math.max(...pieces.map((piece) => piece.byteLength))).toBeLessThanOrEqual(64 * 1024);
-    expect(pieces.reduce((total, piece) => total + piece.byteLength, 0)).toBe(
-      2 * 8 * 64 * 1024 + 1,
-    );
-    expect(new TextDecoder().decode(pieces.at(-1))).toBe("x");
+    const pieces = canonicalizer.push(bytes("a\nx"));
+    expect(pieces[0]).toEqual({ lineEnds: 8 * 64 * 1024 });
+    expect(pieces.slice(1).map(pieceText).join("")).toBe("a\r\nx");
   });
 
   it("gives the same bytes however the input is split", () => {
