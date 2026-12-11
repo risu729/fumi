@@ -222,21 +222,23 @@ every enabled adoption (`ref` `default` is `ROUTING_DISPATCH_RPC`, any other `re
 | `unreadable` | No binding, an error, a timeout, or bytes that fail the manifest checks or their SHA-256; the pinned copy stays |
 | `refused_plugin_id`, `refused_mode` | Another `pluginId`, or a `mode` other than `exclusive` |
 | `refused_version` | A `version` that is not above the pinned one: lower, or new bytes under the same version |
-| `refused_invalid` | The artifact with only this owner's snapshot replaced would fail the configuration loader, for example a manifest that reads `channel` without being offered it |
+| `refused_invalid` | The artifact with only this owner's snapshot replaced would fail the configuration loader, for example a manifest that reads `channel` without being offered it; or, for every confirmed owner, the artifact with all of them would |
 | `first_sighting` | New bytes, stored in D1 `routing_owner_manifest_sightings` (`plugin_id`, `sha256`, `seen_at`; migration 0036) |
 | `waiting` | The same new bytes as the previous read, held by a guard below |
 | `pinned` | Written in the next revision |
 
 A refused publication is never pinned, is logged as an error on every pass, and clears
 the owner's sighting. New bytes are pinned only when a read returns the SHA-256 that the
-previous read stored at most 15 minutes earlier; other new bytes replace the sighting,
-and the pinned bytes, a refusal or the owner's adoption no longer being enabled clear
-it. An unreadable read leaves it. Because new bytes also need a higher `version`, an
-owner whose gradual deployment serves old and new bytes in turn moves forward once and
-never back. Versions follow semantic-version order on any string the manifest allows:
-the part before the first `-` compares on `.`, numbers as numbers and a missing part as
-`0` (`1.10.0` is above `1.9.0`, `1.0` equals `1.0.0`), and a prerelease after `-` is
-below its release (`1.0.0-rc.1` is below `1.0.0`).
+previous read of the same bytes stored at most 15 minutes earlier (each such read renews
+the time, so a long hold never restarts the count); other new bytes replace the
+sighting, and the pinned bytes, a refusal or the owner's adoption no longer being
+enabled clear it. An unreadable read leaves it. Because new bytes also need a higher
+`version`, an owner whose gradual deployment serves old and new bytes in turn moves
+forward once and never back. Versions follow semantic-version order on any string the
+manifest allows: the part before the first `-` compares on `.`, numbers as numbers and
+below text (an empty part is text, so `1..2` is above `1.99.0`), a missing part as `0`
+(`1.10.0` is above `1.9.0`, `1.0` equals `1.0.0`), and a prerelease after `-` is below
+its release (`1.0.0-rc.1` is below `1.0.0`).
 
 Confirmed bytes are written only while dispatch is active on the stored artifact: the
 control row has the stored revision and its configuration SHA-256, accepts, and is not

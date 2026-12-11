@@ -181,6 +181,12 @@ export async function repinOwnerManifests(
       owners.push({ pluginId: adoption.pluginId, outcome: "first_sighting" });
       continue;
     }
+    // The window runs from the previous read, so a long hold never restarts the count.
+    // oxlint-disable-next-line no-await-in-loop -- One small statement per owner.
+    await db
+      .prepare("UPDATE routing_owner_manifest_sightings SET seen_at=? WHERE plugin_id=?")
+      .bind(now, adoption.pluginId)
+      .run();
     confirmed.set(adoption.pluginId, publication.json);
     owners.push({ pluginId: adoption.pluginId, outcome: "waiting" });
   }
@@ -190,9 +196,13 @@ export async function repinOwnerManifests(
   if (hold) return { status: "held", hold, owners };
   const next = await nextArtifact(config, confirmed);
   if (!next) {
-    // Each owner's bytes passed alone; together they do not (the size bound, say).
+    // Each owner's bytes passed alone; together they do not (the size bound, say). As for
+    // any refusal, the sightings go, so the next reads start the count again.
     for (const owner of owners)
       if (confirmed.has(owner.pluginId)) owner.outcome = "refused_invalid";
+    for (const pluginId of confirmed.keys())
+      // oxlint-disable-next-line no-await-in-loop -- One small statement per owner.
+      await forget(pluginId);
     return { status: "checked", owners };
   }
   const written = await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, next, {

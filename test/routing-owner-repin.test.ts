@@ -295,6 +295,38 @@ describe("owner manifest re-pin", () => {
     expect((await repinOwnerManifests(run, start + SIGHTING_MAX_AGE_MS + 2)).status).toBe("pinned");
   });
 
+  it("counts the window from the previous read while a guard holds", async () => {
+    await configure(artifact(), false);
+    const run = environment(owner(NEXT));
+    const start = Date.now();
+    expect((await repinOwnerManifests(run, start)).owners[0]!.outcome).toBe("first_sighting");
+    for (let minutes = 5; minutes <= 25; minutes += 5)
+      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+      expect(await repinOwnerManifests(run, start + minutes * 60_000)).toMatchObject({
+        status: "held",
+        owners: [{ outcome: "waiting" }],
+      });
+    expect(await activateRoutingDispatch(env, {})).toBe("active");
+    expect((await repinOwnerManifests(run, start + 30 * 60_000)).status).toBe("pinned");
+  });
+
+  it("starts again after a refused read or a sighting from a later clock", async () => {
+    await configure();
+    const run = environment(owner(NEXT, manifest({ version: "0.9.0" }), NEXT));
+    const start = Date.now();
+    const outcomes = [];
+    for (const at of [start, start + 1, start + 2])
+      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+      outcomes.push((await repinOwnerManifests(run, at)).owners[0]!.outcome);
+    expect(outcomes).toEqual(["first_sighting", "refused_version", "first_sighting"]);
+
+    await env.MAIL_CATALOG.prepare("UPDATE routing_owner_manifest_sightings SET seen_at=?")
+      .bind(start + 10 * 60_000)
+      .run();
+    expect((await repinOwnerManifests(run, start + 3)).owners[0]!.outcome).toBe("first_sighting");
+    expect((await repinOwnerManifests(run, start + 60_000)).status).toBe("pinned");
+  });
+
   it("pins one owner while another owner's bytes are refused", async () => {
     const second = "synthetic-second";
     const config = artifact();
