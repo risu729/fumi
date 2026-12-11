@@ -249,28 +249,41 @@ describe("web client", () => {
       ">482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;",
       'aria-label="Copy code 482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;',
       'title="Copy code 482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;',
-      "service@example.invalid",
-      "Newest first",
     ])
       expect(text).toContain(shown);
-    // What fumi did with the mail, as one line of the row. The result, "rule", "model"
-    // and "To" are icons; each has its word for a screen reader and as a tooltip.
-    const said = await spoken(text);
-    expect(said).toContain("Notified security · rule synthetic-alertsTo service@example.invalid");
-    // Each of the other wordings, between its mail's subject and the next row.
-    for (const [index, line] of [
-      "Handled by synthetic-owner",
-      "Held body not supported",
-      "Not notified rule",
-      "Not notified model policy exclusion",
-      "Pending notification pending",
-      "Failed",
-    ].entries())
-      expect(said).toContain(
-        `Subject synthetic-outcome-${index}${line}${index === 0 ? "" : "sender@example.invalid"}`,
+    // The top of the list is the search box, a form that works without the page's
+    // script, and when the list was read; no heading and no Refresh button.
+    expect(text).toContain('action="/search" method="get"');
+    expect(text).toContain('aria-label="Search mail"');
+    expect(text).toMatch(/<span aria-live="polite">Updated \d\d:\d\d<\/span>/);
+    expect(text).toContain("data-pull");
+    expect(text).not.toContain("<h1");
+    expect(text).not.toContain(">Refresh<");
+    // How fumi handled each mail: the result's icon, its word for a screen reader and as
+    // a tooltip, and why at the start of the preview line in the result's colour.
+    const row = (id: string) =>
+      new RegExp(`<li data-mail="mail_synthetic-${id}".*?</li>`, "s").exec(text)![0];
+    for (const [id, word, tone, reason] of [
+      ["plain", "Notified", "text-accent", "security"],
+      ["outcome-0", "Handled by", "text-accent", "synthetic-owner"],
+      ["outcome-1", "Held", "text-warn", "body not supported"],
+      // A rule whose ID was not kept.
+      ["outcome-2", "Not notified", "text-muted", "Rule"],
+      ["outcome-3", "Not notified", "text-muted", "policy exclusion"],
+      ["outcome-4", "Pending", "text-muted", "notification pending"],
+      ["outcome-5", "Failed", "text-danger", null],
+    ] as const) {
+      const html = row(id);
+      expect(html).toContain(
+        `<span class="flex justify-center pt-0.5 ${tone}"><span title="${word}"`,
       );
-    // Which icon stands for which word, and the words that stay on screen because
-    // nothing follows them: a phone shows no tooltip.
+      if (reason) expect(html).toContain(`<span class="font-medium ${tone}">${reason}</span>`);
+      else expect(html).not.toContain('<span class="font-medium');
+    }
+    expect(await spoken(row("plain"))).toContain("security · Your sign-in code is L-236213.");
+    // The recipient is on the mail's page, not on the row.
+    expect(await spoken(row("plain"))).not.toContain("service@example.invalid");
+    // Which icon stands for which word.
     const glyphs = [
       ...text.matchAll(
         /<span title="([^"]+)"[^>]*><svg\b[^>]*\bclass="lucide ([^"]*)"[^>]*>.*?<\/svg><span class="([^"]*)">([^<]*)<\/span><\/span>/gs,
@@ -283,48 +296,32 @@ describe("web client", () => {
       Held: "circle-pause",
       Pending: "clock",
       Failed: "triangle-alert",
-      rule: "funnel",
-      model: "sparkles",
-      To: "mail",
     };
     expect(new Set(glyphs.map((glyph) => glyph.word))).toEqual(new Set(Object.keys(icons)));
     for (const glyph of glyphs) {
       expect(glyph.title).toBe(glyph.word);
+      expect(glyph.shown).toBe("sr-only");
       expect(glyph.names).toContain(`lucide-${icons[glyph.word as keyof typeof icons]}`);
     }
-    expect(
-      [...new Set(glyphs.filter((glyph) => glyph.shown !== "sr-only").map((glyph) => glyph.word))],
-      // "Failed" with no code, and a rule whose ID was not kept.
-    ).toEqual(["Failed", "rule"]);
-    expect(
-      glyphs.filter((glyph) => glyph.word === "rule" && glyph.shown === "sr-only"),
-    ).toHaveLength(1);
-    // Every icon on the rows is one of these: none without its word.
+    // Every icon on the rows is one of these or a copy button's: none without its word.
     expect(text.match(/<li\b.*<\/li>/s)![0].match(/<svg\b/g)).toHaveLength(glyphs.length + 2);
     // One button for each mail with a code, none for the others.
     expect(text.match(/<button type="button" aria-label="Copy code /g)).toHaveLength(2);
     // The request carries no time zone here, so times are UTC.
     expect(text).toContain('<time dateTime="2026-12-11T06:00:00.000Z"');
 
-    // The list narrowed to what was not notified, and which of the two is shown.
-    const current = (html: string) =>
-      Promise.all(
-        [...html.matchAll(/<a\b[^>]*aria-current="page"[^>]*>(.*?)<\/a>/gs)].map((match) =>
-          spoken(match[1]!),
-        ),
-      );
-    expect(await current(text)).toEqual(["Mail", "All"]);
+    // The list narrowed to what was not notified shows a chip that takes the narrowing
+    // off; the whole list shows none.
+    const chip = 'aria-label="Not notified: show all mail"';
+    expect(text).not.toContain(chip);
     const narrowed = await send("/?show=not-notified", { as: "reader" });
     expect(narrowed.response.status).toBe(200);
-    expect(await current(narrowed.text)).toEqual(["Mail", "Not notified"]);
-    expect(await spoken(narrowed.text)).toContain("Held body not supported");
+    expect(narrowed.text).toContain(chip);
+    expect(await spoken(narrowed.text)).toContain("body not supported");
     expect(narrowed.text).not.toContain('<span title="Notified"');
-    expect(narrowed.text).not.toContain("Handled by");
+    expect(narrowed.text).not.toContain('<span title="Handled by"');
     // Any other value shows all of it.
-    expect(await current((await send("/?show=synthetic", { as: "reader" })).text)).toEqual([
-      "Mail",
-      "All",
-    ]);
+    expect((await send("/?show=synthetic", { as: "reader" })).text).not.toContain(chip);
 
     // A position this list did not give out, and a sign-in that cannot read mail.
     const gone = await send("/?before=synthetic", { as: "reader" });
@@ -352,7 +349,7 @@ describe("web client", () => {
     ]);
     logged.mockRestore();
     expect(failed.response.status).toBe(200);
-    expect(failed.text).toContain("Mail could not be loaded. Refresh to try again.");
+    expect(failed.text).toContain("Mail could not be loaded. Pull down to try again.");
     expect(failed.text).toContain('href="/settings"');
     // The error's message can quote what the catalog held: none of it is sent.
     expect(failed.text).not.toContain("Synthetic D1 failure");
@@ -432,8 +429,8 @@ describe("web client", () => {
       expect(typed.text).toContain(`name="q" value="${value}"`);
       expect(typed.text).toContain("Nothing found.");
     }
-    // The list links to the search.
-    expect((await send("/", { as: "reader" })).text).toContain('href="/search"');
+    // The list's top is a form that sends its words to the search.
+    expect((await send("/", { as: "reader" })).text).toContain('action="/search" method="get"');
   });
 
   it("renders a mail's page on the Worker, and links each row of the list to it", async () => {

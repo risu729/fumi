@@ -508,39 +508,84 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await page.getByRole("listitem").count(), 50, name);
-  // Each row says what fumi did with the mail: these words to a screen reader, with
-  // icons in place of the result, "rule" and "model" on screen.
-  const outcomeLines = await page.locator("li p:last-child > span:first-child").allTextContents();
+  // Each row says what fumi did with the mail: the result's icon, its word for a
+  // screen reader and as a tooltip, and why at the start of the preview line.
+  const handledAs = (first) =>
+    page
+      .getByRole("listitem")
+      .evaluateAll(
+        (items, length) =>
+          items
+            .slice(0, length)
+            .map((item) =>
+              [
+                item.querySelector(":scope > span:first-child [title]")?.getAttribute("title") ??
+                  "",
+                item.querySelector("a > span:last-child > span.font-medium")?.textContent ?? "",
+              ]
+                .join(" ")
+                .trim(),
+            ),
+        first,
+      );
   assert.deepEqual(
-    outcomeLines.slice(0, 9),
+    await handledAs(9),
     [
-      "Notified security · rule synthetic-sign-in",
-      "Notified schedule · model action required",
-      "Not notified model policy exclusion",
-      "Not notified rule synthetic-shop-receipts",
+      "Notified security",
+      "Notified schedule",
+      "Not notified policy exclusion",
+      "Not notified synthetic shop receipts",
       "Held body not supported",
       "Handled by synthetic-owner",
       "Failed",
-      "Not notified rule",
-      "Not notified model policy exclusion",
+      "Not notified Rule",
+      "Not notified policy exclusion",
     ],
     name,
   );
-  // A word is on screen only where nothing follows its icon.
-  const onScreen = (word) =>
-    page
-      .locator(`li span[title="${word}"] > span`)
-      .evaluateAll((spans) => spans.map((span) => span.className !== "sr-only"));
-  assert.deepEqual(await onScreen("Failed"), [true], name);
-  assert.deepEqual(await onScreen("rule"), [false, false, true], name);
-  assert.deepEqual([...new Set(await onScreen("Not notified"))], [false], name);
-  // The button works only after React has taken over the server's HTML, and its click
+  // The words of the icons are for a screen reader and the tooltip alone.
+  assert.deepEqual(
+    await page
+      .locator("li > span:first-child span[title] > span")
+      .evaluateAll((spans) => [...new Set(spans.map((span) => span.className))]),
+    ["sr-only"],
+    name,
+  );
+  // The list reads itself again when it is pulled down at its top, by a finger or a
+  // wheel; that works only after React has taken over the server's HTML, and the read
   // calls a server function from the browser.
-  const [refreshed] = await Promise.all([
-    called(),
-    page.getByRole("button", { name: "Refresh" }).click(),
-  ]);
+  await page.getByText(/^Updated \d+ s ago$/).waitFor();
+  const pullDown = () =>
+    page.evaluate(() => {
+      window.scrollTo(0, 0);
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
+    });
+  const [refreshed] = await Promise.all([called(), pullDown()]);
   assert.equal(refreshed.status(), 200, name);
+  const fingerPull = () =>
+    page.evaluate(() => {
+      window.scrollTo(0, 0);
+      const touch = (clientY) => [
+        new Touch({ identifier: 1, target: document.body, clientX: 100, clientY }),
+      ];
+      const send = (type, clientY) =>
+        window.dispatchEvent(
+          new TouchEvent(type, {
+            touches: type === "touchend" ? [] : touch(clientY),
+            changedTouches: touch(clientY),
+          }),
+        );
+      send("touchstart", 100);
+      send("touchmove", 200);
+      send("touchmove", 300);
+      send("touchend", 300);
+    });
+  if (sizes[size].hasTouch) {
+    // Once the first read has ended: a pull while one runs reads nothing more.
+    await page.getByText(/^Updated \d+ s ago$/).waitFor();
+    const [pulled] = await Promise.all([called(), fingerPull()]);
+    assert.equal(pulled.status(), 200, name);
+  }
   // The one mail with a verification code shows it with a button that copies it: the
   // value, not the code as the mail wrote it. The clipboard is cleared first, so what
   // it holds afterwards is this click's.
@@ -576,25 +621,9 @@ async function visit(size, colorScheme) {
   );
   assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
   await shot("mail");
-  // Each control of the list's header is a finger's target of at least 44 px: the
-  // pills by their `::after` above and below what they draw.
-  const targets = await page.evaluate(() =>
-    [...document.querySelectorAll("header a, header button, nav[aria-label='Shown mail'] a")].map(
-      (control) => {
-        const box = control.getBoundingClientRect();
-        const x = box.left + box.width / 2;
-        const reach = (y) => control.contains(document.elementFromPoint(x, y));
-        let top = box.top;
-        while (reach(top - 1)) top -= 1;
-        let bottom = box.bottom - 1;
-        while (reach(bottom + 1)) bottom += 1;
-        return [control.textContent, bottom - top + 1];
-      },
-    ),
-  );
-  // Search, Sent, Refresh and the two pills.
-  assert.equal(targets.length, 5, name);
-  for (const [label, height] of targets) assert.ok(height >= 44, `${name} ${label} ${height}`);
+  // The search box at the top is a finger's target of at least 44 px.
+  const searchBox = await page.locator("header form").boundingBox();
+  assert.ok(searchBox.height >= 44, `${name} ${searchBox.height}`);
   // Coming back to the window reads the list again: mail that arrived meanwhile shows
   // without a reload, and mail that is gone leaves.
   const shown = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -623,15 +652,15 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   assert.equal(await page.getByText("The page could not be loaded.").count(), 0, name);
   problems.length = 0;
-  // "Not notified" narrows the list to mail nobody was told about, and "All" undoes it.
-  await page.getByRole("link", { name: "Not notified", exact: true }).click();
-  await page.getByText("synthetic-sign-in").waitFor({ state: "detached" });
-  assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
+  // "Not notified" narrows the list to mail nobody was told about, and its chip undoes
+  // it.
+  await page.goto(`${access.origin}/?show=not-notified`);
+  await page.getByRole("link", { name: "Not notified: show all mail" }).waitFor();
   assert.deepEqual(
-    (await page.locator("li p:last-child > span:first-child").allTextContents()).slice(0, 3),
+    await handledAs(3),
     [
-      "Not notified model policy exclusion",
-      "Not notified rule synthetic-shop-receipts",
+      "Not notified policy exclusion",
+      "Not notified synthetic shop receipts",
       "Held body not supported",
     ],
     name,
@@ -645,8 +674,8 @@ async function visit(size, colorScheme) {
   await page.getByText("Synthetic subject 56").waitFor();
   assert.equal(await page.getByRole("listitem").count(), rows - 3, name);
   assert.equal(new URL(page.url()).search, "?show=not-notified", name);
-  await page.getByRole("link", { name: "All", exact: true }).click();
-  await page.getByText("synthetic-sign-in").waitFor();
+  await page.getByRole("link", { name: "Not notified: show all mail" }).click();
+  await page.getByText("[Example] Please verify your device").waitFor();
   assert.equal(new URL(page.url()).search, "", name);
   assert.deepEqual(problems, [], name);
   // The link to older mail is a real address before the script runs; the script reads
@@ -683,39 +712,35 @@ async function visit(size, colorScheme) {
   const firstOlder = page.getByRole("listitem").getByText("Synthetic subject 50", { exact: true });
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await page.getByRole("listitem").count(), rows, name);
-  await page.getByText("Newest first").waitFor();
   const { y } = await firstOlder.boundingBox();
   assert.ok(y > 0 && y < sizes[size].viewport.height, `${name} ${y}`);
   await page.getByRole("link", { name: "Newer mail" }).waitFor({ state: "detached" });
   // Of the links, only the place in the navigation and the shown list are marked.
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail", "All"],
+    ["Mail"],
     name,
   );
-  // A `before` that is not text is no position: the newest page, named as such.
+  // A `before` that is not text is no position: the newest page.
   await page.goto(`${access.origin}/?before=123`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
-  await page.getByText("Newest first").waitFor();
+  assert.equal(await page.getByRole("link", { name: "Newer mail" }).count(), 0, name);
   assert.equal(await page.getByRole("link", { name: "Newest mail" }).count(), 0, name);
   assert.deepEqual(problems, [], name);
-  // When the Refresh button cannot read the list, the page says so, keeps the places
-  // of the app, and "Try again" loads the page anew.
+  // When a pull cannot read the list, the rows stay and the line under the search box
+  // says so; the next pull works again.
+  await page.getByText(/^Updated \d+ s ago$/).waitFor();
   await page.route("**/api/web/fn/**", (route) => route.abort());
-  await page.getByRole("button", { name: "Refresh" }).click();
-  await page.getByText("The page could not be loaded.").waitFor();
-  assert.equal(await page.getByRole("link", { name: "Settings" }).count(), 1, name);
+  await Promise.all([page.waitForEvent("requestfailed"), pullDown()]);
+  await page.getByText(/^Could not update · Updated /).waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 50, name);
   await page.unroute("**/api/web/fn/**");
-  await Promise.all([
-    page.waitForEvent("load"),
-    page.getByRole("button", { name: "Try again" }).click(),
-  ]);
-  await page.getByText("【約定のお知らせ】国内株式").waitFor();
-  assert.equal(new URL(page.url()).searchParams.get("before"), "123", name);
+  await Promise.all([called(), pullDown()]);
+  await page.getByText(/^Could not update/).waitFor({ state: "detached" });
   problems.length = 0;
 
-  // A click anywhere on a row but its copy button opens the mail: here the row's last
-  // line, which is not part of the link's text.
+  // A click anywhere on a row but its copy button opens the mail: here below the row's
+  // icon, which is not part of the link.
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   // So does a click on one of its icons, which a mouse finds above the link for its
@@ -731,8 +756,8 @@ async function visit(size, colorScheme) {
   await page.waitForLoadState("networkidle");
   await page.goBack();
   await page.getByText("Example Code Host").waitFor();
-  const lastLine = await page.locator("li p:last-child").first().boundingBox();
-  await page.mouse.click(lastLine.x + lastLine.width - 4, lastLine.y + lastLine.height / 2);
+  const column = await page.locator("li > span:first-child").first().boundingBox();
+  await page.mouse.click(column.x + column.width / 2, column.y + column.height - 3);
   await page.getByRole("heading", { name: "[Example] Please verify your device" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-0", name);
   // The page says who sent it, what fumi did with it, and its text as the mail wrote it.
@@ -1087,11 +1112,11 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
-  // Search, from the list's header: words are found in bodies, live and imported, and
-  // marked where they were found.
-  await page.getByRole("link", { name: "Search", exact: true }).click();
+  // Search, from the box at the top of the list: words are found in bodies, live and
+  // imported, and marked where they were found.
   const box = page.getByRole("searchbox", { name: "Search mail" });
-  await box.waitFor();
+  await box.press("Enter");
+  await page.waitForURL((url) => url.pathname === "/search");
   assert.equal(new URL(page.url()).pathname, "/search", name);
   await page.getByText("Words are looked for in bodies").waitFor();
   await box.fill("invoice");

@@ -31,7 +31,13 @@ type Icon = ComponentType<{
  * the mail lies over everything, so with a mouse the icon is lifted above it to keep
  * its tooltip, and a click on it follows that link: no spot of a row is dead.
  */
-export function Glyph(props: { icon: Icon; word: string; alone?: boolean; className?: string }) {
+export function Glyph(props: {
+  icon: Icon;
+  word: string;
+  alone?: boolean;
+  className?: string;
+  size?: number;
+}) {
   return (
     // Only a mouse reaches a lifted icon; the keyboard and touch reach the link itself.
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
@@ -44,7 +50,7 @@ export function Glyph(props: { icon: Icon; word: string; alone?: boolean; classN
     >
       <props.icon
         aria-hidden="true"
-        size={15}
+        size={props.size ?? 15}
         strokeWidth={1.8}
         className="inline-block align-[-2.5px]"
       />
@@ -75,7 +81,7 @@ function followRowLink(event: MouseEvent<HTMLSpanElement>) {
 }
 
 /** The result of the routing, as the icon that stands for its word. */
-const RESULTS = {
+export const RESULTS = {
   notified: { word: "Notified", icon: Bell },
   not_notified: { word: "Not notified", icon: BellOff },
   owner: { word: "Handled by", icon: UserCheck },
@@ -85,6 +91,31 @@ const RESULTS = {
 } as const;
 /** `body_not_supported` as words. The codes are symbols the Worker checked. */
 const words = (code: string) => code.replaceAll("_", " ");
+
+/** The colour a row draws each result in: mail that reached someone, waits or failed. */
+export const TONES: Record<MailOutcome["result"], string> = {
+  notified: "text-accent",
+  owner: "text-accent",
+  not_notified: "text-muted",
+  pending: "text-muted",
+  held: "text-warn",
+  failed: "text-danger",
+};
+
+/**
+ * Why the mail came out as it did, in a few words for a row: the owner that took it, the
+ * category, the deciding rule or the classifier's reason. Null when nothing says why.
+ */
+export function reasonOf(outcome: MailOutcome): string | null {
+  if (outcome.owner) return outcome.owner;
+  if (outcome.category) return words(outcome.category);
+  // A rule's ID in words until rules carry names of their own (owner, 2026-12-11 16:15
+  // UTC); "Rule" for rows from before the ID was kept.
+  if (outcome.by === "rule")
+    return outcome.rule ? words(outcome.rule.replaceAll("-", "_")) : "Rule";
+  if (outcome.by === "model") return outcome.reason ? words(outcome.reason) : "Classifier";
+  return outcome.reason ? words(outcome.reason) : null;
+}
 
 /**
  * What fumi did with the mail, read aloud as "Notified security · rule synthetic-id",
@@ -139,7 +170,14 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
  * mail wrote: `236213` for `L-236213`. Beside it the row says what a click did, for a
  * moment. The code is the sender's text like the rest of the row.
  */
-export function Code({ code }: { code: NonNullable<MailListRow["code"]> }) {
+export function Code({
+  code,
+  small,
+}: {
+  code: NonNullable<MailListRow["code"]>;
+  /** A row's chip: the code and the copy icon in one button, drawn 28 px tall. */
+  small?: boolean;
+}) {
   // A new object for every click, so a second click starts the moment anew.
   const [result, setResult] = useState<{ copied: boolean } | null>(null);
   useEffect(() => {
@@ -157,6 +195,31 @@ export function Code({ code }: { code: NonNullable<MailListRow["code"]> }) {
     }
   };
   const name = `Copy code ${code.value}`;
+  if (small)
+    return (
+      <button
+        type="button"
+        aria-label={name}
+        title={name}
+        onClick={() => void copy()}
+        // Drawn 28 px tall; its `::after` reaches 8 px above and below, a target of 44 px.
+        className="relative flex h-7 max-w-36 shrink-0 items-center gap-1.5 rounded-md border border-line bg-hover px-2 text-text after:absolute after:inset-x-0 after:-inset-y-2"
+      >
+        <span className="truncate text-[15px] font-semibold tracking-wider tabular-nums">
+          {code.display}
+        </span>
+        <span className="shrink-0 text-accent">
+          {result?.copied ? (
+            <Check aria-hidden="true" size={14} strokeWidth={1.8} />
+          ) : (
+            <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
+          )}
+        </span>
+        <output className="sr-only">
+          {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
+        </output>
+      </button>
+    );
   return (
     <p className="mt-0.5 flex items-center gap-1">
       <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider tabular-nums">

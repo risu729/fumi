@@ -1,9 +1,17 @@
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import BellOff from "lucide-react/icons/bell-off";
+import LoaderCircle from "lucide-react/icons/loader-circle";
 import RefreshCw from "lucide-react/icons/refresh-cw";
 import SearchIcon from "lucide-react/icons/search";
-import Send from "lucide-react/icons/send";
-import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import X from "lucide-react/icons/x";
+import {
+  type MouseEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { MailListRow } from "../../src/web-context.ts";
 import { MailList } from "../mail-list.tsx";
 import { getMailList } from "../mail.ts";
@@ -13,6 +21,8 @@ import { clockTime } from "../time.ts";
 
 /** How often the newest page reads the list again while it is on screen. */
 const REFRESH_MS = 60_000;
+/** How far, in pixels, the list is pulled down at its top to read it again. */
+const PULL = 72;
 
 /** The position an "Older mail" link carries; anything else in the address is none. */
 const position = (search: Record<string, unknown>) =>
@@ -158,7 +168,7 @@ function List({ listKey }: { listKey: string }) {
   const search = Route.useSearch();
   const narrowed = notNotified(search);
   const show = narrowed ? ({ show: NOT_NOTIFIED } as const) : {};
-  const router = useRouter();
+  const navigate = useNavigate();
   const [restored] = useState(() => (kept?.key === listKey ? kept : null));
   // The rows, and the row whose place on screen holds while rows come and go above it.
   const [view, setView] = useState<{ shown: Shown | null; anchor: Anchor | null }>(() => {
@@ -185,8 +195,8 @@ function List({ listKey }: { listKey: string }) {
         ? { shown: next(current.shown), anchor: hold(current, above ? firstOnScreen() : null) }
         : current,
     );
-  // The loader's answer once more (the Refresh button, or the read after a return): the
-  // screen takes what changed.
+  // The loader's answer once more (the read after a return): the screen takes what
+  // changed.
   const [base, setBase] = useState(loaded);
   if (base !== loaded) {
     setBase(loaded);
@@ -303,42 +313,73 @@ function List({ listKey }: { listKey: string }) {
     return () => observer.disconnect();
   }, [hasOlder, hasNewer]);
 
-  // Once the screen reaches the newest mail it follows new mail: once a minute while it
-  // is on screen, and when the window comes back to the front. A read that fails leaves
-  // the rows as they are, and the next turn tries again.
+  // Reads the newest page again and merges it into the screen: once a minute while the
+  // screen reaches the newest mail and the page is on screen, when the window comes back
+  // to the front, and when the owner pulls the list down at its top. Away from the
+  // newest mail, a pull reads the next newer rows instead. A read that fails leaves the
+  // rows as they are and says so beside the time of the last read.
   const newest = shown !== null && shown.newer === null;
+  const [updating, setUpdating] = useState(false);
+  const [stale, setStale] = useState(false);
+  const live = useRef(true);
   useEffect(() => {
-    if (!newest) return undefined;
-    let live = true;
-    const refresh = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const next = await getMailList({ data: { page: null, notNotified: narrowed } });
-        // Anything that is not the function's own answer (another server's page under
-        // this address) counts as a failed read.
-        if (live && next?.status === "ready")
-          setView((current) =>
-            current.shown
-              ? {
-                  shown: merged(current.shown, shownOf(next)),
-                  anchor: held(placed, current, heldOnScreen()),
-                }
-              : current,
-          );
-      } catch {
-        // Offline, or the sign-in ended: "updated" keeps the time of the last read.
-      }
-    };
-    const timer = setInterval(() => void refresh(), REFRESH_MS);
-    const visible = () => void refresh();
-    document.addEventListener("visibilitychange", visible);
+    live.current = true;
     return () => {
       // An answer still on its way belongs to a screen that is gone.
-      live = false;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", visible);
+      live.current = false;
     };
-  }, [newest, narrowed]);
+  }, []);
+  const updatingRef = useRef(false);
+  const update = async () => {
+    if (!latest.current) return;
+    if (latest.current.newer !== null) {
+      await load("newer");
+      return;
+    }
+    if (updatingRef.current) return;
+    updatingRef.current = true;
+    setUpdating(true);
+    try {
+      const next = await getMailList({ data: { page: null, notNotified: narrowed } });
+      // Anything that is not the function's own answer (another server's page under
+      // this address) counts as a failed read.
+      if (next?.status !== "ready") throw new Error(String(next?.status));
+      if (!live.current) return;
+      setStale(false);
+      setView((current) =>
+        current.shown
+          ? {
+              shown: merged(current.shown, shownOf(next)),
+              anchor: held(placed, current, heldOnScreen()),
+            }
+          : current,
+      );
+    } catch {
+      // Offline, or the sign-in ended: "Updated" keeps the time of the last read.
+      if (live.current) setStale(true);
+    } finally {
+      updatingRef.current = false;
+      if (live.current) setUpdating(false);
+    }
+  };
+  const updateRef = useRef(update);
+  useEffect(() => {
+    updateRef.current = update;
+  });
+  useEffect(() => {
+    if (!newest) return undefined;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void updateRef.current();
+    };
+    const timer = setInterval(refresh, REFRESH_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [newest]);
+  const pull = usePull(() => void updateRef.current());
+  const ago = useAgo(shown?.now ?? null);
 
   // The links also work before the page's script runs; then they read the next rows.
   const more = (direction: "older" | "newer") => (event: MouseEvent) => {
@@ -348,94 +389,112 @@ function List({ listKey }: { listKey: string }) {
     event.preventDefault();
     void load(direction);
   };
-  const end = (direction: "older" | "newer") =>
-    busy === direction
-      ? "Loading…"
-      : failed === direction
-        ? `${direction === "older" ? "Older" : "Newer"} mail could not be loaded. Try again`
-        : direction === "older"
-          ? "Older mail"
-          : "Newer mail";
+  // While a read runs, a turning icon in place of the words, which stay for a screen
+  // reader.
+  const end = (direction: "older" | "newer") => {
+    const words = direction === "older" ? "Older mail" : "Newer mail";
+    if (failed === direction) return `${words} could not be loaded. Try again`;
+    if (busy !== direction) return words;
+    return (
+      <span className="flex justify-center text-muted">
+        <LoaderCircle aria-hidden="true" size={20} strokeWidth={1.8} className="animate-spin" />
+        <span className="sr-only">{words}</span>
+      </span>
+    );
+  };
 
   return (
     <Shell>
-      <div className="mx-auto max-w-3xl">
-        <header className="sticky top-0 z-[1] flex items-center justify-between gap-3 border-b border-line bg-surface px-5 py-3">
-          <div>
-            <h1 className="text-xl font-semibold">Mail</h1>
-            {shown ? (
-              <p className="text-[13px] text-muted">
-                {newest ? "Newest first" : "Older mail"} · updated{" "}
-                {clockTime(shown.now, shown.timeZone)}
-              </p>
-            ) : null}
-          </div>
-          <div className="flex items-center">
-            <Link
-              to="/search"
-              className="flex min-h-11 items-center gap-2 rounded px-3 text-sm text-accent hover:bg-hover"
+      <div className="mx-auto min-h-dvh max-w-3xl bg-page pb-4">
+        {/* The search box is the top of the list (design E, 2026-12-11 16:25 UTC). A form
+            that works before the page's script runs; the script then moves within the
+            app. */}
+        <header className="sticky top-0 z-[1] bg-page px-2 pt-2 pb-1">
+          <search>
+            <form
+              action="/search"
+              method="get"
+              className="flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 focus-within:border-accent"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const value = new FormData(event.currentTarget).get("q");
+                const next = typeof value === "string" ? value.trim() : "";
+                void navigate({ to: "/search", search: next === "" ? {} : { q: next } });
+              }}
             >
-              <SearchIcon aria-hidden="true" size={16} strokeWidth={1.8} />
-              Search
-            </Link>
-            <Link
-              to="/sent"
-              className="flex min-h-11 items-center gap-2 rounded px-3 text-sm text-accent hover:bg-hover"
-            >
-              <Send aria-hidden="true" size={16} strokeWidth={1.8} />
-              Sent
-            </Link>
-            <button
-              type="button"
-              className="flex min-h-11 items-center gap-2 rounded px-3 text-sm text-accent hover:bg-hover"
-              onClick={() => void router.invalidate()}
-            >
-              <RefreshCw aria-hidden="true" size={16} strokeWidth={1.8} />
-              Refresh
-            </button>
-          </div>
+              <SearchIcon aria-hidden="true" size={17} strokeWidth={1.8} className="text-muted" />
+              <input
+                type="search"
+                name="q"
+                aria-label="Search mail"
+                placeholder="Search mail"
+                enterKeyHint="search"
+                className="min-w-0 flex-1 bg-transparent py-2.5 text-base outline-none placeholder:text-muted"
+              />
+            </form>
+          </search>
+          {shown ? (
+            <p className="flex min-h-7 items-center gap-1.5 px-3 text-xs text-muted">
+              <RefreshCw
+                aria-hidden="true"
+                size={12}
+                strokeWidth={2}
+                className={updating ? "animate-spin" : undefined}
+              />
+              <span aria-live="polite">
+                {updating ? "Updating · " : stale ? "Could not update · " : null}
+                {ago ?? `Updated ${clockTime(shown.now, shown.timeZone)}`}
+              </span>
+            </p>
+          ) : null}
         </header>
+        {/* Pulled down at the top, the list reads the newest mail again; the page's own
+            gesture takes the place of the browser's reload (web/app.css). */}
+        <div
+          data-pull
+          aria-hidden="true"
+          className="flex justify-center overflow-hidden text-accent"
+          // Styles only in the browser: the page's policy refuses them in its HTML.
+          {...(pull > 0 ? { style: { height: Math.min(pull, PULL) } } : {})}
+        >
+          {pull > 0 ? (
+            <span
+              className="flex size-9 items-center justify-center self-end rounded-full border border-line bg-surface"
+              style={{
+                transform: `rotate(${(pull / PULL) * 270}deg)`,
+                opacity: pull >= PULL ? 1 : 0.6,
+              }}
+            >
+              <RefreshCw size={18} strokeWidth={2} />
+            </span>
+          ) : null}
+        </div>
         <main>
-          <nav aria-label="Shown mail" className="flex gap-2 border-b border-line px-5 py-2.5">
-            {(
-              [
-                ["All", {}, !narrowed, null],
-                // The icon the rows use for the same words.
-                ["Not notified", { show: NOT_NOTIFIED }, narrowed, BellOff],
-              ] as const
-            ).map(([label, to, current, Icon]) => (
+          {narrowed ? (
+            // A narrowing in force shows as a chip that takes it off; the sheet that
+            // sets it comes with the filters.
+            <div className="flex gap-2 px-3 pb-2">
               <Link
-                key={label}
                 to="/"
-                search={to}
-                // The router marks a link only on its exact address; which of the two
-                // lists is shown holds on every page of it. The pill is drawn 32 px tall,
-                // and its `::after` makes a finger's target of 46 px.
-                activeOptions={{ exact: true }}
-                aria-current={current ? "page" : undefined}
-                className="relative flex h-8 items-center gap-1.5 rounded-full border border-line px-3 text-sm text-muted after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover aria-[current=page]:border-text aria-[current=page]:font-medium aria-[current=page]:text-text"
+                aria-label="Not notified: show all mail"
+                className="relative flex h-8 items-center gap-1.5 rounded-full border border-accent bg-surface px-3 text-sm font-medium text-accent after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover"
               >
-                {Icon ? <Icon aria-hidden="true" size={15} strokeWidth={1.8} /> : null}
-                {label}
+                <BellOff aria-hidden="true" size={15} strokeWidth={1.8} />
+                Not notified
+                <X aria-hidden="true" size={14} strokeWidth={2} />
               </Link>
-            ))}
-          </nav>
-          {shown && loaded.status !== "ready" ? (
-            // A Refresh that the Worker could not answer; the rows stay.
-            <output className="block border-b border-line px-5 py-3 text-sm text-muted">
-              Mail could not be loaded. Refresh to try again.
-            </output>
+            </div>
           ) : null}
           {shown ? (
             <>
               {shown.newer === null ? null : (
-                <p ref={top} aria-live="polite" className="border-b border-line text-sm">
+                <p ref={top} aria-live="polite" className="text-sm">
                   <Link
                     to="/"
                     search={show}
                     activeOptions={{ exact: true }}
                     onClick={more("newer")}
-                    className="block px-5 py-3 text-accent"
+                    className="block px-5 py-3 text-center text-accent"
                   >
                     {end("newer")}
                   </Link>
@@ -449,7 +508,7 @@ function List({ listKey }: { listKey: string }) {
                     search={{ ...show, before: shown.older }}
                     activeOptions={{ exact: true }}
                     onClick={more("older")}
-                    className="block px-5 py-4 text-accent"
+                    className="block px-5 py-4 text-center text-accent"
                   >
                     {end("older")}
                   </Link>
@@ -460,7 +519,7 @@ function List({ listKey }: { listKey: string }) {
             <p className="px-5 py-6 text-sm text-muted">This sign-in may not read mail.</p>
           ) : loaded.status === "unavailable" ? (
             <p className="px-5 py-6 text-sm text-muted">
-              Mail could not be loaded. Refresh to try again.
+              Mail could not be loaded. Pull down to try again.
             </p>
           ) : (
             <p className="px-5 py-6 text-sm text-muted">
@@ -475,3 +534,98 @@ function List({ listKey }: { listKey: string }) {
     </Shell>
   );
 }
+
+/**
+ * How far the list is pulled down past its top, by a finger or by a wheel or touchpad
+ * turned up while the page is at its top; at `PULL` or more, letting go reads again.
+ */
+function usePull(onPull: () => void): number {
+  const [pulled, setPulled] = useState(0);
+  const callback = useRef(onPull);
+  useEffect(() => {
+    callback.current = onPull;
+  });
+  useEffect(() => {
+    let start: number | null = null;
+    let distance = 0;
+    const touchStart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      start = window.scrollY <= 0 && event.touches.length === 1 && touch ? touch.clientY : null;
+      distance = 0;
+    };
+    const touchMove = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (start === null || !touch) return;
+      if (window.scrollY > 0) {
+        start = null;
+        distance = 0;
+        setPulled(0);
+        return;
+      }
+      // Half the finger's way, as a pull meets resistance.
+      distance = Math.max(0, (touch.clientY - start) / 2);
+      setPulled(distance);
+    };
+    const touchEnd = () => {
+      if (start !== null && distance >= PULL) callback.current();
+      start = null;
+      distance = 0;
+      setPulled(0);
+    };
+    // A wheel has no letting go: the pull counts once it is far enough, and fades when
+    // the wheel stops.
+    let wheel = 0;
+    let fade = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (window.scrollY > 0 || event.deltaY >= 0) return;
+      wheel += -event.deltaY / 3;
+      clearTimeout(fade);
+      if (wheel >= PULL) {
+        wheel = 0;
+        setPulled(0);
+        callback.current();
+        return;
+      }
+      setPulled(wheel);
+      fade = window.setTimeout(() => {
+        wheel = 0;
+        setPulled(0);
+      }, 250);
+    };
+    window.addEventListener("touchstart", touchStart, { passive: true });
+    window.addEventListener("touchmove", touchMove, { passive: true });
+    window.addEventListener("touchend", touchEnd);
+    window.addEventListener("touchcancel", touchEnd);
+    window.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      clearTimeout(fade);
+      window.removeEventListener("touchstart", touchStart);
+      window.removeEventListener("touchmove", touchMove);
+      window.removeEventListener("touchend", touchEnd);
+      window.removeEventListener("touchcancel", touchEnd);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, []);
+  return pulled;
+}
+
+/**
+ * "Updated 12 s ago" for a read at `time`, counted on in the browser. The Worker and
+ * the browser's first render write no such words (they would differ): until then the
+ * caller shows the clock time.
+ */
+function useAgo(time: number | null): string | null {
+  const now = useSyncExternalStore(everySecond, nowInSeconds, noTime);
+  if (now === null || time === null) return null;
+  const seconds = Math.max(0, now - Math.floor(time / 1000));
+  if (seconds < 60) return `Updated ${seconds} s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `Updated ${minutes} min ago`;
+  return null;
+}
+const everySecond = (changed: () => void) => {
+  const timer = setInterval(changed, 1000);
+  return () => clearInterval(timer);
+};
+const nowInSeconds = () => Math.floor(Date.now() / 1000);
+const noTime = () => null;
