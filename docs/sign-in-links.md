@@ -1,0 +1,135 @@
+# Sign-in links
+
+A sign-in link is a link that a sign-in mail asks the reader to open, such as
+`https://app.example.com/auth?token=a1b2a1b2a1b2a1b2` behind "Sign in to Example".
+Fumi finds such links so that an owner granted the `signIn` offer field can use them
+([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), decision 6). Codes
+come from the [verification code](verification-codes.md) extractor instead.
+
+Status: the extractor (`extractSignInLinks` in `src/sign-in-link.ts`) is implemented and
+tested. No owner is offered its links yet: the `signIn` field, the DKIM
+`authenticatedDomain` check it depends on, and the payload scrub come in later PRs (see
+the [roadmap](roadmap.md)).
+
+## Rule
+
+Fixed rules only, no model. Fumi never requests a link: a GET can consume a one-time
+token. The risk is offering the wrong link, such as a "This wasn't me" reset link, an
+account-freeze link or an "approve this sign-in" link next to a sign-in code. So the
+rule lists what a sign-in link looks like, and anything else is not offered. The rule is
+stricter than decision 6 of the ADR as accepted; see its
+[amendment](adr/0014-offer-sign-in-codes-and-links-to-pateat.md#amendment-2026-12-11-a-stricter-sign-in-link-rule-agent).
+
+1. **Subject.** The subject (NFKC) has `sign in`, `sign-in`, `signin`, `log in`,
+   `log-in`, `login`, `ログイン`, `サインイン`, `magic link`, `verification`, `認証`,
+   `code` or `コード`. Otherwise the mail has no sign-in links.
+2. **Not another device's sign-in.** A link that approves a sign-in started on another
+   device or browser looks exactly like a magic link: same label, same kind of path. So
+   no cross-device stem may appear in the subject, the text of the HTML part (with the
+   `alt`, `aria-label`, `title` and `value` of its elements) or the text part
+   (`SIGN_IN_CROSS_DEVICE_STEMS`: device, browser, computer, new, another or other
+   phone, new location, approve, "was this you", "is this you", "this is you", "this was
+   you", "it was you", "was it you", "is it you", "was that you", "is that you", "are
+   you trying", "someone is trying", `デバイス`, `端末`, `ブラウザ`, `スマートフォン`,
+   `パソコン`, `承認`, `あなたによる`, `お客様による`), compared as in rule 6. Otherwise
+   the mail has no sign-in links. This is checked last, only for a mail that would offer
+   a link.
+3. **Destination.** After normalization (userinfo and fragment dropped, as in
+   [link downloads](link-downloads.md)): `https:`, no port other than 443, a host that
+   the link policy's `isBlockedHostname` accepts, and at most 2,048 characters.
+4. **Token.** A percent-decoded path segment or query value has a run of 16 or more
+   letters, digits, `-` and `_` with both letters and digits. A token only in the
+   fragment is dropped with the fragment.
+5. **Sign-in label.** Each label is trimmed (NFKC, lowercase, and spaces, arrows,
+   dashes, colons, `!`, `.` and `。` removed from both ends). One label is exactly a
+   sign-in phrase: `sign in`, `log in`, `sign in now`, `log in now`, `use this link`,
+   `ログイン`, `サインイン`, `ログインする`, `サインインする`, `ログインはこちら`,
+   `こちらからログイン`, or `sign in to <name>` and `log in to <name>` where the name is
+   one to four words of at most 41 characters that the subject has right after `to` or
+   `for `, ending at a word boundary ("Sign in to Acme requested", "Your sign-in link
+   for Acme"). A name with `to`, `and` or a verb such as `pay`, `link`, `transfer` or
+   `withdraw` is not a service name ("Log in to pay", "Log in to Acme to pay").
+   Every other label is a sign-in phrase too or neutral (`click here`, `here`,
+   `continue`, `open`, `link`, `こちら`, `ここをクリック`, a URL, `continue to <name>`
+   with the name as above, ...). A link labelled only "Click here", or an image
+   without `alt`, is not offered, whatever its path says.
+6. **No exclusion.** No exclusion stem appears in the whole path and query (tokens
+   included, percent-decoded up to four times), in any label or image file name inside
+   the link, or in the text around it: for an HTML hyperlink the last 200 characters of
+   visible text before it and up to 200 characters after it, to the next block element
+   (such as `<p>`, `<td>` or `<br>`) or hyperlink; for a URL written in text, the two
+   nearest non-empty lines before it and the nearest one after it.
+   - Action stems (`SIGN_IN_ACTION_STEMS`): every stem of the link policy's
+     `ACTION_STEMS`, and password, frozen, freeze, lock, report, cancel, delete, deny,
+     reject, revoke, disable, remove, logout, signout, logoff, signoff, recover,
+     restore, unlink, destroy, remember, approve, allow, authorize, consent, trust,
+     invite, join, settings, preferences, privacy, help, FAQ, terms, legal, support,
+     secure, stop, block, suspend, terminate, termination, protect, suspicious, fraud,
+     and Japanese words for the same (`不正`, `保護`, `解除`, `取り消`, `連携`, ...).
+   - Identity stems (`SIGN_IN_IDENTITY_STEMS`): "not me", "not you", "wasn't", "isn't",
+     "was me", "it's me", "was this you", "is this you", "this was you", "was it you",
+     "is it you", "this is you", "it was you", "was that you", "is that you", "are you
+     trying", "didn't", "did not", "not my", "recognize", `身に覚え`, `心当たり`,
+     `覚えのない`, `本人`, `確認`, `私では`, `私です`, `ご自身`, `あなたですか`,
+     `あなたでしょうか`, `あなたによる`, `お客様による`.
+   - Text is compared after mapping Cyrillic, Greek and Armenian letters that look
+     Latin to those letters, removing Latin accents, NFKC, lowercasing and removing
+     everything but letters, digits, kana and CJK ideographs ("This wasn't me" becomes
+     `thiswasntme`). Text with `&` is also compared with literal named references
+     (`&rsquo;`) removed, with the HTML legacy references that a browser decodes without
+     a semicolon removed (`Fr&shyeeze` reads "Freeze"), and with each named reference
+     read as its first letter (`&eacute;` as `e`, `&fopf;` as `f`). A bidirectional
+     control character counts as excluded.
+   - So "If you didn't request this, ignore this mail." right above a "Sign in" button
+     refuses it. That is a false refusal, on the safe side.
+   - A random token spells a stem only rarely (about 0.1% of 32-character tokens); such
+     a link is then not offered.
+7. **Occurrences.** A URL is offered when one of its occurrences passes rules 3 to 6
+   and none is excluded by rule 6. Rule 6 is applied to every occurrence with a token,
+   offerable or not, and occurrences are matched by hostname without a trailing dot and
+   percent-decoded, lowercased path (without trailing slashes) and query, whatever the
+   scheme and port, so another spelling of an excluded URL is excluded too. A URL that
+   appears as an HTML hyperlink qualifies by its hyperlinks only; its occurrences in the
+   text part can still exclude it.
+8. **Limits.** At most three links, in the order they first appear (HTML hyperlinks
+   first, then the text part). A mail with a subject over 1,024 characters, a part over
+   512 KiB or more than 128 URL occurrences has no sign-in links: what is left unread
+   could exclude a URL. So has a mail with a URL over 8,192 characters after
+   normalization: it could be another spelling of an offerable URL.
+
+The labels of an HTML hyperlink are the text of its `<a>` element (comments and the
+content of `script` and `style` left out), the `alt`, `aria-label`, `title` and `value`
+of each element inside it, and its own, each with character references decoded and
+whitespace collapsed. Named references that the attribute decoder does not know, such as
+`&rsquo;`, stay literal, so a label with one is neither a sign-in phrase nor neutral. An
+`<area>` has only its own attributes. The tags are read with the same tokenizer as
+[link downloads](link-downloads.md), so a `</a>` inside an attribute value or a comment
+does not end the link; another `<a>` does. Labels that cannot be read exclude the URL:
+no `</a>` within 4,096 characters of the start tag, a `title`, `textarea`, `noscript`
+or other raw-text element inside, or a label over 4,096 characters. The text before a
+hyperlink is the visible text of the whole part read with the same tokenizer, with
+references decoded and whitespace collapsed, so markup, indentation and `&nbsp;` spacers
+do not count against its 200 characters. A URL written in text has as its label the
+rest of its own line ("Sign in: <URL>"); a label or context line over 4,096 characters
+excludes it.
+
+The result is `{url, host}`, with `host` the URL's hostname without a trailing dot.
+
+These rules lower the risk; they cannot remove it. A service can word an approval mail
+in a way no list covers. So an owner granted `signIn` must open a link only for a
+sign-in that it started itself, on that service, a few minutes before the mail
+arrived, and must never open one for a mail it did not expect.
+
+Links come from mail only. An SMS sender is unauthenticated, so there is no domain to
+check a link against.
+
+## Evaluation
+
+Over the live mail of 2026-11-11 to 2026-12-11 whose subject passes rule 1 (521 of 2,361
+mails), evaluated on 2026-12-11 after each review. The final rule offers 6 genuine
+sign-in links (Cloudflare Access callback, a `/login/<uuid>` link, a Stytch
+`magic_links/redirect`, three Firebase email-link sign-ins) and no other link. Every
+genuine link found by any version is labelled with a sign-in phrase; none needed a
+neutral label. One more genuine link (a `/signin/otp?token=` link) is refused by its
+surrounding text, and one sender's links (3 mails) labelled "Confirm Login" are refused
+by design (see the ADR amendment). The evidence and the script stay private.

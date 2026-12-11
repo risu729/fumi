@@ -56,6 +56,17 @@ function percentDecode(value: string): string {
   return utf8.decode(new Uint8Array(bytes));
 }
 
+/** Percent-decode up to four times, until the value stops changing; malformed escapes
+ * stay literal. */
+export function percentDecodeRepeatedly(value: string): string {
+  for (let round = 0; round < maxDecodeRounds; round++) {
+    const decoded = percentDecode(value);
+    if (decoded === value) break;
+    value = decoded;
+  }
+  return value;
+}
+
 /**
  * The form the action rule matches against: the URL's path and query, with `+`
  * read as a space, percent-decoded up to four times (until it stops changing),
@@ -65,13 +76,7 @@ function percentDecode(value: string): string {
  * `ｕｎｓｕｂｓｃｒｉｂｅ` and `un%00subscribe` all compact to `unsubscribe`.
  */
 export function compactPathAndQuery(url: URL): string {
-  let value = `${url.pathname}${url.search}`.replaceAll("+", " ");
-  for (let round = 0; round < maxDecodeRounds; round++) {
-    const decoded = percentDecode(value);
-    if (decoded === value) break;
-    value = decoded;
-  }
-  return value
+  return percentDecodeRepeatedly(`${url.pathname}${url.search}`.replaceAll("+", " "))
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[^a-z0-9]+/gu, "");
