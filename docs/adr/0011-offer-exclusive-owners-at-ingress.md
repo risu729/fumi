@@ -1,0 +1,97 @@
+# ADR 0011: Offer exclusive owners from the email handler
+
+Status: accepted by the owner on 2026-12-11 at 03:33 UTC, when the owner asked to route
+V Point one-time-code mail through fumi instead of directly to Kogane and to fix the
+offer delay first ("まず下の「1. オファーの遅れ」を直し、そのあと「2. 切り替え」を進めて
+ほしい", "first fix the offer delay, then do the cutover"). The owner made the cutover
+decision itself on 2026-12-11 at 03:17 UTC in the Kogane project. The fast path is
+implemented; the Email Routing cutover is not done and needs the owner's separate OK.
+It changes when owners are offered, as described in
+[plugins](../plugins.md#offer-and-claim-protocol) and the
+[routing dispatch runtime](../routing-dispatch.md#runtime-and-ownership).
+
+Date: 2026-12-11
+
+## Context
+
+- The Email Routing rule for the V Point code address points at Kogane's
+  `kogane-vpoint-collector-poc` Worker. Kogane reads the code in its own `email()`
+  handler, logs in, then forwards the mail to Gmail, which forwards it to fumi
+  (`via: gmail_forwarding`). fumi's owner adoption `kogane-vpoint-otp` offered all 19
+  such mails of the 30 days before 2026-12-11 and got `not_applicable` each time,
+  because Kogane had already used the code.
+- fumi offered an owner only after the MIME Workflow had catalogued and extracted the
+  message, on the `MAIL_PROCESSING` Workflow that live mail shares with historical
+  imports, with no priority for live mail
+  ([processing capacity](../processing-workflows.md#execution-and-repair)). The owner
+  measured seven quiet-hour mails (2026-12-03 to 12-10, about 06:15 JST): 16.1 to
+  20.6 seconds from fumi's receipt to the offer, after 8 to 11 seconds through Gmail.
+- Kogane keeps a code request for 60 seconds (`CHALLENGE_TTL_MS` in
+  `services/collector-vpoint/src/session.ts`) and accepts an offer attempt that
+  expires at most 10 seconds ahead. A Takeout or PST backlog could push the Workflow
+  path past 60 seconds; nothing guaranteed it.
+- Kogane records `rejected` for good when an offer lacks `subject`, `envelope` or
+  `text`, or when another body arrives under the same operation ID. It answers
+  `retryable_error` while its code request is in flight or another job runs. The
+  Workflow hook retried after 2 and 4 seconds, then waited for the five-minute repair.
+
+## Decision
+
+- **Offer at ingress.** Once the email handler has stored the original and its
+  receipt, it decodes the original bytes it holds in memory, evaluates the adopted CEL
+  match rules over subject, from, to and attachments, and offers a matching exclusive
+  owner from `ctx.waitUntil`, before the MIME Workflow starts. The Workflow still runs
+  for every message as before.
+- **Same operation.** The offer uses the existing `routing_dispatch_outbox` row,
+  operation ID `['fumi-routing-v1', rawKey, 'owner:<pluginId>']`, source job lease,
+  attempt expiry stamped before the D1 claim, and claim fences. The first payload is
+  frozen: when the Workflow reaches the owner later, it returns the recorded outcome or
+  resends the same body, whose text came from the original bytes rather than from the
+  extraction. Owners are walked in priority order and only a durable `not_applicable`
+  moves on to the next one; ordinary rules, the classifier and notifications stay in
+  the Workflow.
+- **All granted fields or nothing.** The handler first catalogues the message (the
+  same `indexArchiveSource` the Workflow runs), so the `archive_sources` row and its
+  `receipt_snapshot` exist, and the offer is fenced on that live row holding the
+  SHA-256 of the bytes it decoded. When the text, the envelope or the catalog row is
+  not available, it makes no offer and leaves the message to the Workflow.
+- **Faster owner retries.** A guaranteed no-effect owner answer is retried 1, 2, 4 and
+  8 seconds apart (the fifth offer about 15 seconds after the first), both at ingress
+  and in the Workflow hook, instead of 2 and 4 seconds and then the repair cadence.
+- **The email result never depends on it.** The work runs in `ctx.waitUntil` after
+  delivery and archival; messages over 256 KiB are not decoded for it; every failure
+  leaves the message to the Workflow.
+- **Acceptance (owner's proposed criteria).** Receipt to offer within 5 seconds when
+  idle, and send to offer within 30 seconds while a historical import is running,
+  measured in production and recorded in [plugins](../plugins.md).
+- **Cutover is separate.** Pointing the Email Routing rule at fumi needs the owner's
+  OK after this ships. Then fumi is the only forwarder to Gmail, the rule is changed in
+  place so that pointing it back at Kogane's Worker restores the old path, and changes
+  in the Kogane repository (removing its direct `email()` path) are Kogane's.
+
+Not confirmed by the owner (agent choices within the decision): the 256 KiB decode
+bound, the retry delays above, offering at ingress no later than 20 seconds after
+receipt so that the work fits the event's `waitUntil` lifetime, offering relayed copies
+received from Gmail too, and cataloguing before the Workflow starts so the two catalog
+commits do not race.
+
+## Consequences
+
+- An owner no longer waits for Workflow queueing, catalog registration or MIME
+  extraction. A Workflow backlog no longer delays it; D1 and the owner's RPC still do.
+- The email event's background work now includes up to five owner RPC calls and the
+  catalog commit for matching mail. Non-matching mail costs one R2 read of the dispatch
+  configuration and one MIME decode of at most 256 KiB.
+- An owner can see a body decoded by a plain parse of the original rather than the
+  bounded extraction's text. Both use postal-mime with the same nesting, header and
+  part limits.
+- A routing job row written at ingress records extraction time 0, so the Workflow hook
+  and the full Cron pass select the source again once it is extracted.
+
+## Alternatives
+
+- **A separate live-only Workflow or a priority queue.** Kept MIME processing on the
+  critical path (seconds of queueing and extraction) and still gave no deadline.
+- **Keep Kogane's direct route.** Leaves fumi without the code mail and keeps two
+  Gmail forwarders.
+- **Retry only from Cron.** A five-minute cadence cannot meet a 60-second window.

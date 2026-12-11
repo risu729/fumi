@@ -142,15 +142,17 @@ providers. The importer separately overlaps at most three durable-source dispatc
 and retains serial original reads. Its dispatch acknowledgment does not mean the
 Workflow has started or the message is searchable.
 
-Live ingress and historical import share `MAIL_PROCESSING`. Owner offers begin after
-catalog registration and MIME extraction, so Workflow queueing and MIME processing
-consume time before the adapter's timeout starts. Historical backlog can outlast
-Kogane's sixty-second challenge-freshness window. The declared limit of 25 and catalog
-compare-and-swap improvements do not reserve live capacity, prioritize owners or
-guarantee capture-to-claim latency. Keep existing direct Kogane exact routes
-authoritative until separately authorized handled-OTP and latency acceptance verifies
-this path under the expected load. No route cutover or relaxation of freshness checks
-follows from a successful no-code decline probe.
+Live ingress and historical import share `MAIL_PROCESSING`, and the declared limit of
+25 and catalog compare-and-swap improvements do not reserve live capacity or prioritize
+live mail. Exclusive owners therefore do not wait for this Workflow: since
+[ADR 0011](adr/0011-offer-exclusive-owners-at-ingress.md) the email handler catalogues
+a message that an adopted owner rule matches and offers it from the original bytes
+before the Workflow starts ([owner offers at
+ingress](routing-dispatch.md#owner-offers-at-ingress)). The Workflow still runs for
+that message and returns or retries the same frozen offer. A message the handler could
+not offer (no text within 16 KiB, a missing catalog row, an original over 256 KiB) is
+offered by the Workflow after extraction as before, and a historical backlog can still
+delay that past Kogane's sixty-second challenge window.
 
 The platform queues instances above available capacity on a best-effort basis.
 Account and Workflow capacity both apply; 25 reserves no slots and cannot raise the

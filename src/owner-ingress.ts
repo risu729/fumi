@@ -1,0 +1,133 @@
+// Exclusive owner offers from the email handler (ADR 0011). Mail content stays untrusted
+// data: it is matched by the adopted CEL rules and passed only as granted fields.
+import PostalMime from "postal-mime";
+import { indexArchiveSource } from "./reconcile.ts";
+import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
+import {
+  addressList,
+  boundedAddress,
+  boundedRecipients,
+  ingressOwnerMatches,
+  offerOwnerAtIngress,
+} from "./routing-dispatch.ts";
+import type { IngressOwnerResult, RoutingDispatchRuntime } from "./routing-dispatch.ts";
+import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
+import type { RoutingMetadata } from "./routing.ts";
+
+export const INGRESS_OWNER_LIMITS = {
+  /** Larger originals wait for the MIME Workflow. A one-time code mail is a few KiB. */
+  rawBytes: 256 * 1024,
+  /** The text an owner offer may carry, as for a text grant from the extraction. */
+  textBytes: 16 * 1024,
+  /** Headers parsed before giving up, as in MIME extraction. */
+  headersBytes: 64 * 1024,
+  partCount: 64,
+  nestingDepth: 16,
+  /** No offer starts later than this after receipt, inside the email event's
+   * `waitUntil` lifetime. */
+  windowMs: 20_000,
+  /** Catalog commits that lose a revision race are tried again this many times. */
+  catalogTries: 3,
+} as const;
+
+export type PreparedOwnerOffer =
+  | {
+      status: "ready";
+      config: DispatchConfiguration;
+      metadata: RoutingMetadata;
+      text: string | null;
+    }
+  | {
+      status: "skipped";
+      reason:
+        | "oversize"
+        | "no_owner"
+        | "invalid_mime"
+        | "no_match"
+        | "text_unavailable"
+        | "catalog_unavailable";
+    };
+
+const encoder = new TextEncoder();
+
+/**
+ * Decides from the original bytes in memory whether an exclusive owner would be offered
+ * this message, and if so catalogues it so the offer can be fenced on the catalog row.
+ * It never throws for mail content: anything it cannot read leaves the message to the
+ * MIME Workflow, which offers it as before.
+ */
+export async function prepareOwnerOffer(
+  env: Env,
+  rawKey: string,
+  bytes: Uint8Array,
+): Promise<PreparedOwnerOffer> {
+  // Checked before any parsing, so a large message costs nothing here.
+  if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes)
+    return { status: "skipped", reason: "oversize" };
+  const config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+  if (!config?.artifact.enabled || config.artifact.owners.length === 0)
+    return { status: "skipped", reason: "no_owner" };
+  let mail: Awaited<ReturnType<typeof PostalMime.parse>>;
+  try {
+    mail = await PostalMime.parse(bytes, {
+      attachmentEncoding: "arraybuffer",
+      forceRfc822Attachments: true,
+      rfc822Attachments: true,
+      maxRfc822NestingDepth: 0,
+      maxForwardedAddresses: 64,
+      maxNestingDepth: INGRESS_OWNER_LIMITS.nestingDepth,
+      maxHeadersSize: INGRESS_OWNER_LIMITS.headersBytes,
+      maxPartCount: INGRESS_OWNER_LIMITS.partCount,
+    });
+  } catch {
+    return { status: "skipped", reason: "invalid_mime" };
+  }
+  const metadata: RoutingMetadata = {
+    subject: mail.subject ?? "",
+    from: boundedAddress(mail.from?.address),
+    to: boundedRecipients(addressList(mail.to ?? [])),
+    hasAttachments: mail.attachments.length > 0,
+  };
+  const matches = ingressOwnerMatches(config, metadata);
+  if (!matches.length) return { status: "skipped", reason: "no_match" };
+  const text =
+    mail.text !== undefined &&
+    encoder.encode(mail.text).byteLength <= INGRESS_OWNER_LIMITS.textBytes
+      ? mail.text
+      : null;
+  // An offer without every granted field would be refused by the owner for good under
+  // the operation ID the Workflow uses too, so it is left to the Workflow.
+  if (matches[0]!.owner.offerFields.includes("text") && text === null)
+    return { status: "skipped", reason: "text_unavailable" };
+  for (let tries = 1; ; tries++) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- A commit that lost a revision race is tried again.
+      await indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, rawKey);
+      break;
+    } catch {
+      if (tries >= INGRESS_OWNER_LIMITS.catalogTries)
+        return { status: "skipped", reason: "catalog_unavailable" };
+    }
+  }
+  return { status: "ready", config, metadata, text };
+}
+
+export async function offerPreparedOwner(
+  env: Env,
+  prepared: Extract<PreparedOwnerOffer, { status: "ready" }>,
+  source: { rawKey: string; rawSha256: string; receivedAt: string },
+  runtime: RoutingDispatchRuntime = {},
+): Promise<IngressOwnerResult> {
+  return offerOwnerAtIngress(
+    env,
+    {
+      config: prepared.config,
+      rawKey: source.rawKey,
+      rawSha256: source.rawSha256,
+      metadata: prepared.metadata,
+      text: prepared.text,
+      deadline: Date.parse(source.receivedAt) + INGRESS_OWNER_LIMITS.windowMs,
+    },
+    runtime,
+  );
+}

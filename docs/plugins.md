@@ -94,13 +94,19 @@ establishes safe transport and durable decline, not expiry as the cause of the
 decline or acceptance of a valid OTP. Its first database readback is an observation,
 not a measurement of capture-to-offer latency.
 
-Keep existing direct Kogane exact routes authoritative until separately authorized
-handled-OTP and latency acceptance verifies the Fumi path. Owner offers run after
-MIME processing on the shared archive Workflow; historical backlog can delay them
-beyond the owner's sixty-second freshness window. The declared concurrency cap of 25 and
-catalog compare-and-swap improvements provide no priority or deadline guarantee.
-See [processing capacity](processing-workflows.md#execution-and-repair). This
-guard does not change routes or weaken the owner's freshness checks.
+Decision (owner, 2026-12-11 03:17 UTC in the Kogane project, asked of fumi at
+03:33 UTC): V Point code mail moves from Kogane's direct Email Routing rule to fumi,
+after the offer delay is fixed. Owner offers used to run after MIME processing on the
+shared archive Workflow: on seven quiet mornings (2026-12-03 to 12-10) fumi's receipt
+to offer took 16.1 to 20.6 seconds, and a historical backlog could push it past the
+owner's sixty-second window. Since
+[ADR 0011](adr/0011-offer-exclusive-owners-at-ingress.md) the email handler offers a
+matching exclusive owner from the original bytes before the Workflow
+([owner offers at ingress](routing-dispatch.md#owner-offers-at-ingress)). Acceptance
+proposed by the owner: receipt to offer within 5 seconds when idle, and send to offer
+within 30 seconds while a historical import runs. The direct Kogane route stays
+authoritative until the owner approves the cutover; the change does not weaken the
+owner's freshness checks.
 
 While Gmail forwarding remains enabled, designate exactly one forwarding owner
 to prevent duplicate delivery. Retirement must also remove specialist forwarding
