@@ -13,6 +13,8 @@ describe("sign-in link lifetime", () => {
     ["URLの有効期限：発行から２４時間", LINK_LIFETIME_MAX_MINUTES],
     ["URLは60分以内にアクセスしてください。", 60],
     ["このURLは10分で無効になります。", 10],
+    ["このリンクは、30分間有効です。", 30],
+    ["This link expires in 10 minutes, so if it fails, request a new one.", 10],
   ])("reads %j as %i minutes", (text, expected) => {
     expect(linkLifetimeMinutes(`Sign in to Example\n${text}\nThanks`)).toBe(expected);
   });
@@ -34,12 +36,16 @@ describe("sign-in link lifetime", () => {
     "Your session stays active for 2 hours.",
     "This code works for one hour.",
     "It is only valid for the next 30 minutes",
+    "This link is valid once and keeps you signed in for 24 hours.",
+    "If the link expires, you can request a new one within 24 hours.",
+    "リンクの有効期限が切れた場合は、24時間以内に再発行してください。",
   ])("reads no lifetime from %j", (text) => {
     expect(linkLifetimeMinutes(text)).toBeNull();
   });
   it("does not read a time of day as a lifetime", () => {
     expect(linkLifetimeMinutes("このURLの有効期限は2026年12月11日18時30分です。")).toBeNull();
     expect(linkLifetimeMinutes("このURLの有効期限は18:30分まで")).toBeNull();
+    expect(linkLifetimeMinutes("有効期限 12月11日 18時 30分 (このリンク)")).toBeNull();
   });
   it("reads only the start of a long mail", () => {
     expect(linkLifetimeMinutes(`${"x ".repeat(5000)}This link expires in 10 minutes.`)).toBeNull();

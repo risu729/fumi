@@ -742,6 +742,7 @@ describe("candidates for the mail page (owner, 2026-12-11 17:37 UTC)", () => {
     `<a href="URL">Sign in</a><a href="URL">Not you?</a>`,
     `<a href="URL"><img src="https://cdn.example.com/this-wasnt-me.png" alt="Sign in"></a>`,
     `<a href="URL">View details</a>`,
+    `<a href="URL"><img src="https://cdn.example.com/banner.png"></a>`,
     `<a href="https://app.example.com/login">Sign in</a>`,
     `<a href="http://app.example.com/login/${token}">Sign in</a>`,
   ])("never keeps a link whose own labels refuse it or that cannot be offered: %s", (markup) => {
@@ -751,6 +752,18 @@ describe("candidates for the mail page (owner, 2026-12-11 17:37 UTC)", () => {
     expect(
       read(`<a href="${url}">Review activity</a><a href="${url}">${url}</a>`).candidates,
     ).toEqual([]);
+  });
+  it("keeps an offered link that another occurrence labels with another phrase", () => {
+    for (const [markup, plain] of [
+      [`<a href="${url}">Sign in</a>`, `Sign in with this link: ${url}`],
+      [`<a href="${url}">Sign in</a><a href="${url}">Open in app</a>`, null],
+    ] as const) {
+      const found = read(markup, "Sign in to Example", plain);
+      expect(found.links).toEqual([{ url, host: "app.example.com" }]);
+      expect(found.candidates).toEqual([
+        { url, host: "app.example.com", label: "sign_in", words: [], offered: true },
+      ]);
+    }
   });
   it("puts the offered link first, before sign-in links with warnings", () => {
     const resets = [1, 2, 3].map((n) => `https://app.example.com/reset${n}/${token}`);

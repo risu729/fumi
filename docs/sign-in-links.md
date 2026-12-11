@@ -29,12 +29,12 @@ stricter than decision 6 of the ADR as accepted; see its
    no cross-device stem may appear in the subject, the text of the HTML part (with the
    `alt`, `aria-label`, `title` and `value` of its elements) or the text part
    (`SIGN_IN_CROSS_DEVICE_STEMS`: device, browser, computer, new, another or other
-   phone, new location, smart TV, your TV, your tablet, approve, "was this you", "is
-   this you", "this is you", "this was you", "it was you", "was it you", "is it you",
-   "was that you", "is that you", "are you trying", "someone is trying", `デバイス`,
-   `端末`, `ブラウザ`, `スマートフォン`, `パソコン`, `テレビ`, `タブレット`, `承認`,
-   `あなたによる`, `お客様による`), compared as in rule 6. Otherwise the mail has no
-   sign-in links. This is checked last, only for a mail that would offer a link.
+   phone, new location, smart TV, your TV, the TV, your tablet, approve, "was this you",
+   "is this you", "this is you", "this was you", "it was you", "was it you", "is it
+   you", "was that you", "is that you", "are you trying", "someone is trying",
+   `デバイス`, `端末`, `ブラウザ`, `スマートフォン`, `パソコン`, `テレビ`, `タブレット`,
+   `承認`, `あなたによる`, `お客様による`), compared as in rule 6. Otherwise the mail
+   has no sign-in links. This is checked last, only for a mail that would offer a link.
 3. **Destination.** After normalization (userinfo and fragment dropped, as in
    [link downloads](link-downloads.md)): `https:`, no port other than 443, a host that
    the link policy's `isBlockedHostname` accepts, and at most 2,048 characters.
@@ -166,8 +166,10 @@ sign-in link, and approved the design at 17:38 UTC (see the
   it, and the mail-wide cross-device words, do not remove it: they are reported in
   `words` and `crossDevice` for the page to show as a warning (owner, 17:37 UTC: "除外
   後も同様"). A URL that any occurrence labels with an exclusion word ("This wasn't
-  me", "Reset your password"), or whose labels cannot be read, is never a candidate.
-  A neutral label is itself a warning: the page says the link is not labelled as a
+  me", "Reset your password"), with any other phrase ("Review activity", "Open in
+  app"), or whose labels cannot be read (an image without alt text), is never a
+  candidate, unless the strict rule offers it: every link in `links` is a candidate. A
+  neutral label is itself a warning: the page says the link is not labelled as a
   sign-in.
 - At most three, ranked: links the strict rule offers, then sign-in labels without
   warnings, then sign-in labels with warnings, then neutral labels. `offered` marks each
@@ -181,6 +183,11 @@ first 8,000 characters of the text, with fixed patterns: "This link expires in 1
 minutes", "valid for 1 hour", `有効期限は30分`, `60分以内`. Only a sentence that names
 the link (link, URL, button, `リンク`) counts, so "Offer valid for 24 hours" or
 `24時間以内に発送` are not read, and a time of day such as `18時30分` is not a lifetime.
+The expiry word and the amount must be in one clause, and a clause about another period
+(the session after sign-in, a new link, `場合`, `再発行`) is skipped: "If the link
+expires, request a new one within 24 hours" states none. A mail that says "Click the
+link below. It expires in 10 minutes." also states none, since the second sentence does
+not name the link, and the link is then shown for 30 minutes.
 The shortest stated wins, capped at 24 hours; `null` when the mail states none. It reads
 plain text: for a mail with only an HTML part, the caller passes the HTML's text, not
 its markup. The page shows a link until then,

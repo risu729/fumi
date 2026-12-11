@@ -27,9 +27,9 @@ const NUMBER_WORDS = new Map([
   ["thirty", 30],
   ["sixty", 60],
 ]);
-/** A number not glued to a digit, a clock separator or `時` before it: `18時30分` is a
- * time of day, not 30 minutes. */
-const DIGITS = String.raw`(?<![\d時:])(\d{1,4})`;
+/** A number not after a digit, a clock separator or `時` (spaces between allowed):
+ * `18時30分` and `18時 30分` are a time of day, not 30 minutes. */
+const DIGITS = String.raw`(?<![\d時:]\s*)(\d{1,4})`;
 const AMOUNT = String.raw`(?:${DIGITS}|(a|an|one|two|three|five|ten|fifteen|twenty|thirty|sixty))`;
 const UNIT = String.raw`(minutes?|mins?|hours?|hrs?)`;
 
@@ -56,6 +56,13 @@ const PATTERNS: RegExp[] = [
   ),
 ];
 
+/** The expiry word and the amount must be in one clause: "If the link expires, request
+ * a new one within 24 hours" states no lifetime. */
+const CLAUSE_BREAK = /[,;、]/u;
+/** A clause about another period: the session after sign-in, a new link, a delivery. */
+const OTHER_PERIOD =
+  /\b(?:if|signed in|logged in|session|request a new|resend)\b|場合|再発行|再送|ログイン状態|ログインしたまま|発送/iu;
+
 function minutes(amount: string, unit: string): number | null {
   const count = NUMBER_WORDS.get(amount.toLowerCase()) ?? Number.parseInt(amount, 10);
   if (!Number.isFinite(count) || count <= 0) return null;
@@ -73,11 +80,14 @@ export function linkLifetimeMinutes(text: string): number | null {
   let shortest: number | null = null;
   for (const [sentence] of plain.matchAll(SENTENCE)) {
     if (!NAMES_LINK.test(sentence)) continue;
-    for (const pattern of PATTERNS)
-      for (const match of sentence.matchAll(pattern)) {
-        const found = minutes(match[1] ?? match[2]!, match[3]!);
-        if (found !== null && (shortest === null || found < shortest)) shortest = found;
-      }
+    for (const clause of sentence.split(CLAUSE_BREAK)) {
+      if (OTHER_PERIOD.test(clause)) continue;
+      for (const pattern of PATTERNS)
+        for (const match of clause.matchAll(pattern)) {
+          const found = minutes(match[1] ?? match[2]!, match[3]!);
+          if (found !== null && (shortest === null || found < shortest)) shortest = found;
+        }
+    }
   }
   return shortest;
 }

@@ -473,11 +473,13 @@ function readOccurrence(
   const own = labelled.own.map(labelForm);
   const isSignIn = (form: string) => SIGN_IN_LABEL.test(form) || named(form, SIGN_IN_TO, subject);
   const isNeutral = (form: string) => NEUTRAL_LABEL.test(form) || named(form, CONTINUE_TO, subject);
-  const label = !own.every((form) => isSignIn(form) || isNeutral(form))
-    ? "other"
-    : own.some(isSignIn)
-      ? "sign_in"
-      : "neutral";
+  // An anchor with no label (an image without alt) is not neutral: what it says is unknown.
+  const label =
+    !own.every((form) => isSignIn(form) || isNeutral(form)) || own.length === 0
+      ? "other"
+      : own.some(isSignIn)
+        ? "sign_in"
+        : "neutral";
   // Without a token the URL cannot be offered.
   if (!inPathOrQuery && !hasToken(percentDecodeRepeatedly(kept)))
     return { url: null, label, labelWord, word };
@@ -669,7 +671,9 @@ export function readSignInLinks(
   for (const entry of entries.values()) {
     const strict = entry.link !== null && !entry.excluded;
     if (strict && offered.length < SIGN_IN_LINK_LIMITS.links) offered.push(entry.link!);
-    if (entry.candidate !== null && !entry.labelExcluded)
+    // A strict link is always a candidate: the strict rule reads only sign-in and neutral
+    // labels, so "Log in here: <URL>" in the text part does not drop it.
+    if (entry.candidate !== null && (strict || !entry.labelExcluded))
       found.push({
         ...entry.candidate.link,
         label: entry.candidate.label,
