@@ -77,9 +77,12 @@ export function Row(props: {
 
 /** What a lane carries: its state, classification, failure, attempts and time. */
 function Lane({ lane, time }: { lane: MailHandlingLane; time: Time }) {
-  // `no_sign_in` is fumi's own decline: nothing was sent to the owner.
+  // `no_sign_in` (fumi's own decline) and `input_unavailable` (an owner failure whose
+  // granted text could not be built) were never sent to the owner.
   const state =
-    lane.failure === "no_sign_in" ? "not offered" : (LANE_STATES[lane.state] ?? words(lane.state));
+    lane.failure === "no_sign_in" || lane.failure === "input_unavailable"
+      ? "not offered"
+      : (LANE_STATES[lane.state] ?? words(lane.state));
   return (
     <>
       <span className="font-medium">{state}</span>

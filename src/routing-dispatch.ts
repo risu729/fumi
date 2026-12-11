@@ -234,6 +234,10 @@ const SIGN_IN_KEEP_MS = 15 * 60_000;
 /** The failure code of an owner lane declined without an offer: the owner is granted
  * `signIn` and the source has no fresh code or link. */
 const NO_SIGN_IN = "no_sign_in";
+/** The failure code of an owner lane that ended without a send because a granted field
+ * could not be built for its source. */
+const INPUT_UNAVAILABLE_CODE = "input_unavailable";
+const INPUT_UNAVAILABLE = Symbol("input unavailable");
 /** The outbox row was built for an owner granted `signIn`. Its grant never changes. */
 const SIGN_IN_ROW_SQL = `EXISTS(SELECT 1 FROM json_each(grant_fields_json) WHERE value='signIn')`;
 /** The frozen payload without its codes, links and text. The request hash stays, so a
@@ -1000,9 +1004,16 @@ export async function reconcileRoutingDispatch(
   return { checked };
 }
 
+/** A granted text that this extraction cannot supply, whatever later passes do: no text
+ * part within 16 KiB, or a stored text or manifest that is missing or does not match. A
+ * failed R2 read, a timeout or a missing envelope throws an ordinary error instead and
+ * is retried. */
+class GrantUnavailableError extends Error {}
+
 /** The granted input of an owner or notification offer, or `null` when an owner
  * granted `signIn` must not be offered the source: it has no code and no sign-in link
- * (ADR 0014 decision 8). */
+ * (ADR 0014 decision 8). Throws {@link GrantUnavailableError} when a granted field
+ * cannot be built for this source. */
 async function projectedInput(
   env: RoutingDispatchEnvironment,
   item: RoutingDispatchSource,
@@ -1012,6 +1023,7 @@ async function projectedInput(
   const input: Record<string, unknown> = {};
   for (const field of fields) {
     if (field === "envelope") {
+      // The receipt can still arrive after the raw object, so this is retried.
       if (!item.envelope || !item.receivedAt) throw new Error("Trusted envelope unavailable");
       input[field] = { ...item.envelope, receivedAt: item.receivedAt };
     } else if (field === "channel") input[field] = item.metadata.channel ?? "mail";
@@ -1039,15 +1051,16 @@ async function projectedInput(
     // Bounded like a mail text part; the ingest endpoint takes at most 16 KiB anyway.
     const text = item.sms?.text;
     if (typeof text !== "string" || encoder.encode(text).byteLength > GRANTED_TEXT_BYTES)
-      throw new Error("Granted text unavailable");
+      throw new GrantUnavailableError("Granted text unavailable");
     input["text"] = text;
   } else if (fields.includes("text") && item.basis === "ingress") {
     // Decoded from the original bytes whose SHA-256 the source fence checks; bounded to
     // the 16 KiB a granted text may have.
-    if (typeof item.ingressText !== "string") throw new Error("Granted text unavailable");
+    if (typeof item.ingressText !== "string")
+      throw new GrantUnavailableError("Granted text unavailable");
     input["text"] = item.ingressText;
   } else if (fields.includes("text")) {
-    if (!item.bodyTextKey) throw new Error("Granted text unavailable");
+    if (!item.bodyTextKey) throw new GrantUnavailableError("Granted text unavailable");
     const manifestObject = await env.MAIL_ARCHIVE.get(item.manifestKey);
     if (!manifestObject || manifestObject.size > 128 * 1024) {
       if (manifestObject)
@@ -1055,7 +1068,7 @@ async function projectedInput(
           manifestObject.body.cancel().catch(() => undefined),
           Promise.resolve(),
         ]);
-      throw new Error("Granted text unavailable");
+      throw new GrantUnavailableError("Granted text unavailable");
     }
     const referenceSchema = v.object({
       rawSha256: v.literal(item.rawSha256),
@@ -1067,19 +1080,26 @@ async function projectedInput(
         }),
       }),
     });
-    const manifest = v.parse(
-      referenceSchema,
-      JSON.parse(await readDispatchBytes(manifestObject.body, 128 * 1024, 5000)) as unknown,
-    );
+    const manifestText = await readDispatchBytes(manifestObject.body, 128 * 1024, 5000);
+    let reference: unknown;
+    try {
+      reference = JSON.parse(manifestText) as unknown;
+    } catch {
+      throw new GrantUnavailableError("Granted text unavailable");
+    }
+    const parsed = v.safeParse(referenceSchema, reference);
+    // No text part within 16 KiB, or a manifest that does not describe this source.
+    if (!parsed.success) throw new GrantUnavailableError("Granted text unavailable");
+    const manifest = parsed.output;
     const object = await env.MAIL_ARCHIVE.get(item.bodyTextKey);
     if (!object || object.size !== manifest.body.text.size) {
       if (object)
         await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
-      throw new Error("Granted text unavailable");
+      throw new GrantUnavailableError("Granted text unavailable");
     }
     const text = await readDispatchBytes(object.body, GRANTED_TEXT_BYTES, 5000);
     if ((await dispatchDigest(text)) !== manifest.body.text.sha256)
-      throw new Error("Granted text unavailable");
+      throw new GrantUnavailableError("Granted text unavailable");
     input["text"] = text;
   }
   return input;
@@ -1215,6 +1235,64 @@ function sourceFence(item: RoutingDispatchSource): { sql: string; binds: (string
   return { sql: `EXISTS(SELECT 1 FROM archive_sources s WHERE ${live})`, binds: [item.rawSha256] };
 }
 
+/** Records an owner lane that cannot be offered its source, because a granted field
+ * cannot be built for it, as `dead` with failure code `input_unavailable` and no payload,
+ * so that the source is notified as an owner failure. `held` when a concurrent worker
+ * wrote the lane first or this pass no longer holds the source: the next pass reads it. */
+async function recordInputUnavailable(
+  env: RoutingDispatchEnvironment,
+  db: Session,
+  config: DispatchConfiguration,
+  globalToken: string,
+  item: RoutingDispatchSource,
+  lane: string,
+  operationId: string,
+  targetId: string,
+  adapter: NotificationAdapter,
+  fields: OfferField[],
+  now: number,
+): Promise<"dead" | "held"> {
+  if (!(await currentFence(env, db, config, globalToken, item))) return "held";
+  const fence = sourceFence(item);
+  // Written only under this pass's source lease, configuration and source, as a claim is:
+  // a worker whose lease expired or whose configuration was replaced writes nothing.
+  await db
+    .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
+    extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,
+    state,failure_code,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,NULL,'{}','',?,'dead',?,?,?
+    WHERE EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
+      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
+    .bind(
+      operationId,
+      item.rawKey,
+      lane,
+      config.artifact.revision,
+      config.artifact.generation,
+      item.rawSha256,
+      item.extractionUpdatedAt,
+      item.manifestKey,
+      targetId,
+      JSON.stringify(adapter),
+      JSON.stringify(fields),
+      INPUT_UNAVAILABLE_CODE,
+      now,
+      now,
+      item.rawKey,
+      ...fence.binds,
+      globalToken,
+      config.configurationSha256,
+      Date.now(),
+    )
+    .run();
+  const recorded = await db
+    .prepare("SELECT state,failure_code FROM routing_dispatch_outbox WHERE operation_id=?")
+    .bind(operationId)
+    .first<{ state: string; failure_code: string | null }>();
+  return recorded?.state === "dead" && recorded.failure_code === INPUT_UNAVAILABLE_CODE
+    ? "dead"
+    : "held";
+}
+
 async function attempt(
   env: RoutingDispatchEnvironment,
   db: Session,
@@ -1308,12 +1386,39 @@ async function attempt(
   // 8), and only while a code or link is fresh: mail received earlier, such as a backlog
   // routed when the owner is adopted, is passed over. Any other source goes on to the
   // next owner and the ordinary rules, even while that owner cannot be reached.
+  // An owner granted a text this source cannot supply, such as mail with no text part
+  // within 16 KiB, is never offered it: the lane ends `dead` without a send and
+  // the source is notified as an owner failure, instead of being held and retried for
+  // good. The ingress pass checks its fields first and leaves such an owner to this pass.
+  const projected = async () => {
+    try {
+      return await projectedInput(env, item, fields, runtime);
+    } catch (error) {
+      if (!(error instanceof GrantUnavailableError) || lane === "action") throw error;
+      if (item.basis !== "mime" && item.basis !== "sms") throw error;
+      return INPUT_UNAVAILABLE;
+    }
+  };
   const signInInput =
     !row && fields.includes("signIn")
       ? item.receivedAt !== null && now < Date.parse(item.receivedAt) + SIGN_IN_KEEP_MS
-        ? await projectedInput(env, item, fields, runtime)
+        ? await projected()
         : null
       : undefined;
+  if (signInInput === INPUT_UNAVAILABLE)
+    return recordInputUnavailable(
+      env,
+      db,
+      config,
+      globalToken,
+      item,
+      lane,
+      operationId,
+      targetId,
+      adapter,
+      fields,
+      now,
+    );
   if (signInInput === null) {
     // The decline is recorded, with no payload, so that later passes (the Workflow after
     // an ingress offer included) keep it even when a DKIM lookup or a decoded part would
@@ -1363,7 +1468,21 @@ async function attempt(
   }
   if (row && (grantChanged(row) || classificationChanged(row))) return "held";
   if (!row) {
-    const input = signInInput ?? (await projectedInput(env, item, fields, runtime));
+    const input = signInInput ?? (await projected());
+    if (input === INPUT_UNAVAILABLE)
+      return recordInputUnavailable(
+        env,
+        db,
+        config,
+        globalToken,
+        item,
+        lane,
+        operationId,
+        targetId,
+        adapter,
+        fields,
+        now,
+      );
     if (!input) return "not_applicable";
     const body = canonicalOfferJson({
       schemaVersion: 1,
@@ -1573,8 +1692,9 @@ async function ingressOwnerCandidates(db: Session, rawKey: string): Promise<Shad
 /** Whether an exclusive owner lane of this source failed (ADR 0014): it ended `rejected`
  * or `dead`, its unknown result exhausted reconciliation, or it was sent and is still
  * open 15 minutes after receipt or after the lane was first created, whichever is later.
- * A row never sent is not a failure: that owner never saw the source, and a source first
- * routed long after receipt still gets its owner's retries. */
+ * An open row never sent is not a failure: that owner never saw the source, and a source
+ * first routed long after receipt still gets its owner's retries. A lane that ended
+ * `dead` before any send, because its granted text could not be built, is one. */
 async function ownerLaneFailed(db: Session, item: RoutingDispatchSource, now: number) {
   const received = item.receivedAt === null ? 0 : Date.parse(item.receivedAt) || 0;
   return !!(await db

@@ -1985,14 +1985,16 @@ describe("durable routing dispatch in workerd", () => {
     });
     expect(owner.requests[0]?.input).not.toHaveProperty("to");
   });
-  it("holds modified derivative text and never discloses it", async () => {
+  it("never discloses modified derivative text, and ends that owner's lane without a send", async () => {
     await configure(await withOwner(artifact(), ["subject", "text"]));
     const item = await source();
     await env.MAIL_ARCHIVE.put(item.textKey, "altered");
     const owner = service();
     await repairRoutingDispatch(env, runtime({ owner: owner.binding }));
     expect(owner.requests).toHaveLength(0);
-    expect(await rows()).toHaveLength(0);
+    expect(
+      (await rows()).map((row) => [row.lane, row.state, row.failure_code, row.payload_json]),
+    ).toEqual([["owner:synthetic-owner", "dead", "input_unavailable", "{}"]]);
   });
   it("holds ambiguity and reconciles before any fallback", async () => {
     await configure(await withOwner(artifact()));
@@ -3808,6 +3810,87 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       ]);
     },
   );
+  it.each(["altered", "tampered", "missing", "oversized", "absent"] as const)(
+    "notifies an owner failure without offering the owner when its granted text is %s",
+    async (text) => {
+      await configure(await withOwner(artifact(), ["subject", "text"]));
+      const item = await source(1, {
+        ...atClock(),
+        ...(text === "oversized" ? { text: "あ".repeat(6000) } : {}),
+        ...(text === "absent" ? { html: "<p>合成の確認コード: 123456</p>" } : {}),
+      });
+      if (text === "altered") await env.MAIL_ARCHIVE.put(item.textKey, "altered");
+      // Same length, other bytes: only the SHA-256 check catches it.
+      if (text === "tampered")
+        await env.MAIL_ARCHIVE.put(item.textKey, item.text.replace("123456", "654321"));
+      if (text === "missing") await env.MAIL_ARCHIVE.delete(item.textKey);
+      const owner = service(),
+        destination = service();
+      const run = watched({ owner: owner.binding, "active-a": destination.binding });
+      await passes(run, 1);
+      expect(owner.requests).toHaveLength(0);
+      expect(destination.requests).toHaveLength(1);
+      failureNotification(destination.requests[0]!);
+      expect(run.resolveFallback).not.toHaveBeenCalled();
+      expect(
+        (await rows()).map((row) => [row.lane, row.state, row.failure_code, row.attempts]),
+      ).toEqual([
+        ["action", "handled", null, 1],
+        ["owner:synthetic-owner", "dead", "input_unavailable", 0],
+      ]);
+      // Later passes neither offer the owner nor notify again.
+      await passes(run, 3);
+      expect(owner.requests).toHaveLength(0);
+      expect(destination.requests).toHaveLength(1);
+    },
+  );
+  it("still holds a notification whose destination grants a text the source lacks", async () => {
+    const config = artifact();
+    config.destination.offerFields = ["subject", "text"];
+    await configure(config);
+    const item = await source(1, { ...atClock(), html: "<p>合成</p>" });
+    const destination = service();
+    await passes(runtime({ "active-a": destination.binding }), 2);
+    expect(destination.requests).toHaveLength(0);
+    expect(await rows()).toHaveLength(0);
+    expect(await jobState(item.rawKey)).toEqual({
+      state: "held",
+      failure_code: "processing_unavailable",
+    });
+  });
+  it("retries a text read that failed instead of ending the owner's lane", async () => {
+    await configure(await withOwner(artifact(), ["subject", "text"]));
+    const item = await source(1, atClock());
+    const owner = service(),
+      destination = service();
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    let failing = true;
+    const archive = new Proxy(env.MAIL_ARCHIVE, {
+      get(target, property) {
+        if (property === "get")
+          return async (key: string, ...rest: unknown[]) => {
+            if (failing && key === item.textKey) throw new Error("synthetic R2 outage");
+            return (target.get as (...args: unknown[]) => unknown).call(target, key, ...rest);
+          };
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await repairRoutingDispatch({ ...env, MAIL_ARCHIVE: archive }, run);
+    expect(owner.requests).toHaveLength(0);
+    expect(destination.requests).toHaveLength(0);
+    expect(await rows()).toHaveLength(0);
+    expect(await jobState(item.rawKey)).toEqual({
+      state: "held",
+      failure_code: "processing_unavailable",
+    });
+    failing = false;
+    clock += 100_000;
+    await repairRoutingDispatch({ ...env, MAIL_ARCHIVE: archive }, run);
+    expect(owner.requests).toHaveLength(1);
+    expect(owner.requests[0]?.input).toMatchObject({ text: item.text });
+    expect(destination.requests).toHaveLength(0);
+  });
   it("notifies an unknown owner result once its reconciliation is exhausted", async () => {
     await configure(await withOwner(artifact()));
     await source(1, atClock());
