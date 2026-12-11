@@ -75,6 +75,8 @@ const imagesFetched = [];
 const imageHosts = new Set(["img.sample-sec.example.com", "evil.example"]);
 const logo = solidPng(120, 28, [255, 255, 255]);
 const stamp = solidPng(48, 48, [200, 30, 30]);
+// A photo sent as a file of no declared type, named as a PNG.
+const photo = solidPng(800, 600, [40, 120, 90]);
 // A synthetic PDF of 48,213 bytes, as the attachment list shows it.
 const statement = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(48_204, 0x20)]);
 const outboundService = {
@@ -177,6 +179,7 @@ const written = [
           mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           size: 3_400_000,
         },
+        { filename: "receipt-photo.png", mimeType: "application/octet-stream", bytes: photo },
       ],
     },
   ],
@@ -357,6 +360,10 @@ async function visit(size, colorScheme) {
   page.setDefaultTimeout(15_000);
   page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
   page.on("console", (message) => {
+    // Playwright prepares a screenshot by running its own script in every frame, which the
+    // mail's frame refuses and, at times, reports. The cleaner leaves the mail no script,
+    // and the checks of `pwnedBy` below show that none of the mail's ran.
+    if (/^Blocked script execution in '[^']+\/html'/.test(message.text())) return;
     if (message.type() === "error") problems.push(`console: ${message.text()}`);
   });
   page.on("requestfailed", (request) => {
@@ -631,26 +638,78 @@ async function visit(size, colorScheme) {
   assert.equal(await page.title(), "【約定のお知らせ】国内株式 · fumi", name);
   assert.equal(await page.evaluate(() => window.pwnedBy), undefined, name);
   await page.getByText("sample-sec@example.invalid and 1 more").waitFor();
+  // The attachments are tiles: each image whole, as fumi serves it, and a file icon with
+  // its extension for the rest.
+  const tiles = page.locator("section[aria-label=Attachments] li");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await tiles.locator("img").first().waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("section[aria-label=Attachments] img")].every(
+      (image) => image.complete,
+    ),
+  );
   assert.deepEqual(
-    await page.locator("main li").evaluateAll((files) => files.map((file) => file.textContent)),
+    await tiles.evaluateAll((files) =>
+      files.map((file) => [
+        file.textContent,
+        file.querySelector("img")?.naturalWidth ?? null,
+        file.querySelector("a[aria-label^=Download]")?.getAttribute("aria-label") ?? null,
+      ]),
+    ),
     [
-      "Attachment取引報告書_20261211.pdf48 kBDownload",
-      `Attachment(no name)${stamp.length} BDownload`,
-      "Attachmentan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MBDownload",
+      ["PDF取引報告書_20261211.pdf48 kB", null, "Download 取引報告書_20261211.pdf"],
+      [`(no name)${stamp.length} B`, 48, "Download (no name)"],
+      [
+        "XLSXan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MB",
+        null,
+        "Download an-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx",
+      ],
+      ["receipt-photo.png2.8 kB", 800, "Download receipt-photo.png"],
     ],
     name,
   );
+  assert.deepEqual(problems, [], name);
+  await shot("mail-page-attachments");
+  // Every control of the page is at least 44 px each way.
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll("main a, main button, header a")]
+      .map((control) => [
+        control.getAttribute("aria-label") ?? control.textContent,
+        control.getBoundingClientRect(),
+      ])
+      .filter(([, box]) => box.width < 44 || box.height < 44)
+      .map(([label, box]) => `${label} ${Math.round(box.width)}x${Math.round(box.height)}`),
+  );
+  assert.deepEqual(small, [], name);
+  // A tap on an image opens it over the window, as large as it fits; Escape closes it.
+  await page.getByRole("button", { name: "Show receipt-photo.png" }).click();
+  const viewer = page.getByRole("dialog", { name: "receipt-photo.png" });
+  await viewer.getByRole("img", { name: "receipt-photo.png" }).waitFor();
+  const shownBox = await viewer.getByRole("img").boundingBox();
+  const viewport = sizes[size].viewport;
+  assert.ok(
+    shownBox.width >= Math.min(800, viewport.width - 16) - 1 ||
+      shownBox.height >= viewport.height - 100,
+    `${name} ${JSON.stringify(shownBox)}`,
+  );
+  await shot("attachment-viewer");
+  await page.keyboard.press("Escape");
+  await viewer.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Show receipt-photo.png" }).click();
+  await viewer.getByRole("button", { name: "Close" }).click();
+  await viewer.waitFor({ state: "hidden" });
   // A tap on an attachment saves it under its own name, with its bytes.
   const before = page.url();
   const [saved] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("link", { name: /取引報告書_20261211\.pdf/ }).click(),
+    page.getByRole("link", { name: "Download 取引報告書_20261211.pdf" }).click(),
   ]);
   assert.equal(saved.suggestedFilename(), "取引報告書_20261211.pdf", name);
   const savedPath = await saved.path();
   assert.deepEqual(await readFile(savedPath), statement, name);
   // The page stays where it was.
   assert.equal(page.url(), before, name);
+  await page.evaluate(() => window.scrollTo(0, 0));
   await shot("mail-page-html");
   // "Text only" shows the mail's text instead of its HTML, and back.
   await page.getByRole("button", { name: "Text only" }).click();
@@ -701,7 +760,8 @@ async function visit(size, colorScheme) {
           bytes: Buffer.from(
             `<svg xmlns="http://www.w3.org/2000/svg" onload="parent.pwnedBy='svg part'"/>`,
           ),
-        },
+        }, // Declared as an image, but its bytes are none: its tile shows it as a file.
+        { filename: "not-really.jpg", mimeType: "image/jpeg", bytes: Buffer.from("<b>x</b>") },
       ],
     },
   ]);
@@ -811,8 +871,20 @@ async function visit(size, colorScheme) {
     ].map(evil),
     name,
   );
+  // An attachment declared as an image whose bytes are none is shown as a file: the
+  // route refuses it (404), and the browser reports that.
+  await page
+    .locator("section[aria-label=Attachments] li")
+    .last()
+    .getByText("JPG", { exact: true })
+    .waitFor();
+  assert.equal(await page.locator("section[aria-label=Attachments] img").count(), 1, name);
+  const refused = [
+    `404 ${access.origin}/api/web/mail/mail_${hostileId}/inline/2`,
+    "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
+  ];
   assert.ok(problems.length > 0, name);
-  for (const problem of problems)
+  for (const problem of problems.filter((entry) => !refused.includes(entry)))
     assert.match(problem, /evil\.example\/style\.png/, `${name} ${problem}`);
   problems.length = 0;
   await catalog.batch([

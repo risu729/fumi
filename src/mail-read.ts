@@ -1049,8 +1049,8 @@ export const MAIL_PAGE_LIMITS = {
   htmlBytes: 512 * 1024,
   /** The HTML shown in the mail page's frame: what the extractor keeps of a body part. */
   frameBytes: 4 * 1024 * 1024,
-  /** An image part the frame shows in the mail (`cid:`). */
-  inlineBytes: 8 * 1024 * 1024,
+  /** An image part the frame shows in the mail (`cid:`) or the page shows as a preview. */
+  inlineBytes: 16 * 1024 * 1024,
 } as const;
 
 /** Image types the mail's HTML can show from its own parts, with names mail uses for them. */
@@ -1062,6 +1062,26 @@ const INLINE_TYPES = new Set([
   "image/gif",
   "image/webp",
 ]);
+/** File names of image types fumi shows, for parts declared `application/octet-stream`. */
+const IMAGE_NAME = /\.(?:png|jpe?g|gif|webp)$/i;
+/**
+ * A part fumi can show as an image: declared as PNG, JPEG, GIF or WebP, or as
+ * `application/octet-stream` with such a file name, no text part of the body, and not
+ * recorded as too large. The route serves it only when its first bytes are such an image.
+ */
+const imagePart = (entry: Attachment) => {
+  // Stored values of another type read as unknown.
+  const type = typeof entry.mimeType === "string" ? entry.mimeType.toLowerCase() : "";
+  return (
+    (INLINE_TYPES.has(type) ||
+      (type === "application/octet-stream" &&
+        typeof entry.filename === "string" &&
+        IMAGE_NAME.test(entry.filename))) &&
+    entry.representation !== "mime-body-text-part" &&
+    typeof entry.size === "number" &&
+    entry.size <= MAIL_PAGE_LIMITS.inlineBytes
+  );
+};
 /**
  * A part the mail's HTML can show as an image: one with a Content-ID, declared as PNG,
  * JPEG, GIF or WebP, no text part of the body, and not recorded as too large.
@@ -1070,8 +1090,7 @@ const servableInlinePart = (entry: Attachment) =>
   typeof entry.contentId === "string" &&
   entry.contentId !== "" &&
   INLINE_TYPES.has(entry.mimeType.toLowerCase()) &&
-  entry.representation !== "mime-body-text-part" &&
-  entry.size <= MAIL_PAGE_LIMITS.inlineBytes;
+  imagePart(entry);
 /**
  * One mail for the web client's mail page: the list's fields, the attachments' names
  * and the body as text. `body.from` says where the text came from: the mail's text
@@ -1094,6 +1113,8 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     .map((entry) => ({
       // Only the current extraction's parts can be downloaded.
       index: extractionCurrent(row) ? entry.index : null,
+      /** The page can show it as an image (`/inline/<index>`). */
+      image: extractionCurrent(row) && imagePart(entry),
       filename: entry.filename,
       mime_type: entry.mimeType,
       size: entry.size,
@@ -1167,8 +1188,8 @@ export async function readMailHtml(env: MailReadEnvironment, principal: MailPrin
 }
 
 /**
- * One image part of a mail for a `cid:` image in its frame: declared as PNG, JPEG, GIF or
- * WebP, with a Content-ID, at most `MAIL_PAGE_LIMITS.inlineBytes`. Null when the mail has
+ * One image part of a mail, for a `cid:` image in its frame or an attachment's preview on
+ * its page: a part `imagePart` accepts, with or without a Content-ID. Null when the mail has
  * no current extraction or no such part, or its stored bytes are missing, of another
  * size or hash than recorded, or slower than 5 s. The caller types them by their bytes.
  */
@@ -1183,7 +1204,7 @@ export async function readMailInline(
   if (!extractionCurrent(row)) return null;
   const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   const entry = entries.find((candidate) => candidate.index === index);
-  if (!entry || !servableInlinePart(entry)) return null;
+  if (!entry || !imagePart(entry)) return null;
   try {
     // The stored bytes, only when they are the part's recorded size and hash, read within
     // 5 s once R2 answers.

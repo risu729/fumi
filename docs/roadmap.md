@@ -481,7 +481,10 @@ is Android and verification codes arrive by Web Push.
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
-      attachment download. Server functions require the headers ADR 0013 lists. One PR
+      attachment download, attachment previews shown when the mail opens (images, and
+      PDFs drawn in the page by PDF.js, owner, 2026-12-11 15:16 UTC), hit targets of at
+      least 44 px, and the mail frame's background following the app's light or dark
+      scheme (owner, 2026-12-11 15:10 UTC). Server functions require the headers ADR 0013 lists. One PR
       per part; done so far: the live mail list with the verification code and its
       copy button on each row ([web client: mail list](web-client.md#mail-list)), and
       the mail page with the body as text and the attachments' names
@@ -490,7 +493,8 @@ is Android and verification codes arrive by Web Push.
       ([web client: mail HTML](web-client.md#mail-html)), and its remote images loaded
       through fumi with tracking images removed (owner, 2026-12-11 11:44 UTC,
       [ADR 0016](adr/0016-remote-mail-images-through-fumi.md)), and the inline image
-      route for the mail's own `cid:` images, and attachment download.
+      route for the mail's own `cid:` images, and attachment download, and image
+      attachments shown as tiles on the mail page with hit targets of at least 44 px.
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy

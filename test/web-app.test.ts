@@ -731,8 +731,10 @@ describe("web client", () => {
         }),
         // Declared as another image type: served as the type its bytes are.
         part(2, { mimeType: "image/jpeg" }),
-        // Not an image part the frame can show.
+        // Without a Content-ID: no image of the frame, but an attachment's picture.
         part(3, { contentId: null }),
+        // Not an image fumi shows.
+        part(4, { mimeType: "image/svg+xml" }),
       ],
     });
     const frame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
@@ -766,6 +768,12 @@ describe("web client", () => {
       200,
       "image/png",
     ]);
+    const picture = await send("/api/web/mail/mail_synthetic-inline/inline/3", {
+      method: "HEAD",
+      as: "reader",
+      headers: asImage,
+    });
+    expect(picture.response.status).toBe(200);
     // Only an image of this origin's pages, under mail:read, after sign-in.
     for (const headers of [
       {},
@@ -784,8 +792,8 @@ describe("web client", () => {
     expect((await send(path, { headers: asImage })).response.status).toBe(401);
     for (const absent of [
       "/api/web/mail/mail_synthetic-inline/inline/1",
-      "/api/web/mail/mail_synthetic-inline/inline/3",
       "/api/web/mail/mail_synthetic-inline/inline/4",
+      "/api/web/mail/mail_synthetic-inline/inline/5",
       "/api/web/mail/mail_synthetic-inline/inline/00",
       "/api/web/mail/mail_synthetic-absent/inline/0",
       "/api/web/mail/mail_synthetic-inline/%69nline/0",
