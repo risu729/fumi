@@ -138,7 +138,9 @@ A row, as the server function returns it:
   current extraction ([verification codes](verification-codes.md#storage)), so mail
   from before 2026-11-11 and mail whose row is not built yet have none. `files` counts
   the extraction's attachments a reader sees as files: not the body's own text parts,
-  and not a nameless image with a `Content-ID`, which the HTML shows. A row with files
+  and not a nameless image with a `Content-ID`, which the HTML shows. This is close to,
+  not the same as, the mail page's rule (see Attachments under [Mail page](#mail-page)),
+  which reads the HTML: the list does not read each row's HTML. A row with files
   shows a paperclip beside its time, read as "2 attachments". Every text is the
   sender's: the page writes it as text, never as markup.
 - **Code.** `code` is the verification code of the same `mail_previews` row, or `null`.
@@ -558,25 +560,32 @@ any mail ID the MCP tools read, imported mail too; that mail has no code or outc
 - **Attachments.** Tiles below the body, two in a row on a phone and three on a wider
   window, so the mail shows what it carries when it is opened (owner, 2026-12-11 15:07
   and 15:17 UTC: "添付ファイルはプレビュー出して", "メール本文開いたときに見えるように…
-  押したら拡大されてほしい"). A tile's upper part is the image itself for a part fumi
-  can show as one, the first page of a PDF (see PDFs), else a file icon with the name's
-  extension (`XLSX`); below are the name (or "(no name)", at most two lines), the size
-  in decimal units (`48 kB`, and `· 2 pages` for a PDF) and a download button. A part
-  can be shown as an image when it is declared as PNG, JPEG (also `image/jpg`,
-  `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with a name ending in
-  `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part, is recorded at
-  most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current extraction.
-  Its picture comes from `/api/web/mail/<id>/inline/<index>`, the route of the images
-  attached to the mail (see Attached images), which serves it only when its first bytes
-  are such an image: otherwise the route answers 404 and the tile shows the file icon.
-  The picture is shown whole and never larger than it is. A tap on it opens it over the
-  whole window, on black, as large as it fits, with its name, a download button and a
-  close button; Escape and Android's back gesture close it (a modal `<dialog>`). Each
-  download links to `/api/web/mail/<id>/attachment/<index>`, the part's index in the
-  extraction; without a current extraction, or for an entry recorded without an index, a
-  tile has no download button. On a tile with a file icon, a tap on the icon downloads
-  too. The links have no `download` attribute: the Worker's headers make the browser
-  save the file and the page stays (`src/mail-download.ts`).
+  押したら拡大されてほしい"). The images the frame shows from the mail's own parts are
+  not listed again (owner, 2026-12-11 17:05 UTC: "本文から参照されてる画像は添付として
+  表示しなくていいよ"): for a mail with a part the frame can show by `cid:`, the page's
+  loader cleans the HTML as the frame's route does and leaves out each part the cleaned
+  document loads from `/api/web/mail/<id>/inline/<index>` (`partsShownInFrame` in
+  `src/mail-html.ts`). A link to a part, an image in a comment or in a dropped element
+  or attribute, and an image part fumi does not serve by its recorded type and size stay
+  tiles. Under "Text only" such images are not shown at all. A tile's upper part is the
+  image itself for a part fumi can show as one, the first page of a PDF (see PDFs), else
+  a file icon with the name's extension (`XLSX`); below are the name (or "(no name)", at
+  most two lines), the size in decimal units (`48 kB`, and `· 2 pages` for a PDF) and a
+  download button. A part can be shown as an image when it is declared as PNG, JPEG
+  (also `image/jpg`, `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with
+  a name ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part,
+  is recorded at most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current
+  extraction. Its picture comes from `/api/web/mail/<id>/inline/<index>`, the route of
+  the images attached to the mail (see Attached images), which serves it only when its
+  first bytes are such an image: otherwise the route answers 404 and the tile shows the
+  file icon. The picture is shown whole and never larger than it is. A tap on it opens
+  it over the whole window, on black, as large as it fits, with its name, a download
+  button and a close button; Escape and Android's back gesture close it (a modal
+  `<dialog>`). Each download links to `/api/web/mail/<id>/attachment/<index>`, the
+  part's index in the extraction; without a current extraction, or for an entry recorded
+  without an index, a tile has no download button. On a tile with a file icon, a tap on
+  the icon downloads too. The links have no `download` attribute: the Worker's headers
+  make the browser save the file and the page stays (`src/mail-download.ts`).
 - **PDFs.** Drawn in the page by [PDF.js](https://mozilla.github.io/pdf.js/)
   (`pdfjs-dist`), as the owner chose on 2026-12-11 at 15:16 UTC over opening the
   browser's own PDF viewer (which would show the sender's PDF as a document at fumi's

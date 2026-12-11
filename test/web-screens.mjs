@@ -608,6 +608,14 @@ async function visit(size, colorScheme) {
       request.failure()?.errorText === "net::ERR_ABORTED"
     )
       return;
+    // Leaving a mail ends the reads of its PDFs and of PDF.js's data files
+    // (docs/web-client.md, PDFs), so a page left while a PDF is drawn ends them; an
+    // answer of 400 or more is still a problem below.
+    if (
+      /(?:\/assets\/pdfjs-[^/]+\/.+|\/api\/web\/mail\/[^/]+\/pdf\/\d+)$/.test(request.url()) &&
+      request.failure()?.errorText === "net::ERR_ABORTED"
+    )
+      return;
     // The browser's own request for the page's icon, ended when the test leaves the
     // page before it is answered.
     if (
@@ -1115,7 +1123,7 @@ async function visit(size, colorScheme) {
     ),
     [
       ["取引報告書_20261211.pdf48 kB · 2 pages", null, "Download 取引報告書_20261211.pdf"],
-      [`(no name)${stamp.length} B`, 48, "Download (no name)"],
+      // The stamp the HTML shows (`cid:`) is not listed again.
       [
         "XLSXan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MB",
         null,
@@ -1385,10 +1393,13 @@ async function visit(size, colorScheme) {
   // An attachment declared as an image whose bytes are none is shown as a file: the
   // route refuses it (404), and the browser reports that.
   const hostileTiles = page.locator("section[aria-label=Attachments] li");
-  await hostileTiles.nth(3).getByText("JPG", { exact: true }).waitFor();
-  assert.equal(await page.locator("section[aria-label=Attachments] img").count(), 1, name);
-  await hostileTiles.nth(2).getByText("PDF", { exact: true }).waitFor();
-  await hostileTiles.nth(5).getByText("PDF", { exact: true }).waitFor();
+  // The stamp its HTML shows is not listed; the SVG part, which the frame does not show,
+  // is a file.
+  await hostileTiles.nth(0).getByText("(no name)", { exact: true }).waitFor();
+  await hostileTiles.nth(2).getByText("JPG", { exact: true }).waitFor();
+  assert.equal(await page.locator("section[aria-label=Attachments] img").count(), 0, name);
+  await hostileTiles.nth(1).getByText("PDF", { exact: true }).waitFor();
+  await hostileTiles.nth(4).getByText("PDF", { exact: true }).waitFor();
   const refused = [
     `404 ${access.origin}/api/web/mail/mail_${hostileId}/inline/3`,
     "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
@@ -1403,7 +1414,7 @@ async function visit(size, colorScheme) {
     (tile) =>
       document.querySelectorAll("section[aria-label=Attachments] li")[tile]?.querySelector("canvas")
         ?.width > 0,
-    4,
+    3,
   );
   await page.getByRole("button", { name: "Show hostile.pdf" }).click();
   const hostileViewer = page.getByRole("dialog", { name: "hostile.pdf" });
