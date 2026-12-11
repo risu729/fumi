@@ -167,6 +167,7 @@ class ByteSource {
   #pending: Uint8Array | null;
   #total = 0;
   #done = false;
+  #cancelled = false;
 
   constructor(raw: Uint8Array | ReadableStream<Uint8Array>) {
     if (raw instanceof Uint8Array) {
@@ -180,6 +181,7 @@ class ByteSource {
 
   /** The next chunk, at most 64 KiB, `null` at the end. Throws past {@link MAX_RAW_BYTES}. */
   async next(): Promise<Uint8Array | null> {
+    if (this.#cancelled) throw new Error("dkim_cancelled");
     let chunk: Uint8Array | null = null;
     if (this.#pending) {
       chunk = this.#pending;
@@ -231,7 +233,10 @@ class ByteSource {
     }
   }
 
+  /** Stops reading: a later {@link next} throws, so work after a timeout ends. */
   cancel() {
+    this.#cancelled = true;
+    this.#pending = null;
     if (this.#reader && !this.#done) {
       this.#done = true;
       this.#reader.cancel().catch(() => undefined);
@@ -668,15 +673,16 @@ export class BodyCanonicalizer {
       this.#cr = false;
       this.#content(CR);
     }
+    const pieces = this.#finish();
     // simple: a body without lines becomes one CRLF; relaxed: it stays empty.
-    if (this.#wrote || !this.#relaxed) {
-      this.#out[this.#length++] = CR;
-      this.#out[this.#length++] = LF;
-    }
-    return this.#finish();
+    if (this.#wrote || !this.#relaxed) pieces.push(crlfBlock(1));
+    return pieces;
   }
 
-  /** Room for `size` input bytes: each gives at most two bytes besides held line ends. */
+  /**
+   * Room for `size` input bytes: each gives at most two bytes besides line ends, and
+   * #content writes line ends in place only when they fit.
+   */
   #start(size: number) {
     this.#out = new Uint8Array(2 * size + 4);
     this.#length = 0;
@@ -691,7 +697,13 @@ export class BodyCanonicalizer {
   }
 
   #content(byte: number) {
-    if (this.#lineEnds > 0) {
+    if (this.#length + 2 * this.#lineEnds + 2 <= this.#out.length) {
+      // The usual case: a few line ends, written in place.
+      for (; this.#lineEnds > 0; this.#lineEnds--) {
+        this.#out[this.#length++] = CR;
+        this.#out[this.#length++] = LF;
+      }
+    } else {
       if (this.#length > 0) this.#pieces.push(this.#out.slice(0, this.#length));
       this.#length = 0;
       this.#pieces.push({ lineEnds: this.#lineEnds });

@@ -594,7 +594,45 @@ describe("BodyCanonicalizer", () => {
     for (let index = 0; index < 8; index++) expect(canonicalizer.push(empty)).toEqual([]);
     const pieces = canonicalizer.push(bytes("a\nx"));
     expect(pieces[0]).toEqual({ lineEnds: 8 * 64 * 1024 });
-    expect(pieces.slice(1).map(pieceText).join("")).toBe("a\r\nx");
+    // Line ends from the same chunk are written in place.
+    expect(pieces).toHaveLength(2);
+    expect(pieceText(pieces[1] ?? new Uint8Array())).toBe("a\r\nx");
+  });
+
+  it("matches a whole-string reference on random inputs and splits", () => {
+    // Reference: RFC 6376 3.4.3 / 3.4.4 on the whole text, CRLF or bare LF ending a line.
+    const reference = (input: string, mode: "simple" | "relaxed") => {
+      let body = input
+        .split(/\r?\n/)
+        .map((line) => (mode === "relaxed" ? line.replace(/[ \t]+/g, " ").replace(/ $/, "") : line))
+        .join("\r\n");
+      while (body.endsWith("\r\n")) body = body.slice(0, -2);
+      return mode === "relaxed" && body === "" ? "" : `${body}\r\n`;
+    };
+    // xorshift32, seeded, so a failure reproduces.
+    let seed = 729;
+    const random = (below: number) => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return (seed >>> 0) % below;
+    };
+    const alphabet = ["a", " ", "\t", "\r", "\n", "\r\n"];
+    for (let round = 0; round < 20_000; round++) {
+      let input = "";
+      for (let length = random(30); length > 0; length--) input += alphabet[random(6)];
+      for (const mode of ["simple", "relaxed"] as const) {
+        const chunks: string[] = [];
+        for (let offset = 0; offset < input.length;) {
+          const size = random(5);
+          chunks.push(input.slice(offset, offset + size));
+          offset += size;
+        }
+        expect(canonical(mode, ...chunks), JSON.stringify([input, mode])).toBe(
+          reference(input, mode),
+        );
+      }
+    }
   });
 
   it("gives the same bytes however the input is split", () => {
