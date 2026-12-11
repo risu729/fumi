@@ -267,12 +267,17 @@ A row, as the server function returns it:
   HTML and the browser's agree. A browser that does not know the zone writes UTC: its
   text then differs from the server's, and React renders the screen again in the
   browser.
-- **Link.** The sender, subject and preview of a row are a link to the
+- **Link.** The subject and preview of a row are a link to the
   [mail page](#mail-page), and its `::after` covers the whole row, so a click anywhere
-  on the row opens the mail, except on the copy button and a sign-in link's Open and
-  Copy. With a mouse the icons lie above
-  the link for their tooltips, and a click on one follows the link (`Glyph` in
-  `web/mail-parts.tsx`), so no spot of a row is dead. The search box is 44 px tall. A
+  on the row opens the mail, except on the outcome icon, the sender, the copy button and
+  a sign-in link's Open and Copy. The outcome icon is a button over the row's whole
+  left edge (40 px wide, the row's height) that opens "How fumi handled it", and the
+  sender's name a button (34 px tall) that opens "About the sender", each in a sheet
+  ([details](#details)), as design D drew them and the owner asked (2026-12-11 16:05
+  UTC: details behind the icons, the sender's signatures behind a tap on the sender).
+  The link starts with the sender's name for a screen reader. The "Imported" icon of
+  a search lies above the link for its tooltip with a mouse, and a click on it follows
+  the link (`Glyph` in `web/mail-parts.tsx`). The search box is 44 px tall. A
   code's copy chip is drawn 28 px tall and its `::after` reaches 8 px above and below,
   a target of 44 px; the filter chips, drawn 32 px tall, are targets of 48 px.
 
@@ -755,8 +760,13 @@ page itself reads no routing evidence and no original. The answer is
 the error's name only); a failed read says "The details could not be loaded." with a
 "Try again" button, and is tried again on the next opening too; a second opening reads
 nothing. `MailDetails` in the same file, the same parts as a sheet over the page (a
-`<dialog>` from the bottom on a phone, in the middle of a wider window), is used by no
-screen now; the mail list's details are planned to open in it.
+`<dialog>` from the bottom on a phone, in the middle of a wider window), is what the
+mail list and the search open from a row: "About the sender" (the sender's name as its
+title, the subject below it, then "How it arrived" with "From") from a tap on the
+sender, and "How fumi handled it" (the result as its title, the reason below it, then
+the [handling](#handling) lines) from a tap on the outcome icon. One sheet serves the
+list (`useMailDetails` takes the tapped mail's ID); each mail is read once, when its
+sheet first opens.
 
 - **"How it arrived"** (`readMailSender` in `src/mail-read.ts`): one line each, with its
   icon and word ("From" too, in the sheet): "Reply-To" when the mail has one, "Envelope

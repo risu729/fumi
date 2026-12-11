@@ -661,8 +661,8 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await page.getByRole("listitem").count(), 50, name);
-  // Each row says what fumi did with the mail: the result's icon, its word for a
-  // screen reader and as a tooltip, and why at the start of the preview line.
+  // Each row says what fumi did with the mail: the result's icon, a button whose word is
+  // its label and tooltip, and why at the start of the preview line.
   const handledAs = (first) =>
     page
       .getByRole("listitem")
@@ -672,8 +672,7 @@ async function visit(size, colorScheme) {
             .slice(0, length)
             .map((item) =>
               [
-                item.querySelector(":scope > span:first-child [title]")?.getAttribute("title") ??
-                  "",
+                item.querySelector(":scope > button:first-child")?.getAttribute("title") ?? "",
                 item.querySelector("a > span:last-child > span.font-medium")?.textContent ?? "",
               ]
                 .join(" ")
@@ -699,9 +698,9 @@ async function visit(size, colorScheme) {
   // The words of the icons are for a screen reader and the tooltip alone.
   assert.deepEqual(
     await page
-      .locator("li > span:first-child span[title] > span")
-      .evaluateAll((spans) => [...new Set(spans.map((span) => span.className))]),
-    ["sr-only"],
+      .locator("li > button:first-child")
+      .evaluateAll((buttons) => [...new Set(buttons.map((button) => button.textContent))]),
+    [""],
     name,
   );
   // The list reads itself again when it is pulled down at its top, by a finger or a
@@ -745,7 +744,7 @@ async function visit(size, colorScheme) {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: access.origin });
   await page.evaluate(() => navigator.clipboard.writeText(""));
   const code = page.getByRole("listitem").first();
-  const copy = page.getByRole("listitem").getByRole("button");
+  const copy = page.getByRole("listitem").getByRole("button", { name: /^Copy code / });
   assert.equal(await copy.count(), 1, name);
   await code.getByText("G-482913", { exact: true }).waitFor();
   assert.equal(await copy.getAttribute("aria-label"), "Copy code 482913", name);
@@ -897,34 +896,51 @@ async function visit(size, colorScheme) {
   await page.getByText(/^Could not update/).waitFor({ state: "detached" });
   problems.length = 0;
 
-  // A click anywhere on a row but its copy button opens the mail: here below the row's
-  // icon, which is not part of the link.
+  // A tap on a row's icon opens how fumi handled the mail, and a tap on its sender who
+  // sent it and how it arrived (the owner, 2026-12-11 16:05 UTC); neither leaves the list.
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
-  // So does a click on one of its icons, which a mouse finds above the link for its
-  // tooltip.
-  const bell = await page
-    .getByRole("listitem")
-    .nth(1)
-    .locator('span[title="Notified"]')
-    .boundingBox();
+  const second = page.getByRole("listitem").nth(1);
+  const rowSheet = (label) => page.getByRole("dialog", { name: label });
+  const outcomeIcon = second.getByRole("button", { name: /^How fumi handled it: Notified/ });
   // With a mouse, the icon lies above the row's link, so its tooltip shows.
-  if (!sizes[size].hasTouch)
+  if (!sizes[size].hasTouch) {
+    const bell = await outcomeIcon.boundingBox();
     assert.ok(
       await page.evaluate(
-        ([left, down]) => document.elementFromPoint(left, down)?.closest("span[title]") !== null,
+        ([left, down]) =>
+          document.elementFromPoint(left, down)?.closest("button[title='Notified']") !== null,
         [bell.x + bell.width / 2, bell.y + bell.height / 2],
       ),
       name,
     );
-  await page.mouse.click(bell.x + bell.width / 2, bell.y + bell.height / 2);
-  await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
-  // Its images load before the page is left, which would end their requests.
-  await page.waitForLoadState("networkidle");
-  await page.goBack();
-  await page.getByText("Example Code Host").waitFor();
-  const column = await page.locator("li > span:first-child").first().boundingBox();
-  await page.mouse.click(column.x + column.width / 2, column.y + column.height - 3);
+  }
+  await outcomeIcon.click();
+  const handling = rowSheet("How fumi handled it");
+  await handling.getByRole("heading", { name: "Notified", exact: true }).waitFor();
+  await handling.getByText("Loading").waitFor({ state: "detached" });
+  assert.equal(await handling.getByText(/could not be loaded/).count(), 0, name);
+  assert.equal(new URL(page.url()).pathname, "/", name);
+  await shot("handling-sheet");
+  await page.keyboard.press("Escape");
+  await handling.waitFor({ state: "hidden" });
+  const sender = second.getByRole("button", { name: /^About the sender / });
+  const from = await sender.textContent();
+  await sender.click();
+  const aboutSheet = rowSheet("About the sender");
+  await aboutSheet.getByRole("heading", { name: from, exact: true }).waitFor();
+  await aboutSheet.getByText("Loading").waitFor({ state: "detached" });
+  assert.equal(await aboutSheet.getByText(/could not be loaded/).count(), 0, name);
+  assert.equal(new URL(page.url()).pathname, "/", name);
+  await shot("sender-sheet");
+  await aboutSheet.getByRole("button", { name: "Close" }).click();
+  await aboutSheet.waitFor({ state: "hidden" });
+  // A tap anywhere else on a row but its copy button opens the mail: here between the
+  // sender and the time, which is the row's link.
+  const first = page.getByRole("listitem").first();
+  const name0 = await first.getByRole("button", { name: /^About the sender / }).boundingBox();
+  const time0 = await first.locator("time").boundingBox();
+  await page.mouse.click((name0.x + name0.width + time0.x) / 2, name0.y + name0.height / 2);
   await page.getByRole("heading", { name: "[Example] Please verify your device" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-0", name);
   // The page says who sent it and its text as the mail wrote it; the rest of what is known
@@ -1524,7 +1540,7 @@ async function visit(size, colorScheme) {
   await page.getByText("Invoice for September").waitFor();
   assert.equal(new URL(page.url()).search, "?q=invoice", name);
   assert.deepEqual(
-    await page.locator("main li a > span:first-child > span").allTextContents(),
+    await page.getByRole("button", { name: /^About the sender / }).allTextContents(),
     ["Example Cloud", "Example Cloud"],
     name,
   );
@@ -1594,7 +1610,7 @@ async function visit(size, colorScheme) {
   );
   assert.equal(await box.inputValue(), "invoice", name);
   assert.deepEqual(
-    await page.locator("main li a > span:first-child > span").allTextContents(),
+    await page.getByRole("button", { name: /^About the sender / }).allTextContents(),
     ["Example Cloud"],
     name,
   );

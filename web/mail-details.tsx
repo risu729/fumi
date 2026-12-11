@@ -22,35 +22,39 @@ export type DetailsKind = "sender" | "handling";
 
 /**
  * What a mail's details show, and `show`, which opens them on what was tapped (the mail
- * page opens all of them in place, so its kind is always "sender"). The details are read
- * when first opened, once for each mail; a failed read is tried again on the next
- * opening, or on `show` while open.
+ * page opens all of them in place, so its kind is always "sender"). `show` takes another
+ * mail's ID where one sheet serves many mails (the list). The details are read when
+ * first opened, once for each mail; a failed read is tried again on the next opening, or
+ * on `show` while open.
  */
 export function useMailDetails(id: string) {
-  const [open, setOpen] = useState<DetailsKind | null>(null);
+  const [open, setOpen] = useState<{ kind: DetailsKind; id: string } | null>(null);
   // The details of the mail last read, and the mail being read now.
   const [loaded, setLoaded] = useState<{ id: string; details: MailDetailsResult } | null>(null);
   const reading = useRef<string | null>(null);
-  const show = (kind: DetailsKind) => {
-    setOpen(kind);
-    if (reading.current === id) return;
-    if (loaded?.id === id && loaded.details.status !== "unavailable") return;
-    reading.current = id;
+  const show = (kind: DetailsKind, of = id) => {
+    setOpen({ kind, id: of });
+    if (reading.current === of) return;
+    if (loaded?.id === of && loaded.details.status !== "unavailable") return;
+    reading.current = of;
     // A failed read shows as loading again while it is tried.
-    if (loaded?.id === id) setLoaded(null);
-    void getMailDetails({ data: { id } })
+    if (loaded?.id === of) setLoaded(null);
+    void getMailDetails({ data: { id: of } })
       .catch((): MailDetailsResult => ({ status: "unavailable" }))
       .then((details) => {
-        setLoaded({ id, details });
-        if (reading.current === id) reading.current = null;
+        setLoaded({ id: of, details });
+        if (reading.current === of) reading.current = null;
         return undefined;
       });
   };
+  const shown = open?.id ?? id;
   return {
-    open,
+    open: open?.kind ?? null,
+    /** The mail whose details are open, or the one given. */
+    id: shown,
     show,
     close: () => setOpen(null),
-    details: loaded?.id === id ? loaded.details : null,
+    details: loaded?.id === shown ? loaded.details : null,
   };
 }
 

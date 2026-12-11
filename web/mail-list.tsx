@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
+import { useState } from "react";
+import { type DetailsKind, MailDetails, useMailDetails } from "./mail-details.tsx";
 import { Code, Glyph, RESULTS, TONES, reasonOf } from "./mail-parts.tsx";
 import { SignInLinkLine } from "./sign-in-link.tsx";
 import { receivedTime } from "./time.ts";
@@ -47,10 +49,17 @@ export function Marked({ text, words }: { text: string; words: string | null }) 
  * subject with the code's copy chip, and a line that starts with why in the result's
  * colour and goes on with the preview. Every text here is the sender's: React writes it
  * as text only. The link covers the whole row (its `::after`), so a click on the row
- * opens the mail, except on the copy chip. With a mouse the icons lie above it for
- * their tooltips, and a click on one follows the link (`Glyph`).
+ * opens the mail, except on the outcome icon and the sender, which open their sheets,
+ * and on the copy chip.
  */
-function Row(props: { mail: Row; words: string | null; now: number; timeZone: string }) {
+function Row(props: {
+  mail: Row;
+  words: string | null;
+  now: number;
+  timeZone: string;
+  /** Opens the sheet of how fumi handled the mail, or of its sender (design D). */
+  onDetails: (kind: DetailsKind) => void;
+}) {
   const { mail } = props;
   const received = receivedTime(mail.receivedAt, props.now, props.timeZone);
   const outcome = mail.outcome;
@@ -62,19 +71,58 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
       data-mail={mail.id}
       className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 border-b border-line py-2 pr-3 pl-2 last:border-b-0 hover:bg-hover"
     >
-      <span className={`flex justify-center pt-0.5 ${tone}`}>
-        {result ? (
-          <Glyph
-            // Above the link's cover, so a mouse reaches it for its tooltip.
-            className="pointer-fine:z-[1]"
-            icon={result.icon}
-            // Why, in words, when the line below shows where a search found its words
-            // in place of the reason.
-            word={reason && mail.excerpt ? `${result.word} · ${reason}` : result.word}
-            size={17}
-          />
-        ) : mail.imported ? (
-          <Glyph icon={Archive} word="Imported" size={17} className="pointer-fine:z-[1]" />
+      {result ? (
+        // The whole left edge of the row, above the link's cover: a tap opens how fumi
+        // handled the mail (owner, 2026-12-11 16:05 UTC: details behind the icons).
+        <button
+          type="button"
+          onClick={() => props.onDetails("handling")}
+          aria-haspopup="dialog"
+          aria-label={`How fumi handled it: ${reason ? `${result.word} · ${reason}` : result.word}`}
+          title={reason && mail.excerpt ? `${result.word} · ${reason}` : result.word}
+          className={`relative z-[1] row-span-3 -my-2 -ml-2 flex justify-center pt-2.5 pl-2 hover:bg-black/5 dark:hover:bg-white/5 ${tone}`}
+        >
+          <result.icon aria-hidden="true" size={17} strokeWidth={1.8} />
+        </button>
+      ) : (
+        <span className="row-span-3 flex justify-center pt-0.5 text-muted">
+          {mail.imported ? (
+            <Glyph icon={Archive} word="Imported" size={17} className="pointer-fine:z-[1]" />
+          ) : null}
+        </span>
+      )}
+      <span className="flex min-w-0 items-center gap-1.5">
+        {/* Above the link's cover: a tap opens who sent the mail and how it arrived. */}
+        <button
+          type="button"
+          onClick={() => props.onDetails("sender")}
+          aria-haspopup="dialog"
+          aria-label={`About the sender ${mail.from ?? "Unknown sender"}`}
+          className="relative z-[1] -my-1.5 -ml-1.5 min-w-0 truncate rounded-md px-1.5 py-1.5 text-left text-[15px] font-semibold hover:bg-black/5 dark:hover:bg-white/5"
+        >
+          {mail.from ?? "Unknown sender"}
+        </button>
+        {mail.files > 0 ? (
+          // Beside the time, as mail apps show it; the number is for a screen reader.
+          <span
+            title={mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
+            className="ml-auto flex shrink-0 items-center gap-px text-xs text-muted"
+          >
+            <Paperclip aria-hidden="true" size={14} strokeWidth={1.8} />
+            <span aria-hidden="true">{mail.files > 1 ? mail.files : ""}</span>
+            <span className="sr-only">
+              {mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
+            </span>
+          </span>
+        ) : null}
+        {received && mail.receivedAt ? (
+          <time
+            dateTime={mail.receivedAt}
+            title={received.full}
+            className={`${mail.files > 0 ? "" : "ml-auto "}shrink-0 text-[13px] text-muted tabular-nums`}
+          >
+            {received.short}
+          </time>
         ) : null}
       </span>
       <Link
@@ -82,33 +130,8 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
         params={{ id: mail.id }}
         className="block min-w-0 after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent"
       >
-        <span className="flex items-center gap-1.5">
-          <span className="truncate text-[15px] font-semibold">
-            {mail.from ?? "Unknown sender"}
-          </span>
-          {mail.files > 0 ? (
-            // Beside the time, as mail apps show it; the number is for a screen reader.
-            <span
-              title={mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
-              className="ml-auto flex shrink-0 items-center gap-px text-xs text-muted"
-            >
-              <Paperclip aria-hidden="true" size={14} strokeWidth={1.8} />
-              <span aria-hidden="true">{mail.files > 1 ? mail.files : ""}</span>
-              <span className="sr-only">
-                {mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
-              </span>
-            </span>
-          ) : null}
-          {received && mail.receivedAt ? (
-            <time
-              dateTime={mail.receivedAt}
-              title={received.full}
-              className={`${mail.files > 0 ? "" : "ml-auto "}shrink-0 text-[13px] text-muted tabular-nums`}
-            >
-              {received.short}
-            </time>
-          ) : null}
-        </span>
+        {/* The sender opens its own sheet above; the link still says whose mail it is. */}
+        <span className="sr-only">{`${mail.from ?? "Unknown sender"}: `}</span>
         {/* Room on the right for the code's chip, which lies over the row's link. */}
         <span className={`block truncate ${mail.code ? "pr-36" : ""}`}>
           {mail.subject || "(no subject)"}
@@ -148,21 +171,46 @@ export function MailList(props: {
   words?: string | null;
   empty?: string;
 }) {
+  // One sheet for the list: the mail whose icon or sender was tapped last.
+  const details = useMailDetails("");
+  const [tapped, setTapped] = useState<Row | null>(null);
   if (props.rows.length === 0)
     return <p className="px-5 py-6 text-sm text-muted">{props.empty ?? "No mail."}</p>;
+  const outcome = tapped?.outcome ?? null;
   return (
-    // One framed panel of lines: denser than a card for each mail (owner, 16:16 UTC).
-    // `isolate`: the icons lifted above the rows' links stay below a sticky header.
-    <ul className="isolate mx-2 overflow-hidden rounded-xl border border-line bg-surface">
-      {props.rows.map((mail) => (
-        <Row
-          key={mail.id}
-          mail={mail}
-          words={props.words ?? null}
-          now={props.now}
-          timeZone={props.timeZone}
-        />
-      ))}
-    </ul>
+    <>
+      {/* One framed panel of lines: denser than a card for each mail (owner, 16:16 UTC).
+          `isolate`: the icons lifted above the rows' links stay below a sticky header. */}
+      <ul className="isolate mx-2 overflow-hidden rounded-xl border border-line bg-surface">
+        {props.rows.map((mail) => (
+          <Row
+            key={mail.id}
+            mail={mail}
+            words={props.words ?? null}
+            now={props.now}
+            timeZone={props.timeZone}
+            onDetails={(kind) => {
+              setTapped(mail);
+              details.show(kind, mail.id);
+            }}
+          />
+        ))}
+      </ul>
+      <MailDetails
+        state={details}
+        heading={{
+          sender: {
+            title: tapped?.from ?? "Unknown sender",
+            label: "About the sender",
+            sub: tapped?.subject || "(no subject)",
+          },
+          handling: {
+            title: outcome ? RESULTS[outcome.result].word : "How fumi handled it",
+            label: "How fumi handled it",
+            sub: outcome ? (reasonOf(outcome) ?? undefined) : undefined,
+          },
+        }}
+      />
+    </>
   );
 }
