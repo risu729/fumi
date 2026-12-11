@@ -409,6 +409,18 @@ await archive.put(
     "Synthetic.",
   ].join("\r\n"),
 );
+// Its receipt names the envelope sender Cloudflare was given.
+await catalog
+  .prepare(
+    "UPDATE archive_sources SET receipt_snapshot=?,forward_status='skipped' WHERE external_id='synthetic-0'",
+  )
+  .bind(
+    JSON.stringify({
+      schemaVersion: 4,
+      envelope: { from: "bounce@codehost.example", to: "codehost@example.invalid" },
+    }),
+  )
+  .run();
 
 // The content search's index of a few bodies, as the indexer writes it, and one imported
 // mail that only the search shows.
@@ -741,17 +753,46 @@ async function visit(size, colorScheme) {
     "Notified security · rule synthetic-sign-inTo codehost@example.invalid",
     name,
   );
-  // How fumi handled it: Cloudflare's verdict, the rule as configured, the notification's
-  // lane and the job.
-  const handled = await page
-    .getByRole("region", { name: "How fumi handled it" })
-    .locator("dt, dd")
-    .allTextContents();
+  // A tap on the sender shows who sent it: the envelope, the server that handed the mail
+  // to Cloudflare and Cloudflare's verdict.
+  const facts = async (dialog) =>
+    (await dialog.locator("dt, dd").allTextContents()).map((text) =>
+      text.replace(/\d{1,2} \w{3} \d{4}, \d\d:\d\d$/, "<time>"),
+    );
+  await page.getByRole("button", { name: "About the sender Example Code Host" }).click();
+  const senderSheet = page.getByRole("dialog", { name: "About the sender" });
+  await senderSheet.getByText("Envelope from").waitFor();
   assert.deepEqual(
-    handled.map((text) => text.replace(/\d{1,2} \w{3} \d{4}, \d\d:\d\d$/, "<time>")),
+    await facts(senderSheet),
     [
-      "Authentication",
-      "DKIM pass codehost.example · DMARC pass codehost.example (policy reject) · SPF pass codehost.example · ARC noneCloudflare at receipt",
+      "From",
+      "Example Code Host <sender@example.invalid>",
+      "Envelope from",
+      "bounce@codehost.exampleThe address the sending server gave for replies about delivery",
+      "Sent by",
+      "mail.codehost.example192.0.2.1The server that handed the mail to Cloudflare",
+      "DKIM",
+      "passcodehost.example",
+      "DMARC",
+      "passcodehost.examplepolicy reject",
+      "SPF",
+      "passcodehost.example",
+      "ARC",
+      "none",
+    ],
+    name,
+  );
+  await shot("mail-sender");
+  await page.keyboard.press("Escape");
+  await senderSheet.waitFor({ state: "hidden" });
+  // A tap on what fumi did shows how: the rule as configured, the notification's lane and
+  // the job.
+  await page.locator("main button:has(span[title='Notified'])").click();
+  const handlingSheet = page.getByRole("dialog", { name: "How fumi handled it" });
+  await handlingSheet.getByText("Notification").waitFor();
+  assert.deepEqual(
+    await facts(handlingSheet),
+    [
       "Rule",
       'synthetic-sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
       "Notification",
@@ -761,6 +802,9 @@ async function visit(size, colorScheme) {
     ],
     name,
   );
+  await shot("mail-handling");
+  await handlingSheet.getByRole("button", { name: "Close" }).click();
+  await handlingSheet.waitFor({ state: "hidden" });
   await page.getByText("Device: Chromium on Linux").waitFor();
   assert.equal(await page.getByText("the mail is written in HTML").count(), 0, name);
   // The code copies here as on the row.

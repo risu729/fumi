@@ -11,6 +11,7 @@ import {
   readMailHtml,
   readMailInline,
   readMailPage,
+  readMailSender,
   readMailRows,
   searchMail,
 } from "../src/mail-read.ts";
@@ -867,10 +868,6 @@ describe("web mail list", () => {
           owner: null,
           reason: null,
         },
-        // The details need mail:routing (test/mail-handling.test.ts).
-        handling: null,
-        // A live mail whose original is not stored here (test/mail-auth.test.ts).
-        auth: null,
         body: {
           text: "Hello.\n\nYour sign-in code is L-236213.\n",
           from: "text",
@@ -942,6 +939,25 @@ describe("web mail list", () => {
         ],
       },
     });
+    // The details a tap opens are read apart from the page.
+    expect(await mail().details("mail_synthetic-page")).toEqual({
+      status: "ready",
+      now,
+      timeZone: "Asia/Tokyo",
+      sender: {
+        from: { name: "Synthetic Sender", address: "sender@example.invalid" },
+        replyTo: [],
+        // A mail inserted without its receipt (test/mail-auth.test.ts reads one).
+        envelopeFrom: null,
+        relayed: false,
+        // A live mail whose original is not stored here (test/mail-auth.test.ts).
+        auth: null,
+      },
+      // The handling needs mail:routing (test/mail-handling.test.ts).
+      handling: null,
+    });
+    expect(await mail().details("mail_synthetic-none")).toEqual({ status: "not_found" });
+    expect(await mail().details("not-a-mail-id")).toEqual({ status: "not_found" });
   });
 
   it("reads an HTML-only mail as text, and no more of a long body than its limit", async () => {
@@ -1297,6 +1313,9 @@ describe("web mail list", () => {
     expect(await webMail(failing, limited, "UTC").search("invoice", null)).toEqual({
       status: "not_allowed",
     });
+    expect(await webMail(failing, limited, "UTC").details("mail_synthetic")).toEqual({
+      status: "not_allowed",
+    });
     await expect(readMailRows(failing, limited, ["mail_synthetic"])).rejects.toEqual(
       new MailReadError("forbidden"),
     );
@@ -1304,6 +1323,9 @@ describe("web mail list", () => {
       new MailReadError("forbidden"),
     );
     await expect(readMailPage(failing, limited, "mail_synthetic")).rejects.toEqual(
+      new MailReadError("forbidden"),
+    );
+    await expect(readMailSender(failing, limited, "mail_synthetic")).rejects.toEqual(
       new MailReadError("forbidden"),
     );
     // With the scope the catalog is read, and its failure is a state of the screen.
@@ -1315,10 +1337,14 @@ describe("web mail list", () => {
     expect(await webMail(failing, reader, "UTC").search("subject:invoice", null)).toEqual({
       status: "unavailable",
     });
+    expect(await webMail(failing, reader, "UTC").details("mail_synthetic")).toEqual({
+      status: "unavailable",
+    });
     expect(logged.mock.calls).toEqual([
       [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_read_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_search_failed", error: "Error" })],
+      [JSON.stringify({ event: "web_mail_details_failed", error: "Error" })],
     ]);
     logged.mockRestore();
   });

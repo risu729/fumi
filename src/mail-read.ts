@@ -1,7 +1,7 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
-import { readMailAuth } from "./mail-auth.ts";
+import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 import { decodeWords } from "postal-mime";
@@ -35,6 +35,8 @@ interface MailRow {
   pst_imported_at: string | null;
   /** The receipt's `forward.reason` of a live capture, such as `gmail_relay`. */
   forward_reason: string | null;
+  /** The SMTP envelope sender of a live capture (MAIL FROM), `""` for a null one. */
+  envelope_from: string | null;
   external_id: string;
   raw_key: string;
   received_at: string | null;
@@ -92,6 +94,9 @@ const MAIL_COLUMNS = `s.external_id,s.raw_key,s.received_at,s.raw_size,s.source_
  p.imported_at AS pst_imported_at,
  CASE WHEN s.source_kind='email_routing' AND json_valid(s.receipt_snapshot)
    THEN json_extract(s.receipt_snapshot,'$.forward.reason') END AS forward_reason,
+ CASE WHEN s.source_kind='email_routing' AND json_valid(s.receipt_snapshot)
+   AND json_type(s.receipt_snapshot,'$.envelope.from')='text'
+   THEN json_extract(s.receipt_snapshot,'$.envelope.from') END AS envelope_from,
  e.status,e.failure_code,e.metadata_json,e.attachments_json,e.body_json_key,e.body_text_key,
  e.body_html_key,
  CASE WHEN ${CURRENT_EXTRACTION_SQL} THEN 1 ELSE 0 END AS extraction_current,
@@ -257,6 +262,14 @@ function copyFields(row: MailRow): { group_id?: string | null; copies?: number }
     ? {}
     : { group_id: row.copy_group_id ?? null, copies: row.copies };
 }
+/**
+ * What Cloudflare recorded when it received a live mail: the SMTP envelope sender, and
+ * its verdict with the server it took the mail from. For mail Gmail forwarded
+ * (provenance.via), both are of that delivery. Null for imported mail.
+ */
+async function receipt(row: MailRow, authentication: Promise<MailAuth | null>) {
+  return { envelope_from: row.envelope_from, authentication: await authentication };
+}
 export async function readMail(
   env: MailReadEnvironment,
   principal: MailPrincipal,
@@ -268,10 +281,8 @@ export async function readMail(
   const row = await mailRow(env, id);
   const data = summary(row);
   if (format === "minimal") return { ...data, metadata: undefined, metadata_source: undefined };
-  // Cloudflare's verdict at receipt; for mail Gmail forwarded (provenance.via), on that
-  // delivery.
   if (format === "metadata")
-    return { ...data, authentication: await readMailAuth(env.MAIL_ARCHIVE, row) };
+    return { ...data, ...(await receipt(row, readMailAuth(env.MAIL_ARCHIVE, row))) };
   if (format === "raw")
     return { ...data, raw: { file_uri: resourceUri(base, id, "raw"), inline: false } };
   // Read beside the body; it never rejects.
@@ -300,7 +311,7 @@ export async function readMail(
   if (!extractionCurrent(row) || !row.body_json_key)
     return {
       ...data,
-      authentication: await authentication,
+      ...(await receipt(row, authentication)),
       attachments: attachmentsWithCoverage,
       content: null,
       content_truncated: false,
@@ -319,7 +330,7 @@ export async function readMail(
   const truncated = (body.text?.length ?? 0) > LIMIT || (body.html?.length ?? 0) > LIMIT;
   return {
     ...data,
-    authentication: await authentication,
+    ...(await receipt(row, authentication)),
     attachments: attachmentsWithCoverage,
     content,
     content_truncated: truncated,
@@ -1184,8 +1195,6 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}`,
     id,
   );
-  // Read beside the body; it never rejects.
-  const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
   const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   const textParts = entries.filter((entry) => entry.representation === "mime-body-text-part");
   const attachments = entries
@@ -1225,15 +1234,27 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     } else body = { text: "", from: "text", truncated: false, omitted };
   }
   const html = extractionCurrent(row) && row.body_html_key !== null;
-  const auth = await authentication;
+  return { ...summary(row), ...webFields(row), attachments, body, html };
+}
+
+/**
+ * Who sent one mail, for the web client's sender details: its header fields, the SMTP
+ * envelope sender and Cloudflare's record at receipt (null for imported mail). `relayed`:
+ * Gmail forwarded the mail to fumi, so the envelope, the server and the verdict are of
+ * that delivery, not the sender's own.
+ */
+export async function readMailSender(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+) {
+  requireRead(principal);
+  const row = await mailRow(env, id);
   return {
-    ...summary(row),
-    ...webFields(row),
-    attachments,
-    body,
-    html,
-    // Cloudflare judged the delivery Gmail forwarded, not the sender's own.
-    auth: auth && { ...auth, relayed: row.forward_reason === "gmail_relay" },
+    ...metadata(row),
+    envelope_from: row.envelope_from,
+    relayed: row.forward_reason === "gmail_relay",
+    authentication: await readMailAuth(env.MAIL_ARCHIVE, row),
   };
 }
 

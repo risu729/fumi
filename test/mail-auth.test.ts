@@ -6,8 +6,9 @@ import {
   MAIL_AUTH_HEADER_BYTES,
   parseAuthenticationResults,
   readMailAuth,
+  receivedServer,
 } from "../src/mail-auth.ts";
-import { readMail, readMailPage } from "../src/mail-read.ts";
+import { readMail, readMailSender } from "../src/mail-read.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
@@ -50,8 +51,13 @@ const expected = {
     { method: "spf", result: "softfail", properties: { "smtp.mailfrom": "example.net" } },
     { method: "arc", result: "pass", properties: {} },
   ],
+  server: {
+    ip: "192.0.2.1",
+    host: "mail-synthetic.example.net",
+    helo: "mail-synthetic.example.net",
+  },
 };
-const none = { by: "mx.cloudflare.net", found: false, results: [] };
+const none = { by: "mx.cloudflare.net", found: false, results: [], server: null };
 // A field a sender writes to look like Cloudflare's.
 const forged =
   "Authentication-Results: mx.cloudflare.net; dkim=pass header.d=bank.example; dmarc=pass header.from=bank.example\r\n";
@@ -144,12 +150,14 @@ describe("Cloudflare authentication results", () => {
         { method: "dmarc", result: "fail", properties: { "policy.dmarc": "quarantine" } },
         { method: "spf", result: "pass", properties: { "smtp.mailfrom": "example.org" } },
       ],
+      server: null,
     });
     // No results, reasons with separators inside, spaces around `=`.
     expect(parseAuthenticationResults("mx.cloudflare.net; none")).toEqual({
       by: "mx.cloudflare.net",
       found: true,
       results: [],
+      server: null,
     });
     expect(
       parseAuthenticationResults(
@@ -167,6 +175,34 @@ describe("Cloudflare authentication results", () => {
     expect(
       parseAuthenticationResults(`mx.cloudflare.net; ${"dkim=pass; ".repeat(40)}`)?.results,
     ).toHaveLength(16);
+  });
+
+  it("reads the server that handed the mail to Cloudflare from Cloudflare's Received", () => {
+    const server = (value: string) => receivedServer(value);
+    expect(
+      server("from out.example.com (out-1.example.com [198.51.100.7]) by cloudflare-email.net"),
+    ).toEqual({ ip: "198.51.100.7", host: "out-1.example.com", helo: "out.example.com" });
+    // No reverse DNS name, or a name of one label: none. An address literal as HELO.
+    expect(server("from [198.51.100.7] ([198.51.100.7]) by cloudflare-email.net")).toEqual({
+      ip: "198.51.100.7",
+      host: null,
+      helo: "[198.51.100.7]",
+    });
+    expect(server("from x.example (unknown [198.51.100.7]) by cloudflare-email.net")).toEqual({
+      ip: "198.51.100.7",
+      host: null,
+      helo: "x.example",
+    });
+    // IPv6, with or without its tag; a HELO that is no name reads as none.
+    expect(
+      server("from bad_name! (v6.Example.NET [IPv6:2001:DB8::25]) by cloudflare-email.net"),
+    ).toEqual({ ip: "2001:db8::25", host: "v6.example.net", helo: null });
+    // No address, or one that is none: no server.
+    expect(server("from x.example (x.example) by cloudflare-email.net")).toBeNull();
+    expect(server("from x.example (x.example [999.1.1.1]) by cloudflare-email.net")).toBeNull();
+    expect(server("by cloudflare-email.net")).toBeNull();
+    // A Received that fails the checks gives no server either.
+    expect(cloudflareAuth(received + sender, true).server).toBeNull();
   });
 
   it("reads only live originals, from their first bytes", async () => {
@@ -196,7 +232,7 @@ describe("Cloudflare authentication results", () => {
     ).toEqual(expected);
   });
 
-  it("goes with read_email and the mail page, and says when Gmail forwarded the mail", async () => {
+  it("goes with read_email and the sender details, and says when Gmail forwarded the mail", async () => {
     await clearMail(env.MAIL_CATALOG);
     const rawKey = await insertMail(env.MAIL_CATALOG, "synthetic-auth");
     await env.MAIL_ARCHIVE.put(rawKey, received + cloudflare + sender);
@@ -204,29 +240,48 @@ describe("Cloudflare authentication results", () => {
       "synthetic/body-json",
       JSON.stringify({ text: "Body.", html: null }),
     );
+    const receipt = (snapshot: unknown) =>
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET receipt_snapshot=?,forward_status='skipped' WHERE raw_key=?",
+      )
+        .bind(JSON.stringify(snapshot), rawKey)
+        .run();
+    await receipt({
+      schemaVersion: 4,
+      envelope: { from: "bounce+x@example.net", to: "me@example.invalid" },
+    });
     for (const format of ["metadata", "full"] as const)
       expect(
         // oxlint-disable-next-line no-await-in-loop -- Two formats of one mail.
         await readMail(env, reader, "mail_synthetic-auth", format),
-      ).toMatchObject({ authentication: expected });
-    expect(await readMail(env, reader, "mail_synthetic-auth", "minimal")).not.toHaveProperty(
-      "authentication",
-    );
-    expect((await readMailPage(env, reader, "mail_synthetic-auth")).auth).toEqual({
-      ...expected,
+      ).toMatchObject({ authentication: expected, envelope_from: "bounce+x@example.net" });
+    const minimal = await readMail(env, reader, "mail_synthetic-auth", "minimal");
+    expect(minimal).not.toHaveProperty("authentication");
+    expect(minimal).not.toHaveProperty("envelope_from");
+    expect(await readMailSender(env, reader, "mail_synthetic-auth")).toMatchObject({
+      envelope_from: "bounce+x@example.net",
       relayed: false,
+      authentication: expected,
     });
-    await env.MAIL_CATALOG.prepare(
-      "UPDATE archive_sources SET receipt_snapshot=?,forward_status='skipped' WHERE raw_key=?",
-    )
-      .bind(
-        JSON.stringify({ schemaVersion: 4, forward: { status: "skipped", reason: "gmail_relay" } }),
-        rawKey,
-      )
-      .run();
-    expect((await readMailPage(env, reader, "mail_synthetic-auth")).auth).toMatchObject({
+    // Gmail's forward: its own envelope and delivery, said so.
+    await receipt({
+      schemaVersion: 4,
+      envelope: { from: "me+caf_=me=example.invalid@gmail.example", to: "me@example.invalid" },
+      forward: { status: "skipped", reason: "gmail_relay" },
+    });
+    expect(await readMailSender(env, reader, "mail_synthetic-auth")).toMatchObject({
+      envelope_from: "me+caf_=me=example.invalid@gmail.example",
       relayed: true,
     });
+    // A snapshot without an envelope, or not JSON: none.
+    await receipt({ schemaVersion: 4, envelope: { from: 1 } });
+    expect((await readMailSender(env, reader, "mail_synthetic-auth")).envelope_from).toBeNull();
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE archive_sources SET receipt_snapshot='{' WHERE raw_key=?",
+    )
+      .bind(rawKey)
+      .run();
+    expect((await readMailSender(env, reader, "mail_synthetic-auth")).envelope_from).toBeNull();
   });
 
   it("leaves the mail readable when its original cannot be read", async () => {

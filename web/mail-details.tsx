@@ -1,0 +1,274 @@
+// The details a tap opens on a mail (docs/web-client.md, "Details"): who sent it, and how
+// fumi handled it. The owner asked for these behind icons and the sender, not on the page
+// itself, and for no policy IDs (2026-12-11 16:05 UTC).
+import AtSign from "lucide-react/icons/at-sign";
+import CircleAlert from "lucide-react/icons/circle-alert";
+import CircleCheck from "lucide-react/icons/circle-check";
+import CircleMinus from "lucide-react/icons/circle-minus";
+import LoaderCircle from "lucide-react/icons/loader-circle";
+import Mail from "lucide-react/icons/mail";
+import Reply from "lucide-react/icons/reply";
+import Server from "lucide-react/icons/server";
+import ShieldCheck from "lucide-react/icons/shield-check";
+import X from "lucide-react/icons/x";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { MailAuth, MailDetailsResult, MailSender } from "../src/web-context.ts";
+import { HandlingRows, ROWS, Row } from "./mail-handling.tsx";
+import { getMailDetails } from "./mail.ts";
+
+export type DetailsKind = "sender" | "handling";
+
+/**
+ * What a mail's details sheet shows, and `show`, which opens it on what was tapped. The
+ * details are read when first opened, once for each mail; a failed read is tried again
+ * on the next opening.
+ */
+export function useMailDetails(id: string) {
+  const [open, setOpen] = useState<DetailsKind | null>(null);
+  // The details of the mail last read, and the mail being read now.
+  const [loaded, setLoaded] = useState<{ id: string; details: MailDetailsResult } | null>(null);
+  const reading = useRef<string | null>(null);
+  const show = (kind: DetailsKind) => {
+    setOpen(kind);
+    if (reading.current === id) return;
+    if (loaded?.id === id && loaded.details.status !== "unavailable") return;
+    reading.current = id;
+    // A failed read shows as loading again while it is tried.
+    if (loaded?.id === id) setLoaded(null);
+    void getMailDetails({ data: { id } })
+      .catch((): MailDetailsResult => ({ status: "unavailable" }))
+      .then((details) => {
+        setLoaded({ id, details });
+        if (reading.current === id) reading.current = null;
+        return undefined;
+      });
+  };
+  return {
+    open,
+    show,
+    close: () => setOpen(null),
+    details: loaded?.id === id ? loaded.details : null,
+  };
+}
+
+/**
+ * A mail's details over the window: a sheet from the bottom on a phone, a box in the
+ * middle on a wider window. Escape, the back gesture on Android, the close button and a
+ * tap beside the sheet close it.
+ */
+export function MailDetails(props: {
+  state: ReturnType<typeof useMailDetails>;
+  /** The sheet's title and the line below it, as the mail's own page or row shows them. */
+  heading: Record<DetailsKind, { title: ReactNode; label: string; sub?: ReactNode }>;
+}) {
+  const { open, close, details } = props.state;
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) element.showModal();
+    if (!open && element.open) element.close();
+  }, [open]);
+  const heading = open ? props.heading[open] : null;
+  return (
+    <dialog
+      ref={dialog}
+      onClose={close}
+      aria-label={heading?.label}
+      // A tap beside the sheet closes it too.
+      closedby="any"
+      className="m-0 mt-auto max-h-[85dvh] w-full max-w-none overflow-y-auto rounded-t-2xl bg-surface p-0 text-text shadow-xl backdrop:bg-black/40 md:m-auto md:max-w-lg md:rounded-2xl"
+    >
+      {open && heading ? (
+        <div className="flex flex-col">
+          <div className="flex items-center gap-2 border-b border-line py-2 pr-2 pl-5">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[17px] font-semibold wrap-anywhere">{heading.title}</h2>
+              {heading.sub ? (
+                <p className="text-[13px] text-muted wrap-anywhere">{heading.sub}</p>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              aria-label="Close"
+              title="Close"
+              onClick={() => dialog.current?.close()}
+              className="flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-hover"
+            >
+              <X aria-hidden="true" size={20} strokeWidth={1.8} />
+            </button>
+          </div>
+          <div className="px-5 pt-4 pb-6">
+            <Content kind={open} details={details} />
+          </div>
+        </div>
+      ) : null}
+    </dialog>
+  );
+}
+
+function Content({ kind, details }: { kind: DetailsKind; details: MailDetailsResult | null }) {
+  if (details === null)
+    return (
+      <p className="flex justify-center py-6 text-muted">
+        <LoaderCircle aria-hidden="true" size={22} strokeWidth={1.8} className="animate-spin" />
+        <span className="sr-only">Loading</span>
+      </p>
+    );
+  if (details.status !== "ready")
+    return (
+      <p className="text-sm text-muted">
+        {details.status === "not_allowed"
+          ? "This sign-in may not read mail."
+          : details.status === "not_found"
+            ? "There is no such mail."
+            : "The details could not be loaded. Close and open them to try again."}
+      </p>
+    );
+  if (kind === "sender") return <Sender sender={details.sender} />;
+  return details.handling ? (
+    <HandlingRows handling={details.handling} now={details.now} timeZone={details.timeZone} />
+  ) : (
+    <p className="text-sm text-muted">
+      {/* Without `mail:routing` the answer holds none either. */}
+      fumi recorded nothing more on how it handled this mail, or this sign-in may not see it.
+    </p>
+  );
+}
+
+/** `Name <address>`, or whichever of the two is known. */
+const named = (from: MailSender["from"]) =>
+  from === null
+    ? "Unknown"
+    : from.name && from.address
+      ? `${from.name} <${from.address}>`
+      : (from.name ?? from.address ?? "Unknown");
+
+/** Who sent the mail: the header fields, the envelope, the server and Cloudflare's verdict. */
+function Sender({ sender }: { sender: MailSender }) {
+  const { auth } = sender;
+  return (
+    <>
+      <dl className={ROWS}>
+        <Row icon={AtSign} word="From">
+          {named(sender.from)}
+        </Row>
+        {sender.replyTo.length > 0 ? (
+          <Row icon={Reply} word="Reply-To">
+            {sender.replyTo.join(", ")}
+          </Row>
+        ) : null}
+        {sender.envelopeFrom === null ? null : (
+          <Row icon={Mail} word="Envelope from">
+            {sender.envelopeFrom === "" ? (
+              <span className="text-muted">none, as a bounce has</span>
+            ) : (
+              sender.envelopeFrom
+            )}
+            <span className="block text-[13px] text-muted">
+              {sender.relayed
+                ? "Gmail's forwarding address"
+                : "The address the sending server gave for replies about delivery"}
+            </span>
+          </Row>
+        )}
+        {auth?.server ? (
+          <Row icon={Server} word="Sent by">
+            {auth.server.host ?? <span className="text-muted">no reverse DNS name</span>}
+            <span className="block text-[13px] text-muted">
+              {[
+                auth.server.ip,
+                auth.server.helo && auth.server.helo !== auth.server.host
+                  ? `called itself ${auth.server.helo}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <span className="block text-[13px] text-muted">
+              {sender.relayed
+                ? "The Gmail server that forwarded it to fumi"
+                : "The server that handed the mail to Cloudflare"}
+            </span>
+          </Row>
+        ) : null}
+        {auth ? <Verdict auth={auth} /> : null}
+      </dl>
+      <p className="mt-4 text-[13px] text-muted">
+        {auth === null
+          ? "fumi did not receive this mail itself, so it holds no record of its delivery."
+          : sender.relayed
+            ? "Cloudflare's record at receipt, of the delivery Gmail forwarded, not the sender's own."
+            : "Cloudflare's record at receipt."}
+      </p>
+    </>
+  );
+}
+
+const METHOD_WORDS = { dkim: "DKIM", spf: "SPF", dmarc: "DMARC", arc: "ARC" } as const;
+const GOOD = new Set(["pass"]);
+const BAD = new Set(["fail", "softfail", "permerror"]);
+
+/** `pass` with a check, `fail` with a mark of alarm, others plain. */
+function Result({ result }: { result: string }) {
+  const [Icon, tone] = GOOD.has(result)
+    ? [CircleCheck, "text-good"]
+    : BAD.has(result)
+      ? [CircleAlert, "text-bad"]
+      : [CircleMinus, "text-muted"];
+  return (
+    <span className={`inline-flex items-center gap-1 font-medium ${tone}`}>
+      <Icon aria-hidden="true" size={15} strokeWidth={2} />
+      {result}
+    </span>
+  );
+}
+
+/**
+ * Cloudflare's verdict, one line per result: "DKIM pass linear.app", "DMARC pass
+ * linear.app, policy reject". An SPF result of the HELO name alone is left out beside one
+ * of the envelope sender.
+ */
+function Verdict({ auth }: { auth: MailAuth }) {
+  if (!auth.found)
+    return (
+      <Row icon={ShieldCheck} word="Authentication">
+        <span className="text-muted">This mail holds no result from Cloudflare.</span>
+      </Row>
+    );
+  const mailFrom = auth.results.some(
+    (item) => item.method === "spf" && item.properties["smtp.mailfrom"] !== undefined,
+  );
+  const shown = auth.results.filter(
+    (item) =>
+      !(mailFrom && item.method === "spf" && item.properties["smtp.mailfrom"] === undefined),
+  );
+  if (shown.length === 0)
+    return (
+      <Row icon={ShieldCheck} word="Authentication">
+        <span className="text-muted">Cloudflare recorded no DKIM, SPF, DMARC or ARC result.</span>
+      </Row>
+    );
+  return shown.map((item, index) => {
+    const what =
+      item.method === "dkim"
+        ? item.properties["header.d"]
+        : item.method === "spf"
+          ? (item.properties["smtp.mailfrom"] ?? item.properties["smtp.helo"])
+          : item.method === "dmarc"
+            ? item.properties["header.from"]
+            : undefined;
+    const policy = item.properties["policy.dmarc"];
+    return (
+      // Results repeat (two DKIM signatures); their order never changes.
+      // oxlint-disable-next-line react/no-array-index-key
+      <Row key={index} icon={ShieldCheck} word={METHOD_WORDS[item.method]}>
+        <span className="flex flex-wrap items-center gap-x-2">
+          <Result result={item.result} />
+          {what ? <span>{what}</span> : null}
+        </span>
+        {policy ? <span className="block text-[13px] text-muted">{`policy ${policy}`}</span> : null}
+      </Row>
+    );
+  });
+}
