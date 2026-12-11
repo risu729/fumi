@@ -661,6 +661,13 @@ describe("web mail list", () => {
       newer: null,
       older: positionOf([newest, "mail_synthetic-0000"]),
     });
+    // Below the last row there is nothing, yet the mail above it is still there to read.
+    const bottom = positionOf(["", "mail_synthetic-none"]);
+    expect(ready(await mail().list(bottom))).toMatchObject({
+      rows: [],
+      older: null,
+      newer: bottom,
+    });
     // The narrowed list reads upwards too, and a position is checked as downwards.
     const narrowed = ready(await mail().list(second.older, "not_notified", "newer"));
     expect(narrowed.rows).toEqual([]);

@@ -120,6 +120,12 @@ function firstOnScreen(): Anchor | null {
   }
   return null;
 }
+/**
+ * The row to hold in place while new mail arrives. At the very top there is none: new
+ * mail put above is meant to be seen.
+ */
+const heldOnScreen = () =>
+  typeof window === "undefined" || window.scrollY <= 0 ? null : firstOnScreen();
 /** Scrolls so that the anchor's row is as far from the top as it was. */
 function placeAt(anchor: Anchor) {
   const row = rowsOnScreen().find((element) => element.dataset["mail"] === anchor.id);
@@ -146,9 +152,13 @@ function List({ listKey }: { listKey: string }) {
     };
   });
   const shown = view.shown;
-  const change = (next: (current: Shown) => Shown) =>
+  // Rows added below the screen leave it where it is, with no scroll at all: a scroll
+  // set by script can stop a phone's momentum.
+  const change = (next: (current: Shown) => Shown, above = true) =>
     setView((current) =>
-      current.shown ? { shown: next(current.shown), anchor: firstOnScreen() } : current,
+      current.shown
+        ? { shown: next(current.shown), anchor: above ? firstOnScreen() : null }
+        : current,
     );
   // The loader's answer once more (the Refresh button, or the read after a return): the
   // screen takes what changed.
@@ -160,14 +170,16 @@ function List({ listKey }: { listKey: string }) {
         !current.shown
           ? { shown: shownOf(loaded), anchor: null }
           : loaded.now >= current.shown.now
-            ? { shown: merged(current.shown, shownOf(loaded)), anchor: firstOnScreen() }
+            ? { shown: merged(current.shown, shownOf(loaded)), anchor: heldOnScreen() }
             : current,
       );
   }
 
   // The rows, and the row at the top of the screen, kept for a return to this list.
   const latest = useRef(shown);
-  useEffect(() => {
+  // Before the browser draws, so that a read started by the next frame takes the new
+  // positions.
+  useLayoutEffect(() => {
     latest.current = shown;
   }, [shown]);
   const onScreen = useRef(restored?.anchor ?? null);
@@ -176,7 +188,7 @@ function List({ listKey }: { listKey: string }) {
     const onScroll = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        onScreen.current = firstOnScreen();
+        onScreen.current = heldOnScreen();
       });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -226,7 +238,7 @@ function List({ listKey }: { listKey: string }) {
         return direction === "older"
           ? { ...current, rows: [...current.rows, ...rows], older: next.older }
           : { ...current, rows: [...rows, ...current.rows], newer: next.newer };
-      });
+      }, direction === "newer");
       done = true;
     } catch {
       setFailed(direction);
@@ -282,7 +294,7 @@ function List({ listKey }: { listKey: string }) {
         if (live && next?.status === "ready")
           setView((current) =>
             current.shown
-              ? { shown: merged(current.shown, shownOf(next)), anchor: firstOnScreen() }
+              ? { shown: merged(current.shown, shownOf(next)), anchor: heldOnScreen() }
               : current,
           );
       } catch {

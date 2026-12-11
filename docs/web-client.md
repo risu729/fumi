@@ -155,9 +155,11 @@ A row, as the server function returns it:
   px ahead), one page of 50 at a time, so it scrolls through all live mail without a
   page change. The server function's answer carries `older`, the position below its last
   row, and `newer`, the position above its first row (null when the answer starts at the
-  newest mail, when an upward read reached it, or when it has no rows); `newer: true`
-  reads the 50 rows nearest above a position, from the same index walked upwards. Rows
-  put above the screen move it back by their height, so what was on screen stays there.
+  newest mail or an upward read reached it; a page with nothing below keeps its own
+  position, since the mail above it is still there); `newer: true` reads the 50 rows
+  nearest above a position, from the same index walked upwards. Rows put above the
+  screen move it back by their height, so what was on screen stays there. New mail from
+  a refresh does the same, except at the very top of the list, where it comes into view.
   A read that fails turns its end into "Older mail could not be loaded. Try again". The
   owner asked for scrolling both ways on 2026-12-11 at 15:07 UTC
   ("一覧は上下無限スクロールにして").

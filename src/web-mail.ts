@@ -211,9 +211,9 @@ async function list(
     // Downwards from a newer page, older mail always follows its last row; upwards, only
     // while rows remained beyond the page. A page that found nothing keeps the position.
     older: upwards ? (of(last) ?? page) : more ? of(last) : null,
-    // Nothing below a position leaves nothing to read above it either: the screen is at
-    // the newest mail it can reach, and reads the newest page again.
-    newer: upwards ? (more ? of(first) : null) : at ? of(first) : null,
+    // A position came from a row, so mail is above it even when nothing is below; an
+    // upward read stops once it has reached the newest mail.
+    newer: upwards ? (more ? of(first) : null) : at ? (of(first) ?? page) : null,
     now: now(),
     timeZone,
   };
