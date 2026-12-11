@@ -510,6 +510,24 @@ async function visit(size, colorScheme) {
   );
   assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
   await shot("mail");
+  // Each control of the list's header is a finger's target of at least 44 px: the
+  // pills by their `::after` above and below what they draw.
+  const targets = await page.evaluate(() =>
+    [...document.querySelectorAll("header a, header button, nav[aria-label='Shown mail'] a")].map(
+      (control) => {
+        const box = control.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const reach = (y) => control.contains(document.elementFromPoint(x, y));
+        let top = box.top;
+        while (reach(top - 1)) top -= 1;
+        let bottom = box.bottom - 1;
+        while (reach(bottom + 1)) bottom += 1;
+        return [control.textContent, bottom - top + 1];
+      },
+    ),
+  );
+  assert.equal(targets.length, 4, name);
+  for (const [label, height] of targets) assert.ok(height >= 44, `${name} ${label} ${height}`);
   // Coming back to the window reads the list again: mail that arrived meanwhile shows
   // without a reload, and mail that is gone leaves.
   const shown = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -521,7 +539,8 @@ async function visit(size, colorScheme) {
   ]);
   await shown();
   await page.getByText("Arrived while the list was open").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), 50, name);
+  // It comes on top; the row it pushed off the newest page stays below.
+  assert.equal(await page.getByRole("listitem").count(), 51, name);
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(arrived),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(arrived),
@@ -552,31 +571,56 @@ async function visit(size, colorScheme) {
   );
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   await shot("not-notified");
-  // The narrowed list has its own older page, and stays narrowed there.
-  await page.getByRole("link", { name: "Older mail" }).click();
+  // Near the end of the narrowed list its older mail loads by itself, still narrowed.
+  const toBottom = () =>
+    page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), rows - 3 - 50, name);
-  assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
+  assert.equal(await page.getByRole("listitem").count(), rows - 3, name);
+  assert.equal(new URL(page.url()).search, "?show=not-notified", name);
   await page.getByRole("link", { name: "All", exact: true }).click();
   await page.getByText("synthetic-sign-in").waitFor();
   assert.equal(new URL(page.url()).search, "", name);
   assert.deepEqual(problems, [], name);
-  // Older mail is a link to the next page of the list, and back.
-  await page.getByRole("link", { name: "Older mail" }).click();
+  // The link to older mail is a real address before the script runs; the script reads
+  // the rows instead when the screen nears it, and the list ends without one.
+  const olderAddress = await page.getByRole("link", { name: "Older mail" }).getAttribute("href");
+  assert.match(olderAddress, /^\/\?before=/, name);
+  await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), rows - 50, name);
-  assert.ok(new URL(page.url()).searchParams.get("before"), name);
-  assert.equal(await page.getByRole("link", { name: "Older mail" }).count(), 0, name);
-  // Of the links, only the place in the navigation and the shown list are marked.
-  assert.deepEqual(
-    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail", "All"],
-    name,
-  );
-  await page.reload();
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  assert.equal(new URL(page.url()).search, "", name);
+  await page.getByRole("link", { name: "Older mail" }).waitFor({ state: "detached" });
+  // A mail opened from far down the list, and back: the rows and the place are kept.
+  const deep = page.getByText("Synthetic subject 54", { exact: true });
+  await deep.scrollIntoViewIfNeeded();
+  const placed = await page.evaluate(() => window.scrollY);
+  const rowAt = (await deep.boundingBox()).y;
+  await deep.click();
+  await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+  await page.getByRole("link", { name: "Back to the mail list" }).click();
+  await deep.waitFor();
+  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, placed);
+  assert.ok(Math.abs((await deep.boundingBox()).y - rowAt) < 2, name);
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  // So is a return by the browser's own Back.
+  await deep.click();
+  await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+  await page.goBack();
+  await deep.waitFor();
+  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, placed);
+  // Opened at an older page, the list reads newer mail above it when the screen nears
+  // its top, and the rows on screen stay where they are.
+  await page.goto(`${access.origin}${olderAddress}`);
   await page.getByText("Synthetic subject 56").waitFor();
-  await page.getByRole("link", { name: "Newest mail" }).click();
+  const firstOlder = page.getByRole("listitem").getByText("Synthetic subject 50", { exact: true });
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), rows, name);
+  await page.getByText("Newest first").waitFor();
+  const { y } = await firstOlder.boundingBox();
+  assert.ok(y > 0 && y < sizes[size].viewport.height, `${name} ${y}`);
+  await page.getByRole("link", { name: "Newer mail" }).waitFor({ state: "detached" });
+  // Of the links, only the place in the navigation and the shown list are marked.
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
     ["Mail", "All"],

@@ -133,6 +133,7 @@ function collapsedSql(
  WHERE ${expand ? "1" : "r.copy_rank=1"}${after ? ` AND ${after}` : ""} ORDER BY ${order} LIMIT ?`;
 }
 const NEWEST_FIRST = "COALESCE(s.received_at,'') DESC,s.external_id DESC";
+const OLDEST_FIRST = "COALESCE(s.received_at,'') ASC,s.external_id ASC";
 /** Identity rows at or below this rowid group; the snapshot keeps pages consistent. */
 async function identitySnapshot(env: MailReadEnvironment) {
   return (await env.MAIL_CATALOG.prepare(
@@ -970,9 +971,22 @@ type WebRow = MailRow & {
   list_code_display: string | null;
   job_state: string | null;
 } & Omit<RoutingRecord, "state">;
+/**
+ * The attachments a reader sees as files: the extraction's parts but the body's own
+ * text parts and the images the HTML shows from a `Content-ID` without a file name.
+ */
+function fileCount(row: WebRow) {
+  if (!row.attachments_json) return 0;
+  return (JSON.parse(row.attachments_json) as Attachment[]).filter(
+    (entry) =>
+      entry.representation !== "mime-body-text-part" &&
+      !(entry.filename === null && entry.contentId && entry.mimeType.startsWith("image/")),
+  ).length;
+}
 function webFields(row: WebRow) {
   return {
     preview: row.list_preview,
+    files: fileCount(row),
     // Both or neither (a check of `mail_previews`).
     code:
       row.list_code_value === null || row.list_code_display === null
@@ -1013,12 +1027,18 @@ export async function listLiveMail(
   args: {
     limit: number;
     before: { time: string; id: string } | null;
+    /**
+     * Rows newer than this position instead, the nearest first, read upwards from it;
+     * returned newest first as every page is.
+     */
+    after?: { time: string; id: string } | null;
     /** Only mail whose notification was not accepted and that no owner plugin took. */
     notNotified?: boolean;
   },
 ) {
   requireRead(principal);
   const { before } = args;
+  const after = args.after ?? null;
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS}
      FROM archive_sources s INDEXED BY archive_sources_search_kind_order ${MAIL_JOINS}
@@ -1028,7 +1048,9 @@ export async function listLiveMail(
        // it among rows of the same time.
        before
          ? " AND COALESCE(s.received_at,'')<=? AND (COALESCE(s.received_at,'')<? OR s.external_id<?)"
-         : ""
+         : after
+           ? " AND COALESCE(s.received_at,'')>=? AND (COALESCE(s.received_at,'')>? OR s.external_id>?)"
+           : ""
      }${
        // The same two facts the list's outcome line reads first, so the filter and the
        // line agree; the walk skips the other rows.
@@ -1038,11 +1060,19 @@ export async function listLiveMail(
          AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled')`
          : ""
      }
-     ORDER BY ${NEWEST_FIRST} LIMIT ?`,
+     ORDER BY ${after ? OLDEST_FIRST : NEWEST_FIRST} LIMIT ?`,
   )
-    .bind(...(before ? [before.time, before.time, externalId(before.id)] : []), args.limit)
+    .bind(
+      ...(before
+        ? [before.time, before.time, externalId(before.id)]
+        : after
+          ? [after.time, after.time, externalId(after.id)]
+          : []),
+      args.limit,
+    )
     .all<WebRow>();
-  return results.map(webRow);
+  const rows = results.map(webRow);
+  return after ? rows.reverse() : rows;
 }
 
 /**

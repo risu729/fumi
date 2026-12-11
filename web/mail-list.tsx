@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
+import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
 import { Code, Glyph, Outcome, To } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
@@ -59,6 +60,18 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
           <span className="truncate text-[15px] font-semibold">
             {mail.from ?? "Unknown sender"}
           </span>
+          {mail.files > 0 ? (
+            // Beside the time, as mail apps show it; the number is for a screen reader.
+            <span
+              title={mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
+              className="ml-auto shrink-0 self-center text-muted"
+            >
+              <Paperclip aria-hidden="true" size={14} strokeWidth={1.8} />
+              <span className="sr-only">
+                {mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
+              </span>
+            </span>
+          ) : null}
           {received && mail.receivedAt ? (
             <time
               dateTime={mail.receivedAt}
