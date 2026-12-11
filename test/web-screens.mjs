@@ -1725,6 +1725,94 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
+  // A sign-in link (docs/sign-in-links.md#in-the-web-client): the list row's Open and
+  // Copy, and the mail page's links with their warnings. Synthetic, as stored.
+  const signInUrl = `https://app.example.invalid/login/${"a1".repeat(10)}`;
+  const otherUrl = `https://links.example.invalid/c/${"b2".repeat(10)}`;
+  const signInKey = await insertMail("synthetic-sign-in", Date.now() - 2 * 60_000, [
+    "Example App",
+    "owner@example.invalid",
+    "Sign in to Example App",
+    "Click the button below to sign in. This link expires in 15 minutes.",
+    undefined,
+    { text: "Click the button below to sign in. This link expires in 15 minutes." },
+  ]);
+  await catalog
+    .prepare(
+      `INSERT INTO mail_sign_in_links (raw_key,raw_sha256,link_url,link_host,domain,addressed,candidates_json,hosts_json,cross_device,expires_at,lifetime_stated,dkim_pending,updated_at)
+       VALUES (?,?,?,'app.example.invalid','example.invalid',1,?,'[]',NULL,?,1,0,0)`,
+    )
+    .bind(
+      signInKey,
+      "a".repeat(64),
+      signInUrl,
+      JSON.stringify([
+        { url: signInUrl, host: "app.example.invalid", label: "sign_in", words: [], offered: true },
+        {
+          url: otherUrl,
+          host: "links.example.invalid",
+          label: "neutral",
+          words: [],
+          offered: false,
+        },
+      ]),
+      Date.now() + 13 * 60_000,
+    )
+    .run();
+  await page.reload();
+  const open = page.getByRole("link", { name: "Open sign-in link on app.example.invalid" });
+  await open.waitFor();
+  assert.equal(await open.getAttribute("href"), signInUrl, name);
+  assert.equal(await open.getAttribute("target"), "_blank", name);
+  assert.equal(await open.getAttribute("rel"), "noopener noreferrer", name);
+  await page.getByRole("button", { name: "Copy sign-in link" }).waitFor();
+  await shot("sign-in-list");
+  // A tap on the link's line beside its buttons opens the mail, as anywhere on the row.
+  await page.getByText("example.invalid", { exact: true }).click({ force: true });
+  await page.getByRole("heading", { name: "Sign in to Example App" }).waitFor();
+  const links = page.getByRole("region", { name: "Sign-in links" });
+  await links.getByText("From example.invalid (verified)").waitFor();
+  await links.getByText("The mail does not label this link as a sign-in.").waitFor();
+  const pageOpen = links.getByRole("link", { name: "Open sign-in link on app.example.invalid" });
+  assert.equal(await pageOpen.getAttribute("rel"), "noopener noreferrer", name);
+  for (const height of await links
+    .locator("a, button")
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height)))
+    assert.ok(height >= 44, `${name} sign-in target ${height}`);
+  await shot("sign-in-page");
+  // Expired: a red line with the host, and nothing to open or copy.
+  await catalog
+    .prepare(
+      `UPDATE mail_sign_in_links SET link_url=NULL,candidates_json=NULL,hosts_json=?,expires_at=?
+       WHERE raw_key=?`,
+    )
+    .bind(
+      JSON.stringify([
+        { host: "app.example.invalid", label: "sign_in", words: [] },
+        { host: "links.example.invalid", label: "neutral", words: [] },
+      ]),
+      Date.now() - 60_000,
+      signInKey,
+    )
+    .run();
+  await page.goto(`${access.origin}/`);
+  await page.getByText("Link expired").waitFor();
+  assert.equal(await page.getByRole("link", { name: /Open sign-in link/ }).count(), 0, name);
+  assert.equal(await page.getByRole("button", { name: /Copy sign-in link/ }).count(), 0, name);
+  await page.goto(`${access.origin}/m/mail_synthetic-sign-in`);
+  await links.getByText("Expired").waitFor();
+  assert.equal(await links.getByRole("link").count(), 0, name);
+  assert.equal(await links.getByRole("button").count(), 0, name);
+  await shot("sign-in-expired");
+  assert.deepEqual(problems, [], name);
+  await catalog.batch(
+    ["mail_sign_in_links", "mail_previews", "mail_extractions", "archive_sources"].map((table) =>
+      catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(signInKey),
+    ),
+  );
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+
   // Settings: who is signed in, and notifications.
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByText("user:synthetic").waitFor();

@@ -223,7 +223,7 @@ export function Code({
 }
 
 /** Copies `value` on `copy()`; `result` says for a moment what the last copy did. */
-function useCopy(value: string) {
+export function useCopy(value: string) {
   // A new object for every click, so a second click starts the moment anew.
   const [result, setResult] = useState<{ copied: boolean } | null>(null);
   useEffect(() => {

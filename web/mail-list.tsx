@@ -3,6 +3,7 @@ import Archive from "lucide-react/icons/archive";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
 import { Code, Glyph, RESULTS, TONES, reasonOf } from "./mail-parts.tsx";
+import { SignInLinkLine } from "./sign-in-link.tsx";
 import { receivedTime } from "./time.ts";
 
 /** A row of the list, or of search results with what the search found in it. */
@@ -129,6 +130,11 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
         <span className="absolute top-[30px] right-3">
           <Code code={mail.code} small />
         </span>
+      ) : mail.signInLink ? (
+        // The code first: a mail rarely has both, and the link is on its page too. A line
+        // of its own under the row's text, so neither the subject nor the preview loses
+        // width.
+        <SignInLinkLine link={mail.signInLink} receivedAt={mail.receivedAt} now={props.now} />
       ) : null}
     </li>
   );

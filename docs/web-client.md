@@ -142,6 +142,23 @@ A row, as the server function returns it:
   or null, `addressed` (false when the mail's To does not hold the address it was
   delivered to), `checked` (false when fumi could not finish the DKIM check),
   `expiresAt`, `stated` and `expired`.
+- **Sign-in link on a row** (`SignInLinkLine` in `web/sign-in-link.tsx`). A line of its
+  own under the row's text, so neither the subject nor the preview loses width: the
+  verified sender domain with a shield on the left, and on the right an Open link
+  (`target="_blank" rel="noopener noreferrer"`, named "Open sign-in link on <host>",
+  showing the end of the host (16 characters on a phone, 28 wider), where its
+  registrable domain is, so
+  `accounts.example.com.evil.example` cannot pass for `accounts.example.com`) and a Copy
+  button (its status says "Copied sign-in link", never the URL). Open's title says who
+  sent it, how long ago and when it expires. Once expired, when the mail stated the
+  lifetime, the right side is a red "Link expired"; after 15 more minutes, or at the
+  expiry when none was stated, the line goes. The line lets taps through to the row's
+  link except on Open and Copy, which are drawn 28 px tall and reach 44 px with their
+  `::after`, 8 px above and below. It reads the browser's clock every second (the
+  server's time while the page hydrates), so a list restored from an earlier read never
+  offers an expired link. A row with a code shows the code chip instead: a mail rarely
+  has both, and the link is on its page too. A stray tap 8 px above or below Open opens
+  the link, as for the code chip's copy: the price of a 44 px target.
 - **Fields.** `from` is the sender's display name, or else its address. `to` is the
   first To address of the headers and the number of further ones. `subject`, `from`
   and `to` come from the extraction's metadata, or from the header fields of the
@@ -252,7 +269,8 @@ A row, as the server function returns it:
   browser.
 - **Link.** The sender, subject and preview of a row are a link to the
   [mail page](#mail-page), and its `::after` covers the whole row, so a click anywhere
-  on the row opens the mail, except on the copy button. With a mouse the icons lie above
+  on the row opens the mail, except on the copy button and a sign-in link's Open and
+  Copy. With a mouse the icons lie above
   the link for their tooltips, and a click on one follows the link (`Glyph` in
   `web/mail-parts.tsx`), so no spot of a row is dead. The search box is 44 px tall. A
   code's copy chip is drawn 28 px tall and its `::after` reaches 8 px above and below,
@@ -540,6 +558,18 @@ its text), the attachments' names and sizes, each a link that downloads it, and 
 foot the mail's ID with a copy button. The window's title is the subject. The page reads
 any mail ID the MCP tools read, imported mail too; that mail has no code or outcome.
 
+- **Sign-in links** (`SignInLinks` in `web/sign-in-link.tsx`), below the code, outside
+  the folded details, since opening a link is an action like copying the code. A framed
+  region "Sign-in links" with the verified sender ("From example.com (verified)"), the
+  time since receipt and "Expires in 12 min" (or "Hidden in" when the mail stated no
+  lifetime), the mail's warnings ("fumi could not verify who sent this mail", or could
+  not finish checking; "Not addressed to you"; a word about another device), then up to
+  three links, each an Open link to a new tab named with its host and a Copy button,
+  with its own warnings (not labelled as a sign-in; a warning word near it; characters
+  that change the text's direction). The warning words are fumi's own word list, as
+  [sign-in links](sign-in-links.md) names them. Once expired: a red frame and
+  "Expired", each host struck through, no Open or Copy. URLs are opened only when they
+  start with `https://`.
 - **Mail ID.** The ID the MCP tools take (`mail_<uuid>`), in a monospace line at the
   foot of the page, with a 44 px copy button like the code's, beside which "Copied mail
   ID" shows for a moment (not the ID again, which would make the line wider than a
@@ -635,7 +665,7 @@ any mail ID the MCP tools read, imported mail too; that mail has no code or outc
   `Cache-Control: no-store`, so no browser shows it as a document.
 - **Hit targets.** Every link and button of the mail page is at least 44 × 44 CSS px
   (the back arrow, "Text only", the code's and the ID's copy buttons, the download
-  buttons), and the
+  buttons, a sign-in link's Open and Copy), and the
   screens test checks it at phone and laptop size. The owner found the download control
   too small and many hit targets wrong (2026-12-11 15:07 UTC: "DLボタン小さすぎるので
   なんとかして。他も当たり判定おかしい部分が多い"): the attachment rows were 28 px tall,
@@ -1274,9 +1304,12 @@ those sizes; nothing in the build generates them.
   writes, the box keeping the words, the chips, a chip taking its filter off), filters
   in the address shown as chips with a quoted value, the list's Files chip opening the
   search with `has:attachment`, the list's sheet choosing "Not notified", and results
-  rendered from the address alone opening their mail. On the mail page it checks that a
-  click below a row's icon opens it, that only the subject, the sender's name, the time
-  and the code show until the sender is tapped, the details it opens in place (To,
+  rendered from the address alone opening their mail. A sign-in link: the row's Open
+  (its address, new tab and `rel`) and Copy, the page's region with the verified sender
+  and a neutral link's warning, 44 px targets, and once expired the row's red line and
+  the page's struck hosts with nothing to open or copy. On the mail page it checks that
+  a click below a row's icon opens it, that only the subject, the sender's name, the
+  time and the code show until the sender is tapped, the details it opens in place (To,
   sender, Cloudflare's verdict, the rule's label, classifier, notification and job, no
   policy hash) and folds again without a second read, the body, the copy button, the
   marked place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
