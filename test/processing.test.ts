@@ -411,6 +411,17 @@ describe("mail processing Workflows in workerd", () => {
         .bind(source.key)
         .first(),
     ).toEqual({ n: 1 });
+    // So does the step that reads its From and To addresses for the filters' suggestions.
+    expect(await instance.waitForStepResult({ name: "list-correspondents-v1" })).toEqual({
+      status: "read",
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM mail_correspondent_sources WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first(),
+    ).toEqual({ n: 1 });
     expect(await instance.getOutput()).toEqual({
       status: "extracted",
       attachmentCount: 0,

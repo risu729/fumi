@@ -9,6 +9,7 @@ import User from "lucide-react/icons/user";
 import X from "lucide-react/icons/x";
 import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type Filters, NO_FILTERS, daysBefore } from "./search-query.ts";
+import { SuggestInput, useCorrespondents } from "./suggest-input.tsx";
 
 type Icon = ComponentType<{
   "aria-hidden"?: boolean | "true";
@@ -235,6 +236,8 @@ export function FilterSheet(props: {
   onApply: (filters: Filters, notNotified: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const senders = useCorrespondents("from", props.open);
+  const recipients = useCorrespondents("to", props.open);
   const [draft, setDraft] = useState(props.filters);
   const [range, setRange] = useState<Range>(() => rangeOf(props.filters, props.now));
   const [narrow, setNarrow] = useState(props.notNotified === true);
@@ -314,30 +317,24 @@ export function FilterSheet(props: {
               </p>
             ) : (
               <>
-                <label className="flex flex-col gap-2.5">
-                  <span className="text-[13px] font-semibold text-muted">From</span>
-                  <input
-                    name="from"
-                    value={draft.from ?? ""}
-                    onChange={(event) => text("from")(event.target.value)}
-                    placeholder="Name or address"
-                    autoComplete="off"
-                    enterKeyHint="search"
-                    className={FIELD}
-                  />
-                </label>
-                <label className="flex flex-col gap-2.5">
-                  <span className="text-[13px] font-semibold text-muted">To</span>
-                  <input
-                    name="to"
-                    value={draft.to ?? ""}
-                    onChange={(event) => text("to")(event.target.value)}
-                    placeholder="Address"
-                    autoComplete="off"
-                    enterKeyHint="search"
-                    className={FIELD}
-                  />
-                </label>
+                <SuggestInput
+                  label="From"
+                  name="from"
+                  value={draft.from ?? ""}
+                  placeholder="Name or address"
+                  className={FIELD}
+                  suggestions={senders}
+                  onChange={text("from")}
+                />
+                <SuggestInput
+                  label="To"
+                  name="to"
+                  value={draft.to ?? ""}
+                  placeholder="Address"
+                  className={FIELD}
+                  suggestions={recipients}
+                  onChange={text("to")}
+                />
                 <Section title="Received">
                   <Option on={range === "any"} label="Any time" onClick={() => pick("any")} />
                   <Option on={range === "7"} label="7 days" onClick={() => pick("7")} />

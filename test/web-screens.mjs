@@ -582,6 +582,19 @@ for (const [id, rawKey, text] of [
       .bind(rawKey, text, createHash("sha256").update(text).digest("hex")),
   ]);
 
+// The addresses the filter sheet suggests, as the scheduled fill reads them from the
+// mails' headers (src/mail-correspondents.ts).
+await catalog
+  .prepare(
+    `INSERT INTO mail_correspondents(raw_key,field,address,name) VALUES
+      ('synthetic/c1','from','cloud@example.invalid','Example Cloud'),
+      ('synthetic/c2','from','cloud@example.invalid','Example Cloud'),
+      ('synthetic/c1','from','sender@example.invalid','Synthetic Sender'),
+      ('synthetic/c3','from','clock@example.invalid',NULL),
+      ('synthetic/c1','to','owner@example.invalid',NULL)`,
+  )
+  .run();
+
 async function visit(size, colorScheme) {
   const name = `${size}-${colorScheme}`;
   const context = await browser.newContext({ ...sizes[size], colorScheme, deviceScaleFactor: 2 });
@@ -1472,8 +1485,29 @@ async function visit(size, colorScheme) {
   await page.getByText("Invoice for September").waitFor();
   await page.getByRole("button", { name: "All filters" }).click();
   const sheet = page.getByRole("dialog", { name: "Filters" });
-  await sheet.getByRole("textbox", { name: "From" }).fill("cloud@example.invalid");
+  // From suggests addresses while it is typed in: by name or address, most mails first.
+  const fromField = sheet.getByRole("combobox", { name: "From" });
+  await fromField.fill("clo");
+  const suggested = sheet.getByRole("listbox", { name: "From suggestions" });
+  // They are read once the sheet opens.
+  await suggested.getByRole("option").nth(1).waitFor();
+  assert.deepEqual(
+    await suggested.getByRole("option").allTextContents(),
+    ["Example Cloudcloud@example.invalid", "clock@example.invalid"],
+    name,
+  );
   await shot("filter-sheet");
+  await fromField.press("ArrowDown");
+  await fromField.press("Enter");
+  assert.equal(await fromField.inputValue(), "cloud@example.invalid", name);
+  await suggested.waitFor({ state: "hidden" });
+  // Escape shuts the list alone, and the sheet stays.
+  await fromField.fill("cl");
+  await suggested.waitFor();
+  await fromField.press("Escape");
+  await suggested.waitFor({ state: "hidden" });
+  assert.ok(await sheet.isVisible(), name);
+  await fromField.fill("cloud@example.invalid");
   const sheetBox = await sheet.boundingBox();
   assert.ok(sheetBox.y + sheetBox.height <= sizes[size].viewport.height + 1, name);
   await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
@@ -1491,11 +1525,16 @@ async function visit(size, colorScheme) {
   );
   // The sheet opens with the filters in force, and adds a range of days.
   await page.getByRole("button", { name: "All filters, some set" }).click();
+  assert.equal(await fromField.inputValue(), "cloud@example.invalid", name);
+  // A tap on a suggestion puts it in the field too.
+  await sheet.getByRole("combobox", { name: "To" }).click();
+  await sheet.getByRole("option", { name: "owner@example.invalid" }).click();
   assert.equal(
-    await sheet.getByRole("textbox", { name: "From" }).inputValue(),
-    "cloud@example.invalid",
+    await sheet.getByRole("combobox", { name: "To" }).inputValue(),
+    "owner@example.invalid",
     name,
   );
+  await sheet.getByRole("combobox", { name: "To" }).fill("");
   await sheet.getByRole("button", { name: "7 days" }).click();
   await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
   await page.getByRole("button", { name: "Date: Last 7 days, take off" }).waitFor();
@@ -1542,7 +1581,7 @@ async function visit(size, colorScheme) {
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   await page.getByRole("button", { name: "All filters" }).click();
   await sheet.getByRole("button", { name: "Not notified" }).click();
-  assert.equal(await sheet.getByRole("textbox", { name: "From" }).count(), 0, name);
+  assert.equal(await sheet.getByRole("combobox", { name: "From" }).count(), 0, name);
   await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
   await page.getByRole("link", { name: "Not notified: show all mail" }).waitFor();
   assert.equal(new URL(page.url()).search, "?show=not-notified", name);

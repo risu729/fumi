@@ -1453,6 +1453,9 @@ describe("web mail list", () => {
     expect(await webMail(failing, limited, "UTC").details("mail_synthetic")).toEqual({
       status: "not_allowed",
     });
+    expect(await webMail(failing, limited, "UTC").correspondents("from")).toEqual({
+      status: "not_allowed",
+    });
     await expect(readMailRows(failing, limited, ["mail_synthetic"])).rejects.toEqual(
       new MailReadError("forbidden"),
     );
@@ -1477,12 +1480,27 @@ describe("web mail list", () => {
     expect(await webMail(failing, reader, "UTC").details("mail_synthetic")).toEqual({
       status: "unavailable",
     });
+    expect(await webMail(failing, reader, "UTC").correspondents("to")).toEqual({
+      status: "unavailable",
+    });
     expect(logged.mock.calls).toEqual([
       [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_read_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_search_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_details_failed", error: "Error" })],
+      [JSON.stringify({ event: "web_mail_correspondents_failed", error: "Error" })],
     ]);
+    // The suggestions are the stored addresses, most mails first.
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_correspondents; INSERT INTO mail_correspondents(raw_key,field,address,name) VALUES('a','from','one@example.invalid','One'),('b','from','two@example.invalid',NULL),('c','from','two@example.invalid',NULL);",
+    );
+    expect(await mail().correspondents("from")).toEqual({
+      status: "ready",
+      rows: [
+        { address: "two@example.invalid", name: null, mails: 2 },
+        { address: "one@example.invalid", name: "One", mails: 1 },
+      ],
+    });
     logged.mockRestore();
   });
 });

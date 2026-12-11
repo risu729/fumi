@@ -200,8 +200,8 @@ A row, as the server function returns it:
   2026-12-11 at 16:02 UTC for no "Search" and "Refresh" words and icons in place of
   "Loading…": an end of the list that is being read shows a turning icon, with its words
   kept for a screen reader. Sent is a place of the app beside Mail and Settings. The
-  [filters](#filters) are chips under that line and a sheet. The From and To
-  suggestions and SMS rows are later changes.
+  [filters](#filters) are chips under that line and a sheet, with From and To
+  suggestions. SMS rows are a later change.
 - **Failures.** When the Worker cannot read the list, the screen says "Mail could not be
   loaded." with a "Try again" link that loads the page anew, and the log has
   `web_mail_list_failed` with the error's name. The error itself is not thrown to the
@@ -408,9 +408,33 @@ address says what is shown, and the MCP tools take the same query
   the sheet says "Days start at 00:00 UTC" for picked dates, and "7 days" is
   `after:` the UTC day 7 days ago. "Today" of design E is left out until days can
   start in the owner's time zone: in Tokyo the UTC day starts at 09:00.
+- **Suggestions.** From and To suggest addresses while they are typed in, as the owner
+  asked on 2026-12-11 at 16:25 UTC ("from, toとかは入力中に候補ちゃんと出すこと"): six
+  at most under the field, an address, its domain or a word of its name that starts
+  with what is typed first, then one that holds it, each in order of its count of
+  mails; with nothing typed, the six most frequent. A row shows the name and the
+  address, and a tap, or the arrow keys and Enter, puts the address in the field.
+  Escape shuts the list and leaves the sheet open. The field is a combobox
+  (`web/suggest-input.tsx`), not a `<datalist>`, which shows neither the names nor this
+  order on every browser.
+- **Where suggestions come from.** `mail_correspondents` (migration 0038,
+  `src/mail-correspondents.ts`) holds one row per address a mail names in its From or
+  To header (the first 20 To addresses), lower-cased, with the display name it gave,
+  read in SQL from the extraction's header metadata of live and imported mail; a group
+  address or a value that is not an address (no `@`, a space) is left out. Cc is not
+  read, as `to:` does not search it. The mail processing Workflow reads each new mail
+  in a step after its reply links (`list-correspondents-v1`); a scheduled pass reads at
+  most 1,000 mails, oldest source first, between full passes only new sources, and a
+  new extraction is read again (`mail_correspondent_sources`). The sheet reads the
+  1,000 addresses with the most mails for each field once it opens
+  (`getCorrespondents`, under `mail:read`), keeps them for five minutes, and filters
+  them in the browser as the field is typed in, so a key asks the Worker nothing. Each
+  read counts every row of its field, about one per mail. A name is the
+  latest-sorting one an address was given. Header values are claims by the sender: a
+  suggestion only says what mail named.
 - **Later.** The other outcomes of "How fumi handled it" (Notified, Handled by an
-  owner, Held, Failed), "Has: Code", the Mail and SMS type, and From and To
-  suggestions while typing are later changes; they need the search to know them.
+  owner, Held, Failed), "Has: Code" and the Mail and SMS type are later changes; they
+  need the search to know them.
 
 ## Search
 
@@ -1233,7 +1257,9 @@ those sizes; nothing in the build generates them.
   the list's search box leading to it, the hint of an empty search, a search typed in
   the box (its address, two rows of live and imported mail, the marked words, the
   "Imported" icon, the marked place), Japanese words, a search of headers alone, a
-  search that is too short, the filter sheet setting From and "7 days" (the query it
+  search that is too short, the filter sheet setting From from its suggestions (typed by
+  name, picked with the arrow keys, Escape shutting the list alone, a tap on a To
+  suggestion) and "7 days" (the query it
   writes, the box keeping the words, the chips, a chip taking its filter off), filters
   in the address shown as chips with a quoted value, the list's Files chip opening the
   search with `has:attachment`, the list's sheet choosing "Not notified", and results

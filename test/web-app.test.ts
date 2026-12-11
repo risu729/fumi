@@ -10,6 +10,7 @@ import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
 import { NO_FILTERS, daysBefore, readQuery, withTyped, writeQuery } from "../web/search-query.ts";
 import { getSession } from "../web/session.ts";
+import { suggestionsFor } from "../web/suggest-input.tsx";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
 
 const origin = "https://mail.example.invalid";
@@ -448,6 +449,26 @@ describe("web client", () => {
     expect(filtered.text).toContain('aria-label="All filters, some set"');
     // The list's top is a form that sends its words to the search.
     expect((await send("/", { as: "reader" })).text).toContain('action="/search" method="get"');
+  });
+
+  it("suggests addresses that start with what is typed before those that hold it", () => {
+    const rows = [
+      { address: "billing@cloud.example.invalid", name: "Example Cloud", mails: 9 },
+      { address: "news@example.invalid", name: "Cloud News", mails: 5 },
+      { address: "mycloud@example.invalid", name: null, mails: 4 },
+      { address: "cloud@example.invalid", name: null, mails: 1 },
+    ];
+    expect(suggestionsFor(rows, " Cloud").map((row) => row.address)).toEqual([
+      "billing@cloud.example.invalid",
+      "news@example.invalid",
+      "cloud@example.invalid",
+      "mycloud@example.invalid",
+    ]);
+    // Nothing typed shows the most frequent; the address already typed is not suggested.
+    expect(suggestionsFor(rows, "")).toHaveLength(4);
+    expect(suggestionsFor(rows, "cloud@example.invalid").map((row) => row.address)).toEqual([
+      "mycloud@example.invalid",
+    ]);
   });
 
   it("reads the filters of a search and writes them back as its operators", () => {

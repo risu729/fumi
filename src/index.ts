@@ -7,6 +7,7 @@ import { handleHttp } from "./http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound-events.ts";
 import { projectSentReplyParents, projectSentSearch } from "./outbound.ts";
 import { repairMailReplyLinks } from "./mail-reply-links.ts";
+import { repairMailCorrespondents } from "./mail-correspondents.ts";
 import { indexSentBodies } from "./sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./attachment-upload.ts";
 import { reconcileSms } from "./sms-ingest.ts";
@@ -365,6 +366,13 @@ export default {
       console.log(JSON.stringify({ event: "mail_reply_links", ...links }));
     } catch {
       console.error(JSON.stringify({ event: "mail_reply_links", status: "deferred" }));
+      failed = true;
+    }
+    try {
+      const correspondents = await repairMailCorrespondents(env, Date.now(), true);
+      console.log(JSON.stringify({ event: "mail_correspondents", ...correspondents }));
+    } catch {
+      console.error(JSON.stringify({ event: "mail_correspondents", status: "deferred" }));
       failed = true;
     }
     try {
