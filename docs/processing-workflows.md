@@ -177,11 +177,11 @@ routing step alone took 9.2 s against 4.0 s.
 The hint is best effort, as for the [Takeout run](gmail-import.md#import-speed). A
 `createBatch` call that throws, and any instance it refuses for another reason than an
 existing ID (code 10405), is created once more without the hint and runs wherever
-Workflows places it; the log says `{"event":"processing_create","status":"retry_without_hint"}`
-with the error's kind only. A retry of an instance the first call did create answers
-10405, which counts as acknowledged, so the retry never makes a second instance. When
-both calls fail, the job stays pending with `dispatch_unavailable` for the repair loop,
-as before.
+Workflows places it; the log says
+`{"event":"processing_create","status":"retry_without_hint"}` with the error's kind
+only. A retry of an instance the first call did create answers 10405, which counts as
+acknowledged, so the retry never makes a second instance. When both calls fail, the job
+stays pending with `dispatch_unavailable` for the repair loop, as before.
 
 The platform queues instances above available capacity on a best-effort basis.
 Account and Workflow capacity both apply; 25 reserves no slots and cannot raise the
