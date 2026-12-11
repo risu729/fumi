@@ -8,6 +8,7 @@ import { imageKey } from "../src/mail-image.ts";
 import { MAIL_PAGE_LIMITS } from "../src/mail-read.ts";
 import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
+import { NO_FILTERS, daysBefore, readQuery, writeQuery } from "../web/search-query.ts";
 import { getSession } from "../web/session.ts";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
 
@@ -436,8 +437,52 @@ describe("web client", () => {
       expect(typed.text).toContain(`name="q" value="${value}"`);
       expect(typed.text).toContain("Nothing found.");
     }
+    // Filters in the query show as chips, and the box keeps the words.
+    const filtered = await send(
+      `/search?q=${encodeURIComponent('needle to:"Owner Name" has:attachment')}`,
+      { as: "reader" },
+    );
+    expect(filtered.text).toContain('name="q" value="needle"');
+    expect(filtered.text).toContain('aria-label="To: Owner Name, take off"');
+    expect(filtered.text).toContain('aria-label="Files, take off"');
+    expect(filtered.text).toContain('aria-label="All filters, some set"');
     // The list's top is a form that sends its words to the search.
     expect((await send("/", { as: "reader" })).text).toContain('action="/search" method="get"');
+  });
+
+  it("reads the filters of a search and writes them back as its operators", () => {
+    expect(readQuery('invoice from:"Example Cloud" after:2026-12-04 has:attachment')).toEqual({
+      filters: {
+        from: "Example Cloud",
+        to: null,
+        after: "2026-12-04",
+        before: null,
+        attachment: true,
+      },
+      rest: "invoice",
+    });
+    // A second one of an operator, a date the sheet cannot show and other operators stay
+    // in the box as typed.
+    expect(
+      readQuery("to:a to:b after:2026-1-4 subject:x in:sent has:attachment has:attachment"),
+    ).toEqual({
+      filters: { ...NO_FILTERS, to: "a", attachment: true },
+      rest: "to:b after:2026-1-4 subject:x in:sent has:attachment",
+    });
+    expect(
+      writeQuery("words", {
+        from: 'Ex "ample"  Cloud',
+        to: "b@example.invalid",
+        after: "2026-12-04",
+        before: "not a day",
+        attachment: true,
+      }),
+    ).toBe('words from:"Ex ample Cloud" to:b@example.invalid after:2026-12-04 has:attachment');
+    expect(writeQuery("", { ...NO_FILTERS, from: "  " })).toBe("");
+    // What is written reads back the same.
+    const filters = { ...NO_FILTERS, from: "Example Cloud", before: "2026-12-11" };
+    expect(readQuery(writeQuery("a b", filters))).toEqual({ filters, rest: "a b" });
+    expect(daysBefore(Date.parse("2026-12-11T03:00:00Z"), 7)).toBe("2026-12-04");
   });
 
   it("renders a mail's page on the Worker, and links each row of the list to it", async () => {

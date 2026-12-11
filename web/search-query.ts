@@ -1,0 +1,82 @@
+/**
+ * The filters of the search box as the operators of the search tools (docs/web-client.md,
+ * "Filters"): `from:`, `to:`, `after:`, `before:` and `has:attachment`. A filter chip or
+ * the filter sheet changes these tokens of the query and leaves the rest as typed.
+ */
+export interface Filters {
+  from: string | null;
+  to: string | null;
+  /** `YYYY-MM-DD`, as the operators take it: the start of that day in UTC. */
+  after: string | null;
+  before: string | null;
+  attachment: boolean;
+}
+
+export const NO_FILTERS: Filters = {
+  from: null,
+  to: null,
+  after: null,
+  before: null,
+  attachment: false,
+};
+
+/** The search tools' own tokens: runs of characters, where quotes keep spaces in a value. */
+const tokensOf = (query: string) => query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+const FIELD = /^(from|to|after|before):(.+)$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The filters a query holds, and the rest of it. The first token of each operator is its
+ * filter; a second one of the same operator, or a value the sheet cannot show (a date
+ * that is not `YYYY-MM-DD`), stays in the rest as typed.
+ */
+export function readQuery(query: string): { filters: Filters; rest: string } {
+  const filters: Filters = { ...NO_FILTERS };
+  const rest: string[] = [];
+  for (const token of tokensOf(query)) {
+    const match = FIELD.exec(token);
+    const operator = match?.[1] as "from" | "to" | "after" | "before" | undefined;
+    const value = match?.[2]?.replace(/^"(.*)"$/, "$1") ?? "";
+    if (token === "has:attachment" && !filters.attachment) filters.attachment = true;
+    else if (
+      operator &&
+      filters[operator] === null &&
+      value !== "" &&
+      ((operator !== "after" && operator !== "before") || DATE.test(value))
+    )
+      filters[operator] = value;
+    else rest.push(token);
+  }
+  return { filters, rest: rest.join(" ") };
+}
+
+/** A value as one token: quoted when it holds a space; quotes in it cannot be written. */
+function operatorToken(operator: string, value: string) {
+  const clean = value.replaceAll('"', "").replace(/\s+/g, " ").trim();
+  if (clean === "") return null;
+  return /\s/.test(clean) ? `${operator}:"${clean}"` : `${operator}:${clean}`;
+}
+
+/** The query with these filters in place of the ones it had. */
+export function writeQuery(rest: string, filters: Filters): string {
+  const operators = [
+    filters.from === null ? null : operatorToken("from", filters.from),
+    filters.to === null ? null : operatorToken("to", filters.to),
+    filters.after !== null && DATE.test(filters.after) ? `after:${filters.after}` : null,
+    filters.before !== null && DATE.test(filters.before) ? `before:${filters.before}` : null,
+    filters.attachment ? "has:attachment" : null,
+  ].filter((part): part is string => part !== null);
+  return [rest.trim(), ...operators].filter((part) => part !== "").join(" ");
+}
+
+export const hasFilters = (filters: Filters) =>
+  filters.from !== null ||
+  filters.to !== null ||
+  filters.after !== null ||
+  filters.before !== null ||
+  filters.attachment;
+
+/** The UTC day `days` before `now`, as `after:` takes it. */
+export function daysBefore(now: number, days: number): string {
+  return new Date(now - days * 86_400_000).toISOString().slice(0, 10);
+}

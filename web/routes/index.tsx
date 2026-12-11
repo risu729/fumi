@@ -2,7 +2,6 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import BellOff from "lucide-react/icons/bell-off";
 import LoaderCircle from "lucide-react/icons/loader-circle";
 import RefreshCw from "lucide-react/icons/refresh-cw";
-import SearchIcon from "lucide-react/icons/search";
 import X from "lucide-react/icons/x";
 import {
   type MouseEvent,
@@ -13,9 +12,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { MailListRow } from "../../src/web-context.ts";
+import { FilterButton, FilterChips, FilterSheet } from "../filters.tsx";
 import { MailList } from "../mail-list.tsx";
 import { getMailList } from "../mail.ts";
 import { LoadFailed } from "../load-failed.tsx";
+import { SearchBox } from "../search-box.tsx";
+import { NO_FILTERS, type Filters, hasFilters, writeQuery } from "../search-query.ts";
 import { Shell } from "../shell.tsx";
 import { clockTime } from "../time.ts";
 
@@ -175,6 +177,17 @@ function List({ listKey }: { listKey: string }) {
   const narrowed = notNotified(search);
   const show = narrowed ? ({ show: NOT_NOTIFIED } as const) : {};
   const navigate = useNavigate();
+  // When the filter sheet was opened, which its "last days" count from; null when shut.
+  const [sheetAt, setSheetAt] = useState<number | null>(null);
+  const openSheet = () => setSheetAt(Date.now());
+  // Words or a filter search (the same as the search's own box and chips); "Not notified"
+  // narrows the list itself, and nothing at all is the whole list.
+  const go = (text: string, filters: Filters, notNotifiedOnly: boolean) => {
+    if (notNotifiedOnly) void navigate({ to: "/", search: { show: NOT_NOTIFIED } });
+    else if (text !== "" || hasFilters(filters))
+      void navigate({ to: "/search", search: { q: writeQuery(text, filters) } });
+    else void navigate({ to: "/", search: {} });
+  };
   const [restored] = useState(() => (kept?.key === listKey ? kept : null));
   // The rows, and the row whose place on screen holds while rows come and go above it.
   const [view, setView] = useState<{ shown: Shown | null; anchor: Anchor | null }>(() => {
@@ -435,36 +448,18 @@ function List({ listKey }: { listKey: string }) {
   return (
     <Shell>
       <div className="mx-auto min-h-dvh max-w-3xl bg-page pb-4">
-        {/* The search box is the top of the list (design E, 2026-12-11 16:25 UTC). A form
-            that works before the page's script runs; the script then moves within the
-            app. */}
         <header className="sticky top-0 z-[2] bg-page px-2 pt-2 pb-1">
           {/* The app's icon at the top left (owner, 2026-12-11 17:34 UTC), then the box. */}
           <div className="flex items-center gap-2">
             <img src="/icon.svg" alt="fumi" width={28} height={28} className="shrink-0" />
-            <search className="min-w-0 flex-1">
-              <form
-                action="/search"
-                method="get"
-                className="flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 focus-within:border-accent"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const value = new FormData(event.currentTarget).get("q");
-                  const next = typeof value === "string" ? value.trim() : "";
-                  void navigate({ to: "/search", search: next === "" ? {} : { q: next } });
-                }}
-              >
-                <SearchIcon aria-hidden="true" size={17} strokeWidth={1.8} className="text-muted" />
-                <input
-                  type="search"
-                  name="q"
-                  aria-label="Search mail"
-                  placeholder="Search mail"
-                  enterKeyHint="search"
-                  className="min-w-0 flex-1 bg-transparent py-2.5 text-base outline-none placeholder:text-muted"
-                />
-              </form>
-            </search>
+            <SearchBox
+              value=""
+              onSearch={(text) =>
+                void navigate({ to: "/search", search: text === "" ? {} : { q: text } })
+              }
+            >
+              <FilterButton on={narrowed} onOpen={openSheet} />
+            </SearchBox>
           </div>
           {shown ? (
             <Updated
@@ -481,21 +476,37 @@ function List({ listKey }: { listKey: string }) {
             there is nothing to bring up to date: the browser's reload stays. */}
         {shown ? <Pull onPull={() => void updateRef.current()} /> : null}
         <main>
-          {narrowed ? (
-            // A narrowing in force shows as a chip that takes it off; the sheet that
-            // sets it comes with the filters.
-            <div className="flex gap-2 px-3 pb-2">
+          {/* The list has no filter but "Not notified": the others search (docs/web-client.md,
+              "Filters"). */}
+          <FilterChips
+            filters={NO_FILTERS}
+            now={shown?.now ?? null}
+            onOpen={openSheet}
+            onChange={(filters) => go("", filters, false)}
+          >
+            {narrowed ? (
               <Link
                 to="/"
                 aria-label="Not notified: show all mail"
-                className="relative flex h-8 items-center gap-1.5 rounded-full border border-accent bg-surface px-3 text-sm font-medium text-accent after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover"
+                className="relative flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-accent bg-surface px-3 text-sm font-medium text-accent after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover"
               >
                 <BellOff aria-hidden="true" size={15} strokeWidth={1.8} />
                 Not notified
                 <X aria-hidden="true" size={14} strokeWidth={2} />
               </Link>
-            </div>
-          ) : null}
+            ) : null}
+          </FilterChips>
+          <FilterSheet
+            open={sheetAt !== null}
+            onClose={() => setSheetAt(null)}
+            filters={NO_FILTERS}
+            now={sheetAt ?? 0}
+            notNotified={narrowed}
+            onApply={(filters, notNotifiedOnly) => {
+              setSheetAt(null);
+              go("", filters, notNotifiedOnly);
+            }}
+          />
           {shown ? (
             <>
               {shown.newer === null ? null : (

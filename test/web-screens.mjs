@@ -1453,6 +1453,57 @@ async function visit(size, colorScheme) {
   await box.fill("ab");
   await Promise.all([called(), box.press("Enter")]);
   await page.getByText("Search for at least 3 characters.").waitFor();
+  // The filters are chips under the box and a sheet that sets them (owner, 2026-12-11
+  // 16:25 UTC): they write the search's own operators, and the box keeps the words.
+  await box.fill("invoice");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.getByText("Invoice for September").waitFor();
+  await page.getByRole("button", { name: "All filters" }).click();
+  const sheet = page.getByRole("dialog", { name: "Filters" });
+  await sheet.getByRole("textbox", { name: "From" }).fill("cloud@example.invalid");
+  await sheet.getByRole("button", { name: "7 days" }).click();
+  await shot("filter-sheet");
+  const sheetBox = await sheet.boundingBox();
+  assert.ok(sheetBox.y + sheetBox.height <= sizes[size].viewport.height + 1, name);
+  await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
+  await page.getByRole("button", { name: "From: cloud@example.invalid, take off" }).waitFor();
+  const filtered = new URL(page.url()).searchParams.get("q");
+  assert.match(filtered, /^invoice from:cloud@example\.invalid after:\d{4}-\d{2}-\d{2}$/, name);
+  assert.equal(await box.inputValue(), "invoice", name);
+  await page.getByRole("button", { name: "Date: Last 7 days, take off" }).waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 2, name);
+  await shot("search-filters");
+  await Promise.all([
+    called(),
+    page.getByRole("button", { name: "From: cloud@example.invalid, take off" }).click(),
+  ]);
+  await page.getByRole("button", { name: "From", exact: true }).waitFor();
+  assert.match(new URL(page.url()).searchParams.get("q"), /^invoice after:/, name);
+  // A filter set in the address shows as its chip, and a value with a space is quoted.
+  await page.goto(
+    `${access.origin}/search?q=${encodeURIComponent('to:"Owner Name" before:2025-01-02 words')}`,
+  );
+  await page.getByRole("button", { name: "To: Owner Name, take off" }).waitFor();
+  await page.getByRole("button", { name: "Date: Before Jan 2, 2025, take off" }).waitFor();
+  assert.equal(await box.inputValue(), "words", name);
+  // From the list, a chip searches with that filter alone, and the sheet narrows the
+  // list to "Not notified".
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  await Promise.all([called(), page.getByRole("button", { name: "Files", exact: true }).click()]);
+  await page.getByRole("button", { name: "Files, take off" }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("q"), "has:attachment", name);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.equal(await box.inputValue(), "", name);
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  await page.getByRole("button", { name: "All filters" }).click();
+  await sheet.getByRole("button", { name: "Not notified" }).click();
+  assert.equal(await sheet.getByRole("textbox", { name: "From" }).count(), 0, name);
+  await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
+  await page.getByRole("link", { name: "Not notified: show all mail" }).waitFor();
+  assert.equal(new URL(page.url()).search, "?show=not-notified", name);
+  assert.deepEqual(problems, [], name);
   // The address alone renders the results on the Worker, and the mail opens from them.
   await page.goto(`${access.origin}/search?q=${encodeURIComponent("billing console")}`);
   await page.locator("main li mark", { hasText: "billing console" }).waitFor();
