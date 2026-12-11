@@ -1055,6 +1055,8 @@ export async function readMailRows(
   ids: string[],
 ) {
   requireRead(principal);
+  // D1 binds at most 100 values to one statement.
+  if (ids.length > 50) throw new MailReadError("invalid_limit");
   if (ids.length === 0) return new Map<string, ReturnType<typeof webRow>>();
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}

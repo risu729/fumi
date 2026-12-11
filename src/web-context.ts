@@ -156,10 +156,11 @@ export type MailSearchResult =
   | { status: "not_allowed" | "page_gone" | "unavailable" };
 /**
  * `short`: fewer than 3 characters of words. `long`: over the search's lengths.
+ * `characters`: control characters in the words.
  * `operator`: an operator value fumi does not know, such as `in:trash`. `date`: a date
  * that is not `YYYY-MM-DD`. `empty`: nothing to search for.
  */
-export type MailSearchInvalid = "short" | "long" | "operator" | "date" | "empty";
+export type MailSearchInvalid = "short" | "long" | "characters" | "operator" | "date" | "empty";
 
 /** Mail for the signed-in principal (src/web-mail.ts). */
 export interface WebMail {

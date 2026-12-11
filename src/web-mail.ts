@@ -269,10 +269,10 @@ export function splitSearch(query: string): { words: string; operators: string }
   // The search tools' own tokens: runs of characters, where quotes keep spaces in a value.
   const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
   const operators = tokens.filter((token) => OPERATOR.test(token));
-  // Words are searched as one phrase, as typed; quotes only group them.
+  // Words are searched as one phrase, joined by one space; quotes only group them.
   const words = tokens
     .filter((token) => !OPERATOR.test(token))
-    .map((token) => token.replaceAll('"', ""))
+    .map((token) => token.replaceAll('"', "").replace(/\s+/g, " ").trim())
     .filter((token) => token !== "")
     .join(" ");
   return { words, operators: operators.join(" ") };
@@ -284,7 +284,9 @@ function searchRefusal(code: string, words: string): MailSearchResult | null {
     case "forbidden":
       return { status: "not_allowed" };
     case "invalid_content_query":
-      return invalid(words.length > 200 ? "long" : "short");
+      // The content search refuses fewer than 3 characters, more than 200 code units,
+      // and control characters, which only an address can carry.
+      return invalid(words.length > 200 ? "long" : [...words].length < 3 ? "short" : "characters");
     case "query_too_long":
       return invalid("long");
     case "unsupported_query":
@@ -315,9 +317,10 @@ async function search(
     return { status: "page_gone" };
   const { words, operators } = splitSearch(query);
   if (words === "" && operators === "") return { status: "invalid", reason: "empty" };
-  // Matches in order, with the excerpt of a mail's first match. Mail fumi sent has no
-  // page in the client yet, so neither search returns it.
-  let found: { id: string; excerpt: string | null }[];
+  // Mails in the order of their first match, each with the IDs of its copies on the
+  // page and the excerpt of that match. Mail fumi sent has no page in the client yet, so
+  // neither search returns it.
+  let found: { ids: string[]; excerpt: string | null }[];
   let older: string | null;
   try {
     if (words !== "") {
@@ -329,19 +332,23 @@ async function search(
           filters: operators,
           max_results: WEB_MAIL_LIMITS.searchRows,
           next_page_token: page ?? undefined,
+          // Every copy's match, so the row can show the live copy as the list does.
+          expand_copies: true,
         },
         CITATION_BASE,
         { sent: false },
       );
-      // One row per mail, and per copy group: copies of one mail match alike (ADR 0004).
-      // A mail matched again on a later page shows again there.
-      const seen = new Set<string>();
-      found = result.matches.flatMap((match) => {
+      // One row per copy group (ADR 0004), and per mail outside one. A mail matched
+      // again on a later page shows again there.
+      const groups = new Map<string, { ids: string[]; excerpt: string | null }>();
+      for (const match of result.matches) {
+        if (!MAIL_ID.test(match.message_id)) continue;
         const key = match.group_id ?? match.message_id;
-        if (!MAIL_ID.test(match.message_id) || seen.has(key)) return [];
-        seen.add(key);
-        return [{ id: match.message_id, excerpt: match.excerpt }];
-      });
+        const group = groups.get(key);
+        if (!group) groups.set(key, { ids: [match.message_id], excerpt: match.excerpt });
+        else if (!group.ids.includes(match.message_id)) group.ids.push(match.message_id);
+      }
+      found = [...groups.values()];
       older = result.next_page_token;
     } else {
       const result = await searchMail(env, principal, {
@@ -350,8 +357,9 @@ async function search(
         next_page_token: page ?? undefined,
         archive_source: "all",
       });
+      // Copies are collapsed already, onto the live copy first.
       found = result.emails.flatMap((mail) =>
-        MAIL_ID.test(mail.id) ? [{ id: mail.id, excerpt: null }] : [],
+        MAIL_ID.test(mail.id) ? [{ ids: [mail.id], excerpt: null }] : [],
       );
       older = result.next_page_token;
     }
@@ -363,13 +371,16 @@ async function search(
   const mails = await readMailRows(
     env,
     principal,
-    found.map((entry) => entry.id),
+    found.flatMap((entry) => entry.ids),
   );
   return {
     status: "ready",
     words: words === "" ? null : words,
-    rows: found.flatMap(({ id, excerpt }): MailSearchRow[] => {
-      const mail = mails.get(id);
+    rows: found.flatMap(({ ids, excerpt }): MailSearchRow[] => {
+      const copies = ids.flatMap((id) => mails.get(id) ?? []);
+      // The live copy, which has the outcome and the code, else the first match's.
+      const mail =
+        copies.find((copy) => copy.provenance.source_kind === "email_routing") ?? copies[0];
       return mail
         ? [
             {

@@ -1197,7 +1197,7 @@ describe("web mail search", () => {
   }
   beforeEach(async () => {
     await env.MAIL_CATALOG.exec(
-      "DELETE FROM mail_search_chunks; DELETE FROM mail_search_documents;",
+      "DELETE FROM mail_search_chunks; DELETE FROM mail_search_documents; DELETE FROM outbound_operations;",
     );
   });
 
@@ -1215,6 +1215,8 @@ describe("web mail search", () => {
       words: "order number",
       operators: 'subject:"your order" after:2026-12-01',
     });
+    // Space inside quotes is one space; quotes around space alone are no words.
+    expect(splitSearch('"order   number" " "')).toEqual({ words: "order number", operators: "" });
     // A word that only looks like an operator is a word; quotes only group.
     expect(splitSearch('https://example.invalid/x from: "" 確認コード')).toEqual({
       words: "https://example.invalid/x from: 確認コード",
@@ -1289,6 +1291,41 @@ describe("web mail search", () => {
     expect(found(await mail().search("not in any mail", null)).rows).toEqual([]);
   });
 
+  it("shows the live copy of a message whose copies all match, once", async () => {
+    const live = await indexed("synthetic-copy-live", "Shipping notice 77120 for your order.", {
+      receivedAt: "2026-12-11T05:00:00.000Z",
+      code: { value: "77120", display: "77120" },
+      preview: "Shipping notice",
+    });
+    // The Gmail copy, imported later, is indexed after the live one.
+    const imported = await indexed(
+      "synthetic-copy-gmail",
+      "Shipping notice 77120 for your order.",
+      {
+        sourceKind: "gmail",
+        rawKey: "gmail/synthetic/synthetic-copy-gmail/raw.eml",
+        receivedAt: "2026-12-11T05:00:01.000Z",
+      },
+    );
+    await env.MAIL_CATALOG.batch(
+      [live, imported].map((key) =>
+        env.MAIL_CATALOG.prepare(
+          `INSERT INTO mail_identity(raw_key,identity_version,raw_sha256,status,group_id,group_rule,indexed_at)
+           VALUES(?,?,?,'complete','synthetic-copies','message_id_dkim','2026-12-11T05:00:00.000Z')`,
+        ).bind(key, IDENTITY_VERSION, "a".repeat(64)),
+      ),
+    );
+    const result = found(await mail().search("notice 77120", null));
+    expect(result.rows).toEqual([
+      expect.objectContaining({
+        id: "mail_synthetic-copy-live",
+        imported: false,
+        code: { value: "77120", display: "77120" },
+        excerpt: "Shipping notice 77120 for your order.",
+      }),
+    ]);
+  });
+
   it("searches the headers when only operators are given, and pages through them", async () => {
     await insertManyMail(
       env.MAIL_CATALOG,
@@ -1300,6 +1337,13 @@ describe("web mail search", () => {
       receivedAt: "2026-12-11T06:30:00.000Z",
       metadata: { subject: "Elsewhere", from: { name: "", address: "other@example.invalid" } },
     });
+    // Mail fumi sent has no page here: a page is full without it.
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO outbound_operations(operation_id,principal_id,idempotency_key,input_hash,from_address,input_key,receipt_key,state,created_at,updated_at,subject,attachment_count)
+       VALUES('synthetic-sent',?,'synthetic-sent',?,'owner@example.invalid','outbound/sent/synthetic-sent/input.json','outbound/sent/synthetic-sent/receipt.json','accepted',?,?,'synthetic-report-sent',0)`,
+    )
+      .bind(reader.id, "a".repeat(64), now, now)
+      .run();
     const first = found(await mail().search("subject:synthetic-report", null));
     expect(first.words).toBeNull();
     expect(first.rows).toHaveLength(WEB_MAIL_LIMITS.searchRows);
@@ -1328,15 +1372,21 @@ describe("web mail search", () => {
 
   it("says why a search cannot run, and refuses positions it did not give out", async () => {
     const reasons = await Promise.all(
-      ["ab", "  ", '""', "in:trash", "has:link", "after:2026-13-01", "x".repeat(201)].map(
-        async (query) => mail().search(query, null),
-      ),
+      [
+        "ab",
+        "  ",
+        '""',
+        "in:trash",
+        "has:link",
+        "after:2026-13-01",
+        "x".repeat(201),
+        `ab${String.fromCodePoint(1)}cd`,
+      ].map(async (query) => mail().search(query, null)),
     );
     expect(reasons).toEqual(
-      ["short", "empty", "empty", "operator", "operator", "date", "long"].map((reason) => ({
-        status: "invalid",
-        reason,
-      })),
+      ["short", "empty", "empty", "operator", "operator", "date", "long", "characters"].map(
+        (reason) => ({ status: "invalid", reason }),
+      ),
     );
     expect(await mail().search("x".repeat(WEB_MAIL_LIMITS.searchCharacters + 1), null)).toEqual({
       status: "invalid",
@@ -1380,6 +1430,13 @@ describe("web mail search", () => {
     expect(rows.get("mail_synthetic-two")?.provenance.source_kind).toBe("gmail");
     expect(counter.rowsRead).toBeLessThan(40);
     expect(await readMailRows(environment, reader, [])).toEqual(new Map());
+    await expect(
+      readMailRows(
+        environment,
+        reader,
+        Array.from({ length: 51 }, (_, index) => `mail_synthetic-${index}`),
+      ),
+    ).rejects.toEqual(new MailReadError("invalid_limit"));
   });
 });
 

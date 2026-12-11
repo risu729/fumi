@@ -272,9 +272,13 @@ failed mail, and mail without an outcome.
 ## Search
 
 `/search?q=<text>` (`web/routes/search.tsx`, `search` in `src/web-mail.ts`) finds live
-and imported mail. The list's header links to it. The box is a `GET` form to the same
-address, so a search also works before the page's script runs; the script then moves
-within the app.
+and imported mail. The owner chose it to be the MCP tools' search, words in bodies and
+the `from:`, `subject:` and other operators alike (2026-12-11 15:02 UTC). The list's
+header links to it. The box is a `GET` form to the same address, so a search also works
+before the page's script runs; the script then moves within the app. The router reads a
+value of the address as JSON where it can, so the page takes `?q=4821` back as the text
+`4821` and answers `307` to its own spelling, `?q=%224821%22`; quotes around the whole
+text are lost on that path only.
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
   with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:` or `in:` and has a value
@@ -289,12 +293,15 @@ within the app.
   `archive_source: "all"`), and each row shows its preview as the list does.
 - A row is the list's row ([mail list](#mail-list)), with an archive-box icon and the
   word "Imported" for mail from an import. 30 matches a page; a mail matched by several
-  chunks shows once per page, and copies of one message once (ADR 0004). A mail matched
+  chunks shows once per page, and copies of one message once (ADR 0004), as the live
+  copy when it is among them, so the row has its outcome and code. A mail matched
   again on a later page shows again there.
 - Mail fumi sent is left out of both searches (`sent: false` of `searchMailContent`),
-  because the client shows no sent mail yet: sending is part C.
+  because the client shows no sent mail yet: sending is part C. `in:sent` finds imported
+  Gmail mail labelled `SENT`.
 - A search that cannot run says why: fewer than 3 characters of words, too long (1,000
-  characters in all), an operator value fumi does not know (`in:trash`, `has:link`), a
+  characters in all), control characters (only an address can carry them), an operator
+  value fumi does not know (`in:trash`, `has:link`), a
   date not written `YYYY-MM-DD`, or nothing to search. A page position that the search
   did not give out, or one of another search, says the results are no longer available.
 
@@ -714,7 +721,7 @@ The text is English. Colours follow the system's light or dark setting
   words found in a body and a text attachment of live and imported mail with one row
   per mail and its excerpt, operators narrowing words, a search of headers alone and
   its pages, each reason a search cannot run, refused positions (another search's,
-  a content token for a headers search, too long), the one read of the rows' fields
+  a headers search's position for words, too long), the one read of the rows' fields
   (two sources sharing an ID, an unknown ID), the scope and a failed read.
   `test/sent-body-search.test.ts` checks that `sent: false` leaves sent mail out and
   refuses a token of the sent phase.
