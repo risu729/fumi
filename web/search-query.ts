@@ -23,7 +23,13 @@ export const NO_FILTERS: Filters = {
 /** The search tools' own tokens: runs of characters, where quotes keep spaces in a value. */
 const tokensOf = (query: string) => query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
 const FIELD = /^(from|to|after|before):(.+)$/;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** A day as the search takes it: `YYYY-MM-DD`, and a day of the calendar. */
+const isDay = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  !Number.isNaN(Date.parse(value)) &&
+  new Date(value).toISOString().slice(0, 10) === value;
+/** A value the sheet can show and write back: quoted whole, or with no quotes. */
+const isPlain = (value: string) => !value.includes('"') || /^"[^"]*"$/.test(value);
 
 /**
  * The filters a query holds, and the rest of it. The first token of each operator is its
@@ -36,13 +42,14 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
   for (const token of tokensOf(query)) {
     const match = FIELD.exec(token);
     const operator = match?.[1] as "from" | "to" | "after" | "before" | undefined;
-    const value = match?.[2]?.replace(/^"(.*)"$/, "$1") ?? "";
+    const typed = match?.[2] ?? "";
+    const value = isPlain(typed) ? typed.replace(/^"(.*)"$/, "$1") : "";
     if (token === "has:attachment" && !filters.attachment) filters.attachment = true;
     else if (
       operator &&
       filters[operator] === null &&
       value !== "" &&
-      ((operator !== "after" && operator !== "before") || DATE.test(value))
+      ((operator !== "after" && operator !== "before") || isDay(value))
     )
       filters[operator] = value;
     else rest.push(token);
@@ -62,11 +69,29 @@ export function writeQuery(rest: string, filters: Filters): string {
   const operators = [
     filters.from === null ? null : operatorToken("from", filters.from),
     filters.to === null ? null : operatorToken("to", filters.to),
-    filters.after !== null && DATE.test(filters.after) ? `after:${filters.after}` : null,
-    filters.before !== null && DATE.test(filters.before) ? `before:${filters.before}` : null,
+    filters.after !== null && isDay(filters.after) ? `after:${filters.after}` : null,
+    filters.before !== null && isDay(filters.before) ? `before:${filters.before}` : null,
     filters.attachment ? "has:attachment" : null,
   ].filter((part): part is string => part !== null);
   return [rest.trim(), ...operators].filter((part) => part !== "").join(" ");
+}
+
+/**
+ * The query of words typed in the search box beside these filters: a filter typed in
+ * the box (`x from:bob`) takes the place of the one set, rather than being searched
+ * for as well.
+ */
+export function withTyped(text: string, filters: Filters): string {
+  const typed = readQuery(text);
+  const merged: Filters = {
+    from: typed.filters.from ?? filters.from,
+    to: typed.filters.to ?? filters.to,
+    ...(typed.filters.after !== null || typed.filters.before !== null
+      ? { after: typed.filters.after, before: typed.filters.before }
+      : { after: filters.after, before: filters.before }),
+    attachment: typed.filters.attachment || filters.attachment,
+  };
+  return writeQuery(typed.rest, merged);
 }
 
 export const hasFilters = (filters: Filters) =>

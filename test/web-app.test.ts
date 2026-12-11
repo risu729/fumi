@@ -8,7 +8,7 @@ import { imageKey } from "../src/mail-image.ts";
 import { MAIL_PAGE_LIMITS } from "../src/mail-read.ts";
 import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
-import { NO_FILTERS, daysBefore, readQuery, writeQuery } from "../web/search-query.ts";
+import { NO_FILTERS, daysBefore, readQuery, withTyped, writeQuery } from "../web/search-query.ts";
 import { getSession } from "../web/session.ts";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
 
@@ -479,6 +479,18 @@ describe("web client", () => {
       }),
     ).toBe('words from:"Ex ample Cloud" to:b@example.invalid after:2026-12-04 has:attachment');
     expect(writeQuery("", { ...NO_FILTERS, from: "  " })).toBe("");
+    // A day that is not on the calendar, and a value quoted in part, stay as typed.
+    expect(readQuery('after:2026-02-30 from:"a b"c')).toEqual({
+      filters: NO_FILTERS,
+      rest: 'after:2026-02-30 from:"a b"c',
+    });
+    // A filter typed in the box takes the place of the one set; the rest are kept.
+    expect(
+      withTyped("x from:bob", { ...NO_FILTERS, from: "alice", to: "c", after: "2026-12-01" }),
+    ).toBe("x from:bob to:c after:2026-12-01");
+    expect(withTyped("before:2026-12-02", { ...NO_FILTERS, after: "2026-12-01" })).toBe(
+      "before:2026-12-02",
+    );
     // What is written reads back the same.
     const filters = { ...NO_FILTERS, from: "Example Cloud", before: "2026-12-11" };
     expect(readQuery(writeQuery("a b", filters))).toEqual({ filters, rest: "a b" });

@@ -1461,22 +1461,49 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "All filters" }).click();
   const sheet = page.getByRole("dialog", { name: "Filters" });
   await sheet.getByRole("textbox", { name: "From" }).fill("cloud@example.invalid");
-  await sheet.getByRole("button", { name: "7 days" }).click();
   await shot("filter-sheet");
   const sheetBox = await sheet.boundingBox();
   assert.ok(sheetBox.y + sheetBox.height <= sizes[size].viewport.height + 1, name);
   await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
   await page.getByRole("button", { name: "From: cloud@example.invalid, take off" }).waitFor();
-  const filtered = new URL(page.url()).searchParams.get("q");
-  assert.match(filtered, /^invoice from:cloud@example\.invalid after:\d{4}-\d{2}-\d{2}$/, name);
+  assert.equal(
+    new URL(page.url()).searchParams.get("q"),
+    "invoice from:cloud@example.invalid",
+    name,
+  );
   assert.equal(await box.inputValue(), "invoice", name);
-  await page.getByRole("button", { name: "Date: Last 7 days, take off" }).waitFor();
   assert.equal(await page.getByRole("listitem").count(), 2, name);
+  // The sheet opens with the filters in force, and adds a range of days.
+  await page.getByRole("button", { name: "All filters, some set" }).click();
+  assert.equal(
+    await sheet.getByRole("textbox", { name: "From" }).inputValue(),
+    "cloud@example.invalid",
+    name,
+  );
+  await sheet.getByRole("button", { name: "7 days" }).click();
+  await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
+  await page.getByRole("button", { name: "Date: Last 7 days, take off" }).waitFor();
+  assert.match(
+    new URL(page.url()).searchParams.get("q"),
+    /^invoice from:cloud@example\.invalid after:\d{4}-\d{2}-\d{2}$/,
+    name,
+  );
   await shot("search-filters");
-  await Promise.all([
-    called(),
-    page.getByRole("button", { name: "From: cloud@example.invalid, take off" }).click(),
-  ]);
+  // An operator typed in the box takes the place of its chip.
+  await box.fill("invoice from:billing");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.getByRole("button", { name: "From: billing, take off" }).waitFor();
+  assert.match(
+    new URL(page.url()).searchParams.get("q"),
+    /^invoice from:billing after:\d{4}-\d{2}-\d{2}$/,
+    name,
+  );
+  await box.fill("invoice");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.getByRole("button", { name: "From: cloud@example.invalid, take off" }).waitFor({
+    state: "detached",
+  });
+  await page.getByRole("button", { name: "From: billing, take off" }).click();
   await page.getByRole("button", { name: "From", exact: true }).waitFor();
   assert.match(new URL(page.url()).searchParams.get("q"), /^invoice after:/, name);
   // A filter set in the address shows as its chip, and a value with a space is quoted.
@@ -1503,6 +1530,8 @@ async function visit(size, colorScheme) {
   await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
   await page.getByRole("link", { name: "Not notified: show all mail" }).waitFor();
   assert.equal(new URL(page.url()).search, "?show=not-notified", name);
+  // Its chip stands alone, as it goes with no other filter.
+  assert.equal(await page.getByRole("button", { name: "From", exact: true }).count(), 0, name);
   assert.deepEqual(problems, [], name);
   // The address alone renders the results on the Worker, and the mail opens from them.
   await page.goto(`${access.origin}/search?q=${encodeURIComponent("billing console")}`);

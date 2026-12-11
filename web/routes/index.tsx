@@ -17,7 +17,7 @@ import { MailList } from "../mail-list.tsx";
 import { getMailList } from "../mail.ts";
 import { LoadFailed } from "../load-failed.tsx";
 import { SearchBox } from "../search-box.tsx";
-import { NO_FILTERS, type Filters, hasFilters, writeQuery } from "../search-query.ts";
+import { NO_FILTERS, type Filters, writeQuery } from "../search-query.ts";
 import { Shell } from "../shell.tsx";
 import { clockTime } from "../time.ts";
 
@@ -183,9 +183,9 @@ function List({ listKey }: { listKey: string }) {
   // Words or a filter search (the same as the search's own box and chips); "Not notified"
   // narrows the list itself, and nothing at all is the whole list.
   const go = (text: string, filters: Filters, notNotifiedOnly: boolean) => {
+    const q = writeQuery(text, filters);
     if (notNotifiedOnly) void navigate({ to: "/", search: { show: NOT_NOTIFIED } });
-    else if (text !== "" || hasFilters(filters))
-      void navigate({ to: "/search", search: { q: writeQuery(text, filters) } });
+    else if (q !== "") void navigate({ to: "/search", search: { q } });
     else void navigate({ to: "/", search: {} });
   };
   const [restored] = useState(() => (kept?.key === listKey ? kept : null));
@@ -478,8 +478,11 @@ function List({ listKey }: { listKey: string }) {
         <main>
           {/* The list has no filter but "Not notified": the others search (docs/web-client.md,
               "Filters"). */}
+          {/* While "Not notified" narrows the list, its chip stands alone: it goes with no
+              other filter, and the sheet changes it. */}
           <FilterChips
             filters={NO_FILTERS}
+            others={!narrowed}
             now={shown?.now ?? null}
             onOpen={openSheet}
             onChange={(filters) => go("", filters, false)}
@@ -646,9 +649,15 @@ function usePull(onPull: () => void): number {
   useEffect(() => {
     let start: number | null = null;
     let distance = 0;
+    // A sheet open over the list (the filters) takes its own gestures: a finger drawn
+    // down it is no pull of the list behind.
+    const sheetOpen = () => document.querySelector("dialog[open]") !== null;
     const touchStart = (event: TouchEvent) => {
       const touch = event.touches[0];
-      start = window.scrollY <= 0 && event.touches.length === 1 && touch ? touch.clientY : null;
+      start =
+        window.scrollY <= 0 && event.touches.length === 1 && touch && !sheetOpen()
+          ? touch.clientY
+          : null;
       distance = 0;
     };
     const touchMove = (event: TouchEvent) => {
@@ -684,7 +693,7 @@ function usePull(onPull: () => void): number {
       const now = event.timeStamp;
       if (now - last > 250) atTop = window.scrollY <= 0;
       last = now;
-      if (!atTop || event.ctrlKey || window.scrollY > 0 || event.deltaY >= 0) return;
+      if (!atTop || event.ctrlKey || window.scrollY > 0 || event.deltaY >= 0 || sheetOpen()) return;
       wheel += -event.deltaY / 3;
       clearTimeout(fade);
       if (wheel >= PULL) {

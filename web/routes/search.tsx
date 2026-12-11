@@ -7,7 +7,7 @@ import { LoadFailed } from "../load-failed.tsx";
 import { MailList } from "../mail-list.tsx";
 import { searchMail } from "../mail.ts";
 import { SearchBox } from "../search-box.tsx";
-import { type Filters, hasFilters, readQuery, writeQuery } from "../search-query.ts";
+import { type Filters, hasFilters, readQuery, withTyped } from "../search-query.ts";
 import { Shell } from "../shell.tsx";
 
 /** What the address holds of the search, as typed (web/search-params.ts). */
@@ -49,8 +49,9 @@ function Search() {
   const later = position(search) !== null;
   const navigate = useNavigate();
   const { filters, rest } = readQuery(q);
+  // An operator typed in the box takes the place of its chip, so each shows once.
   const go = (text: string, next: Filters) => {
-    const value = writeQuery(text, next);
+    const value = withTyped(text, next);
     void navigate({ to: "/search", search: value === "" ? {} : { q: value } });
   };
   // When the filter sheet was opened, which its "last days" count from; null when shut.

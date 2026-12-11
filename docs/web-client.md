@@ -380,8 +380,9 @@ address says what is shown, and the MCP tools take the same query
 | Files | Has: Files                                  | `has:attachment`            |
 
 - **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
-  value); a set chip shows its value ("From: GitHub", "Last 7 days", "Dec 4 – Dec 10")
-  and a cross, and a tap takes it off. They scroll sideways when they do not fit. The
+  value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec
+  10") and a cross, and a tap takes it off; a screen reader hears "From: GitHub, take
+  off". They scroll sideways when they do not fit. The
   sliders button at the end of the box opens the sheet, with a dot while a filter is
   set.
 - **Sheet.** A bottom sheet on a phone and a box in the middle of a wider window, like
@@ -391,13 +392,18 @@ address says what is shown, and the MCP tools take the same query
   others while it is chosen.
 - **From the list.** The list has no filter but Not notified: a chip or the sheet with
   any other filter opens the search with that query (`/search?q=has:attachment`), with
-  the box empty.
+  the box empty. While the list is narrowed, its "Not notified" chip stands alone.
 - **On the search.** The box shows the words and the chips the filters: the first
   `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day) and `has:attachment`
-  of the query. A second one of the same operator, `subject:` and `in:` stay in the box
-  as typed. A search, a chip or the sheet writes the box's words followed by the
-  filters' operators, and starts at the first page. A value with a space is quoted, and
-  a quote in a value is dropped, as the search could not read it.
+  of the query. A second one of the same operator, a day not on the calendar, a value
+  quoted only in part, `subject:` and `in:` stay in the box as typed. A search, a chip
+  or the sheet writes the box's words followed by the filters' operators, and starts at
+  the first page; a filter typed in the box (`invoice from:bob`) takes the place of the
+  chip's. A value with a space is quoted, and a quote in a value is dropped, as the
+  search could not read it.
+- **Before the script.** The box is a `GET` form, but it holds the words alone, so a
+  search sent before the page's script runs drops the filters, and the chips and the
+  sheet need the script.
 - **Days.** The search reads `after:` and `before:` as UTC days, as the MCP tools do, so
   the sheet says "Days start at 00:00 UTC" for picked dates, and "7 days" is
   `after:` the UTC day 7 days ago. "Today" of design E is left out until days can

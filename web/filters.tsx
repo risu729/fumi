@@ -7,7 +7,7 @@ import Paperclip from "lucide-react/icons/paperclip";
 import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
 import User from "lucide-react/icons/user";
 import X from "lucide-react/icons/x";
-import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type Filters, NO_FILTERS, daysBefore } from "./search-query.ts";
 
 type Icon = ComponentType<{
@@ -96,6 +96,8 @@ function Chip(props: {
 export function FilterChips(props: {
   filters: Filters;
   now: number | null;
+  /** Whether to show the filters' own chips (else `children` alone). */
+  others?: boolean;
   onOpen: () => void;
   onChange: (filters: Filters) => void;
   /** Chips before these, such as the list's "Not notified". */
@@ -103,41 +105,45 @@ export function FilterChips(props: {
 }) {
   const { filters, onOpen, onChange } = props;
   return (
-    <fieldset className="m-0 flex min-w-0 gap-2 overflow-x-auto border-0 px-3 pt-1 pb-2.5 [scrollbar-width:none]">
+    <fieldset className="m-0 flex min-w-0 gap-2 overflow-x-auto border-0 px-3 pt-2 pb-2.5 [scrollbar-width:none]">
       <legend className="sr-only">Filters</legend>
       {props.children}
-      <Chip
-        icon={User}
-        label="From"
-        value={filters.from}
-        opens
-        onSet={onOpen}
-        onRemove={() => onChange(without(filters, "from"))}
-      />
-      <Chip
-        icon={AtSign}
-        label="To"
-        value={filters.to}
-        opens
-        onSet={onOpen}
-        onRemove={() => onChange(without(filters, "to"))}
-      />
-      <Chip
-        icon={Calendar}
-        label="Date"
-        value={dateWords(filters, props.now)}
-        opens
-        onSet={onOpen}
-        onRemove={() => onChange(without(filters, "date"))}
-      />
-      <Chip
-        icon={Paperclip}
-        label="Files"
-        value={filters.attachment ? "Files" : null}
-        opens={false}
-        onSet={() => onChange({ ...filters, attachment: true })}
-        onRemove={() => onChange(without(filters, "attachment"))}
-      />
+      {props.others === false ? null : (
+        <>
+          <Chip
+            icon={User}
+            label="From"
+            value={filters.from}
+            opens
+            onSet={onOpen}
+            onRemove={() => onChange(without(filters, "from"))}
+          />
+          <Chip
+            icon={AtSign}
+            label="To"
+            value={filters.to}
+            opens
+            onSet={onOpen}
+            onRemove={() => onChange(without(filters, "to"))}
+          />
+          <Chip
+            icon={Calendar}
+            label="Date"
+            value={dateWords(filters, props.now)}
+            opens
+            onSet={onOpen}
+            onRemove={() => onChange(without(filters, "date"))}
+          />
+          <Chip
+            icon={Paperclip}
+            label="Files"
+            value={filters.attachment ? "Files" : null}
+            opens={false}
+            onSet={() => onChange({ ...filters, attachment: true })}
+            onRemove={() => onChange(without(filters, "attachment"))}
+          />
+        </>
+      )}
     </fieldset>
   );
 }
@@ -196,13 +202,17 @@ function Option(props: { on: boolean; icon?: Icon; label: string; onClick: () =>
   );
 }
 
-function Section(props: { title: string; children: ReactNode; id?: string }) {
+function Section(props: { title: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <section aria-labelledby={props.id} className="flex flex-col gap-2.5">
-      <h3 id={props.id} className="text-[13px] font-semibold text-muted">
+    <section aria-labelledby={id} className="flex flex-col gap-2.5">
+      <h3 id={id} className="text-[13px] font-semibold text-muted">
         {props.title}
       </h3>
-      <div className="flex flex-wrap gap-2">{props.children}</div>
+      {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- A fieldset's legend would repeat the heading. */}
+      <div role="group" aria-labelledby={id} className="flex flex-wrap gap-2">
+        {props.children}
+      </div>
     </section>
   );
 }
@@ -268,6 +278,8 @@ export function FilterSheet(props: {
           method="dialog"
           onSubmit={(event) => {
             event.preventDefault();
+            // Shut first, so that the focus goes back to what opened the sheet.
+            dialog.current?.close();
             props.onApply(others ? NO_FILTERS : draft, list && narrow);
           }}
           className="flex flex-col"
