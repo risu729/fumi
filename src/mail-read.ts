@@ -1,6 +1,7 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
+import { readMailAuth } from "./mail-auth.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 import { decodeWords } from "postal-mime";
@@ -267,9 +268,14 @@ export async function readMail(
   const row = await mailRow(env, id);
   const data = summary(row);
   if (format === "minimal") return { ...data, metadata: undefined, metadata_source: undefined };
-  if (format === "metadata") return data;
+  // Cloudflare's verdict at receipt; for mail Gmail forwarded (provenance.via), on that
+  // delivery.
+  if (format === "metadata")
+    return { ...data, authentication: await readMailAuth(env.MAIL_ARCHIVE, row) };
   if (format === "raw")
     return { ...data, raw: { file_uri: resourceUri(base, id, "raw"), inline: false } };
+  // Read beside the body; it never rejects.
+  const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
   const attachmentRows = row.attachments_json
     ? (JSON.parse(row.attachments_json) as Attachment[])
     : [];
@@ -294,6 +300,7 @@ export async function readMail(
   if (!extractionCurrent(row) || !row.body_json_key)
     return {
       ...data,
+      authentication: await authentication,
       attachments: attachmentsWithCoverage,
       content: null,
       content_truncated: false,
@@ -312,6 +319,7 @@ export async function readMail(
   const truncated = (body.text?.length ?? 0) > LIMIT || (body.html?.length ?? 0) > LIMIT;
   return {
     ...data,
+    authentication: await authentication,
     attachments: attachmentsWithCoverage,
     content,
     content_truncated: truncated,
@@ -1176,6 +1184,8 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}`,
     id,
   );
+  // Read beside the body; it never rejects.
+  const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
   const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   const textParts = entries.filter((entry) => entry.representation === "mime-body-text-part");
   const attachments = entries
@@ -1215,7 +1225,16 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     } else body = { text: "", from: "text", truncated: false, omitted };
   }
   const html = extractionCurrent(row) && row.body_html_key !== null;
-  return { ...summary(row), ...webFields(row), attachments, body, html };
+  const auth = await authentication;
+  return {
+    ...summary(row),
+    ...webFields(row),
+    attachments,
+    body,
+    html,
+    // Cloudflare judged the delivery Gmail forwarded, not the sender's own.
+    auth: auth && { ...auth, relayed: row.forward_reason === "gmail_relay" },
+  };
 }
 
 /**

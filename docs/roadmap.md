@@ -518,10 +518,10 @@ is Android and verification codes arrive by Web Push.
       ([web client: not notified](web-client.md#not-notified)), and the mail page's
       detailed handling under `mail:routing`: rule with its expression, classifier
       policy, notification and owner lanes (owner, 2026-12-11 15:03 UTC;
-      [web client: handling](web-client.md#handling)). Next: the authentication results
-      on the mail page, as Cloudflare's own `Authentication-Results` at receipt read
-      from the original (owner, 2026-12-11 15:19 UTC:
-      "cloudflare信じたらいいんじゃないの").
+      [web client: handling](web-client.md#handling)). Then the authentication
+      results on the mail page and in `read_email`, as Cloudflare's own
+      `Authentication-Results` at receipt (owner, 2026-12-11 15:19 UTC;
+      [web client: authentication](web-client.md#authentication)).
 - [ ] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
       page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
       mail of its thread and its replies, linked by Message-IDs in In-Reply-To and

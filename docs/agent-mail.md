@@ -94,7 +94,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `sms:read`, `sms.last_received_at` |
 | `search_emails`, `search_email_ids` | Archived mail and the caller's own [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations |
-| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors |
+| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt) in full and metadata, see [web client: authentication](web-client.md#authentication) |
 | `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies` |
 | `read_attachment` | Parent message plus attachment ID; authenticated download |
 | `preview_email` | Validate without sending |
