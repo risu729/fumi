@@ -17,8 +17,7 @@ download every file, the settings screen at `/settings` (the signed-in identity,
 scopes and [notifications](#notifications) up to a test notification), the web app
 manifest, the icons and the service worker.
 
-Not implemented: the date range and To address filters of the list, sending, and any
-notification about mail.
+Not implemented: sending, and any notification about mail.
 
 ## Requests
 
@@ -213,7 +212,8 @@ A row, as the server function returns it:
   2026-12-11 at 16:02 UTC for no "Search" and "Refresh" words and icons in place of
   "Loading…": an end of the list that is being read shows a turning icon, with its words
   kept for a screen reader. Sent is a place of the app beside Mail and Settings. The
-  filters, the From and To suggestions and SMS rows are later changes.
+  [filters](#filters) are chips under that line and a sheet. The From and To
+  suggestions and SMS rows are later changes.
 - **Failures.** When the Worker cannot read the list, the screen says "Mail could not be
   loaded." with a "Try again" link that loads the page anew, and the log has
   `web_mail_list_failed` with the error's name. The error itself is not thrown to the
@@ -254,8 +254,7 @@ A row, as the server function returns it:
   the link for their tooltips, and a click on one follows the link (`Glyph` in
   `web/mail-parts.tsx`), so no spot of a row is dead. The search box is 44 px tall. A
   code's copy chip is drawn 28 px tall and its `::after` reaches 8 px above and below,
-  a target of 44 px; the "Not notified" chip, drawn 32 px tall, is a target of 48 px.
-- **Not yet.** The date range and To address filters are later roadmap items.
+  a target of 44 px; the filter chips, drawn 32 px tall, are targets of 48 px.
 
 ### Outcome
 
@@ -356,8 +355,8 @@ is restated only on the next routing pass.
 
 `/?show=not-notified` lists the mail nobody was told about; a chip above its rows, "Not
 notified" with a cross, leads back to `/`. The full list shows no such chip: the owner
-asked for "Not notified" not to be shown by default (2026-12-11 16:25 UTC), and the
-filters that will choose it are a later change. It leaves out the mail whose `action`
+asked for "Not notified" not to be shown by default (2026-12-11 16:25 UTC); the
+[filter sheet](#filters) chooses it. It leaves out the mail whose `action`
 lane is `accepted` or `handled` and the mail an owner lane `handled`: the first two rows
 of the table above, read by the same query (`notNotified` of `listLiveMail`), so no row
 it lists says "Notified" or "Handled by". Everything else stays: ignored, held, pending
@@ -375,12 +374,63 @@ and failed mail, and mail without an outcome.
   the last one, reads on to the oldest live mail, in one query and without a cap: the
   notified mail older than the oldest mail that was not notified.
 
+### Filters
+
+The filters are chips under the search box and a sheet with all of them, the same on
+the list and on the search (`web/filters.tsx`), as the owner asked on 2026-12-11 at
+16:25 UTC ("フィルターと検索って被るから検索画面でもフィルター選べるように") and
+approved in design E at 17:34 UTC ("他はこれでいいよ"). A filter is one of the
+search's own operators, so a filter and a typed operator are the same thing, the
+address says what is shown, and the MCP tools take the same query
+(`web/search-query.ts`):
+
+| Chip  | Sheet                                       | Operator                    |
+| ----- | ------------------------------------------- | --------------------------- |
+| From  | From, a name or address                     | `from:x`, `from:"x y"`      |
+| To    | To, an address                              | `to:x`                      |
+| Date  | Received: Any time, 7 days, 30 days, dates  | `after:` and `before:` days |
+| Files | Has: Files                                  | `has:attachment`            |
+
+- **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
+  value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec
+  10") and a cross, and a tap takes it off; a screen reader hears "From: GitHub, take
+  off". They scroll sideways when they do not fit. The
+  sliders button at the end of the box opens the sheet, with a dot while a filter is
+  set.
+- **Sheet.** A bottom sheet on a phone and a box in the middle of a wider window, like
+  the mail page's details. "Show results" applies it; "Clear" empties it. On the list
+  it also has "How fumi handled it": Any or Not notified. Not notified narrows the list
+  itself (`/?show=not-notified`) and goes with no other filter, so the sheet hides the
+  others while it is chosen.
+- **From the list.** The list has no filter but Not notified: a chip or the sheet with
+  any other filter opens the search with that query (`/search?q=has:attachment`), with
+  the box empty. While the list is narrowed, its "Not notified" chip stands alone.
+- **On the search.** The box shows the words and the chips the filters: the first
+  `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day) and `has:attachment` of
+  the query. An operator given more than once (every copy of it), a day not on the
+  calendar, a value quoted only in part, `subject:` and `in:` stay in the box as typed.
+  A search, a chip or the sheet writes the box's words followed by the filters'
+  operators, and starts at the first page; a filter typed in the box
+  (`invoice from:bob`) takes the place of the chip's. A value with a space is quoted,
+  and a quote in a value is dropped, as the search could not read it.
+- **Before the script.** The box is a `GET` form, but it holds the words alone, so a
+  search sent before the page's script runs drops the filters, and the chips and the
+  sheet need the script.
+- **Days.** The search reads `after:` and `before:` as UTC days, as the MCP tools do, so
+  the sheet says "Days start at 00:00 UTC" for picked dates, and "7 days" is
+  `after:` the UTC day 7 days ago. "Today" of design E is left out until days can
+  start in the owner's time zone: in Tokyo the UTC day starts at 09:00.
+- **Later.** The other outcomes of "How fumi handled it" (Notified, Handled by an
+  owner, Held, Failed), "Has: Code", the Mail and SMS type, and From and To
+  suggestions while typing are later changes; they need the search to know them.
+
 ## Search
 
 `/search?q=<text>` (`web/routes/search.tsx`, `search` in `src/web-mail.ts`) finds live
 and imported mail. The owner chose it to be the MCP tools' search, words in bodies and
 the `from:`, `subject:` and other operators alike (2026-12-11 15:02 UTC). The search box
-at the top of the list sends its words to it. The box is a `GET` form to the same
+at the top of the list sends its words to it, and the [filters](#filters) write its
+operators. The box is a `GET` form to the same
 address, so a search also works before the page's script runs; the script then moves
 within the app. The router reads the other values of an address as JSON where it can;
 `q` is read and written as the text it is (`web/search-params.ts`), so
@@ -1195,30 +1245,33 @@ those sizes; nothing in the build generates them.
   the list's search box leading to it, the hint of an empty search, a search typed in
   the box (its address, two rows of live and imported mail, the marked words, the
   "Imported" icon, the marked place), Japanese words, a search of headers alone, a
-  search that is too short, and results rendered from the address alone opening their
-  mail. On the mail page it checks that a click below a row's icon opens it, that only
-  the subject, the sender's name, the time and the code show until the sender is tapped,
-  the details it opens in place (To, sender, Cloudflare's verdict, the rule's label,
-  classifier, notification and job, no policy hash) and folds again without a second
-  read, the body, the copy button, the marked place, the back arrow, a mail in HTML only
-  (its frame, fitted to the mail's height, its link opening outside the frame, its logo
-  loaded through fumi from a stand-in image host, its attached stamp image (`cid:`)
-  drawn from the mail, its tracking image gone and never asked for, the title and the
-  page variable its script would have changed, "Text only" and back, its Cc address in
-  the details, its attachments, and a tap on one saving it under its Japanese name with
-  its bytes while the page stays), a reload, an ID that names no mail, and a hostile
-  mail (`test/hostile-mail.mjs`): every element and attribute the browser parses in the
-  frame is on the allow-list, its only links are the allowed ones, its images come only
-  from `data:`, fumi's image route or its attached raster part (not its SVG part),
-  nothing in it runs, the Worker asked for exactly its ten public remote images and none
-  of its tracking ones, and its only reported problems are the policy's refusals of its
-  style sheet's remote image. On the settings screen it checks that a device stored
-  meanwhile shows when the screen is opened again, that the test button then reaches the
-  push service's stand-in, and that an action updates the count. Nothing in
-  `mise run ci` covers the checks of this paragraph. The task fails on a script error, a
-  policy violation, a failed request or sideways scrolling. It is not part of
-  `mise run ci`: it needs a Chromium (`playwright install chromium`, or
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  search that is too short, the filter sheet setting From and "7 days" (the query it
+  writes, the box keeping the words, the chips, a chip taking its filter off), filters
+  in the address shown as chips with a quoted value, the list's Files chip opening the
+  search with `has:attachment`, the list's sheet choosing "Not notified", and results
+  rendered from the address alone opening their mail. On the mail page it checks that a
+  click below a row's icon opens it, that only the subject, the sender's name, the time
+  and the code show until the sender is tapped, the details it opens in place (To,
+  sender, Cloudflare's verdict, the rule's label, classifier, notification and job, no
+  policy hash) and folds again without a second read, the body, the copy button, the
+  marked place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
+  height, its link opening outside the frame, its logo loaded through fumi from a
+  stand-in image host, its attached stamp image (`cid:`) drawn from the mail, its
+  tracking image gone and never asked for, the title and the page variable its script
+  would have changed, "Text only" and back, its Cc address in the details, its
+  attachments, and a tap on one saving it under its Japanese name with its bytes while
+  the page stays), a reload, an ID that names no mail, and a hostile mail
+  (`test/hostile-mail.mjs`): every element and attribute the browser parses in the frame
+  is on the allow-list, its only links are the allowed ones, its images come only from
+  `data:`, fumi's image route or its attached raster part (not its SVG part), nothing in
+  it runs, the Worker asked for exactly its ten public remote images and none of its
+  tracking ones, and its only reported problems are the policy's refusals of its style
+  sheet's remote image. On the settings screen it checks that a device stored meanwhile
+  shows when the screen is opened again, that the test button then reaches the push
+  service's stand-in, and that an action updates the count. Nothing in `mise run ci`
+  covers the checks of this paragraph. The task fails on a script error, a policy
+  violation, a failed request or sideways scrolling. It is not part of `mise run ci`: it
+  needs a Chromium (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.

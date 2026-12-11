@@ -506,7 +506,7 @@ is Android and verification codes arrive by Web Push.
       attachments drawn there by PDF.js, and legacy charsets, which the MIME extraction
       already decodes to UTF-8 ([web client: mail page](web-client.md#mail-page),
       checked for ISO-2022-JP, Shift_JIS and EUC-JP).
-- [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
+- [x] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
       is active and the tayori relay is live (phase 2B), which they are since
@@ -524,7 +524,9 @@ is Android and verification codes arrive by Web Push.
       [web client: authentication](web-client.md#authentication)). Then these details
       behind a tap on the sender (with the envelope sender and the sending server) and
       on the outcome, with no policy IDs (owner, 2026-12-11 16:05 UTC;
-      [web client: details](web-client.md#details)).
+      [web client: details](web-client.md#details)). Then the date range and To
+      address filters, as chips and a sheet shared with the search (owner, 2026-12-11
+      16:25 UTC; [web client: filters](web-client.md#filters)).
 - [x] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
       page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
       mail of its thread and its replies, linked by Message-IDs in In-Reply-To and

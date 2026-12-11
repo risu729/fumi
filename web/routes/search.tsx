@@ -1,10 +1,13 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
-import SearchIcon from "lucide-react/icons/search";
+import { useState } from "react";
 import type { MailSearchInvalid } from "../../src/web-context.ts";
+import { FilterButton, FilterChips, FilterSheet } from "../filters.tsx";
 import { LoadFailed } from "../load-failed.tsx";
 import { MailList } from "../mail-list.tsx";
 import { searchMail } from "../mail.ts";
+import { SearchBox } from "../search-box.tsx";
+import { hasFilters, readQuery, withTyped, writeQuery } from "../search-query.ts";
 import { Shell } from "../shell.tsx";
 
 /** What the address holds of the search, as typed (web/search-params.ts). */
@@ -45,10 +48,16 @@ function Search() {
   const q = query(search);
   const later = position(search) !== null;
   const navigate = useNavigate();
+  const { filters, rest } = readQuery(q);
+  const go = (value: string) =>
+    void navigate({ to: "/search", search: value === "" ? {} : { q: value } });
+  // When the filter sheet was opened, which its "last days" count from; null when shut.
+  const [sheetAt, setSheetAt] = useState<number | null>(null);
+  const openSheet = () => setSheetAt(Date.now());
   return (
     <Shell>
       <div className="mx-auto max-w-3xl">
-        <header className="sticky top-0 z-[2] flex items-center gap-2 border-b border-line bg-surface px-3 py-3">
+        <header className="sticky top-0 z-[2] flex items-center gap-2 bg-surface px-2 pt-2 pb-1">
           <Link
             to="/"
             className="rounded p-2 text-muted hover:bg-hover"
@@ -57,38 +66,33 @@ function Search() {
           >
             <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
           </Link>
-          {/* A form that works before the page's script runs; the script then moves within the app. */}
-          <search className="min-w-0 flex-1">
-            <form
-              action="/search"
-              method="get"
-              className="flex items-center gap-2 rounded-full border border-line px-4 focus-within:border-accent"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const value = new FormData(event.currentTarget).get("q");
-                const next = typeof value === "string" ? value.trim() : "";
-                void navigate({ to: "/search", search: next === "" ? {} : { q: next } });
-              }}
-            >
-              <SearchIcon aria-hidden="true" size={16} strokeWidth={1.8} className="text-muted" />
-              <input
-                // A new search starts with what the address holds.
-                key={q}
-                type="search"
-                name="q"
-                defaultValue={q}
-                // oxlint-disable-next-line jsx-a11y/no-autofocus -- The screen is only the box until something is searched.
-                autoFocus={q === ""}
-                enterKeyHint="search"
-                aria-label="Search mail"
-                placeholder="Search mail"
-                maxLength={1000}
-                className="min-w-0 flex-1 bg-transparent py-2 text-[15px] outline-none placeholder:text-muted"
-              />
-            </form>
-          </search>
+          {/* The box holds the words; the filters show as chips below it (docs/web-client.md,
+              "Filters"). */}
+          <SearchBox
+            value={rest}
+            focus={q === ""}
+            onSearch={(text) => go(withTyped(text, filters))}
+          >
+            <FilterButton on={hasFilters(filters)} onOpen={openSheet} />
+          </SearchBox>
         </header>
-        <main>
+        <FilterChips
+          filters={filters}
+          now={found !== null && found.status === "ready" ? found.now : null}
+          onOpen={openSheet}
+          onChange={(next) => go(writeQuery(rest, next))}
+        />
+        <FilterSheet
+          open={sheetAt !== null}
+          onClose={() => setSheetAt(null)}
+          filters={filters}
+          now={sheetAt ?? 0}
+          onApply={(next) => {
+            setSheetAt(null);
+            go(writeQuery(rest, next));
+          }}
+        />
+        <main className="border-t border-line">
           {found === null ? (
             <div className="space-y-2 px-5 py-6 text-sm text-muted">
               <p>
