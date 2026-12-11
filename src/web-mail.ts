@@ -46,7 +46,13 @@ type Addresses = v.InferOutput<typeof metadataSchema>["to"];
 const addresses = (entries: Addresses) =>
   entries.flatMap((entry) => (entry?.address ? [entry.address] : []));
 // What the extraction stored for an attachment; the name is the sender's.
+/** A mail ID the web routes take; others name no route. */
+const MAIL_ID = /^mail_[A-Za-z0-9-]{1,128}$/;
 const attachmentSchema = v.object({
+  index: v.fallback(
+    v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(9999))),
+    null,
+  ),
   filename: text,
   mime_type: v.fallback(v.string(), "application/octet-stream"),
   size: v.fallback(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
@@ -221,8 +227,16 @@ async function read(
       body: mail.body,
       html: mail.html,
       attachments: mail.attachments.map((entry) => {
-        const { filename, mime_type: type, size } = v.parse(attachmentSchema, entry);
-        return { name: filename, type, size };
+        const { index, filename, mime_type: type, size } = v.parse(attachmentSchema, entry);
+        return {
+          name: filename,
+          type,
+          size,
+          download:
+            index === null || !MAIL_ID.test(mail.id)
+              ? null
+              : `/api/web/mail/${mail.id}/attachment/${index}`,
+        };
       }),
     },
     now: now(),

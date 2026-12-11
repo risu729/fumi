@@ -10,7 +10,13 @@ import {
   MAIL_INLINE_ROUTE,
   remoteImageResponse,
 } from "./mail-image.ts";
-import { readMailHtml, readMailInline } from "./mail-read.ts";
+import {
+  attachmentResponse,
+  downloadName,
+  downloadRequestRefusal,
+  MAIL_ATTACHMENT_ROUTE,
+} from "./mail-download.ts";
+import { readMailDownload, readMailHtml, readMailInline } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
 import type { MailReadEnvironment } from "./mail-read.ts";
@@ -87,6 +93,22 @@ async function mailInline(
   const image = await readMailInline(env, principal, id, part);
   if (image === null) throw new HttpError(404, "not_found");
   return inlineImageResponse(image.bytes, request.method === "HEAD");
+}
+
+/** One attachment of a mail, saved as a file (ADR 0013), under `mail:read`. */
+async function mailAttachment(
+  request: Request,
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+): Promise<Response> {
+  const refusal = downloadRequestRefusal(request);
+  if (refusal) throw refusal;
+  if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
+  const file = await readMailDownload(env, principal, id, index, request.method === "HEAD");
+  if (file === null) throw new HttpError(404, "not_found");
+  return attachmentResponse(downloadName(file.filename, index), file.size, file.body);
 }
 
 /**
@@ -168,6 +190,9 @@ export async function handleWeb(
   if (image) return mailImage(request, env, principal, image[1]!, image[2]!);
   const inline = MAIL_INLINE_ROUTE.exec(pathname);
   if (inline) return mailInline(request, env, principal, inline[1]!, Number(inline[2]));
+  const attachment = MAIL_ATTACHMENT_ROUTE.exec(pathname);
+  if (attachment)
+    return mailAttachment(request, env, principal, attachment[1]!, Number(attachment[2]));
   // No other web route exists under /api/ yet.
   if (pathname.startsWith("/api/")) throw new HttpError(404, "not_found");
   if (request.method !== "GET" && request.method !== "HEAD")

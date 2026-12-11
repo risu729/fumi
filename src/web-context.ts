@@ -115,7 +115,8 @@ export interface MailPage {
   body: { text: string; from: "text" | "html"; truncated: boolean; omitted: number } | null;
   /** The mail has an HTML part, shown in a frame from `/api/web/mail/<id>/html`. */
   html: boolean;
-  attachments: { name: string | null; type: string; size: number }[];
+  /** `download`: the path that downloads it, or null while it cannot be downloaded. */
+  attachments: { name: string | null; type: string; size: number; download: string | null }[];
 }
 
 /**

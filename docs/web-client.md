@@ -11,12 +11,12 @@ is implemented. The order of the remaining work is in the
 Implemented: the build, the [mail list](#mail-list) at `/`, the
 [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that runs no
 scripts (its remote images loaded through fumi, and the images attached to it), or its
-text, the settings screen at
+text, and its attachments to download, the settings screen at
 `/settings` (the signed-in identity, its scopes and
 [notifications](#notifications) up to a test notification), the web app manifest, the
 icons and the service worker.
 
-Not implemented: search, attachment download, the
+Not implemented: search, the
 date range and To address filters of the list, sending, and any notification about mail.
 
 ## Requests
@@ -275,7 +275,8 @@ failed mail, and mail without an outcome.
 its subject, the sender's name and address, the full time, the verification code with
 its copy button, the outcome line of its row with the first To address and how many
 further To and Cc addresses there are, the body (its [HTML](#mail-html) in a frame, or
-its text), and the attachments' names and sizes. The window's title is the subject. The
+its text), and the attachments' names and sizes, each a link that downloads it. The
+window's title is the subject. The
 page reads any mail ID the MCP tools read, imported mail too; that mail has no code or
 outcome.
 
@@ -295,7 +296,28 @@ outcome.
   `body.omitted` counts such parts, and the page says "The text of this mail is too
   large to show here." (or "Part of the text …" when other text is shown).
 - **Attachments.** Name (or "(no name)"), with a paperclip icon in place of the word
-  "Attachment", and size in decimal units (`48 kB`). They cannot be opened yet.
+  "Attachment", size in decimal units (`48 kB`), and a download icon in place of the
+  word "Download". Each row of a mail with a current extraction links to
+  `/api/web/mail/<id>/attachment/<index>`, the part's index in the extraction; without
+  one the rows are text only. The link has no `download` attribute: the Worker's
+  headers make the browser save the file and the page stays (`src/mail-download.ts`).
+- **Downloads.** The route answers `GET` and `HEAD` (405 otherwise) only to a
+  navigation from fumi's own pages: `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Mode:
+  navigate` and `Sec-Fetch-Dest` `document` or `empty` (Chromium sends `empty` for a
+  link whose response is a download), so no script, frame, image or other site's link
+  gets the bytes (403). It needs `mail:read` (403) and serves only a part of the current
+  extraction that is not a body text part, whose stored object has the recorded size
+  (404 otherwise). The bytes are streamed as they are stored, as
+  `application/octet-stream` with `Content-Disposition: attachment` naming the file,
+  `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`,
+  `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer` and
+  `Cache-Control: no-store`, so the browser saves even an HTML or SVG attachment and
+  shows nothing. The name is the sender's file name without control, format or
+  separator characters, path separators and leading dots, at most 150 characters with
+  its extension kept, or `attachment-<index>`; it is written as an ASCII `filename`
+  (other characters as `_`) and as UTF-8 `filename*` (RFC 6266). When the stored
+  object is missing, the link opens the 404 answer in place of the page; the back
+  arrow of the browser returns.
 - **Back.** An arrow at the top, named "Back to the mail list", goes to `/`. The "Mail"
   place of the navigation stays marked while a mail is open.
 - **Failures.** Without `mail:read`: "This sign-in may not read mail." An ID that names
@@ -464,7 +486,8 @@ A mail, as the server function returns it:
   "body": { "text": "Hey synthetic-user! …", "from": "text", "truncated": false,
     "omitted": 0 },
   "html": false,
-  "attachments": [{ "name": "report.pdf", "type": "application/pdf", "size": 48213 }]
+  "attachments": [{ "name": "report.pdf", "type": "application/pdf", "size": 48213,
+    "download": "/api/web/mail/mail_<id>/attachment/0" }]
 }
 ```
 
@@ -554,7 +577,8 @@ The text is English. Colours follow the system's light or dark setting
   icon stands for each word and which words stay on screen,
   which of "All" and "Not notified" is marked as shown, the link of each row to its mail
   page, the copy button lying above the row's link, the mail page's escaping, time,
-  outcome line, attachments, frame for HTML and "Text only" button, and marked place,
+  outcome line, attachments and their download links, frame for HTML and "Text only"
+  button, and marked place,
   and its answers for no such mail, no scope and a failed read, the mail HTML route
   (its headers, the cleaned body, `HEAD`, the refused `Sec-Fetch-*` combinations,
   methods, scope and sign-in, IDs that name no mail or no HTML, encoded spellings, and
@@ -568,7 +592,14 @@ The text is English. Colours follow the system's light or dark setting
   part declared as another image type served as its own, refused `Sec-Fetch-*`
   combinations, method, scope, sign-in, and 404 for bytes that are no image, a part
   without `Content-ID`, an unknown part, a mail that does not exist and an encoded
-  path).
+  path); and the download route (the page's links, the bytes and headers, a file
+  without a name, `HEAD`, refused `Sec-Fetch-*` combinations, method, scope, sign-in,
+  and 404 for a body text part, an unknown part, `00`, a mail that does not exist and
+  an encoded path).
+- `test/mail-download.test.ts` checks the saved file's name (separators, controls,
+  direction marks, leading dots, empty names, the length and extension), its
+  `Content-Disposition` in ASCII and UTF-8, which `Sec-Fetch-*` combinations and methods
+  are refused, the response headers and the route's one spelling of an index.
 - `test/mail-image.test.ts` checks which addresses fumi may fetch (also fumi's own host
   where the link policy would allow it), keys, the tracking rules (also images that
   stay: dividers, images with a class, paths that only start like one), CSS `url(…)`
@@ -600,7 +631,10 @@ The text is English. Colours follow the system's light or dark setting
   `Content-ID`, text parts, both size limits, a missing object, bytes of another hash,
   scope, an extraction that is no longer current), body (text part, HTML part read as
   text, the cuts at both limits, empty and missing parts, text parts kept beside the
-  attachments, no current extraction) and attachments, its answers for imported mail and
+  attachments, no current extraction) and attachments (their download paths, none
+  without a current extraction), an attachment's download read (the bytes, `HEAD`, a
+  body text part, a size other than recorded, a missing object, scope, a mail that does
+  not exist, an extraction that is no longer current), its answers for imported mail and
   IDs that name no mail, the header fields of a mail without an extraction, one row per
   original, metadata of unexpected shapes, paging (also across mail of equal or missing
   times), refused positions, that the catalog rows read for a page do not grow with the
@@ -632,7 +666,9 @@ The text is English. Colours follow the system's light or dark setting
   height, its link opening outside the frame, its logo loaded through fumi from a
   stand-in image host, its attached stamp image (`cid:`) drawn from the mail, its
   tracking image gone and never asked for, the title and the page variable its script
-  would have changed, "Text only" and back, its Cc count, its attachments), a reload, an
+  would have changed, "Text only" and back, its Cc count, its attachments, and a tap on
+  one saving it under its Japanese name with its bytes while the page stays), a reload,
+  an
   ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
   attribute the browser parses in the frame is on the allow-list, its only links are the
   allowed ones, its images come only from `data:`, fumi's image route or its attached

@@ -7,6 +7,7 @@ import {
   listLiveMail,
   MAIL_PAGE_LIMITS,
   MailReadError,
+  readMailDownload,
   readMailHtml,
   readMailInline,
   readMailPage,
@@ -748,9 +749,19 @@ describe("web mail list", () => {
         // The page shows the HTML part in its frame (src/mail-html.ts), not here.
         html: true,
         attachments: [
-          { name: "statement.pdf", type: "application/pdf", size: 48_213 },
+          {
+            name: "statement.pdf",
+            type: "application/pdf",
+            size: 48_213,
+            download: "/api/web/mail/mail_synthetic-page/attachment/0",
+          },
           // Stored values of another type read as unknown.
-          { name: null, type: "application/octet-stream", size: 0 },
+          {
+            name: null,
+            type: "application/octet-stream",
+            size: 0,
+            download: "/api/web/mail/mail_synthetic-page/attachment/1",
+          },
         ],
       },
     });
@@ -824,7 +835,14 @@ describe("web mail list", () => {
       status: "ready",
       mail: {
         body: { text: "", from: "text", truncated: false, omitted: 1 },
-        attachments: [{ name: "notes.txt", type: "text/plain", size: 12 }],
+        attachments: [
+          {
+            name: "notes.txt",
+            type: "text/plain",
+            size: 12,
+            download: "/api/web/mail/mail_synthetic-text-part/attachment/1",
+          },
+        ],
       },
     });
 
@@ -879,6 +897,77 @@ describe("web mail list", () => {
     const events: MailPrincipal = { ...reader, scopes: ["mail:events"] };
     await expect(readMailHtml(env, events, "mail_synthetic-both")).rejects.toMatchObject({
       code: "forbidden",
+    });
+  });
+
+  it("reads an attachment to download, only from the current extraction", async () => {
+    const pdf = new TextEncoder().encode("%PDF-1.4 synthetic");
+    await env.MAIL_ARCHIVE.put("synthetic/download/pdf", pdf);
+    const part = (index: number, entry: Record<string, unknown>) => ({
+      index,
+      filename: "statement.pdf",
+      mimeType: "application/pdf",
+      key: "synthetic/download/pdf",
+      size: pdf.byteLength,
+      sha256: "a".repeat(64),
+      representation: "mime-decoded-attachment",
+      ...entry,
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-download", {
+      attachments: [
+        part(0, {}),
+        // A body text part, an object of another size than recorded, a missing object.
+        part(1, { representation: "mime-body-text-part" }),
+        part(2, { size: pdf.byteLength + 1 }),
+        part(3, { key: "synthetic/download/absent" }),
+      ],
+    });
+    const read = (index: number, head = false) =>
+      readMailDownload(env, reader, "mail_synthetic-download", index, head);
+    const file = await read(0);
+    expect([file?.filename, file?.size]).toEqual(["statement.pdf", pdf.byteLength]);
+    expect(new Uint8Array(await new Response(file!.body).arrayBuffer())).toEqual(pdf);
+    expect(await read(0, true)).toEqual({
+      filename: "statement.pdf",
+      size: pdf.byteLength,
+      body: null,
+    });
+    for (const [index, head] of [
+      [1, false],
+      [2, false],
+      [2, true],
+      [3, false],
+      [3, true],
+      [4, false],
+    ] as const)
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      expect(await read(index, head), `${index} ${head}`).toBeNull();
+    await expect(
+      readMailDownload(
+        env,
+        { ...reader, scopes: ["mail:events"] },
+        "mail_synthetic-download",
+        0,
+        false,
+      ),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      readMailDownload(env, reader, "mail_synthetic-absent", 0, false),
+    ).rejects.toMatchObject({ code: "message_not_found" });
+    // Not from an extraction that is no longer current, and the page offers no download.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE archive_sources SET raw_state='missing' WHERE external_id='synthetic-download'",
+    ).run();
+    expect(await read(0)).toBeNull();
+    expect(await mail().read("mail_synthetic-download")).toMatchObject({
+      status: "ready",
+      mail: {
+        attachments: [
+          { name: "statement.pdf", download: null },
+          { download: null },
+          { download: null },
+        ],
+      },
     });
   });
 
