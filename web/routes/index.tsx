@@ -1,4 +1,5 @@
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import BellOff from "lucide-react/icons/bell-off";
 import RefreshCw from "lucide-react/icons/refresh-cw";
 import { useEffect, useState } from "react";
 import { MailList } from "../mail-list.tsx";
@@ -111,10 +112,11 @@ function Mail() {
           <nav aria-label="Shown mail" className="flex gap-2 border-b border-line px-5 py-2.5">
             {(
               [
-                ["All", {}, !narrowed],
-                ["Not notified", { show: NOT_NOTIFIED }, narrowed],
+                ["All", {}, !narrowed, null],
+                // The icon the rows use for the same words.
+                ["Not notified", { show: NOT_NOTIFIED }, narrowed, BellOff],
               ] as const
-            ).map(([label, to, current]) => (
+            ).map(([label, to, current, Icon]) => (
               <Link
                 key={label}
                 to="/"
@@ -123,8 +125,9 @@ function Mail() {
                 // lists is shown holds on every page of it.
                 activeOptions={{ exact: true }}
                 aria-current={current ? "page" : undefined}
-                className="rounded-full border border-line px-3 py-1 text-sm text-muted hover:bg-hover aria-[current=page]:border-text aria-[current=page]:font-medium aria-[current=page]:text-text"
+                className="flex items-center gap-1.5 rounded-full border border-line px-3 py-1 text-sm text-muted hover:bg-hover aria-[current=page]:border-text aria-[current=page]:font-medium aria-[current=page]:text-text"
               >
+                {Icon ? <Icon aria-hidden="true" size={15} strokeWidth={1.8} /> : null}
                 {label}
               </Link>
             ))}
