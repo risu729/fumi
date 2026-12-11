@@ -884,6 +884,8 @@ describe("web mail list", () => {
             size: 48_213,
             download: "/api/web/mail/mail_synthetic-page/attachment/0",
             image: null,
+            // Drawn as a PDF in the page.
+            pdf: "/api/web/mail/mail_synthetic-page/pdf/0",
           },
           // Stored values of another type read as unknown.
           {
@@ -892,6 +894,7 @@ describe("web mail list", () => {
             size: 0,
             download: "/api/web/mail/mail_synthetic-page/attachment/1",
             image: null,
+            pdf: null,
           },
           {
             name: "invoice fdp.exe",
@@ -899,6 +902,7 @@ describe("web mail list", () => {
             size: 1,
             download: null,
             image: null,
+            pdf: null,
           },
           // Shown as an image: declared as one, or a file of no type named as one.
           {
@@ -907,6 +911,7 @@ describe("web mail list", () => {
             size: 2048,
             download: "/api/web/mail/mail_synthetic-page/attachment/3",
             image: "/api/web/mail/mail_synthetic-page/inline/3",
+            pdf: null,
           },
           {
             name: "scan.PNG",
@@ -914,6 +919,7 @@ describe("web mail list", () => {
             size: 2048,
             download: "/api/web/mail/mail_synthetic-page/attachment/4",
             image: "/api/web/mail/mail_synthetic-page/inline/4",
+            pdf: null,
           },
           // Not shown: an SVG, a file of no type with another name, one recorded too large.
           {
@@ -922,6 +928,7 @@ describe("web mail list", () => {
             size: 2048,
             download: "/api/web/mail/mail_synthetic-page/attachment/5",
             image: null,
+            pdf: null,
           },
           {
             name: "notes.txt",
@@ -929,6 +936,7 @@ describe("web mail list", () => {
             size: 2048,
             download: "/api/web/mail/mail_synthetic-page/attachment/6",
             image: null,
+            pdf: null,
           },
           {
             name: "huge.jpg",
@@ -936,6 +944,7 @@ describe("web mail list", () => {
             size: MAIL_PAGE_LIMITS.inlineBytes + 1,
             download: "/api/web/mail/mail_synthetic-page/attachment/7",
             image: null,
+            pdf: null,
           },
         ],
       },

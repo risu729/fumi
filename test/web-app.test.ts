@@ -980,6 +980,84 @@ describe("web client", () => {
     }
   });
 
+  it("serves a PDF attachment's bytes only to a script of fumi's pages", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const pdf = new TextEncoder().encode("%PDF-1.4 synthetic");
+    await env.MAIL_ARCHIVE.put("synthetic/web-app/pdf", pdf);
+    const part = (index: number, entry: Record<string, unknown>) => ({
+      index,
+      filename: "statement.pdf",
+      mimeType: "application/pdf",
+      key: "synthetic/web-app/pdf",
+      size: pdf.byteLength,
+      sha256: "a".repeat(64),
+      representation: "mime-decoded-attachment",
+      ...entry,
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-pdf", {
+      attachments: [
+        part(0, {}),
+        // A file of no declared type, named as a PDF.
+        part(1, { mimeType: "application/octet-stream", filename: "scan.PDF" }),
+        // Not drawn as a PDF: another type, a body text part.
+        part(2, { mimeType: "text/html", filename: "statement.pdf" }),
+        part(3, { representation: "mime-body-text-part" }),
+      ],
+    });
+    const path = "/api/web/mail/mail_synthetic-pdf/pdf/0";
+    const { response, text } = await send(path, { as: "reader", headers: scriptCall });
+    expect(response.status).toBe(200);
+    expect(text).toBe("%PDF-1.4 synthetic");
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "content-type": "application/pdf",
+      "content-length": String(pdf.byteLength),
+      "content-disposition": "attachment",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cross-origin-resource-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    });
+    const named = await send("/api/web/mail/mail_synthetic-pdf/pdf/1", {
+      as: "reader",
+      headers: scriptCall,
+    });
+    expect(named.response.status).toBe(200);
+    // Only a script's same-origin request, under mail:read, after sign-in.
+    const link = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate" };
+    for (const headers of [
+      {},
+      { ...link, "sec-fetch-dest": "document" },
+      { ...link, "sec-fetch-dest": "empty" },
+      { ...link, "sec-fetch-dest": "iframe" },
+      { "sec-fetch-dest": "embed", "sec-fetch-site": "same-origin", "sec-fetch-mode": "no-cors" },
+      { ...scriptCall, "x-requested-with": "fetch" },
+      { ...scriptCall, "sec-fetch-site": "cross-site" },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const refused = await send(path, { as: "reader", headers });
+      expect([headers, refused.response.status]).toEqual([headers, 403]);
+    }
+    for (const method of ["HEAD", "POST"])
+      expect(
+        // oxlint-disable-next-line no-await-in-loop -- Two requests in a fixed order.
+        (await send(path, { as: "reader", method, headers: scriptCall })).response.status,
+      ).toBe(405);
+    expect((await send(path, { as: "events", headers: scriptCall })).response.status).toBe(403);
+    expect((await send(path, { headers: scriptCall })).response.status).toBe(401);
+    for (const absent of [
+      "/api/web/mail/mail_synthetic-pdf/pdf/2",
+      "/api/web/mail/mail_synthetic-pdf/pdf/3",
+      "/api/web/mail/mail_synthetic-pdf/pdf/4",
+      "/api/web/mail/mail_synthetic-pdf/pdf/00",
+      "/api/web/mail/mail_synthetic-absent/pdf/0",
+      "/api/web/mail/mail_synthetic-pdf/%70df/0",
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const refused = await send(absent, { as: "reader", headers: scriptCall });
+      expect([absent, refused.response.status]).toEqual([absent, 404]);
+    }
+  });
+
   it("serves files with cache headers that fit their names", async () => {
     const hashed = await send("/assets/app-synthetic.css", { as: "reader" });
     expect(hashed.response.status).toBe(200);

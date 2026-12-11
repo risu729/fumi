@@ -11,10 +11,10 @@ is implemented. The order of the remaining work is in the
 Implemented: the build, the [mail list](#mail-list) at `/`, [search](#search) at
 `/search`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that
 runs no scripts (its remote images loaded through fumi, and the images attached to it),
-or its text, and its attachments as tiles that show images and download every file, the
-settings screen at `/settings` (the
-signed-in identity, its scopes and [notifications](#notifications) up to a test
-notification), the web app manifest, the icons and the service worker.
+or its text, and its attachments as tiles that show images and PDFs and download every
+file, the settings screen at `/settings` (the signed-in identity, its scopes and
+[notifications](#notifications) up to a test notification), the web app manifest, the
+icons and the service worker.
 
 Not implemented: the date range and To address filters of the list, sending, and any
 notification about mail.
@@ -40,7 +40,7 @@ to the web client:
 | Request | Answer |
 | --- | --- |
 | `/api/web/fn/…` | A TanStack Start server function. `GET` or `POST` only (`405 method_not_allowed`). `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and `X-Requested-With: XMLHttpRequest` are all required, and a `POST` also needs an `Origin` header that names the API origin (`403 cross_site_request`). `Cache-Control: no-store`. |
-| `/api/web/mail/<id>/html`, `…/image/<key>`, `…/inline/<index>`, `…/attachment/<index>` | A mail's cleaned HTML for its frame, its remote images, its attached images and its attachments: see [Mail HTML](#mail-html) and [Mail page](#mail-page). |
+| `/api/web/mail/<id>/html`, `…/image/<key>`, `…/inline/<index>`, `…/attachment/<index>`, `…/pdf/<index>` | A mail's cleaned HTML for its frame, its remote images, its attached images, its attachments and the bytes of its PDFs for PDF.js: see [Mail HTML](#mail-html) and [Mail page](#mail-page). |
 | another `/api/web/…` path | `404 not_found` |
 | not `GET` or `HEAD` | `405 method_not_allowed` |
 | a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable`. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
@@ -398,23 +398,54 @@ outcome.
   window, so the mail shows what it carries when it is opened (owner, 2026-12-11 15:07
   and 15:17 UTC: "添付ファイルはプレビュー出して", "メール本文開いたときに見えるように…
   押したら拡大されてほしい"). A tile's upper part is the image itself for a part fumi
-  can show as one, else a file icon with the name's extension (`PDF`); below are the
-  name (or "(no name)", at most two lines), the size in decimal units (`48 kB`) and a
-  download button. A part can be shown as an image when it is declared as PNG, JPEG
-  (also `image/jpg`, `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with
-  a name ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part,
-  is recorded at most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current
-  extraction. Its picture comes from `/api/web/mail/<id>/inline/<index>`, the route of
-  the images attached to the mail (see Attached images), which serves it only when its
-  first bytes are such an image: otherwise the route answers 404 and the tile shows the
-  file icon. The picture is shown whole and never larger than it is. A tap on it opens
-  it over the whole window, on black, as large as it fits, with its name, a download
-  button and a close button; Escape and Android's back gesture close it (a modal
-  `<dialog>`). Each download links to `/api/web/mail/<id>/attachment/<index>`, the
-  part's index in the extraction; without a current extraction, or for an entry recorded
-  without an index, a tile has no download button. On a tile with a file icon, a tap on
-  the icon downloads too. The links have no `download` attribute: the Worker's headers
-  make the browser save the file and the page stays (`src/mail-download.ts`).
+  can show as one, the first page of a PDF (see PDFs), else a file icon with the name's
+  extension (`XLSX`); below are the name (or "(no name)", at most two lines), the size
+  in decimal units (`48 kB`, and `· 2 pages` for a PDF) and a download button. A part
+  can be shown as an image when it is declared as PNG, JPEG (also `image/jpg`,
+  `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with a name ending in
+  `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part, is recorded at
+  most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current extraction.
+  Its picture comes from `/api/web/mail/<id>/inline/<index>`, the route of the images
+  attached to the mail (see Attached images), which serves it only when its first bytes
+  are such an image: otherwise the route answers 404 and the tile shows the file icon.
+  The picture is shown whole and never larger than it is. A tap on it opens it over the
+  whole window, on black, as large as it fits, with its name, a download button and a
+  close button; Escape and Android's back gesture close it (a modal `<dialog>`). Each
+  download links to `/api/web/mail/<id>/attachment/<index>`, the part's index in the
+  extraction; without a current extraction, or for an entry recorded without an index, a
+  tile has no download button. On a tile with a file icon, a tap on the icon downloads
+  too. The links have no `download` attribute: the Worker's headers make the browser
+  save the file and the page stays (`src/mail-download.ts`).
+- **PDFs.** Drawn in the page by [PDF.js](https://mozilla.github.io/pdf.js/)
+  (`pdfjs-dist`), as the owner chose on 2026-12-11 at 15:16 UTC over opening the
+  browser's own PDF viewer (which would show the sender's PDF as a document at fumi's
+  origin without a sandbox) and over images only. A part is drawn when it is declared as
+  `application/pdf` or `application/x-pdf`, or as `application/octet-stream` with a name
+  ending in `.pdf`, is not a body text part, is recorded at most 25 MiB
+  (`MAIL_PAGE_LIMITS.pdfBytes`) and belongs to the current extraction. The page loads
+  PDF.js only in the browser and only for such a mail (`web/pdf.ts`,
+  `web/pdf-view.tsx`); the Worker does not hold it. The page's script reads the bytes
+  from `/api/web/mail/<id>/pdf/<index>` and PDF.js parses them in its worker
+  (`/assets/pdf.worker.min-<hash>.mjs`) and draws each page on a canvas: the tile shows
+  page 1 inside its box, and a tap opens the pages one below the other over the window,
+  as wide as it allows up to 900 px, each drawn when it comes within 400 px of the
+  screen, at most 100 (`PDF_PAGES`; a longer PDF says how many are shown). A PDF PDF.js
+  cannot read (not a PDF, or one with a password) is shown as a file. PDF.js runs no
+  script of the PDF and keeps no links: this build has no scripting, its script engine
+  (`quickjs-eval.wasm`) is not copied, and nothing but the canvas reaches the page. Its
+  data files are copied by `vite.config.ts` from the package into
+  `/assets/pdfjs-<version>/` (CMaps, which Japanese PDFs that name a predefined CMap
+  need, the standard fonts, the JPEG 2000, JBIG2 and colour decoders as `.wasm`, and a
+  colour profile, with their licences), about 4 MB, read only when a PDF needs one.
+  Leaving the mail ends the reads and frees the documents. The route answers only `GET`
+  (405 otherwise) with `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and
+  `X-Requested-With: XMLHttpRequest`, a script's request that a link, frame, image,
+  embed or other site cannot send (403), under `mail:read` (403), for such a part (404
+  otherwise). It streams the stored bytes as `application/pdf` with
+  `Content-Disposition: attachment`,
+  `Content-Security-Policy: default-src 'none'; sandbox`, `nosniff`,
+  `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer` and
+  `Cache-Control: no-store`, so no browser shows it as a document.
 - **Hit targets.** Every link and button of the mail page is at least 44 × 44 CSS px
   (the back arrow, "Text only", the code's copy button, the download buttons), and the
   screens test checks it at phone and laptop size. The owner found the download control
@@ -642,7 +673,8 @@ A mail, as the server function returns it:
     "omitted": 0 },
   "html": false,
   "attachments": [{ "name": "report.pdf", "type": "application/pdf", "size": 48213,
-    "download": "/api/web/mail/mail_<id>/attachment/0", "image": null }]
+    "download": "/api/web/mail/mail_<id>/attachment/0", "image": null,
+    "pdf": "/api/web/mail/mail_<id>/pdf/0" }]
 }
 ```
 

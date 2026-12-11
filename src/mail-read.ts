@@ -1110,6 +1110,8 @@ export const MAIL_PAGE_LIMITS = {
   frameBytes: 4 * 1024 * 1024,
   /** An image part the frame shows in the mail (`cid:`) or the page shows as a preview. */
   inlineBytes: 16 * 1024 * 1024,
+  /** A PDF part the page draws with PDF.js: as large as a received mail can be. */
+  pdfBytes: 25 * 1024 * 1024,
 } as const;
 
 /** Image types the mail's HTML can show from its own parts, with names mail uses for them. */
@@ -1139,6 +1141,27 @@ const imagePart = (entry: Attachment) => {
     entry.representation !== "mime-body-text-part" &&
     typeof entry.size === "number" &&
     entry.size <= MAIL_PAGE_LIMITS.inlineBytes
+  );
+};
+/** File names of PDFs, for parts declared `application/octet-stream`. */
+const PDF_NAME = /\.pdf$/i;
+/**
+ * A part the page can draw as a PDF: declared as `application/pdf` (or the older
+ * `application/x-pdf`), or as `application/octet-stream` with a name ending in `.pdf`, no
+ * text part of the body, and not recorded as too large. PDF.js in the browser reads its
+ * bytes and draws nothing when they are no PDF.
+ */
+const pdfPart = (entry: Attachment) => {
+  const type = typeof entry.mimeType === "string" ? entry.mimeType.toLowerCase() : "";
+  return (
+    (type === "application/pdf" ||
+      type === "application/x-pdf" ||
+      (type === "application/octet-stream" &&
+        typeof entry.filename === "string" &&
+        PDF_NAME.test(entry.filename))) &&
+    entry.representation !== "mime-body-text-part" &&
+    typeof entry.size === "number" &&
+    entry.size <= MAIL_PAGE_LIMITS.pdfBytes
   );
 };
 /**
@@ -1175,6 +1198,8 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
       index: extractionCurrent(row) ? entry.index : null,
       /** The page can show it as an image (`/inline/<index>`). */
       image: extractionCurrent(row) && imagePart(entry),
+      /** The page can draw it as a PDF (`/pdf/<index>`). */
+      pdf: extractionCurrent(row) && pdfPart(entry),
       filename: entry.filename,
       mime_type: entry.mimeType,
       size: entry.size,
@@ -1293,19 +1318,43 @@ export async function readMailInline(
  * extraction or no such attachment, or its stored object is missing or not the size
  * recorded. `body` is null for `HEAD`, which opens no object body.
  */
-export async function readMailDownload(
+export function readMailDownload(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   id: string,
   index: number,
   head: boolean,
+) {
+  return readMailPart(env, principal, id, index, head, () => true);
+}
+
+/**
+ * One PDF attachment of a mail for the page to draw with PDF.js: as `readMailDownload`,
+ * for a part `pdfPart` accepts only.
+ */
+export function readMailPdf(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+) {
+  return readMailPart(env, principal, id, index, false, pdfPart);
+}
+
+async function readMailPart(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+  head: boolean,
+  accept: (entry: Attachment) => boolean,
 ): Promise<{ filename: string | null; size: number; body: ReadableStream | null } | null> {
   requireRead(principal);
   const row = await mailRow(env, id);
   if (!extractionCurrent(row)) return null;
   const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   const entry = entries.find((candidate) => candidate.index === index);
-  if (!entry || entry.representation === "mime-body-text-part") return null;
+  if (!entry || entry.representation === "mime-body-text-part" || !accept(entry)) return null;
   if (head) {
     const object = await env.MAIL_ARCHIVE.head(entry.key);
     return object?.size === entry.size
