@@ -120,8 +120,10 @@ so adopted routes do not retain a hidden Gmail dependency.
 
 ## Acceptance cases
 
-Requested OTP is handled once; unrelated OTP falls through; expired request is
-not accepted; two simultaneous offers cannot consume one request twice; a timeout
-after commit does not fall through; revoked adoption leaks no payload; version or
-digest mismatch is held for review; invalid rules cannot block the Gmail lane;
-plugin upgrade and rollback remain reproducible.
+Requested OTP is handled once; unrelated OTP falls through; expired request is not
+accepted; two simultaneous offers cannot consume one request twice; a timeout after
+commit does not fall through to rules or the classifier, and is notified as an owner
+failure once it is exhausted or 15 minutes old
+([owner failures](routing-dispatch.md#owner-failures)); revoked adoption leaks no
+payload; version or digest mismatch is held for review; invalid rules cannot block the
+Gmail lane; plugin upgrade and rollback remain reproducible.

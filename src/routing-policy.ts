@@ -8,6 +8,7 @@ import {
   sha256Hex as sha256,
 } from "./model-request.ts";
 import { htmlToText } from "./html-text.ts";
+import { OWNER_FAILED_CATEGORY } from "./routing.ts";
 import type { RoutingMetadata } from "./routing.ts";
 
 export const ROUTING_POLICY_KEY = "config/routing-policy-v1.json";
@@ -297,7 +298,8 @@ export async function resolveRoutingPolicy(
         else
           resolution = {
             outcome: decision.outcome,
-            category: decision.category,
+            // Only fumi marks an owner failure (ADR 0014).
+            category: decision.category === OWNER_FAILED_CATEGORY ? null : decision.category,
             urgent: decision.urgent,
             evidenceCode: `model_${decision.reasonCode}`,
           };

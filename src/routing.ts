@@ -51,13 +51,22 @@ const adoptionSchema = v.strictObject({
   timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
   onFailure: v.literal("hold"),
 });
+/** The category of an owner failure notification (ADR 0014). Only fumi sets it: no rule
+ * or classifier may, so a receiver can tell an owner failure from ordinary mail. */
+export const OWNER_FAILED_CATEGORY = "owner_failed";
+/** A notification category that a rule or the classifier may set. */
+export const routingCategorySchema = v.pipe(
+  v.string(),
+  // A pattern, not a check, so that the MCP tool schemas can carry it.
+  v.regex(/^(?!owner_failed$)[a-z][a-z0-9_-]{0,63}$/),
+);
 /** One ordinary rule, as the configuration validator reads it. */
 export const routingRuleSchema = v.strictObject({
   id: idSchema,
   priority: prioritySchema,
   match: matchSchema,
   outcome: outcomeSchema,
-  category: v.optional(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_-]{0,63}$/))),
+  category: v.optional(routingCategorySchema),
   urgent: v.optional(v.boolean()),
 });
 const configSchema = v.strictObject({
