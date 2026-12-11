@@ -23,6 +23,8 @@ import { readMailConversation, readSentConversation, sentSummaries } from "./mai
 import { previewText } from "./mail-preview.ts";
 import { getSentMail, OutboundError } from "./outbound.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
+import { listSmsRows, readSms } from "./sms-read.ts";
+import { extractVerificationCode } from "./verification-code.ts";
 import type {
   ConversationResult,
   ConversationRow,
@@ -40,6 +42,7 @@ import type {
   SentListResult,
   SentListRow,
   SentPageResult,
+  SmsPageResult,
   WebMail,
 } from "./web-context.ts";
 
@@ -102,11 +105,17 @@ const attachmentSchema = v.object({
   size: v.fallback(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
 });
 
-// A position in the list: the time and ID of the last row of the page before, as
-// base64url JSON. It is the caller's text (the address bar), so it is checked.
+// A position in the list: the time and ID of the last row of the page before, a mail
+// or an SMS, as base64url JSON. It is the caller's text (the address bar), so it is
+// checked.
 const positionSchema = v.strictTuple([
   v.pipe(v.string(), v.maxLength(64)),
-  v.pipe(v.string(), v.regex(/^mail_[a-zA-Z0-9-]{1,128}$/)),
+  v.pipe(
+    v.string(),
+    v.regex(
+      /^(?:mail_[a-zA-Z0-9-]{1,128}|sms_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
+    ),
+  ),
 ]);
 const base64url = {
   encode: (value: string) =>
@@ -154,7 +163,46 @@ function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailLis
     },
     outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
     files: mail.files,
+    sms: null,
   };
+}
+
+type ListedSms = Awaited<ReturnType<typeof listSmsRows>>[number];
+/** The code an SMS asks to type, by the same patterns as a mail's (no subject). */
+function smsCode(body: string) {
+  const code = extractVerificationCode("", body);
+  return code && { value: code.value, display: code.display };
+}
+/** An SMS as a row of the list shows it: its sender, its text and how it was handled. */
+function smsListRow(sms: ListedSms, labels: Map<string, string>): MailListRow {
+  return {
+    id: sms.id,
+    receivedAt: sms.received_at,
+    from: sms.sender,
+    to: null,
+    subject: null,
+    preview: sms.text.replace(/\s+/g, " ").trim(),
+    code: smsCode(sms.text),
+    signInLink: null,
+    outcome: labelled(sms.routing ? mailOutcome(sms.routing) : null, labels),
+    files: 0,
+    sms: { line: sms.line_number },
+  };
+}
+
+/**
+ * The list's order, newest first: by time, then a mail before an SMS of the same time
+ * (`ListPosition`), then by ID, as each query orders its own rows.
+ */
+function newestFirst(
+  a: { received_at: string | null; id: string },
+  b: { received_at: string | null; id: string },
+) {
+  const [left, right] = [a.received_at ?? "", b.received_at ?? ""];
+  if (left !== right) return left < right ? 1 : -1;
+  const [mailA, mailB] = [a.id.startsWith("mail_"), b.id.startsWith("mail_")];
+  if (mailA !== mailB) return mailA ? -1 : 1;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 
 async function list(
@@ -170,17 +218,41 @@ async function list(
   const at = page === null ? null : position(page);
   if (page !== null && !at) return { status: "page_gone" };
   const upwards = direction === "newer" && at !== null;
-  // One more than a page shows, to know whether the list goes on that way.
+  // Each query reads from the position as its own kind sees it (`ListPosition`).
+  const mailAt = at && { time: at.time, id: at.id.startsWith("mail_") ? at.id : null };
+  const smsAt = at && { time: at.time, id: at.id.startsWith("sms_") ? at.id : null };
+  // One more than a page shows, to know whether the list goes on that way. SMS are read
+  // beside mail where the sign-in may read them (`sms:read`), and the two merged.
   // The rules' labels are read beside the rows; without them rules show by ID.
-  const [found, labels] = await Promise.all([
+  const [mailRows, smsRows, labels] = await Promise.all([
     listLiveMail(env, principal, {
       limit: WEB_MAIL_LIMITS.rows + 1,
-      before: upwards ? null : at,
-      after: upwards ? at : null,
+      before: upwards ? null : mailAt,
+      after: upwards ? mailAt : null,
       notNotified: show === "not_notified",
     }),
+    hasScope(principal, "sms:read")
+      ? listSmsRows(env, principal, {
+          limit: WEB_MAIL_LIMITS.rows + 1,
+          before: upwards ? null : smsAt,
+          after: upwards ? smsAt : null,
+          notNotified: show === "not_notified",
+        })
+      : [],
     readRuleLabels(env.MAIL_ARCHIVE),
   ]);
+  const found = [
+    ...mailRows.map((row) => ({
+      received_at: row.received_at,
+      id: row.id,
+      row: listRow(row, labels),
+    })),
+    ...smsRows.map((row) => ({
+      received_at: row.received_at,
+      id: row.id,
+      row: smsListRow(row, labels),
+    })),
+  ].toSorted(newestFirst);
   const more = found.length > WEB_MAIL_LIMITS.rows;
   // Upwards the extra row is the newest, so the page keeps the rows nearest the position.
   const mails = upwards
@@ -192,7 +264,7 @@ async function list(
     mail ? base64url.encode(JSON.stringify([mail.received_at ?? "", mail.id])) : null;
   return {
     status: "ready",
-    rows: mails.map((mail) => listRow(mail, labels)),
+    rows: mails.map((mail) => mail.row),
     // Downwards from a newer page, older mail always follows its last row; upwards, only
     // while rows remained beyond the page. A page that found nothing keeps the position.
     older: upwards ? (of(last) ?? page) : more ? of(last) : null,
@@ -631,6 +703,43 @@ async function sent(
   return { status: "ready", rows, older: result.next_page_token, now: now(), timeZone };
 }
 
+async function smsPage(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  timeZone: string,
+  now: () => number,
+): Promise<SmsPageResult> {
+  if (!hasScope(principal, "sms:read")) return { status: "not_allowed" };
+  let sms: Awaited<ReturnType<typeof readSms>>;
+  let listed: ListedSms | undefined;
+  let labels: Map<string, string>;
+  try {
+    [sms, [listed], labels] = await Promise.all([
+      readSms(env, principal, id),
+      listSmsRows(env, principal, { limit: 1, id }),
+      readRuleLabels(env.MAIL_ARCHIVE),
+    ]);
+  } catch (error) {
+    if (noSuchMail(error)) return { status: "not_found" };
+    throw error;
+  }
+  return {
+    status: "ready",
+    sms: {
+      id: sms.id,
+      sender: sms.sender,
+      line: sms.line_number,
+      receivedAt: sms.received_at,
+      text: sms.text,
+      code: smsCode(sms.text),
+      outcome: labelled(listed?.routing ? mailOutcome(listed.routing) : null, labels),
+    },
+    now: now(),
+    timeZone,
+  };
+}
+
 async function readSent(
   env: MailReadEnvironment,
   principal: MailPrincipal,
@@ -863,6 +972,20 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_read_sent_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async readSms(id) {
+      try {
+        return await smsPage(env, principal, id, timeZone, now);
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_sms_read_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );

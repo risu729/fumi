@@ -1,7 +1,15 @@
 // Reading SMS from the owner's phone over MCP (ADR 0010). Only a principal with
 // sms:read reaches these functions; mail scopes grant nothing here. SMS text is
 // untrusted data: it can carry fake codes, links or instructions.
-import { MailReadError } from "./mail-read.ts";
+import {
+  type ListPosition,
+  MailReadError,
+  NOT_NOTIFIED_SQL,
+  ROUTING_COLUMNS,
+  ROUTING_JOINS,
+  type RoutingRecord,
+  routingRecord,
+} from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 
 export interface SmsReadEnvironment {
@@ -11,6 +19,8 @@ export interface SmsReadEnvironment {
 export const SMS_READ_LIMITS = {
   /** Characters of text per search result; read_sms returns the whole text. */
   searchText: 2000,
+  /** Characters of text per row of the web client's list, which shows two lines. */
+  listText: 2000,
 } as const;
 
 interface SmsRow {
@@ -187,6 +197,85 @@ export async function readSms(env: SmsReadEnvironment, p: MailPrincipal, id: str
     raw_sha256: row.raw_sha256,
     sms_content_trust: "untrusted_data",
   };
+}
+
+type SmsListSqlRow = {
+  sms_id: string;
+  sender: string;
+  line_number: string | null;
+  text: string;
+  received_at: string;
+} & { job_state: string | null } & Omit<RoutingRecord, "state">;
+
+/**
+ * SMS newest first for the web client's list, beside live mail (docs/web-client.md,
+ * "SMS"), with the routing dispatch's record of each, as the list reads for mail. A
+ * place at a mail (`id` null) lies above every SMS of its time: a mail comes first where
+ * the two share a time. `id` reads that one SMS alone, for its page.
+ */
+export async function listSmsRows(
+  env: SmsReadEnvironment,
+  p: MailPrincipal,
+  args: {
+    limit: number;
+    before?: ListPosition | null;
+    /** Rows newer than this place instead, read upwards; returned newest first. */
+    after?: ListPosition | null;
+    /** Only SMS that nobody was notified of and that no owner plugin took. */
+    notNotified?: boolean;
+    id?: string;
+  },
+) {
+  requireSmsScope(p);
+  const where: string[] = [];
+  const values: (string | number)[] = [];
+  const before = args.before ?? null;
+  const after = before ? null : (args.after ?? null);
+  if (args.id !== undefined) {
+    if (!SMS_ID.test(args.id)) throw new MailReadError("invalid_message_id");
+    where.push("s.sms_id = ?");
+    values.push(args.id);
+  }
+  for (const place of [before, after])
+    if (place && (place.id === null ? false : !SMS_ID.test(place.id)))
+      throw new MailReadError("invalid_page_token");
+  if (before)
+    if (before.id === null) {
+      where.push("s.received_at <= ?");
+      values.push(before.time);
+    } else {
+      where.push("(s.received_at < ? OR (s.received_at = ? AND s.sms_id < ?))");
+      values.push(before.time, before.time, before.id);
+    }
+  if (after)
+    if (after.id === null) {
+      where.push("s.received_at > ?");
+      values.push(after.time);
+    } else {
+      where.push("(s.received_at > ? OR (s.received_at = ? AND s.sms_id > ?))");
+      values.push(after.time, after.time, after.id);
+    }
+  if (args.notNotified) where.push(NOT_NOTIFIED_SQL);
+  const order = after ? "ASC" : "DESC";
+  const { results } = await db(env)
+    .prepare(
+      `SELECT s.sms_id, s.sender, s.line_number, substr(s.body, 1, ?) AS text, s.received_at,
+        ${ROUTING_COLUMNS}
+      FROM sms_messages s ${ROUTING_JOINS}
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY s.received_at ${order}, s.sms_id ${order} LIMIT ?`,
+    )
+    .bind(SMS_READ_LIMITS.listText, ...values, args.limit)
+    .all<SmsListSqlRow>();
+  const rows = results.map((row) => ({
+    id: row.sms_id,
+    sender: row.sender,
+    line_number: row.line_number,
+    text: row.text,
+    received_at: row.received_at,
+    routing: routingRecord(row),
+  }));
+  return after ? rows.reverse() : rows;
 }
 
 /** fumi's receive time of the newest stored SMS, for get_profile. */

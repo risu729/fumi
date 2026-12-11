@@ -10,9 +10,10 @@ Terraform once HCP Terraform is back. The work items are in
 [the roadmap](roadmap.md#phase-2e-sms-from-the-owners-phone).
 
 fumi receives every SMS that reaches the owner's phone, on any of its lines, from
-[SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway) on the
-owner's phone and keeps it as its own record type, separate from mail. Agents read it
-over MCP with the `sms:read` scope.
+[SMS Gateway for Android](https://github.com/capcom6/android-sms-gateway) on the owner's
+phone and keeps it as its own record type, separate from mail. Agents read it over MCP
+with the `sms:read` scope. The web client shows it among the mail of its list, with a
+page for each SMS, to a sign-in with `sms:read` ([web client](web-client.md#sms)).
 
 ## Flow
 

@@ -40,7 +40,8 @@ const access = await syntheticAccess(
   {
     "user:synthetic": {
       // mail:routing shows a mail page's "How fumi handled it" with the rule's expression.
-      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing"],
+      // sms:read shows SMS in the list, once the visit's last steps store one.
+      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "sms:read"],
       fromAddresses: [],
     },
   },
@@ -1934,6 +1935,50 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await page.getByText("Sent to 0 of 0 devices.").waitFor();
   await page.getByText("0 devices registered.").waitFor();
+  // An SMS from the owner's phone shows among the mail, newest here, and opens its page;
+  // it is taken away again for the next visit.
+  const smsId = "sms_5f1e0c1a-7d1b-4c3e-9a2b-0c4d5e6f7a8b";
+  await catalog
+    .prepare(
+      `INSERT INTO sms_messages (sms_id, device_id, envelope_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_key, raw_sha256)
+       VALUES (?, 'synthetic-device', 'synthetic-envelope', 'synthetic-message', 'SyntheticBank', NULL, 1, '+817000000000', ?, ?, ?, 'sms/synthetic/raw.json', ?)`,
+    )
+    .bind(
+      smsId,
+      "Your verification code is 482913.\nDo not share it with anyone.",
+      new Date().toISOString(),
+      new Date().toISOString(),
+      "a".repeat(64),
+    )
+    .run();
+  await page.getByRole("link", { name: "Mail" }).click();
+  const smsRow = page.getByRole("link", { name: /^SMS from SyntheticBank, / });
+  await smsRow.waitFor();
+  assert.equal(await smsRow.getAttribute("href"), `/sms/${smsId}`, name);
+  assert.equal(
+    await page
+      .locator(`li[data-mail="${smsId}"]`)
+      .getByRole("button", { name: "Copy code 482913" })
+      .count(),
+    1,
+    name,
+  );
+  await shot("sms-row");
+  await page
+    .locator(`li[data-mail="${smsId}"]`)
+    .getByText("Do not share it", { exact: false })
+    .click();
+  await page.getByRole("heading", { name: /^SMS from SyntheticBank/ }).waitFor();
+  assert.equal(new URL(page.url()).pathname, `/sms/${smsId}`, name);
+  assert.equal(await page.title(), "SMS from SyntheticBank · fumi", name);
+  await page.getByText("+817000000000").waitFor();
+  await page.getByText("Do not share it with anyone.", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Copy code 482913" }).waitFor();
+  await shot("sms-page");
+  await page.getByRole("link", { name: "Back to the mail list" }).click();
+  await smsRow.waitFor();
+  assert.equal(new URL(page.url()).pathname, "/", name);
+  await catalog.prepare("DELETE FROM sms_messages").run();
   // Before the context closes: closing ends a request still on its way, such as the
   // router reading ahead for a link the pointer passed over.
   assert.deepEqual(problems, [], name);

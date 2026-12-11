@@ -10,7 +10,8 @@ is implemented. The order of the remaining work is in the
 
 Implemented: the build, the [mail list](#mail-list) at `/`, [search](#search) at
 `/search`, the [sent list](#sent) at `/sent` with a page for each mail sent through fumi
-at `/sent/<id>`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a
+at `/sent/<id>`, [SMS](#sms) among the list's rows with a page for each at
+`/sms/<id>`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a
 frame that runs no scripts (its remote images loaded through fumi, and the images
 attached to it), or its text, and its attachments as tiles that show images and PDFs and
 download every file, the settings screen at `/settings` (the signed-in identity, its
@@ -232,7 +233,7 @@ A row, as the server function returns it:
   "Loading…": an end of the list that is being read shows a turning icon, with its words
   kept for a screen reader. Sent is a place of the app beside Mail and Settings. The
   [filters](#filters) are chips under that line and a sheet, with From and To
-  suggestions. SMS rows are a later change.
+  suggestions. [SMS](#sms) lie among the rows, by time.
 - **Failures.** When the Worker cannot read the list, the screen says "Mail could not be
   loaded." with a "Try again" link that loads the page anew, and the log has
   `web_mail_list_failed` with the error's name. The error itself is not thrown to the
@@ -480,6 +481,41 @@ address says what is shown, and the MCP tools take the same query
 - **Later.** The other outcomes of "How fumi handled it" (Notified, Handled by an
   owner, Held, Failed), "Has: Code" and the Mail and SMS type are later changes; they
   need the search to know them.
+
+## SMS
+
+The owner asked on 2026-12-11 at 16:25 UTC to narrow the list to SMS
+("smsに絞るとかできるように"), and approved design E with its type filter (Mail and SMS,
+Mail, SMS) at 17:34 UTC. So the list holds the SMS from the owner's phone
+([SMS](sms.md)) among the mail, newest first, for a sign-in with `sms:read` beside
+`mail:read`; a sign-in without it sees mail alone, and `/sms/<id>` says "This sign-in
+may not read SMS." The type filter is a later change.
+
+- **Rows.** `listSmsRows` in `src/sms-read.ts` reads them as `listLiveMail` reads mail,
+  with the routing dispatch's record of each (an SMS is routed as mail is,
+  [routing dispatch](routing-dispatch.md#sms)), and `src/web-mail.ts` merges the two.
+  A row is a `MailListRow` with `sms: { line }` (the owner's number of the line it came
+  to, or null), the sender as the phone reported it in `from`, its first 2,000
+  characters with runs of white space as one space in `preview`, the code the
+  [verification code](verification-codes.md) patterns find in its text, and its
+  outcome; it has no subject, To, attachments or sign-in link.
+- **Look.** A speech-bubble icon (its tooltip "SMS") before the sender, its text in two
+  lines where a mail has its subject, and why below it. Anyone can send an SMS that
+  shows any number or name, so the sender opens no sheet, and the outcome icon is a
+  tooltip, not a button: a tap anywhere on the row but the copy chip opens the SMS's
+  page. The link starts with "SMS from", the sender and the time for a screen reader.
+- **Order and pages.** Newest first by fumi's receive time; where a mail and an SMS
+  have the same time, the mail comes first, then by ID. A position names a row of
+  either kind (`["<time>", "sms_<uuid>"]`); read from an SMS, the mail query starts
+  below every mail of that time, and read from a mail, the SMS query starts above
+  every SMS of it. Each query reads 51 rows from the position and the merged page keeps
+  50. `?show=not-notified` leaves out notified SMS as it does notified mail.
+- **Page.** `/sms/<id>` (`web/routes/sms.$id.tsx`, server function `getSms`, `readSms`
+  of `WebMail`): the sender, the time, "To" and the line, how fumi handled it, the code
+  with its copy button, the whole text as text, and the `sms_<uuid>` that `read_sms`
+  takes, with a copy button. A failure is logged as `web_sms_read_failed` with the
+  error's name.
+- **Search.** SMS are not searched yet: [search](#search) finds mail alone.
 
 ## Search
 

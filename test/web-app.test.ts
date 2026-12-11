@@ -11,7 +11,7 @@ import { sendTestPush } from "../web/push.ts";
 import { NO_FILTERS, daysBefore, readQuery, withTyped, writeQuery } from "../web/search-query.ts";
 import { getSession } from "../web/session.ts";
 import { suggestionsFor } from "../web/suggestions.ts";
-import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
+import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
 const origin = "https://mail.example.invalid";
 const issuer = "https://synthetic.cloudflareaccess.com";
@@ -30,6 +30,7 @@ const settings = {
   ACCESS_AUDIENCE: "synthetic-app",
   MAIL_GRANTS: JSON.stringify({
     "user:reader": { scopes: ["mail:read"], fromAddresses: [] },
+    "user:texts": { scopes: ["mail:read", "sms:read"], fromAddresses: [] },
     "user:events": { scopes: ["mail:events"], fromAddresses: [] },
     [`user:${hostile}`]: { scopes: ["mail:read"], fromAddresses: [] },
   }),
@@ -57,7 +58,7 @@ beforeAll(async () => {
     return Response.json({ keys: [jwk] });
   });
   await Promise.all(
-    ["reader", "events", hostile].map(async (sub) => {
+    ["reader", "texts", "events", hostile].map(async (sub) => {
       tokens[sub] = await new SignJWT({ type: "app", sub })
         .setProtectedHeader({ alg: "RS256", kid: "synthetic-key" })
         .setIssuer(issuer)
@@ -178,6 +179,62 @@ describe("web client", () => {
     const again = await send("/settings", { as: "reader" });
     expect(again.response.headers.get("content-security-policy")).not.toBe(policy);
     expect(again.text).toContain("user:reader");
+  });
+
+  it("shows SMS in the list and on their page to a sign-in that may read them, as text", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const markup = '"><img/src=x/onerror=alert(1)><script>alert(2)</script>';
+    await insertMail(env.MAIL_CATALOG, "synthetic-beside", {
+      receivedAt: "2026-12-11T05:00:00.000Z",
+    });
+    const [sms] = await insertSms(env.MAIL_CATALOG, [
+      {
+        at: "2026-12-11T06:00:00.000Z",
+        sender: `Bank${markup}`,
+        body: `Your verification code is 482913. ${markup}`,
+        line: "+817000000000",
+      },
+    ]);
+    await insertOutcome(env.MAIL_CATALOG, sms!.rawKey, {
+      state: "ignored",
+      failureCode: "model_policy_exclusion",
+    });
+    const { response, text } = await send("/", { as: "texts" });
+    expect(response.status).toBe(200);
+    const row = new RegExp(`<li data-mail="${sms!.id}".*?</li>`, "s").exec(text)![0];
+    // The row opens the SMS's page; its sender opens no sheet, and the link says it.
+    expect(row).toContain(`href="/sms/${sms!.id}"`);
+    expect(row).not.toContain("about the sender");
+    expect(row).toContain(
+      '<span class="sr-only">SMS from Bank&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, 11 Dec 2026, 06:00: </span>',
+    );
+    expect(row).toContain('aria-label="Copy code 482913"');
+    expect(row).toContain(
+      '<span class="block truncate text-sm font-medium text-muted">policy exclusion</span>',
+    );
+    expect(text).not.toContain("<img/src=x");
+    expect(text).not.toContain("<script>alert");
+    // Mail around it stays a mail's row.
+    expect(text).toContain('href="/m/mail_synthetic-beside"');
+    // A sign-in that may not read SMS sees mail alone, and no SMS page.
+    const mailOnly = await send("/", { as: "reader" });
+    expect(mailOnly.text).not.toContain(sms!.id);
+    expect((await send(`/sms/${sms!.id}`, { as: "reader" })).text).toContain(
+      "This sign-in may not read SMS.",
+    );
+    // The page: the sender, the line, the outcome, the code and the whole text, as text.
+    const page = await send(`/sms/${sms!.id}`, { as: "texts" });
+    expect(page.response.status).toBe(200);
+    expect(page.text).toContain('<span class="sr-only">SMS from </span>Bank&quot;&gt;&lt;img');
+    expect(page.text).toContain('<span class="text-muted">To </span>+817000000000');
+    expect(page.text).toContain("Your verification code is 482913. &quot;&gt;&lt;img");
+    expect(page.text).toContain('aria-label="Copy code 482913"');
+    expect(page.text).toContain(`<code class="font-mono">${sms!.id}</code>`);
+    expect(page.text).not.toContain("<img/src=x");
+    expect(page.text).not.toContain("<script>alert");
+    expect((await send(`/sms/sms_${crypto.randomUUID()}`, { as: "texts" })).text).toContain(
+      "There is no such SMS.",
+    );
   });
 
   it("renders the mail list on the Worker, a mail's own text only as text", async () => {

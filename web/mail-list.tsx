@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
+import MessageSquareText from "lucide-react/icons/message-square-text";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
 import { useState } from "react";
@@ -71,7 +72,17 @@ function Row(props: {
       data-mail={mail.id}
       className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 border-b border-line py-2 pr-3 pl-2 last:border-b-0 hover:bg-hover"
     >
-      {result ? (
+      {result && mail.sms ? (
+        // An SMS has no sheets yet: its icon is a tooltip, and a tap opens its page.
+        <span className={`row-span-3 flex justify-center pt-0.5 ${tone}`}>
+          <Glyph
+            icon={result.icon}
+            word={reason ? `${result.word} · ${reason}` : result.word}
+            size={17}
+            className="pointer-fine:z-[1]"
+          />
+        </span>
+      ) : result ? (
         // The whole left edge of the row, above the link's cover: a tap opens how fumi
         // handled the mail (owner, 2026-12-11 16:05 UTC: details behind the icons).
         <button
@@ -93,16 +104,30 @@ function Row(props: {
         </span>
       )}
       <span className="flex min-w-0 items-center gap-1.5">
-        {/* Above the link's cover: a tap opens who sent the mail and how it arrived. */}
-        <button
-          type="button"
-          onClick={() => props.onDetails("sender")}
-          aria-haspopup="dialog"
-          aria-label={`${mail.from ?? "Unknown sender"}, about the sender`}
-          className="relative z-[1] -my-1.5 -ml-1.5 min-w-0 truncate rounded-md px-1.5 py-1.5 text-left text-[15px] font-semibold hover:bg-black/5 dark:hover:bg-white/5"
-        >
-          {mail.from ?? "Unknown sender"}
-        </button>
+        {mail.sms ? (
+          // The sender as the phone reported it, which anyone can choose: no sheet. The
+          // link says it, with "SMS", for a screen reader.
+          <span
+            aria-hidden="true"
+            className="flex min-w-0 items-center gap-1 py-px text-[15px] font-semibold"
+          >
+            <span title="SMS" className="shrink-0 text-muted">
+              <MessageSquareText size={15} strokeWidth={1.8} />
+            </span>
+            <span className="truncate">{mail.from ?? "Unknown sender"}</span>
+          </span>
+        ) : (
+          /* Above the link's cover: a tap opens who sent the mail and how it arrived. */
+          <button
+            type="button"
+            onClick={() => props.onDetails("sender")}
+            aria-haspopup="dialog"
+            aria-label={`${mail.from ?? "Unknown sender"}, about the sender`}
+            className="relative z-[1] -my-1.5 -ml-1.5 min-w-0 truncate rounded-md px-1.5 py-1.5 text-left text-[15px] font-semibold hover:bg-black/5 dark:hover:bg-white/5"
+          >
+            {mail.from ?? "Unknown sender"}
+          </button>
+        )}
         {mail.files > 0 ? (
           // Beside the time, as mail apps show it; the link says it for a screen reader.
           <span
@@ -126,7 +151,7 @@ function Row(props: {
         ) : null}
       </span>
       <Link
-        to="/m/$id"
+        to={mail.sms ? "/sms/$id" : "/m/$id"}
         params={{ id: mail.id }}
         className="block min-w-0 after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent"
       >
@@ -134,7 +159,9 @@ function Row(props: {
             sender's button; the link still says them for a screen reader. */}
         <span className="sr-only">
           {`${[
-            mail.from ?? "Unknown sender",
+            mail.sms
+              ? `SMS from ${mail.from ?? "an unknown sender"}`
+              : (mail.from ?? "Unknown sender"),
             mail.files === 0
               ? null
               : mail.files === 1
@@ -146,10 +173,22 @@ function Row(props: {
             .join(", ")}: `}
         </span>
         {/* Room on the right for the code's chip, which lies over the row's link. */}
-        <span className={`block truncate ${mail.code ? "pr-36" : ""}`}>
-          {mail.subject || "(no subject)"}
-        </span>
-        {mail.excerpt ? (
+        {mail.sms ? (
+          // An SMS has no subject: its text takes two lines, and why below it.
+          <>
+            <span className={`line-clamp-2 ${mail.code ? "pr-36" : ""}`}>
+              {mail.preview || "(no text)"}
+            </span>
+            {reason ? (
+              <span className={`block truncate text-sm font-medium ${tone}`}>{reason}</span>
+            ) : null}
+          </>
+        ) : (
+          <span className={`block truncate ${mail.code ? "pr-36" : ""}`}>
+            {mail.subject || "(no subject)"}
+          </span>
+        )}
+        {mail.sms ? null : mail.excerpt ? (
           // Where the words were found, in place of the first characters of the body.
           <span className="line-clamp-2 text-sm text-muted">
             <Marked text={mail.excerpt.replace(/\s+/g, " ")} words={props.words} />
