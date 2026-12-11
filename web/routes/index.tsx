@@ -439,29 +439,33 @@ function List({ listKey }: { listKey: string }) {
             that works before the page's script runs; the script then moves within the
             app. */}
         <header className="sticky top-0 z-[2] bg-page px-2 pt-2 pb-1">
-          <search>
-            <form
-              action="/search"
-              method="get"
-              className="flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 focus-within:border-accent"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const value = new FormData(event.currentTarget).get("q");
-                const next = typeof value === "string" ? value.trim() : "";
-                void navigate({ to: "/search", search: next === "" ? {} : { q: next } });
-              }}
-            >
-              <SearchIcon aria-hidden="true" size={17} strokeWidth={1.8} className="text-muted" />
-              <input
-                type="search"
-                name="q"
-                aria-label="Search mail"
-                placeholder="Search mail"
-                enterKeyHint="search"
-                className="min-w-0 flex-1 bg-transparent py-2.5 text-base outline-none placeholder:text-muted"
-              />
-            </form>
-          </search>
+          {/* The app's icon at the top left (owner, 2026-12-11 17:34 UTC), then the box. */}
+          <div className="flex items-center gap-2">
+            <img src="/icon.svg" alt="fumi" width={28} height={28} className="shrink-0" />
+            <search className="min-w-0 flex-1">
+              <form
+                action="/search"
+                method="get"
+                className="flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 focus-within:border-accent"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const value = new FormData(event.currentTarget).get("q");
+                  const next = typeof value === "string" ? value.trim() : "";
+                  void navigate({ to: "/search", search: next === "" ? {} : { q: next } });
+                }}
+              >
+                <SearchIcon aria-hidden="true" size={17} strokeWidth={1.8} className="text-muted" />
+                <input
+                  type="search"
+                  name="q"
+                  aria-label="Search mail"
+                  placeholder="Search mail"
+                  enterKeyHint="search"
+                  className="min-w-0 flex-1 bg-transparent py-2.5 text-base outline-none placeholder:text-muted"
+                />
+              </form>
+            </search>
+          </div>
           {shown ? (
             <Updated
               time={shown.now}

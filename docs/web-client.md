@@ -189,7 +189,9 @@ A row, as the server function returns it:
   search box across the full width, "Not notified" not shown by default, filters shared
   with the search, From and To suggestions while typing, an SMS filter). The rows lie in
   one bordered panel on a grey ground with hairlines between them. The top of the screen
-  is the search box, a `GET` form to `/search`, and under it "Updated 12 s ago" with a
+  is the app's icon (the mizuhiki knot, at the left, as the owner asked on 2026-12-11 at
+  17:34 UTC: "アイコンを左上か右上に入れよう") and the search box, a `GET` form to
+  `/search`, and under it "Updated 12 s ago" with a
   refresh icon that turns while a read runs; it counts in the browser ("12 s", then "4
   min", then the clock time after an hour), and the Worker writes the clock time of its
   read ("Updated 16:32"). The icon is also a 44 px button, "Update now", for a keyboard

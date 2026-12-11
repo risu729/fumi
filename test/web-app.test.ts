@@ -256,6 +256,7 @@ describe("web client", () => {
     // script, and when the list was read; no heading and no Refresh button.
     expect(text).toContain('action="/search" method="get"');
     expect(text).toContain('aria-label="Search mail"');
+    expect(text).toContain('<img src="/icon.svg" alt="fumi" width="28" height="28"');
     expect(text).toMatch(/<output><\/output><span>Updated \d\d:\d\d<\/span>/);
     expect(text).toContain('aria-label="Update now"');
     expect(text).toContain("data-pull");
