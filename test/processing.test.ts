@@ -17,6 +17,8 @@ import {
   completeProcessing,
   failProcessing,
   parseProcessingParams,
+  dispatchProcessingJobs,
+  PROCESSING_LOCATION_HINT,
 } from "../src/processing-jobs.ts";
 import { reconcileArchive, indexArchiveSource } from "../src/reconcile.ts";
 import { commitPage, readCheckpoint } from "../src/catalog.ts";
@@ -200,10 +202,82 @@ describe("mail processing Workflows in workerd", () => {
     const binding = { createBatch: vi.fn().mockRejectedValue(new Error("offline")), get: vi.fn() };
     expect(await repairProcessing(env.MAIL_CATALOG, binding, now)).toMatchObject({ deferred: 10 });
     expect(await repairProcessing(env.MAIL_CATALOG, binding, now)).toMatchObject({ deferred: 1 });
-    expect(binding.createBatch).toHaveBeenCalledTimes(11);
+    // Each source: one call with the location hint, one without after the first threw.
+    expect(binding.createBatch).toHaveBeenCalledTimes(22);
     expect(
       new Set(binding.createBatch.mock.calls.map(([options]) => options.instances[0].id)).size,
     ).toBe(11);
+  });
+
+  it("asks each processing instance to run in APAC", async () => {
+    const source = await putSource();
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    const create = vi.spyOn(env.MAIL_PROCESSING, "createBatch");
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]?.[0]).toEqual({
+      instances: [
+        {
+          id: source.instanceId,
+          params: { rawKey: source.key, pipelineVersion: PIPELINE_VERSION, attempt: 0 },
+          locationHint: PROCESSING_LOCATION_HINT,
+        },
+      ],
+    });
+    await instance.waitForStatus("complete");
+    expect(await job(source.key)).toMatchObject({ state: "complete", failure_code: null });
+  });
+
+  it("creates an instance refused with the hint again without it", async () => {
+    const keys = Array.from(
+      { length: 3 },
+      () => `ingest/2026-11-10/${crypto.randomUUID()}/raw.eml`,
+    );
+    const now = Date.now();
+    await env.MAIL_CATALOG.batch(
+      keys.map((key) =>
+        env.MAIL_CATALOG.prepare(
+          `INSERT INTO processing_jobs (raw_key, pipeline_version, instance_id, state, created_at, updated_at, next_check_at)
+       VALUES (?, ?, ?, 'pending', ?, ?, 0)`,
+        ).bind(key, PIPELINE_VERSION, processingInstanceId(key), now, now),
+      ),
+    );
+    const ids = keys.map((key) => processingInstanceId(key));
+    const binding = {
+      createBatch: vi
+        .fn()
+        // The hinted call: the first is created, the second already exists, the third is
+        // refused for another reason.
+        .mockImplementationOnce(async ({ instances }) => ({
+          created: [{ id: instances[0].id }],
+          errors: [
+            { index: 1, id: instances[1].id, code: 10405, message: "exists" },
+            { index: 2, id: instances[2].id, code: 10001, message: "refused" },
+          ],
+        }))
+        // The retry finds it created after all; its index 0 is the caller's index 2.
+        .mockImplementationOnce(async () => ({
+          created: [],
+          errors: [{ index: 0, code: 10405, message: "exists" }],
+        })),
+      get: vi.fn(),
+    };
+    expect(await dispatchProcessingJobs(env.MAIL_CATALOG, binding, keys, now)).toEqual({
+      claimed: 3,
+      acknowledged: 3,
+    });
+    expect(binding.createBatch).toHaveBeenCalledTimes(2);
+    const [hinted, plain] = binding.createBatch.mock.calls.map(([options]) => options.instances);
+    expect(new Set(hinted.map((instance: { id: string }) => instance.id))).toEqual(new Set(ids));
+    expect(
+      hinted.every(
+        (instance: { locationHint?: string }) => instance.locationHint === PROCESSING_LOCATION_HINT,
+      ),
+    ).toBe(true);
+    // Only the refused instance, without the hint.
+    expect(plain).toEqual([{ id: hinted[2].id, params: hinted[2].params }]);
+    for (const row of await Promise.all(keys.map(job)))
+      expect(row).toMatchObject({ failure_code: null, dispatched_at: now });
   });
 
   it("accepts a duplicate response without its optional id", async () => {
@@ -486,7 +560,9 @@ describe("mail processing Workflows in workerd", () => {
       .mockImplementationOnce(async (options) => {
         await create(options);
         throw new Error("Synthetic lost response");
-      });
+      })
+      // The retry without the location hint is lost too, so the job stays unacknowledged.
+      .mockRejectedValueOnce(new Error("Synthetic lost response"));
     await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key, now);
     await instance.waitForStatus("complete");
     await repairProcessing(
@@ -494,17 +570,42 @@ describe("mail processing Workflows in workerd", () => {
       env.MAIL_PROCESSING,
       now + PROCESSING_CHECK_INTERVAL_MS,
     );
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledTimes(2);
     expect(await job(source.key)).toMatchObject({ state: "complete", failure_code: null });
+  });
+
+  it("acknowledges a created instance whose hinted response was lost on the retry", async () => {
+    const source = await putSource();
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    const create = env.MAIL_PROCESSING.createBatch.bind(env.MAIL_PROCESSING);
+    const spy = vi
+      .spyOn(env.MAIL_PROCESSING, "createBatch")
+      .mockImplementationOnce(async (options) => {
+        await create(options);
+        throw new Error("Synthetic lost response");
+      });
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    // The retry without the hint answers 10405 for the instance the first call created.
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls[1]?.[0]).toEqual({
+      instances: [{ id: source.instanceId, params: expect.any(Object) }],
+    });
+    await instance.waitForStatus("complete");
+    expect(await job(source.key)).toMatchObject({
+      state: "complete",
+      failure_code: null,
+      dispatched_at: expect.any(Number),
+    });
   });
 
   it("defers creation failures, then repairs the same pending identity", async () => {
     const source = await putSource();
     const now = Date.now();
     await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
-    vi.spyOn(env.MAIL_PROCESSING, "createBatch").mockRejectedValueOnce(
-      new Error("Synthetic offline"),
-    );
+    // Offline for the hinted call and for its retry without the hint.
+    vi.spyOn(env.MAIL_PROCESSING, "createBatch")
+      .mockRejectedValueOnce(new Error("Synthetic offline"))
+      .mockRejectedValueOnce(new Error("Synthetic offline"));
     await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key, now);
     expect(await job(source.key)).toMatchObject({
       state: "pending",
@@ -545,7 +646,8 @@ describe("mail processing Workflows in workerd", () => {
     };
     await requestProcessing(env.MAIL_CATALOG, binding, source.key, now);
     await repairProcessing(env.MAIL_CATALOG, binding, now + DISPATCH_WINDOW_MS);
-    expect(binding.createBatch).toHaveBeenCalledTimes(1);
+    // Only the dispatch at ingress: with and without the location hint.
+    expect(binding.createBatch).toHaveBeenCalledTimes(2);
     expect(binding.get).not.toHaveBeenCalled();
     expect(await job(source.key)).toMatchObject({
       state: "failed",

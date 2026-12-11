@@ -255,6 +255,7 @@ it("accepts one concurrent retry, preserves historical provenance and never repl
     {
       id: processingInstanceId(rawKey, 1),
       params: { rawKey, pipelineVersion: "mime-v1", attempt: 1 },
+      locationHint: "apac",
     },
   ]);
   expect(await job()).toMatchObject({ state: "pending", attempt: 1, failure_code: null });
