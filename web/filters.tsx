@@ -337,8 +337,8 @@ export function FilterSheet(props: {
             ) : null}
             {others ? (
               <p className="text-sm text-muted">
-                {narrow ? "“Not notified”" : "SMS alone"} lists the newest and goes with no other
-                filter.
+                {narrow ? <>&ldquo;Not notified&rdquo;</> : "SMS alone"} lists the newest and goes
+                with no other filter.
               </p>
             ) : (
               <>
