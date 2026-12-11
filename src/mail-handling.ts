@@ -96,7 +96,13 @@ export function mailHandling(
           outcome: rule?.outcome ?? null,
           category: rule?.category ?? null,
           urgent: rule?.urgent === true,
-          found: rules === undefined ? "unreadable" : rule === undefined ? "removed" : "configured",
+          // No active configuration at all has no rules either.
+          found:
+            rule !== undefined
+              ? "configured"
+              : rules !== undefined || sets.active.status === "absent"
+                ? "removed"
+                : "unreadable",
           changed: rule !== undefined && !sameRules,
         }
       : null,

@@ -121,9 +121,10 @@ export interface MailHandling {
    * The static rule that decided, as the active configuration has it now. `found`:
    * `configured`, `removed` (no rule of this ID any more) or `unreadable` (the active
    * configuration could not be read); `match` and `outcome` are null unless configured.
-   * `changed`: the decision's dispatch revision is not the active one, which may hold
-   * another version of the rule. The revision is the latest pass's, so a lane retried
-   * under a newer revision reads as decided under it.
+   * `changed`: a configured rule whose dispatch decision has another revision than the
+   * active one, which may hold another version of it; never for a shadow decision, made
+   * under the active configuration itself. The revision is the latest pass's, so a lane
+   * retried under a newer revision reads as decided under it.
    */
   rule: {
     id: string;
