@@ -198,7 +198,8 @@ A row, as the server function returns it:
   owner asked for scrolling both ways on 2026-12-11 at 15:07 UTC
   ("一覧は上下無限スクロールにして").
 - **Coming back.** The rows the list has read and its place stay in the browser's memory
-  while the app is open, one list (its starting position and "Not notified") at a time.
+  while the app is open, one list (its starting position, "Not notified" and the type)
+  at a time.
   A return to it, by the mail page's back arrow, the browser's Back, or the Mail link,
   shows those rows at that place and brings them up to date with a fresh read. The mail
   page's back arrow goes back in the app's history when there is one, else to `/`. The
@@ -384,13 +385,13 @@ is restated only on the next routing pass.
 ### Not notified
 
 `/?show=not-notified` lists the mail nobody was told about; a chip above its rows, "Not
-notified" with a cross, leads back to `/`. The full list shows no such chip: the owner
-asked for "Not notified" not to be shown by default (2026-12-11 16:25 UTC); the
-[filter sheet](#filters) chooses it. It leaves out the mail whose `action`
-lane is `accepted` or `handled` and the mail an owner lane `handled`: the first two rows
-of the table above, read by the same query (`notNotified` of `listLiveMail`), so no row
-it lists says "Notified" or "Handled by". Everything else stays: ignored, held, pending
-and failed mail, and mail without an outcome.
+notified" with a cross, leads back to `/` (keeping the [type](#sms), if one is set). The
+full list shows no such chip: the owner asked for "Not notified" not to be shown by
+default (2026-12-11 16:25 UTC); the [filter sheet](#filters) chooses it. It leaves out
+the mail whose `action` lane is `accepted` or `handled` and the mail an owner lane
+`handled`: the first two rows of the table above, read by the same query (`notNotified`
+of `listLiveMail`), so no row it lists says "Notified" or "Handled by". Everything else
+stays: ignored, held, pending and failed mail, and mail without an outcome.
 
 - **Address.** `show` is kept by "Older mail", "Newest mail" and the once-a-minute read.
   Any other value of `show` lists all mail. The server function takes it as
@@ -428,13 +429,15 @@ address says what is shown, and the MCP tools take the same query
   sliders button at the end of the box opens the sheet, with a dot while a filter is
   set.
 - **Sheet.** A bottom sheet on a phone and a box in the middle of a wider window, like
-  the mail page's details. "Show results" applies it; "Clear" empties it. On the list
-  it also has "How fumi handled it": Any or Not notified. Not notified narrows the list
-  itself (`/?show=not-notified`) and goes with no other filter, so the sheet hides the
-  others while it is chosen.
-- **From the list.** The list has no filter but Not notified: a chip or the sheet with
-  any other filter opens the search with that query (`/search?q=has:attachment`), with
-  the box empty. While the list is narrowed, its "Not notified" chip stands alone.
+  the mail page's details. "Show results" applies it; "Clear" empties it. On the list it
+  also has "Type" (below) and "How fumi handled it": Any or Not notified. Not notified
+  narrows the list itself (`/?show=not-notified`) and goes with no other filter, so the
+  sheet hides the others while it is chosen.
+- **From the list.** The list's own filters are Not notified and the type: a chip or the
+  sheet with any other filter opens the search with that query
+  (`/search?q=has:attachment`), with the box empty. While the list is narrowed to Not
+  notified or SMS, its chips ("Not notified", "SMS") stand alone; with Mail alone, the
+  "Mail" chip comes before the others.
 - **On the search.** The box shows the words and the chips the filters: the first
   `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day) and `has:attachment` of
   the query. An operator given more than once (every copy of it), a day not on the
@@ -478,9 +481,15 @@ address says what is shown, and the MCP tools take the same query
   suggestion only says what mail named. An address that holds a quote, a tab or a line
   break is left out, so that a picked one is one token of the search. Rows of a mail
   whose original is no longer present stay until it is extracted again.
+- **Type.** The list's sheet also has "Type": Mail and SMS, Mail, or SMS
+  (`/?type=mail`, `/?type=sms`), which narrows the list itself, as
+  [SMS](#sms) describes. SMS goes with no filter of the search's, as the search finds
+  mail alone, so the sheet hides them while it is chosen; Mail goes with them, and then
+  opens the search. It goes with "Not notified" both ways. Each narrowing has a chip
+  ("SMS", "Mail", "Not notified") that takes it off and keeps the other.
 - **Later.** The other outcomes of "How fumi handled it" (Notified, Handled by an
-  owner, Held, Failed), "Has: Code" and the Mail and SMS type are later changes; they
-  need the search to know them.
+  owner, Held, Failed) and "Has: Code" are later changes; they need the search to know
+  them, as SMS on the search does.
 
 ## SMS
 
@@ -489,7 +498,7 @@ The owner asked on 2026-12-11 at 16:25 UTC to narrow the list to SMS
 Mail, SMS) at 17:34 UTC. So the list holds the SMS from the owner's phone
 ([SMS](sms.md)) among the mail, newest first, for a sign-in with `sms:read` beside
 `mail:read`; a sign-in without it sees mail alone, and `/sms/<id>` says "This sign-in
-may not read SMS." The type filter is a later change.
+may not read SMS."
 
 - **Rows.** `listSmsRows` in `src/sms-read.ts` reads them as `listLiveMail` reads mail,
   with the routing dispatch's record of each (an SMS is routed as mail is,
@@ -515,6 +524,13 @@ may not read SMS." The type filter is a later change.
   below every mail of that time, and read from a mail, the SMS query starts above
   every SMS of it. Each query reads 51 rows from the position and the merged page keeps
   50. `?show=not-notified` leaves out notified SMS as it does notified mail.
+- **Type.** `?type=sms` lists the SMS alone and `?type=mail` the mail alone
+  (`kind` of the list's server function and of `list` in `WebMail`; any other value is
+  both). The other kind's query is not run, and a position of either kind is read as
+  above. SMS alone to a sign-in without
+  `sms:read` is an empty list ("No SMS."), and its words say SMS ("Older SMS", "SMS
+  could not be loaded"). "Older mail", "Newest mail", the refresh
+  and "Try again" keep `type` beside `show`; the [filters](#filters) set it.
 - **Page.** `/sms/<id>` (`web/routes/sms.$id.tsx`, server function `getSms`, `readSms`
   of `WebMail`): the sender, the time, "To" and the line, how fumi handled it, the code
   with its copy button, the whole text as text, and the `sms_<uuid>` that `read_sms`
@@ -1413,7 +1429,10 @@ those sizes; nothing in the build generates them.
   tracking ones, and its only reported problems are the policy's refusals of its style
   sheet's remote image. On the settings screen it checks that a device stored meanwhile
   shows when the screen is opened again, that the test button then reaches the push
-  service's stand-in, and that an action updates the count. Nothing in `mise run ci`
+  service's stand-in, and that an action updates the count. Last, an SMS stored
+  meanwhile shows among the mail with its code, opens its page and returns, and the
+  sheet's Type keeps SMS alone (no other filter offered, its chip showing mail again)
+  and Mail alone. Nothing in `mise run ci`
   covers the checks of this paragraph. The task fails on a script error, a policy
   violation, a failed request or sideways scrolling. It is not part of `mise run ci`: it
   needs a Chromium (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).

@@ -34,6 +34,7 @@ import type {
   MailListRow,
   MailDetailsResult,
   MailHandling,
+  MailListKind,
   MailListShow,
   MailPageResult,
   MailSearchInvalid,
@@ -203,6 +204,7 @@ async function list(
   page: string | null,
   show: MailListShow,
   direction: MailListDirection,
+  kind: MailListKind,
   timeZone: string,
   now: () => number,
 ): Promise<MailListResult> {
@@ -215,15 +217,18 @@ async function list(
   const smsAt = at && { time: at.time, id: at.id.startsWith("sms_") ? at.id : null };
   // One more than a page shows, to know whether the list goes on that way. SMS are read
   // beside mail where the sign-in may read them (`sms:read`), and the two merged.
-  // The rules' labels are read beside the rows; without them rules show by ID.
+  // The rules' labels are read beside the rows; without them rules show by ID. `kind`
+  // leaves one of the two out: SMS alone is an empty list to a sign-in without the scope.
   const [mailRows, smsRows, labels] = await Promise.all([
-    listLiveMail(env, principal, {
-      limit: WEB_MAIL_LIMITS.rows + 1,
-      before: upwards ? null : mailAt,
-      after: upwards ? mailAt : null,
-      notNotified: show === "not_notified",
-    }),
-    hasScope(principal, "sms:read")
+    kind === "sms"
+      ? []
+      : listLiveMail(env, principal, {
+          limit: WEB_MAIL_LIMITS.rows + 1,
+          before: upwards ? null : mailAt,
+          after: upwards ? mailAt : null,
+          notNotified: show === "not_notified",
+        }),
+    kind !== "mail" && hasScope(principal, "sms:read")
       ? listSmsRows(env, principal, {
           limit: WEB_MAIL_LIMITS.rows + 1,
           before: upwards ? null : smsAt,
@@ -901,9 +906,9 @@ export function webMail(
   now: () => number = Date.now,
 ): WebMail {
   return {
-    async list(page, show = "all", direction = "older") {
+    async list(page, show = "all", direction = "older", kind = "all") {
       try {
-        return await list(env, principal, page, show, direction, timeZone, now);
+        return await list(env, principal, page, show, direction, kind, timeZone, now);
       } catch (error) {
         // A thrown error would reach the browser with its message, which can quote the
         // catalog's rows or SQL. The screen gets a state instead, and the log the name.

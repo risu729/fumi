@@ -8,16 +8,25 @@ import { requestContext } from "./request-context.ts";
  */
 export const getMailList = createServerFn({ method: "GET" })
   // The Worker checks the position (src/web-mail.ts); this only keeps the types honest.
-  .validator((input: { page: string | null; notNotified?: boolean; newer?: boolean }) => ({
-    page: typeof input?.page === "string" ? input.page : null,
-    notNotified: input?.notNotified === true,
-    newer: input?.newer === true,
-  }))
+  .validator(
+    (input: {
+      page: string | null;
+      notNotified?: boolean;
+      newer?: boolean;
+      kind?: "mail" | "sms" | null;
+    }) => ({
+      page: typeof input?.page === "string" ? input.page : null,
+      notNotified: input?.notNotified === true,
+      newer: input?.newer === true,
+      kind: input?.kind === "mail" || input?.kind === "sms" ? input.kind : ("all" as const),
+    }),
+  )
   .handler(({ data }) =>
     requestContext().mail.list(
       data.page,
       data.notNotified ? "not_notified" : "all",
       data.newer ? "newer" : "older",
+      data.kind,
     ),
   );
 

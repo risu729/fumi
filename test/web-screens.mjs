@@ -1978,6 +1978,35 @@ async function visit(size, colorScheme) {
   await page.getByRole("link", { name: "Back to the mail list" }).click();
   await smsRow.waitFor();
   assert.equal(new URL(page.url()).pathname, "/", name);
+  // The sheet keeps SMS alone, with no filter of the search's, and its chip shows mail
+  // again; Mail alone leaves the SMS out.
+  const mailRows = page.locator('main li[data-mail^="mail_"]');
+  await page.getByRole("button", { name: "All filters" }).click();
+  await sheet.getByRole("button", { name: "SMS", exact: true }).click();
+  assert.equal(await sheet.getByRole("combobox", { name: "From" }).count(), 0, name);
+  await shot("filters-sms");
+  await sheet.getByRole("button", { name: "Show results" }).click();
+  await page.getByRole("link", { name: "SMS: show mail too" }).waitFor();
+  assert.equal(new URL(page.url()).search, "?type=sms", name);
+  await smsRow.waitFor();
+  await mailRows.first().waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("button", { name: "From", exact: true }).count(), 0, name);
+  // A fresh read keeps SMS alone.
+  await Promise.all([called(), page.getByRole("button", { name: "Update now" }).click()]);
+  // The button is free again once the answer is on screen.
+  await page.locator('button[aria-label="Update now"][aria-disabled="false"]').waitFor();
+  assert.equal(await mailRows.count(), 0, name);
+  await smsRow.waitFor();
+  await page.getByRole("link", { name: "SMS: show mail too" }).click();
+  await mailRows.first().waitFor();
+  assert.equal(new URL(page.url()).search, "", name);
+  await page.getByRole("button", { name: "All filters" }).click();
+  await sheet.getByRole("button", { name: "Mail", exact: true }).click();
+  await sheet.getByRole("button", { name: "Show results" }).click();
+  await page.getByRole("link", { name: "Mail: show SMS too" }).waitFor();
+  assert.equal(new URL(page.url()).search, "?type=mail", name);
+  await mailRows.first().waitFor();
+  assert.equal(await smsRow.count(), 0, name);
   await catalog.prepare("DELETE FROM sms_messages").run();
   // Before the context closes: closing ends a request still on its way, such as the
   // router reading ahead for a link the pointer passed over.

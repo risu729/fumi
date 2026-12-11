@@ -1532,13 +1532,17 @@ describe("web mail list", () => {
 describe("web mail list with SMS", () => {
   const both: MailPrincipal = { ...reader, scopes: ["mail:read", "sms:read"] };
   /** Every page from the newest down, then from the bottom up, for this sign-in. */
-  async function bothWays(principal: MailPrincipal, show: "all" | "not_notified" = "all") {
+  async function bothWays(
+    principal: MailPrincipal,
+    show: "all" | "not_notified" = "all",
+    kind: "all" | "mail" | "sms" = "all",
+  ) {
     const down: string[] = [];
     let page: string | null = null;
     let last: MailListResult & { status: "ready" };
     do {
       // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
-      last = ready(await mail(principal).list(page, show));
+      last = ready(await mail(principal).list(page, show, "older", kind));
       down.push(...last.rows.map((row) => row.id));
       page = last.older;
     } while (page !== null);
@@ -1546,7 +1550,7 @@ describe("web mail list with SMS", () => {
     let newer = last.newer;
     while (newer !== null) {
       // oxlint-disable-next-line no-await-in-loop -- As above.
-      const above = ready(await mail(principal).list(newer, show, "newer"));
+      const above = ready(await mail(principal).list(newer, show, "newer", kind));
       up.unshift(...above.rows.map((row) => row.id));
       newer = above.newer;
     }
@@ -1612,6 +1616,22 @@ describe("web mail list with SMS", () => {
       plain!.id,
       "mail_synthetic-oldest",
     ]);
+    // Either kind alone, also narrowed; SMS alone is no SMS to a sign-in without the scope.
+    const ids = async (...args: Parameters<ReturnType<typeof mail>["list"]>) =>
+      ready(await mail(both).list(...args)).rows.map((row) => row.id);
+    expect(await ids(null, "all", "older", "mail")).toEqual([
+      "mail_synthetic-newest",
+      "mail_synthetic-same",
+      "mail_synthetic-oldest",
+    ]);
+    expect(await ids(null, "all", "older", "sms")).toEqual([code!.id, same!.id, plain!.id]);
+    expect(await ids(null, "not_notified", "older", "sms")).toEqual([same!.id, plain!.id]);
+    expect(await mail().list(null, "all", "older", "sms")).toMatchObject({
+      status: "ready",
+      rows: [],
+      older: null,
+      newer: null,
+    });
   });
 
   it("pages both ways through mail and SMS without skipping or repeating either", async () => {
@@ -1652,6 +1672,38 @@ describe("web mail list with SMS", () => {
     const narrowed = await bothWays(both, "not_notified");
     expect(narrowed.down).toEqual(down.filter((id) => id.startsWith("sms_")));
     expect(narrowed.up).toEqual(narrowed.down);
+    // Each kind alone pages both ways through its own rows, in the same order.
+    for (const kind of ["mail", "sms"] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- One kind after the other.
+      const alone = await bothWays(both, "all", kind);
+      expect(alone.down).toEqual(down.filter((id) => id.startsWith(`${kind}_`)));
+      expect(alone.up).toEqual(alone.down);
+    }
+    // A position at a mail reads on in the SMS alone, from that time (SMS of that time
+    // follow the mail).
+    const fromMail = ready(
+      await mail(both).list(
+        positionOf([minutesBefore(newest, 3), "mail_synthetic-0003"]),
+        "all",
+        "older",
+        "sms",
+      ),
+    );
+    expect(fromMail.rows[0]!.id).toBe(
+      down.slice(order("mail_synthetic-0003")).find((id) => id.startsWith("sms_")),
+    );
+    // And upwards, from an SMS, the mail alone takes every mail of that time.
+    const aboveSms = ready(
+      await mail(both).list(
+        positionOf([minutesBefore(newest, 3), sms[1]!.id]),
+        "all",
+        "newer",
+        "mail",
+      ),
+    );
+    expect(aboveSms.rows.map((row) => row.id)).toEqual(
+      down.slice(0, order(sms[1]!.id)).filter((id) => id.startsWith("mail_")),
+    );
     // A sign-in without `sms:read` given a position at an SMS reads on in the mail.
     expect(
       ready(await mail().list(positionOf([minutesBefore(newest, 3), sms[1]!.id]))).rows[0]!.id,

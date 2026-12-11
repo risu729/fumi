@@ -482,12 +482,13 @@ export interface WebMail {
   /**
    * `show` narrows the list: `not_notified` leaves out mail that was notified or taken
    * by an owner plugin. `page` is an `older` value, or a `newer` one with `direction:
-   * "newer"`.
+   * "newer"`. `kind` keeps mail or SMS alone; SMS show only to a sign-in with `sms:read`.
    */
   list(
     page: string | null,
     show?: MailListShow,
     direction?: MailListDirection,
+    kind?: MailListKind,
   ): Promise<MailListResult>;
   /** One mail by its `mail_<id>`, live or imported. */
   read(id: string): Promise<MailPageResult>;
@@ -508,6 +509,7 @@ export interface WebMail {
 }
 export type MailListShow = "all" | "not_notified";
 export type MailListDirection = "older" | "newer";
+export type MailListKind = "all" | "mail" | "sms";
 
 /**
  * What the Worker hands to the web client's server code for one request. The principal
