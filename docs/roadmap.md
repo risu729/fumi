@@ -530,7 +530,8 @@ is Android and verification codes arrive by Web Push.
       mail of its thread and its replies, linked by Message-IDs in In-Reply-To and
       References, fumi-sent mail included, without subject matching (owner, 15:27 UTC,
       [web client: conversation](web-client.md#conversation)). One PR per part; done so
-      far: the reply links in D1.
+      far: the reply links in D1, imported sent mail in `in:sent`, the Sent list and
+      the page of a send ([web client: sent](web-client.md#sent)).
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.

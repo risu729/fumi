@@ -9,12 +9,13 @@ is implemented. The order of the remaining work is in the
 ## Status
 
 Implemented: the build, the [mail list](#mail-list) at `/`, [search](#search) at
-`/search`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that
-runs no scripts (its remote images loaded through fumi, and the images attached to it),
-or its text, and its attachments as tiles that show images and download every file, the
-settings screen at `/settings` (the
-signed-in identity, its scopes and [notifications](#notifications) up to a test
-notification), the web app manifest, the icons and the service worker.
+`/search`, the [sent list](#sent) at `/sent` with a page for each mail sent through fumi
+at `/sent/<id>`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a
+frame that runs no scripts (its remote images loaded through fumi, and the images
+attached to it), or its text, and its attachments as tiles that show images and
+download every file, the settings screen at `/settings` (the signed-in identity, its
+scopes and [notifications](#notifications) up to a test notification), the web app
+manifest, the icons and the service worker.
 
 Not implemented: the date range and To address filters of the list, sending, and any
 notification about mail.
@@ -328,9 +329,10 @@ as typed.
   chunks shows once per page, and copies of one message once (ADR 0004), as the live
   copy when it is among them, so the row has its outcome and code. A mail matched
   again on a later page shows again there.
-- Mail fumi sent is left out of both searches (`sent: false` of `searchMailContent`),
-  because the client shows no sent mail yet: sending is part C. `in:sent` finds
-  imported sent mail: Gmail `SENT`, Takeout `Sent` and PST `Sent Items`.
+- Mail fumi sent is left out of both searches (`sent: false` of `searchMailContent`):
+  a result row opens the mail page, which reads received and imported mail only. The
+  [sent list](#sent) shows it. `in:sent` finds imported sent mail: Gmail `SENT`,
+  Takeout `Sent` and PST `Sent Items`.
 - A search that cannot run says why: fewer than 3 characters of words, too long (1,000
   characters in all), control characters (only an address can carry them), an operator
   value fumi does not know (`in:trash`, `has:link`), a
@@ -366,6 +368,41 @@ A result, as the server function returns it (`MailSearchResult` in
 
 The rows' fields are read in one catalog query for the page's mails (`readMailRows` in
 `src/mail-read.ts`); an ID that two sources share names no mail and is left out.
+
+## Sent
+
+The owner asked on 2026-12-11 at 15:11 UTC to see sent mail in the client, and chose at
+15:32 UTC that the list includes imported sent mail ([searching sent
+mail](agent-mail.md#searching-sent-mail)). `/sent`, linked as "Sent" from the list's
+header, is the `in:sent` search of the MCP tools for the signed-in principal, newest
+first, 30 rows a page with an "Older sent mail" link (`?page=` is the search's own page
+token; one that is not valid for this list says the page is no longer available):
+
+- mail sent through fumi by this principal (`outbound_operations.principal_id`), as
+  `sent_<operation id>`: a To address (the first in address order, as the search's
+  recipients come) and how many more, subject, and the first
+  characters of the first body chunk of the sent body index
+  ([sent body search](sent-body-search.md)) once the scheduled stage has indexed it;
+- imported sent mail (Gmail `SENT`, Takeout `Sent`, PST `Sent Items`), as its
+  `mail_<id>`, with the "Imported" icon, one row per copy group, opening the
+  [mail page](#mail-page).
+
+Under `mail:send` a send's row also shows its delivery, from its recipients' states
+first, since a delivery event shows the provider took the mail: "Not delivered" when
+any is `bounced`, `rejected`, `suppressed` or `failed`, "Delivered" (an icon alone) when
+every one is `delivered` or `complained` (a complaint follows delivery), else "Outcome
+unknown" while the submission's own outcome is unknown, else "Sending". Delivery is not
+read under `mail:read` alone.
+
+`/sent/<id>` shows one send of this principal as it was composed, read from its
+`input.json` checked against its digest (`getSentMail` of `src/outbound.ts`): From, To,
+Cc, Bcc, subject, the text (or the HTML of an HTML-only send read as text, said so), and
+attachment names and sizes. A send's body is at most 256 KiB, so all of it shows. Under
+`mail:send` it lists each recipient's delivery state. Another principal's operation, an
+operation never handed to the provider (`prepared` or `rejected`, which the list leaves
+out too), or an ID that names no send, is "no such sent mail"; an `input.json` that is
+missing or fails its digest says the content is not available. Attachments cannot be
+downloaded there yet. Sending and replying are part C.
 
 ## Mail page
 
@@ -473,7 +510,7 @@ They open as a sheet from the bottom on a phone and
 a box in the middle of a wider window (`web/mail-details.tsx`, a `<dialog>` that
 Escape, the back gesture, its close button and, where the browser knows `closedby`, a
 tap beside it close). They are read
-only when first opened, by the server function `getMailDetails` (`details` in
+only when first opened, by the server function `getMailDetails` (`mailDetails` in
 `src/web-mail.ts`), not with the page: the page itself reads no routing evidence and no
 original. The answer is `{ status: "ready", sender, handling, now, timeZone }`, or
 `not_allowed` (no `mail:read`), `not_found` or `unavailable` (the log has
@@ -851,7 +888,7 @@ on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines). `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `sent-parts.tsx` (a send's delivery), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 

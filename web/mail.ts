@@ -41,3 +41,17 @@ export const getMailDetails = createServerFn({ method: "GET" })
   // The Worker checks the ID (src/mail-read.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.details(data.id));
+
+/** One page of sent mail, newest first; `page` is the `older` value of the page before. */
+export const getSentList = createServerFn({ method: "GET" })
+  // The Worker checks the position (src/web-mail.ts); this only keeps its type honest.
+  .validator((input: { page: string | null }) => ({
+    page: typeof input?.page === "string" ? input.page : null,
+  }))
+  .handler(({ data }) => requestContext().mail.sent(data.page));
+
+/** One mail sent through fumi; `id` is the `sent_<id>` of the page's address. */
+export const getSentMail = createServerFn({ method: "GET" })
+  // The Worker checks the ID (src/web-mail.ts); this only keeps its type honest.
+  .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
+  .handler(({ data }) => requestContext().mail.readSent(data.id));

@@ -635,7 +635,8 @@ async function visit(size, colorScheme) {
       },
     ),
   );
-  assert.equal(targets.length, 4, name);
+  // Search, Sent, Refresh and the two pills.
+  assert.equal(targets.length, 5, name);
   for (const [label, height] of targets) assert.ok(height >= 44, `${name} ${label} ${height}`);
   // Coming back to the window reads the list again: mail that arrived meanwhile shows
   // without a reload, and mail that is gone leaves.
@@ -1225,6 +1226,49 @@ async function visit(size, colorScheme) {
   await page.getByText("Your invoice for November is available").click();
   await page.getByRole("heading", { name: "Your invoice for November is available" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-4", name);
+  assert.deepEqual(problems, [], name);
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+
+  // Sent, from the list's header: a send through fumi with its delivery, and its page.
+  const sentInput = JSON.stringify({
+    input: {
+      to: ["first@example.invalid", "second@example.invalid"],
+      cc: [],
+      bcc: [],
+      from_address: "owner@example.invalid",
+      subject: "Synthetic quarterly report",
+      payload: { text: "The quarterly report is attached in the next mail.", attachments: [] },
+      headers: {},
+    },
+  });
+  await archive.put("outbound/sent/send_synthetic-screens/input.json", sentInput);
+  await catalog.batch([
+    catalog
+      .prepare(
+        `INSERT OR IGNORE INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,from_address,input_key,receipt_key,state,created_at,updated_at,subject,attachment_count,reply_parent_message_id) VALUES ('send_synthetic-screens','user:synthetic','screens',?,'owner@example.invalid','outbound/sent/send_synthetic-screens/input.json','outbound/sent/send_synthetic-screens/receipt.json','accepted',?,?,'Synthetic quarterly report',0,'')`,
+      )
+      .bind(createHash("sha256").update(sentInput).digest("hex"), start - 3_600_000, start),
+    catalog.prepare(
+      "INSERT OR IGNORE INTO outbound_recipients (operation_id,address,kind,state) VALUES ('send_synthetic-screens','first@example.invalid','to','delivered'),('send_synthetic-screens','second@example.invalid','to','bounced')",
+    ),
+  ]);
+  await page.getByRole("link", { name: "Sent", exact: true }).click();
+  await page.getByText("Synthetic quarterly report").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/sent", name);
+  await page.getByText("To first@example.invalid and 1 more").waitFor();
+  await page.locator("main li span[title='Not delivered']").waitFor();
+  await shot("sent");
+  await page.getByText("Synthetic quarterly report").click();
+  await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/sent/sent_send_synthetic-screens", name);
+  await page.getByText("The quarterly report is attached in the next mail.").waitFor();
+  await page.getByText("Bounced").waitFor();
+  await shot("sent-page");
+  // Back returns to the list it came from.
+  await page.getByRole("link", { name: "Back to sent mail" }).click();
+  await page.getByText("To first@example.invalid and 1 more").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/sent", name);
   assert.deepEqual(problems, [], name);
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();

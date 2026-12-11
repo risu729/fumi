@@ -305,6 +305,65 @@ export type MailSearchResult =
  */
 export type MailSearchInvalid = "short" | "long" | "characters" | "operator" | "date" | "empty";
 
+/**
+ * Where a send through fumi stands, from its recipients' delivery events first:
+ * `failed` when one is bounced, rejected, suppressed or failed, `delivered` when every
+ * one is delivered (a later spam complaint included), else `unknown` while the
+ * submission's own outcome is not known, else `pending`.
+ */
+export type SentDelivery = "delivered" | "failed" | "pending" | "unknown";
+
+/**
+ * One sent mail as the Sent list shows it: a `sent_<id>` sent through fumi, or an
+ * imported `mail_<id>` (Gmail `SENT`, Takeout `Sent`, PST `Sent Items`). Text fields of
+ * imported mail are as its headers say.
+ */
+export interface SentListRow {
+  id: string;
+  /** When it was sent (fumi) or received by the mailbox it came from (imports). */
+  sentAt: string | null;
+  /** The first To address, and how many more To addresses there are. */
+  to: { address: string; others: number } | null;
+  subject: string | null;
+  /** The first characters of the body, when stored. */
+  preview: string | null;
+  imported: boolean;
+  /** Only for mail sent through fumi, read under `mail:send`. */
+  delivery: SentDelivery | null;
+}
+
+export type SentListResult =
+  | { status: "ready"; rows: SentListRow[]; older: string | null; now: number; timeZone: string }
+  | { status: "not_allowed" | "page_gone" | "unavailable" };
+
+/** One mail sent through fumi, as its page shows it: the message as composed. */
+export interface SentPage {
+  id: string;
+  sentAt: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  /**
+   * The text as sent, or the HTML of an HTML-only send read as text (`from: "html"`).
+   * A send's body is at most 256 KiB (`OUTBOUND_LIMITS.bodyBytes`), so all of it is here.
+   */
+  body: { text: string; from: "text" | "html" } | null;
+  attachments: { name: string; type: string; size: number }[];
+  /** Each recipient's delivery state, read under `mail:send`; null without it. */
+  recipients: { address: string; kind: "to" | "cc" | "bcc"; state: string }[] | null;
+  delivery: SentDelivery | null;
+}
+
+/**
+ * `not_found`: no send of this principal handed to the provider has this ID;
+ * `content_unavailable`: its stored message is missing or altered.
+ */
+export type SentPageResult =
+  | { status: "ready"; mail: SentPage; now: number; timeZone: string }
+  | { status: "not_allowed" | "not_found" | "content_unavailable" | "unavailable" };
+
 /** Mail for the signed-in principal (src/web-mail.ts). */
 export interface WebMail {
   /**
@@ -323,6 +382,10 @@ export interface WebMail {
   details(id: string): Promise<MailDetailsResult>;
   /** Live and imported mail that `query` finds (docs/web-client.md, "Search"). */
   search(query: string, page: string | null): Promise<MailSearchResult>;
+  /** Sent mail, newest first: the `in:sent` search (docs/web-client.md, "Sent"). */
+  sent(page: string | null): Promise<SentListResult>;
+  /** One mail sent through fumi by its `sent_<id>`. */
+  readSent(id: string): Promise<SentPageResult>;
 }
 export type MailListShow = "all" | "not_notified";
 export type MailListDirection = "older" | "newer";
