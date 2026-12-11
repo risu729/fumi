@@ -411,6 +411,13 @@ describe("Google Takeout import", () => {
         ],
       }),
     );
+    // The retry of the refused instance without the location hint fails too.
+    workflow.createBatch.mockImplementationOnce(
+      async ({ instances }: { instances: { id: string }[] }) => ({
+        created: [],
+        errors: [{ index: 0, id: instances[0]!.id, code: 500, message: "unavailable" }],
+      }),
+    );
     expect(await drain(run)).toMatchObject({ status: "complete" });
     expect(await outcomes("dispatch")).toEqual({ imported: 3 });
     const jobs = await env.MAIL_CATALOG.prepare(
@@ -426,7 +433,9 @@ describe("Google Takeout import", () => {
 
     // A refused batch acknowledges nothing; the run itself is unaffected.
     const next = config("dispatch-2", await upload(mbox(2, 10), ["a/dispatch-2.mbox"]));
-    workflow.createBatch.mockRejectedValueOnce(new Error("Workflows unavailable"));
+    workflow.createBatch
+      .mockRejectedValueOnce(new Error("Workflows unavailable"))
+      .mockRejectedValueOnce(new Error("Workflows unavailable"));
     expect(await drain(next)).toMatchObject({ status: "complete" });
     expect(
       await env.MAIL_CATALOG.prepare(

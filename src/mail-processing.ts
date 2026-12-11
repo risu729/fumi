@@ -130,22 +130,26 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     }
     // Routing cannot turn a successfully archived/extracted message into a MIME failure.
     // The durable routing ledger and Cron recover any failed delivery step independently.
-    try {
-      await step.do("dispatch-routing-v1", { ...retry, timeout: "3 minutes" }, () =>
-        redacted(() => dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env))),
-      );
-    } catch {
-      console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
-    }
-    // The list preview and verification code (ADR 0011) come after routing, so a failure
-    // here cannot delay a notification. The step returns only its status.
-    try {
-      await step.do("extract-preview-v1", previewRetry, () =>
-        redacted(() => buildMailPreview(this.env, params.rawKey)),
-      );
-    } catch {
-      console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
-    }
+    // The list preview and verification code (ADR 0011) are built at the same time: neither
+    // reads what the other writes, so the code shows without waiting for the classifier
+    // and the notification webhook, and each step's failure stays its own. Both return
+    // only a status.
+    await Promise.all([
+      step
+        .do("dispatch-routing-v1", { ...retry, timeout: "3 minutes" }, () =>
+          redacted(() => dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env))),
+        )
+        .catch(() => {
+          console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
+        }),
+      step
+        .do("extract-preview-v1", previewRetry, () =>
+          redacted(() => buildMailPreview(this.env, params.rawKey)),
+        )
+        .catch(() => {
+          console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
+        }),
+    ]);
     // Reply links for the mail page's conversation; a failure is repaired by Cron.
     try {
       await step.do("link-replies-v1", previewRetry, () =>

@@ -42,6 +42,14 @@ export const PROCESSING_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 // expire. An old unacknowledged attempt requires investigation, not a fresh run.
 export const DISPATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Where each processing instance is asked to run. The catalog's D1 primary (HKG) and the
+ * archive bucket are in APAC, and one instance makes about sixty sequential calls to them:
+ * from a US colo each D1 call took about 250 ms, from NRT about 65 ms (2026-12-11 traces).
+ * The hint is best effort, like the Takeout run's (`TAKEOUT_LOCATION_HINT`).
+ */
+export const PROCESSING_LOCATION_HINT = "apac" satisfies WorkflowInstanceLocationHint;
+
 export interface ProcessingParams {
   rawKey: string;
   pipelineVersion: PipelineVersion;
@@ -186,7 +194,7 @@ export async function dispatchProcessingJobs(
   }));
   const acknowledged = new Set<string>();
   try {
-    const batch = await workflow.createBatch({ instances });
+    const batch = await createProcessingInstances(workflow, instances);
     for (const instance of batch.created) acknowledged.add(instance.id);
     for (const error of batch.errors) {
       const id = instances[error.index]?.id;
@@ -238,6 +246,66 @@ export async function dispatchDueProcessingJobs(
     due.results.map((job) => job.raw_key),
     now,
   );
+}
+
+/**
+ * `createBatch` with the location hint on every instance. A call that throws, and any
+ * instance refused for another reason than an existing ID (10405), is created once more
+ * without the hint, so a refused hint can never hold processing back: the instance then
+ * runs wherever Workflows places it. A retry of an instance the first call did create
+ * answers 10405, which every caller already counts as acknowledged. If the retry throws,
+ * the first answer stands (or the first error is rethrown) for the caller's own handling.
+ */
+async function createProcessingInstances(
+  workflow: WorkflowBinding,
+  instances: WorkflowInstanceCreateOptions<ProcessingParams>[],
+): Promise<WorkflowBatchCreateResult> {
+  const retryWithoutHint = (error: unknown) => {
+    // The error's kind only: messages can name instance IDs and so raw keys.
+    const name = error instanceof Error ? error.name : "refused";
+    console.error(
+      JSON.stringify({ event: "processing_create", status: "retry_without_hint", error: name }),
+    );
+  };
+  let first: WorkflowBatchCreateResult;
+  try {
+    first = await workflow.createBatch({
+      instances: instances.map((instance) => ({
+        ...instance,
+        locationHint: PROCESSING_LOCATION_HINT,
+      })),
+    });
+  } catch (error) {
+    retryWithoutHint(error);
+    return workflow.createBatch({ instances }).catch(() => {
+      throw error;
+    });
+  }
+  const refused = first.errors.filter((error) => error.code !== 10405);
+  const retry = refused.flatMap((error) => {
+    const instance = instances[error.index];
+    return instance ? [{ index: error.index, instance }] : [];
+  });
+  if (retry.length === 0) return first;
+  retryWithoutHint(null);
+  let second: WorkflowBatchCreateResult;
+  try {
+    second = await workflow.createBatch({ instances: retry.map(({ instance }) => instance) });
+  } catch {
+    return first;
+  }
+  const retried = new Set(retry.map(({ index }) => index));
+  return {
+    created: [...first.created, ...second.created],
+    errors: [
+      ...first.errors.filter((error) => !retried.has(error.index)),
+      // Indexes of the second call point into `retry`; give back the caller's own.
+      ...second.errors.flatMap((error) => {
+        const original = retry[error.index];
+        return original ? [{ ...error, index: original.index }] : [];
+      }),
+    ],
+  };
 }
 
 async function recordProblem(
@@ -296,14 +364,9 @@ async function dispatchJob(
       return expired?.meta.changes ? "terminal" : "deferred";
     }
     try {
-      const batch = await workflow.createBatch({
-        instances: [
-          {
-            id: job.instance_id,
-            params: { rawKey, pipelineVersion, attempt: job.attempt },
-          },
-        ],
-      });
+      const batch = await createProcessingInstances(workflow, [
+        { id: job.instance_id, params: { rawKey, pipelineVersion, attempt: job.attempt } },
+      ]);
       const created = batch.created.some((instance) => instance.id === job.instance_id);
       const alreadyExists = batch.errors.some(
         (error) =>
