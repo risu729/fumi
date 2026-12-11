@@ -109,9 +109,32 @@ owner's sixty-second window. Since
 matching exclusive owner from the original bytes without waiting for the Workflow
 ([owner offers at ingress](routing-dispatch.md#owner-offers-at-ingress)). Acceptance
 proposed by the owner: receipt to offer within 5 seconds when idle, and send to offer
-within 30 seconds while a historical import runs. The direct Kogane route stays
-authoritative until the owner approves the cutover; the change does not weaken the
+within 30 seconds while a historical import runs. The change does not weaken the
 owner's freshness checks.
+
+Cutover (owner, 2026-12-11 04:46 UTC): the Email Routing rule for the V Point code
+address keeps its name and match and now runs the fumi Worker instead of Kogane's
+collector; pointing its action back restores the old path. fumi is the only forwarder
+to Gmail for that address. The rule was changed through the Cloudflare API while the
+infrastructure repository's Terraform runs were suspended, and is reconciled there
+later. Measured in production from the stored outbox row, the `owner_ingress` log and
+Kogane's collection status:
+
+| Receipt (UTC) | Path | Receipt to first offer | Result | Kogane `vpoint` run |
+| --- | --- | --- | --- | --- |
+| 2026-12-10 21:15:17 | Gmail relay, after the Workflow | 19.5 s | `not_applicable` (code already used by Kogane's direct route) | direct route |
+| 2026-12-11 12:10:34 | direct, at ingress | 5.7 s (log), 7.2 s (attempt stamped) | `handled`, one offer | succeeded |
+| 2026-12-11 21:15:13 | direct, at ingress | 2.7 s (log), 4.0 s (attempt stamped) | `handled`, one offer | succeeded 21:15:21 after `reauthentication_pending` |
+
+The log's `firstOfferMs` is taken when the owner round starts; the attempt stamp is
+the offer's expiry minus the adapter's five-second timeout, set just before the D1
+claim, so the offer leaves between the two. The 12:10 message still waited for the
+Gmail forward before the offer started; since
+[fumi#397](https://github.com/risu729/fumi/pull/397) (17:49 UTC) the receipt is
+written and the offer started without waiting for it. The idle criterion (5 seconds)
+is met on the 21:15 message. The login notice that follows each code arrived and was
+forwarded. The backlog criterion (send to offer within 30 seconds during a historical
+import) is not measured yet: no import ran during these messages.
 
 SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is offered
 only to owners whose manifest reads `channel`, from the ingest request itself right
