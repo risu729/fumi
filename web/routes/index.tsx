@@ -319,14 +319,16 @@ function List({ listKey }: { listKey: string }) {
     return () => observer.disconnect();
   }, [hasOlder, hasNewer]);
 
-  // Reads the newest page again and merges it into the screen: every 5 s or every minute
-  // (below) while the screen reaches the newest mail and the page is on screen, when the window comes back
-  // to the front, and when the owner pulls the list down at its top. Away from the
+  // Reads the newest page again and merges it into the screen: every 5 s or every
+  // minute (below) while the screen reaches the newest mail and the page is on screen,
+  // when the window comes back to the front, and when the owner pulls the list down at its top. Away from the
   // newest mail, a pull reads the next newer rows instead. A read that fails leaves the
   // rows as they are and says so beside the time of the last read.
   const newest = shown !== null && shown.newer === null;
   const [updating, setUpdating] = useState(false);
   const [stale, setStale] = useState(false);
+  // For the timer, which reads it between renders: a failing read waits a minute.
+  const failing = useRef(false);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -351,6 +353,7 @@ function List({ listKey }: { listKey: string }) {
       // this address) counts as a failed read.
       if (next?.status !== "ready") throw new Error(String(next?.status));
       if (!live.current) return;
+      failing.current = false;
       setStale(false);
       // An answer older than the rows (the router read again meanwhile) is no news.
       setView((current) =>
@@ -363,6 +366,7 @@ function List({ listKey }: { listKey: string }) {
       );
     } catch {
       // Offline, or the sign-in ended: "Updated" keeps the time of the last read.
+      failing.current = true;
       if (live.current) setStale(true);
     } finally {
       updatingRef.current = false;
@@ -383,7 +387,11 @@ function List({ listKey }: { listKey: string }) {
     const arm = () => {
       // By the server's clock of the last read, not the device's, which can be off.
       const now = latest.current?.now;
-      const fresh = newestAt !== null && now !== undefined && now - Date.parse(newestAt) < FRESH_MS;
+      const fresh =
+        !failing.current &&
+        newestAt !== null &&
+        now !== undefined &&
+        now - Date.parse(newestAt) < FRESH_MS;
       timer = window.setTimeout(() => void turn(), fresh ? FAST_MS : REFRESH_MS);
     };
     const turn = async () => {
@@ -606,7 +614,6 @@ function Updated(props: {
           className={props.updating ? "animate-spin" : undefined}
         />
       </button>
-      {/* Only a change of state is read out, not the count. */}
       {/* The turning icon says a read runs; only a failure is read out, not the count
           nor each read. */}
       <output>{props.stale ? "Could not update · " : ""}</output>

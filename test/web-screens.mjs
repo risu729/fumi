@@ -531,6 +531,13 @@ async function visit(size, colorScheme) {
       request.failure()?.errorText === "net::ERR_ABORTED"
     )
       return;
+    // The browser's own request for the page's icon, ended when the test leaves the
+    // page before it is answered.
+    if (
+      new URL(request.url()).pathname === "/icon.svg" &&
+      request.failure()?.errorText === "net::ERR_ABORTED"
+    )
+      return;
     problems.push(`failed: ${request.url()}`);
   });
   page.on("response", (response) => {
@@ -1309,9 +1316,6 @@ async function visit(size, colorScheme) {
   await page.getByText("To first@example.invalid and 1 more").waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent", name);
   assert.deepEqual(problems, [], name);
-  // The browser's own request for the page's icon ends before the page is left, which
-  // would end it.
-  await page.waitForLoadState("networkidle");
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
@@ -1355,8 +1359,10 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await page.getByText("Sent to 0 of 0 devices.").waitFor();
   await page.getByText("0 devices registered.").waitFor();
-  await context.close();
+  // Before the context closes: closing ends a request still on its way, such as the
+  // router reading ahead for a link the pointer passed over.
   assert.deepEqual(problems, [], name);
+  await context.close();
 }
 
 try {

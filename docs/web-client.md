@@ -207,15 +207,15 @@ A row, as the server function returns it:
 - **Refreshing.** Once the rows reach the newest mail, the list reads its newest page
   again while it is on screen and when the window comes back to the front: 5 s after the
   end of the last read while the newest row arrived less than a minute ago, else a
-  minute after it. A new mail's preview, code and outcome follow it by about 20 s
-  (median 21 s, measured on live mail), and the owner chose the faster turn on
-  2026-12-11 at 16:38 UTC ("Dは実装していいよ", proposal D of the pipeline latency
-  thread). It is decided by the newest row's time, not by empty fields, which are empty
-  for other reasons too. That page is the truth for the rows it spans: new mail comes on
-  top, mail that left the list (deleted, or notified in "Not notified") leaves, and rows
-  below it stay. When that read fails (offline, or the sign-in ended), the rows stay as
-  they are, the line under the search box says "Could not update · Updated 3 min ago",
-  and the next turn tries again.
+  minute after it, and a minute while reads fail. A new mail's preview, code and outcome
+  follow it by about 20 s (median 21 s, measured on live mail), and the owner chose the
+  faster turn on 2026-12-11 at 16:38 UTC ("Dは実装していいよ", proposal D of the
+  pipeline latency thread). It is decided by the newest row's time, not by empty fields,
+  which are empty for other reasons too. That page is the truth for the rows it spans:
+  new mail comes on top, mail that left the list (deleted, or notified in "Not
+  notified") leaves, and rows below it stay. When that read fails (offline, or the
+  sign-in ended), the rows stay as they are, the line under the search box says "Could
+  not update · Updated 3 min ago", and the next turn tries again.
 - **Pull to update.** The list pulled down at its top reads the newest page again, as
   the owner asked on 2026-12-11 at 16:02 UTC (no Refresh button, and not the browser's
   reload); the small icon button beside "Updated" is there for a keyboard and a screen
