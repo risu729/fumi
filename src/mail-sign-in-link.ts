@@ -57,6 +57,7 @@ interface Source {
   envelope_to: string | null;
   forward_reason: string | null;
   stored_sha256: string | null;
+  dkim_pending: number | null;
 }
 
 /** The DKIM check, telling a failed or slow key lookup from a signature that fails. */
@@ -68,7 +69,11 @@ export async function checkDomain(
   if (!raw) return { domain: null, temporary: false };
   const resolve = options.resolveTxt ?? resolveTxtOverHttps;
   let failed = false;
-  const started = Date.now();
+  // Registered before the check's own timer of the same length, so it fires first.
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+  }, SIGN_IN_DKIM_TIMEOUT_MS);
   const domain = await authenticatedDomain(raw, {
     resolveTxt: async (name) => {
       try {
@@ -80,9 +85,9 @@ export async function checkDomain(
     },
     ...(options.now === undefined ? {} : { now: options.now }),
     timeoutMs: SIGN_IN_DKIM_TIMEOUT_MS,
-  });
+  }).finally(() => clearTimeout(timer));
   if (domain !== null) return { domain, temporary: false };
-  return { domain, temporary: failed || Date.now() - started >= SIGN_IN_DKIM_TIMEOUT_MS };
+  return { domain, temporary: failed || late };
 }
 
 /** The addresses of a parsed `To` (postal-mime's shape, groups included), lower case. */
@@ -133,7 +138,7 @@ export async function buildMailSignInLink(
         THEN json_extract(s.receipt_snapshot,'$.envelope.to') END AS envelope_to,
       CASE WHEN json_valid(s.receipt_snapshot)
         THEN json_extract(s.receipt_snapshot,'$.forward.reason') END AS forward_reason,
-      l.raw_sha256 AS stored_sha256
+      l.raw_sha256 AS stored_sha256,l.dkim_pending
     FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
     LEFT JOIN mail_sign_in_links l ON l.raw_key=s.raw_key
     WHERE s.raw_key=? AND s.source_kind='email_routing' AND e.extractor_version='mime-v1'
@@ -141,7 +146,8 @@ export async function buildMailSignInLink(
     .bind(rawKey)
     .first<Source>();
   if (!source) return { status: "skipped" };
-  if (source.stored_sha256 === source.raw_sha256) return { status: "current" };
+  if (source.stored_sha256 === source.raw_sha256 && source.dkim_pending !== 1)
+    return { status: "current" };
   const received = Date.parse(source.received_at);
   // Nothing of a mail older than the longest lifetime is ever shown.
   if (
@@ -172,37 +178,51 @@ export async function buildMailSignInLink(
       () => routedOriginal(env.MAIL_ARCHIVE, source.raw_key, source.raw_sha256),
       options,
     ));
-  if (check.temporary) throw new Error("The DKIM check could not finish");
   // With a verified signature, `h=` signs every `To` field, so the parsed `To` is signed.
   const recipient = deliveredTo(source, env.FORWARD_TO);
   const addressed = recipient !== null && toAddresses(source.to_json).includes(recipient);
   const [only] = reading.links;
   const link =
-    reading.links.length === 1 && only && check.domain !== null && addressed ? only : null;
-  const hosts = reading.candidates.map(({ host, label, words }) => ({ host, label, words }));
+    !check.temporary && reading.links.length === 1 && only && check.domain !== null && addressed
+      ? only
+      : null;
+  // `offered` marks only the list's link: a strict link the list does not show (sender
+  // not verified, mail not addressed to the owner) is a candidate like the others.
+  const candidates = reading.candidates.map((candidate) => ({
+    ...candidate,
+    offered: candidate.url === link?.url,
+  }));
+  const hosts = candidates.map(({ host, label, words }) => ({ host, label, words }));
+  // A mail already past its lifetime keeps only what the expired line shows.
+  const live = now < expiresAt;
   await env.MAIL_CATALOG.prepare(`INSERT INTO mail_sign_in_links
-    (raw_key,raw_sha256,link_url,link_host,domain,candidates_json,hosts_json,cross_device,
-      expires_at,lifetime_stated,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    (raw_key,raw_sha256,link_url,link_host,domain,addressed,candidates_json,hosts_json,
+      cross_device,expires_at,lifetime_stated,dkim_pending,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(raw_key) DO UPDATE SET raw_sha256=excluded.raw_sha256,
       link_url=excluded.link_url,link_host=excluded.link_host,domain=excluded.domain,
-      candidates_json=excluded.candidates_json,hosts_json=excluded.hosts_json,
-      cross_device=excluded.cross_device,expires_at=excluded.expires_at,
-      lifetime_stated=excluded.lifetime_stated,updated_at=excluded.updated_at`)
+      addressed=excluded.addressed,candidates_json=excluded.candidates_json,
+      hosts_json=excluded.hosts_json,cross_device=excluded.cross_device,
+      expires_at=excluded.expires_at,lifetime_stated=excluded.lifetime_stated,
+      dkim_pending=excluded.dkim_pending,updated_at=excluded.updated_at`)
     .bind(
       source.raw_key,
       source.raw_sha256,
-      link?.url ?? null,
+      live ? (link?.url ?? null) : null,
       link?.host ?? null,
       check.domain,
-      JSON.stringify(reading.candidates),
+      addressed ? 1 : 0,
+      live ? JSON.stringify(candidates) : null,
       JSON.stringify(hosts),
       reading.crossDevice,
       expiresAt,
       stated === null ? 0 : 1,
+      check.temporary ? 1 : 0,
       now,
     )
     .run();
+  // The page shows the candidates as unverified meanwhile; the step is tried again.
+  if (check.temporary) throw new Error("The DKIM check could not finish");
   return { status: link ? "link" : "candidates" };
 }
 

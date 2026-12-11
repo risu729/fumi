@@ -262,8 +262,9 @@ export interface MailPage {
   /**
    * The sign-in links the page shows, at most three, with their warnings: `words`
    * (exclusion words around the link), `crossDevice` (a word about another device in the
-   * mail), a `neutral` label (not labelled as a sign-in), and `domain` null (fumi
-   * verified no sender). `offered` marks the list's link. `url` is null once `expired`.
+   * mail), a `neutral` label (not labelled as a sign-in), `domain` null (fumi verified
+   * no sender) and `addressed` false (the mail's To does not hold the address it was
+   * delivered to). `offered` marks the list's link. `url` is null once `expired`.
    * Null when there is none, or nothing is shown any more.
    */
   signIn: {
@@ -276,6 +277,7 @@ export interface MailPage {
     }[];
     crossDevice: string | null;
     domain: string | null;
+    addressed: boolean;
     expiresAt: string;
     expired: boolean;
   } | null;

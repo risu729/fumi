@@ -14,6 +14,8 @@ CREATE TABLE mail_sign_in_links (
   link_host TEXT,
   -- The From domain fumi's own DKIM check verified, NULL when it verified none.
   domain TEXT,
+  -- 1 when the parsed To holds the address the mail was delivered to.
+  addressed INTEGER NOT NULL,
   -- The mail page's candidates, JSON [{url,host,label,words,offered}]; NULL once expired.
   candidates_json TEXT,
   -- The same candidates' hosts, labels and words without URLs, for the expired line.
@@ -23,6 +25,8 @@ CREATE TABLE mail_sign_in_links (
   expires_at INTEGER NOT NULL,
   -- 1 when the mail states the lifetime: only then is the link shown as expired.
   lifetime_stated INTEGER NOT NULL,
+  -- 1 while a DKIM key lookup failed or timed out: the Workflow step tries again.
+  dkim_pending INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX mail_sign_in_links_expires_at ON mail_sign_in_links (expires_at);

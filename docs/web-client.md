@@ -138,7 +138,8 @@ A row, as the server function returns it:
   "example.com", "expiresAt": "2026-12-11T06:40:00.000Z", "expired": false}`. `url` is
   null once `expired`. The mail page has `signIn` instead: up to three `candidates`
   (`url`, `host`, `label` `sign_in` or `neutral`, warning `words`, `offered`), the
-  `crossDevice` word, the verified `domain` or null, `expiresAt` and `expired`.
+  `crossDevice` word, the verified `domain` or null, `addressed` (false when the mail's
+  To does not hold the address it was delivered to), `expiresAt` and `expired`.
 - **Fields.** `from` is the sender's display name, or else its address. `to` is the
   first To address of the headers and the number of further ones. `subject`, `from`
   and `to` come from the extraction's metadata, or from the header fields of the

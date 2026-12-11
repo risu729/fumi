@@ -294,6 +294,7 @@ async function read(
         })),
         crossDevice: mail.sign_in.cross_device,
         domain: mail.sign_in.domain,
+        addressed: mail.sign_in.addressed,
         expiresAt: mail.sign_in.expires_at,
         expired: mail.sign_in.expired,
       },

@@ -126,9 +126,51 @@ describe("sign-in links of live mail", () => {
     ).toEqual({ status: "candidates" });
     const stored = await row(rawKey);
     expect(stored).toMatchObject({ link_url: null, link_host: null, lifetime_stated: 0 });
+    // Only the list's link is marked as offered.
     expect(JSON.parse(stored!["candidates_json"] as string)).toEqual([
-      { url, host: "app.example.com", label: "sign_in", words: [], offered: true },
+      { url, host: "app.example.com", label: "sign_in", words: [], offered: false },
     ]);
+  });
+
+  it("warns on the page about a mail not addressed to the owner", async () => {
+    const rawKey = await insert("forwarded", {
+      to: [{ address: "someone@other.test" }],
+      html: `<a href="${url}">Sign in</a>`,
+    });
+    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified });
+    expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toMatchObject({
+      domain: "example.com",
+      addressed: false,
+      candidates: [{ url, offered: false }],
+    });
+  });
+
+  it("gives no list link for a mail about another device", async () => {
+    const rawKey = await insert("device", {
+      html: `<p>A new device wants to sign in.</p><a href="${url}">Sign in</a>`,
+    });
+    expect(
+      await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified }),
+    ).toEqual({ status: "candidates" });
+    expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toMatchObject({
+      cross_device: "device",
+      candidates: [{ url, offered: false }],
+    });
+  });
+
+  it("keeps only the expired line of a mail built after its lifetime", async () => {
+    const rawKey = await insert("late-build", {
+      html: `<p>This link expires in 10 minutes.</p><a href="${url}">Sign in</a>`,
+    });
+    await buildMailSignInLink(env, rawKey, {
+      now: RECEIVED + 12 * MINUTE,
+      checkDomain: verified,
+    });
+    expect(await row(rawKey)).toMatchObject({
+      link_url: null,
+      link_host: "app.example.com",
+      candidates_json: null,
+    });
   });
 
   it("reads the To of a group and of mail Gmail relayed to the forwarding address", async () => {
@@ -146,11 +188,30 @@ describe("sign-in links of live mail", () => {
       html: `<a href="${url}">Sign in</a>`,
     });
     expect(
-      await buildMailSignInLink({ ...env, FORWARD_TO: "Owner@Gmail.example" }, relayed, {
-        now: RECEIVED,
-        checkDomain: verified,
-      }),
+      await buildMailSignInLink(
+        { MAIL_CATALOG: env.MAIL_CATALOG, MAIL_ARCHIVE: env.MAIL_ARCHIVE },
+        relayed,
+        {
+          now: RECEIVED,
+          checkDomain: verified,
+        },
+      ),
+    ).toEqual({ status: "candidates" });
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_sign_in_links");
+    const forwarding = { ...env, FORWARD_TO: "Owner@Gmail.example" };
+    expect(
+      await buildMailSignInLink(forwarding, relayed, { now: RECEIVED, checkDomain: verified }),
     ).toEqual({ status: "link" });
+    // The envelope recipient of a relayed mail is fumi's own address, not compared.
+    const toFumi = await insert("relayed-fumi", {
+      relayed: true,
+      envelopeTo: "fumi@example.test",
+      to: [{ address: "fumi@example.test" }],
+      html: `<a href="${url}">Sign in</a>`,
+    });
+    expect(
+      await buildMailSignInLink(forwarding, toFumi, { now: RECEIVED, checkDomain: verified }),
+    ).toEqual({ status: "candidates" });
   });
 
   it("stores no row without a candidate, and nothing for old mail", async () => {
@@ -181,6 +242,39 @@ describe("sign-in links of live mail", () => {
         checkDomain: async () => ({ domain: null, temporary: true }),
       }),
     ).rejects.toThrow();
+    // The page shows the candidates as unverified meanwhile.
+    expect(await row(rawKey)).toMatchObject({ link_url: null, domain: null, dkim_pending: 1 });
+    expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toMatchObject({
+      domain: null,
+      candidates: [{ url, offered: false }],
+    });
+    // The next attempt builds the row again.
+    expect(
+      await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified }),
+    ).toEqual({ status: "link" });
+    expect(await row(rawKey)).toMatchObject({ link_url: url, dkim_pending: 0 });
+  });
+
+  it("verifies only the routed original", async () => {
+    const rawKey = await insert("routed", { html: `<a href="${url}">Sign in</a>` });
+    await env.MAIL_ARCHIVE.put(rawKey, "From: a@example.com\r\n\r\nOther bytes\r\n");
+    expect(await buildMailSignInLink(env, rawKey, { now: RECEIVED })).toEqual({
+      status: "candidates",
+    });
+    expect(await row(rawKey)).toMatchObject({ domain: null, dkim_pending: 0 });
+  });
+
+  it("deletes a row without a stated lifetime at its expiry", async () => {
+    const rawKey = await insert("unstated", { html: `<a href="${url}">Sign in</a>` });
+    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified });
+    expect(await scrubMailSignInLinks(env, RECEIVED + 29 * MINUTE)).toEqual({
+      cleared: 0,
+      deleted: 0,
+    });
+    expect(await scrubMailSignInLinks(env, RECEIVED + 30 * MINUTE)).toEqual({
+      cleared: 1,
+      deleted: 1,
+    });
     expect(await row(rawKey)).toBeNull();
   });
 
@@ -204,6 +298,20 @@ describe("sign-in links of live mail", () => {
       temporary: false,
     });
     expect(await checkDomain(async () => null)).toEqual({ domain: null, temporary: false });
+  });
+
+  it("counts a check that times out as temporary", { timeout: 15_000 }, async () => {
+    const header = [
+      "From: Example <no-reply@example.com>",
+      `To: ${recipient}`,
+      "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com; s=s1; h=from:to; bh=AAAA; b=AAAA",
+    ];
+    const signed = new TextEncoder().encode(`${header.join("\r\n")}\r\n\r\nBody\r\n`);
+    const hanging = () => new Promise<never>(() => undefined);
+    expect(await checkDomain(async () => signed, { resolveTxt: hanging })).toEqual({
+      domain: null,
+      temporary: true,
+    });
   });
 
   it("shows the link until it expires, then as expired for 15 minutes, then not", async () => {
@@ -248,6 +356,7 @@ describe("sign-in links of live mail", () => {
       candidates: [{ url, host: "app.example.com", label: "sign_in", words: [], offered: true }],
       cross_device: null,
       domain: "example.com",
+      addressed: true,
       expires_at: new Date(RECEIVED + 20 * MINUTE).toISOString(),
       expired: false,
     });
@@ -280,6 +389,7 @@ describe("sign-in links of live mail", () => {
       ],
       cross_device: null,
       domain: "example.com",
+      addressed: true,
       expires_at: new Date(RECEIVED + 20 * MINUTE).toISOString(),
       expired: true,
     });

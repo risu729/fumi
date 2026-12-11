@@ -215,7 +215,11 @@ it at the same time as `extract-preview-v1`:
    that `To` is signed. A genuine sign-in mail for another account, forwarded to the
    owner with its signature intact, therefore gets no list button.
 5. `expires_at` is receipt plus the stated lifetime, or plus 30 minutes, and
-   `lifetime_stated` records which.
+   `lifetime_stated` records which. A mail already past it keeps only what the expired
+   line shows.
+6. `offered` marks only the list's link; `addressed` records the `To` check for the
+   page's warning. When a key lookup fails or times out, the row is written unverified
+   (`dkim_pending` 1) so the page shows the candidates meanwhile, and the step throws.
 
 The row also keeps the verified `domain` (or `NULL`), the candidates with their URLs,
 the same without URLs for the expired line, and the cross-device word. The scheduled
@@ -226,8 +230,9 @@ Readers (`src/sign-in-link-view.ts`) apply the same times and use a row only whi
 when it starts with `https://`.
 
 The web client's server functions return `signInLink` on list rows and `signIn` on the
-mail page ([web client](web-client.md#mail-list)); MCP tools, logs, Workflow step state
-and pushes never carry a link.
+mail page ([web client](web-client.md#mail-list)). MCP tools never return these
+fields (they return the body, which holds the URL, as for any mail), and logs, Workflow
+step state and pushes never carry a link.
 
 Status: extraction, lifetime and storage are implemented and tested; the list and mail
 page UI follow.

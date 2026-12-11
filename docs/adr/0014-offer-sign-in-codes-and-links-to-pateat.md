@@ -284,6 +284,23 @@ links:
 - Shown whether or not an owner lane handled the mail: an owner's use may have failed
   (owner, 16:18 UTC).
 
+Agent decisions in the implementation (not owner-confirmed):
+
+- For mail Gmail relayed back to fumi, the address the mail was delivered to is the
+  Gmail address fumi forwards to (`FORWARD_TO`), since the envelope recipient is then
+  fumi's own. The relay is recognised by an unauthenticated envelope sender, so a
+  sender can choose that comparison; it still needs a mail that the service signed for
+  the owner's own Gmail address.
+- On the mail page, a mail whose `To` does not hold that address is a warning ("not
+  addressed to you"), and `offered` marks only the list's link.
+- A DKIM key lookup that fails or times out leaves the candidates on the page as
+  unverified while the Workflow step tries again (about two and a half minutes).
+- The link host is not tied to the verified sender domain (the list shows both): half
+  of the genuine links point at another host (Cloudflare Access, Firebase, Stytch,
+  `claude.ai` from `mail.anthropic.com`). A known limit: a platform that signs mail
+  carrying text its users wrote, with sign-in wording in the subject and a line "Sign
+  in: <URL>", gets the platform's verified domain beside another host.
+
 Measured over 300 live mails of 2026-11-11 to 2026-12-11 with sign-in wording in the
 subject: 14 had a link with a sign-in label, none of which an exclusion or cross-device
 word refused; the other links were labelled "this wasn't me", "reset your password",
