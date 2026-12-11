@@ -115,6 +115,9 @@ const outcomes = [
   { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-shop-receipts" },
   { state: "held", failureCode: "body_not_supported" },
   { state: "complete", owner: "synthetic-owner" },
+  // Nothing follows these words, so they stay on screen beside their icons.
+  { state: "dead", failureCode: "notification_pending" },
+  { state: "ignored", failureCode: "static_rule" },
 ];
 async function insertMail(id, receivedAt, [name, to, subject, preview, code], outcome) {
   const rawKey = `ingest/2026-12-11/${id}/raw.eml`;
@@ -248,21 +251,32 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await page.getByRole("listitem").count(), 50, name);
-  // Each row says what fumi did with the mail.
+  // Each row says what fumi did with the mail: these words to a screen reader, with
+  // icons in place of the result, "rule" and "model" on screen.
   const outcomeLines = await page.locator("li p:last-child > span:first-child").allTextContents();
   assert.deepEqual(
-    outcomeLines.slice(0, 7),
+    outcomeLines.slice(0, 9),
     [
-      "Notified · security · rule synthetic-sign-in",
-      "Notified · schedule · model: action required",
-      "Not notified · model: policy exclusion",
-      "Not notified · rule synthetic-shop-receipts",
-      "Held · body not supported",
+      "Notified security · rule synthetic-sign-in",
+      "Notified schedule · model action required",
+      "Not notified model policy exclusion",
+      "Not notified rule synthetic-shop-receipts",
+      "Held body not supported",
       "Handled by synthetic-owner",
-      "Not notified · model: policy exclusion",
+      "Failed",
+      "Not notified rule",
+      "Not notified model policy exclusion",
     ],
     name,
   );
+  // A word is on screen only where nothing follows its icon.
+  const onScreen = (word) =>
+    page
+      .locator(`li span[title="${word}"] > span`)
+      .evaluateAll((spans) => spans.map((span) => span.className !== "sr-only"));
+  assert.deepEqual(await onScreen("Failed"), [true], name);
+  assert.deepEqual(await onScreen("rule"), [false, false, true], name);
+  assert.deepEqual([...new Set(await onScreen("Not notified"))], [false], name);
   // The button works only after React has taken over the server's HTML, and its click
   // calls a server function from the browser.
   const [refreshed] = await Promise.all([
@@ -334,16 +348,14 @@ async function visit(size, colorScheme) {
   problems.length = 0;
   // "Not notified" narrows the list to mail nobody was told about, and "All" undoes it.
   await page.getByRole("link", { name: "Not notified", exact: true }).click();
-  await page
-    .getByText("Notified · security · rule synthetic-sign-in")
-    .waitFor({ state: "detached" });
+  await page.getByText("synthetic-sign-in").waitFor({ state: "detached" });
   assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
   assert.deepEqual(
     (await page.locator("li p:last-child > span:first-child").allTextContents()).slice(0, 3),
     [
-      "Not notified · model: policy exclusion",
-      "Not notified · rule synthetic-shop-receipts",
-      "Held · body not supported",
+      "Not notified model policy exclusion",
+      "Not notified rule synthetic-shop-receipts",
+      "Held body not supported",
     ],
     name,
   );
@@ -355,7 +367,7 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("listitem").count(), rows - 3 - 50, name);
   assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
   await page.getByRole("link", { name: "All", exact: true }).click();
-  await page.getByText("Notified · security · rule synthetic-sign-in").waitFor();
+  await page.getByText("synthetic-sign-in").waitFor();
   assert.equal(new URL(page.url()).search, "", name);
   assert.deepEqual(problems, [], name);
   // Older mail is a link to the next page of the list, and back.

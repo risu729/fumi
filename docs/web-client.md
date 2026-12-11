@@ -175,10 +175,32 @@ A row, as the server function returns it:
 ### Outcome
 
 The last line of a row says what fumi did with the mail's notification, before the To
-address: "Notified · security · rule synthetic-sign-in", "Not notified · model: policy
-exclusion", "Handled by synthetic-owner", "Held · body not supported". The owner asked
+address: "Notified security · rule synthetic-sign-in", "Not notified model policy
+exclusion", "Handled by synthetic-owner", "Held body not supported". The owner asked
 for it on seeing the first list without it (2026-12-11 08:49 UTC: "え、どう対応されたか
 わかんないじゃん").
+
+Some of its words are icons (`Glyph` in `web/mail-list.tsx`). The owner asked for that
+on seeing the line in words (2026-12-11 09:54 UTC: "アイコンとかちゃんと使って、見やすい
+デザインにして。アイコンが中心ではなく、文字の代わりに一部アイコンを使うような",
+icons in place of some of the words, not a screen built of icons). Each icon keeps its
+word for a screen reader, so the line reads as above, and as a tooltip, which a phone
+does not show. So a word with nothing after it stays on screen beside its icon:
+"Failed", "Notified" without a category, "rule" without an ID and "model" without a
+reason. The category, a rule's ID, a reason and an address stay text; a notification's
+category is the line's one word in the text colour.
+
+| Word | Icon (lucide) |
+| --- | --- |
+| "Notified" | `bell`, in the accent colour |
+| "Not notified" | `bell-off`; also on the "Not notified" link above the rows |
+| "Handled by" | `user-check`, in the accent colour |
+| "Held" | `circle-pause` |
+| "Pending" | `clock` |
+| "Failed" | `triangle-alert` |
+| "rule" | `funnel` |
+| "model" | `sparkles` |
+| "To" | `mail` |
 
 It is read with the row from the [routing dispatch](routing-dispatch.md)'s own records
 (`listLiveMail`): the mail's row in `routing_dispatch_jobs`, the `action` lane of
@@ -213,7 +235,7 @@ is restated only on the next routing pass.
 - **No outcome** (`outcome: null`, nothing shown): mail without a job (received before
   the dispatch existed, or not routed yet), a job decided for other bytes than the
   catalog holds now, and a `complete` job with neither lane.
-- **`by: "model"`** also covers a classifier step that gave no answer: "Held · model:
+- **`by: "model"`** also covers a classifier step that gave no answer: "Held model
   budget exhausted".
 - **Untrusted values.** The category and the evidence code pass through the
   classifier's answer. Each code, category, rule ID and plugin ID is shown only when it
@@ -323,7 +345,8 @@ The text is English. Colours follow the system's light or dark setting
 - `test/web-app.test.ts` (in `mise run test`) renders the screens inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
   escaping of the identity text and of a mail's sender, subject, recipient, preview and
-  code, one copy button for each mail with a code,
+  code, one copy button for each mail with a code, the outcome line's words, which
+  icon stands for each word and which words stay on screen,
   which of "All" and "Not notified" is marked as shown,
   cache headers, the server function's header checks, also under encoded spellings of
   its path, and no redirect to another host.
@@ -353,14 +376,14 @@ The text is English. Colours follow the system's light or dark setting
   900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50 rows
-  of 57, the outcome line of five rows, that the copy button puts the code on the
-  clipboard and says so, the "Not notified" list (its first rows, its
-  second page and back to "All"), "Older mail" and back, a reload of an older page, a
-  `before` that is not text, that mail arriving while the list is open shows when the
-  window comes back to the front, that the rows stay when that read fails, and the
-  message and "Try again" when "Refresh" fails. On the settings screen it checks that a
-  device stored meanwhile shows when the screen is opened again, that the test button
-  then reaches the push service's stand-in, and that an action updates the count.
+  of 57, the outcome line of nine rows and the words that stay on screen, that the copy
+  button puts the code on the clipboard and says so, the "Not notified" list (its first
+  rows, its second page and back to "All"), "Older mail" and back, a reload of an older
+  page, a `before` that is not text, that mail arriving while the list is open shows
+  when the window comes back to the front, that the rows stay when that read fails, and
+  the message and "Try again" when "Refresh" fails. On the settings screen it checks
+  that a device stored meanwhile shows when the screen is opened again, that the test
+  button then reaches the push service's stand-in, and that an action updates the count.
   Nothing in `mise run ci` covers the checks of this paragraph. The task fails on a
   script error, a policy violation, a failed request or sideways scrolling. It is not
   part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
