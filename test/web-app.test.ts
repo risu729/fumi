@@ -123,7 +123,7 @@ describe("web client", () => {
     );
 
     // Every script tag carries this response's nonce, and none comes from the subject.
-    const scripts = [...text.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
+    const scripts = [...text.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
     expect(scripts.length).toBeGreaterThan(0);
     for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
     expect(text).not.toContain("<img/src=x");

@@ -559,7 +559,7 @@ try {
   )?.[1];
   assert.ok(nonce);
   assert.ok(html.includes("user:synthetic"));
-  const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
+  const scripts = [...html.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
   assert.ok(scripts.length > 0);
   assert.ok(scripts.every((script) => script.includes(`nonce="${nonce}"`)));
   // Every file the page names is in the build and is served with a long cache lifetime.
