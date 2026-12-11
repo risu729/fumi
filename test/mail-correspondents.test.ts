@@ -63,6 +63,9 @@ describe("mail correspondents", () => {
         { name: "Broken", address: "no-at-sign" },
         { name: "Spaced", address: "two words@example.invalid" },
         { name: 42, address: "second@example.invalid" },
+        "bare@example.invalid",
+        { name: "Quoted", address: 'quo"te@example.invalid' },
+        { name: "Tab", address: "t\tab@example.invalid" },
       ],
       cc: [{ name: "Cc", address: "cc@example.invalid" }],
     });

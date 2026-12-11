@@ -1538,7 +1538,7 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "All filters, some set" }).click();
   assert.equal(await fromField.inputValue(), "cloud@example.invalid", name);
   // A tap on a suggestion puts it in the field too.
-  await sheet.getByRole("combobox", { name: "To" }).click();
+  await sheet.getByRole("combobox", { name: "To" }).fill("own");
   await sheet.getByRole("option", { name: "owner@example.invalid" }).click();
   assert.equal(
     await sheet.getByRole("combobox", { name: "To" }).inputValue(),

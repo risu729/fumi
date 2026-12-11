@@ -27,12 +27,13 @@ const NAME_CHARACTERS = 200;
 
 /**
  * An address as stored: lower-cased (ASCII, as SQLite's LOWER), at most 254 characters,
- * with an `@` after its first character and no space or angle bracket.
+ * with an `@` after its first character and no space, tab, line break, quote or angle
+ * bracket, so that it can be written into a search as one token.
  */
 const address = (value: string) => `LOWER(TRIM(${value}))`;
 const usable = (value: string) =>
   `(typeof(${value})='text' AND length(TRIM(${value})) BETWEEN 3 AND 254 AND instr(TRIM(${value}),'@')>1
-    AND TRIM(${value}) NOT GLOB '*[ <>]*')`;
+    AND TRIM(${value}) NOT GLOB '*[ "<>'||char(9,10,13)||']*')`;
 const name = (value: string) =>
   `CASE WHEN typeof(${value})='text' THEN NULLIF(TRIM(substr(${value},1,${NAME_CHARACTERS})),'') END`;
 
@@ -69,8 +70,9 @@ async function write(db: D1Database, sources: Source[], now: number) {
   const keys = JSON.stringify(sources.map((row) => [row.raw_key, row.manifest_key]));
   const from = `json_extract(${METADATA},'$.from.address')`;
   const fromName = `json_extract(${METADATA},'$.from.name')`;
-  const to = "json_extract(t.value,'$.address')";
-  const toName = "json_extract(t.value,'$.name')";
+  // json_each gives a string element as bare text, which json_extract cannot read.
+  const to = "CASE WHEN t.type='object' THEN json_extract(t.value,'$.address') END";
+  const toName = "CASE WHEN t.type='object' THEN json_extract(t.value,'$.name') END";
   await db.batch([
     db
       .prepare(

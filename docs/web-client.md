@@ -426,9 +426,11 @@ address says what is shown, and the MCP tools take the same query
   asked on 2026-12-11 at 16:25 UTC ("from, toとかは入力中に候補ちゃんと出すこと"): six
   at most under the field, an address, its domain or a word of its name that starts with
   what is typed first, then one that holds it, each in order of its count of mails; with
-  nothing typed, the six most frequent. A row shows the name and the address, and a tap,
+  nothing typed, none, as a list over the next fields would take a tap meant for them.
+  A row shows the name and the address, and a tap,
   or the arrow keys and Enter, puts the address in the field. Escape shuts the list and
-  leaves the sheet open. The field is a combobox (`web/suggest-input.tsx`,
+  leaves the sheet open, and keys that pick a word of an input method (Japanese) are
+  left to it. The field is a combobox (`web/suggest-input.tsx`,
   `web/suggestions.ts`), not a `<datalist>`, which shows neither the names nor this
   order on every browser.
 - **Where suggestions come from.** `mail_correspondents` (migration 0039,
@@ -445,7 +447,9 @@ address says what is shown, and the MCP tools take the same query
   them in the browser as the field is typed in, so a key asks the Worker nothing. Each
   read counts every row of its field, about one per mail. A name is the
   latest-sorting one an address was given. Header values are claims by the sender: a
-  suggestion only says what mail named.
+  suggestion only says what mail named. An address that holds a quote, a tab or a line
+  break is left out, so that a picked one is one token of the search. Rows of a mail
+  whose original is no longer present stay until it is extracted again.
 - **Later.** The other outcomes of "How fumi handled it" (Notified, Handled by an
   owner, Held, Failed), "Has: Code" and the Mail and SMS type are later changes; they
   need the search to know them.

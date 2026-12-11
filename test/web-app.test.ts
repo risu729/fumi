@@ -464,8 +464,8 @@ describe("web client", () => {
       "cloud@example.invalid",
       "mycloud@example.invalid",
     ]);
-    // Nothing typed shows the most frequent; the address already typed is not suggested.
-    expect(suggestionsFor(rows, "")).toHaveLength(4);
+    // Nothing typed suggests nothing; the address already typed is not suggested.
+    expect(suggestionsFor(rows, " ")).toEqual([]);
     expect(suggestionsFor(rows, "cloud@example.invalid").map((row) => row.address)).toEqual([
       "mycloud@example.invalid",
     ]);

@@ -14,7 +14,9 @@ const read: Partial<Record<"from" | "to", { at: number; rows: Correspondent[] }>
  * works without suggestions.
  */
 export function useCorrespondents(field: "from" | "to", open: boolean): Correspondent[] | null {
-  const [rows, setRows] = useState<Correspondent[] | null>(() => read[field]?.rows ?? null);
+  // A read only renders again; the rows are those kept for the window, also when they
+  // were read while the sheet was shut, or by the other sheet of the window.
+  const [, setRead] = useState(0);
   useEffect(() => {
     if (!open) return;
     const kept = read[field];
@@ -24,7 +26,7 @@ export function useCorrespondents(field: "from" | "to", open: boolean): Correspo
       const answer = await getCorrespondents({ data: { field } });
       if (answer.status !== "ready") return;
       read[field] = { at: Date.now(), rows: answer.rows };
-      if (current) setRows(answer.rows);
+      if (current) setRead((count) => count + 1);
     };
     // A failed read leaves the field without suggestions.
     load().catch(() => {});
@@ -32,7 +34,7 @@ export function useCorrespondents(field: "from" | "to", open: boolean): Correspo
       current = false;
     };
   }, [field, open]);
-  return rows;
+  return read[field]?.rows ?? null;
 }
 
 /**
@@ -87,7 +89,8 @@ export function SuggestInput(props: {
           setActive(-1);
         }}
         onKeyDown={(event) => {
-          if (!shown.length) return;
+          // Keys that pick a word of an input method (Japanese) are its own.
+          if (!shown.length || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             const last = shown.length - 1;
@@ -107,6 +110,7 @@ export function SuggestInput(props: {
           } else if (event.key === "Escape") {
             // The list shuts, and the sheet stays.
             event.preventDefault();
+            event.stopPropagation();
             setShut(true);
             setActive(-1);
           }

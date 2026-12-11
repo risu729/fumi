@@ -14,7 +14,9 @@ const SHOWN = 6;
  */
 export function suggestionsFor(rows: Correspondent[], typed: string): Correspondent[] {
   const text = typed.trim().toLowerCase();
-  if (text === "") return rows.slice(0, SHOWN);
+  // Nothing typed suggests nothing: a list over the next fields would take a tap meant
+  // for them.
+  if (text === "") return [];
   const starts: Correspondent[] = [];
   const holds: Correspondent[] = [];
   for (const row of rows) {

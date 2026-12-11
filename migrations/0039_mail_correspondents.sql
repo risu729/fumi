@@ -12,7 +12,8 @@ CREATE TABLE mail_correspondents (
   name TEXT,
   PRIMARY KEY (raw_key, field, address)
 ) WITHOUT ROWID;
-CREATE INDEX mail_correspondents_address ON mail_correspondents (field, address);
+-- Covers the suggestions' count by address, name included, without reading the table.
+CREATE INDEX mail_correspondents_address ON mail_correspondents (field, address, name);
 -- The extraction each mail's rows were read from, also for mail that names no address,
 -- so that a scheduled pass reads every mail once and again only after a new extraction.
 CREATE TABLE mail_correspondent_sources (
