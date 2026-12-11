@@ -358,8 +358,11 @@ the page's own HTML.
   within what is safe, since many mails would break
   ("厳しすぎるから安全な範囲で緩めて。今のままだと壊れるメールが多そう"): unknown
   elements are unwrapped instead of removed with their content, more attributes stay,
-  and phone and in-mail links stay. How remote images are shown is the owner's choice,
-  asked the same day.
+  and phone and in-mail links stay. On remote images the owner chose at 11:44 UTC to
+  show them automatically through fumi, as Gmail does, and to block the ones that are
+  plainly for tracking, such as 1 px images
+  ("1pxとかそういう明らかに追跡目的のはブロックしましょう。他はこれで"). Not implemented
+  yet: until then remote images stay blocked.
 
 - **Failures.** When `HTMLRewriter` cannot parse the document, the frame shows the
   mail's text (the text part, or the HTML read as text) as escaped text, and the log has
