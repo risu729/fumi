@@ -3740,6 +3740,30 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
     expect(destination.requests).toHaveLength(1);
     failureNotification(destination.requests[0]!);
   });
+  it.each(["rejected", "uncertain"] as const)(
+    "retries an owner failure notification until it is delivered, after a %s owner",
+    async (result) => {
+      await configure(await withOwner(artifact()));
+      await source(1, atClock());
+      const owner = service(result),
+        destination = service("retryable_error");
+      const run = watched({ owner: owner.binding, "active-a": destination.binding });
+      if (result === "uncertain") {
+        await repairRoutingDispatch(env, run);
+        clock += 15 * 60_000;
+      }
+      await repairRoutingDispatch(env, run);
+      expect(destination.requests).toHaveLength(1);
+      failureNotification(destination.requests[0]!);
+      destination.setOffer("handled");
+      await passes(run, 3);
+      expect(destination.requests).toHaveLength(2);
+      expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
+      expect(run.resolveFallback).not.toHaveBeenCalled();
+      expect(run.gateNotification).not.toHaveBeenCalled();
+      expect((await rows()).find((row) => row.lane === "action")?.state).toBe("handled");
+    },
+  );
   it("keeps a notification that already left fumi on its own classification", async () => {
     const config = artifact();
     await configure(config);
@@ -3750,8 +3774,8 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
     run.gateNotification = async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" });
     await repairRoutingDispatch(env, run);
     expect(destination.requests).toHaveLength(1);
-    // An owner adopted afterwards is not offered the source, and its lane cannot turn the
-    // notification in flight into an owner failure.
+    // An owner adopted afterwards is not offered the source: the notification in flight
+    // keeps its classification and body.
     config.revision = 2;
     await withOwner(config);
     await configure(config);

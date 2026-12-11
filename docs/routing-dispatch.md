@@ -125,9 +125,10 @@ source was held and never notified.
   (`reconciliation_exhausted`), or a lane that was sent at least once and is still open
   (`sending`, `retry`, `uncertain`, or withdrawn as `revoked`) 15 minutes after the
   later of the source's receipt and the lane's first row. An owner that still cannot be
-  called 15 minutes after receipt, such as one with a missing binding, has failed too. A
-  lane that never reached the owner is not a failure, and a source first routed long
-  after receipt, such as one waiting for its extraction, still gets its owner's retries.
+  called 15 minutes after receipt (or at once when the receipt time is unknown, which
+  the cutoff then ignores), such as one with a missing binding, has failed too. A lane
+  that never reached the owner is not a failure, and a source first routed long after
+  receipt, such as one waiting for its extraction, still gets its owner's retries.
 - **What is sent.** The source is notified once on its ordinary `action` lane with the
   fixed classification
   `{outcome: "review", category: "owner_failed", urgent: false, evidenceCode: "owner_failed"}`
@@ -135,9 +136,10 @@ source was held and never notified.
   The notification gate is skipped too, as for a [failure](#failed-mime-processing): an
   agent's choice, so that the owner's decision "always notify" holds whatever the gate's
   policy says. The cutoff and the destination apply as to any source, and a source whose
-  MIME processing failed keeps its failure classification. `owner_failed` is reserved: a
-  rule that sets it is rejected and a classifier answer that names it is read as no
-  category.
+  MIME processing failed keeps its failure classification. Once sent, the owner failure
+  notification keeps retrying its frozen body until it settles, whatever the owner lanes
+  say by then, unless an owner lane is found handled. `owner_failed` is reserved: a rule
+  that sets it is rejected and a classifier answer that names it is read as no category.
 - **A notification already sent.** Once a source's ordinary notification has been sent
   at least once, it is the source's one notification: it keeps retrying with its own
   classification while no owner lane is handled or still in flight, an owner adopted

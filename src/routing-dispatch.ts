@@ -1375,10 +1375,17 @@ async function routeOne(
   // A notification that already left fumi is the source's one notification: it keeps
   // retrying with its own classification, no owner is offered the source after it, and
   // an owner lane that ended without handling it no longer holds it.
-  const actionSent = !!(await db
-    .prepare("SELECT 1 FROM routing_dispatch_outbox WHERE operation_id=? AND attempts>0")
+  const sentAction = await db
+    .prepare("SELECT payload_json FROM routing_dispatch_outbox WHERE operation_id=? AND attempts>0")
     .bind(await routingOperationId(item.rawKey, "action"))
-    .first());
+    .first<{ payload_json: string }>();
+  const actionSent = !!sentAction;
+  // An owner failure notification that was sent keeps retrying as one, like the failure
+  // notification of ADR 0007, whatever the owner lanes say now.
+  const failureSent =
+    !!sentAction &&
+    (JSON.parse(sentAction.payload_json) as { classification?: { evidenceCode?: string } })
+      .classification?.evidenceCode === OWNER_FAILURE_RESOLUTION.evidenceCode;
   const prior = await db
     .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
     AND (state IN ('handled','accepted','sending','uncertain') OR (?=0 AND lane!='action' AND state IN ('rejected','dead')))
@@ -1387,8 +1394,10 @@ async function routeOne(
     .first<{ state: string }>();
   // An owner that failed is notified once, Kogane included (owner, 2026-12-11 04:38 UTC,
   // ADR 0014); before that, its rejection, exhaustion and unknown results held the source.
-  const failureAllowed = !actionSent && !["handled", "accepted"].includes(prior?.state ?? "");
-  let ownerFailed = failureAllowed && (await ownerLaneFailed(db, item, now));
+  const settled = ["handled", "accepted"].includes(prior?.state ?? "");
+  const failureAllowed = !actionSent && !settled;
+  let ownerFailed =
+    !settled && (failureSent || (failureAllowed && (await ownerLaneFailed(db, item, now))));
   if (prior && !ownerFailed) {
     await job(
       db,
@@ -1504,9 +1513,9 @@ async function routeOne(
       (["dead", "rejected"].includes(state) ||
         // oxlint-disable-next-line no-await-in-loop -- Read the lane this attempt just wrote.
         (await ownerLaneFailed(db, item, now)) ||
+        // A source with no receipt time cannot wait for one: the cutoff then ignores it.
         (state === "held" &&
-          item.receivedAt !== null &&
-          now >= Date.parse(item.receivedAt) + OWNER_SETTLE_MS &&
+          (item.receivedAt === null || now >= Date.parse(item.receivedAt) + OWNER_SETTLE_MS) &&
           !ready(owner.adapter, transportFor(env, runtime))))
     ) {
       ownerFailed = true;
