@@ -11,8 +11,10 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SearchRouteImport } from './routes/search'
+import { Route as SentRouteImport } from './routes/sent'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as MIdRouteImport } from './routes/m.$id'
+import { Route as SentIdRouteImport } from './routes/sent_.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,6 +24,11 @@ const IndexRoute = IndexRouteImport.update({
 const SearchRoute = SearchRouteImport.update({
   id: '/search',
   path: '/search',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SentRoute = SentRouteImport.update({
+  id: '/sent',
+  path: '/sent',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -34,39 +41,59 @@ const MIdRoute = MIdRouteImport.update({
   path: '/m/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SentIdRoute = SentIdRouteImport.update({
+  id: '/sent_/$id',
+  path: '/sent/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/search': typeof SearchRoute
+  '/sent': typeof SentRoute
   '/settings': typeof SettingsRoute
   '/m/$id': typeof MIdRoute
+  '/sent/$id': typeof SentIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/search': typeof SearchRoute
+  '/sent': typeof SentRoute
   '/settings': typeof SettingsRoute
   '/m/$id': typeof MIdRoute
+  '/sent/$id': typeof SentIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/search': typeof SearchRoute
+  '/sent': typeof SentRoute
   '/settings': typeof SettingsRoute
   '/m/$id': typeof MIdRoute
+  '/sent_/$id': typeof SentIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/search' | '/settings' | '/m/$id'
+  fullPaths: '/' | '/search' | '/sent' | '/settings' | '/m/$id' | '/sent/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/search' | '/settings' | '/m/$id'
-  id: '__root__' | '/' | '/search' | '/settings' | '/m/$id'
+  to: '/' | '/search' | '/sent' | '/settings' | '/m/$id' | '/sent/$id'
+  id:
+    | '__root__'
+    | '/'
+    | '/search'
+    | '/sent'
+    | '/settings'
+    | '/m/$id'
+    | '/sent_/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SearchRoute: typeof SearchRoute
+  SentRoute: typeof SentRoute
   SettingsRoute: typeof SettingsRoute
   MIdRoute: typeof MIdRoute
+  SentIdRoute: typeof SentIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -85,6 +112,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sent': {
+      id: '/sent'
+      path: '/sent'
+      fullPath: '/sent'
+      preLoaderRoute: typeof SentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -99,14 +133,23 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sent_/$id': {
+      id: '/sent_/$id'
+      path: '/sent/$id'
+      fullPath: '/sent/$id'
+      preLoaderRoute: typeof SentIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SearchRoute: SearchRoute,
+  SentRoute: SentRoute,
   SettingsRoute: SettingsRoute,
   MIdRoute: MIdRoute,
+  SentIdRoute: SentIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
