@@ -442,6 +442,8 @@ export async function searchMailContent(
   principal: MailPrincipal,
   input: SearchInput,
   base: string,
+  /** `sent: false` leaves out mail fumi sent, for a caller that cannot show it. */
+  options: { sent?: boolean } = {},
 ) {
   if (!hasScope(principal, "mail:read")) throw new MailReadError("forbidden");
   const query = input.query.trim();
@@ -451,9 +453,10 @@ export async function searchMailContent(
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new MailReadError("invalid_limit");
   const filter = input.filters ?? "";
   const parsed = parseContentSearch(filter);
+  const sentFilter = options.sent === false ? null : parsed.sent;
   const position = input.next_page_token
-    ? decodePageToken(input.next_page_token, query, filter, parsed.sent !== null)
-    : { phase: parsed.sent ? "sent" : "archive", before: FIRST };
+    ? decodePageToken(input.next_page_token, query, filter, sentFilter !== null)
+    : { phase: sentFilter ? "sent" : "archive", before: FIRST };
   const phrase = `"${query.replaceAll('"', '""')}"`;
   let next: Omit<PageToken, "version" | "query" | "filter"> | null = null;
   let sent: SentChunkRow[] = [];
@@ -462,7 +465,7 @@ export async function searchMailContent(
       env.MAIL_CATALOG,
       principal,
       phrase,
-      parsed.sent!,
+      sentFilter!,
       position.before,
       limit + 1,
     );
@@ -512,7 +515,7 @@ export async function searchMailContent(
     SUM(CASE WHEN d.status='ready' AND d.manifest_key=e.manifest_key THEN 1 ELSE 0 END) AS indexed_messages
     FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
     LEFT JOIN mail_search_documents d ON d.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL}`).first(),
-    parsed.sent ? sentBodyCoverage(env.MAIL_CATALOG, principal) : { searched: false },
+    sentFilter ? sentBodyCoverage(env.MAIL_CATALOG, principal) : { searched: false },
   ]);
   return {
     matches: [

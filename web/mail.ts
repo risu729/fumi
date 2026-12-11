@@ -20,3 +20,12 @@ export const getMail = createServerFn({ method: "GET" })
   // The Worker checks the ID (src/mail-read.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.read(data.id));
+
+/** One page of what `query` finds; `page` is the `older` value of the page before. */
+export const searchMail = createServerFn({ method: "GET" })
+  // The Worker checks both (src/web-mail.ts); this only keeps their types honest.
+  .validator((input: { query: string; page: string | null }) => ({
+    query: typeof input?.query === "string" ? input.query : "",
+    page: typeof input?.page === "string" ? input.page : null,
+  }))
+  .handler(({ data }) => requestContext().mail.search(data.query, data.page));

@@ -14,8 +14,11 @@ const places = [
  * the left side on a wider window, and the screen beside them.
  */
 export function Shell({ children }: { children: ReactNode }) {
-  // A mail's page belongs to the mail list, whose link is then no link to this page.
-  const inMail = useLocation({ select: (location) => location.pathname.startsWith("/m/") });
+  // A mail's page and the search belong to the mail list, whose link is then no link to
+  // this page.
+  const inMail = useLocation({
+    select: (location) => location.pathname.startsWith("/m/") || location.pathname === "/search",
+  });
   return (
     <div className="md:flex">
       <nav

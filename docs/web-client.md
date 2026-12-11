@@ -8,16 +8,15 @@ is implemented. The order of the remaining work is in the
 
 ## Status
 
-Implemented: the build, the [mail list](#mail-list) at `/`, the
-[mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that runs no
-scripts (its remote images loaded through fumi, and the images attached to it), or its
-text, and its attachments to download, the settings screen at
-`/settings` (the signed-in identity, its scopes and
-[notifications](#notifications) up to a test notification), the web app manifest, the
-icons and the service worker.
+Implemented: the build, the [mail list](#mail-list) at `/`, [search](#search) at
+`/search`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that
+runs no scripts (its remote images loaded through fumi, and the images attached to it),
+or its text, and its attachments to download, the settings screen at `/settings` (the
+signed-in identity, its scopes and [notifications](#notifications) up to a test
+notification), the web app manifest, the icons and the service worker.
 
-Not implemented: search, the
-date range and To address filters of the list, sending, and any notification about mail.
+Not implemented: the date range and To address filters of the list, sending, and any
+notification about mail.
 
 ## Requests
 
@@ -96,7 +95,7 @@ adds `X-Requested-With` to the browser's calls.
 `/` lists live mail (`email_routing` originals), newest first, 50 rows a page
 (`src/web-mail.ts`, `web/routes/index.tsx`). One row per original, so two deliveries of
 one message to two addresses are two rows, each with its own To address and, later, its
-own dispatch outcome. Imported mail is reached by search, which is not implemented.
+own dispatch outcome. Imported mail is reached by [search](#search).
 
 These are the rows the MCP tool `search_emails` returns for
 `archive_source: "email_routing"` with `expand_copies: true`, but the list has its own
@@ -269,6 +268,72 @@ failed mail, and mail without an outcome.
   older and imported mail adds nothing. A page with fewer than 51 rows left, which is
   the last one, reads on to the oldest live mail, in one query and without a cap: the
   notified mail older than the oldest mail that was not notified.
+
+## Search
+
+`/search?q=<text>` (`web/routes/search.tsx`, `search` in `src/web-mail.ts`) finds live
+and imported mail. The owner chose it to be the MCP tools' search, words in bodies and
+the `from:`, `subject:` and other operators alike (2026-12-11 15:02 UTC). The list's
+header links to it. The box is a `GET` form to the same address, so a search also works
+before the page's script runs; the script then moves within the app. The router reads
+the other values of an address as JSON where it can; `q` is read and written as the text
+it is (`web/search-params.ts`), so `?q=12345678901234567890` and `?q="subject:x y"` stay
+as typed.
+
+- The text is split into tokens as the MCP search tools split it. A token that starts
+  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:` or `in:` and has a value
+  is an operator ([content search](content-search.md) has their meaning); every
+  other token is a word. Quotes group words and are not searched for, so
+  `"subject:x y"` is the phrase `subject:x y`.
+- With words, the words joined by one space are searched as one phrase, as typed, in
+  bodies and text attachments (`searchMailContent`, at least 3 characters, at most 200),
+  and the operators narrow it. Each row shows the mail's first match on the page as an
+  excerpt, with each place that reads the words marked, ignoring letter case.
+- With operators alone, the headers are searched (`searchMail` with
+  `archive_source: "all"`), and each row shows its preview as the list does.
+- A row is the list's row ([mail list](#mail-list)), with an archive-box icon and the
+  word "Imported" for mail from an import. 30 matches a page; a mail matched by several
+  chunks shows once per page, and copies of one message once (ADR 0004), as the live
+  copy when it is among them, so the row has its outcome and code. A mail matched
+  again on a later page shows again there.
+- Mail fumi sent is left out of both searches (`sent: false` of `searchMailContent`),
+  because the client shows no sent mail yet: sending is part C. `in:sent` finds imported
+  Gmail mail labelled `SENT`.
+- A search that cannot run says why: fewer than 3 characters of words, too long (1,000
+  characters in all), control characters (only an address can carry them), an operator
+  value fumi does not know (`in:trash`, `has:link`), a
+  date not written `YYYY-MM-DD`, or nothing to search. A page position that the search
+  did not give out, or one of another search, says the results are no longer available.
+
+A result, as the server function returns it (`MailSearchResult` in
+`src/web-context.ts`; the rows have the list's fields and these two):
+
+```json
+{
+  "status": "ready",
+  "words": "invoice 4821",
+  "rows": [
+    {
+      "id": "mail_synthetic-import",
+      "receivedAt": "2026-11-01T00:00:00.000Z",
+      "from": "records@example.invalid",
+      "to": null,
+      "subject": "Records",
+      "preview": null,
+      "code": null,
+      "outcome": null,
+      "excerpt": "Copy of INVOICE 4821 for your records.",
+      "imported": true
+    }
+  ],
+  "older": null,
+  "now": 1797000000000,
+  "timeZone": "Asia/Tokyo"
+}
+```
+
+The rows' fields are read in one catalog query for the page's mails (`readMailRows` in
+`src/mail-read.ts`); an ID that two sources share names no mail and is left out.
 
 ## Mail page
 
@@ -652,6 +717,14 @@ The text is English. Colours follow the system's light or dark setting
   positions, that the catalog rows read for a page do not grow with the catalog or with
   the page's depth, the `mail:read` check, a failed catalog read, the request's time
   zone and the text of times.
+- `test/web-mail.test.ts` also checks search: the split into words and operators,
+  words found in a body and a text attachment of live and imported mail with one row
+  per mail and its excerpt, operators narrowing words, a search of headers alone and
+  its pages, each reason a search cannot run, refused positions (another search's,
+  a headers search's position for words, too long), the one read of the rows' fields
+  (two sources sharing an ID, an unknown ID), the scope and a failed read.
+  `test/sent-body-search.test.ts` checks that `sent: false` leaves sent mail out and
+  refuses a token of the sent phase.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's
@@ -672,7 +745,11 @@ The text is English. Colours follow the system's light or dark setting
   rows, its second page and back to "All"), "Older mail" and back, a reload of an older
   page, a `before` that is not text, that mail arriving while the list is open shows
   when the window comes back to the front, that the rows stay when that read fails, and
-  the message and "Try again" when "Refresh" fails. On the mail page it checks that a
+  the message and "Try again" when "Refresh" fails. On search it checks the list's link
+  to it, the hint of an empty search, a search typed in the box (its address, two rows
+  of live and imported mail, the marked words, the "Imported" icon, the marked place),
+  Japanese words, a search of headers alone, a search that is too short, and results
+  rendered from the address alone opening their mail. On the mail page it checks that a
   click on a row's last line opens it, the outcome line, the body, the copy button, the
   marked place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
   height, its link opening outside the frame, its logo loaded through fumi from a
@@ -680,19 +757,18 @@ The text is English. Colours follow the system's light or dark setting
   tracking image gone and never asked for, the title and the page variable its script
   would have changed, "Text only" and back, its Cc count, its attachments, and a tap on
   one saving it under its Japanese name with its bytes while the page stays), a reload,
-  an
-  ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
-  attribute the browser parses in the frame is on the allow-list, its only links are the
-  allowed ones, its images come only from `data:`, fumi's image route or its attached
-  raster part (not its SVG part), nothing in it runs, the Worker asked for exactly its
-  ten public remote images and none of its tracking ones, and its only reported problems
-  are the policy's refusals of its style sheet's remote image. On the settings screen it
-  checks that a device stored meanwhile shows when the screen is opened again, that the
-  test button then reaches the push service's stand-in, and that an action updates the
-  count. Nothing in `mise run ci` covers the checks of this paragraph. The task fails on
-  a script error, a policy violation, a failed request or sideways scrolling. It is not
-  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  an ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element
+  and attribute the browser parses in the frame is on the allow-list, its only links are
+  the allowed ones, its images come only from `data:`, fumi's image route or its
+  attached raster part (not its SVG part), nothing in it runs, the Worker asked for
+  exactly its ten public remote images and none of its tracking ones, and its only
+  reported problems are the policy's refusals of its style sheet's remote image. On the
+  settings screen it checks that a device stored meanwhile shows when the screen is
+  opened again, that the test button then reaches the push service's stand-in, and that
+  an action updates the count. Nothing in `mise run ci` covers the checks of this
+  paragraph. The task fails on a script error, a policy violation, a failed request or
+  sideways scrolling. It is not part of `mise run ci`: it needs a Chromium
+  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.
