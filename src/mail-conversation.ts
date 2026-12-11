@@ -378,32 +378,35 @@ export async function conversationSummary(
     readMailRows(env, principal, mailIds),
     sentSummaries(env, principal, operations),
   ]);
-  return {
-    messages: others.flatMap((member): ConversationMessage[] => {
-      const send = SENT_ID.test(member.id) ? sends.get(member.id.slice(5)) : undefined;
-      if (send)
-        return [
-          {
-            id: member.id,
-            at: member.at,
-            from: null,
-            to: send.to?.address ?? null,
-            subject: send.subject,
-          },
-        ];
-      const row = mail.get(member.id);
-      if (!row) return [];
-      const metadata = (row as { metadata?: Record<string, unknown> | null }).metadata ?? {};
+  // A member the summary reads no row for (gone, or two sources share its ID) is left out.
+  let dropped = false;
+  const messages = others.flatMap((member): ConversationMessage[] => {
+    const send = SENT_ID.test(member.id) ? sends.get(member.id.slice(5)) : undefined;
+    if (send)
       return [
         {
           id: member.id,
           at: member.at,
-          from: address(metadata["from"]),
-          to: null,
-          subject: text(metadata["subject"]),
+          from: null,
+          to: send.to?.address ?? null,
+          subject: send.subject,
         },
       ];
-    }),
-    truncated: found.truncated,
-  };
+    const row = mail.get(member.id);
+    if (!row) {
+      dropped = true;
+      return [];
+    }
+    const metadata: Record<string, unknown> = row.metadata ?? {};
+    return [
+      {
+        id: member.id,
+        at: member.at,
+        from: address(metadata["from"]),
+        to: null,
+        subject: text(metadata["subject"]),
+      },
+    ];
+  });
+  return { messages, truncated: found.truncated || dropped };
 }

@@ -287,6 +287,7 @@ async function conversationOf(env: McpEnvironment, p: MailPrincipal, id: string)
       JSON.stringify({
         event: "mcp_conversation_failed",
         error: error instanceof Error ? error.name : "unknown",
+        code: error instanceof MailReadError ? error.code : undefined,
       }),
     );
     return null;

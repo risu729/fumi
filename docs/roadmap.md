@@ -529,10 +529,10 @@ is Android and verification codes arrive by Web Push.
       page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
       mail of its thread and its replies, linked by Message-IDs in In-Reply-To and
       References, fumi-sent mail included, without subject matching (owner, 15:27 UTC,
-      [web client: conversation](web-client.md#conversation)). One PR per part; done so
-      far: the reply links in D1, imported sent mail in `in:sent`, the Sent list and
-      the page of a send ([web client: sent](web-client.md#sent)), the conversation on
-      both pages, and the conversation in MCP `read_email` (owner, 15:33 UTC;
+      [web client: conversation](web-client.md#conversation)). Done in parts: the reply
+      links in D1, imported sent mail in `in:sent`, the Sent list and the page of a send
+      ([web client: sent](web-client.md#sent)), the conversation on both pages, and the
+      conversation in MCP `read_email` (owner, 15:33 UTC;
       [agent mail: conversation](agent-mail.md#conversation)).
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser

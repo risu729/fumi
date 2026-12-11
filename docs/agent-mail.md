@@ -331,14 +331,18 @@ The owner asked on 2026-12-11 at 15:33 UTC that MCP reads also return a mail's r
 and related mail. `read_email` in `full` and `metadata` carries `conversation`: the web
 client's [conversation](web-client.md#conversation) of the `mail_` or `sent_` message
 without the message itself, oldest first, as
-`{ messages: [{ id, at, from, to, subject }], truncated }`. `from` is a mail's sender
-address, `to` a send's first To address (in address order); the other is null. Sends
+`{ messages: [{ id, at, from, to, subject }], truncated }`: mail linked by In-Reply-To
+and References Message-IDs, fumi-sent mail, and mail of the same Gmail thread (by its
+thread ID), with copies collapsed to one. `at` is when a mail was received or a send was
+sent. `from` is a mail's sender address, `to` a send's first To address (in address
+order); the other is null. `from` and `subject` are the senders' untrusted text. Sends
 are this principal's only. `truncated` says only part may be listed (the limits of the
-web client's walk). It is null when the message has no conversation to read or the
-read failed (logged as `mcp_conversation_failed`); the message itself is returned
-either way. `batch_read_email`, `minimal` and `raw` carry none, and
-`read_email_thread` keeps its own rules above. Links are the senders' header claims:
-they never prove that mails belong together or grant access.
+web client's walk, or a member that could not be read). It is null when the message has
+no conversation to read (such as a send that was never sent) or the read failed (logged
+as `mcp_conversation_failed`); the message itself is returned either way.
+`batch_read_email`, `minimal` and `raw` carry none, and `read_email_thread` keeps its
+own rules above. Links are the senders' header claims: they never prove that mails
+belong together or grant access.
 
 ## Attachment limits
 
