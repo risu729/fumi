@@ -620,8 +620,9 @@ async function verifyWithKey(
 
 /**
  * Streaming RFC 6376 body canonicalization. A CRLF or a bare LF ends a line; a bare CR is
- * an ordinary byte. Empty lines are held back until a non-empty line follows, so the
- * empty lines at the end are dropped.
+ * an ordinary byte. Empty lines are held back as a count until a non-empty line follows,
+ * so the empty lines at the end are dropped, and are then written in blocks of at most
+ * 64 KiB, so a body of many empty lines needs no large buffer.
  */
 export class BodyCanonicalizer {
   readonly #relaxed: boolean;
@@ -631,12 +632,14 @@ export class BodyCanonicalizer {
   #wrote = false;
   #out = new Uint8Array(0);
   #length = 0;
+  #pieces: Uint8Array[] = [];
 
   constructor(mode: Canonicalization) {
     this.#relaxed = mode === "relaxed";
   }
 
-  push(chunk: Uint8Array): Uint8Array {
+  /** The canonical bytes for `chunk`, in order. */
+  push(chunk: Uint8Array): Uint8Array[] {
     this.#start(chunk.byteLength);
     for (const byte of chunk) {
       if (this.#cr) {
@@ -652,11 +655,11 @@ export class BodyCanonicalizer {
       else if (this.#relaxed && (byte === SP || byte === HTAB)) this.#space = true;
       else this.#content(byte);
     }
-    return this.#out.subarray(0, this.#length);
+    return this.#finish();
   }
 
   /** The bytes after the last chunk. */
-  end(): Uint8Array {
+  end(): Uint8Array[] {
     this.#start(0);
     if (this.#cr) {
       this.#cr = false;
@@ -667,19 +670,36 @@ export class BodyCanonicalizer {
       this.#out[this.#length++] = CR;
       this.#out[this.#length++] = LF;
     }
-    return this.#out.subarray(0, this.#length);
+    return this.#finish();
   }
 
-  /** A buffer large enough for the held line ends, `size` input bytes and a final CRLF. */
+  /** Room for `size` input bytes: each gives at most two bytes besides held line ends. */
   #start(size: number) {
-    this.#out = new Uint8Array(2 * this.#lineEnds + 2 * size + 4);
+    this.#out = new Uint8Array(2 * size + 4);
     this.#length = 0;
+    this.#pieces = [];
+  }
+
+  #finish(): Uint8Array[] {
+    if (this.#length > 0) this.#pieces.push(this.#out.slice(0, this.#length));
+    this.#length = 0;
+    return this.#pieces;
   }
 
   #content(byte: number) {
-    for (; this.#lineEnds > 0; this.#lineEnds--) {
-      this.#out[this.#length++] = CR;
-      this.#out[this.#length++] = LF;
+    if (this.#lineEnds > 0) {
+      if (this.#length > 0) this.#pieces.push(this.#out.slice(0, this.#length));
+      this.#length = 0;
+      while (this.#lineEnds > 0) {
+        const count = Math.min(this.#lineEnds, PIECE_BYTES / 2);
+        const block = new Uint8Array(2 * count);
+        for (let index = 0; index < block.length; index += 2) {
+          block[index] = CR;
+          block[index + 1] = LF;
+        }
+        this.#pieces.push(block);
+        this.#lineEnds -= count;
+      }
     }
     if (this.#space) {
       this.#out[this.#length++] = SP;
@@ -705,8 +725,11 @@ async function hashBody(
     const digest = new crypto.DigestStream("SHA-256");
     return { mode, canonicalizer: new BodyCanonicalizer(mode), digest, writer: digest.getWriter() };
   });
+  // Writes queue in order on each lane's writer.
+  const send = (lane: (typeof lanes)[number], pieces: Uint8Array[]) =>
+    Promise.all(pieces.map((piece) => lane.writer.write(piece)));
   const write = (chunk: Uint8Array) =>
-    Promise.all(lanes.map((lane) => lane.writer.write(lane.canonicalizer.push(chunk))));
+    Promise.all(lanes.map((lane) => send(lane, lane.canonicalizer.push(chunk))));
   await write(first);
   for (;;) {
     // oxlint-disable-next-line no-await-in-loop -- One stream, hashed in order.
@@ -718,7 +741,7 @@ async function hashBody(
   const hashes = new Map<Canonicalization, string>();
   await Promise.all(
     lanes.map(async (lane) => {
-      await lane.writer.write(lane.canonicalizer.end());
+      await send(lane, lane.canonicalizer.end());
       await lane.writer.close();
       hashes.set(lane.mode, base64(await lane.digest.digest));
     }),

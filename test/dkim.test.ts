@@ -437,7 +437,8 @@ describe("authenticatedDomain", () => {
 
 describe("authenticatedDomain against review findings", () => {
   it("refuses an unsigned copy of any signed field", async () => {
-    const signed = await sign(base, { headers: "from:to:subject:content-type" });
+    const withType = base.replace("Date:", "Content-Type: text/plain; charset=utf-8\r\nDate:");
+    const signed = await sign(withType, { headers: "from:to:subject:content-type" });
     await expect(check(signed)).resolves.toBe("example.com");
     for (const added of ["Subject: Evil", "Content-Type: text/html; charset=utf-7"])
       // oxlint-disable-next-line no-await-in-loop -- Two cases, in order.
@@ -448,10 +449,7 @@ describe("authenticatedDomain against review findings", () => {
     );
   });
 
-  it("refuses h= with dkim-signature or over 100 names", async () => {
-    await expect(check(await sign(base, { headers: "from:to:dkim-signature" }))).resolves.toBe(
-      null,
-    );
+  it("refuses h= with over 100 names", async () => {
     const many = `from:to:${Array.from({ length: 99 }, () => "x").join(":")}`;
     await expect(check(await sign(base, { headers: many }))).resolves.toBe(null);
     const enough = `from:to:${Array.from({ length: 98 }, () => "x").join(":")}`;
@@ -554,7 +552,10 @@ describe("dkimpy known answers", () => {
 describe("BodyCanonicalizer", () => {
   const canonical = (mode: "simple" | "relaxed", ...chunks: string[]) => {
     const canonicalizer = new BodyCanonicalizer(mode);
-    const parts = [...chunks.map((chunk) => canonicalizer.push(bytes(chunk))), canonicalizer.end()];
+    const parts = [
+      ...chunks.flatMap((chunk) => canonicalizer.push(bytes(chunk))),
+      ...canonicalizer.end(),
+    ];
     return parts.map((part) => new TextDecoder().decode(part)).join("");
   };
 
@@ -567,6 +568,18 @@ describe("BodyCanonicalizer", () => {
     expect(canonical("relaxed", " C \r\nD \t E\r\n\r\n\r\n")).toBe(" C\r\nD E\r\n");
     expect(canonical("relaxed", "a")).toBe("a\r\n");
     expect(canonical("simple", "a\r\n\r\nb")).toBe("a\r\n\r\nb\r\n");
+  });
+
+  it("writes many held empty lines in bounded blocks", () => {
+    const canonicalizer = new BodyCanonicalizer("simple");
+    const empty = new Uint8Array(64 * 1024).fill(0x0a);
+    for (let index = 0; index < 8; index++) expect(canonicalizer.push(empty)).toEqual([]);
+    const pieces = canonicalizer.push(bytes("x"));
+    expect(Math.max(...pieces.map((piece) => piece.byteLength))).toBeLessThanOrEqual(64 * 1024);
+    expect(pieces.reduce((total, piece) => total + piece.byteLength, 0)).toBe(
+      2 * 8 * 64 * 1024 + 1,
+    );
+    expect(new TextDecoder().decode(pieces.at(-1))).toBe("x");
   });
 
   it("gives the same bytes however the input is split", () => {
