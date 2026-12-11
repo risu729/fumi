@@ -138,7 +138,9 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
           !(adoption.offerInputFields ?? adoption.inputFields).some(
             (allowed) => allowed === field,
           ) || !(manifest.offerInputFields ?? manifest.inputFields).includes(field),
-      )
+      ) ||
+      // An owner evaluated for SMS receives `channel` with every offer (ADR 0014).
+      (manifest.inputFields.includes("channel") && !owner.offerFields.includes("channel"))
     )
       throw new Error("Invalid dispatch configuration");
   }

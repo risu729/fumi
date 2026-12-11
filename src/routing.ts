@@ -349,6 +349,10 @@ export async function compileShadowRouter(
         throw new RoutingConfigError();
       if (manifest.inputFields.some((field) => !adoption.inputFields.includes(field)))
         throw new RoutingConfigError();
+      // An owner evaluated for SMS must be told which channel each offer comes from: an
+      // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
+      if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
+        throw new RoutingConfigError();
       plugins.push({
         id: adoption.pluginId,
         priority: adoption.priority,

@@ -93,6 +93,18 @@ describe("bounded shadow CEL routing in workerd", () => {
     expect(mailOnly.evaluate({ ...sms, channel: "sms" }, "live").candidates).toHaveLength(0);
     expect(mailOnly.evaluate(sms, "live").candidates).toHaveLength(1);
     expect(mailOnly.evaluate({ ...sms, channel: "fax" }, "live").status).toBe("invalid_metadata");
+    // A manifest that reads `channel` must also be offered it, so an SMS is always marked.
+    await expect(
+      (
+        await adopted(
+          { inputFields: ["subject", "channel"], offerInputFields: ["subject", "envelope"] },
+          {
+            inputFields: ["subject", "channel"],
+            offerInputFields: ["subject", "envelope"],
+          },
+        )
+      ).router(),
+    ).rejects.toThrow(RoutingConfigError);
     // A manifest cannot read `channel` unless its adoption grants it, and rules cannot.
     await expect(
       (await adopted({}, { inputFields: ["subject", "channel"] })).router(),

@@ -108,11 +108,11 @@ within 30 seconds while a historical import runs. The direct Kogane route stays
 authoritative until the owner approves the cutover; the change does not weaken the
 owner's freshness checks.
 
-SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is
-offered only to owners whose manifest reads `channel`, from the ingest request itself
-right after fumi stores it, not from the five-minute scheduled pass, and never through
-the mail Workflow, so a mail backlog does not delay it. Its receive-to-answer time is
-logged as `sms_owner` and is not measured yet.
+SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is offered
+only to owners whose manifest reads `channel`, from the ingest request itself right
+after fumi stores it (the five-minute scheduled pass only repairs what that did not
+finish), and never through the mail Workflow, so a mail backlog does not delay it. Its
+receive-to-answer time is logged as `sms_owner` and is not measured yet.
 
 While Gmail forwarding remains enabled, designate exactly one forwarding owner
 to prevent duplicate delivery. Retirement must also remove specialist forwarding

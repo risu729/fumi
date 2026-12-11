@@ -3442,7 +3442,8 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     expect(sent).toHaveLength(1);
   });
   it("offers no owner an SMS whose line is unknown, and nothing when no owner reads channel", async () => {
-    await configure(await withOwners(artifact(), [signIn]));
+    // Granted no envelope, so only the unknown line can keep the offer back.
+    await configure(await withOwners(artifact(), [{ ...signIn, offerFields: ["channel"] }]));
     const message = await sms("Synthetic code 000000");
     await env.MAIL_CATALOG.prepare("UPDATE sms_messages SET line_number=NULL WHERE raw_key=?")
       .bind(message.rawKey)
@@ -3463,5 +3464,70 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
         .bind(other.rawKey)
         .first(),
     ).toBeNull();
+  });
+  it("offers an SMS to its owner from the scheduled pass when the ingest request did not", async () => {
+    await configure(await withOwners(artifact(), [signIn]));
+    await sms("Synthetic code 000000");
+    const owner = service("handled"),
+      destination = service("handled");
+    await repairRoutingDispatch(
+      env,
+      runtime({ "synthetic-sign-in": owner.binding, "active-a": destination.binding }),
+      undefined,
+      true,
+    );
+    expect(owner.requests).toHaveLength(1);
+    expect(owner.requests[0]!.input).toMatchObject({ channel: "sms" });
+    expect(destination.requests).toHaveLength(0);
+  });
+  it("ends a rejected SMS without a notification, and starts no round after the window", async () => {
+    await configure(await withOwners(artifact(), [signIn]));
+    const message = await sms("Synthetic code 000000");
+    const owner = service("rejected"),
+      destination = service("handled");
+    const run = runtime({ "synthetic-sign-in": owner.binding, "active-a": destination.binding });
+    expect(await offerSmsOwners(env, message.rawKey, run)).toMatchObject({
+      status: "offered",
+      result: "rejected",
+    });
+    await advance();
+    await repairRoutingDispatch(env, run, undefined, true);
+    expect(owner.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(0);
+    const late = await sms("Synthetic code 000001", new Date(clock - 21_000).toISOString());
+    expect(await offerSmsOwners(env, late.rawKey, run)).toEqual({ status: "late" });
+    expect(owner.requests).toHaveLength(1);
+  });
+  it("sends nothing to an owner whose adapter entry is gone while its adoption stays", async () => {
+    const config = await withOwners(artifact(), [otp, signIn]);
+    config.owners = config.owners.filter((owner) => owner.handlerRef !== "synthetic-sign-in");
+    await configure(config);
+    const item = await source();
+    const first = service("not_applicable"),
+      second = service("handled"),
+      destination = service("handled");
+    await dispatchRoutingSource(
+      env,
+      item.rawKey,
+      runtime({
+        "synthetic-otp": first.binding,
+        "synthetic-sign-in": second.binding,
+        "active-a": destination.binding,
+      }),
+    );
+    expect(second.requests).toHaveLength(0);
+    expect(await ownerRows()).toEqual([{ lane: "owner:synthetic-otp", state: "not_applicable" }]);
+    expect(destination.requests).toHaveLength(1);
+  });
+  it("refuses a configuration that offers an SMS-reading owner no channel", async () => {
+    const config = await withOwners(artifact(), [signIn]);
+    config.owners[0]!.offerFields = ["envelope"];
+    await configure(config);
+    await sms("Synthetic code 000000");
+    const owner = service("handled");
+    expect(
+      await repairRoutingDispatch(env, runtime({ "synthetic-sign-in": owner.binding })),
+    ).toEqual({ status: "invalid_config", processed: 0 });
+    expect(owner.requests).toHaveLength(0);
   });
 });

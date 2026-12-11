@@ -178,6 +178,8 @@ const SMS_MANIFEST = "sms-v1";
 const SMS_PREFIX = "sms/";
 /** An SMS without a current job: none, one for other bytes or an older configuration. */
 const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR j.revision<?`;
+/** The most text an owner granted `text` receives, for mail and SMS alike. */
+const GRANTED_TEXT_BYTES = 16 * 1024;
 /** No immediate owner round of an SMS starts later than this after its receipt, the
  * same bound as an offer at ingress (ADR 0012). */
 const SMS_OWNER_WINDOW = 20_000;
@@ -938,7 +940,7 @@ async function projectedInput(
   if (fields.includes("text") && item.basis === "sms") {
     // Bounded like a mail text part; the ingest endpoint takes at most 16 KiB anyway.
     const text = item.sms?.text;
-    if (typeof text !== "string" || encoder.encode(text).byteLength > 16 * 1024)
+    if (typeof text !== "string" || encoder.encode(text).byteLength > GRANTED_TEXT_BYTES)
       throw new Error("Granted text unavailable");
     input["text"] = text;
   } else if (fields.includes("text") && item.basis === "ingress") {
@@ -963,7 +965,7 @@ async function projectedInput(
         text: v.object({
           key: v.literal(item.bodyTextKey),
           sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
-          size: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(16 * 1024)),
+          size: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(GRANTED_TEXT_BYTES)),
         }),
       }),
     });
@@ -977,7 +979,7 @@ async function projectedInput(
         await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
       throw new Error("Granted text unavailable");
     }
-    const text = await readDispatchBytes(object.body, 16 * 1024, 5000);
+    const text = await readDispatchBytes(object.body, GRANTED_TEXT_BYTES, 5000);
     if ((await dispatchDigest(text)) !== manifest.body.text.sha256)
       throw new Error("Granted text unavailable");
     input["text"] = text;
@@ -1658,20 +1660,23 @@ export async function repairRoutingDispatch(
         .bind(Date.now(), config.artifact.revision, ...(due ? [now] : []), LIMIT)
         .all<Row & { due_at: number }>()
     ).results;
-  /** SMS without a current job: those of the last day (the `received_at` index), or all
-   * of them. SMS rows are few. No Workflow hook names an SMS, so only Cron finds them. */
+  /** SMS without a current job, or whose owners all declined at ingest and are due for
+   * ordinary routing: those of the last day (the `received_at` index), or all of them.
+   * SMS rows are few. No Workflow hook names an SMS, so only Cron routes them. */
   const smsRows = async (scope: "recent" | "all") =>
     (
       await db
         .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at FROM sms_messages m
       LEFT JOIN routing_dispatch_jobs j ON j.raw_key=m.raw_key
       WHERE ${scope === "recent" ? "m.received_at>=?" : "1"}
-      AND COALESCE(j.lease_until,0)<=? AND (${STALE_SMS_JOB_SQL})
+      AND COALESCE(j.lease_until,0)<=? AND (${STALE_SMS_JOB_SQL}
+      OR (j.state='waiting' AND j.failure_code='owner_declined' AND j.next_attempt_at<=?))
       ORDER BY COALESCE(j.next_attempt_at,0),m.raw_key LIMIT ?`)
         .bind(
           ...(scope === "recent" ? [new Date(now - SMS_RECENT_MS).toISOString()] : []),
           Date.now(),
           config.artifact.revision,
+          now,
           LIMIT,
         )
         .all<Row & { due_at: number }>()
