@@ -38,6 +38,9 @@ export type PreparedOwnerOffer =
       config: DispatchConfiguration;
       metadata: RoutingMetadata;
       text: string | null;
+      /** The decoded parts and the original bytes, for `signIn` and
+       * `authenticatedDomain`. */
+      mail: { text: string | null; html: string | null; raw: Uint8Array };
     }
   | {
       status: "skipped";
@@ -122,7 +125,13 @@ export async function prepareOwnerOffer(
         return { status: "skipped", reason: "catalog_unavailable" };
     }
   }
-  return { status: "ready", config, metadata, text };
+  return {
+    status: "ready",
+    config,
+    metadata,
+    text,
+    mail: { text: mail.text ?? null, html: mail.html ?? null, raw: bytes },
+  };
 }
 
 export async function offerPreparedOwner(
@@ -139,6 +148,7 @@ export async function offerPreparedOwner(
       rawSha256: source.rawSha256,
       metadata: prepared.metadata,
       text: prepared.text,
+      mail: prepared.mail,
       deadline: Date.parse(source.receivedAt) + INGRESS_OWNER_LIMITS.windowMs,
     },
     runtime,
