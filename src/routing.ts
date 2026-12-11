@@ -13,14 +13,14 @@ export const ROUTING_LIMITS = {
   fieldBytes: 4096,
 } as const;
 
-const fieldSchema = v.picklist(["subject", "from", "to", "hasAttachments"]);
+const fieldSchema = v.picklist(["subject", "from", "to", "hasAttachments", "channel"]);
 type Field = v.InferOutput<typeof fieldSchema>;
 const idSchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const versionSchema = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/));
-const fieldsSchema = v.pipe(v.array(fieldSchema), v.maxLength(4));
+const fieldsSchema = v.pipe(v.array(fieldSchema), v.maxLength(5));
 const offerFieldsSchema = v.pipe(
-  v.array(v.picklist(["subject", "from", "to", "hasAttachments", "envelope", "text"])),
-  v.maxLength(6),
+  v.array(v.picklist(["subject", "from", "to", "hasAttachments", "channel", "envelope", "text"])),
+  v.maxLength(7),
 );
 const prioritySchema = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 const matchSchema = v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.expressionBytes));
@@ -71,8 +71,11 @@ const metadataSchema = v.strictObject({
   from: v.string(),
   to: v.string(),
   hasAttachments: v.boolean(),
+  /** `"sms"` for an SMS (ADR 0014); mail may leave it out. */
+  channel: v.optional(v.picklist(["mail", "sms"]), "mail"),
 });
-export type RoutingMetadata = v.InferOutput<typeof metadataSchema>;
+export type RoutingMetadata = v.InferInput<typeof metadataSchema>;
+type ParsedMetadata = v.InferOutput<typeof metadataSchema>;
 type Expr = ReturnType<typeof parse>["expr"];
 type ValueType = "string" | "bool";
 const encoder = new TextEncoder();
@@ -81,6 +84,7 @@ const fieldTypes: Record<Field, ValueType> = {
   from: "string",
   to: "string",
   hasAttachments: "bool",
+  channel: "string",
 };
 
 export class RoutingConfigError extends Error {
@@ -141,6 +145,7 @@ function preflight(expression: string) {
         "from",
         "to",
         "hasAttachments",
+        "channel",
         "true",
         "false",
         "contains",
@@ -227,15 +232,16 @@ function compilePredicate(expression: string, allowed: readonly Field[]) {
         from: CelScalar.STRING,
         to: CelScalar.STRING,
         hasAttachments: CelScalar.BOOL,
+        channel: CelScalar.STRING,
       },
     }),
     ast,
   );
-  return (mail: RoutingMetadata) => {
+  return (mail: ParsedMetadata) => {
     // Build a separate activation: withheld fields and any prototype properties
     // are never exposed to the interpreter, even when the caller has more data.
     const activation = Object.fromEntries(allowed.map((field) => [field, mail[field]]));
-    const result = evaluate(activation as RoutingMetadata);
+    const result = evaluate(activation as ParsedMetadata);
     if (typeof result !== "boolean") throw new RoutingConfigError();
     return result;
   };
@@ -315,7 +321,9 @@ export async function compileShadowRouter(
       id: string;
       priority: number;
       candidate: ShadowCandidate;
-      matches: (mail: RoutingMetadata) => boolean;
+      /** Only a manifest that reads `channel` is evaluated for an SMS (ADR 0014). */
+      channel: boolean;
+      matches: (mail: ParsedMetadata) => boolean;
     }[] = [];
     for (const adoption of config.adoptions) {
       unique(adoption.inputFields);
@@ -341,6 +349,10 @@ export async function compileShadowRouter(
         throw new RoutingConfigError();
       if (manifest.inputFields.some((field) => !adoption.inputFields.includes(field)))
         throw new RoutingConfigError();
+      // An owner evaluated for SMS must be told which channel each offer comes from: an
+      // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
+      if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
+        throw new RoutingConfigError();
       plugins.push({
         id: adoption.pluginId,
         priority: adoption.priority,
@@ -350,6 +362,7 @@ export async function compileShadowRouter(
           manifestSha256: adoption.manifestSha256,
           mode: manifest.mode,
         },
+        channel: manifest.inputFields.includes("channel"),
         matches: compilePredicate(manifest.match, manifest.inputFields),
       });
     }
@@ -395,7 +408,11 @@ export async function compileShadowRouter(
           return { ...decision, status: "invalid_metadata" };
         try {
           decision.candidates = plugins
-            .filter((plugin) => plugin.matches(parsed.output))
+            .filter(
+              (plugin) =>
+                (parsed.output.channel === "mail" || plugin.channel) &&
+                plugin.matches(parsed.output),
+            )
             .map((plugin) => ({ ...plugin.candidate }));
           const rule = rules.find((item) => item.matches(parsed.output));
           if (rule)

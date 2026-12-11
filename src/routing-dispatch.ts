@@ -30,7 +30,8 @@ export interface RoutingDispatchSource {
    * owners, classifier or gate. `frozen`: a failure notification that was already sent
    * at least once keeps retrying its own frozen identity. `sms`: an SMS from the owner's
    * phone (ADR 0010), routed like mail by the same rules, classifier, gate and
-   * destination, but never offered to an owner. `ingress`: live mail offered to an
+   * destination, and offered only to owners whose manifest reads `channel` (ADR 0014).
+   * `ingress`: live mail offered to an
    * exclusive owner from the email handler before MIME processing (ADR 0012); its
    * metadata and text come from the original bytes in memory, and its rows are fenced
    * on those bytes alone. */
@@ -51,6 +52,8 @@ export interface RoutingDispatchSource {
   /** The stored HTML part, read only when there is no text part. */
   bodyHtmlKey: string | null;
   manifestKey: string;
+  /** For mail, the SMTP envelope from the receipt. For an SMS, the sender as the phone
+   * reported it and the owner's line number, or null when the line is unknown. */
   envelope: { from: string; to: string } | null;
   /** An SMS's text, from its D1 row. */
   sms?: { text: string };
@@ -175,6 +178,11 @@ const SMS_MANIFEST = "sms-v1";
 const SMS_PREFIX = "sms/";
 /** An SMS without a current job: none, one for other bytes or an older configuration. */
 const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR j.revision<?`;
+/** The most text an owner granted `text` receives, for mail and SMS alike. */
+const GRANTED_TEXT_BYTES = 16 * 1024;
+/** No immediate owner round of an SMS starts later than this after its receipt, the
+ * same bound as an offer at ingress (ADR 0012). */
+const SMS_OWNER_WINDOW = 20_000;
 /** Every pass looks for SMS of the last day without a current job; the hourly full pass
  * looks across all of them, as it does for mail. */
 const SMS_RECENT_MS = 24 * 60 * 60 * 1000;
@@ -469,7 +477,9 @@ async function source(db: Session, rawKey: string): Promise<RoutingDispatchSourc
 
 /** A stored SMS. The router sees `from` = the sender as the phone reported it and
  * `to` = the owner's line number (empty when unknown), with no subject or attachments,
- * so mail rules written on addresses and subjects do not match it. */
+ * so mail rules written on addresses and subjects do not match it, and `channel` =
+ * `"sms"`. Its envelope, offered to owners granted it, carries the same two values; an
+ * SMS whose line is unknown has none and is offered to no owner. */
 async function smsSource(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
   const row = await db
     .prepare(`SELECT sms_id,raw_key,raw_sha256,sender,line_number,body,received_at
@@ -497,13 +507,16 @@ async function smsSource(db: Session, rawKey: string): Promise<RoutingDispatchSo
       from: boundedAddress(row.sender),
       to: boundedAddress(row.line_number ?? undefined),
       hasAttachments: false,
+      channel: "sms",
     },
     metadataJson: "{}",
     bodyJsonKey: "",
     bodyTextKey: null,
     bodyHtmlKey: null,
     manifestKey: SMS_MANIFEST,
-    envelope: null,
+    envelope: row.line_number
+      ? { from: boundedAddress(row.sender), to: boundedAddress(row.line_number) }
+      : null,
     sms: { text: row.body },
   };
 }
@@ -921,9 +934,16 @@ async function projectedInput(
     if (field === "envelope") {
       if (!item.envelope || !item.receivedAt) throw new Error("Trusted envelope unavailable");
       input[field] = { ...item.envelope, receivedAt: item.receivedAt };
-    } else if (field !== "text") input[field] = item.metadata[field];
+    } else if (field === "channel") input[field] = item.metadata.channel ?? "mail";
+    else if (field !== "text") input[field] = item.metadata[field];
   }
-  if (fields.includes("text") && item.basis === "ingress") {
+  if (fields.includes("text") && item.basis === "sms") {
+    // Bounded like a mail text part; the ingest endpoint takes at most 16 KiB anyway.
+    const text = item.sms?.text;
+    if (typeof text !== "string" || encoder.encode(text).byteLength > GRANTED_TEXT_BYTES)
+      throw new Error("Granted text unavailable");
+    input["text"] = text;
+  } else if (fields.includes("text") && item.basis === "ingress") {
     // Decoded from the original bytes whose SHA-256 the source fence checks; bounded to
     // the 16 KiB a granted text may have.
     if (typeof item.ingressText !== "string") throw new Error("Granted text unavailable");
@@ -945,7 +965,7 @@ async function projectedInput(
         text: v.object({
           key: v.literal(item.bodyTextKey),
           sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
-          size: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(16 * 1024)),
+          size: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(GRANTED_TEXT_BYTES)),
         }),
       }),
     });
@@ -959,7 +979,7 @@ async function projectedInput(
         await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
       throw new Error("Granted text unavailable");
     }
-    const text = await readDispatchBytes(object.body, 16 * 1024, 5000);
+    const text = await readDispatchBytes(object.body, GRANTED_TEXT_BYTES, 5000);
     if ((await dispatchDigest(text)) !== manifest.body.text.sha256)
       throw new Error("Granted text unavailable");
     input["text"] = text;
@@ -1372,15 +1392,14 @@ async function routeOne(
       return;
     }
   }
-  // Owners are offered mail only: their manifests and offer fields describe mail, and
-  // the offer protocol has no channel field yet (ADR 0010). An SMS goes straight to
-  // ordinary notification.
+  // An SMS is offered only to owners whose manifest reads `channel` (the router leaves
+  // the rest out), and only when its line is known (ADR 0014).
   // A failed source has no metadata to match, but an owner offer that already left fumi
   // at ingress (ADR 0012) keeps retrying its frozen body before the failure is notified.
   const candidates =
     item.basis === "failed" && !frozen
       ? await ingressOwnerCandidates(db, item.rawKey)
-      : fixed || item.basis === "sms"
+      : fixed || (item.basis === "sms" && !item.envelope)
         ? []
         : (decision?.candidates ?? []);
   for (const candidate of candidates) {
@@ -1641,20 +1660,23 @@ export async function repairRoutingDispatch(
         .bind(Date.now(), config.artifact.revision, ...(due ? [now] : []), LIMIT)
         .all<Row & { due_at: number }>()
     ).results;
-  /** SMS without a current job: those of the last day (the `received_at` index), or all
-   * of them. SMS rows are few. No Workflow hook names an SMS, so only Cron finds them. */
+  /** SMS without a current job, or whose owners all declined at ingest and are due for
+   * ordinary routing: those of the last day (the `received_at` index), or all of them.
+   * SMS rows are few. No Workflow hook names an SMS, so only Cron routes them. */
   const smsRows = async (scope: "recent" | "all") =>
     (
       await db
         .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at FROM sms_messages m
       LEFT JOIN routing_dispatch_jobs j ON j.raw_key=m.raw_key
       WHERE ${scope === "recent" ? "m.received_at>=?" : "1"}
-      AND COALESCE(j.lease_until,0)<=? AND (${STALE_SMS_JOB_SQL})
+      AND COALESCE(j.lease_until,0)<=? AND (${STALE_SMS_JOB_SQL}
+      OR (j.state='waiting' AND j.failure_code='owner_declined' AND j.next_attempt_at<=?))
       ORDER BY COALESCE(j.next_attempt_at,0),m.raw_key LIMIT ?`)
         .bind(
           ...(scope === "recent" ? [new Date(now - SMS_RECENT_MS).toISOString()] : []),
           Date.now(),
           config.artifact.revision,
+          now,
           LIMIT,
         )
         .all<Row & { due_at: number }>()
@@ -2067,6 +2089,27 @@ export async function offerOwnerAtIngress(
     envelope: trustedEnvelope(row),
     ingressText: input.text,
   };
+  return offerOwnersInOrder(env, db, config, item, matches, input.deadline, runtime, (fields) =>
+    fields.includes("text") ? input.text !== null : true,
+  );
+}
+
+/** Offers a source to its matching exclusive owners in priority order, one round at a
+ * time under the source's job lease, moving on only after a durable decline. A
+ * guaranteed no-effect answer is retried as soon as it is due; no round starts after
+ * `deadline`. `available` says whether the source can carry an owner's granted fields:
+ * an offer missing one would be refused for good under the operation ID the later
+ * pass uses too, so that owner, and every one after it, is left to that pass. */
+async function offerOwnersInOrder(
+  env: RoutingDispatchEnvironment,
+  db: Session,
+  config: DispatchConfiguration,
+  item: RoutingDispatchSource,
+  matches: IngressMatch[],
+  deadline: number,
+  runtime: RoutingDispatchRuntime,
+  available: (fields: readonly OfferField[]) => boolean,
+): Promise<IngressOwnerResult> {
   let rounds = 0;
   let sends = 0;
   let firstSentAt = 0;
@@ -2081,18 +2124,13 @@ export async function offerOwnerAtIngress(
   // moves on to the next one.
   for (const match of matches) {
     const fields = match.owner.offerFields;
-    // An offer missing a granted field would be refused for good under the operation ID
-    // the Workflow uses too: such an owner, and every one after it, waits for the Workflow.
-    if (
-      (fields.includes("text") && input.text === null) ||
-      (fields.includes("envelope") && (!item.envelope || !item.receivedAt))
-    )
+    if (!available(fields) || (fields.includes("envelope") && (!item.envelope || !item.receivedAt)))
       return rounds ? done(state) : { status: "input_unavailable" };
     // oxlint-disable-next-line no-await-in-loop -- Owners are offered one at a time, in priority order.
     const operationId = await routingOperationId(item.rawKey, `owner:${match.candidate.pluginId}`);
     for (;;) {
       const now = runtime.now?.() ?? Date.now();
-      if (now > input.deadline) return rounds ? done(state) : { status: "late" };
+      if (now > deadline) return rounds ? done(state) : { status: "late" };
       // oxlint-disable-next-line no-await-in-loop -- One offer per round; a retry waits for its due time.
       const round = await ingressRound(env, db, config, item, match, runtime);
       // Another pass holds the source: it carries on from the recorded state.
@@ -2106,11 +2144,50 @@ export async function offerOwnerAtIngress(
       if (state !== "retry") break;
       // oxlint-disable-next-line no-await-in-loop -- The due time this owner's retry recorded.
       const due = await dueRetry(db, item.rawKey, operationId);
-      if (due === null || due > input.deadline) return done(state);
+      if (due === null || due > deadline) return done(state);
       // oxlint-disable-next-line no-await-in-loop -- Bounded by the deadline and the attempt budget.
       await (runtime.sleep ?? sleep)(Math.max(0, due - (runtime.now?.() ?? Date.now())));
     }
     if (state !== "not_applicable") break;
   }
   return done(state);
+}
+
+/**
+ * Offers a stored SMS to its exclusive owners right after the ingest endpoint stored it
+ * (ADR 0014), with the same outbox, operation IDs, leases and fences as the scheduled
+ * pass. Only owners whose manifest reads `channel` match an SMS, and only an SMS whose
+ * line is known is offered. Ordinary rules, the classifier and notifications stay on
+ * the scheduled pass: when no owner handles the SMS its job stays `waiting` and due.
+ */
+export async function offerSmsOwners(
+  env: RoutingDispatchEnvironment,
+  rawKey: string,
+  runtime: RoutingDispatchRuntime = {},
+): Promise<IngressOwnerResult> {
+  runtime = snapshotRuntime(env, runtime);
+  let config: DispatchConfiguration | null;
+  try {
+    config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+  } catch {
+    return { status: "inactive" };
+  }
+  if (!config?.artifact.enabled) return { status: "inactive" };
+  const db = env.MAIL_CATALOG.withSession("first-primary");
+  const item = await smsSource(db, rawKey);
+  if (!item?.envelope || !item.receivedAt) return { status: "no_owner" };
+  const matches = ingressOwnerMatches(config, item.metadata);
+  if (!matches.length) return { status: "no_owner" };
+  await bindDestinationIdentity(config, transportFor(env, runtime));
+  if ((await observe(db, config)) !== "active") return { status: "inactive" };
+  return offerOwnersInOrder(
+    env,
+    db,
+    config,
+    item,
+    matches,
+    Date.parse(item.receivedAt) + SMS_OWNER_WINDOW,
+    runtime,
+    () => true,
+  );
 }

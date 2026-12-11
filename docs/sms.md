@@ -27,8 +27,11 @@ flowchart LR
   Table --> Routing[rules, classifier, notification webhook, as for mail]
 ```
 
-New SMS go through the same routing rules, classifier and notification webhook as
-live mail, with an `sms_` message ID ([routing dispatch](routing-dispatch.md#sms)).
+New SMS go through the same routing rules, classifier and notification webhook as live
+mail, with an `sms_` message ID ([routing dispatch](routing-dispatch.md#sms)). Before
+that, an SMS whose line number is known is offered at once to exclusive owners whose
+manifest reads `channel`
+([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
 
 ## Ingest contract
 

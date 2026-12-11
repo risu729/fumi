@@ -73,6 +73,52 @@ async function adopted(
 }
 
 describe("bounded shadow CEL routing in workerd", () => {
+  it("evaluates an SMS only against manifests that read channel (ADR 0014)", async () => {
+    const sms = { subject: "", from: "+81000000009", to: "+817000000001", hasAttachments: false };
+    const reading = await adopted(
+      { inputFields: ["subject", "channel"] },
+      {
+        inputFields: ["subject", "channel"],
+        match: 'channel == "sms" || subject.contains("確認")',
+      },
+    );
+    const router = await reading.router();
+    expect(router.evaluate({ ...sms, channel: "sms" }, "live").candidates).toHaveLength(1);
+    // Mail leaves `channel` out and reads as "mail".
+    expect(router.evaluate(mail, "live").candidates).toHaveLength(1);
+    expect(
+      router.evaluate({ ...mail, subject: "合成", channel: "mail" }, "live").candidates,
+    ).toHaveLength(0);
+    const mailOnly = await (await adopted({}, { match: "true" })).router();
+    expect(mailOnly.evaluate({ ...sms, channel: "sms" }, "live").candidates).toHaveLength(0);
+    expect(mailOnly.evaluate(sms, "live").candidates).toHaveLength(1);
+    expect(mailOnly.evaluate({ ...sms, channel: "fax" }, "live").status).toBe("invalid_metadata");
+    // A manifest that reads `channel` must also be offered it, so an SMS is always marked.
+    await expect(
+      (
+        await adopted(
+          { inputFields: ["subject", "channel"], offerInputFields: ["subject", "envelope"] },
+          {
+            inputFields: ["subject", "channel"],
+            offerInputFields: ["subject", "envelope"],
+          },
+        )
+      ).router(),
+    ).rejects.toThrow(RoutingConfigError);
+    // A manifest cannot read `channel` unless its adoption grants it, and rules cannot.
+    await expect(
+      (await adopted({}, { inputFields: ["subject", "channel"] })).router(),
+    ).rejects.toThrow(RoutingConfigError);
+    await expect(
+      compileShadowRouter(
+        JSON.stringify({
+          ...baseConfig,
+          rules: [{ ...baseConfig.rules[0], match: 'channel == "sms"' }],
+        }),
+        [],
+      ),
+    ).rejects.toThrow(RoutingConfigError);
+  });
   it("supports explicit generic review categories and urgency without changing legacy defaults", async () => {
     const legacy = await compileShadowRouter(JSON.stringify(baseConfig), []);
     expect(legacy.evaluate(mail, "live").fallback).toEqual({

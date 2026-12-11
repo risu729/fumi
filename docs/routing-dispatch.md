@@ -479,10 +479,29 @@ mail.
   does not match an SMS, but a negated or catch-all rule (`!from.endsWith(...)`,
   `true`) does. A rule for SMS names a sender number, such as
   `from == "+81..." && subject == ""`.
-- **No owners.** Owner manifests describe mail and the offer protocol has no channel
-  field, so an SMS is never offered to an owner (Kogane's OTP owner included), even
-  when a manifest matches. It goes straight to rules, then the classifier, the gate
-  and the destination.
+- **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). An SMS
+  is evaluated only against owner manifests whose `inputFields` list `channel`; a
+  manifest without it (Kogane's OTP owner today) never sees an SMS, even when its
+  `match` would. A manifest that reads `channel` must also be offered it, and the
+  dispatch artifact must grant it to that owner, so every offer says whether it is
+  `"mail"` or `"sms"`. For an SMS an owner granted `envelope` gets `{from, to,
+  receivedAt}` with `from` = the sender **as the phone reported it** (not
+  authenticated: anyone can send an SMS that shows any number, and an email-to-SMS
+  gateway can show an address), `to` = the owner's line number from the private line
+  map and `receivedAt` = fumi's receive time; `text` is the SMS body from its D1 row.
+  An SMS whose line number is unknown is offered to no owner. Owners come first in
+  priority order, as for mail; only a durable `not_applicable` lets the SMS go on to
+  rules, the classifier, the gate and the destination.
+- **Owners at once.** After the ingest endpoint answers `stored`, the same request's
+  `waitUntil` offers the SMS to its matching owners (`offerSmsOwners`), with the same
+  outbox rows, operation IDs and retries as the scheduled pass, under the 45-second
+  lease of an offer at ingress, and starts no round later than 20 seconds after receipt.
+  It runs only the owner lanes: a declined SMS keeps its job `waiting` and due
+  (`owner_declined`), and the next scheduled pass picks it up with the new SMS and
+  routes it to rules, the classifier and the destination. The scheduled pass also offers
+  owners an SMS the request did not finish. It logs
+  `{"event":"sms_owner","smsId":...,"status":...,"result":...,"sends":...,"firstOfferMs":...,"elapsedMs":...}`,
+  with no SMS content, unless no owner matched or dispatch is inactive.
 - **Classifier.** The same private policy, told that it is classifying SMS data:
   the model gets `untrustedSms: {from, to, body}` instead of `untrustedMail`. Results
   are kept in `sms_routing_classifications` (migration 0032), the same shape as
@@ -507,21 +526,24 @@ mail.
 
 ## Input disclosure and source integrity
 
-Match `inputFields` remain the four bounded metadata fields. The owner manifest
-and adoption can separately declare `offerInputFields`, defaulting to their
-existing metadata input grants for compatibility. Allowed offer fields are
-`subject`, `from`, `to`, `hasAttachments`, `envelope` and `text`. The dispatch adapter's
-`offerFields` must be a subset of both the owner's requested fields and the explicit
-administrator adoption grant. No arbitrary JavaScript or private archive credential
-is supplied to an owner.
+Match `inputFields` are the four bounded metadata fields and `channel` (`"mail"` or
+`"sms"`, ADR 0014); ordinary rules read only the four. The owner manifest and adoption
+can separately declare `offerInputFields`, defaulting to their existing metadata input
+grants for compatibility. Allowed offer fields are `subject`, `from`, `to`,
+`hasAttachments`, `channel`, `envelope` and `text`. The dispatch adapter's `offerFields`
+must be a subset of both the owner's requested fields and the explicit administrator
+adoption grant. No arbitrary JavaScript or private archive credential is supplied to an
+owner.
 
-Envelope fields come from a validated SMTP receipt tied to the exact raw object key,
-SHA and received time. Parsed MIME `To` remains an untrusted claim and never becomes
-SMTP-recipient authorization. A text grant reads at most 16 KiB from the D1-selected
-derivative, verifies its source SHA, path, length and content SHA against the MIME
-manifest, and never grants a handler archive access. Missing, unsupported, oversized
-or altered text is held. External payloads contain an opaque event ID and source
-SHA, not an R2 object key, raw MIME or archive URL.
+For mail, envelope fields come from a validated SMTP receipt tied to the exact raw
+object key, SHA and received time; for an SMS they are the phone's report and the
+private line map ([SMS](#sms)), and an SMS's `text` is its D1 row's body. Parsed MIME
+`To` remains an untrusted claim and never becomes SMTP-recipient authorization. A text
+grant reads at most 16 KiB from the D1-selected derivative, verifies its source SHA,
+path, length and content SHA against the MIME manifest, and never grants a handler
+archive access. Missing, unsupported, oversized or altered text is held. External
+payloads contain an opaque event ID and source SHA, not an R2 object key, raw MIME or
+archive URL.
 
 ## Idempotency, receipts and attempt expiry
 
