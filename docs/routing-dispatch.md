@@ -42,7 +42,7 @@ until its next deadline check, and commits nothing after it.
 
 ### Owner offers at ingress
 
-Decision ([ADR 0011](adr/0011-offer-exclusive-owners-at-ingress.md), owner,
+Decision ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md), owner,
 2026-12-11 03:33 UTC): exclusive owners are offered from the email handler, not after
 the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it.
 

@@ -1,4 +1,4 @@
-# ADR 0011: Offer exclusive owners from the email handler
+# ADR 0012: Offer exclusive owners from the email handler
 
 Status: accepted by the owner on 2026-12-11 at 03:33 UTC, when the owner asked to route
 V Point one-time-code mail through fumi instead of directly to Kogane and to fix the

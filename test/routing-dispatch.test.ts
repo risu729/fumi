@@ -2700,7 +2700,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
   });
 });
 
-describe("exclusive owner offers at ingress (ADR 0011)", () => {
+describe("exclusive owner offers at ingress (ADR 0012)", () => {
   const ingressText = "合成の確認コード: 654321";
   const fields: OfferField[] = ["subject", "envelope", "text"];
   const metadata = {

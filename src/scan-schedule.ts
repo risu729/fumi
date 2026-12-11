@@ -15,7 +15,8 @@ export type ScanName =
   | "processing_ledger"
   | "mail_identity"
   | "content_search"
-  | "routing_dispatch";
+  | "routing_dispatch"
+  | "mail_previews";
 
 export interface ScanWindow {
   /** Whether this pass reads the whole driving table. */

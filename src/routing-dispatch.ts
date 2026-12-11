@@ -30,7 +30,7 @@ export interface RoutingDispatchSource {
    * at least once keeps retrying its own frozen identity. `sms`: an SMS from the owner's
    * phone (ADR 0010), routed like mail by the same rules, classifier, gate and
    * destination, but never offered to an owner. `ingress`: live mail offered to an
-   * exclusive owner from the email handler before MIME processing (ADR 0011); its
+   * exclusive owner from the email handler before MIME processing (ADR 0012); its
    * metadata and text come from the original bytes in memory, and its rows are fenced
    * on those bytes alone. */
   basis: "mime" | "failed" | "frozen" | "sms" | "ingress";
@@ -177,7 +177,7 @@ const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR
 const SMS_RECENT_MS = 24 * 60 * 60 * 1000;
 /** The `manifest_key` of a failure notification's outbox row: there is no manifest. */
 const FAILED_MANIFEST = "mime-v1:failed";
-/** The `manifest_key` of an owner row built at ingress (ADR 0011): there is no MIME
+/** The `manifest_key` of an owner row built at ingress (ADR 0012): there is no MIME
  * manifest yet. Its `extraction_updated_at` is 0. */
 const INGRESS_MANIFEST = "ingress-owner-v1";
 /** Delays before the second to fifth offer of an owner after a guaranteed no-effect
@@ -1026,7 +1026,7 @@ async function attempt(
   if (row && ["handled", "accepted", "not_applicable", "rejected", "dead"].includes(row.state))
     return row.state;
   if (row?.state === "uncertain" || row?.state === "sending") return row.state;
-  // An owner offer built at ingress (ADR 0011) that has left fumi keeps its frozen body
+  // An owner offer built at ingress (ADR 0012) that has left fumi keeps its frozen body
   // and identity: a later pass retries it against the same original bytes, not against
   // the extraction that completed since.
   if (
@@ -1362,7 +1362,7 @@ async function routeOne(
   // the offer protocol has no channel field yet (ADR 0010). An SMS goes straight to
   // ordinary notification.
   // A failed source has no metadata to match, but an owner offer that already left fumi
-  // at ingress (ADR 0011) keeps retrying its frozen body before the failure is notified.
+  // at ingress (ADR 0012) keeps retrying its frozen body before the failure is notified.
   const candidates =
     item.basis === "failed" && !frozen
       ? await ingressOwnerCandidates(db, item.rawKey)
@@ -2010,7 +2010,7 @@ async function ingressRound(
 
 /**
  * Offers live mail to its exclusive owners from the email handler, without waiting for
- * the MIME Workflow (ADR 0011). The caller has catalogued the source and decoded its
+ * the MIME Workflow (ADR 0012). The caller has catalogued the source and decoded its
  * metadata and text from the original bytes, whose SHA-256 must be the catalogued one.
  * It uses the same outbox, operation ID, leases, attempt expiry and claim fences as the
  * Workflow hook, so a later pass of the hook or Cron returns or retries the same frozen

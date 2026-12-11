@@ -12,6 +12,7 @@ import { reconcileSms } from "./sms-ingest.ts";
 import { deliverEvents } from "./event-delivery.ts";
 import { eventRuntime } from "./event-runtime.ts";
 import { repairContentSearch } from "./content-search.ts";
+import { repairMailPreviews } from "./mail-preview.ts";
 import { repairAttachmentConversions } from "./attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
 import { repairRoutingShadow } from "./routing-shadow-runtime.ts";
@@ -132,7 +133,7 @@ async function archiveRaw(
 
 /**
  * Background work for a stored message: an exclusive owner offer straight from the
- * original bytes (ADR 0011), alongside the MIME Workflow. A message that an owner rule
+ * original bytes (ADR 0012), alongside the MIME Workflow. A message that an owner rule
  * matches is catalogued before its Workflow is requested, so the two catalog commits do
  * not race; that preparation is bounded, and the Workflow is requested once it ends or
  * times out. No failure here changes the email event's result.
@@ -341,6 +342,13 @@ export default {
       console.log(JSON.stringify({ event: "attachment_conversion_repair", ...conversions }));
     } catch {
       console.error(JSON.stringify({ event: "attachment_conversion_repair", status: "deferred" }));
+      failed = true;
+    }
+    try {
+      const previews = await repairMailPreviews(env, Date.now(), true);
+      console.log(JSON.stringify({ event: "mail_preview_repair", ...previews }));
+    } catch {
+      console.error(JSON.stringify({ event: "mail_preview_repair", status: "deferred" }));
       failed = true;
     }
     try {

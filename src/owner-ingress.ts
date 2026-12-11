@@ -1,4 +1,4 @@
-// Exclusive owner offers from the email handler (ADR 0011). Mail content stays untrusted
+// Exclusive owner offers from the email handler (ADR 0012). Mail content stays untrusted
 // data: it is matched by the adopted CEL rules and passed only as granted fields.
 import PostalMime from "postal-mime";
 import { indexArchiveSource } from "./reconcile.ts";

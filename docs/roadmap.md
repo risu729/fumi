@@ -208,7 +208,7 @@ establish production delivery.
       [owner status](plugins.md#kogane-implementation-and-adoption-status).
 - [ ] Route V Point code mail through fumi instead of Kogane's direct route (owner,
       2026-12-11 03:33 UTC). Owner offers at ingress
-      ([ADR 0011](adr/0011-offer-exclusive-owners-at-ingress.md)) come first; then the
+      ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)) come first; then the
       Email Routing cutover, after the owner's OK, and the first handled offer.
 - [x] Deterministic rules first, optional bounded Claude structured classification
       for unresolved cases, then one administrator-configured generic webhook.
@@ -422,6 +422,11 @@ steps below is an agent proposal, one PR each.
       delivery status through the existing outbound path. The browser principal needs
       `mail:read`, `mail:draft` and `mail:send` grants.
 - [ ] D, phone: installable web app; Web Push for new mail if the owner picks it.
+- [ ] Verification codes ([ADR 0012](adr/0011-verification-codes-in-the-web-client.md),
+      [status](verification-codes.md#status)): store each live mail's code and preview
+      in D1 from a Workflow step after routing, fill and backfill since 2026-11-11, show
+      `code` with a copy button on rows, the mail page and SMS rows, and push code mail
+      once D exists.
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 
 ## Decisions still open
@@ -431,13 +436,11 @@ formats, actual classifier model/key, the link-download decisions listed in
 [link downloads](link-downloads.md#open-decisions-for-the-owner), plugin distribution
 and the production webhook receiver remain open. For the web client
 ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)), the owner has not yet
-chosen: a single "reviewed up to" mark or per-message read state; Web Push or the Grok
-route for verification codes, which until then come through Gmail's phone
-notifications on the backup copy; and how spam is handled, since fumi has no spam
-filter while the Gmail copy is filtered. Bounded CEL adoption, durable owner
-offers, generic dispatch, optional Claude classification, local ZIP/PDF decryption and
-managed OCR/hybrid retrieval are implemented with private opt-in configuration.
-Code/tests alone do not establish a complete corpus, real model quality or downstream
-delivery. The API target `fumi.takuk.me`, lexical retrieval and outbound send/reply
-paths have separate recorded production acceptance. Gmail backfill remains in progress;
-deletion is not implied by implementation completion.
+chosen: a single "reviewed up to" mark or per-message read state, and how spam is
+handled, since fumi has no spam filter while the Gmail copy is filtered. Bounded CEL
+adoption, durable owner offers, generic dispatch, optional Claude classification, local
+ZIP/PDF decryption and managed OCR/hybrid retrieval are implemented with private opt-in
+configuration. Code/tests alone do not establish a complete corpus, real model quality
+or downstream delivery. The API target `fumi.takuk.me`, lexical retrieval and outbound
+send/reply paths have separate recorded production acceptance. Gmail backfill remains in
+progress; deletion is not implied by implementation completion.

@@ -179,7 +179,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("exclusive owner offer from the email handler (ADR 0011)", () => {
+describe("exclusive owner offer from the email handler (ADR 0012)", () => {
   it("catalogues a matching message, then requests the Workflow and offers it from the original bytes", async () => {
     const log = vi.spyOn(console, "log");
     const target = owner(async () => "handled");
