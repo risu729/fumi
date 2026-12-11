@@ -394,13 +394,13 @@ address says what is shown, and the MCP tools take the same query
   any other filter opens the search with that query (`/search?q=has:attachment`), with
   the box empty. While the list is narrowed, its "Not notified" chip stands alone.
 - **On the search.** The box shows the words and the chips the filters: the first
-  `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day) and `has:attachment`
-  of the query. A second one of the same operator, a day not on the calendar, a value
-  quoted only in part, `subject:` and `in:` stay in the box as typed. A search, a chip
-  or the sheet writes the box's words followed by the filters' operators, and starts at
-  the first page; a filter typed in the box (`invoice from:bob`) takes the place of the
-  chip's. A value with a space is quoted, and a quote in a value is dropped, as the
-  search could not read it.
+  `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day) and `has:attachment` of
+  the query. An operator given more than once (every copy of it), a day not on the
+  calendar, a value quoted only in part, `subject:` and `in:` stay in the box as typed.
+  A search, a chip or the sheet writes the box's words followed by the filters'
+  operators, and starts at the first page; a filter typed in the box
+  (`invoice from:bob`) takes the place of the chip's. A value with a space is quoted,
+  and a quote in a value is dropped, as the search could not read it.
 - **Before the script.** The box is a `GET` form, but it holds the words alone, so a
   search sent before the page's script runs drops the filters, and the chips and the
   sheet need the script.

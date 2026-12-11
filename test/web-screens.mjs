@@ -1472,7 +1472,11 @@ async function visit(size, colorScheme) {
     name,
   );
   assert.equal(await box.inputValue(), "invoice", name);
-  assert.equal(await page.getByRole("listitem").count(), 2, name);
+  assert.deepEqual(
+    await page.locator("main li a > span:first-child > span").allTextContents(),
+    ["Example Cloud"],
+    name,
+  );
   // The sheet opens with the filters in force, and adds a range of days.
   await page.getByRole("button", { name: "All filters, some set" }).click();
   assert.equal(

@@ -7,7 +7,7 @@ import { LoadFailed } from "../load-failed.tsx";
 import { MailList } from "../mail-list.tsx";
 import { searchMail } from "../mail.ts";
 import { SearchBox } from "../search-box.tsx";
-import { type Filters, hasFilters, readQuery, withTyped } from "../search-query.ts";
+import { hasFilters, readQuery, withTyped, writeQuery } from "../search-query.ts";
 import { Shell } from "../shell.tsx";
 
 /** What the address holds of the search, as typed (web/search-params.ts). */
@@ -49,11 +49,8 @@ function Search() {
   const later = position(search) !== null;
   const navigate = useNavigate();
   const { filters, rest } = readQuery(q);
-  // An operator typed in the box takes the place of its chip, so each shows once.
-  const go = (text: string, next: Filters) => {
-    const value = withTyped(text, next);
+  const go = (value: string) =>
     void navigate({ to: "/search", search: value === "" ? {} : { q: value } });
-  };
   // When the filter sheet was opened, which its "last days" count from; null when shut.
   const [sheetAt, setSheetAt] = useState<number | null>(null);
   const openSheet = () => setSheetAt(Date.now());
@@ -71,7 +68,11 @@ function Search() {
           </Link>
           {/* The box holds the words; the filters show as chips below it (docs/web-client.md,
               "Filters"). */}
-          <SearchBox value={rest} focus={q === ""} onSearch={(text) => go(text, filters)}>
+          <SearchBox
+            value={rest}
+            focus={q === ""}
+            onSearch={(text) => go(withTyped(text, filters))}
+          >
             <FilterButton on={hasFilters(filters)} onOpen={openSheet} />
           </SearchBox>
         </header>
@@ -79,7 +80,7 @@ function Search() {
           filters={filters}
           now={found !== null && found.status === "ready" ? found.now : null}
           onOpen={openSheet}
-          onChange={(next) => go(rest, next)}
+          onChange={(next) => go(writeQuery(rest, next))}
         />
         <FilterSheet
           open={sheetAt !== null}
@@ -88,7 +89,7 @@ function Search() {
           now={sheetAt ?? 0}
           onApply={(next) => {
             setSheetAt(null);
-            go(rest, next);
+            go(writeQuery(rest, next));
           }}
         />
         <main className="border-t border-line">

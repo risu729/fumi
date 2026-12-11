@@ -461,14 +461,20 @@ describe("web client", () => {
       },
       rest: "invoice",
     });
-    // A second one of an operator, a date the sheet cannot show and other operators stay
-    // in the box as typed.
+    // Every copy of an operator given twice, a date the sheet cannot show and other
+    // operators stay in the box as typed.
     expect(
-      readQuery("to:a to:b after:2026-1-4 subject:x in:sent has:attachment has:attachment"),
+      readQuery("to:a to:b after:2026-1-4 subject:x in:sent has:attachment has:attachment from:c"),
     ).toEqual({
-      filters: { ...NO_FILTERS, to: "a", attachment: true },
-      rest: "to:b after:2026-1-4 subject:x in:sent has:attachment",
+      filters: { ...NO_FILTERS, from: "c" },
+      rest: "to:a to:b after:2026-1-4 subject:x in:sent has:attachment has:attachment",
     });
+    // So a chip set beside them keeps them as they are.
+    const twice = readQuery("from:bob from:carol");
+    expect(writeQuery(twice.rest, { ...twice.filters, attachment: true })).toBe(
+      "from:bob from:carol has:attachment",
+    );
+    expect(withTyped("from:bob from:carol", twice.filters)).toBe("from:bob from:carol");
     expect(
       writeQuery("words", {
         from: 'Ex "ample"  Cloud',

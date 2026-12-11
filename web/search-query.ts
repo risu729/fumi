@@ -33,13 +33,26 @@ const isPlain = (value: string) => !value.includes('"') || /^"[^"]*"$/.test(valu
 
 /**
  * The filters a query holds, and the rest of it. The first token of each operator is its
- * filter; a second one of the same operator, or a value the sheet cannot show (a date
- * that is not `YYYY-MM-DD`), stays in the rest as typed.
+ * filter. An operator given more than once, or a value the sheet cannot show (a day
+ * not on the calendar, a value quoted in part), stays in the rest as typed, every copy
+ * of it: a chip never holds one of several.
  */
 export function readQuery(query: string): { filters: Filters; rest: string } {
   const filters: Filters = { ...NO_FILTERS };
   const rest: string[] = [];
-  for (const token of tokensOf(query)) {
+  const tokens = tokensOf(query);
+  const operatorOf = (token: string) =>
+    token === "has:attachment" ? "attachment" : (FIELD.exec(token)?.[1] ?? null);
+  const counts = new Map<string, number>();
+  for (const token of tokens) {
+    const key = operatorOf(token);
+    if (key !== null) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const token of tokens) {
+    if ((counts.get(operatorOf(token) ?? "") ?? 0) > 1) {
+      rest.push(token);
+      continue;
+    }
     const match = FIELD.exec(token);
     const operator = match?.[1] as "from" | "to" | "after" | "before" | undefined;
     const typed = match?.[2] ?? "";
@@ -78,8 +91,8 @@ export function writeQuery(rest: string, filters: Filters): string {
 
 /**
  * The query of words typed in the search box beside these filters: a filter typed in
- * the box (`x from:bob`) takes the place of the one set, rather than being searched
- * for as well.
+ * the box once (`x from:bob`) takes the place of the one set, rather than being
+ * searched for as well.
  */
 export function withTyped(text: string, filters: Filters): string {
   const typed = readQuery(text);
