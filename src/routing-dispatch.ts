@@ -1233,6 +1233,9 @@ async function attempt(
     .prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=?")
     .bind(operationId)
     .first<Outbox>();
+  // Settled for good. This includes a `signIn` decline that never left fumi (failure code
+  // `no_sign_in`): unlike an unsent offer it is not rebuilt, so a later pass cannot offer
+  // the source to this owner after a lower one.
   if (row && ["handled", "accepted", "not_applicable", "rejected", "dead"].includes(row.state))
     return row.state;
   if (row?.state === "uncertain" || row?.state === "sending") return row.state;
@@ -1906,7 +1909,8 @@ export async function repairRoutingDispatch(
   const sweep = scheduled && rawKey === undefined;
   // Codes and links leave D1 after 15 minutes even while dispatch is off or its
   // configuration is refused (ADR 0014 decision 9).
-  // Best effort: a failure here is not a dispatch failure, and the next pass tries again.
+  // Best effort, on every call while dispatch is off (one UPDATE on the state index): a
+  // failure here is not a dispatch failure, and the next pass tries again.
   const expire = async () => {
     try {
       await expireSignInRows(
