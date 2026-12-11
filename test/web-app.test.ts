@@ -417,16 +417,21 @@ describe("web client", () => {
     expect((await send("/search?q=ab", { as: "reader" })).text).toContain(
       "Search for at least 3 characters.",
     );
-    // A number in the address, as a form sent before the page's script ran writes it,
-    // is searched for as its text: the router sends it to its own spelling of the text.
-    const number = await send("/search?q=4821", { as: "reader" });
-    expect([number.response.status, number.response.headers.get("location")]).toEqual([
-      307,
-      "/search?q=%224821%22",
-    ]);
-    const text4821 = (await send("/search?q=%224821%22", { as: "reader" })).text;
-    expect(text4821).toMatch(/<input type="search"[^>]*name="q" value="4821"/);
-    expect(text4821).toContain("Nothing found.");
+    // The address holds the search as typed, also where it would read as JSON, as a
+    // form sent before the page's script ran writes it.
+    for (const [address, value] of [
+      ["4821", "4821"],
+      ["12345678901234567890", "12345678901234567890"],
+      ["1.50", "1.50"],
+      ["null", "null"],
+      ["%22subject%3Ax+y%22", "&quot;subject:x y&quot;"],
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- One render at a time.
+      const typed = await send(`/search?q=${address}`, { as: "reader" });
+      expect(typed.response.status, address).toBe(200);
+      expect(typed.text).toContain(`name="q" value="${value}"`);
+      expect(typed.text).toContain("Nothing found.");
+    }
     // The list links to the search.
     expect((await send("/", { as: "reader" })).text).toContain('href="/search"');
   });

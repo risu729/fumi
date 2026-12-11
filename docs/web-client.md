@@ -275,10 +275,10 @@ failed mail, and mail without an outcome.
 and imported mail. The owner chose it to be the MCP tools' search, words in bodies and
 the `from:`, `subject:` and other operators alike (2026-12-11 15:02 UTC). The list's
 header links to it. The box is a `GET` form to the same address, so a search also works
-before the page's script runs; the script then moves within the app. The router reads a
-value of the address as JSON where it can, so the page takes `?q=4821` back as the text
-`4821` and answers `307` to its own spelling, `?q=%224821%22`; quotes around the whole
-text are lost on that path only.
+before the page's script runs; the script then moves within the app. The router reads
+the other values of an address as JSON where it can; `q` is read and written as the text
+it is (`web/search-params.ts`), so `?q=12345678901234567890` and `?q="subject:x y"` stay
+as typed.
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
   with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:` or `in:` and has a value

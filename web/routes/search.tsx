@@ -7,18 +7,9 @@ import { MailList } from "../mail-list.tsx";
 import { searchMail } from "../mail.ts";
 import { Shell } from "../shell.tsx";
 
-/**
- * What the address holds of the search. The router reads each value of the address as
- * JSON where it can, so `?q=4821`, as a form sent before the page's script ran writes
- * it, arrives as a number: such a value is taken back as its text. (Quotes around the
- * whole text are lost that way; the page's own links keep them.)
- */
-function query(search: Record<string, unknown>) {
-  const value = search["q"];
-  if (typeof value === "string") return value.trim();
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  return value !== null && typeof value === "object" ? JSON.stringify(value) : "";
-}
+/** What the address holds of the search, as typed (web/search-params.ts). */
+const query = (search: Record<string, unknown>) =>
+  typeof search["q"] === "string" ? search["q"].trim() : "";
 /** The position a "More results" link carries; anything else is none. */
 const position = (search: Record<string, unknown>) =>
   typeof search["page"] === "string" && search["page"] !== "" ? search["page"] : null;

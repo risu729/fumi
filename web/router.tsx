@@ -2,6 +2,7 @@ import { createRouter } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { requestContext } from "./request-context.ts";
 import { routeTree } from "./routeTree.gen";
+import { parseSearch, stringifySearch } from "./search-params.ts";
 
 // The nonce of this response's Content Security Policy (src/web-app.ts). React puts it
 // on every script tag it writes; the browser has no use for it.
@@ -14,6 +15,8 @@ export function getRouter() {
   return createRouter({
     routeTree,
     scrollRestoration: true,
+    parseSearch,
+    stringifySearch,
     ...(nonce ? { ssr: { nonce } } : {}),
   });
 }
