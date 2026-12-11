@@ -68,9 +68,14 @@ export function drawPage(
   canvas: HTMLCanvasElement,
   width: number,
 ): { done: Promise<void>; cancel: () => void } {
-  let cancel = () => {};
+  let cancelled = false;
+  let cancel = () => {
+    cancelled = true;
+  };
   const done = (async () => {
     const page = await document.getPage(number);
+    // Cancelled while the page was read: the canvas is no longer this drawing's.
+    if (cancelled) return;
     const base = page.getViewport({ scale: 1 });
     const scale = Math.min(
       (width / base.width) * window.devicePixelRatio,

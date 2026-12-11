@@ -132,7 +132,10 @@ export function PdfPage({
       ref={canvas}
       aria-hidden="true"
       className={
-        fit ? "h-auto max-h-full w-auto max-w-full bg-white" : "block h-auto w-full bg-white"
+        fit
+          ? "h-auto max-h-full w-auto max-w-full bg-white"
+          : // A4's proportions until the page's own are read.
+            "block aspect-[1/1.414] h-auto w-full bg-white"
       }
     />
   );
