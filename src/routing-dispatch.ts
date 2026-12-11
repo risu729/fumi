@@ -638,20 +638,20 @@ async function observe(
   config: DispatchConfiguration,
 ): Promise<"active" | "draining" | "paused" | "stale"> {
   const a = config.artifact;
-  await db
-    .prepare(`INSERT OR IGNORE INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting)
+  const [, seeded] = await db.batch<Control>([
+    db
+      .prepare(`INSERT OR IGNORE INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting)
     VALUES(1,?,?,?,?,?)`)
-    .bind(
-      a.revision,
-      a.generation,
-      config.configurationSha256,
-      config.destinationSha256,
-      a.enabled ? 1 : 0,
-    )
-    .run();
-  const current = await db
-    .prepare("SELECT * FROM routing_dispatch_control WHERE id=1")
-    .first<Control>();
+      .bind(
+        a.revision,
+        a.generation,
+        config.configurationSha256,
+        config.destinationSha256,
+        a.enabled ? 1 : 0,
+      ),
+    db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"),
+  ]);
+  const current = seeded?.results[0];
   if (!current) throw new Error("Dispatch control unavailable");
   if (!a.enabled) {
     await db.prepare("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1").run();
@@ -695,15 +695,15 @@ async function observe(
   // generation: a row still `sending` during handoff may reach `retry` later. A row
   // a policy ignore revoked could otherwise never be claimed again and would keep
   // its job waiting forever.
-  await db
-    .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code='destination_changed',updated_at=?
+  const [, observed] = await db.batch<Control>([
+    db
+      .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code='destination_changed',updated_at=?
     WHERE state IN ('ready','retry','revoked') AND ${ATTEMPTED_WEBHOOK}
     AND generation<(SELECT generation FROM routing_dispatch_control WHERE id=1)`)
-    .bind(Date.now())
-    .run();
-  const active = await db
-    .prepare("SELECT * FROM routing_dispatch_control WHERE id=1")
-    .first<Control>();
+      .bind(Date.now()),
+    db.prepare("SELECT * FROM routing_dispatch_control WHERE id=1"),
+  ]);
+  const active = observed?.results[0];
   if (active && staleAgainst(config, active)) return "stale";
   if (active?.paused) return "paused";
   return active?.configuration_sha256 === config.configurationSha256 &&
@@ -805,11 +805,12 @@ async function saveReceipt(
  * may still be sent ends `dead`, with its codes, links and text removed from the frozen
  * payload, and an `uncertain` one loses them too while its receipt is still looked up by
  * its request hash. A row being sent is left to its attempt, which scrubs it with the
- * receipt. Only `operationId`'s row when given.
+ * receipt. Only `operationId`'s row when given. These are the statements; the caller
+ * runs them, alone or in a larger batch.
  */
-async function expireSignInRows(db: Session, now: number, operationId?: string) {
+function signInExpiry(db: Session, now: number, operationId?: string) {
   const one = operationId ?? null;
-  await db.batch([
+  return [
     db
       .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code='sign_in_expired',
       payload_json=${SCRUBBED_PAYLOAD_SQL},next_attempt_at=?,updated_at=?
@@ -822,7 +823,11 @@ async function expireSignInRows(db: Session, now: number, operationId?: string) 
       AND (json_type(payload_json,'$.input.signIn') IS NOT NULL OR json_type(payload_json,'$.input.text') IS NOT NULL)
       AND (? IS NULL OR operation_id=?)`)
       .bind(now, now - SIGN_IN_KEEP_MS, one, one),
-  ]);
+  ];
+}
+
+async function expireSignInRows(db: Session, now: number, operationId?: string) {
+  await db.batch(signInExpiry(db, now, operationId));
 }
 
 /** Administrative receipt recording requires authenticated operator wiring plus
@@ -913,29 +918,31 @@ export async function reconcileRoutingDispatch(
   const now = runtime.now?.() ?? Date.now();
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const transport = transportFor(env, runtime);
-  // A signed webhook resend reuses its `webhook-id`, so an interrupted attempt is
-  // retried rather than held for manual reconciliation.
-  await db
-    .prepare(`UPDATE routing_dispatch_outbox SET state=CASE WHEN attempts>=? THEN 'dead' ELSE 'retry' END,
+  // One batch, one round trip: D1 runs the statements in order, in one transaction.
+  const sweep = await db.batch<Outbox>([
+    // A signed webhook resend reuses its `webhook-id`, so an interrupted attempt is
+    // retried rather than held for manual reconciliation.
+    db
+      .prepare(`UPDATE routing_dispatch_outbox SET state=CASE WHEN attempts>=? THEN 'dead' ELSE 'retry' END,
     failure_code=CASE WHEN attempts>=? THEN 'retry_exhausted' ELSE 'interrupted_attempt' END,
     lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=? WHERE state='sending' AND lease_until<=?
     AND json_extract(adapter_json,'$.kind')='webhook' AND (? IS NULL OR raw_key=?)`)
-    .bind(MAX_ATTEMPTS, MAX_ATTEMPTS, now, now, now, rawKey ?? null, rawKey ?? null)
-    .run();
-  await db
-    .prepare(`UPDATE routing_dispatch_outbox SET state='uncertain',failure_code='interrupted_attempt',lease_token=NULL,
+      .bind(MAX_ATTEMPTS, MAX_ATTEMPTS, now, now, now, rawKey ?? null, rawKey ?? null),
+    db
+      .prepare(`UPDATE routing_dispatch_outbox SET state='uncertain',failure_code='interrupted_attempt',lease_token=NULL,
     lease_until=0 WHERE operation_id IN (SELECT operation_id FROM routing_dispatch_outbox
       WHERE state='sending' AND lease_until<=? AND (? IS NULL OR raw_key=?) ORDER BY lease_until,operation_id LIMIT ?)`)
-    .bind(now, rawKey ?? null, rawKey ?? null, LIMIT)
-    .run();
-  // After the interrupted attempts above became `uncertain`, so they are scrubbed now.
-  await expireSignInRows(db, now);
-  const rows = await db
-    .prepare(`SELECT * FROM routing_dispatch_outbox WHERE state='uncertain' AND lease_until<=?
+      .bind(now, rawKey ?? null, rawKey ?? null, LIMIT),
+    // After the interrupted attempts above became `uncertain`, so they are scrubbed now.
+    ...signInExpiry(db, now),
+    db
+      .prepare(`SELECT * FROM routing_dispatch_outbox WHERE state='uncertain' AND lease_until<=?
     AND next_attempt_at<=? AND attempt_expires_at<=? AND reconciliation_attempts<? AND (? IS NULL OR raw_key=?)
     ORDER BY next_attempt_at,operation_id LIMIT ?`)
-    .bind(now, now, now, MAX_RECONCILIATIONS, rawKey ?? null, rawKey ?? null, LIMIT)
-    .all<Outbox>();
+      .bind(now, now, now, MAX_RECONCILIATIONS, rawKey ?? null, rawKey ?? null, LIMIT),
+  ]);
+  const rows = sweep.at(-1);
+  if (!rows) throw new Error("Dispatch reconciliation unavailable");
   let checked = 0;
   for (const row of rows.results) {
     const adapter = v.parse(notificationAdapterSchema, JSON.parse(row.adapter_json) as unknown);
@@ -1254,7 +1261,6 @@ function sourceFence(item: RoutingDispatchSource): { sql: string; binds: (string
  * so that the source is notified as an owner failure. `held` when a concurrent worker
  * wrote the lane first or this pass no longer holds the source: the next pass reads it. */
 async function recordInputUnavailable(
-  env: RoutingDispatchEnvironment,
   db: Session,
   config: DispatchConfiguration,
   globalToken: string,
@@ -1266,42 +1272,43 @@ async function recordInputUnavailable(
   fields: OfferField[],
   now: number,
 ): Promise<"dead" | "held"> {
-  if (!(await currentFence(env, db, config, globalToken, item))) return "held";
   const fence = sourceFence(item);
   // Written only under this pass's source lease, configuration and source, as a claim is:
-  // a worker whose lease expired or whose configuration was replaced writes nothing.
-  await db
-    .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
+  // a worker whose lease expired or whose configuration was replaced writes nothing. One
+  // batch, one round trip.
+  const [, recordedRows] = await db.batch<{ state: string; failure_code: string | null }>([
+    db
+      .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
     extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,
     state,failure_code,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,NULL,'{}','',?,'dead',?,?,?
     WHERE EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
       WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
-    .bind(
-      operationId,
-      item.rawKey,
-      lane,
-      config.artifact.revision,
-      config.artifact.generation,
-      item.rawSha256,
-      item.extractionUpdatedAt,
-      item.manifestKey,
-      targetId,
-      JSON.stringify(adapter),
-      JSON.stringify(fields),
-      INPUT_UNAVAILABLE_CODE,
-      now,
-      now,
-      item.rawKey,
-      ...fence.binds,
-      globalToken,
-      config.configurationSha256,
-      Date.now(),
-    )
-    .run();
-  const recorded = await db
-    .prepare("SELECT state,failure_code FROM routing_dispatch_outbox WHERE operation_id=?")
-    .bind(operationId)
-    .first<{ state: string; failure_code: string | null }>();
+      .bind(
+        operationId,
+        item.rawKey,
+        lane,
+        config.artifact.revision,
+        config.artifact.generation,
+        item.rawSha256,
+        item.extractionUpdatedAt,
+        item.manifestKey,
+        targetId,
+        JSON.stringify(adapter),
+        JSON.stringify(fields),
+        INPUT_UNAVAILABLE_CODE,
+        now,
+        now,
+        item.rawKey,
+        ...fence.binds,
+        globalToken,
+        config.configurationSha256,
+        Date.now(),
+      ),
+    db
+      .prepare("SELECT state,failure_code FROM routing_dispatch_outbox WHERE operation_id=?")
+      .bind(operationId),
+  ]);
+  const recorded = recordedRows?.results[0];
   return recorded?.state === "dead" && recorded.failure_code === INPUT_UNAVAILABLE_CODE
     ? "dead"
     : "held";
@@ -1386,6 +1393,9 @@ async function attempt(
       )
       .bind(operationId)
       .run();
+    // Not one batch with the delete: a row another worker inserts between the two is
+    // held below (a test pins this). A row with the same bytes inserted later is sent,
+    // as before batching.
     row = await db
       .prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=?")
       .bind(operationId)
@@ -1421,7 +1431,6 @@ async function attempt(
       : undefined;
   if (signInInput === INPUT_UNAVAILABLE)
     return recordInputUnavailable(
-      env,
       db,
       config,
       globalToken,
@@ -1437,31 +1446,32 @@ async function attempt(
     // The decline is recorded, with no payload, so that later passes (the Workflow after
     // an ingress offer included) keep it even when a DKIM lookup or a decoded part would
     // now differ, and no lower owner offered meanwhile is followed by this one.
-    await db
-      .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
+    const [, declinedRows] = await db.batch<{ failure_code: string | null }>([
+      db
+        .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
       extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,
       state,failure_code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL,'{}','',?,'not_applicable',?,?,?)`)
-      .bind(
-        operationId,
-        item.rawKey,
-        lane,
-        config.artifact.revision,
-        config.artifact.generation,
-        item.rawSha256,
-        item.extractionUpdatedAt,
-        item.manifestKey,
-        targetId,
-        JSON.stringify(adapter),
-        JSON.stringify(fields),
-        NO_SIGN_IN,
-        now,
-        now,
-      )
-      .run();
-    const declined = await db
-      .prepare("SELECT failure_code FROM routing_dispatch_outbox WHERE operation_id=?")
-      .bind(operationId)
-      .first<{ failure_code: string | null }>();
+        .bind(
+          operationId,
+          item.rawKey,
+          lane,
+          config.artifact.revision,
+          config.artifact.generation,
+          item.rawSha256,
+          item.extractionUpdatedAt,
+          item.manifestKey,
+          targetId,
+          JSON.stringify(adapter),
+          JSON.stringify(fields),
+          NO_SIGN_IN,
+          now,
+          now,
+        ),
+      db
+        .prepare("SELECT failure_code FROM routing_dispatch_outbox WHERE operation_id=?")
+        .bind(operationId),
+    ]);
+    const declined = declinedRows?.results[0];
     // A concurrent worker inserted an offer first: the next pass reads it.
     return declined?.failure_code === NO_SIGN_IN ? "not_applicable" : "held";
   }
@@ -1485,7 +1495,6 @@ async function attempt(
     const input = signInInput ?? (await projected());
     if (input === INPUT_UNAVAILABLE)
       return recordInputUnavailable(
-        env,
         db,
         config,
         globalToken,
@@ -1513,34 +1522,34 @@ async function attempt(
     });
     if (new TextEncoder().encode(body).byteLength > 32 * 1024) return "held";
     const hash = await dispatchDigest(body);
-    await db
-      .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
+    // The insert and the read of the row that won, in one round trip.
+    const [, inserted] = await db.batch<Outbox>([
+      db
+        .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
       extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?)`)
-      .bind(
-        operationId,
-        item.rawKey,
-        lane,
-        config.artifact.revision,
-        config.artifact.generation,
-        item.rawSha256,
-        item.extractionUpdatedAt,
-        item.manifestKey,
-        targetId,
-        JSON.stringify(adapter),
-        fingerprint,
-        body,
-        hash,
-        JSON.stringify(fields),
-        ruleId,
-        now,
-        now,
-      )
-      .run();
-    row = await db
-      .prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=?")
-      .bind(operationId)
-      .first<Outbox>();
+        .bind(
+          operationId,
+          item.rawKey,
+          lane,
+          config.artifact.revision,
+          config.artifact.generation,
+          item.rawSha256,
+          item.extractionUpdatedAt,
+          item.manifestKey,
+          targetId,
+          JSON.stringify(adapter),
+          fingerprint,
+          body,
+          hash,
+          JSON.stringify(fields),
+          ruleId,
+          now,
+          now,
+        ),
+      db.prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=?").bind(operationId),
+    ]);
+    row = inserted?.results[0] ?? null;
     // A concurrent worker inserted a different payload first. Its decision was never
     // checked here, so hold; the next pass sends it if the decision is unchanged and
     // rebuilds it if it changed and the row is still unattempted.
@@ -1708,16 +1717,16 @@ async function ingressOwnerCandidates(db: Session, rawKey: string): Promise<Shad
  * open 15 minutes after receipt or after the lane was first created, whichever is later.
  * An open row never sent is not a failure: that owner never saw the source, and a source
  * first routed long after receipt still gets its owner's retries. A lane that ended
- * `dead` before any send, because its granted text could not be built, is one. */
-async function ownerLaneFailed(db: Session, item: RoutingDispatchSource, now: number) {
+ * `dead` before any send, because its granted text could not be built, is one. The
+ * query; one row means failed. */
+function ownerLaneFailed(db: Session, item: RoutingDispatchSource, now: number) {
   const received = item.receivedAt === null ? 0 : Date.parse(item.receivedAt) || 0;
-  return !!(await db
-    .prepare(`SELECT 1 FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+  return db
+    .prepare(`SELECT 1 AS failed FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
     AND (state IN ('rejected','dead') OR (state='uncertain' AND failure_code='reconciliation_exhausted')
       OR (attempts>0 AND state IN ('sending','retry','uncertain','revoked') AND ?>=MAX(created_at,?)+?))
     LIMIT 1`)
-    .bind(item.rawKey, now, received, OWNER_SETTLE_MS)
-    .first());
+    .bind(item.rawKey, now, received, OWNER_SETTLE_MS);
 }
 
 async function routeOne(
@@ -1730,13 +1739,36 @@ async function routeOne(
   budget: { remaining: number },
 ) {
   const now = runtime.now?.() ?? Date.now();
-  // A notification that already left fumi is the source's one notification: it keeps
-  // retrying with its own classification, no owner is offered the source after it, and
-  // an owner lane that ended without handling it no longer holds it.
-  const sentAction = await db
-    .prepare("SELECT payload_json FROM routing_dispatch_outbox WHERE operation_id=? AND attempts>0")
-    .bind(await routingOperationId(item.rawKey, "action"))
-    .first<{ payload_json: string }>();
+  const action = await routingOperationId(item.rawKey, "action");
+  // The source's prior outcomes, read in one round trip (one transaction): each read
+  // below is used only as the code after it decides.
+  const [sentRows, priorRows, failedRows, frozenRows] = await db.batch<Record<string, unknown>>([
+    // A notification that already left fumi is the source's one notification: it keeps
+    // retrying with its own classification, no owner is offered the source after it,
+    // and an owner lane that ended without handling it no longer holds it.
+    db
+      .prepare(
+        "SELECT payload_json FROM routing_dispatch_outbox WHERE operation_id=? AND attempts>0",
+      )
+      .bind(action),
+    db
+      .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
+    AND (state IN ('handled','accepted','sending','uncertain') OR (NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
+      WHERE operation_id=? AND attempts>0) AND lane!='action' AND state IN ('rejected','dead')))
+    ORDER BY CASE WHEN state IN ('handled','accepted') THEN 0 ELSE 1 END LIMIT 1`)
+      .bind(item.rawKey, action),
+    ownerLaneFailed(db, item, now),
+    // A failure notification that was sent at least once (ADR 0007) stays the source's
+    // one notification: it keeps retrying its own frozen body and identity, even after a
+    // later extraction completed or failed again.
+    db
+      .prepare(`SELECT source_sha256,extraction_updated_at FROM routing_dispatch_outbox
+    WHERE operation_id=? AND manifest_key=? AND attempts>0 AND state IN ('retry','revoked')`)
+      .bind(action, FAILED_MANIFEST),
+  ]);
+  if (!sentRows || !priorRows || !failedRows || !frozenRows)
+    throw new Error("Routing outcomes unavailable");
+  const sentAction = sentRows.results[0] as { payload_json: string } | undefined;
   const actionSent = !!sentAction;
   // An owner failure notification that was sent keeps retrying as one, like the failure
   // notification of ADR 0007, whatever the owner lanes say now.
@@ -1744,18 +1776,12 @@ async function routeOne(
     !!sentAction &&
     (JSON.parse(sentAction.payload_json) as { classification?: { evidenceCode?: string } })
       .classification?.evidenceCode === OWNER_FAILURE_RESOLUTION.evidenceCode;
-  const prior = await db
-    .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
-    AND (state IN ('handled','accepted','sending','uncertain') OR (?=0 AND lane!='action' AND state IN ('rejected','dead')))
-    ORDER BY CASE WHEN state IN ('handled','accepted') THEN 0 ELSE 1 END LIMIT 1`)
-    .bind(item.rawKey, actionSent ? 1 : 0)
-    .first<{ state: string }>();
+  const prior = priorRows.results[0] as { state: string } | undefined;
   // An owner that failed is notified once, Kogane included (owner, 2026-12-11 04:38 UTC,
   // ADR 0014); before that, its rejection, exhaustion and unknown results held the source.
   const settled = ["handled", "accepted"].includes(prior?.state ?? "");
   const failureAllowed = !actionSent && !settled;
-  let ownerFailed =
-    !settled && (failureSent || (failureAllowed && (await ownerLaneFailed(db, item, now))));
+  let ownerFailed = !settled && (failureSent || (failureAllowed && !!failedRows.results[0]));
   if (prior && !ownerFailed) {
     await job(
       db,
@@ -1768,14 +1794,9 @@ async function routeOne(
     );
     return;
   }
-  // A failure notification that was sent at least once (ADR 0007) stays the source's one
-  // notification: it keeps retrying its own frozen body and identity, even after a later
-  // extraction completed or failed again.
-  const frozen = await db
-    .prepare(`SELECT source_sha256,extraction_updated_at FROM routing_dispatch_outbox
-    WHERE operation_id=? AND manifest_key=? AND attempts>0 AND state IN ('retry','revoked')`)
-    .bind(await routingOperationId(item.rawKey, "action"), FAILED_MANIFEST)
-    .first<{ source_sha256: string; extraction_updated_at: number }>();
+  const frozen = frozenRows.results[0] as
+    | { source_sha256: string; extraction_updated_at: number }
+    | undefined;
   let send = item;
   // A failure's fixed classification skips the rules, the owners and the classifier.
   let fixed: RoutingFallback | null = null;
@@ -1868,7 +1889,7 @@ async function routeOne(
       state !== "handled" &&
       (["dead", "rejected"].includes(state) ||
         // oxlint-disable-next-line no-await-in-loop -- Read the lane this attempt just wrote.
-        (await ownerLaneFailed(db, item, now)) ||
+        !!(await ownerLaneFailed(db, item, now).first()) ||
         // A source with no receipt time cannot wait for one: the cutoff then ignores it.
         (state === "held" &&
           (item.receivedAt === null || now >= Date.parse(item.receivedAt) + OWNER_SETTLE_MS) &&
@@ -2271,20 +2292,21 @@ export async function repairRoutingDispatch(
       continue;
     }
     const token = crypto.randomUUID();
+    // The job row and the compare-and-set lease in one round trip, before any
+    // asynchronous classification or adapter work.
     // oxlint-disable-next-line no-await-in-loop -- Per-source leases allow urgent owners to avoid unrelated classifier work.
-    await db
-      .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
+    const [, lease] = await db.batch([
+      db
+        .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
         VALUES(?,?,?,?,'waiting',?)`)
-      .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now)
-      .run();
-    // oxlint-disable-next-line no-await-in-loop -- Compare-and-set before any asynchronous classification or adapter work.
-    const lease = await db
-      .prepare(
-        `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
-      )
-      .bind(token, Date.now() + LEASE, item.rawKey, Date.now())
-      .run();
-    if (lease.meta.changes !== 1) continue;
+        .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now),
+      db
+        .prepare(
+          `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
+        )
+        .bind(token, Date.now() + LEASE, item.rawKey, Date.now()),
+    ]);
+    if (lease?.meta.changes !== 1) continue;
     processed++;
     try {
       // oxlint-disable-next-line no-await-in-loop -- Complete each lane's durable decision before advancing.
@@ -2417,20 +2439,21 @@ async function ingressRound(
 ): Promise<{ state: Outbox["state"] | "held"; sent: boolean } | "busy"> {
   const now = runtime.now?.() ?? Date.now();
   const token = crypto.randomUUID();
-  await db
-    .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
+  // The job row and the lease in one round trip. One offer of at most the adapter
+  // timeout, not a classification: a shorter lease than Cron's, so an interrupted round
+  // does not keep the Workflow hook out for long.
+  const [, lease] = await db.batch([
+    db
+      .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
       VALUES(?,?,?,?,'waiting',?)`)
-    .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now)
-    .run();
-  // One offer of at most the adapter timeout, not a classification: a shorter lease than
-  // Cron's, so an interrupted round does not keep the Workflow hook out for long.
-  const lease = await db
-    .prepare(
-      `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
-    )
-    .bind(token, Date.now() + INGRESS_LEASE, item.rawKey, Date.now())
-    .run();
-  if (lease.meta.changes !== 1) return "busy";
+      .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now),
+    db
+      .prepare(
+        `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
+      )
+      .bind(token, Date.now() + INGRESS_LEASE, item.rawKey, Date.now()),
+  ]);
+  if (lease?.meta.changes !== 1) return "busy";
   try {
     // An outcome another pass already recorded for this source stands, as in routeOne.
     const prior = await db

@@ -16,7 +16,7 @@ import {
   searchMail,
 } from "./mail-read.ts";
 import { htmlToText } from "./html-text.ts";
-import { readMailConversation, readSentConversation } from "./mail-conversation.ts";
+import { readMailConversation, readSentConversation, sentSummaries } from "./mail-conversation.ts";
 import { previewText } from "./mail-preview.ts";
 import { getSentMail, OutboundError } from "./outbound.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
@@ -741,29 +741,16 @@ async function readSent(
 async function sentRows(env: MailReadEnvironment, principal: MailPrincipal, operations: string[]) {
   const rows = new Map<string, Pick<ConversationRow, "subject" | "to" | "preview">>();
   if (!operations.length) return rows;
-  const [{ results }, details] = await Promise.all([
-    env.MAIL_CATALOG.prepare(
-      `SELECT o.operation_id,o.subject,
-         (SELECT MIN(r.address) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS first_to,
-         (SELECT COUNT(*) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS to_count
-       FROM outbound_operations o WHERE o.principal_id=? AND o.operation_id IN (SELECT value FROM json_each(?))`,
-    )
-      .bind(principal.id, JSON.stringify(operations))
-      .all<{
-        operation_id: string;
-        subject: string | null;
-        first_to: string | null;
-        to_count: number;
-      }>(),
+  const [summaries, details] = await Promise.all([
+    sentSummaries(env, principal, operations),
     sentDetails(env, principal, operations, false),
   ]);
-  for (const row of results) {
-    rows.set(row.operation_id, {
-      subject: row.subject,
-      to: row.first_to === null ? null : { address: row.first_to, others: row.to_count - 1 },
-      preview: details.get(row.operation_id)?.preview ?? null,
+  for (const [operation, send] of summaries)
+    rows.set(operation, {
+      subject: send.subject,
+      to: send.to,
+      preview: details.get(operation)?.preview ?? null,
     });
-  }
   return rows;
 }
 
