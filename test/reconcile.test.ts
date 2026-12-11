@@ -284,11 +284,31 @@ describe("forward failure reasons", () => {
     expect(await issueCodes()).toEqual([]);
   });
 
+  it("catalogs a v5 receipt written before the forward settled", async () => {
+    const snapshot: ArchiveReceipt = {
+      ...receipt(1, await putRaw(1, false, { eventNotifications: "1" })),
+      schemaVersion: 5,
+      forward: { status: "skipped", reason: "not_awaited" },
+    };
+    await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, JSON.stringify(snapshot));
+    await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
+    expect((await sources())[0]).toMatchObject({
+      receipt_state: "valid",
+      forward_status: "skipped",
+      notify_events: 1,
+    });
+    expect(JSON.parse((await sources())[0]?.receipt_snapshot ?? "null")).toMatchObject({
+      schemaVersion: 5,
+      forward: { status: "skipped", reason: "not_awaited" },
+    });
+    expect(await issueCodes()).toEqual([]);
+  });
+
   it("reports an unknown future receipt version as unsupported", async () => {
     await putRaw(1);
     await env.MAIL_ARCHIVE.put(
       `${prefix(1)}/receipt.json`,
-      JSON.stringify({ ...receipt(1, "a".repeat(64)), schemaVersion: 5 }),
+      JSON.stringify({ ...receipt(1, "a".repeat(64)), schemaVersion: 6 }),
     );
     await reconcileArchive(env.MAIL_ARCHIVE, env.MAIL_CATALOG);
     expect(await issueCodes()).toEqual(["unsupported_receipt"]);
@@ -372,7 +392,7 @@ describe("bounded R2 catalog reconciliation in workerd", () => {
     await env.MAIL_ARCHIVE.put("ingest/not-an-ingest/private", "unexpected");
     await env.MAIL_ARCHIVE.put(`${prefix(1)}/receipt.json`, "not json");
     await env.MAIL_ARCHIVE.put(`${prefix(2)}/receipt.json`, "x".repeat(MAX_RECEIPT_BYTES + 1));
-    await env.MAIL_ARCHIVE.put(`${prefix(3)}/receipt.json`, JSON.stringify({ schemaVersion: 5 }));
+    await env.MAIL_ARCHIVE.put(`${prefix(3)}/receipt.json`, JSON.stringify({ schemaVersion: 6 }));
     const crossKey = receipt(4, "0".repeat(64));
     crossKey.archive = {
       status: "stored",

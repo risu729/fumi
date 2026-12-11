@@ -94,7 +94,7 @@ migration aborts. Child-table rowids are not preserved; nothing reads them. Back
 database and verify row/relationship preservation for a production migration.
 The tests do not perform a production migration.
 
-The reconciler accepts all three receipt versions without rewriting objects.
+The reconciler accepts every receipt version (v1 to v5) without rewriting objects.
 `get_mail_health` reports `receipt_forward_skipped` separately from forwarding
 failures and unknown snapshots. Missing originals remain missing. An absent
 receipt does not become a fabricated skipped-forwarding record, even if the

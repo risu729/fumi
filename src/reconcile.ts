@@ -119,7 +119,8 @@ async function readReceipt(bucket: R2Bucket, candidate: Candidate): Promise<Rece
     value.schemaVersion !== 1 &&
     value.schemaVersion !== 2 &&
     value.schemaVersion !== 3 &&
-    value.schemaVersion !== 4
+    value.schemaVersion !== 4 &&
+    value.schemaVersion !== 5
   ) {
     return { state: "invalid", code: "unsupported_receipt" };
   }

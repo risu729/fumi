@@ -97,6 +97,33 @@ before this change have no class: their `forward_failed` and missing `smtpStatus
 mean unknown, not a confirmed rejection. The `ingest` log line adds `forwardCode`
 and, when present, `smtpStatus` for a failed forward, and nothing else.
 
+### Receipts written before the forward settles (v5)
+
+Status (2026-12-11): readers accept v5; the handler does not write it yet. The writer
+ships one deploy later, so a rollback never meets a v5 receipt it cannot read.
+
+The owner decided on 2026-12-11 that the Gmail copy is now only a backup and that
+whether a forward completed matters little: its outcome may be logged afterwards (16:33
+UTC, "gmail転送は気にしなくていいんじゃないか。成功、失敗は後からログすればいい？";
+16:35 UTC,
+"gmailへの転送はもう基本アーカイブというかメールのコピーをgmailにも残す目的でしかないので重要度を下げていい。完了したかどうかそんな重要でもない").
+Waiting for the forward delayed every later step by about 4.5 s (median of 61 live
+mails, up to 11.9 s). In forwarding mode the handler will write the receipt right after
+the original is stored, start processing, and log the forward's outcome once it settles.
+That receipt is v5:
+
+```json
+{"schemaVersion": 5, "forward": {"status": "skipped", "reason": "not_awaited"}}
+```
+
+Its other fields are those of v1, and the catalog stores `forward_status='skipped'`.
+`skipped` here does not mean the forward was left out: the mail was forwarded and the
+outcome is only in the log. [Health](archive-health.md) counts these receipts as
+`receipt_forward_not_recorded`, apart from `receipt_forward_skipped`.
+`invalid_target` is decided before any forward starts, so it keeps its v1 failed
+receipt. This replaces, for v5 mail, the 2026-11-23 rule above that the receipt keeps
+every forward failure.
+
 The handler accepts at most the Email Routing limit of 25 MiB. It reads bytes
 without MIME decoding or text re-encoding, enforces the actual byte count as well
 as the declared size, and checks SHA-256 on the R2 write. It stores one attempt

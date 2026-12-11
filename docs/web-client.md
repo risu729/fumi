@@ -913,8 +913,8 @@ A Message-ID header stored with more than the ID (a comment, spaces) is not foun
 own ID, as for `read_email_thread`; a reply naming it is still found by its links. A
 mail with no Message-ID, or whose extraction is not done, walks from the IDs it names
 and its Gmail thread only. The conversation is read beside the mail on the Worker; a
-failed request for it leaves the page with the mail alone. Not implemented: related mail
-in MCP reads.
+failed request for it leaves the page with the mail alone. MCP `read_email` returns the
+same members ([agent mail: conversation](agent-mail.md#conversation)).
 
 ## Notifications
 

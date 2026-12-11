@@ -128,6 +128,45 @@ describe("bounded read-only archival health evidence", () => {
     });
     expect(result.archive_completeness).toBe("unknown");
   });
+  it("counts v5 receipts apart from skipped forwarding and failures", async () => {
+    await source(
+      "unawaited",
+      "present",
+      JSON.stringify({
+        ...JSON.parse(failedReceipt("unawaited")),
+        schemaVersion: 5,
+        forward: { status: "skipped", reason: "not_awaited" },
+      }),
+    );
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE archive_sources SET forward_status='skipped' WHERE external_id='unawaited'",
+    ).run();
+    const result = await getMailHealth(env, reader, now);
+    expect(counts(result.sections.catalog)).toMatchObject({
+      known_ingress_snapshots: 1,
+      receipt_forward_not_recorded: 1,
+      receipt_forward_skipped: 0,
+      receipt_forward_failures: 0,
+      ingress_snapshot_unknown: 0,
+    });
+  });
+  it("treats a v5 snapshot whose row is not skipped as unknown", async () => {
+    await source(
+      "mismatched",
+      "present",
+      JSON.stringify({
+        ...JSON.parse(failedReceipt("mismatched")),
+        schemaVersion: 5,
+        forward: { status: "skipped", reason: "not_awaited" },
+      }),
+    );
+    const result = await getMailHealth(env, reader, now);
+    expect(counts(result.sections.catalog)).toMatchObject({
+      known_ingress_snapshots: 0,
+      receipt_forward_not_recorded: 0,
+      ingress_snapshot_unknown: 1,
+    });
+  });
   it("counts v3 classified forward failures as known failures", async () => {
     await source(
       "classified",
