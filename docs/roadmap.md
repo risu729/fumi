@@ -458,8 +458,12 @@ is Android and verification codes arrive by Web Push.
       this test in the first client PR. Implemented as
       [web client: notifications](web-client.md#notifications); a subscription the push
       service reports as gone is dropped there too.
-- [ ] Set the VAPID key pair as the production secret `WEB_PUSH_VAPID` and check on the
-      deployed page that the notification controls appear.
+- [x] Set the VAPID key pair as the production secret `WEB_PUSH_VAPID` and check on the
+      deployed page that the notification controls appear. Done 2026-12-11 07:39 UTC:
+      the pair was generated inside the Cloudflare API call that stored it, so the
+      private key exists only in the secret. Checked 07:40 UTC in the owner's Chrome:
+      the page shows "0 devices registered." and both buttons, the test button
+      disabled.
 - [ ] Open the page on the phone, install it, allow notifications and receive the test
       push (the owner).
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
