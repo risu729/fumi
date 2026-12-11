@@ -78,7 +78,10 @@ Date: 2026-12-11
    different bytes under one revision.
 
 Added by agents and not confirmed by the owner: the guards in 5 and 6, the refusal of a
-changed `pluginId` or `mode`, and the 5,000 ms timeout.
+changed `pluginId` or `mode`, and the 5,000 ms timeout. Added while implementing
+(2026-12-11): new bytes also need a `version` above the pinned one (so two deployments
+cannot take turns), the two reads must be at most 15 minutes apart, and each owner's new
+manifest is checked alone, so one owner's refused bytes never hold another's update.
 
 ## Consequences
 

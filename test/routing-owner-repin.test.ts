@@ -9,7 +9,11 @@ import {
   repairRoutingDispatch,
   routingDispatchStatus,
 } from "../src/routing-dispatch.ts";
-import { compareManifestVersions, repinOwnerManifests } from "../src/routing-owner-repin.ts";
+import {
+  compareManifestVersions,
+  repinOwnerManifests,
+  SIGHTING_MAX_AGE_MS,
+} from "../src/routing-owner-repin.ts";
 import { OWNER_MANIFEST_PRINCIPAL, RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
 import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
 
@@ -109,8 +113,17 @@ describe("manifest versions", () => {
     ["1.10.0", "1.9.0", 1],
     ["1.0.0", "1.0.1", -1],
     ["2", "1.9.9", 1],
-    ["1.0", "1.0.0", -1],
+    ["1.0", "1.0.0", 0],
     ["1.0.0-beta", "1.0.0-alpha", 1],
+    ["1.0.0", "1.0.0-rc.1", 1],
+    ["1.0.0-rc.1", "1.0.0-rc.1.1", -1],
+    ["1.0.0-rc.2", "1.0.0-rc.10", -1],
+    ["1.0.0-1", "1.0.0-alpha", -1],
+    ["01.5", "1.3", 1],
+    ["1.3", "01.5", -1],
+    ["1.00", "1.0", 0],
+    ["99999999999999999999", "99999999999999999998", 1],
+    ["1.a", "1.2", 1],
   ])("compares %s with %s", (a, b, sign) => {
     expect(Math.sign(compareManifestVersions(a, b))).toBe(sign);
   });
@@ -231,6 +244,10 @@ describe("owner manifest re-pin", () => {
     ["refused_plugin_id", manifest({ pluginId: "synthetic-other" })],
     ["refused_mode", manifest({ mode: "observer" })],
     ["refused_version", manifest({ version: "0.9.0" })],
+    // New bytes need a new version: two deployments cannot take turns being pinned.
+    ["refused_version", manifest({ match: 'subject.contains("other")' })],
+    // The channel rule of the loader: an owner evaluated for SMS must be offered `channel`.
+    ["refused_invalid", manifest({ version: "1.1.0", inputFields: ["subject", "channel"] })],
   ])("refuses %s and never records a sighting", async (outcome, json) => {
     await configure();
     const before = await stored();
@@ -255,6 +272,63 @@ describe("owner manifest re-pin", () => {
     // Activated later, the next pass writes without a third sighting.
     expect(await activateRoutingDispatch(env, {})).toBe("active");
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
+  });
+
+  it("holds while dispatch moved to a revision but stays paused", async () => {
+    await configure();
+    // What the repair leaves after a revision moves during a drain.
+    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_control SET paused=1").run();
+    const run = environment(owner(NEXT));
+    await repinOwnerManifests(run);
+    expect((await repinOwnerManifests(run)).hold).toBe("not_active");
+    expect((await stored()).artifact.revision).toBe(4);
+  });
+
+  it("does not count a sighting older than fifteen minutes", async () => {
+    await configure();
+    const run = environment(owner(NEXT));
+    const start = Date.now();
+    await repinOwnerManifests(run, start);
+    expect(
+      (await repinOwnerManifests(run, start + SIGHTING_MAX_AGE_MS + 1)).owners[0]!.outcome,
+    ).toBe("first_sighting");
+    expect((await repinOwnerManifests(run, start + SIGHTING_MAX_AGE_MS + 2)).status).toBe("pinned");
+  });
+
+  it("pins one owner while another owner's bytes are refused", async () => {
+    const second = "synthetic-second";
+    const config = artifact();
+    const configJson = JSON.parse(config.routing.configJson) as { adoptions: unknown[] };
+    configJson.adoptions.push({ pluginId: second, ref: "named", priority: 2, enabled: true });
+    config.routing.configJson = JSON.stringify(configJson);
+    config.routing.manifests.push({ json: manifest({ pluginId: second }) });
+    await configure(config);
+    const invalid = manifest({
+      pluginId: second,
+      version: "1.1.0",
+      inputFields: ["subject", "channel"],
+    });
+    const run = { ...environment(owner(NEXT)), ROUTING_OWNER_RPC_0: owner(invalid) };
+    await repinOwnerManifests(run);
+    expect(await repinOwnerManifests(run)).toEqual({
+      status: "pinned",
+      owners: [
+        { pluginId: PLUGIN, outcome: "pinned" },
+        { pluginId: second, outcome: "refused_invalid" },
+      ],
+    });
+    expect((await stored()).artifact.routing.manifests).toEqual([
+      { json: NEXT },
+      { json: manifest({ pluginId: second }) },
+    ]);
+  });
+
+  it("forgets the sighting of an owner that is no longer enabled", async () => {
+    await configure();
+    await repinOwnerManifests(environment(owner(NEXT)));
+    await configure({ ...artifact("default", false), revision: 5 }, false);
+    await repinOwnerManifests(environment(owner(NEXT)));
+    expect(await sightings()).toEqual([]);
   });
 
   it("holds while an operator has paused dispatch", async () => {
@@ -342,6 +416,16 @@ describe("owner manifest re-pin", () => {
       configurationSha256: moved!.customMetadata!["configuration_sha256"],
       ruleTimes: [{ id: "synthetic-review", addedAt: null, changedAt: null }],
     });
+
+    // A candidate that does not adopt the owner is left alone.
+    const other = JSON.stringify({
+      schemaVersion: 1,
+      configJson: JSON.stringify({ ...JSON.parse(rules("default")), adoptions: [] }),
+      manifests: [],
+    });
+    await env.MAIL_ARCHIVE.put(ROUTING_CONFIG_KEY, other);
+    expect((await repinOwnerManifests(run)).owners[0]!.outcome).toBe("unchanged");
+    expect(await (await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY))!.text()).toBe(other);
 
     // A candidate left behind catches up on a pass that finds the owner unchanged.
     await candidate(PINNED);

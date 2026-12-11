@@ -19,7 +19,7 @@ authenticates the owner, and the pinned manifest is trusted for everything else:
 version, digest, input fields and the fields it is offered. Credentials and private
 configuration are not part of the public repository. A new version is pinned by fumi's
 scheduled pass, never fetched per message: the owner's binding must return the same
-bytes on two passes, with the same `pluginId`, `mode: "exclusive"` and no lower
+bytes on two passes, with the same `pluginId`, `mode: "exclusive"` and a higher
 `version`, and the result is a new revision of the dispatch artifact
 ([owner manifest updates](routing-dispatch.md#owner-manifest-updates)).
 
