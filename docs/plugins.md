@@ -16,6 +16,11 @@ fumi holds an adoption record: plugin ID, trusted origin, pinned manifest versio
 and digest, enabled state, priority, allowed input fields, capability grant,
 configured binding/endpoint reference, timeout and fallback policy. Endpoint
 credentials and private configuration are not part of the public repository.
+Since [ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md) an adoption
+can instead name the owner once: plugin ID, the reference of its deploy-time Service
+Binding, priority and enabled state. The binding authenticates the owner, and the
+pinned manifest is trusted for everything else: its version, digest, input fields and
+the fields it is offered.
 Installing a new version is an explicit adoption update, not an unreviewed fetch
 of a moving `main` branch on every incoming message.
 
@@ -30,7 +35,9 @@ explicitly trusted key as well.
 No arbitrary JavaScript is evaluated in the fumi isolate. Domain-specific code
 runs in the owner's Worker through a Service Binding (when available) or an
 authenticated HTTPS adapter. A manifest cannot grant itself capabilities, select
-new destinations, fetch arbitrary URLs or read the whole archive.
+new destinations, fetch arbitrary URLs or read the whole archive. The fields an owner
+named once is offered are the ones its own manifest requests, inside the fixed list
+fumi allows any owner.
 
 ## Offer and claim protocol
 

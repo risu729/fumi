@@ -15,7 +15,8 @@ const configArtifactSchema = v.strictObject({
     v.array(
       v.strictObject({
         json: v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.manifestBytes)),
-        authenticatedOrigin: v.pipe(v.string(), v.maxLength(256)),
+        // Absent for an owner named once (ADR 0015): its binding authenticates it.
+        authenticatedOrigin: v.optional(v.pipe(v.string(), v.maxLength(256))),
       }),
     ),
     v.maxLength(ROUTING_LIMITS.plugins),

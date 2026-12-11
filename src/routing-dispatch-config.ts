@@ -49,7 +49,8 @@ const artifactSchema = v.strictObject({
       v.array(
         v.strictObject({
           json: v.pipe(v.string(), v.maxLength(8192)),
-          authenticatedOrigin: v.pipe(v.string(), v.maxLength(256)),
+          // Absent for an owner named once (ADR 0015): its binding authenticates it.
+          authenticatedOrigin: v.optional(v.pipe(v.string(), v.maxLength(256))),
         }),
       ),
       v.maxLength(16),
@@ -60,22 +61,18 @@ const artifactSchema = v.strictObject({
   ),
   /** Mail received before this instant is never notified. */
   notifyReceivedAfter: v.optional(instant),
-  owners: v.pipe(
-    v.array(v.strictObject({ handlerRef: id, adapter: adapterSchema, offerFields: grant })),
-    v.maxLength(16),
+  /** Owners of legacy adoptions only. An owner named once (ADR 0015) is derived from
+   * its adoption and pinned manifest, so it has no entry here. */
+  owners: v.optional(
+    v.pipe(
+      v.array(v.strictObject({ handlerRef: id, adapter: adapterSchema, offerFields: grant })),
+      v.maxLength(16),
+    ),
+    [],
   ),
 });
-const adoptionProjection = v.object({
-  adoptions: v.array(
-    v.object({
-      pluginId: id,
-      enabled: v.boolean(),
-      handlerRef: id,
-      inputFields: v.array(v.picklist(["subject", "from", "to", "hasAttachments", "channel"])),
-      offerInputFields: v.optional(v.array(offerFieldSchema)),
-    }),
-  ),
-});
+/** The RPC deadline of an owner named once (ADR 0015). */
+export const NAMED_OWNER_TIMEOUT_MS = 5000;
 
 /** The dispatch artifact or its activation state could not be read from storage. */
 export class DispatchConfigurationUnavailableError extends Error {
@@ -99,11 +96,28 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
   const json = await readDispatchBytes(object.body, 256 * 1024, 5000);
   const artifact = v.parse(artifactSchema, JSON.parse(json) as unknown);
   const router = await compileShadowRouter(artifact.routing.configJson, artifact.routing.manifests);
-  const adoptions = v.parse(
-    adoptionProjection,
-    JSON.parse(artifact.routing.configJson) as unknown,
-  ).adoptions;
-  if (new Set(artifact.owners.map((owner) => owner.handlerRef)).size !== artifact.owners.length)
+  const adoptions = router.adoptions;
+  // An enabled owner named once is offered what its pinned manifest asks for, through the
+  // binding its `ref` names (ADR 0015).
+  const owners: DispatchOwner[] = [
+    ...artifact.owners,
+    ...adoptions.flatMap((adoption) =>
+      adoption.ref !== undefined && adoption.enabled
+        ? [
+            {
+              handlerRef: adoption.handlerRef,
+              adapter: {
+                kind: "rpc" as const,
+                serviceRef: adoption.ref,
+                timeoutMs: NAMED_OWNER_TIMEOUT_MS,
+              },
+              offerFields: [...adoption.offerInputFields],
+            },
+          ]
+        : [],
+    ),
+  ];
+  if (new Set(owners.map((owner) => owner.handlerRef)).size !== owners.length)
     throw new Error("Invalid dispatch configuration");
   // Without a cutoff, configuring a destination would notify every held backlog source.
   if (artifact.destination && artifact.notifyReceivedAfter === undefined)
@@ -144,12 +158,13 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
       : undefined;
     if (
       !adoption ||
+      // A named adoption's owner is derived, never listed.
+      adoption.ref !== undefined ||
       !manifest ||
       owner.offerFields.some(
         (field) =>
-          !(adoption.offerInputFields ?? adoption.inputFields).some(
-            (allowed) => allowed === field,
-          ) || !(manifest.offerInputFields ?? manifest.inputFields).includes(field),
+          !adoption.offerInputFields.some((allowed) => allowed === field) ||
+          !(manifest.offerInputFields ?? manifest.inputFields).includes(field),
       ) ||
       // An owner evaluated for SMS receives `channel` with every offer (ADR 0014).
       (manifest.inputFields.includes("channel") && !owner.offerFields.includes("channel"))
@@ -162,10 +177,16 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
     artifact,
     router,
     adoptions,
+    owners,
     configurationSha256,
     destinationSha256,
     uploaded: object.uploaded,
   };
+}
+interface DispatchOwner {
+  handlerRef: string;
+  adapter: v.InferOutput<typeof adapterSchema>;
+  offerFields: OfferField[];
 }
 export type DispatchConfiguration = NonNullable<
   Awaited<ReturnType<typeof loadDispatchConfiguration>>

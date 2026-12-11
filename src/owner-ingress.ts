@@ -73,7 +73,7 @@ export async function prepareOwnerOffer(
   if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes)
     return { status: "skipped", reason: "oversize" };
   const config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
-  if (!config?.artifact.enabled || config.artifact.owners.length === 0)
+  if (!config?.artifact.enabled || config.owners.length === 0)
     return { status: "skipped", reason: "no_owner" };
   // postal-mime tolerates broken mail. Like MIME extraction, refuse input that does not
   // start with a header line, so the owner is not offered mail the Workflow will fail.

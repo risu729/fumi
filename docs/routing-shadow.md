@@ -29,14 +29,27 @@ handler reference is a symbolic, administrator-owned binding name, never a URL s
 by a message or manifest. It is reserved for a future adapter; this library neither
 resolves it nor calls it. No other capability is currently accepted.
 
-An enabled adoption must have an authenticated matching origin, exact version and
-SHA-256 of the original manifest UTF-8 bytes. Required owner input fields must be a
-subset of administrator grants. Duplicate plugin IDs, rule IDs and field grants are
-rejected. Disabled adoptions do not load or evaluate owner rules. Revocation requires
-replacing the compiled snapshot in the eventual caller; an old snapshot is not a
-live grant store. Invalid configuration rejects the whole compilation with a generic
-error and cannot become an empty set of successful matches. Error text excludes
-private expressions, addresses and configuration values.
+An adoption can instead name its owner once
+([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)):
+`{pluginId, ref, priority, enabled}` and nothing else. `ref` names the deploy-time RPC
+binding (`default` or a named RPC owner, see
+[routing dispatch](routing-dispatch.md#private-administrator-artifact)), which
+authenticates the owner, so its pinned manifest snapshot carries no
+`authenticatedOrigin`. Its version, SHA-256, `inputFields` and offer fields are read
+from that snapshot: no second list grants them. The manifest's own checks still apply
+(fields the rule language knows, `channel` offered when read). Such an adoption needs
+its manifest even while disabled, and the configuration fingerprint then also covers
+`[pluginId, manifestSha256]` of each named owner, so new manifest bytes are a new
+configuration. One configuration may mix both shapes during the move to the new one.
+
+An enabled adoption in the original shape must have an authenticated matching origin,
+exact version and SHA-256 of the original manifest UTF-8 bytes. Required owner input
+fields must be a subset of administrator grants. Duplicate plugin IDs, rule IDs and
+field grants are rejected. Disabled adoptions do not load or evaluate owner rules.
+Revocation requires replacing the compiled snapshot in the eventual caller; an old
+snapshot is not a live grant store. Invalid configuration rejects the whole compilation
+with a generic error and cannot become an empty set of successful matches. Error text
+excludes private expressions, addresses and configuration values.
 
 Administrator configuration also contains `schemaVersion: 1`, `rules`, and `fallback`.
 Each ordinary rule has `id`, `priority`, `match`, and `outcome`. Symbolic outcomes are
@@ -128,7 +141,8 @@ acknowledgements and urgent escalation are not ported by this foundation.
 `repairRoutingShadow(env)` reads only the fixed private R2 object
 `config/routing-shadow-v1.json`. Its strict JSON shape is `schemaVersion: 1`,
 `configJson` (a string containing administrator configuration), and `manifests`
-(an array of `{json, authenticatedOrigin}`). Provisioning this object is an explicit
+(an array of `{json, authenticatedOrigin}`, where an owner named once leaves
+`authenticatedOrigin` out). Provisioning this object is an explicit
 administrator action outside this change. Only the administrator may write that
 key, and must verify each owner's authenticated distribution channel before
 attesting `authenticatedOrigin`. The JSON value itself is not authentication.
