@@ -28,6 +28,9 @@ export default defineConfig({
     entrypoint,
     compatibilityDate,
     domains: [workerDomain],
+    // The web client's files (ADR 0013). The Worker runs first for every path, so a file
+    // is served only after the Access JWT check in src/http.ts.
+    assets: { notFoundHandling: "none", runWorkerFirst: true },
     exports: {
       MailProcessing: exports.workflow({
         name: "fumi-mail-processing",
@@ -80,6 +83,7 @@ export default defineConfig({
       ...(searchInstance
         ? { MANAGED_MAIL_SEARCH: bindings.aiSearch({ name: searchInstance }) }
         : {}),
+      ASSETS: bindings.assets(),
       MAIL_ARCHIVE: bindings.r2({ name: "fumi-mail" }),
       // Google Takeout mbox files for the Gmail backfill (ADR 0004) and converted Outlook
       // PST exports (ADR 0006). Only the TakeoutImport and PstImport Workflows read it;

@@ -1,0 +1,203 @@
+import { env } from "cloudflare:workers";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { handleHttp } from "../src/http.ts";
+import { getSession } from "../web/session.ts";
+
+const origin = "https://mail.example.invalid";
+const issuer = "https://synthetic.cloudflareaccess.com";
+// An Access subject is not chosen by a sender, but the page must not trust it either.
+const hostile = `x"'<img/src=x/onerror=alert(1)></script><script>alert(2)</script>&amp;`;
+const files: Record<string, string> = {
+  "/assets/app-synthetic.css": "text/css",
+  "/sw.js": "text/javascript",
+  "/manifest.webmanifest": "application/manifest+json",
+};
+const requested: string[] = [];
+const settings = {
+  ...env,
+  API_ORIGIN: origin,
+  ACCESS_ISSUER: issuer,
+  ACCESS_AUDIENCE: "synthetic-app",
+  MAIL_GRANTS: JSON.stringify({
+    "user:reader": { scopes: ["mail:read"], fromAddresses: [] },
+    [`user:${hostile}`]: { scopes: ["mail:read"], fromAddresses: [] },
+  }),
+  ASSETS: {
+    async fetch(request: Request) {
+      const { pathname } = new URL(request.url);
+      requested.push(pathname);
+      const type = files[pathname];
+      return type
+        ? new Response("synthetic file", { headers: { "content-type": type } })
+        : new Response(null, { status: 404 });
+    },
+  },
+} as unknown as Env;
+
+const tokens: Record<string, string> = {};
+let jwks: { mockRestore(): void };
+beforeAll(async () => {
+  const keys = await generateKeyPair("RS256", { extractable: true });
+  const jwk = await exportJWK(keys.publicKey);
+  jwk.kid = "synthetic-key";
+  jwks = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (String(url) !== `${issuer}/cdn-cgi/access/certs`) throw new Error("Unexpected network");
+    return Response.json({ keys: [jwk] });
+  });
+  await Promise.all(
+    ["reader", hostile].map(async (sub) => {
+      tokens[sub] = await new SignJWT({ type: "app", sub })
+        .setProtectedHeader({ alg: "RS256", kid: "synthetic-key" })
+        .setIssuer(issuer)
+        .setAudience("synthetic-app")
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(keys.privateKey);
+    }),
+  );
+});
+afterAll(() => jwks.mockRestore());
+
+type Sent = { method?: string; as?: string; headers?: Record<string, string>; host?: string };
+async function send(path: string, sent: Sent = {}) {
+  const headers = new Headers(sent.headers);
+  if (sent.as) headers.set("cf-access-jwt-assertion", tokens[sent.as]!);
+  const response = await handleHttp(
+    new Request((sent.host ?? origin) + path, { method: sent.method ?? "GET", headers }),
+    settings,
+  );
+  return { response, text: await response.text() };
+}
+const scriptCall = {
+  "sec-fetch-site": "same-origin",
+  "sec-fetch-dest": "empty",
+  "x-requested-with": "XMLHttpRequest",
+};
+
+describe("web client", () => {
+  it("requires the Access JWT for pages and files, and asks ASSETS only after it", async () => {
+    const paths = ["/", "/m/x", "/assets/app-synthetic.css", "/sw.js", "/MCP", "//mcp"];
+    const answers = await Promise.all(paths.map(async (path) => send(path)));
+    for (const [index, { response, text }] of answers.entries()) {
+      expect([paths[index], response.status, text]).toEqual([
+        paths[index],
+        401,
+        '{"error":{"code":"authentication_required"}}',
+      ]);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+    const other = await send("/", { as: "reader", host: "https://other.example.invalid" });
+    expect(other.response.status).toBe(403);
+    const foreign = await send("/", { as: "reader", headers: { origin: "https://evil.example" } });
+    expect(foreign.text).toBe('{"error":{"code":"origin_not_allowed"}}');
+    expect(requested).toEqual([]);
+  });
+
+  it("renders the page on the Worker with a nonce policy and escaped text", async () => {
+    const { response, text } = await send("/", { as: hostile });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    const policy = response.headers.get("content-security-policy") ?? "";
+    const nonce = /script-src 'nonce-([A-Za-z0-9+/=]{24})' 'strict-dynamic';/.exec(policy)?.[1];
+    expect(nonce).toBeDefined();
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).not.toContain("unsafe");
+
+    // Every script tag carries this response's nonce, and none comes from the subject.
+    const scripts = [...text.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
+    expect(text).not.toContain("<img/src=x");
+    expect(text).not.toContain("<script>alert(2)");
+    expect(text).toContain("Signed in as");
+    expect(text).toContain("user:x&quot;&#x27;&lt;img/src=x/onerror=alert(1)&gt;");
+
+    const again = await send("/", { as: "reader" });
+    expect(again.response.headers.get("content-security-policy")).not.toBe(policy);
+    expect(again.text).toContain("user:reader");
+  });
+
+  it("serves files with cache headers that fit their names", async () => {
+    const hashed = await send("/assets/app-synthetic.css", { as: "reader" });
+    expect(hashed.response.status).toBe(200);
+    expect(hashed.response.headers.get("cache-control")).toBe(
+      "private, max-age=31536000, immutable",
+    );
+    expect(hashed.response.headers.get("x-content-type-options")).toBe("nosniff");
+    const named = await Promise.all(
+      ["/sw.js", "/manifest.webmanifest"].map(async (path) => send(path, { as: "reader" })),
+    );
+    expect(
+      named.map(({ response }) => [response.status, response.headers.get("cache-control")]),
+    ).toEqual([
+      [200, "no-cache"],
+      [200, "no-cache"],
+    ]);
+    expect((await send("/sw.js", { as: "reader", method: "POST" })).text).toBe(
+      '{"error":{"code":"method_not_allowed"}}',
+    );
+  });
+
+  it("answers a server function only for a script's same-origin call", async () => {
+    expect(getSession.url.startsWith("/api/web/fn/")).toBe(true);
+    const called = await send(getSession.url, { as: "reader", headers: scriptCall });
+    expect(called.response.status).toBe(200);
+    expect(called.response.headers.get("cache-control")).toBe("no-store");
+    expect(called.response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(called.text).toContain("user:reader");
+    expect(called.text).toContain("mail:read");
+
+    expect((await send(getSession.url, { headers: scriptCall })).response.status).toBe(401);
+    const refused = '{"error":{"code":"cross_site_request"}}';
+    const call = async (headers: Record<string, string>, method = "GET") =>
+      (await send(getSession.url, { as: "reader", headers, method })).text;
+    // Each of the three headers is required.
+    expect(
+      await Promise.all(
+        Object.keys(scriptCall).map(async (drop) =>
+          call(Object.fromEntries(Object.entries(scriptCall).filter(([name]) => name !== drop))),
+        ),
+      ),
+    ).toEqual([refused, refused, refused]);
+    // A frame, a navigation or an image from fumi's own origin is not a script's call,
+    // and neither is a request from a sibling site.
+    expect(
+      await Promise.all(
+        [
+          { "sec-fetch-dest": "document" },
+          { "sec-fetch-dest": "iframe" },
+          { "sec-fetch-dest": "image" },
+          { "sec-fetch-site": "same-site" },
+          { "sec-fetch-site": "none" },
+        ].map(async (changed) => call({ ...scriptCall, ...changed })),
+      ),
+    ).toEqual([refused, refused, refused, refused, refused]);
+    // A call that changes state must also name this origin.
+    expect(await call(scriptCall, "POST")).toBe(refused);
+    expect(
+      await Promise.all(
+        ["PUT", "DELETE", "PATCH"].map(async (method) => call({ ...scriptCall, origin }, method)),
+      ),
+    ).toEqual(Array.from({ length: 3 }, () => '{"error":{"code":"method_not_allowed"}}'));
+    expect((await send("/api/web/other", { as: "reader" })).text).toBe(
+      '{"error":{"code":"not_found"}}',
+    );
+  });
+
+  it("does not redirect to another host", async () => {
+    const paths = ["//evil.example/", "//evil.example", "/\\evil.example", "/%2F%2Fevil.example"];
+    const answers = await Promise.all(paths.map(async (path) => send(path, { as: "reader" })));
+    expect(
+      answers.map(({ response }) => {
+        const location = response.headers.get("location");
+        return location === null || new URL(location, origin).origin === origin;
+      }),
+    ).toEqual([true, true, true, true]);
+  });
+});

@@ -3,14 +3,14 @@ import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { setTimeout } from "node:timers/promises";
+import { readBuiltWorker, syntheticAccess } from "./built-worker.mjs";
 
 // Execute the built production bundle with native workerd Email/Cron events and local R2/D1.
 // Miniflare simulates forwarding; this never sends SMTP or uses provisioned storage.
-const output = ".cloudflare/output/v1/workers/default";
 const { encryptedPdf, password: syntheticPdfPassword } = JSON.parse(
   await readFile(".cloudflare/attachment-fixture.json", "utf8"),
 );
-const config = JSON.parse(await readFile(`${output}/worker.config.json`, "utf8"));
+const config = await readBuiltWorker();
 assert.ok(["forward", "archive-only"].includes(config.env.INGRESS_MODE.value));
 if (config.env.INGRESS_MODE.value === "archive-only") {
   assert.equal(config.env.FORWARD_TO, undefined);
@@ -128,12 +128,12 @@ config.env.ATTACHMENT_PASSWORDS = {
   type: "text",
   value: JSON.stringify({ [pdfHash]: [syntheticPdfPassword] }),
 };
-config.manifest = {
-  mainModule: "index.js",
-  modules: {
-    "index.js": { type: "esm", contents: await readFile(`${output}/bundle/index.js`, "utf8") },
-  },
-};
+// The web client is a chunk of its own that only an HTTP request to it imports, so the
+// email, queue, cron and Workflow handlers do not evaluate React or Start (ADR 0013).
+const entry = config.manifest.modules["index.js"].contents;
+assert.match(entry, /import\(["']\.\/assets\/web-app-[\w-]+\.js["']\)/);
+assert.doesNotMatch(entry, /^import [^;]*web-app-/m);
+assert.doesNotMatch(entry, /react-dom|@tanstack\/react-start/);
 const runtime = new Miniflare({ workers, unsafeTriggerHandlers: true });
 try {
   const raw = [
@@ -525,4 +525,82 @@ try {
   console.log("Native standalone Email capture, catalog recovery and rejection: passed");
 } finally {
   await standaloneRuntime.dispose();
+}
+
+// The web client from the same production bundle (ADR 0013): the page and its files only
+// with a valid Access JWT, the files the page names present in the build, and a server
+// function only for a script's same-origin call.
+const webConfig = structuredClone(config);
+const access = await syntheticAccess(webConfig, {
+  "user:synthetic": { scopes: ["mail:read"], fromAddresses: [] },
+});
+const webRuntime = new Miniflare({
+  workers: [{ config: webConfig, dev: { outboundService: access.outboundService } }],
+});
+try {
+  const jwt = await access.token("synthetic");
+  const get = (path, headers = {}) =>
+    webRuntime.dispatchFetch(access.origin + path, { headers, redirect: "manual" });
+  const signedIn = (path, headers = {}) =>
+    get(path, { "cf-access-jwt-assertion": jwt, ...headers });
+  await Promise.all(
+    ["/", "/sw.js", "/manifest.webmanifest", "/assets/missing.js"].map(async (path) => {
+      const anonymous = await get(path);
+      assert.equal(anonymous.status, 401, path);
+      assert.deepEqual(await anonymous.json(), { error: { code: "authentication_required" } });
+    }),
+  );
+  const page = await signedIn("/");
+  const html = await page.text();
+  assert.equal(page.status, 200, html);
+  assert.equal(page.headers.get("cache-control"), "no-store");
+  const nonce = /script-src 'nonce-([A-Za-z0-9+/=]{24})' 'strict-dynamic'/.exec(
+    page.headers.get("content-security-policy"),
+  )?.[1];
+  assert.ok(nonce);
+  assert.ok(html.includes("user:synthetic"));
+  const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
+  assert.ok(scripts.length > 0);
+  assert.ok(scripts.every((script) => script.includes(`nonce="${nonce}"`)));
+  // Every file the page names is in the build and is served with a long cache lifetime.
+  const named = [...html.matchAll(/["'](\/assets\/[\w.-]+\.(?:js|css))["']/g)].map(
+    (match) => match[1],
+  );
+  assert.ok(named.some((path) => path.endsWith(".css")));
+  assert.ok(named.some((path) => path.endsWith(".js")));
+  await Promise.all(
+    [...new Set(named)].map(async (path) => {
+      const file = await signedIn(path);
+      assert.equal(file.status, 200, path);
+      assert.equal(file.headers.get("cache-control"), "private, max-age=31536000, immutable");
+      assert.equal(file.headers.get("x-content-type-options"), "nosniff");
+      await file.arrayBuffer();
+    }),
+  );
+  await Promise.all(
+    [
+      ["/sw.js", "text/javascript"],
+      ["/manifest.webmanifest", "application/manifest+json"],
+      ["/icon-192.png", "image/png"],
+      ["/icon-512.png", "image/png"],
+      ["/icon-maskable-512.png", "image/png"],
+      ["/icon.svg", "image/svg+xml"],
+    ].map(async ([path, type]) => {
+      const file = await signedIn(path);
+      assert.equal(file.status, 200, path);
+      assert.ok(file.headers.get("content-type").startsWith(type), path);
+      assert.equal(file.headers.get("cache-control"), "no-cache");
+      await file.arrayBuffer();
+    }),
+  );
+  const missing = await signedIn("/assets/missing.js");
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("cache-control"), "no-store");
+  await missing.arrayBuffer();
+  const navigation = await signedIn("/api/web/fn/synthetic");
+  assert.equal(navigation.status, 403);
+  assert.deepEqual(await navigation.json(), { error: { code: "cross_site_request" } });
+  console.log("Web client pages, files and server function checks on the built artifact: passed");
+} finally {
+  await webRuntime.dispose();
 }

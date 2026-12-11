@@ -35,7 +35,7 @@ function errorResponse(error: unknown): Response {
       : error instanceof MailReadError
         ? "mail_unavailable"
         : "internal_error";
-  return Response.json({ error: { code } }, { status });
+  return secured(Response.json({ error: { code } }, { status }));
 }
 
 // A request must target the configured API origin, and an Origin header, when present,
@@ -58,7 +58,8 @@ function allowMethods(request: Request, methods: readonly string[]): void {
 }
 
 // Routes match the URL's path as the URL parser gives it, without percent-decoding.
-// A path that matches no route is a 404 before the origin and JWT checks.
+// Under the API's own paths, a path that matches no route is a 404 before the origin and
+// JWT checks.
 // TrieRouter is named because Hono's default tries RegExpRouter first, which refuses
 // the REST pattern below and falls back to TrieRouter on the first request.
 const app = new Hono<App>({
@@ -68,6 +69,18 @@ const app = new Hono<App>({
 
 app.notFound(() => errorResponse(new HttpError(404, "not_found")));
 app.onError((error) => errorResponse(error));
+
+// The paths of the MCP endpoint and the HTTP API. Every other path belongs to the web
+// client, and so does /api/web/.
+function apiPath(pathname: string): boolean {
+  return (
+    pathname === "/mcp" ||
+    pathname.startsWith("/mcp/") ||
+    pathname === "/api" ||
+    (pathname.startsWith("/api/") && !pathname.startsWith("/api/web/")) ||
+    pathname.startsWith("/.well-known/")
+  );
+}
 
 // Everything under a prefix: "/x/" and longer, slashes included, but not "/x"
 // (Hono's "/x/*" also matches "/x").
@@ -135,7 +148,23 @@ app.all(`/api/mail/${REST}`, sameOrigin, accessJwt, (c) => {
   );
 });
 
+// The web client (ADR 0013): its pages, their files and its server functions under
+// /api/web/. The UI code is imported only here, for a request that has passed the origin
+// and JWT checks, so the email, queue, cron and Workflow handlers never evaluate it.
+app.all(
+  "*",
+  (c, next) => (apiPath(new URL(c.req.url).pathname) ? c.notFound() : next()),
+  sameOrigin,
+  accessJwt,
+  async (c) => {
+    const { handleWeb } = await import("./web-app.ts");
+    return handleWeb(c.req.raw, c.env, c.var.principal);
+  },
+);
+
 // Hono passes whatever a middleware or handler throws to onError above.
 export async function handleHttp(request: Request, env: Env): Promise<Response> {
-  return secured(await app.fetch(request, env));
+  const response = await app.fetch(request, env);
+  // The web client sets its own cache and security headers (src/web-app.ts).
+  return apiPath(new URL(request.url).pathname) ? secured(response) : response;
 }

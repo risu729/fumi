@@ -41,10 +41,12 @@ auto = true
 sources = ["package.json", "bun.lock", "bunfig.toml"]
 run = "bun install --frozen-lockfile"
 
+# The Worker's code and the browser's code are two programs: web/ needs the DOM library,
+# which changes the types of Workers APIs that src/ uses.
 [tasks.typecheck]
 description = "Check TypeScript without emitting files."
 depends = ["types"]
-run = "tsc"
+run = ["tsc", "tsc --project web"]
 
 [tasks.types]
 description = "Generate binding and runtime types from native Cloudflare configuration."
@@ -66,7 +68,9 @@ run = "node test/fixtures/generate-encrypted-pdf.mjs"
 [tasks.build]
 description = "Build the Worker using the pinned Cloudflare toolchain."
 depends = ["build:attachment-parser"]
-run = "cf build --mode production"
+# No --mode: with TanStack Start installed, cf hands the build to `vite build` and refuses
+# the flag. The build output still records the production mode.
+run = "cf build"
 
 [tasks.test]
 description = "Run synthetic Email/R2/D1 tests inside the local Workers runtime."
@@ -82,6 +86,13 @@ run = "cf workers versions create --prebuilt --mode production --worker fumi --d
 description = "Run native synthetic Email/Cron events against the built bundle and local R2/D1."
 depends = ["build", "build:attachment-fixtures"]
 run = "node test/artifact.mjs"
+
+[tasks."test:screens"]
+description = "Open the built web client in Chromium at phone and laptop size and save screenshots."
+depends = ["build"]
+# Needs a Chromium for the locked Playwright: `playwright install chromium`, or
+# PLAYWRIGHT_CHROMIUM_EXECUTABLE set to an installed one.
+run = "node test/web-screens.mjs"
 
 [tasks."deploy:bootstrap"]
 description = "Explicitly deploy the full built Worker for bootstrap or configuration changes."

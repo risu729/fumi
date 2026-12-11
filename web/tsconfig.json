@@ -1,0 +1,11 @@
+{
+  "extends": "@risu729/tsconfigs/bundler",
+  "compilerOptions": {
+    // The shared preset enables incremental builds.
+    "incremental": false,
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": []
+  },
+  "include": ["**/*.ts", "**/*.tsx"]
+}

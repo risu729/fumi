@@ -63,7 +63,9 @@ This is a single-owner inbound archive: `mail:read` permits all inbound records.
 Drafts, staged attachments, outgoing records and outbound notifications remain
 principal-owned. Scope checks run on the server even if a caller bypasses tool
 discovery. Missing or malformed grants fail closed. Requests and downloads are
-uncacheable; HTML is downloaded as opaque content and never rendered. A
+uncacheable; HTML is downloaded as opaque content and never rendered. Both hold
+for `/mcp` and `/api/mail/*`; the [web client](web-client.md) has its own pages
+and caches its own script and style files. A
 `/api/mail/*` download the caller cannot read, such as a missing message, a
 `sent_` record of another principal or any message without `mail:read`, answers
 HTTP 404 with `{"error":{"code":"mail_unavailable"}}`.
