@@ -65,8 +65,99 @@ const browser = await chromium.launch({
     "--ignore-certificate-errors",
   ],
 });
+// Synthetic live mail for the list: more than one page, the newest few written out.
+const written = [
+  [
+    "Example Code Host",
+    "codehost@example.invalid",
+    "[Example] Please verify your device",
+    "Verification code: 482913. This code is valid for 15 minutes.",
+  ],
+  [
+    "みらい証券",
+    "mirai-sec@example.invalid",
+    "【約定のお知らせ】国内株式",
+    "ご注文が約定しました。銘柄、数量、約定単価は取引報告書をご確認ください。",
+  ],
+  [
+    "Example Events",
+    "events@example.invalid",
+    "あなたにおすすめの新着イベント 5 件",
+    "今週公開されたイベントから、参加グループに近いものをお届けします。",
+  ],
+  [
+    "ことり書店",
+    "kotori@example.invalid",
+    "ご注文の確認（注文番号 K-20481）",
+    "このたびはご注文ありがとうございます。発送準備が整いましたら改めてご連絡いたします。",
+  ],
+  [
+    "Example Cloud",
+    "cloud@example.invalid",
+    "Your invoice for November is available",
+    "Your invoice is ready to view in the billing console. No action is needed if automatic payment is on.",
+  ],
+  [
+    "",
+    "a-very-long-address-that-does-not-fit-on-a-phone-screen@subdomain.example.invalid",
+    "A-subject-without-any-space-that-is-far-too-long-to-fit-on-one-line-of-a-phone-screen-and-must-be-cut",
+    "",
+  ],
+];
+const rows = 57;
+// Recent, so the newest rows show a time of day and older ones a day.
+const start = Date.now() - 4 * 60_000;
+for (let index = 0; index < rows; index += 1) {
+  const [name, to, subject, preview] = written[index] ?? [
+    "Synthetic Sender",
+    "service@example.invalid",
+    `Synthetic subject ${index}`,
+    "Synthetic preview text.",
+  ];
+  const rawKey = `ingest/2026-12-11/synthetic-${index}/raw.eml`;
+  // oxlint-disable-next-line no-await-in-loop -- A fixed handful of rows, in order.
+  await catalog.batch([
+    catalog
+      .prepare(
+        `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision)
+         VALUES('email_routing','ingress-v1',?1,?2,?2||'.receipt',?3,'present','missing',?4,0,0)`,
+      )
+      .bind(
+        `synthetic-${index}`,
+        rawKey,
+        new Date(start - index * 47 * 60_000).toISOString(),
+        "a".repeat(64),
+      ),
+    catalog
+      .prepare(
+        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at)
+         VALUES(?1,'mime-v1',?2,1,?3,'complete',?4,'[]',0,'synthetic/body-json',?5,0)`,
+      )
+      .bind(
+        rawKey,
+        "a".repeat(64),
+        `synthetic-${index}`,
+        JSON.stringify({
+          subject,
+          from: { name, address: "sender@example.invalid" },
+          to: [{ name: "", address: to }],
+        }),
+        `synthetic/manifest/${index}`,
+      ),
+    ...(preview
+      ? [
+          catalog
+            .prepare(
+              "INSERT INTO mail_previews(raw_key,manifest_key,extractor_version,preview,updated_at) VALUES(?,?,1,?,0)",
+            )
+            .bind(rawKey, `synthetic/manifest/${index}`, preview),
+        ]
+      : []),
+  ]);
+}
+
 async function visit(size, colorScheme) {
-  const name = `home-${size}-${colorScheme}`;
+  const name = `${size}-${colorScheme}`;
   const context = await browser.newContext({ ...sizes[size], colorScheme, deviceScaleFactor: 2 });
   const problems = [];
   const page = await context.newPage();
@@ -79,15 +170,28 @@ async function visit(size, colorScheme) {
   page.on("response", (response) => {
     if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
   });
+  const called = () => page.waitForResponse((response) => response.url().includes("/api/web/fn/"));
+  const sideways = () =>
+    page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  const shot = async (screen) => {
+    assert.equal(await sideways(), false, `${screen}-${name} scrolls sideways`);
+    // Move the pointer away so the screenshot shows no hover state.
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: `${screens}/${screen}-${name}.png` });
+    console.log(`${screens}/${screen}-${name}.png`);
+  };
+
+  // The mail list, rendered on the Worker.
   await page.goto(`${access.origin}/`);
-  await page.getByText("user:synthetic").waitFor();
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 50, name);
   // The button works only after React has taken over the server's HTML, and its click
   // calls a server function from the browser.
-  const [called] = await Promise.all([
-    page.waitForResponse((response) => response.url().includes("/api/web/fn/")),
+  const [refreshed] = await Promise.all([
+    called(),
     page.getByRole("button", { name: "Refresh" }).click(),
   ]);
-  assert.equal(called.status(), 200, name);
+  assert.equal(refreshed.status(), 200, name);
   const registered = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
     return new URL(registration.active.scriptURL).pathname;
@@ -107,13 +211,37 @@ async function visit(size, colorScheme) {
     ].map((path) => new URL(pageOnThisOrigin(path)).pathname),
   );
   assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
-  const sideways = await page.evaluate(
-    () => document.documentElement.scrollWidth > window.innerWidth,
-  );
-  assert.equal(sideways, false, `${name} scrolls sideways`);
-  // Move the pointer away so the screenshot shows no hover state.
-  await page.mouse.move(0, 0);
-  await page.screenshot({ path: `${screens}/${name}.png` });
+  await shot("mail");
+  // Coming back to the window reads the list again.
+  await Promise.all([
+    called(),
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+  ]);
+  // Older mail is a link to the next page of the list, and back.
+  await page.getByRole("link", { name: "Older mail" }).click();
+  await page.getByText("Synthetic subject 56").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), rows - 50, name);
+  assert.ok(new URL(page.url()).searchParams.get("before"), name);
+  assert.equal(await page.getByRole("link", { name: "Older mail" }).count(), 0, name);
+  await page.reload();
+  await page.getByText("Synthetic subject 56").waitFor();
+  await page.getByRole("link", { name: "Newest mail" }).click();
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.deepEqual(problems, [], name);
+  // When the list cannot be read again, the page says so and offers another try.
+  await page.route("**/api/web/fn/**", (route) => route.abort());
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByText("The page could not be loaded.").waitFor();
+  await page.unroute("**/api/web/fn/**");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  problems.length = 0;
+
+  // Settings: who is signed in, and notifications.
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByText("user:synthetic").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/settings", name);
+  await shot("settings");
   // No device is registered, so there is nothing to test yet; this Chromium refuses the
   // permission, and the page says so instead of failing.
   assert.equal(
@@ -123,8 +251,8 @@ async function visit(size, colorScheme) {
   );
   await page.getByRole("button", { name: "Allow notifications on this device" }).click();
   await page.getByText("Notifications are blocked for this site").waitFor();
-  // A device registered elsewhere shows after "Refresh", and the test then reaches the
-  // push service, which is the stand-in here and refuses.
+  // A device registered elsewhere shows when the screen is opened again, and the test
+  // then reaches the push service, which is the stand-in here and refuses.
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
     "deriveBits",
   ]);
@@ -138,7 +266,9 @@ async function visit(size, colorScheme) {
       Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url"),
     )
     .run();
-  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByRole("link", { name: "Mail" }).click();
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  await page.getByRole("link", { name: "Settings" }).click();
   await page.getByText("1 device registered.").waitFor();
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await page.getByText("Sent to 0 of 1 devices.").waitFor();
@@ -147,18 +277,8 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await page.getByText("Sent to 0 of 0 devices.").waitFor();
   await page.getByText("0 devices registered.").waitFor();
-  assert.deepEqual(problems, [], name);
-  // When the page's data cannot be read again, the page says so and offers another try.
-  await page.route("**/api/web/fn/**", (route) => route.abort());
-  await page.getByRole("button", { name: "Refresh" }).click();
-  await page.getByText("The page could not be loaded.").waitFor();
-  await page.unroute("**/api/web/fn/**");
-  await page.getByRole("button", { name: "Try again" }).click();
-  await page.getByText("user:synthetic").waitFor();
-  problems.length = 0;
   await context.close();
   assert.deepEqual(problems, [], name);
-  console.log(`${screens}/${name}.png`);
 }
 
 try {

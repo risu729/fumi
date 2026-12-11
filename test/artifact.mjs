@@ -539,16 +539,52 @@ const webRuntime = new Miniflare({
 });
 try {
   const jwt = await access.token("synthetic");
+  // The mail list reads the catalog: one live mail with its extraction and preview.
+  const catalog = await webRuntime.getD1Database("MAIL_CATALOG");
+  for (const migration of await readD1Migrations("migrations")) {
+    // oxlint-disable-next-line no-await-in-loop -- Migrations must run in order.
+    await catalog.batch(migration.queries.map((query) => catalog.prepare(query)));
+  }
+  const rawKey = "ingest/2026-12-11/synthetic-web/raw.eml";
+  await catalog.batch([
+    catalog
+      .prepare(
+        `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision)
+         VALUES('email_routing','ingress-v1','synthetic-web',?1,?1||'.receipt','2026-12-11T03:00:00.000Z','present','missing',?2,0,0)`,
+      )
+      .bind(rawKey, "a".repeat(64)),
+    catalog
+      .prepare(
+        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at)
+         VALUES(?1,'mime-v1',?2,1,'synthetic-web','complete',?3,'[]',0,'synthetic/body-json','synthetic/manifest/web',0)`,
+      )
+      .bind(
+        rawKey,
+        "a".repeat(64),
+        JSON.stringify({
+          subject: "Synthetic <b>subject</b>",
+          from: { name: "Synthetic Sender", address: "sender@example.invalid" },
+          to: [{ name: "", address: "service@example.invalid" }],
+        }),
+      ),
+    catalog
+      .prepare(
+        "INSERT INTO mail_previews(raw_key,manifest_key,extractor_version,preview,updated_at) VALUES(?,'synthetic/manifest/web',1,'Synthetic preview text.',0)",
+      )
+      .bind(rawKey),
+  ]);
   const get = (path, headers = {}) =>
     webRuntime.dispatchFetch(access.origin + path, { headers, redirect: "manual" });
   const signedIn = (path, headers = {}) =>
     get(path, { "cf-access-jwt-assertion": jwt, ...headers });
   await Promise.all(
-    ["/", "/sw.js", "/manifest.webmanifest", "/assets/missing.js"].map(async (path) => {
-      const anonymous = await get(path);
-      assert.equal(anonymous.status, 401, path);
-      assert.deepEqual(await anonymous.json(), { error: { code: "authentication_required" } });
-    }),
+    ["/", "/settings", "/sw.js", "/manifest.webmanifest", "/assets/missing.js"].map(
+      async (path) => {
+        const anonymous = await get(path);
+        assert.equal(anonymous.status, 401, path);
+        assert.deepEqual(await anonymous.json(), { error: { code: "authentication_required" } });
+      },
+    ),
   );
   const page = await signedIn("/");
   const html = await page.text();
@@ -558,9 +594,21 @@ try {
     page.headers.get("content-security-policy"),
   )?.[1];
   assert.ok(nonce);
-  assert.ok(html.includes("user:synthetic"));
-  // No WEB_PUSH_VAPID here: the page renders without reading D1, which has no tables.
-  assert.ok(html.includes("Notifications are not set up on the server."));
+  // The built list query runs on D1 and the page shows the mail's text as text.
+  for (const shown of [
+    "Synthetic Sender",
+    "Synthetic &lt;b&gt;subject&lt;/b&gt;",
+    "Synthetic preview text.",
+    "service@example.invalid",
+  ])
+    assert.ok(html.includes(shown), shown);
+  assert.ok(!html.includes("<b>subject"));
+  const settings = await signedIn("/settings");
+  const settingsHtml = await settings.text();
+  assert.equal(settings.status, 200, settingsHtml);
+  assert.ok(settingsHtml.includes("user:synthetic"));
+  // No WEB_PUSH_VAPID here.
+  assert.ok(settingsHtml.includes("Notifications are not set up on the server."));
   const scripts = [...html.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
   assert.ok(scripts.length > 0);
   assert.ok(scripts.every((script) => script.includes(`nonce="${nonce}"`)));

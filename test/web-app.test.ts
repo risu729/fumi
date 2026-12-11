@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
 import { sendTestPush } from "../web/push.ts";
 import { getSession } from "../web/session.ts";
+import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
 const origin = "https://mail.example.invalid";
 const issuer = "https://synthetic.cloudflareaccess.com";
@@ -41,6 +42,7 @@ const settings = {
 const tokens: Record<string, string> = {};
 let jwks: { mockRestore(): void };
 beforeAll(async () => {
+  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
   const keys = await generateKeyPair("RS256", { extractable: true });
   const jwk = await exportJWK(keys.publicKey);
   jwk.kid = "synthetic-key";
@@ -105,7 +107,7 @@ describe("web client", () => {
   });
 
   it("renders the page on the Worker with a nonce policy and escaped text", async () => {
-    const { response, text } = await send("/", { as: hostile });
+    const { response, text } = await send("/settings", { as: hostile });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -142,9 +144,62 @@ describe("web client", () => {
     expect(text.match(/<meta name="theme-color"/g)).toHaveLength(2);
     expect(text).toContain("user:x&quot;&#x27;&lt;img/src=x/onerror=alert(1)&gt;");
 
-    const again = await send("/", { as: "reader" });
+    const again = await send("/settings", { as: "reader" });
     expect(again.response.headers.get("content-security-policy")).not.toBe(policy);
     expect(again.text).toContain("user:reader");
+  });
+
+  it("renders the mail list on the Worker, a mail's own text only as text", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const markup = '"><img/src=x/onerror=alert(1)><script>alert(2)</script>';
+    await insertMail(env.MAIL_CATALOG, "synthetic-hostile", {
+      receivedAt: "2026-12-11T06:30:00.000Z",
+      metadata: {
+        subject: `Subject ${markup}`,
+        from: { name: `Sender ${markup}`, address: "sender@example.invalid" },
+        to: [{ name: "", address: `to${markup}@example.invalid` }],
+      },
+      preview: `Preview ${markup} </script><script>alert(3)</script>`,
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-plain", {
+      receivedAt: "2026-12-11T06:00:00.000Z",
+      metadata: {
+        subject: "Synthetic subject",
+        from: { name: "", address: "plain@example.invalid" },
+        to: [{ name: "", address: "service@example.invalid" }],
+      },
+      preview: "The first characters of the body.",
+    });
+    const { response, text } = await send("/", { as: "reader" });
+    expect(response.status).toBe(200);
+    const nonce = /'nonce-([^']+)'/.exec(response.headers.get("content-security-policy")!)![1];
+    // The mail's text is in the HTML and in the data React reads, never as markup.
+    expect(text).not.toContain("<img/src=x");
+    expect(text).not.toContain("<script>alert(");
+    for (const script of text.matchAll(/<script\b[^>]*>/gi))
+      expect(script[0]).toContain(`nonce="${nonce}"`);
+    expect(text).toContain("Sender &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;");
+    // Newest first, with each field.
+    expect(text.indexOf("Sender &quot;")).toBeLessThan(text.indexOf("plain@example.invalid"));
+    for (const shown of [
+      "Synthetic subject",
+      "The first characters of the body.",
+      "service@example.invalid",
+      "Newest first",
+    ])
+      expect(text).toContain(shown);
+    // The request carries no time zone here, so times are UTC.
+    expect(text).toContain('<time dateTime="2026-12-11T06:00:00.000Z"');
+
+    // A position this list did not give out, and a sign-in that cannot read mail.
+    const gone = await send("/?before=synthetic", { as: "reader" });
+    expect(gone.response.status).toBe(200);
+    expect(gone.text).toContain("This part of the list is no longer available.");
+    expect(gone.text).not.toContain("Synthetic subject");
+    const limited = await send("/", { as: "events" });
+    expect(limited.text).toContain("This sign-in may not read mail.");
+    expect(limited.text).not.toContain("Synthetic subject");
+    await clearMail(env.MAIL_CATALOG);
   });
 
   it("serves files with cache headers that fit their names", async () => {
@@ -248,7 +303,7 @@ describe("web client", () => {
   });
 
   it("shows the notification controls once the key pair is set", async () => {
-    expect((await send("/", { as: "reader" })).text).toContain(
+    expect((await send("/settings", { as: "reader" })).text).toContain(
       "Notifications are not set up on the server.",
     );
     const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
@@ -266,12 +321,20 @@ describe("web client", () => {
       }),
     };
     // A sign-in that cannot read mail gets no notification controls and no key.
-    const limited = await send("/", { as: "events", with: keys });
+    const limited = await send("/settings", { as: "events", with: keys });
     expect(limited.text).toContain("This sign-in may not use notifications.");
     expect(limited.text).not.toContain(JSON.parse(keys.WEB_PUSH_VAPID).publicKey);
     // A failed read of the devices costs that section, not the page.
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const failed = await send("/", { as: "reader", with: keys });
+    const failing = {
+      prepare() {
+        throw new Error("Synthetic D1 failure");
+      },
+    } as unknown as D1Database;
+    const failed = await send("/settings", {
+      as: "reader",
+      with: { ...keys, MAIL_CATALOG: failing },
+    });
     expect(failed.response.status).toBe(200);
     expect(failed.text).toContain("user:reader");
     expect(failed.text).toContain("Notifications could not be loaded.");
@@ -280,8 +343,7 @@ describe("web client", () => {
     ]);
     logged.mockRestore();
 
-    await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
-    const page = await send("/", { as: "reader", with: keys });
+    const page = await send("/settings", { as: "reader", with: keys });
     expect(page.response.status).toBe(200);
     expect(page.text).toContain("0 devices registered.");
     expect(page.text).toContain("Allow notifications on this device");

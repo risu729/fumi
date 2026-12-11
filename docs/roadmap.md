@@ -469,7 +469,9 @@ is Android and verification codes arrive by Web Push.
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
-      attachment download. Server functions require the headers ADR 0013 lists.
+      attachment download. Server functions require the headers ADR 0013 lists. One PR
+      per part; done so far: the live mail list
+      ([web client: mail list](web-client.md#mail-list)).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
