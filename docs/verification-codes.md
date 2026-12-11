@@ -29,24 +29,27 @@ call stays far below a second even on long text.
    booking or coupon numbers, so they count only with a typing or expiry cue (`入力`,
    `有効期限`, `expire`, `enter the code`, `ログイン`, `do not share`, ...).
 2. Subjects of notices about codes ("recovery codes were viewed",
-   "2段階認証が設定されました") and meeting invitations (a `Passcode:` to join a
-   meeting) give no code.
+   "2段階認証が設定されました") give no code, and so does text with signs of joining a
+   meeting (`meeting ID`, `join the meeting`, `ミーティングID`, `会議に参加`), whose
+   passcode is not a sign-in code.
 3. Candidates are digit groups (`123 456`, `1234-5678`), 4 to 10 digits, either with an
-   optional short letter prefix (`L-236213`), Slack-style `ABC-D1E`, and 5 to 10 letters
-   and digits with at least one of each (`VXN4Y67L`, `t7YbVQ`). Times (`12:30`), amounts
-   (`¥3000`, `1,234`), counts (`3200件`), longer digit runs (`03 1234 5678`), toll-free
-   numbers (`0120123456`) and user names such as `abc123` are never candidates. A number
-   labelled as something else is skipped: card approval, member, account, booking,
-   order, ticket, case and inquiry numbers, `#123`, card endings (`末尾`, `ending`),
-   postal codes (`〒`, `postal code`) and numbers after `tel` or `電話`. A year or a
-   date counts only right after a code label (`認証コード：1987`).
-4. Ranks, strongest first: in the subject, right after the code word or opening a
-   sentence that names it (`482913 is your code`, `認証コードは482913です`); right after
-   a label in the body (`認証コード：482913`, `【ワンタイムパスワード】 482913`); alone
-   on its own line near the code word; in the same sentence (`Your code is 482913.`). A
-   bare `code` and the booking-like words of step 1 rank one lower. Subject and body
-   compete on rank, and different values at the best rank give `null`. A candidate of a
-   booking-like word also gives `null` when another value ranks at most one lower.
+   optional short letter prefix (`L-236213`), letter groups such as `ABC-D1E`, and 5 to
+   10 letters and digits with at least one of each (`VXN4Y67L`, `t7YbVQ`). Times
+   (`12:30`), amounts (`¥3000`, `1,234`), counts (`3200件`), longer digit runs
+   (`03 1234 5678`), toll-free numbers (`0120123456`) and user names such as `abc123`
+   are never candidates. A number labelled as something else is skipped: card approval,
+   member, account, booking, order, ticket, case and inquiry numbers, `#123`, card
+   endings (`末尾`, `ending`), postal codes (`〒`, `postal code`) and numbers after
+   `tel` or `電話`. A year or a date counts only right after a code label
+   (`認証コード：1987`).
+4. Ranks, strongest first: in the subject (or an SMS's first line), right after the code
+   word or linked to it by a verb (`482913 is your code`, `認証コードは482913です`);
+   right after a label in the body (`認証コード：482913`,
+   `【ワンタイムパスワード】 482913`); alone on its own line near the code word; in the
+   same body sentence (`Your code is 482913.`). A bare `code` and the booking-like words
+   of step 1 rank one lower. Subject and body compete on rank, and different values at
+   the best rank give `null`. When the best candidates all come from booking-like words,
+   another value from a code word ranked at most one lower also gives `null`.
 5. `value` drops digit-group separators and a letter prefix: `L-236213` copies `236213`
    (one bank's mail says to type the digits only; for other senders' prefixes, such as
    `M-` or four lower-case letters, this is unverified).

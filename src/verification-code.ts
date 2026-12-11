@@ -73,15 +73,16 @@ const NOTICE_SUBJECT =
 const OTHER_NUMBER =
   /承認番号|会員番号|口座番号|予約番号|カード番号|問い?合わ?せ|注文番号|受付番号|管理番号|お客様番号|整理番号|伝票番号|サポート|窓口|末尾|下[4四]桁|〒|reference|order|invoice|booking|ticket|case|\bid\b|\bno\.|ending|last 4|account (?:number|no)|provider code|post(?:al)? ?code|zip|coupon|promo|discount|クーポン|request id/i;
 // Meeting invitations carry passcodes to join, not codes that confirm a sign-in.
-const MEETING = /meeting|会議|ミーティング|zoom|webex|teams/i;
+const MEETING =
+  /\bmeeting (?:id|passcode)\b|ミーティングID|会議ID|\bjoin (?:the |a |this |our )?meeting\b|ミーティングに参加|会議に参加/i;
 // Toll-free and navigation-dial numbers written without separators.
-const SERVICE_NUMBER = /^(?:0120|0570|0800)\d{6}$/;
+const SERVICE_NUMBER = /^(?:0120|0570)\d{6}$/;
 // Candidates: digit groups (`123 456`, `1234-5678`), 4 to 10 digits, each with an
-// optional short letter prefix (`L-236213`), Slack's `ABC-D1E`, and 5 to 10 letters
+// optional short letter prefix (`L-236213`), letter groups such as `ABC-D1E`, and 5 to 10 letters
 // and digits with at least one of each. Neighbouring letters, digits, URL and address
 // characters, dates, times, amounts and longer digit runs (`03 1234 5678`) exclude it.
 const CANDIDATE =
-  /(?<![A-Za-z0-9@#&=/._-]|\d[ -])((?:[A-Za-z]{1,4}-)?\d{3,5}[ -]\d{3,5}|(?:[A-Za-z]{1,4}-)?\d{4,10}|[A-Z]{3}-[A-Z0-9]{3}|(?=[A-Za-z0-9]{5,10}(?![A-Za-z0-9]))(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{5,10})(?![A-Za-z0-9@/_-]|\.\w|[ -]\d|[年月日時分秒円%件回名人個枚点]|,\d)/g;
+  /(?<![A-Za-z0-9@#&=/._+-]|\d[ -])((?:[A-Za-z]{1,4}-)?\d{3,5}[ -]\d{3,5}|(?:[A-Za-z]{1,4}-)?\d{4,10}|[A-Z]{3}-[A-Z0-9]{3}|(?=[A-Za-z0-9]{5,10}(?![A-Za-z0-9]))(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{5,10})(?![A-Za-z0-9@/_+-]|\.\w|[ -]\d|[年月日時分秒円%件回名人個枚点]|,\d)/g;
 // What may stand between a code word and a code right after it: `：`, `は`, `is`,
 // brackets and spaces.
 const LABEL_GAP = /^[\s:：は是=\-–—『「【[(（"'`*]*(?:is|was|:)?[\s:：『「【[(（"'`*]*$/i;
@@ -149,12 +150,10 @@ function candidates(text: string, inSubject: boolean): Candidate[] {
         else if (gap.length <= SENTENCE_AFTER && !gap.includes("\n\n")) rank = 4;
       } else {
         const gap = text.slice(end, wordStart);
-        // "123456 is your Example code": the code opens the subject, or a verb links it
-        // to the code word.
-        if (inSubject && gap.length <= 25 && (start === 0 || /^\s*(?:is\b|は|が|=|:)/i.test(gap)))
-          rank = 1;
+        // "123456 is your Example code": a verb links the code to the code word.
+        if (inSubject && gap.length <= 25 && /^\s*(?:is\b|は|が|=|:)/i.test(gap)) rank = 1;
         else if (ownLine(text, start, end)) rank = 3;
-        else if (!gap.includes("\n") && gap.length <= SENTENCE_BEFORE) rank = 4;
+        else if (!inSubject && !gap.includes("\n") && gap.length <= SENTENCE_BEFORE) rank = 4;
       }
       if (!rank) continue;
       // Letter-only groups and mixed case need a label or a line of their own.
@@ -207,6 +206,9 @@ export function extractVerificationCode(subject: string, body: string): Verifica
   const head = `${title}\n${text.slice(0, HEAD_CHARACTERS)}`;
   if (!STRONG_HEAD.test(head) && !(WEAK_HEAD.test(head) && TYPING_CUE.test(head))) return null;
   if (NOTICE_SUBJECT.test(title) || MEETING.test(head)) return null;
+  // An SMS has no subject; its first line plays that part ("<#> 482913 is your code").
+  const newline = text.indexOf("\n");
+  const first = title || (newline < 0 ? text : text.slice(0, newline));
   // Subject and body compete on rank; different values at the best rank give no code.
-  return best([...candidates(title, true), ...candidates(text, false)]) ?? null;
+  return best([...candidates(first, true), ...candidates(text, false)]) ?? null;
 }

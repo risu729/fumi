@@ -181,7 +181,23 @@ describe("extractVerificationCode", () => {
     ).toBeNull();
   });
 
-  it("ignores meeting passcodes", () => {
+  it("reads an SMS whose first line names the code", () => {
+    expect(code("", "<#> 482913 is your code. Valid 5 min.")?.value).toBe("482913");
+    expect(code("", "<#> 482913 is your Example verification code.\nFA+9QCX9VSU")?.value).toBe(
+      "482913",
+    );
+  });
+
+  it("does not take a number that only opens the subject", () => {
+    expect(code("2026 verification code changes", "")).toBeNull();
+    expect(code("1234 Main St: verification code", "")).toBeNull();
+  });
+
+  it("ignores meeting passcodes but not sign-in codes of meeting services", () => {
+    expect(
+      code("Your Example meeting verification code", "Your verification code is 482913.")?.value,
+    ).toBe("482913");
+    expect(code("Microsoft Teams verification code", "Code: 482913")?.value).toBe("482913");
     expect(
       code("Example meeting invitation", "Meeting ID: 123 4567 8901\nPasscode: abcDEF1"),
     ).toBeNull();
