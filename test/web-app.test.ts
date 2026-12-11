@@ -69,7 +69,9 @@ beforeAll(async () => {
         .sign(keys.privateKey);
     }),
   );
-});
+  // Every migration and an RSA key pair: on a busy CI runner beside 80 other files this
+  // took over the default 10 s once (fumi#412).
+}, 30_000);
 afterAll(() => jwks.mockRestore());
 
 type Sent = {
