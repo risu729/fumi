@@ -509,10 +509,10 @@ is Android and verification codes arrive by Web Push.
       ([web client: not notified](web-client.md#not-notified)), and the mail page's
       detailed handling under `mail:routing`: rule with its expression, classifier
       policy, notification and owner lanes (owner, 2026-12-11 15:03 UTC;
-      [web client: handling](web-client.md#handling)). Next: the authentication results
-      on the mail page, as Cloudflare's own `Authentication-Results` at receipt read
-      from the original (owner, 2026-12-11 15:19 UTC:
-      "cloudflare信じたらいいんじゃないの").
+      [web client: handling](web-client.md#handling)). Then the authentication
+      results on the mail page and in `read_email`, as Cloudflare's own
+      `Authentication-Results` at receipt (owner, 2026-12-11 15:19 UTC;
+      [web client: authentication](web-client.md#authentication)).
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.

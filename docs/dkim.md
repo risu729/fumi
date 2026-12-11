@@ -37,8 +37,10 @@ failed or slow DNS lookup, a header block over 256 KiB, an original over the 25 
 input limit, or the whole check taking longer than `timeoutMs` (10 seconds by default).
 At most three aligned signatures are checked.
 
-Cloudflare's `Authentication-Results`, ARC and SPF are not read (see the ADR's
-alternatives).
+Cloudflare's `Authentication-Results`, ARC and SPF are not read here (see the ADR's
+alternatives). The web client and `read_email` show Cloudflare's own
+`Authentication-Results` for information only
+([web client: authentication](web-client.md#authentication)); no decision reads it.
 
 What a verified domain does not cover: fields the signer did not list. Many signers do
 not sign `Content-Type` or `Cc`, so a holder of a genuine signed mail can add them; only

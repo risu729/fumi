@@ -1,0 +1,210 @@
+// The authentication results Cloudflare's MX recorded when it received a live mail
+// (docs/web-client.md, "Authentication"): DKIM, SPF, DMARC and ARC as its own
+// `Authentication-Results` field says, read from the archived original. The owner chose
+// Cloudflare's verdict over a check of fumi's own (2026-12-11 15:19 UTC). It is shown,
+// never trusted: no decision of fumi reads it.
+
+import { objectPrefix } from "./object-prefix.ts";
+
+/** The header of an original is read from its first bytes only. */
+export const MAIL_AUTH_HEADER_BYTES = 64 * 1024;
+
+/** The fields Cloudflare's MX writes at the top of a mail it receives, in some order. */
+const CLOUDFLARE_FIELDS = new Set([
+  "arc-seal",
+  "arc-message-signature",
+  "arc-authentication-results",
+  "received-spf",
+  "authentication-results",
+  "x-cf-spamh-score",
+]);
+/** Cloudflare's own `Received` field names this host after `by`. */
+const CLOUDFLARE_RECEIVED = /(?:^|[\s;)])by\s+cloudflare-email\.net(?:[\s;(]|$)/i;
+const CLOUDFLARE_AUTHSERV = "mx.cloudflare.net";
+
+const METHODS = ["dkim", "spf", "dmarc", "arc"] as const;
+export type AuthMethod = (typeof METHODS)[number];
+/** The properties each method shows; others (signatures, selectors, addresses) are not kept. */
+const PROPERTIES: Record<AuthMethod, readonly string[]> = {
+  dkim: ["header.d"],
+  spf: ["smtp.mailfrom", "smtp.helo"],
+  dmarc: ["header.from", "policy.dmarc"],
+  arc: [],
+};
+/** At most this many results are kept; a mail carries a handful. */
+const MAX_RESULTS = 16;
+
+export interface MailAuthResult {
+  method: AuthMethod;
+  /** `pass`, `fail`, `softfail`, `none`, `neutral`, `temperror`, `permerror`, `policy`… */
+  result: string;
+  /** Lowercased domain values: `header.d`, the domain of `smtp.mailfrom`, … */
+  properties: Record<string, string>;
+}
+export interface MailAuth {
+  /** The authserv-id of the field read: always Cloudflare's. */
+  by: typeof CLOUDFLARE_AUTHSERV;
+  /** False when the original holds no field that passes the checks below. */
+  found: boolean;
+  results: MailAuthResult[];
+}
+
+/** The header block's fields, unfolded, in order. `complete` is false when the read cut it. */
+function headerFields(text: string, complete: boolean) {
+  const end = text.search(/\r?\n\r?\n/);
+  const block = end === -1 ? text : text.slice(0, end);
+  const lines = block.split(/\r?\n/);
+  const fields: { name: string; value: string; cut?: true }[] = [];
+  for (const line of lines) {
+    if (/^[ \t]/.test(line)) {
+      const last = fields.at(-1);
+      if (!last) return [];
+      last.value += ` ${line.trim()}`;
+      continue;
+    }
+    const colon = line.indexOf(":");
+    // A name is printable ASCII without spaces (RFC 5322 2.2); anything else ends the read.
+    if (colon < 1 || !/^[!-9;-~]+$/.test(line.slice(0, colon))) break;
+    fields.push({ name: line.slice(0, colon).toLowerCase(), value: line.slice(colon + 1).trim() });
+  }
+  // The last field the read cut may continue past it: its name is whole, its value not.
+  const last = fields.at(-1);
+  if (end === -1 && !complete && last) last.cut = true;
+  return fields;
+}
+
+/** The value without RFC 5322 comments (nested, with quoted pairs); quoted strings kept. */
+function withoutComments(value: string): string | null {
+  let out = "";
+  let depth = 0;
+  let quoted = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index]!;
+    if (character === "\\" && (quoted || depth > 0)) {
+      if (depth === 0) out += value.slice(index, index + 2);
+      index += 1;
+      continue;
+    }
+    if (quoted) {
+      out += character;
+      if (character === '"') quoted = false;
+    } else if (depth > 0) {
+      if (character === "(") depth += 1;
+      else if (character === ")") depth -= 1;
+    } else if (character === "(") {
+      depth = 1;
+      out += " ";
+    } else {
+      if (character === '"') quoted = true;
+      out += character;
+    }
+  }
+  return depth === 0 && !quoted ? out : null;
+}
+
+/** Splits on a separator outside quoted strings. */
+function split(value: string, separator: RegExp): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index]!;
+    if (quoted && character === "\\") {
+      current += value.slice(index, index + 2);
+      index += 1;
+      continue;
+    }
+    if (character === '"') quoted = !quoted;
+    if (!quoted && separator.test(character)) {
+      parts.push(current);
+      current = "";
+    } else current += character;
+  }
+  parts.push(current);
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+const unquote = (value: string) =>
+  value.startsWith('"') && value.endsWith('"') && value.length >= 2
+    ? value.slice(1, -1).replaceAll(/\\(.)/g, "$1")
+    : value;
+/** A domain as shown: lowercased letters, digits, dots and hyphens, or nothing. */
+function domain(value: string): string | null {
+  const host = (value.includes("@") ? value.slice(value.lastIndexOf("@") + 1) : value)
+    .toLowerCase()
+    .replace(/\.$/, "");
+  return /^[a-z0-9](?:[a-z0-9-]{0,62}\.)*[a-z0-9-]{1,63}$/.test(host) && host.length <= 253
+    ? host
+    : null;
+}
+
+/**
+ * Exported for its test: the results of an `Authentication-Results` value (RFC 8601),
+ * when its authserv-id is Cloudflare's; null for any other or a value it cannot read.
+ */
+export function parseAuthenticationResults(value: string): MailAuth | null {
+  const plain = withoutComments(value);
+  if (plain === null) return null;
+  const [authserv, ...resinfos] = split(plain, /;/);
+  // authserv-id, optionally followed by a version.
+  if (authserv?.split(/\s+/)[0]?.toLowerCase() !== CLOUDFLARE_AUTHSERV) return null;
+  const results: MailAuthResult[] = [];
+  for (const resinfo of resinfos) {
+    const [first, ...rest] = split(resinfo, /\s/);
+    const match = /^([a-z0-9-]+)(?:\/\d+)?\s*=\s*([a-z]+)$/i.exec(first ?? "");
+    if (!match) continue;
+    const method = match[1]!.toLowerCase() as AuthMethod;
+    if (!METHODS.includes(method) || results.length >= MAX_RESULTS) continue;
+    const properties: Record<string, string> = {};
+    for (const item of rest) {
+      const equals = item.indexOf("=");
+      if (equals < 1) continue;
+      const name = item.slice(0, equals).toLowerCase();
+      if (!PROPERTIES[method].includes(name) || name in properties) continue;
+      const raw = unquote(item.slice(equals + 1));
+      const shown =
+        name === "policy.dmarc" ? (/^[a-z]{1,16}$/i.test(raw) ? raw : null) : domain(raw);
+      if (shown !== null) properties[name] = shown.toLowerCase();
+    }
+    results.push({ method, result: match[2]!.toLowerCase(), properties });
+  }
+  return { by: CLOUDFLARE_AUTHSERV, found: true, results };
+}
+
+/**
+ * Cloudflare's verdict from the first bytes of an original, or null. Fail-closed: the
+ * first field must be Cloudflare's own `Received` (`by cloudflare-email.net`), and the
+ * unbroken run of Cloudflare's fields after it must hold exactly one
+ * `Authentication-Results`, by `mx.cloudflare.net`. A field the sender wrote sits below
+ * that run, or breaks it, or makes a second one in it.
+ */
+export function cloudflareAuth(header: string, complete: boolean): MailAuth {
+  const none: MailAuth = { by: CLOUDFLARE_AUTHSERV, found: false, results: [] };
+  const fields = headerFields(header, complete);
+  const [received, ...rest] = fields;
+  if (received?.name !== "received" || !CLOUDFLARE_RECEIVED.test(received.value)) return none;
+  const run: typeof fields = [];
+  for (const field of rest) {
+    if (!CLOUDFLARE_FIELDS.has(field.name)) break;
+    run.push(field);
+  }
+  // The run must end at a field of another name, and hold no value the read cut.
+  if (run.some((field) => field.cut) || (run.length === rest.length && !complete)) return none;
+  const found = run.filter((field) => field.name === "authentication-results");
+  if (found.length !== 1) return none;
+  return parseAuthenticationResults(found[0]!.value) ?? none;
+}
+
+/**
+ * Cloudflare's verdict on a live original (`email_routing`), read from its first
+ * `MAIL_AUTH_HEADER_BYTES`; null for other sources (Gmail imports, mailbox exports:
+ * their headers were written by other hosts) and while the original is missing.
+ */
+export async function readMailAuth(
+  bucket: R2Bucket,
+  source: { source_kind: string; raw_key: string },
+): Promise<MailAuth | null> {
+  if (source.source_kind !== "email_routing") return null;
+  const prefix = await objectPrefix(bucket, source.raw_key, MAIL_AUTH_HEADER_BYTES);
+  return prefix && cloudflareAuth(prefix.text, !prefix.truncated);
+}

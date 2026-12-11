@@ -262,6 +262,11 @@ async function read(
       code: mail.code,
       outcome: mail.routing ? mailOutcome(mail.routing) : null,
       handling,
+      auth: mail.auth && {
+        found: mail.auth.found,
+        relayed: mail.auth.relayed,
+        results: mail.auth.results,
+      },
       body: mail.body,
       html: mail.html,
       attachments: mail.attachments.map((entry) => {

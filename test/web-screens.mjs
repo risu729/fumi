@@ -386,6 +386,26 @@ for (let index = 0; index < rows; index += 1)
     ],
     outcomes[index] ?? { state: "ignored", failureCode: "model_policy_exclusion" },
   );
+// The first mail's original begins with Cloudflare's own fields, as live mail does.
+await archive.put(
+  "ingest/2026-12-11/synthetic-0/raw.eml",
+  [
+    "Received: from mail.codehost.example (mail.codehost.example [192.0.2.1])",
+    "\tby cloudflare-email.net (unknown) id synthetic; Fri, 11 Dec 2026 09:21:00 +0000",
+    "ARC-Seal: i=1; a=rsa-sha256; s=synthetic; d=example.invalid; cv=none; b=c3ludA==",
+    "Received-SPF: pass (mx.cloudflare.net: domain of bounce@codehost.example designates 192.0.2.1 as permitted sender) receiver=mx.cloudflare.net;",
+    "Authentication-Results: mx.cloudflare.net;",
+    "\tdkim=pass header.d=codehost.example header.s=s1 header.b=c3ludA==;",
+    "\tdmarc=pass header.from=codehost.example policy.dmarc=reject;",
+    "\tspf=pass (mx.cloudflare.net: domain of bounce@codehost.example designates 192.0.2.1 as permitted sender) smtp.mailfrom=bounce@codehost.example;",
+    "\tarc=none",
+    "X-CF-Spamh-Score: 0",
+    "From: Example Code Host <sender@example.invalid>",
+    "Subject: [Example] Please verify your device",
+    "",
+    "Synthetic.",
+  ].join("\r\n"),
+);
 
 // The content search's index of a few bodies, as the indexer writes it, and one imported
 // mail that only the search shows.
@@ -700,7 +720,8 @@ async function visit(size, colorScheme) {
     "Notified security · rule synthetic-sign-inTo codehost@example.invalid",
     name,
   );
-  // How fumi handled it: the rule as configured, the notification's lane and the job.
+  // How fumi handled it: Cloudflare's verdict, the rule as configured, the notification's
+  // lane and the job.
   const handled = await page
     .getByRole("region", { name: "How fumi handled it" })
     .locator("dt, dd")
@@ -708,6 +729,8 @@ async function visit(size, colorScheme) {
   assert.deepEqual(
     handled.map((text) => text.replace(/\d{1,2} \w{3} \d{4}, \d\d:\d\d$/, "<time>")),
     [
+      "Authentication",
+      "DKIM pass codehost.example · DMARC pass codehost.example (policy reject) · SPF pass codehost.example · ARC noneCloudflare at receipt",
       "Rule",
       'synthetic-sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
       "Notification",

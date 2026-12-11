@@ -853,6 +853,8 @@ describe("web mail list", () => {
         },
         // The details need mail:routing (test/mail-handling.test.ts).
         handling: null,
+        // A live mail whose original is not stored here (test/mail-auth.test.ts).
+        auth: null,
         body: {
           text: "Hello.\n\nYour sign-in code is L-236213.\n",
           from: "text",
