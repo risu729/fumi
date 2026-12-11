@@ -112,6 +112,7 @@ Routing:
 - [Routing dispatch](routing-dispatch.md)
 - [DKIM verification](dkim.md)
 - [Owner-maintained plugins](plugins.md)
+- [Sign-in links](sign-in-links.md)
 
 Evaluations and research snapshots:
 
