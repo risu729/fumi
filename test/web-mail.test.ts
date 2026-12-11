@@ -1,0 +1,388 @@
+import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDENTITY_VERSION } from "../src/mail-identity.ts";
+import { listLiveMail, MailReadError, searchMail } from "../src/mail-read.ts";
+import type { MailPrincipal } from "../src/principal.ts";
+import type { MailListResult } from "../src/web-context.ts";
+import { requestTimeZone, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
+import { receivedTime } from "../web/time.ts";
+import { clearMail, insertMail, insertManyMail } from "./synthetic-live-mail.ts";
+
+const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
+const now = Date.parse("2026-12-11T07:00:00.000Z");
+const mail = (principal = reader) => webMail(env, principal, "Asia/Tokyo", () => now);
+const ready = (result: MailListResult) => {
+  if (result.status !== "ready") throw new Error(result.status);
+  return result;
+};
+/** A position as the list writes one, from any JSON. */
+const positionOf = (value: unknown) =>
+  btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+/** The IDs of every page from the newest on, and the number of pages. */
+async function everyPage() {
+  const ids: string[] = [];
+  let pages = 0;
+  let page: string | null = null;
+  do {
+    // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
+    const result = ready(await mail().list(page));
+    ids.push(...result.rows.map((row) => row.id));
+    pages += 1;
+    page = result.older;
+  } while (page !== null);
+  return { ids, pages };
+}
+/** The catalog with a count of the rows D1 reads. */
+function countingEnvironment() {
+  const counter = { rowsRead: 0 };
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+    new Proxy(statement, {
+      get(target, property) {
+        if (property === "bind") return (...values: unknown[]) => wrap(target.bind(...values));
+        if (property === "all")
+          return async () => {
+            const result = await target.all();
+            counter.rowsRead += result.meta.rows_read;
+            return result;
+          };
+        const value = Reflect.get(target, property) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  const environment = {
+    MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+    MAIL_CATALOG: { prepare: (sql: string) => wrap(env.MAIL_CATALOG.prepare(sql)) },
+  } as unknown as typeof env;
+  return { counter, environment };
+}
+const minutesBefore = (newest: string, index: number) =>
+  new Date(Date.parse(newest) - index * 60_000).toISOString();
+const numbered = (prefix: string, count: number, newest: string) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}-${String(index).padStart(4, "0")}`,
+    receivedAt: minutesBefore(newest, index),
+  }));
+
+beforeAll(async () => {
+  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+});
+beforeEach(async () => {
+  await clearMail(env.MAIL_CATALOG);
+});
+
+describe("web mail list", () => {
+  it("lists live mail newest first with sender, recipient, subject and preview", async () => {
+    await insertMail(env.MAIL_CATALOG, "synthetic-older", {
+      receivedAt: "2026-12-10T22:00:00.000Z",
+      metadata: {
+        subject: "Older",
+        from: { name: "Synthetic Sender", address: "sender@example.invalid" },
+        to: [
+          { name: "", address: "first@example.invalid" },
+          { name: "", address: "second@example.invalid" },
+        ],
+      },
+      preview: "The first characters of the older body.",
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-newer", {
+      receivedAt: "2026-12-11T06:30:00.000Z",
+      metadata: { subject: "Newer", from: { name: "", address: "plain@example.invalid" } },
+    });
+    // Imported mail is not live mail.
+    await insertMail(env.MAIL_CATALOG, "synthetic-import", {
+      sourceKind: "gmail",
+      receivedAt: "2026-12-11T06:45:00.000Z",
+    });
+    expect(await mail().list(null)).toEqual({
+      status: "ready",
+      now,
+      timeZone: "Asia/Tokyo",
+      older: null,
+      rows: [
+        {
+          id: "mail_synthetic-newer",
+          receivedAt: "2026-12-11T06:30:00.000Z",
+          from: "plain@example.invalid",
+          to: null,
+          subject: "Newer",
+          preview: null,
+        },
+        {
+          id: "mail_synthetic-older",
+          receivedAt: "2026-12-10T22:00:00.000Z",
+          from: "Synthetic Sender",
+          to: { address: "first@example.invalid", others: 1 },
+          subject: "Older",
+          preview: "The first characters of the older body.",
+        },
+      ],
+    });
+  });
+
+  it("shows a preview only from the current extraction", async () => {
+    await insertMail(env.MAIL_CATALOG, "synthetic-stale", {
+      preview: "Built from an extraction that was replaced.",
+      previewManifest: "synthetic/manifest/replaced",
+    });
+    const gone = await insertMail(env.MAIL_CATALOG, "synthetic-gone", {
+      receivedAt: "2026-12-11T02:00:00.000Z",
+      preview: "Its original is no longer present.",
+    });
+    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?")
+      .bind(gone)
+      .run();
+    expect(ready(await mail().list(null)).rows.map((row) => [row.id, row.preview])).toEqual([
+      ["mail_synthetic-stale", null],
+      ["mail_synthetic-gone", null],
+    ]);
+  });
+
+  it("takes a preview only from the live original, not from an import sharing its ID", async () => {
+    await insertMail(env.MAIL_CATALOG, "synthetic-shared");
+    await insertMail(env.MAIL_CATALOG, "synthetic-shared", {
+      sourceKind: "gmail",
+      rawKey: "gmail/synthetic/synthetic-shared/raw.eml",
+      preview: "The preview of another original.",
+    });
+    expect(ready(await mail().list(null)).rows.map((row) => [row.id, row.preview])).toEqual([
+      ["mail_synthetic-shared", null],
+    ]);
+  });
+
+  it("shows the header fields of a mail whose extraction is missing", async () => {
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-headers", {
+      preview: "Built from an extraction that is gone.",
+    });
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(key),
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO mail_identity(raw_key,identity_version,raw_sha256,status,from_address,to_json,subject,group_id,group_rule,indexed_at)
+         VALUES(?,?,?,'complete','sender@example.invalid','["first@example.invalid","second@example.invalid"]',
+           '=?UTF-8?B?SGVhZGVyIHN1YmplY3Q=?=','synthetic-single','single','2026-12-11T03:00:00.000Z')`,
+      ).bind(key, IDENTITY_VERSION, "a".repeat(64)),
+    ]);
+    expect(ready(await mail().list(null)).rows).toEqual([
+      {
+        id: "mail_synthetic-headers",
+        receivedAt: "2026-12-11T03:00:00.000Z",
+        from: "sender@example.invalid",
+        to: { address: "first@example.invalid", others: 1 },
+        subject: "Header subject",
+        preview: null,
+      },
+    ]);
+  });
+
+  it("keeps one row per original, also for two deliveries of one message", async () => {
+    const keys = await Promise.all(
+      ["synthetic-copy-a", "synthetic-copy-b"].map((id) => insertMail(env.MAIL_CATALOG, id)),
+    );
+    // The same message twice: the MCP search would show one representative.
+    await env.MAIL_CATALOG.batch(
+      keys.map((key) =>
+        env.MAIL_CATALOG.prepare(
+          `INSERT INTO mail_identity(raw_key,identity_version,raw_sha256,status,group_id,group_rule,indexed_at)
+           VALUES(?,?,?,'complete','synthetic-group','message_id_dkim','2026-12-11T03:00:00.000Z')`,
+        ).bind(key, IDENTITY_VERSION, "a".repeat(64)),
+      ),
+    );
+    const collapsed = await searchMail(env, reader, { archive_source: "email_routing" });
+    expect(collapsed.emails).toHaveLength(1);
+    expect(ready(await mail().list(null)).rows).toHaveLength(2);
+  });
+
+  it("reads untrusted metadata of any shape as missing fields", async () => {
+    const shapes: unknown[] = [
+      null,
+      "text",
+      [],
+      { subject: 7, from: "sender", to: "recipient" },
+      { subject: { nested: true }, from: { name: 1, address: ["x"] }, to: [null, 3, {}] },
+      { subject: "Kept", from: { name: "", address: "" }, to: [{ address: "" }] },
+    ];
+    for (const [index, metadata] of shapes.entries())
+      // oxlint-disable-next-line no-await-in-loop -- A handful of rows in a fixed order.
+      await insertMail(env.MAIL_CATALOG, `synthetic-shape-${index}`, {
+        receivedAt: `2026-12-11T03:00:0${index}.000Z`,
+        metadata,
+      });
+    const { rows } = ready(await mail().list(null));
+    expect(rows.map((row) => [row.subject, row.from, row.to])).toEqual([
+      ["Kept", null, null],
+      ...Array.from({ length: 5 }, () => [null, null, null]),
+    ]);
+  });
+
+  it("continues through older pages and refuses what is not a position", async () => {
+    expect(WEB_MAIL_LIMITS.rows).toBe(50);
+    const newest = "2026-12-01T01:00:00.000Z";
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", numbered("synthetic", 53, newest));
+    const first = ready(await mail().list(null));
+    expect(first.rows).toHaveLength(50);
+    expect(first.rows[0]!.id).toBe("mail_synthetic-0000");
+    expect(first.older).toBe(positionOf([minutesBefore(newest, 49), "mail_synthetic-0049"]));
+    const second = ready(await mail().list(first.older));
+    expect(second.rows.map((row) => row.id)).toEqual([
+      "mail_synthetic-0050",
+      "mail_synthetic-0051",
+      "mail_synthetic-0052",
+    ]);
+    expect(second.older).toBeNull();
+    // Exactly one page of mail has no older page.
+    expect(
+      ready(await mail().list(positionOf([minutesBefore(newest, 2), "mail_synthetic-0002"]))).older,
+    ).toBeNull();
+
+    const standard = btoa(JSON.stringify([newest, "mail_synthetic-0002"]));
+    expect(standard).toMatch(/=$/);
+    for (const page of [
+      "",
+      "not a position",
+      "x".repeat(WEB_MAIL_LIMITS.pageCharacters + 1),
+      // A page token of the MCP search.
+      btoa(JSON.stringify({ query: "[]", after: ["", ""] })),
+      positionOf({ time: newest, id: "mail_synthetic-0002" }),
+      positionOf([newest]),
+      positionOf([newest, "mail_synthetic-0002", "more"]),
+      positionOf([7, "mail_synthetic-0002"]),
+      positionOf([newest, "synthetic-0002"]),
+      positionOf([newest, "mail_' OR 1=1 --"]),
+      positionOf(["9".repeat(65), "mail_synthetic-0002"]),
+      positionOf(null),
+      // A position in base64 that is not base64url, and one longer than the limit.
+      standard,
+      positionOf(JSON.stringify([newest, "mail_synthetic-0002"]).padEnd(360)),
+      // Bytes that are not UTF-8, and text that is not JSON.
+      "_w",
+      positionOf("text").slice(0, -2),
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- A few short calls.
+      expect([page, await mail().list(page)]).toEqual([page, { status: "page_gone" }]);
+  });
+
+  it("neither skips nor repeats mail whose times are equal or missing", async () => {
+    const newest = "2026-12-01T01:00:00.000Z";
+    const tied = minutesBefore(newest, 48);
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", [
+      ...numbered("synthetic-a", 48, newest),
+      // The first page ends between mails of one time.
+      ...Array.from({ length: 5 }, (_, index) => ({
+        id: `synthetic-b-${index}`,
+        receivedAt: tied,
+      })),
+      ...Array.from({ length: 4 }, (_, index) => ({
+        id: `synthetic-c-${index}`,
+        receivedAt: null,
+      })),
+    ]);
+    expect(await everyPage()).toEqual({
+      pages: 2,
+      ids: [
+        ...numbered("mail_synthetic-a", 48, newest).map((row) => row.id),
+        ...[4, 3, 2, 1, 0].map((index) => `mail_synthetic-b-${index}`),
+        ...[3, 2, 1, 0].map((index) => `mail_synthetic-c-${index}`),
+      ],
+    });
+
+    await clearMail(env.MAIL_CATALOG);
+    // Every page ends between mails without a time.
+    const untimed = Array.from({ length: 103 }, (_, index) => ({
+      id: `synthetic-${String(index).padStart(4, "0")}`,
+      receivedAt: null,
+    }));
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", untimed);
+    expect(await everyPage()).toEqual({
+      pages: 3,
+      ids: untimed.map((row) => `mail_${row.id}`).toReversed(),
+    });
+  });
+
+  it("reads a number of catalog rows that does not grow with the catalog", async () => {
+    const newest = "2026-12-01T01:00:00.000Z";
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-live", 120, newest),
+    );
+    await insertManyMail(env.MAIL_CATALOG, "gmail", numbered("synthetic-import", 300, newest));
+    const cost = async (page: string | null) => {
+      const { counter, environment } = countingEnvironment();
+      const result = ready(await webMail(environment, reader, "UTC").list(page));
+      return { rowsRead: counter.rowsRead, older: result.older };
+    };
+    const first = await cost(null);
+    const second = await cost(first.older);
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-older", 400, "2026-11-01T00:00:00.000Z"),
+    );
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "gmail",
+      numbered("synthetic-more", 400, "2026-12-02T00:00:00.000Z"),
+    );
+    // Newer live mail pushes the second page down the list.
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-newer", 400, "2026-12-03T00:00:00.000Z"),
+    );
+    expect((await cost(null)).rowsRead).toBe(first.rowsRead);
+    expect((await cost(first.older)).rowsRead).toBe(second.rowsRead);
+    // About 400: 51 rows walked with their extraction and identity rows, and the
+    // previews of 50.
+    expect(Math.max(first.rowsRead, second.rowsRead)).toBeLessThan(500);
+  });
+
+  it("needs the scope that reads mail, and reads nothing without it", async () => {
+    const failing = {
+      MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+      MAIL_CATALOG: {
+        prepare() {
+          throw new Error("D1 must not be read");
+        },
+      },
+    } as unknown as typeof env;
+    const limited: MailPrincipal = { id: reader.id, scopes: ["mail:events"], fromAddresses: [] };
+    expect(await webMail(failing, limited, "UTC").list(null)).toEqual({ status: "not_allowed" });
+    await expect(listLiveMail(failing, limited, { limit: 1, before: null })).rejects.toEqual(
+      new MailReadError("forbidden"),
+    );
+    // With the scope the catalog is read, and its failure is a state of the list.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await webMail(failing, reader, "UTC").list(null)).toEqual({ status: "unavailable" });
+    expect(logged.mock.calls).toEqual([
+      [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
+    ]);
+    logged.mockRestore();
+  });
+});
+
+describe("web mail times", () => {
+  it("takes the request's time zone only when it names one", () => {
+    const zone = (timezone: unknown) => requestTimeZone({ cf: { timezone } } as unknown as Request);
+    expect(zone("Asia/Tokyo")).toBe("Asia/Tokyo");
+    expect(zone("Not/AZone")).toBe("UTC");
+    expect(zone('"><script>')).toBe("UTC");
+    expect(zone(7)).toBe("UTC");
+    expect(requestTimeZone(new Request("https://mail.example.invalid/"))).toBe("UTC");
+  });
+
+  it("writes today's mail as a time, this year's as a day, older mail with its year", () => {
+    const at = (iso: string | null) => receivedTime(iso, now, "Asia/Tokyo");
+    // 16:00 on 11 December in Tokyo.
+    expect(at("2026-12-11T06:30:00.000Z")).toEqual({ short: "15:30", full: "11 Dec 2026, 15:30" });
+    // The day before in UTC, the same day in Tokyo.
+    expect(at("2026-12-10T15:05:00.000Z")?.short).toBe("00:05");
+    expect(at("2026-12-10T14:59:00.000Z")?.short).toBe("10 Dec");
+    expect(at("2025-12-31T15:00:00.000Z")?.short).toBe("1 Jan");
+    expect(at("2025-12-31T14:59:00.000Z")?.short).toBe("31 Dec 2025");
+    expect(receivedTime("2026-12-11T06:30:00.000Z", now, "UTC")?.short).toBe("06:30");
+    // A zone this engine does not know is written as UTC.
+    expect(receivedTime("2026-12-11T06:30:00.000Z", now, "Not/AZone")?.short).toBe("06:30");
+    expect(at(null)).toBeNull();
+    expect(at("not a time")).toBeNull();
+  });
+});

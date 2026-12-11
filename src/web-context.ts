@@ -34,6 +34,36 @@ export type PushSaveResult =
       reason: "not_configured" | "not_allowed" | "invalid_subscription" | "too_many_devices";
     };
 
+/** One live mail as the list shows it. Every text field is the sender's, untrusted. */
+export interface MailListRow {
+  /** `mail_<id>`, the ID the MCP tools and `/m/<id>` use. */
+  id: string;
+  /** When fumi received it (ISO 8601), or null when the catalog has no time. */
+  receivedAt: string | null;
+  /** The sender's display name, or else its address; null when neither is known. */
+  from: string | null;
+  /** The first To address of the headers, and how many more there are. */
+  to: { address: string; others: number } | null;
+  subject: string | null;
+  /** The first characters of the body (docs/verification-codes.md), when stored. */
+  preview: string | null;
+}
+
+/**
+ * `ready` carries one page of live mail, newest first; `older` continues it. `now` and
+ * `timeZone` are the Worker's, so the server's HTML and the browser format times alike.
+ * `not_allowed`: the principal lacks `mail:read`. `page_gone`: `older` was not a
+ * position this list gave out.
+ */
+export type MailListResult =
+  | { status: "ready"; rows: MailListRow[]; older: string | null; now: number; timeZone: string }
+  | { status: "not_allowed" | "page_gone" | "unavailable" };
+
+/** Mail for the signed-in principal (src/web-mail.ts). */
+export interface WebMail {
+  list(page: string | null): Promise<MailListResult>;
+}
+
 /**
  * What the Worker hands to the web client's server code for one request. The principal
  * comes from the verified Access JWT, never from the request's own content.
@@ -41,6 +71,7 @@ export type PushSaveResult =
 export interface WebContext {
   principal: MailPrincipal;
   nonce: string;
+  mail: WebMail;
   push: WebPush;
 }
 

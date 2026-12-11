@@ -38,10 +38,10 @@ and monorepo-specific checks are not copied.
 
 Selected by the owner on 2026-12-11
 ([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)). Installed so far:
-`hono`, React, TanStack Start and Router, Tailwind CSS, `@block65/webcrypto-web-push`
-and Playwright, at the versions below; [web client](web-client.md) says what they do
-today. The other rows are npm `latest` on 2026-12-11, and the installing PR pins what is
-current then.
+`hono`, React, TanStack Start and Router, Tailwind CSS, `lucide-react`,
+`@block65/webcrypto-web-push` and Playwright, at the versions below;
+[web client](web-client.md) says what they do today. The other rows are npm `latest` on
+2026-12-11, and the installing PR pins what is current then.
 
 | Area | Selected | Version | Role |
 | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ current then.
 | HTTP layer | Hono | `hono` 5.0.1, `@hono/standard-validator` 0.4.1 | Routes `/mcp`, `/api/*` and the mail HTML route, and hands other requests to Start |
 | Components | shadcn/ui on Base UI | `shadcn` CLI 4.24.1, `@base-ui/react` 1.9.0, `class-variance-authority` 0.7.1, `clsx`, `tailwind-merge` 3.7.3, `tw-animate-css` 1.4.0 | Component source is copied into the repository and updated by hand |
 | Styling | Tailwind CSS | `tailwindcss` 4.3.5, `@tailwindcss/vite` 4.3.5 | Colours, type and spacing as CSS variables; light and dark by `prefers-color-scheme` |
-| Icons, toasts | Lucide, Sonner | `lucide-react` 1.89.0, `sonner` 2.0.8 | |
+| Icons, toasts | Lucide, Sonner | `lucide-react` 1.90.0, `sonner` 2.0.8 | Icons are imported one module each (`lucide-react/icons/<name>`): the main entry loads every icon |
 | Mail HTML | `HTMLRewriter` | built into Workers | Allow-list cleaning on the Worker; shown in a sandboxed frame with its own policy |
 | Web Push sending | `@block65/webcrypto-web-push` | 2.0.0 | Web Crypto only; `web-push` depends on Node-only packages |
 | Installable app | hand-written manifest and service worker | no library | `push` and `notificationclick` only; no `vite-plugin-pwa` |

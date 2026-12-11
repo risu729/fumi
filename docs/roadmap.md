@@ -464,12 +464,18 @@ is Android and verification codes arrive by Web Push.
       private key exists only in the secret. Checked 07:39 UTC in the owner's Chrome:
       the page shows "0 devices registered." and both buttons, the test button
       disabled.
-- [ ] Open the page on the phone, install it, allow notifications and receive the test
-      push (the owner).
+- [x] Open the page on the phone, install it, allow notifications and receive the test
+      push (the owner). Done by the owner on 2026-12-11: the three steps (open the page
+      in Chrome on Android, "Allow notifications on this device", "Send a test
+      notification") at 07:57 UTC ("1-3 done"), and the app installed at 07:58 UTC
+      ("installed"). The catalog then held one subscription, stored at 07:57 UTC, on
+      `fcm.googleapis.com`. This is the first delivery through Chrome's push service.
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
-      attachment download. Server functions require the headers ADR 0013 lists.
+      attachment download. Server functions require the headers ADR 0013 lists. One PR
+      per part; done so far: the live mail list
+      ([web client: mail list](web-client.md#mail-list)).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy

@@ -8,12 +8,14 @@ is implemented. The order of the remaining work is in the
 
 ## Status
 
-Implemented: the build, one server-rendered page at `/` that shows the signed-in
-identity and its scopes, the web app manifest, the icons, the service worker, and
-[notifications](#notifications) up to a test notification.
+Implemented: the build, the [mail list](#mail-list) at `/`, the settings screen at
+`/settings` (the signed-in identity, its scopes and
+[notifications](#notifications) up to a test notification), the web app manifest, the
+icons and the service worker.
 
-Not implemented: the mail list, the mail page, mail HTML, search, sending, and any
-notification about mail.
+Not implemented: the mail page, mail HTML, search, attachments, the dispatch outcome
+and filters of the list, verification codes on rows, sending, and any notification
+about mail.
 
 ## Requests
 
@@ -77,13 +79,80 @@ such features are turned off for personal-use sites in the Cloudflare configurat
 
 ## Server code and the principal
 
-The Worker passes `{ principal, nonce, push }` (`src/web-context.ts`) to Start for each
-request. Server functions read it with `requestContext()` (`web/request-context.ts`);
-the principal never comes from the request's own content. `push` is a set of functions
-already bound to that principal, not the Worker's bindings: the UI code cannot name
-another principal, and the browser's program needs no Workers types. `web/start.ts`
+The Worker passes `{ principal, nonce, mail, push }` (`src/web-context.ts`) to Start for
+each request. Server functions read it with `requestContext()`
+(`web/request-context.ts`); the principal never comes from the request's own content.
+`mail` and `push` are sets of functions already bound to that principal, not the
+Worker's bindings: the UI code cannot name another principal, and the browser's program
+needs no Workers types. `web/start.ts`
 lists Start's own same-origin check for server functions, the header check above, and
 adds `X-Requested-With` to the browser's calls.
+
+## Mail list
+
+`/` lists live mail (`email_routing` originals), newest first, 50 rows a page
+(`src/web-mail.ts`, `web/routes/index.tsx`). One row per original, so two deliveries of
+one message to two addresses are two rows, each with its own To address and, later, its
+own dispatch outcome. Imported mail is reached by search, which is not implemented.
+
+These are the rows the MCP tool `search_emails` returns for
+`archive_source: "email_routing"` with `expand_copies: true`, but the list has its own
+query (`listLiveMail` in `src/mail-read.ts`). `searchMail` looks up the copy group of
+every row before it returns it, which read about 6,000 catalog rows for one page of 50
+(measured on synthetic data in the review of the first version, 2026-12-11); this list
+is read again once a minute and shows no copies, so it walks the index of the page order
+(`archive_sources_search_kind_order`) and reads about 400.
+
+A row, as the server function returns it:
+
+```json
+{
+  "id": "mail_<id>",
+  "receivedAt": "2026-12-11T06:30:00.000Z",
+  "from": "Example Code Host",
+  "to": { "address": "codehost@example.invalid", "others": 0 },
+  "subject": "[Example] Please verify your device",
+  "preview": "Verification code: 482913. This code is valid for 15 minutes."
+}
+```
+
+- **Fields.** `from` is the sender's display name, or else its address. `to` is the
+  first To address of the headers and the number of further ones. `subject`, `from`
+  and `to` come from the extraction's metadata, or from the header fields of the
+  identity row while there is no extraction (ADR 0007); each is checked for its type,
+  and anything else reads as missing. `preview` is the `mail_previews` row of the
+  current extraction ([verification codes](verification-codes.md#storage)), so mail
+  from before 2026-11-11 and mail whose row is not built yet have none. Every text is
+  the sender's: the page writes it as text, never as markup.
+- **Scope.** `mail:read`. Without it the page says "This sign-in may not read mail."
+  and reads no table.
+- **Pages.** "Older mail" links to `/?before=<position>`. A position is the time and
+  ID of the last row of the page before, as base64url JSON
+  (`["2026-12-11T06:30:00.000Z","mail_<id>"]`), and the next page is the mail that sorts
+  after it. Pages are not a snapshot: mail that arrives meanwhile shows on the newest
+  page and moves no older page. A `before` that is text but no such position shows
+  "This part of the list is no longer available." with a link to the newest page; a
+  `before` that is not text (`?before=123`) is ignored. A position written by hand
+  lists the mail older than it, which the same sign-in can read anyway.
+- **Failures.** When the Worker cannot read the list, the screen says "Mail could not be
+  loaded. Refresh to try again." and the log has `web_mail_list_failed` with the error's
+  name. The error itself is not thrown to the screen: its message would be sent to the
+  browser, and a catalog or parsing error can quote what it read.
+- **Refreshing.** The newest page reads the list again once a minute while it is on
+  screen and when the window comes back to the front. When that read fails (offline, or
+  the sign-in ended), the rows stay as they are, "updated" keeps the time of the last
+  read, and the next turn tries again. "Refresh" runs the loader: when its call fails,
+  the page shows "The page could not be loaded." with "Try again", which loads the
+  address anew, so an ended sign-in goes through Access again.
+- **Times.** A row shows the time of day for today, the day for this year and the day
+  with its year before that, in the time zone Cloudflare derives from the request's IP
+  address (`request.cf.timezone`, UTC without it). The Worker sends that zone and its
+  clock with the rows and the browser formats with the same two values, so the server's
+  HTML and the browser's agree. A browser that does not know the zone writes UTC: its
+  text then differs from the server's, and React renders the screen again in the
+  browser.
+- **Not yet.** A row is not a link: the mail page does not exist. The dispatch outcome,
+  the filters and the verification code with its copy button are later roadmap items.
 
 ## Notifications
 
@@ -131,16 +200,17 @@ sending one test notification. Nothing about mail is pushed yet.
   own fault or an outage.
 - **Failures.** If the device count cannot be read, the page still renders and this
   section says "Notifications could not be loaded. Refresh to try again."
-  (`web_push_state_failed` in the logs). The count comes from the page's loader, so
-  "Refresh" and every action on the page update it. If the loader itself fails in the
-  browser, the page shows "The page could not be loaded." with "Try again".
+  (`web_push_state_failed` in the logs). The count comes from the screen's loader, so
+  opening the screen and every action on it update it. If the loader itself fails in the
+  browser, the page shows "The page could not be loaded." with "Try again", which loads
+  the address anew.
 - **Logs** (`web_push_refused` with the status, `web_push_failed` with the error's
   name) name no endpoint: its path is the device's push address.
 
 Not implemented: a control to remove a device, and pushes for mail (roadmap step D and
-[verification codes](verification-codes.md)). Not checked from the cloud: a real
-subscription and delivery through Chrome's push service (the roadmap has the owner's
-phone check).
+[verification codes](verification-codes.md)). A real subscription and delivery through
+Chrome's push service cannot be checked from the cloud; the owner did it on the phone
+on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 ## Files
 
@@ -148,7 +218,7 @@ phone check).
 | --- | --- |
 | `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts`, `src/web-push.ts` | The Worker's side. |
+| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
 `body` and `path`) and `notificationclick` (opens that path if the URL parser places it
@@ -163,27 +233,41 @@ The text is English. Colours follow the system's light or dark setting
 - `mise run typecheck` checks two programs: the Worker's (`tsconfig.json`) and the
   browser's (`web/tsconfig.json`, with the DOM library). The DOM library changes the
   types of Workers APIs that `src/` uses, so one program cannot hold both.
-- `test/web-app.test.ts` (in `mise run test`) renders the page inside the Workers
+- `test/web-app.test.ts` (in `mise run test`) renders the screens inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
-  escaping of the identity text, cache headers, the server function's header checks,
-  also under encoded spellings of its path, and no redirect to another host.
+  escaping of the identity text and of a mail's sender, subject, recipient and preview,
+  cache headers, the server function's header checks, also under encoded spellings of
+  its path, and no redirect to another host.
+- `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
+  out, that a preview comes only from the current extraction of the live original, the
+  header fields of a mail without an extraction, one row per original, metadata of
+  unexpected shapes, paging (also across mail of equal or missing times), refused
+  positions, that the catalog rows read for a page do not grow with the catalog or with
+  the page's depth, the `mail:read` check, a failed catalog read, the request's time
+  zone and the text of times.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's
   keys and no other, the logs name no endpoint, and rows the push service reports as
   gone are deleted.
 - `test/artifact.mjs` (in `mise run test:artifact`) runs the production build: the
-  page and files need the JWT, every file the page names is in the build, the built
+  screens and files need the JWT, the built list query shows a synthetic mail from D1,
+  every file the page names is in the build, the built
   server function answers only a script's call under each spelling of its path, a POST
   to any server function is refused unless it names this origin, and redirects stay on
   the origin.
 - `mise run test:screens` opens the production build in Chromium at 412 × 915 and
   1440 × 900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
-  `Sec-Fetch-*` headers and registers the service worker. It also checks that a device
-  stored meanwhile shows after "Refresh", that the test button then reaches the push
-  service's stand-in, that an action updates the count, and the message for a failed
-  reload; nothing in `mise run ci` covers those four. The task fails on a script
+  `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50
+  rows of 57, "Older mail" and back, a reload of an older page, a `before` that is not
+  text, that mail arriving while the list is open shows when the window comes back to
+  the front, that the rows stay when that read fails, and the message and "Try again"
+  when "Refresh" fails. On the settings
+  screen it checks that a device stored meanwhile shows when the screen is opened
+  again, that the test button then reaches the push service's stand-in, and that an
+  action updates the count. Nothing in `mise run ci` covers the checks of this
+  paragraph. The task fails on a script
   error, a policy violation, a failed request or sideways scrolling. It is not part of
   `mise run ci`: it needs a Chromium (`playwright install chromium`, or
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
