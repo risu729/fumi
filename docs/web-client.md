@@ -8,13 +8,12 @@ is implemented. The order of the remaining work is in the
 
 ## Status
 
-Implemented: the build, the [mail list](#mail-list) at `/`, the
-[mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that runs no
-scripts (its remote images loaded through fumi, and the images attached to it), or its
-text, and its attachments as tiles that show images and download every file, the settings screen at
-`/settings` (the signed-in identity, its scopes and
-[notifications](#notifications) up to a test notification), the web app manifest, the
-icons and the service worker.
+Implemented: the build, the [mail list](#mail-list) at `/`, the [mail page](#mail-page)
+at `/m/<id>` with the mail's HTML in a frame that runs no scripts (its remote images
+loaded through fumi, and the images attached to it), or its text, and its attachments as
+tiles that show images and download every file, the settings screen at `/settings` (the
+signed-in identity, its scopes and [notifications](#notifications) up to a test
+notification), the web app manifest, the icons and the service worker.
 
 Not implemented: search, the
 date range and To address filters of the list, sending, and any notification about mail.
@@ -300,24 +299,24 @@ outcome.
 - **Attachments.** Tiles below the body, two in a row on a phone and three on a wider
   window, so the mail shows what it carries when it is opened (owner, 2026-12-11 15:07
   and 15:17 UTC: "添付ファイルはプレビュー出して", "メール本文開いたときに見えるように…
-  押したら拡大されてほしい"). A tile's upper part is the image itself for a part fumi can
-  show as one, else a file icon with the name's extension (`PDF`); below are the name
-  (or "(no name)", at most two lines), the size in decimal units (`48 kB`) and a download
-  button. A part can be shown as an image when it is declared as PNG, JPEG (also
-  `image/jpg`, `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with a name
-  ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part, is
-  recorded at most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current
+  押したら拡大されてほしい"). A tile's upper part is the image itself for a part fumi
+  can show as one, else a file icon with the name's extension (`PDF`); below are the
+  name (or "(no name)", at most two lines), the size in decimal units (`48 kB`) and a
+  download button. A part can be shown as an image when it is declared as PNG, JPEG
+  (also `image/jpg`, `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with
+  a name ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part,
+  is recorded at most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current
   extraction. Its picture comes from `/api/web/mail/<id>/inline/<index>`, the route of
   the images attached to the mail (see Attached images), which serves it only when its
   first bytes are such an image: otherwise the route answers 404 and the tile shows the
-  file icon. The picture is shown whole and never larger than it is. A tap on it opens it
-  over the whole window, on black, as large as it fits, with its name, a download button
-  and a close button; Escape and Android's back gesture close it (a modal `<dialog>`).
-  Each download links to `/api/web/mail/<id>/attachment/<index>`, the part's index in
-  the extraction; without a current extraction, or for an entry recorded without an
-  index, a tile has no download button. On a tile with a file icon, a tap on the icon
-  downloads too. The links have no `download` attribute: the Worker's headers make the
-  browser save the file and the page stays (`src/mail-download.ts`).
+  file icon. The picture is shown whole and never larger than it is. A tap on it opens
+  it over the whole window, on black, as large as it fits, with its name, a download
+  button and a close button; Escape and Android's back gesture close it (a modal
+  `<dialog>`). Each download links to `/api/web/mail/<id>/attachment/<index>`, the
+  part's index in the extraction; without a current extraction, or for an entry recorded
+  without an index, a tile has no download button. On a tile with a file icon, a tap on
+  the icon downloads too. The links have no `download` attribute: the Worker's headers
+  make the browser save the file and the page stays (`src/mail-download.ts`).
 - **Hit targets.** Every link and button of the mail page is at least 44 × 44 CSS px
   (the back arrow, "Text only", the code's copy button, the download buttons), and the
   screens test checks it at phone and laptop size. The owner found the download control
@@ -489,10 +488,10 @@ the page's own HTML.
   Images). The same route serves the pictures of the attachment tiles (see Attachments),
   so it serves any part that can be shown as an image, with or without a `Content-ID`; a
   mail's style sheet can name such a part relative to the frame (`url(inline/3)`), which
-  shows the mail's own part and tells nobody. The route answers like the image route (`GET`/`HEAD`,
-  `Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`, `mail:read`), reads the part
-  from the current extraction only, only when the stored bytes have the recorded size
-  and SHA-256 and are read within 5 s once R2 answers (the log has
+  shows the mail's own part and tells nobody. The route answers like the image route
+  (`GET`/`HEAD`, `Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`, `mail:read`),
+  reads the part from the current extraction only, only when the stored bytes have the
+  recorded size and SHA-256 and are read within 5 s once R2 answers (the log has
   `web_mail_inline_unavailable` with `source_missing`, `source_size`, `source_changed`
   or `read_failed` otherwise), and serves them only when their first bytes are PNG,
   JPEG, GIF or WebP, typed by them (mail often declares one as another), with the image

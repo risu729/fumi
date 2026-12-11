@@ -28,7 +28,7 @@ export function Shell({ children }: { children: ReactNode }) {
             to={to}
             activeOptions={{ exact: true, includeSearch: false }}
             {...(inMail && to === "/" ? { "aria-current": "true" as const } : {})}
-            className="flex flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted hover:bg-hover aria-[current]:font-semibold aria-[current]:text-text md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded md:px-3 md:py-2 md:text-sm"
+            className="flex flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted hover:bg-hover aria-[current]:font-semibold aria-[current]:text-text md:min-h-11 md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded md:px-3 md:py-2 md:text-sm"
           >
             <Icon aria-hidden="true" size={20} strokeWidth={1.8} />
             {label}

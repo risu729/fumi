@@ -1089,8 +1089,9 @@ const imagePart = (entry: Attachment) => {
 const servableInlinePart = (entry: Attachment) =>
   typeof entry.contentId === "string" &&
   entry.contentId !== "" &&
-  INLINE_TYPES.has(entry.mimeType.toLowerCase()) &&
-  imagePart(entry);
+  // First: it reads `mimeType` only when it is text.
+  imagePart(entry) &&
+  INLINE_TYPES.has(entry.mimeType.toLowerCase());
 /**
  * One mail for the web client's mail page: the list's fields, the attachments' names
  * and the body as text. `body.from` says where the text came from: the mail's text

@@ -1,7 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
 import Download from "lucide-react/icons/download";
-import File from "lucide-react/icons/file";
+import FileIcon from "lucide-react/icons/file";
 import FileText from "lucide-react/icons/file-text";
 import X from "lucide-react/icons/x";
 import { useEffect, useRef, useState } from "react";
@@ -124,7 +124,7 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
   );
 }
 
-type File = Loaded["mail"]["attachments"][number];
+type Attachment = Loaded["mail"]["attachments"][number];
 
 /**
  * The attachments as tiles, two in a row on a phone and three on a wider window: what the
@@ -133,8 +133,8 @@ type File = Loaded["mail"]["attachments"][number];
  * 44 px. The owner asked to see attachments on opening the mail and to enlarge them by a
  * tap (2026-12-11 15:07 and 15:17 UTC).
  */
-function Attachments({ files }: { files: File[] }) {
-  const [shown, setShown] = useState<File | null>(null);
+function Attachments({ files }: { files: Attachment[] }) {
+  const [shown, setShown] = useState<Attachment | null>(null);
   return (
     <section aria-label="Attachments" className="border-t border-line px-3 py-3 md:px-5">
       <ul className="grid grid-cols-2 gap-2 md:grid-cols-3">
@@ -160,7 +160,7 @@ const extension = (name: string | null) =>
 
 const FACE = "flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-hover";
 
-function AttachmentTile({ file, open }: { file: File; open: () => void }) {
+function AttachmentTile({ file, open }: { file: Attachment; open: () => void }) {
   const name = file.name ?? "(no name)";
   // A part declared as an image whose bytes are none: the route answers 404.
   const [broken, setBroken] = useState(false);
@@ -173,7 +173,7 @@ function AttachmentTile({ file, open }: { file: File; open: () => void }) {
   const image = file.image !== null && !broken ? file.image : null;
   const icon = (
     <span className="flex flex-col items-center gap-1 text-muted">
-      <File aria-hidden="true" size={36} strokeWidth={1.4} />
+      <FileIcon aria-hidden="true" size={36} strokeWidth={1.4} />
       <span className="text-xs font-medium tracking-wide">{extension(file.name)}</span>
     </span>
   );
@@ -236,7 +236,7 @@ function AttachmentTile({ file, open }: { file: File; open: () => void }) {
  * An image attachment over the whole window, as large as it fits, with its name, a
  * download button and a close button. Escape, and the back gesture on Android, close it.
  */
-function ImageViewer({ file, close }: { file: File | null; close: () => void }) {
+function ImageViewer({ file, close }: { file: Attachment | null; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -250,7 +250,7 @@ function ImageViewer({ file, close }: { file: File | null; close: () => void }) 
       ref={dialog}
       onClose={close}
       aria-label={name}
-      className="m-0 h-dvh max-h-none w-screen max-w-none bg-black p-0 text-white backdrop:bg-black"
+      className="m-0 size-full max-h-none max-w-none bg-black p-0 text-white backdrop:bg-black"
     >
       {file?.image ? (
         <div className="flex h-full flex-col">

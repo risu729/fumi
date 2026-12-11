@@ -360,9 +360,10 @@ async function visit(size, colorScheme) {
   page.setDefaultTimeout(15_000);
   page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
   page.on("console", (message) => {
-    // Playwright prepares a screenshot by running its own script in every frame, which the
-    // mail's frame refuses and, at times, reports. The cleaner leaves the mail no script,
-    // and the checks of `pwnedBy` below show that none of the mail's ran.
+    // Playwright runs its own script in every frame to find and screenshot elements,
+    // which the mail's frame refuses (it runs none) and, at times, reports. That the mail
+    // itself has no script is checked on the frame's document: the hostile mail's has no
+    // element or attribute outside the allow-list, and no `pwnedBy` is ever set.
     if (/^Blocked script execution in '[^']+\/html'/.test(message.text())) return;
     if (message.type() === "error") problems.push(`console: ${message.text()}`);
   });
@@ -559,6 +560,19 @@ async function visit(size, colorScheme) {
   // line, which is not part of the link's text.
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  // So does a click on one of its icons, which a mouse finds above the link for its
+  // tooltip.
+  const bell = await page
+    .getByRole("listitem")
+    .nth(1)
+    .locator('span[title="Notified"]')
+    .boundingBox();
+  await page.mouse.click(bell.x + bell.width / 2, bell.y + bell.height / 2);
+  await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
+  // Its images load before the page is left, which would end their requests.
+  await page.waitForLoadState("networkidle");
+  await page.goBack();
+  await page.getByText("Example Code Host").waitFor();
   const lastLine = await page.locator("li p:last-child").first().boundingBox();
   await page.mouse.click(lastLine.x + lastLine.width - 4, lastLine.y + lastLine.height / 2);
   await page.getByRole("heading", { name: "[Example] Please verify your device" }).waitFor();
@@ -670,9 +684,9 @@ async function visit(size, colorScheme) {
   );
   assert.deepEqual(problems, [], name);
   await shot("mail-page-attachments");
-  // Every control of the page is at least 44 px each way.
+  // Every control of the page and of the app's places is at least 44 px each way.
   const small = await page.evaluate(() =>
-    [...document.querySelectorAll("main a, main button, header a")]
+    [...document.querySelectorAll("nav a, main a, main button, header a")]
       .map((control) => [
         control.getAttribute("aria-label") ?? control.textContent,
         control.getBoundingClientRect(),

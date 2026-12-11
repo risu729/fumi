@@ -484,10 +484,11 @@ is Android and verification codes arrive by Web Push.
       attachment download, attachment previews shown when the mail opens (images, and
       PDFs drawn in the page by PDF.js, owner, 2026-12-11 15:16 UTC), hit targets of at
       least 44 px, and the mail frame's background following the app's light or dark
-      scheme (owner, 2026-12-11 15:10 UTC). Server functions require the headers ADR 0013 lists. One PR
-      per part; done so far: the live mail list with the verification code and its
-      copy button on each row ([web client: mail list](web-client.md#mail-list)), and
-      the mail page with the body as text and the attachments' names
+      scheme (owner, 2026-12-11 15:10 UTC). Server functions require the headers ADR
+      0013 lists. One PR per part; done so far: the live mail list with the verification
+      code and its copy button on each row
+      ([web client: mail list](web-client.md#mail-list)), and the mail page with the
+      body as text and the attachments' names
       ([web client: mail page](web-client.md#mail-page)), and mail HTML cleaned on the
       Worker in a script-free sandboxed frame, with the hostile-corpus test
       ([web client: mail HTML](web-client.md#mail-html)), and its remote images loaded
