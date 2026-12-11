@@ -258,8 +258,9 @@ function Sender({ sender, withFrom = true }: { sender: MailSender; withFrom?: bo
             {auth.server.ip}
             <span className="block text-[13px] text-muted">
               {[
-                // The PTR record: whoever holds the address names it.
-                auth.server.host ? `reverse DNS ${auth.server.host}` : "no reverse DNS name",
+                // The PTR record: whoever holds the address names it. Cloudflare's own
+                // field records none, so its absence says nothing.
+                auth.server.host ? `reverse DNS ${auth.server.host}` : null,
                 auth.server.helo && auth.server.helo !== auth.server.host
                   ? `called itself ${auth.server.helo}`
                   : null,

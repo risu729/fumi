@@ -466,8 +466,9 @@ for (let index = 0; index < rows; index += 1)
 await archive.put(
   "ingest/2026-12-11/synthetic-0/raw.eml",
   [
-    "Received: from mail.codehost.example (mail.codehost.example [192.0.2.1])",
-    "\tby cloudflare-email.net (unknown) id synthetic; Fri, 11 Dec 2026 09:21:00 +0000",
+    "Received: from mail.codehost.example (192.0.2.1)",
+    "        by cloudflare-email.net (cloudflare) id synthetic",
+    "        for <codehost@example.invalid>; Fri, 11 Dec 2026 09:21:00 +0000",
     "ARC-Seal: i=1; a=rsa-sha256; s=synthetic; d=example.invalid; cv=none; b=c3ludA==",
     "Received-SPF: pass (mx.cloudflare.net: domain of bounce@codehost.example designates 192.0.2.1 as permitted sender) receiver=mx.cloudflare.net;",
     "Authentication-Results: mx.cloudflare.net;",
@@ -915,7 +916,7 @@ async function visit(size, colorScheme) {
       "Envelope from",
       "bounce@codehost.exampleThe address the sending server gave for replies about delivery",
       "Sent by",
-      "192.0.2.1reverse DNS mail.codehost.exampleThe server that handed the mail to Cloudflare",
+      "192.0.2.1called itself mail.codehost.exampleThe server that handed the mail to Cloudflare",
       "DKIM",
       "passcodehost.example",
       "DMARC",
