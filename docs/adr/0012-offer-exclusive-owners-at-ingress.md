@@ -9,6 +9,10 @@ implemented; the Email Routing cutover is not done and needs the owner's separat
 It changes when owners are offered, as described in
 [plugins](../plugins.md#offer-and-claim-protocol) and the
 [routing dispatch runtime](../routing-dispatch.md#runtime-and-ownership).
+Amended on 2026-12-11 by
+[ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md): an owner that exhausts its
+retries, rejects, stays unknown or is not settled 15 minutes after receipt is notified
+as an owner failure instead of holding the mail (owner, 04:38 UTC).
 
 Date: 2026-12-11
 

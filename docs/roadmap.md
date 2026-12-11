@@ -210,6 +210,13 @@ establish production delivery.
       2026-12-11 03:33 UTC). Owner offers at ingress
       ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)) come first; then the
       Email Routing cutover, after the owner's OK, and the first handled offer.
+- [ ] Offer sign-in codes and links to Pateat as a second exclusive owner
+      ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), owner
+      2026-12-11 04:38 UTC), in this order: named RPC owner bindings; `channel`, SMS
+      offers and immediate SMS owner lanes with two-owner tests; owner failures always
+      notified; the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the
+      15-minute payload scrub; then the SMS latency record and Pateat's adoption once
+      Pateat publishes its manifest.
 - [x] Deterministic rules first, optional bounded Claude structured classification
       for unresolved cases, then one administrator-configured generic webhook.
       Actual classifier credentials and webhook receiver are deferred. A webhook
@@ -361,8 +368,9 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       2026-12-10 13:55 UTC; [routing dispatch](routing-dispatch.md#sms)).
 - [ ] The inbox bots read an `sms_` notification with `read_sms` (techo rules), and
       one real SMS is notified end to end.
-- [ ] Later: offer SMS to owners such as the OTP owner, and notify new SMS through
-      `mail:events`.
+- [ ] Offer SMS to owners whose manifest matches `channel`
+      ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), and later
+      notify new SMS through `mail:events`.
 
 ## Phase 3: encrypted attachments
 

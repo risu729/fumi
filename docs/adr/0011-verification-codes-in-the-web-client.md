@@ -10,6 +10,10 @@ independent subagent against the code before it went to the owner, and the owner
 The extractor, the `mail_previews` storage, the Workflow step and the backfill are
 implemented; the push and the web client readers are not yet. See
 [verification codes](../verification-codes.md).
+Amended on 2026-12-11 by
+[ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md): the extracted code is also
+offered, as `signIn.codes`, to an exclusive owner granted that field (Pateat), and fumi
+records the sender's DKIM-verified domain for such offers.
 
 Date: 2026-12-11
 

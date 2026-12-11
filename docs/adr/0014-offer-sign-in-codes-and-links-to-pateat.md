@@ -1,0 +1,164 @@
+# ADR 0014: Offer sign-in codes and links to Pateat, a second exclusive owner
+
+Status: accepted by the owner on 2026-12-11. The owner asked at 03:38 UTC that fumi
+offer email and SMS codes and emailed sign-in links to Pateat, the owner's
+password-manager Worker, as a second exclusive owner beside Kogane's OTP owner, building
+on the verification-code extractor ("Build on it; do not add a second extractor") and
+keeping a link's URL secret ("offered only to an owner granted the field, never logged,
+never in a notification"). A proposal reviewed twice by independent subagents against
+the code went to the owner, who chose "推奨案で進める" ("go ahead with the recommended
+options") at 04:38 UTC for what counts as a sign-in link, how the sender's domain is
+authenticated and how long offered codes are stored. For owner failures the owner
+decided at 04:38 UTC: "失敗したときは常に通知でいい。kogane含む。ただ失敗したことが
+わかるように通知。基本無視していいので" ("always notify when it fails, Kogane included,
+but so that it is clear it failed; I can usually ignore those"). Not implemented. Amends
+[ADR 0011](0011-verification-codes-in-the-web-client.md): codes are now offered to
+owners granted the new field, and fumi now records an authenticated sender domain.
+Amends [ADR 0012](0012-offer-exclusive-owners-at-ingress.md): an owner that exhausts
+its retries no longer holds the mail silently; it is a failure and is notified.
+
+Date: 2026-12-11
+
+## Context
+
+- Pateat (`pateat-api`, same Cloudflare account) recognizes a login page that asks for
+  a code the site sent and stops there. The owner wants it to fill email and SMS codes
+  and to open emailed sign-in links, with fumi as the source. Pateat builds its
+  `FumiOffer` entrypoint after fumi's side is deployed.
+- Only one RPC owner can be bound today: `ROUTING_DISPATCH_RPC`, mapped to the adapter
+  reference `default`, held by Kogane.
+- The owner loop already offers exclusive owners in priority order and moves to the
+  next only on a durable `not_applicable`; a revoked adoption gets no request.
+- SMS are never offered to owners (ADR 0010: "the offer protocol has no channel field
+  yet"), and reach routing only from the five-minute scheduled pass.
+- Offers carry `subject`, `from`, `to`, `hasAttachments`, `envelope` and `text`; no
+  code, link or authenticated domain. `from` is the header as written.
+- Cloudflare's MX prepends its own `Authentication-Results: mx.cloudflare.net` block,
+  but it does not remove an older header of the same name that a sender wrote, and for
+  mail relayed by Gmail its `dmarc=pass` can rest on Google's ARC result rather than an
+  aligned DKIM signature (one of twelve relayed mails sampled).
+- A sign-in mail can carry dangerous links next to the sign-in link: "this wasn't me"
+  password resets, account freezes, "approve this sign-in" links. fumi never requests
+  any of them.
+- The approved rules say an owner's rejection, exhausted retries and unknown results
+  never fall through to an ordinary notification ([routing
+  dispatch](../routing-dispatch.md)).
+
+## Decision
+
+1. **Named RPC owner bindings.** A deployment variable lists the RPC owners, each with a
+   reference, a worker and an entrypoint (for example `kogane`, and `pateat` with
+   `pateat-api` / `FumiOffer`). An adoption's adapter reference picks its binding. The
+   identity text keeps today's format, so Kogane's credential fingerprint does not
+   change. `default` stays until no unfinished outbox row uses it. Pateat's entry is
+   added only after `pateat-api` deploys `FumiOffer`.
+2. **Kogane first, then Pateat**, by adoption priority, stopping at the first
+   `handled`, as the loop does today. Pateat's adoption is private configuration, added
+   after Pateat publishes its manifest.
+3. **`channel`** (`"mail"` or `"sms"`) is a new input field that manifests may match on
+   and owners may be granted. A manifest is evaluated for SMS only when it lists
+   `channel`, and only owners granted it receive it, so Kogane's pinned manifest and the
+   notification webhook body (ADR 0003) do not change. For an SMS, `subject` is `""`,
+   `hasAttachments` is `false`, `from` is the sender **as the phone reported it**
+   (unauthenticated), and `to` and `envelope.to` are the owner's line number. An SMS
+   with no line number is not offered.
+4. **SMS owner lanes run at once.** After the ingest endpoint answers `stored`, the
+   owner lanes for that SMS run in `ctx.waitUntil`. The classifier and the ordinary
+   notification stay on the scheduled pass, which also repairs anything the immediate
+   pass did not finish. (The owner's ask said to run the whole routing there; running
+   only the owner lanes was part of the approved proposal.)
+5. **`signIn`**, a grantable offer field:
+   `{"codes":[{"value":"482913","display":"482913"}],"links":[{"url":"https://example.com/magic?token=...","host":"example.com"}]}`.
+   `codes` comes from the ADR 0011 extractor in its `{value, display}` shape (at most
+   one), for mail and SMS. The owner's example shape `{value, length}` was replaced by
+   the extractor's shape in the approved proposal.
+6. **What counts as a sign-in link** (mail only):
+   - the subject has sign-in or code wording;
+   - `https:`, a host the link policy allows, at most 2,048 characters;
+   - a token: a path segment or query value of 16 or more characters with letters and
+     digits;
+   - the link text is exactly a sign-in phrase ("Sign in", "Log in to ...",
+     "ログイン", ...) or a non-token path segment is exactly a sign-in stem (`login`,
+     `signin`, `sign-in`, `magic`, `magic_links`, `callback`, `otp`, `passwordless`);
+   - neither the URL without its token values nor the link text contains an exclusion
+     stem: every stem of the link policy's action list, and reset, password, freeze,
+     lock, "not me", report, cancel, delete, deny, revoke, logout, approve, allow,
+     authorize, consent, invite, join, settings, help and their Japanese equivalents;
+   - at most three links per mail. A token carried only in the fragment is dropped.
+7. **`authenticatedDomain`**, a grantable offer field: the From domain when fumi itself
+   verifies a DKIM signature of the original (RFC 6376) that is aligned with it (the
+   same domain or a parent of it), signs `From` and `To`, covers the whole body (no
+   `l=`), and uses `rsa-sha256` or `ed25519-sha256`. Keys come from DNS over HTTPS and
+   are cached. Only live mail with exactly one From mailbox qualifies. Anything else,
+   SMS included, gives `null`. Cloudflare's `Authentication-Results` and SPF are not
+   used.
+8. **When an owner granted `signIn` is offered.** Only when `signIn` has a code or a
+   link, so Pateat sees only code and sign-in mail. Links are included only when
+   `authenticatedDomain` is not `null`. A source that already has an outbox row for the
+   owner is decided by that row, as today. `authenticatedDomain` is computed only for an
+   owner granted it that will be offered the source.
+9. **Offered codes and links are kept briefly.** The outbox row's frozen payload loses
+   `signIn` and `text` in the same write that saves a terminal receipt, and a row
+   carrying `signIn` that is not finished 15 minutes after it was created stops
+   retrying and is scrubbed the same way. A scrubbed row is never sent again; its
+   request hash stays, so a receipt lookup still works. They are never logged, never in
+   a notification and never in an MCP result.
+10. **An owner failure is always notified.** For every exclusive owner, Kogane
+    included: a lane that ends `rejected` or `dead` (retries exhausted, including an
+    owner that kept answering `retryable_error`), an `uncertain` lane whose
+    reconciliation is exhausted, or a lane not settled 15 minutes after receipt. The
+    source is notified once, marked as an owner failure and not urgent, like a failed
+    MIME outcome (ADR 0007): no rule or classifier runs, and the cutoff and destination
+    still apply. A `handled` or `not_applicable` lane is unchanged.
+11. **Latency is recorded** for SMS, from receipt to the owner's answer, in
+    [plugins](../plugins.md), beside Kogane's sixty-second note; for mail it is measured
+    with ADR 0012's handler offers (the `owner_ingress` log).
+
+Added by agents and not confirmed by the owner: the deployment variable's shape and the
+binding names, the classification of the failure notification
+(`{outcome: "review", category: "owner_failed", urgent: false}` with its own evidence
+code), and the 15-minute limits.
+
+## Consequences
+
+- Codes, sign-in link URLs and the authenticated domain leave fumi only to an owner
+  whose manifest, adoption and owner entry grant them, and only for code or sign-in
+  mail. Revoking the adoption stops them at once.
+- D1 holds a frozen payload with a code or link for at most about 15 minutes; D1 Time
+  Travel keeps earlier values for its retention period, and anyone with D1 API access
+  can read a live row in that window.
+- A forwarded genuine mail keeps its DKIM signature, so a valid `authenticatedDomain`
+  does not prove the mail was sent to the owner (login CSRF). Pateat answers `handled`
+  only when the domain belongs to the site, the header `To` contains the account's
+  address, the mail arrived after Pateat asked, and a link's host belongs to the site;
+  it opens a link only in the browser session that started the login, and takes only
+  codes from SMS.
+- Mail whose signature did not survive Gmail forwarding, or whose sender signs with
+  another domain, gives `null` and no links; its code is still offered.
+- The DKIM check reads the original from R2 and makes one cached DNS lookup per key,
+  only for mail that is offered.
+- Kogane's and Pateat's failures now produce a notification that the owner can ignore,
+  instead of holding the mail silently. A failure answered `handled` later (an unknown
+  result reconciled after the notification) leaves both.
+- A code mail that Pateat or Kogane handles ends in an owner lane, so the web client's
+  code push (ADR 0011) skips it; a failed owner's mail is notified instead.
+- Schema limits grow: input fields 4 to 5, offer fields 6 to 9. Code that accepts the
+  new names deploys before any manifest or adoption uses them.
+
+## Alternatives
+
+- **Read Cloudflare's `Authentication-Results`** by its position in the header block.
+  No cryptography or DNS, but a sender can write the same header, it is not
+  fail-closed if Cloudflare ever omits its block, it can rest on Gmail's ARC, and it
+  does not say whether `To` was signed.
+- **Verify Cloudflare's ARC seal.** The seal signs only the ARC headers, not `From` or
+  the body, so a copied set could front a forged `From`.
+- **Also offer email-address verification links**, or **codes only, no links**.
+  Verification links confirm an account rather than sign in; codes only would leave
+  Pateat unable to finish link sign-ins.
+- **Encrypt `signIn` at rest** with a new Worker secret. More moving parts for a value
+  kept 15 minutes.
+- **Let the next owner or the ordinary rules take a failed owner's mail.** Replaced by
+  the owner's decision to always notify a failure.
+- **Run the whole routing for an SMS at once.** The classifier and the notification
+  gain little from it and would duplicate the scheduled pass.
