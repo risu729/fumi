@@ -1,6 +1,7 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
+import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 import { decodeWords } from "postal-mime";
 import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./mail-identity.ts";
@@ -1042,23 +1043,13 @@ export async function listLiveMail(
 
 /** Bytes of a body the web client's mail page reads: the text part, or else the HTML. */
 export const MAIL_PAGE_LIMITS = { textBytes: 256 * 1024, htmlBytes: 512 * 1024 } as const;
-/** The first bytes of a stored body part as text; a cut multi-byte character is dropped. */
-async function bodyStart(bucket: R2Bucket, key: string, length: number) {
-  const head = await bucket.head(key);
-  if (!head) return null;
-  // A range on an empty object can be refused as unsatisfiable.
-  if (head.size === 0) return { text: "", truncated: false };
-  const object = await bucket.get(key, { range: { offset: 0, length } });
-  if (!object) return null;
-  const text = new TextDecoder().decode(await object.arrayBuffer());
-  const truncated = head.size > length;
-  return { text: truncated ? text.replace(/\uFFFD+$/, "") : text, truncated };
-}
 /**
  * One mail for the web client's mail page: the list's fields, the attachments' names
  * and the body as text. `body.from` says where the text came from: the mail's text
  * part, or its HTML part read as text when it has no text part. `body` is null while
- * no current extraction exists or its stored part is missing.
+ * no current extraction exists or its stored part is missing. Body text parts beyond the
+ * extractor's budget are kept beside the attachments (`mime-body-text-part`): they are
+ * no attachments here, and `body.omitted` counts them.
  */
 export async function readMailPage(env: MailReadEnvironment, principal: MailPrincipal, id: string) {
   requireRead(principal);
@@ -1067,18 +1058,35 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}`,
     id,
   );
-  const attachments = (
-    row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : []
-  ).map((entry) => ({ filename: entry.filename, mime_type: entry.mimeType, size: entry.size }));
-  let body: { text: string; from: "text" | "html"; truncated: boolean } | null = null;
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
+  const textParts = entries.filter((entry) => entry.representation === "mime-body-text-part");
+  const attachments = entries
+    .filter((entry) => !textParts.includes(entry))
+    .map((entry) => ({ filename: entry.filename, mime_type: entry.mimeType, size: entry.size }));
+  type Body = { text: string; from: "text" | "html"; truncated: boolean; omitted: number };
+  let body: Body | null = null;
   if (extractionCurrent(row)) {
+    const omitted = textParts.length;
     if (row.body_text_key) {
-      const part = await bodyStart(env.MAIL_ARCHIVE, row.body_text_key, MAIL_PAGE_LIMITS.textBytes);
-      body = part && { ...part, from: "text" };
+      const part = await objectPrefix(
+        env.MAIL_ARCHIVE,
+        row.body_text_key,
+        MAIL_PAGE_LIMITS.textBytes,
+      );
+      body = part && { ...part, from: "text", omitted };
     } else if (row.body_html_key) {
-      const part = await bodyStart(env.MAIL_ARCHIVE, row.body_html_key, MAIL_PAGE_LIMITS.htmlBytes);
-      body = part && { text: htmlToText(part.text), from: "html", truncated: part.truncated };
-    } else body = { text: "", from: "text", truncated: false };
+      const part = await objectPrefix(
+        env.MAIL_ARCHIVE,
+        row.body_html_key,
+        MAIL_PAGE_LIMITS.htmlBytes,
+      );
+      body = part && {
+        text: htmlToText(part.text),
+        from: "html",
+        truncated: part.truncated,
+        omitted,
+      };
+    } else body = { text: "", from: "text", truncated: false, omitted };
   }
   return { ...summary(row), ...webFields(row), attachments, body };
 }

@@ -6,7 +6,8 @@ import { receivedTime } from "./time.ts";
 /**
  * One live mail. Every text here is the sender's: React writes it as text only. The
  * sender, subject and preview are the link to the mail's page, and the link covers the
- * whole row (its `::after`), so a click anywhere but the copy button opens the mail.
+ * whole row (its `::after`), so a click on the row opens the mail, except on the copy
+ * button and, with a mouse, on the icons, which lie above it for their tooltips.
  */
 function Row({ mail, now, timeZone }: { mail: MailListRow; now: number; timeZone: string }) {
   const received = receivedTime(mail.receivedAt, now, timeZone);

@@ -111,7 +111,8 @@ export interface MailPage {
    * "html"`) when it has none. `truncated` when the part is longer than what was read.
    * Null while the mail has no current extraction or the stored part is missing.
    */
-  body: { text: string; from: "text" | "html"; truncated: boolean } | null;
+  /** `omitted`: body text parts too large for the extraction's body, not shown. */
+  body: { text: string; from: "text" | "html"; truncated: boolean; omitted: number } | null;
   attachments: { name: string | null; type: string; size: number }[];
 }
 

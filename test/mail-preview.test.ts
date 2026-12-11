@@ -1,12 +1,8 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  buildMailPreview,
-  objectPrefix,
-  previewText,
-  repairMailPreviews,
-} from "../src/mail-preview.ts";
+import { buildMailPreview, previewText, repairMailPreviews } from "../src/mail-preview.ts";
+import { objectPrefix } from "../src/object-prefix.ts";
 import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
 
 // Synthetic live mail only.
@@ -284,15 +280,18 @@ describe("mail previews", () => {
       get: () => Promise.reject(new Error("synthetic range not satisfiable")),
       head: (name: string) => env.MAIL_ARCHIVE.head(name),
     } as unknown as R2Bucket;
-    expect(await objectPrefix(bucket, key, 10)).toBe("");
+    expect(await objectPrefix(bucket, key, 10)).toEqual({ text: "", truncated: false });
     const other = await object("x", "text");
     await expect(objectPrefix(bucket, other, 10)).rejects.toThrow("synthetic range");
   });
 
   it("reads a prefix of a long object without a cut character", async () => {
     const key = await object("aあい", "text");
-    expect(await objectPrefix(env.MAIL_ARCHIVE, key, 5)).toBe("aあ");
-    expect(await objectPrefix(env.MAIL_ARCHIVE, key, 7)).toBe("aあい");
+    expect(await objectPrefix(env.MAIL_ARCHIVE, key, 5)).toEqual({ text: "aあ", truncated: true });
+    expect(await objectPrefix(env.MAIL_ARCHIVE, key, 7)).toEqual({
+      text: "aあい",
+      truncated: false,
+    });
     const long = await insert("long", {
       subject: "Hello",
       text: `${"あ".repeat(8000)}`,

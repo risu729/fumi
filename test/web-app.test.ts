@@ -416,11 +416,25 @@ describe("web client", () => {
       ".pdf48 kB",
     ])
       expect(said).toContain(shown);
-    expect(text).toContain('aria-label="Copy code 236213"');
+    // The copy button lies above the row's link on the list; here it is the same part.
+    expect(text).toMatch(
+      /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
+    );
     expect(text).toContain('aria-label="Back to the mail list"');
+    // The place of the app a mail belongs to stays marked, and only it.
+    expect(
+      await Promise.all(
+        [...text.matchAll(/<a\b[^>]*aria-current="[^"]+"[^>]*>(.*?)<\/a>/gs)].map((match) =>
+          spoken(match[1]!),
+        ),
+      ),
+    ).toEqual(["Mail"]);
     // The list's row is the link to this page.
     const list = await send("/", { as: "reader" });
     expect(list.text).toContain('href="/m/mail_synthetic-page"');
+    expect(list.text).toMatch(
+      /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
+    );
 
     // An HTML-only mail is shown as text until its HTML has a frame, and says so.
     await env.MAIL_ARCHIVE.put(
@@ -433,6 +447,26 @@ describe("web client", () => {
     expect(html.text).toContain("Shown as text; the mail is written in HTML.");
     expect(html.text).not.toContain("pixel.png");
     expect(text).not.toContain("Shown as text");
+    expect(text).not.toContain("too large to show");
+
+    // A text part too large for the body: a note instead of "no text" and an attachment.
+    await insertMail(env.MAIL_CATALOG, "synthetic-text-part", {
+      attachments: [
+        {
+          index: 0,
+          filename: null,
+          mimeType: "text/plain",
+          key: "synthetic/web-app/text-part",
+          size: 3_000_000,
+          sha256: "c".repeat(64),
+          representation: "mime-body-text-part",
+        },
+      ],
+    });
+    const large = await send("/m/mail_synthetic-text-part", { as: "reader" });
+    expect(large.text).toContain("The text of this mail is too large to show here.");
+    expect(large.text).not.toContain("This mail has no text.");
+    expect(large.text).not.toContain("(no name)");
 
     // No such mail, an ID that is none, and a sign-in that cannot read mail.
     for (const path of ["/m/mail_synthetic-absent", "/m/synthetic", "/m/mail_%3Cb%3E"]) {

@@ -172,8 +172,8 @@ A row, as the server function returns it:
   browser.
 - **Link.** The sender, subject and preview of a row are a link to the
   [mail page](#mail-page), and its `::after` covers the whole row, so a click anywhere
-  on the row but the copy button opens the mail. The copy button and, with a mouse, the
-  icons with tooltips lie above it.
+  on the row opens the mail, except on the copy button and, with a mouse, on the icons,
+  which lie above the link for their tooltips.
 - **Not yet.** The date range and To address filters are later roadmap items.
 
 ### Outcome
@@ -277,20 +277,26 @@ sizes. The window's title is the subject. The page reads any mail ID the MCP too
 imported mail too; that mail has no code or outcome.
 
 - **Body.** The extraction's text part, or, for mail with only an HTML part, that part
-  read as text by `htmlToText` (the reader the MCP tools use), with the note "Shown as
-  text; the mail is written in HTML." The text is the sender's and is written as text,
-  never as markup: links in it are not links. At most 256 KiB of the text part and
+  read as text by `htmlToText` (the reader of the list's preview), with the note "Shown
+  as text; the mail is written in HTML." The text is the sender's and is written as
+  text, never as markup: links in it are not links. At most 256 KiB of the text part and
   512 KiB of the HTML part are read (`MAIL_PAGE_LIMITS`), from the start of the stored
   object, and a longer mail says "The mail is longer than what is shown here." Mail
   without a current extraction, or whose stored part is missing, says "The body of this
   mail is not available." Mail HTML in a sandboxed frame comes in a later part of the
   roadmap ([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)).
+- **Text kept beside the attachments.** A body text part beyond the extractor's budget
+  is stored beside the attachments (`representation: "mime-body-text-part"`, in its
+  declared charset). The page does not list it as an attachment and does not read it:
+  `body.omitted` counts such parts, and the page says "The text of this mail is too
+  large to show here." (or "Part of the text …" when other text is shown).
 - **Attachments.** Name (or "(no name)"), with a paperclip icon in place of the word
   "Attachment", and size in decimal units (`48 kB`). They cannot be opened yet.
 - **Back.** An arrow at the top, named "Back to the mail list", goes to `/`. The "Mail"
   place of the navigation stays marked while a mail is open.
 - **Failures.** Without `mail:read`: "This sign-in may not read mail." An ID that names
-  no mail, or is no mail ID: "There is no such mail." When the Worker cannot read it:
+  no mail, is no mail ID, or is shared by two stored mails (`message_conflict`, which
+  the MCP tools refuse too): "There is no such mail." When the Worker cannot read it:
   "The mail could not be loaded. Reload to try again.", and the log has
   `web_mail_read_failed` with the error's name only.
 
@@ -307,7 +313,8 @@ A mail, as the server function returns it:
   "code": { "value": "482913", "display": "G-482913" },
   "outcome": { "result": "notified", "by": "rule", "rule": "synthetic-sign-in",
     "category": "security", "owner": null, "reason": null },
-  "body": { "text": "Hey synthetic-user! …", "from": "text", "truncated": false },
+  "body": { "text": "Hey synthetic-user! …", "from": "text", "truncated": false,
+    "omitted": 0 },
   "attachments": [{ "name": "report.pdf", "type": "application/pdf", "size": 48213 }]
 }
 ```
@@ -397,7 +404,8 @@ The text is English. Colours follow the system's light or dark setting
   code, one copy button for each mail with a code, the outcome line's words, which
   icon stands for each word and which words stay on screen,
   which of "All" and "Not notified" is marked as shown, the link of each row to its mail
-  page, the mail page's escaping, time, outcome line, attachments and HTML-only note,
+  page, the copy button lying above the row's link, the mail page's escaping, time,
+  outcome line, attachments, HTML-only note and marked place,
   and its answers for no such mail, no scope and a failed read,
   cache headers, the server function's header checks, also under encoded spellings of
   its path, and no redirect to another host.
@@ -407,8 +415,9 @@ The text is English. Colours follow the system's light or dark setting
   outcome of every recorded state (also a lane settled before its job, a job for other
   bytes, an import sharing the ID, and classifier's words and IDs that are no symbols),
   which of those the "Not notified" list keeps, its pages and the catalog rows it reads,
-  the mail page's fields, body (text part, HTML part read as text, the cut at the
-  limit, empty and missing parts, no current extraction) and attachments, its answers
+  the mail page's fields, body (text part, HTML part read as text, the cuts at both
+  limits, empty and missing parts, text parts kept beside the attachments, no current
+  extraction) and attachments, its answers
   for imported mail and IDs that name no mail,
   the header fields of a mail without an extraction, one row per original, metadata of
   unexpected shapes, paging (also across mail of equal or missing times), refused

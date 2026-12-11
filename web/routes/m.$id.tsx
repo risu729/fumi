@@ -107,7 +107,9 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
       ) : (
         <div className="px-5 py-5">
           {mail.body.text.trim() === "" ? (
-            <p className="text-sm text-muted">This mail has no text.</p>
+            mail.body.omitted > 0 ? null : (
+              <p className="text-sm text-muted">This mail has no text.</p>
+            )
           ) : (
             <p className="text-[15px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
               {mail.body.text}
@@ -115,6 +117,13 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           )}
           {mail.body.truncated ? (
             <p className="mt-4 text-sm text-muted">The mail is longer than what is shown here.</p>
+          ) : null}
+          {mail.body.omitted > 0 ? (
+            <p className="mt-4 text-sm text-muted first:mt-0">
+              {mail.body.text.trim() === ""
+                ? "The text of this mail is too large to show here."
+                : "Part of the text of this mail is too large to show here."}
+            </p>
           ) : null}
           {mail.body.from === "html" ? (
             <p className="mt-4 text-sm text-muted">Shown as text; the mail is written in HTML.</p>

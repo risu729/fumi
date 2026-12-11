@@ -33,7 +33,10 @@ type Icon = ComponentType<{
  */
 export function Glyph(props: { icon: Icon; word: string; alone?: boolean; className?: string }) {
   return (
-    <span title={props.word} className={["pointer-fine:relative", props.className].filter(Boolean).join(" ")}>
+    <span
+      title={props.word}
+      className={["pointer-fine:relative", props.className].filter(Boolean).join(" ")}
+    >
       <props.icon
         aria-hidden="true"
         size={15}

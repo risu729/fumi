@@ -740,6 +740,7 @@ describe("web mail list", () => {
           text: "Hello.\n\nYour sign-in code is L-236213.\n",
           from: "text",
           truncated: false,
+          omitted: 0,
         },
         attachments: [
           { name: "statement.pdf", type: "application/pdf", size: 48_213 },
@@ -774,6 +775,52 @@ describe("web mail list", () => {
       text: "a".repeat(MAIL_PAGE_LIMITS.textBytes - 1),
       from: "text",
       truncated: true,
+      omitted: 0,
+    });
+    // A long HTML part: cut at its own, larger limit.
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/page/long-html",
+      `<p>${"c".repeat(MAIL_PAGE_LIMITS.htmlBytes)}</p><p>Never read.</p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-long-html", {
+      bodyHtmlKey: "synthetic/page/long-html",
+    });
+    const cutHtml = await mail().read("mail_synthetic-long-html");
+    if (cutHtml.status !== "ready") throw new Error(cutHtml.status);
+    expect(cutHtml.mail.body).toMatchObject({ from: "html", truncated: true, omitted: 0 });
+    expect(cutHtml.mail.body!.text).toBe("c".repeat(MAIL_PAGE_LIMITS.htmlBytes - 3));
+
+    // A text part beyond the extractor's budget is kept beside the attachments: the page
+    // counts it and does not list it as an attachment.
+    await insertMail(env.MAIL_CATALOG, "synthetic-text-part", {
+      attachments: [
+        {
+          index: 0,
+          filename: null,
+          mimeType: "text/plain",
+          key: "synthetic/page/text-part",
+          size: 3_000_000,
+          sha256: "c".repeat(64),
+          representation: "mime-body-text-part",
+          charset: "utf-8",
+        },
+        {
+          index: 1,
+          filename: "notes.txt",
+          mimeType: "text/plain",
+          key: "synthetic/page/notes",
+          size: 12,
+          sha256: "d".repeat(64),
+          representation: "mime-decoded-attachment",
+        },
+      ],
+    });
+    expect(await mail().read("mail_synthetic-text-part")).toMatchObject({
+      status: "ready",
+      mail: {
+        body: { text: "", from: "text", truncated: false, omitted: 1 },
+        attachments: [{ name: "notes.txt", type: "text/plain", size: 12 }],
+      },
     });
 
     // Neither part: a mail without a body. An empty part: an empty body.
@@ -784,7 +831,7 @@ describe("web mail list", () => {
       // oxlint-disable-next-line no-await-in-loop -- Two reads in a fixed order.
       expect(await mail().read(id)).toMatchObject({
         status: "ready",
-        mail: { body: { text: "", from: "text", truncated: false } },
+        mail: { body: { text: "", from: "text", truncated: false, omitted: 0 } },
       });
   });
 

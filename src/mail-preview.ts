@@ -8,6 +8,7 @@
  * Workflow step state or logs.
  */
 import { htmlToText } from "./html-text.ts";
+import { objectPrefix } from "./object-prefix.ts";
 import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
 import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
 import {
@@ -66,27 +67,13 @@ const KIND_INDEX = "archive_sources_search_kind_order";
 const CURRENT_MIME_SQL = `e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`;
 const LIVE_SQL = `s.source_kind='email_routing' AND ${CURRENT_MIME_SQL}`;
 
-/** The first bytes of an object as text; a cut multi-byte character is dropped. */
-export async function objectPrefix(bucket: R2Bucket, key: string, length: number) {
-  let object: R2ObjectBody | null;
-  try {
-    object = await bucket.get(key, { range: { offset: 0, length } });
-  } catch (error) {
-    // A range on an empty object can be refused as unsatisfiable: an empty part is "".
-    if ((await bucket.head(key))?.size === 0) return "";
-    throw error;
-  }
-  if (!object) return null;
-  const text = new TextDecoder().decode(await object.arrayBuffer());
-  return object.size > length ? text.replace(/�+$/, "") : text;
-}
-
 /** The text a reader sees first: the text part, or for HTML-only mail its HTML as text. */
 async function sourceText(bucket: R2Bucket, source: PreviewSource) {
-  if (source.body_text_key) return objectPrefix(bucket, source.body_text_key, TEXT_BYTES);
+  if (source.body_text_key)
+    return (await objectPrefix(bucket, source.body_text_key, TEXT_BYTES))?.text ?? null;
   if (source.body_html_key) {
     const html = await objectPrefix(bucket, source.body_html_key, HTML_BYTES);
-    return html === null ? null : htmlToText(html);
+    return html === null ? null : htmlToText(html.text);
   }
   return "";
 }
