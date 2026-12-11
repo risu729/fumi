@@ -39,7 +39,7 @@ to the web client:
 | another `/api/web/…` path | `404 not_found` |
 | not `GET` or `HEAD` | `405 method_not_allowed` |
 | a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable`. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
-| anything else | The page, rendered by TanStack Start on the Worker. `Cache-Control: no-store, no-transform` and the Content Security Policy below. A path with no route is Start's 404 page. A request whose `Accept` header excludes HTML gets Start's `406`. |
+| anything else | The page, rendered by TanStack Start on the Worker. `Cache-Control: no-store` and the Content Security Policy below. A path with no route is Start's 404 page. A request whose `Accept` header excludes HTML gets Start's `406`. |
 
 Start decodes a path before it looks for a server function, so `/%61pi/web/fn/…` is a
 page path in this table and a server function to Start. `web/start.ts` therefore applies
@@ -52,26 +52,11 @@ Some spellings are redirected, always to a path on this origin (`test/artifact.m
 checks the origin): the `ASSETS` binding answers `//sw.js` with `307` to `/sw.js`, and
 Start answers a trailing slash with `307` and a doubled leading slash with `308` to the
 plain path. A redirect from the `ASSETS` binding under `/assets/` gets
-`Cache-Control: no-cache`, not the long lifetime; Start's redirects get the page's
-header.
+`Cache-Control: no-cache`, not the long lifetime; Start's redirects get `no-store`.
 
-`no-transform` on the page is for Cloudflare's edge, which adds scripts of its own to
-HTML it proxies. On 2026-12-11 at 06:23 UTC the deployed page carried the Web Analytics
-script (`static.cloudflareinsights.com/beacon.min.js`), and the edge had given it the
-response's nonce, so the policy below did not stop it. Cloudflare documents that it
-does not transform a body sent with `no-transform`
-([Origin cache control](https://developers.cloudflare.com/cache/concepts/cache-control/),
-[Web Analytics FAQ](https://developers.cloudflare.com/web-analytics/faq/)).
-
-- The cost: the same page says the edge does not compress such a response either. The
-  page is under 3 KB today. When a server-rendered mail list makes it large, compress
-  in the Worker, or turn off Web Analytics' automatic setup for the hostname and drop
-  the directive.
-- Only HTML from Start gets the directive. Script and style files do not, so the edge
-  still compresses them.
-- The mail HTML document of roadmap step A is a separate response and must send
-  `no-transform` itself: Cloudflare's email address obfuscation rewrites addresses in
-  HTML and skips a response with this directive.
+Every answer has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+The Worker runs before the files (`assets.runWorkerFirst` in `cloudflare.config.ts`), so
+no file is served without the JWT check.
 
 A page's policy, with a new nonce for each response:
 
@@ -81,6 +66,14 @@ img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self';
 manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self';
 frame-ancestors 'none'
 ```
+
+Cloudflare's edge can add scripts of its own to HTML it proxies, and it gives them the
+response's nonce, so this policy does not stop them. On 2026-12-11 at 06:23 UTC the
+deployed page carried the Web Analytics script
+(`static.cloudflareinsights.com/beacon.min.js`). The owner decided at 06:35 UTC that
+such features are turned off for personal-use sites in the Cloudflare configuration
+(risu729/infra), not with `Cache-Control: no-transform` from the Worker
+([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 ## Server code and the principal
 

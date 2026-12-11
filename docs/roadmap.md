@@ -442,18 +442,24 @@ is Android and verification codes arrive by Web Push.
       manifest and icons load with the Access cookie, and the headers were the ones
       [web client](web-client.md) listed then (`Cache-Control: no-store` on the page).
       Found there: Cloudflare's edge added its Web Analytics script to the page.
-- [ ] After the page sends `no-transform`: open the deployed page again and confirm
-      that it has no `cloudflareinsights` script, and note whether the page still
-      arrives compressed.
-- [ ] Open it on the phone and install it there (the owner). ADR 0013 placed one test
-      push to the phone in the first client PR; it moves to D, which stores the
-      subscription and holds the VAPID keys a push needs (order changed while
-      implementing on 2026-12-11, to be confirmed by the owner).
+- [ ] Turn off the Web Analytics script that Cloudflare's edge adds, for the owner's
+      personal-use sites, in the Cloudflare configuration (risu729/infra) and not in
+      the Worker (owner, 2026-12-11 06:35 UTC: "計測スクリプトはそう止めるのやめて、
+      自分用のは止めるよう設定すべき", after a proposal to send `Cache-Control:
+      no-transform` on pages). Then confirm that the deployed page has no
+      `cloudflareinsights` script.
+- [ ] Test push to the phone, before A (owner, 2026-12-11 06:35 UTC, on the proposal
+      to leave it to D: "いや、今やる。ロードマップ更新して"): VAPID keys as secrets, a
+      D1 table of subscriptions with endpoints only on `fcm.googleapis.com`, a control
+      on the page that asks for notification permission and stores the subscription,
+      and a control that sends one test push to the owner's devices. ADR 0013 placed
+      this test in the first client PR.
+- [ ] Open the page on the phone, install it, allow notifications and receive the test
+      push (the owner).
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
-      attachment download. Server functions require the headers ADR 0013 lists. The
-      mail HTML document sends `no-transform` ([web client](web-client.md#requests)).
+      attachment download. Server functions require the headers ADR 0013 lists.
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
@@ -461,8 +467,9 @@ is Android and verification codes arrive by Web Push.
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.
-- [ ] D, phone: Web Push subscriptions and sending (VAPID keys as secrets, a D1 table of
-      subscriptions, endpoints only on `fcm.googleapis.com`).
+- [ ] D, phone: what the test push above leaves of Web Push: removing a device,
+      dropping subscriptions the push service reports as gone, and the pushes other
+      items send.
 - [ ] Verification codes ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md),
       [status](verification-codes.md#status)): store each live mail's code and preview
       in D1 from a Workflow step after routing, fill and backfill since 2026-11-11, show

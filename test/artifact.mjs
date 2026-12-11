@@ -553,7 +553,7 @@ try {
   const page = await signedIn("/");
   const html = await page.text();
   assert.equal(page.status, 200, html);
-  assert.equal(page.headers.get("cache-control"), "no-store, no-transform");
+  assert.equal(page.headers.get("cache-control"), "no-store");
   const nonce = /script-src 'nonce-([A-Za-z0-9+/=]{24})' 'strict-dynamic'/.exec(
     page.headers.get("content-security-policy"),
   )?.[1];
@@ -595,7 +595,7 @@ try {
   );
   const missing = await signedIn("/assets/missing.js");
   assert.equal(missing.status, 404);
-  assert.equal(missing.headers.get("cache-control"), "no-store, no-transform");
+  assert.equal(missing.headers.get("cache-control"), "no-store");
   await missing.arrayBuffer();
   const navigation = await signedIn("/api/web/fn/synthetic");
   assert.equal(navigation.status, 403);
