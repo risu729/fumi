@@ -29,12 +29,12 @@ stricter than decision 6 of the ADR as accepted; see its
    no cross-device stem may appear in the subject, the text of the HTML part (with the
    `alt`, `aria-label`, `title` and `value` of its elements) or the text part
    (`SIGN_IN_CROSS_DEVICE_STEMS`: device, browser, computer, new, another or other
-   phone, new location, approve, "was this you", "is this you", "this is you", "this was
-   you", "it was you", "was it you", "is it you", "was that you", "is that you", "are
-   you trying", "someone is trying", `デバイス`, `端末`, `ブラウザ`, `スマートフォン`,
-   `パソコン`, `承認`, `あなたによる`, `お客様による`), compared as in rule 6. Otherwise
-   the mail has no sign-in links. This is checked last, only for a mail that would offer
-   a link.
+   phone, new location, smart TV, your TV, tablet, approve, "was this you", "is this
+   you", "this is you", "this was you", "it was you", "was it you", "is it you", "was
+   that you", "is that you", "are you trying", "someone is trying", `デバイス`, `端末`,
+   `ブラウザ`, `スマートフォン`, `パソコン`, `テレビ`, `タブレット`, `承認`,
+   `あなたによる`, `お客様による`), compared as in rule 6. Otherwise the mail has no
+   sign-in links. This is checked last, only for a mail that would offer a link.
 3. **Destination.** After normalization (userinfo and fragment dropped, as in
    [link downloads](link-downloads.md)): `https:`, no port other than 443, a host that
    the link policy's `isBlockedHostname` accepts, and at most 2,048 characters.
@@ -88,7 +88,10 @@ stricter than decision 6 of the ADR as accepted; see its
      it.", "If you did not try to sign in to Example.com, please disregard this email.",
      `お心当たりがない場合は、このメールを破棄してください。` (owner, 2026-12-11 16:18
      UTC). Only the whole notice goes, and only when it says to ignore, disregard or
-     delete the mail itself: "If you didn't request this, reset your password" or "If
+     delete the mail itself, with any apostrophe form (`'`, U+2018, U+2019, U+02BC,
+     `&rsquo;`, `&#8217;`, ...) and across the context lines of a text part (a notice
+     wrapped past the one line read after a text URL still refuses it): "If you didn't
+     request this, reset your password" or "If
      you didn't request this, [Sign in]" still refuse the link.
    - A random token spells a stem only rarely (about 0.1% of 32-character tokens); such
      a link is then not offered.

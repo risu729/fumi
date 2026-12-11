@@ -404,6 +404,50 @@ describe("sign-in links (ADR 0014)", () => {
     expect(html(layout.replace("URL", url))).toEqual([{ url, host: "app.example.com" }]);
   });
   it.each([
+    "'",
+    String.fromCodePoint(0x2019),
+    String.fromCodePoint(0x2018),
+    "&rsquo;",
+    "&#8217;",
+    "&#x2019;",
+    "&#39;",
+    "&apos;",
+  ])("reads the notice with the apostrophe %s", (apostrophe) => {
+    const url = `https://app.example.com/login/${token}`;
+    expect(
+      html(
+        `<p><a href="${url}">Sign in</a></p><p>If you didn${apostrophe}t request this email, you can safely ignore it.</p>`,
+      ),
+    ).toEqual([{ url, host: "app.example.com" }]);
+  });
+  it("reads a notice wrapped over lines of the text part", () => {
+    const url = `https://app.example.com/login/${token}`;
+    // Only the nearest line after a text URL is read, so a notice wrapped past it still
+    // refuses the link (and its hyperlink): a false refusal, on the safe side.
+    expect(
+      extractSignInLinks("Sign in to Example", {
+        html: `<a href="${url}">Sign in</a>`,
+        text: `Sign in: ${url}\n\nIf you didn't request this email, you can safely\nignore it.\n`,
+      }),
+    ).toEqual([]);
+    expect(
+      text(`If you didn't request this email,\nyou can safely ignore it.\nSign in: ${url}\n`),
+    ).toEqual([{ url, host: "app.example.com" }]);
+  });
+  it.each([
+    "Finish signing in on your TV.",
+    "Continue on your smart TV.",
+    "Finish signing in on your tablet.",
+    "テレビでログインを完了してください。",
+  ])("offers no link in a mail about signing in elsewhere: %s", (line) => {
+    const url = `https://app.example.com/login/${token}`;
+    expect(
+      html(
+        `<p>${line} If you didn't try to sign in, ignore this email.</p><p><a href="${url}">Sign in</a></p>`,
+      ),
+    ).toEqual([]);
+  });
+  it.each([
     `<p>If you didn't request this, reset your password.</p><p><a href="URL">Sign in</a></p>`,
     `<p>If you didn't request this, ignore it and lock your account.</p><a href="URL">Sign in</a>`,
     `<p>If you didn't request this, ignore this. Not you? <a href="URL">Sign in</a></p>`,

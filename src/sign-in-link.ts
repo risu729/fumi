@@ -199,6 +199,9 @@ export const SIGN_IN_CROSS_DEVICE_STEMS = [
   "anotherphone",
   "otherphone",
   "newlocation",
+  "smarttv",
+  "yourtv",
+  "tablet",
   "approv",
   "wasthisyou",
   "isthisyou",
@@ -216,6 +219,8 @@ export const SIGN_IN_CROSS_DEVICE_STEMS = [
   "ブラウザ",
   "スマートフォン",
   "パソコン",
+  "テレビ",
+  "タブレット",
   "承認",
   "あなたによる",
   "お客様による",
@@ -231,7 +236,10 @@ const ALL_STEMS = [...SIGN_IN_ACTION_STEMS, ...SIGN_IN_IDENTITY_STEMS];
  * to ignore, disregard or delete the mail itself: "If you didn't request this, reset
  * your password" or "If you didn't try to sign in, [Sign in]" still refuse the link.
  */
-const APOSTROPHE = String.raw`(?:[''ʼ]|&rsquo;|&#0*39;|&#x0*27;)`;
+/** An apostrophe as the text around a link may hold it: ASCII, U+2018, U+2019, U+02BC
+ * (built from code points: the formatter rewrites escapes as literal characters), or a
+ * reference left literal. */
+const APOSTROPHE = `(?:['${String.fromCodePoint(0x2018, 0x2019, 0x02bc)}]|&[lr]squo;|&apos;|&#0*39;|&#x0*27;|&#0*821[67];|&#x0*201[89];)`;
 const IGNORE_NOTICES = [
   new RegExp(
     String.raw`\bif\s+you\s+(?:didn${APOSTROPHE}?t|did\s+not)\s+(?:request|ask\s+for|make|initiate|try\s+to\s+(?:sign|log)\s*in(?:\s+to\s+([\p{L}\p{N}]+(?:[.-][\p{L}\p{N}]+){0,5}))?)` +
@@ -535,7 +543,15 @@ export function extractSignInLinks(
     for (const link of textLinks(body.text)) {
       const kept = consider(link.href, () => {
         const read = link.labels();
-        return read && { own: [read.own], images: [], context: [...read.before, ...read.after] };
+        // The lines before it in reading order, and the one after, each joined, so that a
+        // notice wrapped over two lines is read whole.
+        return (
+          read && {
+            own: [read.own],
+            images: [],
+            context: [read.before.toReversed().join("\n"), read.after.join("\n")],
+          }
+        );
       });
       if (!kept) return [];
     }

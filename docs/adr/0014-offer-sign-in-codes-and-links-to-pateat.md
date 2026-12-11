@@ -252,6 +252,10 @@ other senders together. The rule changes, still with fixed rules and no model:
   when it says to ignore, disregard or delete the mail itself; "If you didn't request
   this, reset your password", "Not you?" or "If you didn't try to sign in, [Sign in]"
   still refuse it.
+- **Signing in elsewhere.** With the notice no longer refusing a link, "If you didn't
+  try to sign in, ignore this email." beside an approval link for a TV or tablet would
+  pass, so smart TV, your TV, tablet, `テレビ` and `タブレット` join the cross-device
+  words (agent addition from review).
 
 Measured with an approximation of the rule over the 557 live mails of the period whose
 subject has sign-in, link or code wording: 7 mails offered a link before, 17 after (the
