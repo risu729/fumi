@@ -73,6 +73,25 @@ async function run(incoming: ForwardableEmailMessage, bindings = env) {
   }
 }
 
+/** The `ingest` log line; background lines (an owner offer, processing) may come first. */
+function ingestLine(log: { mock: { calls: unknown[][] } }): Record<string, string> {
+  const line = log.mock.calls
+    .map((call) => JSON.parse(String(call[0])) as Record<string, string>)
+    .find((entry) => entry["event"] === "ingest");
+  if (!line) throw new Error("Missing ingest log line");
+  return line;
+}
+
+/** Only the original's write fails, so the receipt keeps the forward's outcome. */
+function failRawWrite() {
+  const put = env.MAIL_ARCHIVE.put.bind(env.MAIL_ARCHIVE);
+  vi.spyOn(env.MAIL_ARCHIVE, "put").mockImplementation((key, value, options) =>
+    key.endsWith("/raw.eml")
+      ? Promise.reject(new Error("private raw diagnostic"))
+      : put(key, value, options),
+  );
+}
+
 async function objects() {
   return (await env.MAIL_ARCHIVE.list()).objects;
 }
@@ -127,7 +146,7 @@ describe("archive and forward ingress in workerd", () => {
     await run(incoming, { ...env, INGRESS_MODE: "archive-only" });
     expect(incoming.setReject).toHaveBeenCalledExactlyOnceWith("Message could not be stored");
     expect(incoming.forward).not.toHaveBeenCalled();
-    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+    expect(ingestLine(log)).toMatchObject({
       archive: "failed",
       forward: "skipped",
       receipt: "failed",
@@ -182,7 +201,7 @@ describe("archive and forward ingress in workerd", () => {
     incoming.headers.set("FUMI_INGRESS_MODE", "archive-only");
     await run(incoming);
     expect(incoming.forward).toHaveBeenCalledOnce();
-    expect((await receipts())[0]?.schemaVersion).toBe(1);
+    expect((await receipts())[0]?.schemaVersion).toBe(5);
   });
 
   it("rejects invalid runtime mode instead of silently accepting or forwarding", async () => {
@@ -262,7 +281,10 @@ describe("archive and forward ingress in workerd", () => {
     await run(incoming);
     const receipt = (await receipts())[0];
     expect(receipt?.envelope).toEqual({ from: incoming.from, to: incoming.to });
-    expect(receipt?.forward.status).toBe("forwarded");
+    expect(receipt).toMatchObject({
+      schemaVersion: 5,
+      forward: { status: "skipped", reason: "not_awaited" },
+    });
     if (receipt?.archive.status !== "stored") throw new Error("Expected stored fixture");
     const raw = await env.MAIL_ARCHIVE.get(receipt.archive.key);
     expect(new Uint8Array(await raw!.arrayBuffer())).toEqual(mime);
@@ -344,8 +366,8 @@ describe("archive and forward ingress in workerd", () => {
     },
   );
 
-  it("accepts a stored message whose forward failed and records the failed outcome", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  it("accepts a stored message whose forward failed and logs the failed outcome", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const incoming = message();
     incoming.forward.mockRejectedValue(new Error("private SMTP diagnostic"));
     // Gmail forwarding is optional: a stored original never asks the sender to retry.
@@ -353,8 +375,80 @@ describe("archive and forward ingress in workerd", () => {
     expect(incoming.setReject).not.toHaveBeenCalled();
     const receipt = (await receipts())[0];
     expect(receipt?.archive.status).toBe("stored");
-    expect(receipt?.schemaVersion).toBe(1);
-    expect(receipt?.forward).toEqual({ status: "failed", code: "forward_failed" });
+    // The receipt did not wait for the forward (owner, 2026-12-11): the log keeps it.
+    expect(receipt?.schemaVersion).toBe(5);
+    expect(ingestLine(log)).toEqual({
+      event: "ingest",
+      ingestId: receipt?.ingestId,
+      archive: "stored",
+      forward: "failed",
+      receiptForward: "not_awaited",
+      forwardCode: "forward_failed",
+      receipt: "stored",
+    });
+  });
+
+  it("logs a classified rejection of a stored original without provider text", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const incoming = message();
+    incoming.forward.mockRejectedValue(
+      new Error("550 5.7.1 private-recipient@example.invalid rejected"),
+    );
+    await run(incoming);
+    const receipt = (await receipts())[0]!;
+    expect(receipt.schemaVersion).toBe(5);
+    expect(ingestLine(log)).toEqual({
+      event: "ingest",
+      ingestId: receipt.ingestId,
+      archive: "stored",
+      forward: "failed",
+      receiptForward: "not_awaited",
+      forwardCode: "rejected_permanent",
+      smtpStatus: "5.7.1",
+      receipt: "stored",
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private-recipient");
+  });
+
+  it("writes the receipt and starts processing before the forward settles", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const incoming = message();
+    let settle = () => {};
+    incoming.forward.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          settle = () => resolve({ messageId: "synthetic-forward-id" });
+        }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const catalog = vi.spyOn(env.MAIL_CATALOG, "withSession");
+    const ctx = createExecutionContext();
+    const handled = worker.email(incoming, env, ctx);
+    // The receipt is written and processing requested while Gmail has not answered.
+    await vi.waitFor(async () => expect(await receipts()).toHaveLength(1));
+    const [receipt] = await receipts();
+    expect(receipt).toMatchObject({
+      schemaVersion: 5,
+      archive: { status: "stored" },
+      forward: { status: "skipped", reason: "not_awaited" },
+    });
+    // Processing (afterStore) reaches the catalog while the forward is still pending.
+    await vi.waitFor(() => expect(catalog).toHaveBeenCalled());
+    expect(log.mock.calls.flat().some((line) => String(line).includes('"ingest"'))).toBe(false);
+    // The email event itself still waits for the forward and then logs its outcome.
+    settle();
+    await handled;
+    await waitOnExecutionContext(ctx);
+    expect(
+      log.mock.calls.flat().map((line) => JSON.parse(String(line)) as Record<string, string>),
+    ).toContainEqual({
+      event: "ingest",
+      ingestId: receipt?.ingestId,
+      archive: "stored",
+      forward: "forwarded",
+      receiptForward: "not_awaited",
+      receipt: "stored",
+    });
   });
 
   it.each([
@@ -377,12 +471,19 @@ describe("archive and forward ingress in workerd", () => {
       const incoming = message();
       const bindings: Env = { ...env };
       if (error === "no-target") delete bindings.FORWARD_TO;
-      else if (error) incoming.forward.mockRejectedValue(error);
-      await run(incoming, bindings);
+      else {
+        // A forward outcome stays in the receipt only when the original was not stored
+        // (a stored one gets v5) or the destination is invalid.
+        failRawWrite();
+        if (error) incoming.forward.mockRejectedValue(error);
+      }
+      const handled = run(incoming, bindings);
+      if (error && error !== "no-target")
+        await expect(handled).rejects.toThrow("Forwarding did not complete");
+      else await handled;
       const [stored] = (await objects()).filter((object) => object.key.endsWith("/receipt.json"));
       const text = await (await env.MAIL_ARCHIVE.get(stored!.key))!.text();
       const receipt = JSON.parse(text) as Receipt;
-      if (receipt.archive.status !== "stored") throw new Error("Missing synthetic raw");
       // The key order and fields are those of the receipt written before forward reasons existed.
       expect(text).toBe(
         JSON.stringify({
@@ -390,42 +491,47 @@ describe("archive and forward ingress in workerd", () => {
           receivedAt: receipt.receivedAt,
           envelope: { from: incoming.from, to: incoming.to },
           reportedRawSize: mime.byteLength,
-          archive: {
-            status: "stored",
-            key: receipt.archive.key,
-            size: mime.byteLength,
-            sha256: receipt.archive.sha256,
-          },
+          archive:
+            receipt.archive.status === "stored"
+              ? {
+                  status: "stored",
+                  key: receipt.archive.key,
+                  size: mime.byteLength,
+                  sha256: receipt.archive.sha256,
+                }
+              : { status: "failed", code: "raw_write_failed" },
           schemaVersion: 1,
           forward,
         }),
       );
+      expect(receipt.archive.status).toBe(error === "no-target" ? "stored" : "failed");
     },
   );
 
   it("records a bounded rejection reason without provider text in the receipt or log", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    failRawWrite();
     const incoming = message();
     incoming.forward.mockRejectedValue(
       new Error(
         "550 5.7.1 private-recipient@example.invalid rejected <private-id@example.invalid>",
       ),
     );
-    await run(incoming);
+    await expect(run(incoming)).rejects.toThrow("Forwarding did not complete");
     const receipt = (await receipts())[0]!;
     expect(receipt).toMatchObject({
       schemaVersion: 3,
-      archive: { status: "stored" },
+      archive: { status: "failed" },
       forward: { status: "failed", code: "rejected_permanent", smtpStatus: "5.7.1" },
     });
     expect(parseReceipt(receipt)).toEqual(receipt);
     for (const secret of ["private-recipient", "private-id", "rejected <"])
       expect(JSON.stringify(receipt)).not.toContain(secret);
-    const entry: Record<string, string> = JSON.parse(String(log.mock.calls[0]?.[0]));
+    const entry: Record<string, string> = ingestLine(log);
     expect(entry).toEqual({
       event: "ingest",
       ingestId: receipt.ingestId,
-      archive: "stored",
+      archive: "failed",
       forward: "failed",
       forwardCode: "rejected_permanent",
       smtpStatus: "5.7.1",
@@ -444,17 +550,19 @@ describe("archive and forward ingress in workerd", () => {
     ["rejected timeout@example.com", 1, { code: "forward_failed" }],
   ] as const)("records %s with receipt v%i", async (text, schemaVersion, reason) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // An unstored original keeps the forward outcome in its receipt.
+    failRawWrite();
     const incoming = message();
     incoming.forward.mockRejectedValue(new Error(text));
-    await run(incoming);
+    await expect(run(incoming)).rejects.toThrow("Forwarding did not complete");
     const receipt = (await receipts())[0]!;
     expect(receipt.schemaVersion).toBe(schemaVersion);
     expect(receipt.forward).toEqual({ status: "failed", ...reason });
     expect(parseReceipt(receipt)).toEqual(receipt);
-    const entry: Record<string, string> = JSON.parse(String(log.mock.calls[0]?.[0]));
+    const entry: Record<string, string> = ingestLine(log);
     expect(entry).toMatchObject({ forward: "failed", forwardCode: reason.code });
     expect("smtpStatus" in entry).toBe("smtpStatus" in reason);
-    expect(String(log.mock.calls[0]?.[0])).not.toContain(text);
+    expect(JSON.stringify(ingestLine(log))).not.toContain(text);
   });
 
   it("surfaces combined failures without payload or exception data in logs", async () => {
@@ -463,7 +571,7 @@ describe("archive and forward ingress in workerd", () => {
     const incoming = message();
     incoming.forward.mockRejectedValue(new Error("private SMTP diagnostic"));
     await expect(run(incoming)).rejects.toThrow("Forwarding did not complete");
-    const entry: Record<string, string> = JSON.parse(String(log.mock.calls[0]?.[0]));
+    const entry: Record<string, string> = ingestLine(log);
     expect(Object.keys(entry).sort()).toEqual([
       "archive",
       "event",
@@ -601,7 +709,7 @@ describe("archive and forward ingress in workerd", () => {
       schemaVersion: 1,
       forward: { status: "failed", code: "invalid_target" },
     });
-    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+    expect(ingestLine(log)).toMatchObject({
       forwardCode: "invalid_target",
     });
   });

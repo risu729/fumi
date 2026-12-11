@@ -109,7 +109,8 @@ come from the retained receipt snapshot
 before reasons existed show `forward_failed` and `null`. Pass an `id` to `read_email`
 for the message itself.
 
-`recovery` is `recovered` when a later ingress row in the window was forwarded, its
+`recovery` is `recovered` when a later ingress row in the window was forwarded (a v5
+row never is, so new failures are rarely marked recovered), its
 current MIME extraction has the same `Message-ID` header and its receipt has the same
 envelope sender (`envelope.from`); `recovered_by` names the earliest such row. It is
 `unrecovered` when the failed row has a usable Message-ID and no such row exists, and
@@ -144,4 +145,7 @@ migration; the 1,000-row window bounds its cost. Matching is deliberately narrow
   not seen, so the failure stays `unrecovered` until that retry is extracted.
 
 Treat `receipt_forward_failures_unrecovered` and `recovery_unknown` as the messages
-to check in Gmail.
+to check in Gmail. Since 2026-12-11 a stored original gets a v5 receipt that does not
+hold the forward's outcome, so this list holds only forwards whose original was not
+stored, `invalid_target`, and older mail; other failures are in the `ingest` log line
+([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)).

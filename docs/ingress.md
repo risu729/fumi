@@ -25,9 +25,11 @@ before recovery; never blindly forward every archived message again.
 A failed forward of a stored original does not fail the email event (owner decision,
 2026-11-23 17:53 UTC: Gmail forwarding is optional and the copy in fumi is enough,
 "gmailへの転送は必須じゃないので、fumiにあればいいよ"). The handler returns normally, so
-Email Routing accepts the message and the sender does not retry; the receipt and the log
-keep the failure and its [reason](#forward-failure-reasons), and
-[health](archive-health.md#failed-forwards-and-retry-recovery) lists it. This includes
+Email Routing accepts the message and the sender does not retry; the log keeps the
+failure and its [reason](#forward-failure-reasons). Until 2026-12-11 the receipt kept it
+too and [health](archive-health.md#failed-forwards-and-retry-recovery) listed it; since
+then a stored original's receipt does not wait for the forward
+([v5](#receipts-written-before-the-forward-settles-v5)). This includes
 `invalid_target`: a missing or unsafe `FORWARD_TO` no longer makes senders retry while
 the configuration is fixed. The handler still throws "Forwarding did not complete" when
 the forward failed and either the original or its receipt was not stored, so the
@@ -78,8 +80,9 @@ a timeout word: `421 4.4.2 connection timed out` gives `rejected_temporary` with
 `4.4.2`. The destination check keeps its own `invalid_target` code, which also covers
 the forwarding-loop guard.
 
-The receipt keeps the oldest version that can hold the outcome. Success,
-`invalid_target` and an unclassified `forward_failed` stay unchanged v1 receipts.
+A receipt that holds the outcome (an unstored original, `invalid_target`, and all mail
+before v5) keeps the oldest version that can hold it. Success, `invalid_target` and an
+unclassified `forward_failed` stay unchanged v1 receipts.
 A classified failure is a v3 receipt, and a v3 receipt with `forward_failed` and no
 `smtpStatus` is invalid because that outcome is always v1:
 
@@ -95,12 +98,14 @@ sender and the routing envelope until a v3-capable version is deployed again and
 reconciler rescans them. Nothing is lost. Receipts written
 before this change have no class: their `forward_failed` and missing `smtpStatus`
 mean unknown, not a confirmed rejection. The `ingest` log line adds `forwardCode`
-and, when present, `smtpStatus` for a failed forward, and nothing else.
+and, when present, `smtpStatus` for a failed forward, plus `receiptForward` for a v5
+receipt, and nothing else.
 
 ### Receipts written before the forward settles (v5)
 
-Status (2026-12-11): readers accept v5; the handler does not write it yet. The writer
-ships one deploy later, so a rollback never meets a v5 receipt it cannot read.
+Status (2026-12-11): readers accept v5 since
+[fumi#391](https://github.com/risu729/fumi/pull/391), deployed before the handler began
+writing it, so a rollback never meets a v5 receipt it cannot read.
 
 The owner decided on 2026-12-11 that the Gmail copy is now only a backup and that
 whether a forward completed matters little: its outcome may be logged afterwards (16:33
@@ -108,9 +113,11 @@ UTC, "gmail転送は気にしなくていいんじゃないか。成功、失敗
 16:35 UTC,
 "gmailへの転送はもう基本アーカイブというかメールのコピーをgmailにも残す目的でしかないので重要度を下げていい。完了したかどうかそんな重要でもない").
 Waiting for the forward delayed every later step by about 4.5 s (median of 61 live
-mails, up to 11.9 s). In forwarding mode the handler will write the receipt right after
-the original is stored, start processing, and log the forward's outcome once it settles.
-That receipt is v5:
+mails, up to 11.9 s). In forwarding mode the handler starts the forward, stores the
+original, and as soon as it is stored writes the receipt and starts processing (the
+owner offer and the Workflow) without waiting for Gmail. The email event still waits for
+the forward, then logs its outcome on the `ingest` line, which adds
+`"receiptForward": "not_awaited"`. That receipt is v5:
 
 ```json
 {"schemaVersion": 5, "forward": {"status": "skipped", "reason": "not_awaited"}}
@@ -120,9 +127,11 @@ Its other fields are those of v1, and the catalog stores `forward_status='skippe
 `skipped` here does not mean the forward was left out: the mail was forwarded and the
 outcome is only in the log. [Health](archive-health.md) counts these receipts as
 `receipt_forward_not_recorded`, apart from `receipt_forward_skipped`.
-`invalid_target` is decided before any forward starts, so it keeps its v1 failed
-receipt. This replaces, for v5 mail, the 2026-11-23 rule above that the receipt keeps
-every forward failure.
+Two cases still wait for the forward and keep its outcome in a v1 or v3 receipt: an
+original that was not stored (the receipt is then the only record, and the retry rule
+above needs it) and `invalid_target`, which is decided before any forward starts. This
+replaces, for v5 mail, the 2026-11-23 rule above that the receipt keeps every forward
+failure; the sender-retry rule itself is unchanged.
 
 The handler accepts at most the Email Routing limit of 25 MiB. It reads bytes
 without MIME decoding or text re-encoding, enforces the actual byte count as well

@@ -30,20 +30,20 @@ both versions under the same ten-job limit.
 
 ## Execution and repair
 
-After forwarding and R2 writes settle, the Email handler schedules a background
-start using `waitUntil`. Neither D1 nor Workflows changes the forwarding result.
-This best-effort start is not the durable recovery mechanism: the existing R2
-sweep discovers raw-only and receipt-only sources if invocation time runs out.
-Every scheduled invocation also discovers up to 10 catalog sources without jobs
-(among sources added since the last clean pass, and across the whole catalog at the
-[scan cadence](#scheduled-scan-cadence)) and checks up to 10 due jobs. A failed scan
-does not suppress repair of known jobs.
-More generally, every stage of the scheduled handler, from the archive sweep through
-outbound delivery-event reconciliation and MCP Events delivery, is isolated: a failed
-stage logs only its event name and a fixed status, later stages still run, and the
-run is reported failed.
-Failed dispatches move behind other due jobs before remote calls, with a five-minute
-check interval. These bounds are for the small live archive, not bulk import: the
+Once the original and receipt writes settle, the Email handler schedules a background
+start using `waitUntil`; in forwarding mode it does not wait for the Gmail forward first
+([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). Neither D1
+nor Workflows changes the forwarding result. This best-effort start is not the durable
+recovery mechanism: the existing R2 sweep discovers raw-only and receipt-only sources if
+invocation time runs out. Every scheduled invocation also discovers up to 10 catalog
+sources without jobs (among sources added since the last clean pass, and across the
+whole catalog at the [scan cadence](#scheduled-scan-cadence)) and checks up to 10 due
+jobs. A failed scan does not suppress repair of known jobs. More generally, every stage
+of the scheduled handler, from the archive sweep through outbound delivery-event
+reconciliation and MCP Events delivery, is isolated: a failed stage logs only its event
+name and a fixed status, later stages still run, and the run is reported failed. Failed
+dispatches move behind other due jobs before remote calls, with a five-minute check
+interval. These bounds are for the small live archive, not bulk import: the
 [Takeout import](gmail-import.md#google-takeout-transport) starts its own jobs in
 batches of up to 100 (`dispatchProcessingJobs`), and each of its steps first starts up
 to 100 due jobs that were never started (`dispatchDueProcessingJobs`), so leftovers do

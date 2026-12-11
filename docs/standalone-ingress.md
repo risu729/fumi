@@ -68,8 +68,11 @@ mode treats a D1/Workflow result as proof of SMTP delivery.
 
 ## Evidence and schema compatibility
 
-Forwarding mode continues writing the unchanged v1 receipt, except that a classified
-forwarding failure writes v3 (see
+Forwarding mode writes v5 once the original is stored, without waiting for the
+forward
+([receipts written before the forward settles](ingress.md#receipts-written-before-the-forward-settles-v5)).
+When the original was not stored or the destination is invalid it writes v1, or v3
+for a classified forwarding failure (see
 [forward failure reasons](ingress.md#forward-failure-reasons)). Standalone mode writes
 v2 with `forward: {status: "skipped", reason: "archive_only"}`. The raw object format,
 checksum and `ingress-v1` source identity are unchanged; forwarding-mode raw metadata is

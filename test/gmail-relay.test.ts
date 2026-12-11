@@ -445,7 +445,7 @@ describe("Gmail relay ingress in workerd", () => {
     const incoming = message(relayed(original, [ingestId]), "sender@example.invalid");
     await run(incoming);
     expect(incoming.forward).toHaveBeenCalledOnce();
-    expect((await receipts()).map((receipt) => receipt.schemaVersion)).toEqual([1]);
+    expect((await receipts()).map((receipt) => receipt.schemaVersion)).toEqual([5]);
     expect(await relayRows()).toEqual([]);
   });
 
