@@ -264,6 +264,29 @@ export interface CleanMail {
 }
 
 /**
+ * The indexes of the image parts the mail's frame shows by `cid:`: the parts the cleaned
+ * document loads from fumi's inline route, read from its output as the frame gets it. The
+ * mail page does not list these again as attachments (owner, 2026-12-11 17:05 UTC). No
+ * host is given: fumi's own host decides only which links and remote images stay, and
+ * neither is read here. Throws as `cleanMailHtml` does.
+ */
+export async function partsShownInFrame(
+  html: string,
+  mailId: string,
+  inline: ReadonlyMap<string, number>,
+): Promise<Set<number>> {
+  const shown = new Set<number>();
+  if (inline.size === 0) return shown;
+  const { document } = await cleanMailHtml(html, "", mailId, inline);
+  const prefix = mailInlinePrefix(mailId);
+  for (let at = document.indexOf(prefix); at !== -1; at = document.indexOf(prefix, at + 1)) {
+    const index = /^\d+/.exec(document.slice(at + prefix.length, at + prefix.length + 8));
+    if (index) shown.add(Number(index[0]));
+  }
+  return shown;
+}
+
+/**
  * The mail's HTML with only allowed elements and attributes, and the remote images it
  * names. `ownHost` is the host of fumi's own origin, whose links are removed: a
  * navigation from the frame counts as same-origin. `mailId` names the mail in its image

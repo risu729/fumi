@@ -1335,31 +1335,39 @@ export async function readMailSender(
  * cannot be cleaned: the text part, or else the HTML read as text. Null while no
  * current extraction exists, the mail has no HTML part or its stored part is missing.
  */
-export async function readMailHtml(env: MailReadEnvironment, principal: MailPrincipal, id: string) {
+export async function readMailHtml(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  { withImagePartsOnly = false } = {},
+) {
   requireRead(principal);
   const row = await mailRow(env, id);
   if (!extractionCurrent(row) || !row.body_html_key) return null;
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
+  /** Image parts by Content-ID without its angle brackets, for `cid:` images. */
+  // A Content-ID names the first part that has it, as mail clients resolve it; that
+  // part is shown only when it is one fumi serves.
+  const inline = new Map(
+    [
+      ...entries
+        .filter((entry) => typeof entry.contentId === "string" && entry.contentId !== "")
+        .reduce((parts, entry) => {
+          const contentId = entry.contentId!.replace(/^<(.*)>$/s, "$1");
+          if (!parts.has(contentId)) parts.set(contentId, entry);
+          return parts;
+        }, new Map<string, Attachment>()),
+    ]
+      .filter(([, entry]) => servableInlinePart(entry))
+      .map(([contentId, entry]) => [contentId, entry.index] as const),
+  );
+  // For the parts the frame shows: none to show, nothing to read.
+  if (withImagePartsOnly && inline.size === 0) return null;
   const html = await objectPrefix(env.MAIL_ARCHIVE, row.body_html_key, MAIL_PAGE_LIMITS.frameBytes);
   if (html === null) return null;
-  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   return {
     html: html.text,
-    /** Image parts by Content-ID without its angle brackets, for `cid:` images. */
-    // A Content-ID names the first part that has it, as mail clients resolve it; that
-    // part is shown only when it is one fumi serves.
-    inline: new Map(
-      [
-        ...entries
-          .filter((entry) => typeof entry.contentId === "string" && entry.contentId !== "")
-          .reduce((parts, entry) => {
-            const contentId = entry.contentId!.replace(/^<(.*)>$/s, "$1");
-            if (!parts.has(contentId)) parts.set(contentId, entry);
-            return parts;
-          }, new Map<string, Attachment>()),
-      ]
-        .filter(([, entry]) => servableInlinePart(entry))
-        .map(([contentId, entry]) => [contentId, entry.index] as const),
-    ),
+    inline,
     text: async () => {
       const part = row.body_text_key
         ? await objectPrefix(env.MAIL_ARCHIVE, row.body_text_key, MAIL_PAGE_LIMITS.textBytes)

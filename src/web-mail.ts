@@ -5,11 +5,13 @@ import { searchMailContent } from "./content-search.ts";
 import { readRuleLabels } from "./routing-dispatch-config.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { cleanFileName } from "./mail-download.ts";
+import { partsShownInFrame } from "./mail-html.ts";
 import { readMailHandling } from "./mail-handling.ts";
 import {
   listLiveMail,
   MailReadError,
   type MailReadEnvironment,
+  readMailHtml,
   readMailPage,
   readMailRows,
   readMailSender,
@@ -257,15 +259,23 @@ async function read(
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let mail: Awaited<ReturnType<typeof readMailPage>>;
   let labels: Map<string, string>;
+  let html: Awaited<ReturnType<typeof readMailHtml>>;
   try {
-    [mail, labels] = await Promise.all([
+    [mail, labels, html] = await Promise.all([
       readMailPage(env, principal, id),
       readRuleLabels(env.MAIL_ARCHIVE),
+      readMailHtml(env, principal, id, { withImagePartsOnly: true }),
     ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };
     throw error;
   }
+  // The images the frame shows from the mail's own parts are not listed again (owner,
+  // 2026-12-11 17:05 UTC). HTML the cleaner cannot read shows as text, without them.
+  const inFrame =
+    html && MAIL_ID.test(mail.id)
+      ? await partsShownInFrame(html.html, mail.id, html.inline).catch(() => new Set<number>())
+      : new Set<number>();
   const metadata = v.parse(metadataSchema, mail.metadata);
   return {
     status: "ready",
@@ -280,7 +290,7 @@ async function read(
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
       body: mail.body,
       html: mail.html,
-      attachments: mail.attachments.map((entry) => {
+      attachments: mail.attachments.flatMap((entry) => {
         const {
           index,
           image,
@@ -289,6 +299,7 @@ async function read(
           mime_type: type,
           size,
         } = v.parse(attachmentSchema, entry);
+        if (index !== null && inFrame.has(index)) return [];
         const path = index === null || !MAIL_ID.test(mail.id) ? null : `/api/web/mail/${mail.id}`;
         return {
           // As it is saved: no direction marks that would show another extension.
