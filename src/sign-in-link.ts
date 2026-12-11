@@ -33,7 +33,8 @@ export const SIGN_IN_LINK_LIMITS = {
   urlLength: 2048,
   /** Shortest run of letters, digits, `-` and `_` that counts as a token. */
   tokenLength: 16,
-  /** Characters of the HTML part and of the text part examined. */
+  /** Longest HTML part and text part, in characters. A mail with a longer one offers no
+   * link. */
   bodyCharacters: 512 * 1024,
 } as const;
 
@@ -159,11 +160,51 @@ export const SIGN_IN_IDENTITY_STEMS = [
 ] as const;
 const ALL_STEMS = [...SIGN_IN_ACTION_STEMS, ...SIGN_IN_IDENTITY_STEMS];
 
+/** Cyrillic and Greek letters that look like Latin ones, read as those. */
+const HOMOGLYPHS: Record<string, string> = {
+  а: "a",
+  в: "b",
+  е: "e",
+  ё: "e",
+  к: "k",
+  м: "m",
+  н: "h",
+  о: "o",
+  р: "p",
+  с: "c",
+  т: "t",
+  у: "y",
+  х: "x",
+  ѕ: "s",
+  і: "i",
+  ї: "i",
+  ј: "j",
+  ԁ: "d",
+  ԛ: "q",
+  ԝ: "w",
+  ь: "b",
+  α: "a",
+  β: "b",
+  ε: "e",
+  η: "n",
+  ι: "i",
+  κ: "k",
+  ν: "v",
+  ο: "o",
+  ρ: "p",
+  τ: "t",
+  υ: "u",
+  χ: "x",
+  ω: "w",
+};
+const HOMOGLYPH = new RegExp(`[${Object.keys(HOMOGLYPHS).join("")}]`, "giu");
+
 /** NFKD without Latin diacritics, then NFKC, lowercase, and only `a-z`, `0-9`, kana and
  * CJK ideographs kept, so separators and accents cannot split a word: "This wasn't me"
  * becomes `thiswasntme`. */
 function compact(value: string): string {
   return value
+    .replace(HOMOGLYPH, (character) => HOMOGLYPHS[character.toLowerCase()] ?? character)
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/gu, "")
     .normalize("NFKC")
@@ -186,6 +227,9 @@ const LEGACY_NAMES = (
 const BIDI_CONTROL = /[\u202a-\u202e\u2066-\u2069]/u;
 /** A named character reference left literal. */
 const LITERAL_REFERENCE = /&[A-Za-z][A-Za-z0-9]{0,31};?/gu;
+/** A named reference read as its first letter, as most letter references are named
+ * (`&eacute;`, `&fopf;`, `&Rscr;`). */
+const NAMED_LETTER = /&([A-Za-z])[A-Za-z0-9]{0,31};/gu;
 /** The HTML legacy references, which text decodes without a semicolon even before a
  * letter: a browser shows `Fr&shyeeze` as "Freeze". Longest first, as HTML reads the
  * longest name that fits. */
@@ -200,6 +244,7 @@ function excluded(value: string, stems: readonly string[] = ALL_STEMS): boolean 
     value,
     value.replace(LITERAL_REFERENCE, ""),
     value.replace(LEGACY_REFERENCE, ""),
+    value.replace(NAMED_LETTER, "$1"),
   ]) {
     const compacted = compact(form);
     if (stems.some((stem) => compacted.includes(stem))) return true;
@@ -241,16 +286,22 @@ function hasToken(value: string): boolean {
 interface Labels {
   /** An anchor's text and attributes, or the rest of a text URL's line. */
   own: string[];
+  /** Image file names inside an anchor, refused on any stem. */
+  images: string[];
   /** For a text URL, the nearest non-empty line above it, read as a heading ("Log in:"). */
   heading: string | null;
   /** Text around the link, refused on an action stem: for a hyperlink up to 200
-   * characters before it and the rest of its sentence after it, for a text URL the two
-   * non-empty lines above and the one below. */
+   * characters before it and after it (to the next block element), for a text URL the
+   * two non-empty lines above and the one below. */
   around: string[];
   /** The sentence the link sits in, refused on any stem: for a hyperlink the clause in
    * front of it and the rest of its sentence after it, for a text URL the clause at the
    * end of the line above. */
   sentence: string[];
+  /** Text refused on any stem unless a label (or a text URL's heading) is a sign-in
+   * phrase: for a hyperlink the text before and after it, for a text URL the two lines
+   * above. "Not you? Click here" must not offer the link. */
+  nearby: string[];
 }
 
 /** How one occurrence of a URL reads: offered, not a sign-in link, or excluded (an
@@ -269,40 +320,49 @@ function named(form: string, pattern: RegExp, subject: string): boolean {
   return name !== undefined && name.length <= NAME_LENGTH && subject.includes(name);
 }
 
+/** A URL that can be offered at all: https on the default port, a public host, at most
+ * 2,048 characters, and a token in a path segment or query value. */
+function eligible(url: URL, segments: string[]): boolean {
+  return (
+    url.protocol === "https:" &&
+    url.port === "" &&
+    url.href.length <= SIGN_IN_LINK_LIMITS.urlLength &&
+    !isBlockedHostname(url.hostname) &&
+    (segments.some(hasToken) || [...url.searchParams.values()].some(hasToken))
+  );
+}
+
 function judge(url: URL, subject: string, labels: () => Labels | null): Verdict {
-  if (
-    url.protocol !== "https:" ||
-    url.port !== "" ||
-    url.href.length > SIGN_IN_LINK_LIMITS.urlLength ||
-    isBlockedHostname(url.hostname)
-  )
-    return "no";
-  const segments = url.pathname
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => percentDecodeRepeatedly(segment));
-  const query = [...url.searchParams.entries()];
-  if (!segments.some(hasToken) && !query.some(([, value]) => hasToken(value))) return "no";
   // The whole path and query, tokens included: a word glued to a token
   // (`deny-<token>`) or written beside one must not hide. A random token spells a stem
-  // only rarely, and then the link is not offered, which is the safe side.
+  // only rarely, and then the link is not offered, which is the safe side. Exclusions
+  // are read for every URL, offerable or not, so that any spelling of it refuses it.
   if (excluded(percentDecodeRepeatedly(`${url.pathname}${url.search}`.replaceAll("+", " "))))
     return "excluded";
   const read = labels();
   if (read === null) return "excluded";
-  if (read.own.some((label) => excluded(label))) return "excluded";
-  if (read.sentence.some((value) => excluded(value))) return "excluded";
+  const images = read.images.map((name) => percentDecodeRepeatedly(name));
+  if ([...read.own, ...images, ...read.sentence].some((value) => excluded(value)))
+    return "excluded";
   if (read.around.some((value) => excluded(value, SIGN_IN_ACTION_STEMS))) return "excluded";
   const own = read.own.map(labelForm);
   const isSignIn = (form: string) => SIGN_IN_LABEL.test(form) || named(form, SIGN_IN_TO, subject);
   const isNeutral = (form: string) => NEUTRAL_LABEL.test(form) || named(form, CONTINUE_TO, subject);
+  // A sign-in phrase as a label, or as the line right above a text URL ("Log in:").
+  const labelled =
+    own.some(isSignIn) || (read.heading !== null && isSignIn(labelForm(read.heading)));
+  if (!labelled && read.nearby.some((value) => excluded(value))) return "excluded";
+  const segments = url.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => percentDecodeRepeatedly(segment));
+  if (!eligible(url, segments)) return "no";
   // Every label is a sign-in phrase or neutral: "View details" beside "Sign in" is not.
   if (!own.every((form) => isSignIn(form) || isNeutral(form))) return "no";
   const neutral = own.every(isNeutral);
   const signIn =
     own.some(isSignIn) ||
-    // "Log in:" on the line above the URL.
-    (neutral && read.heading !== null && isSignIn(labelForm(read.heading))) ||
+    (neutral && labelled) ||
     (neutral && segments.some((segment) => SIGN_IN_SEGMENT.test(segment)));
   if (!signIn) return "no";
   let host = url.hostname;
@@ -311,12 +371,14 @@ function judge(url: URL, subject: string, labels: () => Labels | null): Verdict 
 }
 
 /** One key for the spellings of a URL, so that an excluded occurrence refuses all of
- * them: the hostname without a trailing dot, and the path and query percent-decoded and
- * lowercased. */
+ * them: the hostname without a trailing dot, and the path (without trailing slashes)
+ * and query percent-decoded and lowercased, whatever the scheme and port. */
 function urlKey(url: URL): string {
   let host = url.hostname;
   while (host.endsWith(".")) host = host.slice(0, -1);
-  return `${host}${percentDecodeRepeatedly(`${url.pathname}${url.search}`).toLowerCase()}`;
+  let path = url.pathname;
+  while (path.endsWith("/")) path = path.slice(0, -1);
+  return `${host}${percentDecodeRepeatedly(`${path}${url.search}`).toLowerCase()}`;
 }
 
 /**
@@ -324,8 +386,9 @@ function urlKey(url: URL): string {
  * appear: HTML hyperlinks first, then URLs written in the text part. A URL is offered
  * when one occurrence qualifies and none is excluded. A URL that appears as an HTML
  * hyperlink qualifies by its hyperlinks only; its text occurrences can still exclude it.
- * None unless the subject has sign-in or code wording, and none when the mail has more
- * than 128 URL occurrences. Only the first 512 KiB of each part is examined.
+ * None unless the subject has sign-in or code wording, and none when a part is over
+ * 512 KiB or the mail has more than 128 URL occurrences: what is left unread could
+ * refuse a URL.
  */
 export function extractSignInLinks(
   subject: string,
@@ -333,12 +396,16 @@ export function extractSignInLinks(
 ): SignInLink[] {
   const subjectForm = subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
   if (!SUBJECT.test(subjectForm)) return [];
+  if (
+    (body.html?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters ||
+    (body.text?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters
+  )
+    return [];
   const verdicts = new Map<string, { link: SignInLink | null; excluded: boolean }>();
   let examined = 0;
   let hyperlinks: Set<string> | null = null;
   /** False once the mail has too many URL occurrences. */
   const consider = (href: string, labels: () => Labels | null): boolean => {
-    if (href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return true;
     const url = normalizeLinkUrl(href.trim());
     if (!url) return true;
     if (++examined > SIGN_IN_LINK_LIMITS.candidates) return false;
@@ -351,15 +418,17 @@ export function extractSignInLinks(
     return true;
   };
   if (body.html)
-    for (const anchor of htmlAnchors(body.html.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters))) {
+    for (const anchor of htmlAnchors(body.html)) {
       const kept = consider(anchor.href, () => {
         const read = anchor.labels();
         return (
           read && {
             own: read.own,
+            images: read.images,
             heading: null,
             around: [read.before, read.after],
-            sentence: [lastClause(read.before), read.after],
+            sentence: [lastClause(read.before), read.afterClause],
+            nearby: [read.before, read.after],
           }
         );
       });
@@ -367,15 +436,17 @@ export function extractSignInLinks(
     }
   hyperlinks = new Set(verdicts.keys());
   if (body.text)
-    for (const link of textLinks(body.text.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters))) {
+    for (const link of textLinks(body.text)) {
       const kept = consider(link.href, () => {
         const read = link.labels();
         return (
           read && {
             own: [read.own],
+            images: [],
             heading: read.before[0] ?? null,
             around: [...read.before, ...read.after],
             sentence: read.before[0] === undefined ? [] : [lastClause(read.before[0])],
+            nearby: read.before,
           }
         );
       });

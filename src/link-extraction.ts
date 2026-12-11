@@ -193,7 +193,7 @@ const linkElements = new Set(["a", "area"]);
 /** A piece of HTML, as the tokenizer below reads it. */
 type HtmlToken =
   | { kind: "text"; value: string }
-  | { kind: "start"; name: string; attributes: Map<string, string>; start: number; end: number }
+  | { kind: "start"; name: string; attributes: Map<string, string>; end: number }
   | { kind: "end"; name: string };
 
 /**
@@ -290,7 +290,7 @@ function* htmlTokens(html: string): Generator<HtmlToken> {
     // A tag cut off by the end of input is dropped, as in HTML.
     if (cursor >= length) return;
     position = cursor + 1;
-    yield { kind: "start", name, attributes, start: open, end: position };
+    yield { kind: "start", name, attributes, end: position };
     if (rawTextElements.has(name)) {
       if (name === "plaintext") return;
       const close = lower.indexOf(`</${name}`, position);
@@ -306,8 +306,9 @@ interface LinkTag {
   href: string;
   /** The raw values of its label attributes (`alt`, `aria-label`, `title`, `value`). */
   labels: string[];
-  /** The index of the start tag's `<`. */
-  start: number;
+  /** The raw text before the start tag (tags read as spaces, raw-text element content
+   * left out), its last `RECENT_TEXT` characters at most. */
+  before: string;
   /** The index just after the start tag's `>`. */
   end: number;
 }
@@ -324,17 +325,22 @@ function labelValues(attributes: Map<string, string>): string[] {
 
 /** Each `<a>` and `<area>` start tag that has an `href`, in document order. */
 function* htmlLinkTags(html: string): Generator<LinkTag> {
+  // The text read so far, cut back now and then so that keeping it stays linear.
+  let recent = "";
   for (const token of htmlTokens(html)) {
-    if (token.kind !== "start" || !linkElements.has(token.name)) continue;
-    const href = token.attributes.get("href");
-    if (href === undefined) continue;
-    yield {
-      name: token.name,
-      href: decodeAttributeValue(href),
-      labels: labelValues(token.attributes),
-      start: token.start,
-      end: token.end,
-    };
+    if (token.kind === "start" && linkElements.has(token.name)) {
+      const href = token.attributes.get("href");
+      if (href !== undefined)
+        yield {
+          name: token.name,
+          href: decodeAttributeValue(href),
+          labels: labelValues(token.attributes),
+          before: recent.slice(-RECENT_TEXT),
+          end: token.end,
+        };
+    }
+    recent += token.kind === "text" ? token.value : " ";
+    if (recent.length > RECENT_TEXT * 4) recent = recent.slice(-RECENT_TEXT);
   }
 }
 
@@ -345,8 +351,8 @@ function* htmlHrefs(html: string): Generator<string> {
 /** Characters after an `<a>` start tag searched for its end tag and its text, and the
  * longest label attribute or text line read. */
 const LABEL_WINDOW = 4096;
-/** Characters of HTML before a hyperlink searched for the text in front of it. */
-const CONTEXT_WINDOW = 2048;
+/** Raw characters of text kept before each hyperlink. */
+const RECENT_TEXT = 1024;
 /** Characters of text kept before and after a hyperlink. */
 const CONTEXT_CHARACTERS = 200;
 // Elements that end a run of text a reader takes as one sentence.
@@ -389,15 +395,12 @@ const blockElements = new Set([
   "ul",
 ]);
 
-/** Decode character references in text a reader sees, and drop the named references
- * with a semicolon that `decodeAttributeValue` leaves literal (`&rsquo;`, `&shy;`, ...):
- * their characters are punctuation or invisible, and left literal they would split a
- * word. */
+/** Decode character references in text a reader sees and collapse whitespace. Named
+ * references that `decodeAttributeValue` does not know (`&rsquo;`, `&eacute;`) stay
+ * literal: a label with one is neither a sign-in phrase nor neutral, and the exclusion
+ * check reads such references several ways. */
 function decodeLabel(value: string): string {
-  return decodeAttributeValue(value)
-    .replace(/&[A-Za-z][A-Za-z0-9]{0,31};/gu, "")
-    .replace(/\s+/gu, " ")
-    .trim();
+  return decodeAttributeValue(value).replace(/\s+/gu, " ").trim();
 }
 
 /** What a reader sees for a hyperlink. */
@@ -407,11 +410,16 @@ export interface HtmlAnchorLabels {
    * the link's own, each with character references decoded and whitespace collapsed.
    * Empty strings are left out. */
   own: string[];
+  /** The file name of each image inside the link (the last path segment of its `src`),
+   * which may say what the image shows. */
+  images: string[];
   /** Up to 200 characters of text in front of the link, tags read as spaces. */
   before: string;
-  /** The text after the link up to the end of its sentence (`.`, `!`, `?`, `。` or a
-   * block element such as `<p>` or `<br>`), at most 200 characters. */
+  /** Up to 200 characters of text after the link, up to the next block element (such as
+   * `<p>`, `<td>` or `<br>`) or hyperlink. */
   after: string;
+  /** `after` up to the end of its sentence (`.`, `!`, `?` or `。`). */
+  afterClause: string;
 }
 
 /** A hyperlink and the texts a reader sees or hears for it. */
@@ -424,37 +432,26 @@ export interface HtmlAnchor {
   labels: () => HtmlAnchorLabels | null;
 }
 
-/** The text of up to `CONTEXT_WINDOW` characters of HTML before `start`, the last
- * `CONTEXT_CHARACTERS` of it kept. A tag cut off at the front of the window is skipped. */
-function textBefore(html: string, start: number): string {
-  let from = Math.max(0, start - CONTEXT_WINDOW);
-  if (from > 0) {
-    const close = html.indexOf(">", from);
-    from = close === -1 || close >= start ? start : close + 1;
-  }
-  let text = "";
-  for (const token of htmlTokens(html.slice(from, start)))
-    text += token.kind === "text" ? token.value : " ";
-  return decodeLabel(text).slice(-CONTEXT_CHARACTERS);
+/** The last path segment of an image URL, with character references decoded. */
+function imageName(src: string): string {
+  const path = decodeAttributeValue(src).split(/[?#]/u)[0] ?? "";
+  return path.slice(path.lastIndexOf("/") + 1).slice(0, LABEL_WINDOW);
 }
 
 function anchorLabels(html: string, tag: LinkTag): HtmlAnchorLabels | null {
   const own = [...tag.labels];
+  const images: string[] = [];
   let after = "";
   if (tag.name === "a") {
     let text = "";
     let closed = false;
     for (const token of htmlTokens(html.slice(tag.end, tag.end + LABEL_WINDOW))) {
       if (closed) {
-        // After `</a>`: the rest of its sentence.
-        if (token.kind !== "text") {
-          if (blockElements.has(token.name) || token.name === "a") break;
-          after += " ";
-          continue;
-        }
-        const stop = token.value.search(/[.!?。！？]/u);
-        after += stop === -1 ? token.value : token.value.slice(0, stop);
-        if (stop !== -1 || after.length > CONTEXT_CHARACTERS * 4) break;
+        // After `</a>`: the text up to the next block element or hyperlink.
+        if (token.kind === "text") after += token.value;
+        else if (blockElements.has(token.name) || linkElements.has(token.name)) break;
+        else after += " ";
+        if (after.length > CONTEXT_CHARACTERS * 4) break;
         continue;
       }
       if (token.kind === "text") {
@@ -473,6 +470,8 @@ function anchorLabels(html: string, tag: LinkTag): HtmlAnchorLabels | null {
         if (rawTextElements.has(token.name) && token.name !== "script" && token.name !== "style")
           return null;
         own.push(...labelValues(token.attributes));
+        const src = token.name === "img" ? token.attributes.get("src") : undefined;
+        if (src !== undefined) images.push(imageName(src));
       }
       text += " ";
     }
@@ -480,10 +479,14 @@ function anchorLabels(html: string, tag: LinkTag): HtmlAnchorLabels | null {
     own.unshift(text);
   }
   if (own.some((label) => label.length > LABEL_WINDOW)) return null;
+  const rest = decodeLabel(after).slice(0, CONTEXT_CHARACTERS);
+  const stop = rest.search(/[.!?。！？]/u);
   return {
     own: own.map(decodeLabel).filter(Boolean),
-    before: textBefore(html, tag.start),
-    after: decodeLabel(after).slice(0, CONTEXT_CHARACTERS),
+    images,
+    before: decodeLabel(tag.before).slice(-CONTEXT_CHARACTERS),
+    after: rest,
+    afterClause: stop === -1 ? rest : rest.slice(0, stop),
   };
 }
 

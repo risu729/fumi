@@ -29,9 +29,9 @@ describe("anchor text and text-line labels", () => {
           '<a aria-label="Open &#x41;pp" href="https://a.example.com/i"><img src=x alt=\'Wasn&rsquo;t me\'></a>',
       ),
     ).toEqual([
-      { href: "https://a.example.com/x?t=1&u=2", labels: ["Sign in nows", "Go"] },
+      { href: "https://a.example.com/x?t=1&u=2", labels: ["Sign in now&rsquo;s", "Go"] },
       { href: "https://a.example.com/map", labels: ["Log in"] },
-      { href: "https://a.example.com/i", labels: ["Open App", "Wasnt me"] },
+      { href: "https://a.example.com/i", labels: ["Open App", "Wasn&rsquo;t me"] },
     ]);
   });
   it("does not end an anchor at an element whose name starts with a", () => {
@@ -68,19 +68,31 @@ describe("anchor text and text-line labels", () => {
       { href: "https://a.example.com/", labels: ["Sign in"] },
     ]);
   });
-  it("gives an anchor the text in front of it and the rest of its sentence", () => {
+  it("gives an anchor the text around it, its sentence and its image names", () => {
     expect(
       [
         ...htmlAnchors(
-          `<div class="x">${"y".repeat(2100)}</div><p>Hello,<br>to continue, ` +
-            '<a href="https://a.example.com/">click here</a> now <b>please</b>. Thanks</p>',
+          `<style>${"y".repeat(3000)}</style><p style="${"z".repeat(3000)}">Hello,<br>to continue, ` +
+            '<a href="https://a.example.com/">click <img src="/i/b%20x.png?v=1">here</a> now ' +
+            "<b>please</b>. Thanks</p><p>Bye</p>",
         ),
       ].map((anchor) => anchor.labels()),
-    ).toEqual([{ own: ["click here"], before: "Hello, to continue,", after: "now please" }]);
+    ).toEqual([
+      {
+        own: ["click here"],
+        images: ["b%20x.png"],
+        before: "Hello, to continue,",
+        after: "now please . Thanks",
+        afterClause: "now please ",
+      },
+    ]);
   });
-  it("skips a tag cut off at the front of the text before an anchor", () => {
-    const body = `<p title="${"z".repeat(2100)} Freeze">Sign in below</p><a href="https://a.example.com/">Sign in</a>`;
-    expect([...htmlAnchors(body)][0]!.labels()?.before).toBe("Sign in below");
+  it("keeps the last 200 characters of text before an anchor, past long markup", () => {
+    const body = `<p>Freeze ${"blah ".repeat(420)}</p><table${' style="x"'.repeat(500)}><tr><td><a href="https://a.example.com/">Sign in</a>`;
+    const before = [...htmlAnchors(body)][0]!.labels()!.before;
+    expect(before.length).toBeLessThanOrEqual(200);
+    expect(before.length).toBeGreaterThan(190);
+    expect(before.endsWith("blah")).toBe(true);
   });
   it("gives a text URL its line, the two non-empty lines before it and the one after", () => {
     expect(
@@ -247,13 +259,16 @@ describe("sign-in links (ADR 0014)", () => {
   });
   it("offers a text URL beside ordinary warnings, but not beside an action word", () => {
     const url = `https://app.example.com/login/${token}`;
-    expect(text(`If this wasn't you, ignore this mail.\n${url}`)).toHaveLength(1);
+    expect(text(`If this wasn't you, ignore this mail.\nLog in:\n${url}`)).toHaveLength(1);
+    expect(text(`If this wasn't you, ignore this mail.\nSign in: ${url}`)).toHaveLength(1);
     expect(
-      text(`Click below to sign in. If you didn't request this, ignore this mail.\n${url}`),
+      text(`本人確認のため、以下からログインしてください。\nログインはこちら\n${url}`, "ログイン"),
     ).toHaveLength(1);
+    // Without a sign-in phrase beside the URL, identity wording above it refuses it.
+    expect(text(`If this wasn't you, ignore this mail.\n${url}`)).toEqual([]);
     expect(
       text(`本人確認のため、以下のリンクからログインしてください。\n${url}`, "ログイン"),
-    ).toHaveLength(1);
+    ).toEqual([]);
     expect(text(`Didn't request this? Click below\nand we will stop the sign-in.\n${url}`)).toEqual(
       [],
     );
@@ -375,6 +390,60 @@ describe("sign-in links (ADR 0014)", () => {
       text: `${"x\n".repeat(50_000)}${`https://app.example.com/login/${token} `.repeat(20_000)}`,
       html: null,
     });
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+  it.each([
+    `<p>Not you? <a href="L">Click here</a></p>`,
+    `<p>If this wasn't you, use the button below.</p><a href="L">Continue</a>`,
+    `<p>Don't recognize this sign-in? Let us know below.</p><p><a href="L">Click here</a></p>`,
+    `<p>身に覚えがない場合は、以下のリンクを開いてください。</p><a href="L">こちら</a>`,
+    `<p>If you didn't try to sign in to Example.com, <a href="L">click here</a></p>`,
+    `<p S>If you want to freeze your account, use the button below.</p><table S><tr><td S><a S href="L">Continue</a>`,
+    `<p>${"blah ".repeat(420)} To freeze your account, <a href="L">click here</a></p>`,
+    `<a href="L">&ropf;&eopf;&popf;&oopf;&ropf;&topf;</a>`,
+    `<p>To &fopf;&ropf;&eopf;&eopf;&zopf;&eopf; your account, <a href="L">click here</a></p>`,
+    `<p>D&eacute;lete it: <a href="L">click here</a></p>`,
+    `<p><a href="L">Click here</a> e.g. to lock it</p>`,
+    `<p>To r\u0435port this, <a href="L">click here</a></p>`,
+    `<a href="L"><img src="https://cdn.example.com/b/this-wasnt-me.png"></a>`,
+  ])("refuses a neutral link in an ordinary or crafted warning layout: %s", (layout) => {
+    const body = layout
+      .replaceAll("L", `https://app.example.com/login/${token}`)
+      .replaceAll(" S", ` style="${"x".repeat(500)}"`);
+    expect(html(body)).toEqual([]);
+  });
+  it.each([
+    "Wasn't you?\nL",
+    "If this wasn't you, open the link below.\nL",
+    "Not you? Use this link:\nL",
+    "If this wasn't you on example.com, use this link:\nL",
+  ])("refuses a text URL below identity wording: %j", (layout) => {
+    expect(text(layout.replace("L", `https://app.example.com/login/${token}`))).toEqual([]);
+  });
+  it.each([
+    `http://app.example.com/login/${token}`,
+    `https://app.example.com/login/${token}/`,
+    `https://app.example.com/${"\t".repeat(8200)}login/${token}`,
+  ])("refuses a URL excluded under the spelling %j", (spelling) => {
+    expect(
+      html(
+        `<a href="https://app.example.com/login/${token}">Sign in</a>` +
+          `<a href="${spelling}">This wasn't me</a>`,
+      ),
+    ).toEqual([]);
+  });
+  it("offers nothing in a mail with a part over 512 KiB", () => {
+    const link = `<a href="https://app.example.com/login/${token}">Sign in</a>`;
+    expect(html(link + " ".repeat(SIGN_IN_LINK_LIMITS.bodyCharacters))).toEqual([]);
+    expect(html(link + " ".repeat(SIGN_IN_LINK_LIMITS.bodyCharacters - link.length))).toHaveLength(
+      1,
+    );
+  });
+  it("stays fast reading labels of many URLs on lines under 4,096 characters", () => {
+    const line = `Sign in: ${`https://app.example.com/login/${token} `.repeat(60)}`;
+    expect(line.length).toBeLessThan(4096);
+    const started = performance.now();
+    extractSignInLinks("Sign in", { text: `${line}\n`.repeat(100), html: null });
     expect(performance.now() - started).toBeLessThan(2000);
   });
   it("refuses every stem of the link policy's action list in a path", () => {

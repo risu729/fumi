@@ -166,7 +166,7 @@ code), and the 15-minute limits.
 
 ## Amendment 2026-12-11: a stricter sign-in link rule (agent)
 
-Not confirmed by the owner. Three independent reviews of the implementation found that
+Not confirmed by the owner. Four independent reviews of the implementation found that
 decision 6 as written offers destructive links: any label that avoids the exclusion
 words passes when the path has a sign-in segment ("This isn't me", "Yes, that was me",
 "End all sessions"), and removing token values before the exclusion check hides words
@@ -183,17 +183,19 @@ implementation is stricter, always on the side of offering fewer links:
   labels cannot be read refuses its URL. The word list also covers identity wording
   ("isn't me", "it was me", "not my account", "recognize", `本人`, `確認`) and stopping,
   blocking and trusting a device.
-- The text around a link (200 characters before a hyperlink and the rest of its
-  sentence; the two lines before a text URL and the one after) refuses it on action
-  words, and the sentence the link sits in also on identity words, but "If you didn't
-  request this, ignore this mail." elsewhere does not.
+- The text around a link (200 characters of text before a hyperlink and after it to
+  the next block; the two lines before a text URL and the one after) refuses it on
+  action words. Without a sign-in phrase as its label, the text before it refuses it on
+  identity words too ("Not you? Click here"); with one, only the sentence the link sits
+  in does, so "If you didn't request this, ignore this mail." elsewhere does not refuse
+  a "Sign in" button.
 - A URL is offered only when no occurrence is excluded, under any spelling of its host,
   path and query. A URL that is also an HTML hyperlink qualifies by its hyperlinks only,
-  but its text occurrences can still exclude it. A mail with more than 128 URL
-  occurrences offers none.
+  but its text occurrences can still exclude it. A mail with a part over 512 KiB or
+  more than 128 URL occurrences offers none.
 
-Over the same 521 live mails the stricter rule finds 7 genuine sign-in links and the
-same doubtful one, and no destructive link. It no longer offers one sender's links
+Over the same 521 live mails the stricter rule finds the same 7 genuine sign-in links,
+and no doubtful or destructive link. It no longer offers one sender's links
 (3 mails) labelled "Confirm Login": `confirm` is a link-policy action word, and the same
 wording is used to approve another device's sign-in. Details are in
 [sign-in links](../sign-in-links.md).
