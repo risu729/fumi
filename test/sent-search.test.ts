@@ -126,6 +126,8 @@ beforeEach(async () => {
       "outbound_attachments",
       "mail_events",
       "gmail_messages",
+      "gmail_takeout_labels",
+      "pst_messages",
       "mail_identity",
       "mail_extractions",
       "archive_sources",
@@ -241,6 +243,71 @@ describe("metadata search over fumi-sent mail", () => {
     await expect(
       searchManagedMail(env, owner, { query: "Synthetic", filters: "in:sent" }, base),
     ).rejects.toMatchObject({ code: "unsupported_query" });
+  });
+
+  it("counts Takeout's Sent label and a PST sent folder as sent (owner, 2026-12-11)", async () => {
+    const takeout = async (id: string, at: string, labels: string) => {
+      const mail = await inbound(id, at, { labels: [] });
+      await env.MAIL_CATALOG.prepare(
+        "INSERT INTO gmail_takeout_labels(raw_key,account_namespace,message_id,labels,run_id,entry_offset) VALUES (?,'account-a',?,?,'run',0)",
+      )
+        .bind(`ingest/${at.slice(0, 10)}/${id}/raw.eml`, id, labels)
+        .run();
+      return mail;
+    };
+    const takeoutSent = await takeout(
+      "takeout-sent",
+      "2026-11-01T00:00:00.000Z",
+      "Archived,Sent,Opened",
+    );
+    // Whole labels only: a user label that contains the word is not the Sent label.
+    await takeout(
+      "takeout-other",
+      "2026-11-02T00:00:00.000Z",
+      "Sent items,Unsent,Category personal",
+    );
+    const takeoutJa = await takeout("takeout-ja", "2026-11-03T00:00:00.000Z", "送信済みメール");
+    const pst = async (id: string, at: string, folder: string[]) => {
+      const key = `pst/${id}/raw.eml`;
+      await env.MAIL_CATALOG.batch([
+        env.MAIL_CATALOG.prepare(
+          `INSERT INTO archive_sources (source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES ('mailbox_export','pst-a',?,?,?,?,'present','missing',?,0,0)`,
+        ).bind(id, key, `${key}.receipt`, at, "a".repeat(64)),
+        env.MAIL_CATALOG.prepare(
+          `INSERT INTO pst_messages (raw_key,account_namespace,pst_node_id,folder_json,item_kind,headers,delivered_at,export_sha256,run_id,manifest_line,imported_at) VALUES (?,'pst-a',?,?,'note','transport',?,?,'run',1,?)`,
+        ).bind(key, Number(id.length), JSON.stringify(folder), at, "b".repeat(64), at),
+        env.MAIL_CATALOG.prepare(
+          `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,body_json_key,manifest_key,updated_at) VALUES (?,'mime-v1',?,1,?,'complete',?,'[]',?,?,0)`,
+        ).bind(
+          key,
+          "a".repeat(64),
+          id,
+          JSON.stringify({ subject: "Synthetic PST", from: { address: "owner@example.invalid" } }),
+          `synthetic/body/${id}`,
+          `synthetic/manifest/${id}`,
+        ),
+      ]);
+      return `mail_${id}`;
+    };
+    const pstSent = await pst("pst-sent", "2026-11-04T00:00:00.000Z", ["Sent Items"]);
+    await pst("pst-inbox", "2026-11-05T00:00:00.000Z", ["Inbox", "Sent Items"]);
+    const pstJa = await pst("pst-sent-ja", "2026-11-06T00:00:00.000Z", ["送信済みアイテム"]);
+    const mine = await sent(owner, "mine", "2026-11-07T00:00:00.000Z");
+    expect(await ids(owner, { query: "in:sent" })).toEqual([
+      mine,
+      pstJa,
+      pstSent,
+      takeoutJa,
+      takeoutSent,
+    ]);
+    expect(await ids(owner, { query: "in:sent", archive_source: "mailbox_export" })).toEqual([
+      pstJa,
+      pstSent,
+    ]);
+    expect(await ids(owner, { query: "in:sent", archive_source: "gmail" })).toEqual([
+      takeoutJa,
+      takeoutSent,
+    ]);
   });
 
   it("applies each metadata operator to sent mail", async () => {
