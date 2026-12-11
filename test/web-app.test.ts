@@ -11,6 +11,7 @@ import { sendTestPush } from "../web/push.ts";
 import { NO_FILTERS, daysBefore, readQuery, withTyped, writeQuery } from "../web/search-query.ts";
 import { getSession } from "../web/session.ts";
 import { suggestionsFor } from "../web/suggestions.ts";
+import { newestFirst } from "../src/list-order.ts";
 import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
 const origin = "https://mail.example.invalid";
@@ -206,7 +207,7 @@ describe("web client", () => {
     expect(row).toContain(`href="/sms/${sms!.id}"`);
     expect(row).not.toContain("about the sender");
     expect(row).toContain(
-      '<span class="sr-only">SMS from Bank&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, 11 Dec 2026, 06:00: </span>',
+      '<span class="sr-only">SMS from Bank&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, 11 Dec 2026, 06:00, Not notified: </span>',
     );
     expect(row).toContain('aria-label="Copy code 482913"');
     expect(row).toContain(
@@ -1404,5 +1405,26 @@ describe("web client", () => {
         return location === null || new URL(location, origin).origin === origin;
       }),
     ).toEqual([true, true, true, true]);
+  });
+});
+
+describe("list order", () => {
+  it("puts a mail before an SMS of the same time, on the Worker and in the browser alike", () => {
+    const rows = [
+      { time: "2026-12-11T06:00:00.000Z", id: "sms_00000000-0000-4000-8000-000000000001" },
+      { time: null, id: "mail_none" },
+      { time: "2026-12-11T06:00:00.000Z", id: "mail_a" },
+      { time: "2026-12-11T07:00:00.000Z", id: "sms_00000000-0000-4000-8000-000000000002" },
+      { time: "2026-12-11T06:00:00.000Z", id: "mail_b" },
+      { time: "2026-12-11T06:00:00.000Z", id: "sms_00000000-0000-4000-8000-000000000003" },
+    ];
+    expect(rows.toSorted(newestFirst).map((row) => row.id)).toEqual([
+      "sms_00000000-0000-4000-8000-000000000002",
+      "mail_b",
+      "mail_a",
+      "sms_00000000-0000-4000-8000-000000000003",
+      "sms_00000000-0000-4000-8000-000000000001",
+      "mail_none",
+    ]);
   });
 });

@@ -113,7 +113,9 @@ Date: 2026-12-10
   added. New MCP tools `search_sms` (since, sender, the owner's line number, literal
   body match, newest first, bounded pages) and `read_sms`. Their descriptions state that
   SMS text is untrusted data. `get_profile` shows the last SMS receive time only to a
-  caller with `sms:read`.
+  caller with `sms:read`. Since 2026-12-11 the web client reads SMS too, for a sign-in
+  granted `sms:read`, after the owner asked to narrow its list to SMS (16:25 UTC); see
+  [web client](../web-client.md#sms).
 - **Notifications (amendment, 13:55 UTC).** Every stored SMS goes through the mail
   routing rules, classifier, gate, cutoff and destination. The router sees `from` =
   sender, `to` = the owner's line number, an empty subject and no attachments, so rules

@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { newestFirst } from "../../src/list-order.ts";
 import type { MailListRow } from "../../src/web-context.ts";
 import { FilterButton, FilterChips, FilterSheet } from "../filters.tsx";
 import { MailList } from "../mail-list.tsx";
@@ -74,9 +75,10 @@ const shownOf = (list: Extract<Loaded, { status: "ready" }>): Shown => ({
   now: list.now,
   timeZone: list.timeZone,
 });
+// The Worker's order of a page (mail before an SMS of the same time), or a row is skipped
+// or shown twice where a fresh page ends.
 const newerThan = (row: MailListRow, other: MailListRow) =>
-  (row.receivedAt ?? "") > (other.receivedAt ?? "") ||
-  ((row.receivedAt ?? "") === (other.receivedAt ?? "") && row.id > other.id);
+  newestFirst({ time: row.receivedAt, id: row.id }, { time: other.receivedAt, id: other.id }) < 0;
 /**
  * The rows on screen brought up to date with a fresh read of the newest page. While the
  * screen reaches the newest mail, that page is the truth for the rows it spans: new mail

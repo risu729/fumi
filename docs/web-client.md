@@ -495,17 +495,22 @@ may not read SMS." The type filter is a later change.
   with the routing dispatch's record of each (an SMS is routed as mail is,
   [routing dispatch](routing-dispatch.md#sms)), and `src/web-mail.ts` merges the two.
   A row is a `MailListRow` with `sms: { line }` (the owner's number of the line it came
-  to, or null), the sender as the phone reported it in `from`, its first 2,000
-  characters with runs of white space as one space in `preview`, the code the
-  [verification code](verification-codes.md) patterns find in its text, and its
-  outcome; it has no subject, To, attachments or sign-in link.
+  to, or null), the sender as the phone reported it in `from`, its first 300 characters
+  with runs of white space as one space in `preview`, the code the
+  [verification code](verification-codes.md) patterns find in its first 4,000
+  characters (as many as they look at, so the row shows the code its page does), and
+  its outcome; it has no subject, To, attachments or sign-in link.
 - **Look.** A speech-bubble icon (its tooltip "SMS") before the sender, its text in two
   lines where a mail has its subject, and why below it. Anyone can send an SMS that
   shows any number or name, so the sender opens no sheet, and the outcome icon is a
   tooltip, not a button: a tap anywhere on the row but the copy chip opens the SMS's
-  page. The link starts with "SMS from", the sender and the time for a screen reader.
+  page. With a mouse both icons lie above the link for their tooltips, and a click on
+  one follows it (`Glyph`). The link starts with "SMS from", the sender, the time and
+  the result for a screen reader; the icons and the sender's line are hidden from one.
 - **Order and pages.** Newest first by fumi's receive time; where a mail and an SMS
-  have the same time, the mail comes first, then by ID. A position names a row of
+  have the same time, the mail comes first, then by ID (`newestFirst` in
+  `src/list-order.ts`, which the browser uses too when it merges a fresh page into the
+  rows on screen). A position names a row of
   either kind (`["<time>", "sms_<uuid>"]`); read from an SMS, the mail query starts
   below every mail of that time, and read from a mail, the SMS query starts above
   every SMS of it. Each query reads 51 rows from the position and the merged page keeps

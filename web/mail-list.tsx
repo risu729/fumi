@@ -73,8 +73,9 @@ function Row(props: {
       className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 border-b border-line py-2 pr-3 pl-2 last:border-b-0 hover:bg-hover"
     >
       {result && mail.sms ? (
-        // An SMS has no sheets yet: its icon is a tooltip, and a tap opens its page.
-        <span className={`row-span-3 flex justify-center pt-0.5 ${tone}`}>
+        // An SMS has no sheets yet: its icon is a tooltip, and a tap opens its page. The
+        // link says the result for a screen reader, before the reason it shows.
+        <span aria-hidden="true" className={`row-span-3 flex justify-center pt-0.5 ${tone}`}>
           <Glyph
             icon={result.icon}
             word={reason ? `${result.word} · ${reason}` : result.word}
@@ -111,9 +112,12 @@ function Row(props: {
             aria-hidden="true"
             className="flex min-w-0 items-center gap-1 py-px text-[15px] font-semibold"
           >
-            <span title="SMS" className="shrink-0 text-muted">
-              <MessageSquareText size={15} strokeWidth={1.8} />
-            </span>
+            <Glyph
+              icon={MessageSquareText}
+              word="SMS"
+              size={15}
+              className="shrink-0 text-muted pointer-fine:z-[1]"
+            />
             <span className="truncate">{mail.from ?? "Unknown sender"}</span>
           </span>
         ) : (
@@ -168,6 +172,8 @@ function Row(props: {
                 ? "1 attachment"
                 : `${mail.files} attachments`,
             received && mail.receivedAt ? received.full : null,
+            // An SMS's icon is no button that says it.
+            mail.sms && result ? result.word : null,
           ]
             .filter(Boolean)
             .join(", ")}: `}

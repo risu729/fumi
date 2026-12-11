@@ -23,6 +23,7 @@ import { readMailConversation, readSentConversation, sentSummaries } from "./mai
 import { previewText } from "./mail-preview.ts";
 import { getSentMail, OutboundError } from "./outbound.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
+import { newestFirst } from "./list-order.ts";
 import { listSmsRows, readSms } from "./sms-read.ts";
 import { extractVerificationCode } from "./verification-code.ts";
 import type {
@@ -174,35 +175,26 @@ function smsCode(body: string) {
   return code && { value: code.value, display: code.display };
 }
 /** An SMS as a row of the list shows it: its sender, its text and how it was handled. */
+/** Characters of an SMS's text a row shows; it holds two lines. */
+const SMS_PREVIEW_CHARACTERS = 300;
 function smsListRow(sms: ListedSms, labels: Map<string, string>): MailListRow {
+  // By code points, so that no surrogate pair is cut in half.
+  const preview = Array.from(sms.text.replace(/\s+/g, " ").trim())
+    .slice(0, SMS_PREVIEW_CHARACTERS)
+    .join("");
   return {
     id: sms.id,
     receivedAt: sms.received_at,
     from: sms.sender,
     to: null,
     subject: null,
-    preview: sms.text.replace(/\s+/g, " ").trim(),
+    preview,
     code: smsCode(sms.text),
     signInLink: null,
     outcome: labelled(sms.routing ? mailOutcome(sms.routing) : null, labels),
     files: 0,
     sms: { line: sms.line_number },
   };
-}
-
-/**
- * The list's order, newest first: by time, then a mail before an SMS of the same time
- * (`ListPosition`), then by ID, as each query orders its own rows.
- */
-function newestFirst(
-  a: { received_at: string | null; id: string },
-  b: { received_at: string | null; id: string },
-) {
-  const [left, right] = [a.received_at ?? "", b.received_at ?? ""];
-  if (left !== right) return left < right ? 1 : -1;
-  const [mailA, mailB] = [a.id.startsWith("mail_"), b.id.startsWith("mail_")];
-  if (mailA !== mailB) return mailA ? -1 : 1;
-  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 
 async function list(
@@ -252,7 +244,9 @@ async function list(
       id: row.id,
       row: smsListRow(row, labels),
     })),
-  ].toSorted(newestFirst);
+  ].toSorted((a, b) =>
+    newestFirst({ time: a.received_at, id: a.id }, { time: b.received_at, id: b.id }),
+  );
   const more = found.length > WEB_MAIL_LIMITS.rows;
   // Upwards the extra row is the newest, so the page keeps the rows nearest the position.
   const mails = upwards

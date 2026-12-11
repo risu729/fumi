@@ -1626,8 +1626,13 @@ describe("web mail list with SMS", () => {
       env.MAIL_CATALOG,
       Array.from({ length: 40 }, (_, index) => ({ at: minutesBefore(newest, index * 3) })),
     );
+    // And ten SMS that share their time with another SMS (and a mail).
+    await insertSms(
+      env.MAIL_CATALOG,
+      Array.from({ length: 10 }, (_, index) => ({ at: minutesBefore(newest, index * 3) })),
+    );
     const { down, up } = await bothWays(both);
-    expect(down).toHaveLength(90 + 1 + 40);
+    expect(down).toHaveLength(90 + 1 + 50);
     expect(new Set(down).size).toBe(down.length);
     expect(up).toEqual(down);
     // Where a mail and an SMS share a time, the mail comes first.
@@ -1639,10 +1644,14 @@ describe("web mail list with SMS", () => {
     const fromSms = ready(
       await mail(both).list(positionOf([minutesBefore(newest, 3), sms[1]!.id])),
     );
-    expect(fromSms.rows[0]!.id).toBe("mail_synthetic-0004");
+    expect(fromSms.rows[0]!.id).toBe(down[down.indexOf(sms[1]!.id) + 1]);
     expect(await mail(both).list(positionOf([newest, "sms_not-a-uuid"]))).toEqual({
       status: "page_gone",
     });
+    // Every mail here was notified, so the narrowed list is the SMS alone, in that order.
+    const narrowed = await bothWays(both, "not_notified");
+    expect(narrowed.down).toEqual(down.filter((id) => id.startsWith("sms_")));
+    expect(narrowed.up).toEqual(narrowed.down);
     // A sign-in without `sms:read` given a position at an SMS reads on in the mail.
     expect(
       ready(await mail().list(positionOf([minutesBefore(newest, 3), sms[1]!.id]))).rows[0]!.id,

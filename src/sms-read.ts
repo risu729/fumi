@@ -19,8 +19,12 @@ export interface SmsReadEnvironment {
 export const SMS_READ_LIMITS = {
   /** Characters of text per search result; read_sms returns the whole text. */
   searchText: 2000,
-  /** Characters of text per row of the web client's list, which shows two lines. */
-  listText: 2000,
+  /**
+   * Characters of text read per row of the web client's list: as many as the code
+   * patterns look at (`VERIFICATION_CODE_BODY_CHARACTERS`), so that a row shows the code
+   * its page does. The row shows the first 300.
+   */
+  listText: 4000,
 } as const;
 
 interface SmsRow {
@@ -244,7 +248,9 @@ export async function listSmsRows(
       where.push("s.received_at <= ?");
       values.push(before.time);
     } else {
-      where.push("(s.received_at < ? OR (s.received_at = ? AND s.sms_id < ?))");
+      // The first bound lets the walk start in the index; the second places it among
+      // SMS of the same time.
+      where.push("s.received_at <= ? AND (s.received_at < ? OR s.sms_id < ?)");
       values.push(before.time, before.time, before.id);
     }
   if (after)
@@ -252,7 +258,7 @@ export async function listSmsRows(
       where.push("s.received_at > ?");
       values.push(after.time);
     } else {
-      where.push("(s.received_at > ? OR (s.received_at = ? AND s.sms_id > ?))");
+      where.push("s.received_at >= ? AND (s.received_at > ? OR s.sms_id > ?)");
       values.push(after.time, after.time, after.id);
     }
   if (args.notNotified) where.push(NOT_NOTIFIED_SQL);
