@@ -590,9 +590,13 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
   its own ticket), so the expression index of migration 0020, which holds the header as
   one string, cannot find them from either parent. `mail_reply_link_sources` keeps the
   extraction each mail was parsed from, also for mail that names nothing.
-- A scheduled pass parses at most 1,000 mails, oldest source first; between full passes
-  (hourly) it reads only sources added since the last clean pass, and a new extraction
-  is parsed again. A write is kept only while its extraction is still current.
+- The mail processing Workflow parses each new mail in a step after its preview
+  (`link-replies-v1`). A scheduled pass parses at most 500 mails, oldest source first;
+  between full passes (hourly) it reads only sources added since the last clean pass,
+  and a new extraction is parsed again. A write is kept only while its extraction is
+  still current. Rows stay when a source goes missing or is extracted again: a reader
+  uses a mail's links only while `mail_reply_link_sources.manifest_key` names its
+  current extraction.
 - `outbound_operations.reply_parent_message_id`: the In-Reply-To of a fumi-sent reply,
   `''` for any other send, written with each new send; a scheduled step projects rows
   stored without it (20 a run) from the verified `input.json`, and gives `''` to one
@@ -600,7 +604,10 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
   archive key, not its Message-ID, so it would miss the parent's other copies.
 
 Header values are claims by the sender: a link never grants access or proves who wrote
-a mail. Not implemented: reading the conversation and showing it on the mail page.
+a mail. `mail_reply_links` has no principal: a reader shows linked mail only under
+`mail:read`, and fumi-sent mail only of the reader's own `principal_id` and sent states.
+Not implemented: reading the conversation and showing it on the mail page and in MCP
+reads.
 
 ## Notifications
 

@@ -1,7 +1,12 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { REPLY_LINK_IDS, repairMailReplyLinks, replyLinkIds } from "../src/mail-reply-links.ts";
+import {
+  buildMailReplyLinks,
+  REPLY_LINK_IDS,
+  repairMailReplyLinks,
+  replyLinkIds,
+} from "../src/mail-reply-links.ts";
 import {
   projectSentReplyParents,
   sendMail,
@@ -178,6 +183,70 @@ describe("reply link fill", () => {
     expect(await repairMailReplyLinks(env, 1_000 + FULL_SCAN_INTERVAL, true)).toMatchObject({
       selected: 0,
       full: true,
+    });
+  });
+});
+
+describe("reply link writes", () => {
+  it("links a mail extracted after a cheap pass moved past its source", async () => {
+    await insert("seen", {});
+    await repairMailReplyLinks(env, 1_000, true);
+    const late = await insert("late", { inReplyTo: "<late-parent@example.invalid>" });
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_extractions SET status='blocked',failure_code='invalid_mime' WHERE raw_key=?",
+    )
+      .bind(late)
+      .run();
+    expect(await repairMailReplyLinks(env, 2_000, true)).toMatchObject({
+      selected: 0,
+      full: false,
+    });
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_extractions SET status='complete',failure_code=NULL WHERE raw_key=?",
+    )
+      .bind(late)
+      .run();
+    // The scan is closed past the source; the Workflow step links it at once.
+    expect(await repairMailReplyLinks(env, 3_000, true)).toMatchObject({ selected: 0 });
+    expect(await buildMailReplyLinks(env, late)).toEqual({ status: "linked", links: 1 });
+    expect(await links(late)).toEqual(["<late-parent@example.invalid>"]);
+    expect(await buildMailReplyLinks(env, late)).toEqual({ status: "current" });
+  });
+
+  it("splits a pass whose links exceed one write into several", async () => {
+    // 20 mails naming 21 IDs of about 900 bytes: about 400 KB of links JSON.
+    const ids = Array.from(
+      { length: REPLY_LINK_IDS },
+      (_, n) => `<${String(n).padStart(900, "x")}@x>`,
+    );
+    const keys = [];
+    for (let n = 0; n < 20; n++)
+      // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic inserts.
+      keys.push(await insert(`many-${n}`, { inReplyTo: ids.join(" ") }));
+    expect(await repairMailReplyLinks(env, 1)).toMatchObject({
+      selected: 20,
+      links: 20 * REPLY_LINK_IDS,
+    });
+    for (const key of keys)
+      // oxlint-disable-next-line no-await-in-loop -- Sequential reads.
+      expect(await links(key)).toHaveLength(REPLY_LINK_IDS);
+  });
+
+  it("keeps its scan open while a pass reaches its limit", async () => {
+    for (const id of ["l1", "l2", "l3"])
+      // oxlint-disable-next-line no-await-in-loop -- Sequential synthetic inserts.
+      await insert(id, { inReplyTo: `<${id}-parent@example.invalid>` });
+    expect(await repairMailReplyLinks(env, 1_000, true, 2)).toMatchObject({
+      selected: 2,
+      full: true,
+    });
+    expect(await repairMailReplyLinks(env, 2_000, true, 2)).toMatchObject({
+      selected: 1,
+      full: true,
+    });
+    expect(await repairMailReplyLinks(env, 3_000, true, 2)).toMatchObject({
+      selected: 0,
+      full: false,
     });
   });
 });

@@ -20,8 +20,8 @@ export const REPLY_LINK_VERSION = 1;
 export const REPLY_LINK_IDS = 21;
 /** Bytes of one Message-ID, as RFC 5322 bounds a header line. */
 const MESSAGE_ID_BYTES = 998;
-/** Mails a scheduled pass parses. Only two header strings of each are read. */
-const FILL_LIMIT = 1000;
+/** Mails a scheduled pass parses. Only three header strings (at most 4 KiB each) of each are read. */
+export const REPLY_LINK_FILL_LIMIT = 500;
 /** Bytes of the JSON bound to one write statement; a larger pass is split. */
 const WRITE_BYTES = 256 * 1024;
 
@@ -42,7 +42,7 @@ export function replyLinkIds(metadata: {
   inReplyTo?: unknown;
   references?: unknown;
 }): string[] {
-  const own = typeof metadata.messageId === "string" ? metadata.messageId : null;
+  const own = messageIds(metadata.messageId)[0];
   const usable = (id: string) => id !== own && encoder.encode(id).byteLength <= MESSAGE_ID_BYTES;
   const ids = new Set(messageIds(metadata.inReplyTo).filter(usable));
   const references = messageIds(metadata.references).filter(usable);
@@ -81,8 +81,14 @@ async function write(
   const chunks: (typeof rows)[] = [];
   let chunk: typeof rows = [];
   let size = 0;
+  // Sized by the links JSON, which repeats both keys for every ID: a mail can name
+  // hundreds of short IDs, and D1 refuses a bound string over 2 MB.
   for (const row of rows) {
-    const bytes = encoder.encode(JSON.stringify(row)).byteLength;
+    const keys = encoder.encode(JSON.stringify([row.raw_key, row.manifest_key])).byteLength;
+    const bytes = row.ids.reduce(
+      (sum, id) => sum + keys + encoder.encode(JSON.stringify(id)).byteLength,
+      keys,
+    );
     if (chunk.length && size + bytes > WRITE_BYTES) {
       chunks.push(chunk);
       chunk = [];
@@ -122,34 +128,8 @@ async function write(
   }
 }
 
-/**
- * Scheduled fill: parses the reply headers of every mail (any source) whose links are
- * missing, were parsed from another extraction or by an older version. A full pass
- * (scan-schedule.ts) reads all sources; between full passes only sources added since the
- * last clean pass. At most FILL_LIMIT mails a run, oldest source first.
- */
-export async function repairMailReplyLinks(
-  env: LinkEnvironment,
-  now = Date.now(),
-  scheduled = false,
-) {
-  const db = env.MAIL_CATALOG;
-  const fingerprint = `v${REPLY_LINK_VERSION}`;
-  const window = scheduled ? await openScan(db, "mail_reply_links", fingerprint, now) : FULL_SCAN;
-  const rows = (
-    await db
-      .prepare(`SELECT e.raw_key,e.manifest_key,${header("$.messageId")} AS message_id,
-        ${header("$.inReplyTo")} AS in_reply_to,${header("$.references")} AS references_value
-      FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
-        LEFT JOIN mail_reply_link_sources r ON r.raw_key=s.raw_key
-      WHERE e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}
-        AND s.rowid>? AND s.rowid<=?
-        AND (r.raw_key IS NULL OR r.manifest_key!=e.manifest_key OR r.version<?)
-      ORDER BY s.rowid LIMIT ?`)
-      .bind(window.after, window.through, REPLY_LINK_VERSION, FILL_LIMIT)
-      .all<LinkSource>()
-  ).results;
-  const parsed = rows.map((row) => ({
+function parse(row: LinkSource) {
+  return {
     raw_key: row.raw_key,
     manifest_key: row.manifest_key,
     ids: replyLinkIds({
@@ -157,9 +137,56 @@ export async function repairMailReplyLinks(
       inReplyTo: row.in_reply_to,
       references: row.references_value,
     }),
-  }));
+  };
+}
+
+/** Mails whose links are missing, were parsed from another extraction or by an older version. */
+const SOURCE_SQL = `SELECT e.raw_key,e.manifest_key,${header("$.messageId")} AS message_id,
+    ${header("$.inReplyTo")} AS in_reply_to,${header("$.references")} AS references_value
+  FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
+    LEFT JOIN mail_reply_link_sources r ON r.raw_key=s.raw_key
+  WHERE e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}
+    AND (r.raw_key IS NULL OR r.manifest_key!=e.manifest_key OR r.version<?)`;
+
+/**
+ * The Workflow step after extraction: parses the links of one mail, so a new reply is
+ * found from its parent without waiting for the next full scheduled pass (a cheap pass
+ * can move past a source whose extraction was not complete yet).
+ */
+export async function buildMailReplyLinks(env: LinkEnvironment, rawKey: string, now = Date.now()) {
+  const row = await env.MAIL_CATALOG.prepare(`${SOURCE_SQL} AND s.raw_key=?`)
+    .bind(REPLY_LINK_VERSION, rawKey)
+    .first<LinkSource>();
+  if (!row) return { status: "current" };
+  const parsed = parse(row);
+  await write(env.MAIL_CATALOG, [parsed], now);
+  return { status: "linked", links: parsed.ids.length };
+}
+
+/**
+ * Scheduled fill: parses the reply headers of every mail (any source) whose links are
+ * missing, were parsed from another extraction or by an older version. A full pass
+ * (scan-schedule.ts) reads all sources; between full passes only sources added since the
+ * last clean pass. At most `limit` mails a run, oldest source first.
+ */
+export async function repairMailReplyLinks(
+  env: LinkEnvironment,
+  now = Date.now(),
+  scheduled = false,
+  limit = REPLY_LINK_FILL_LIMIT,
+) {
+  const db = env.MAIL_CATALOG;
+  const fingerprint = `v${REPLY_LINK_VERSION}`;
+  const window = scheduled ? await openScan(db, "mail_reply_links", fingerprint, now) : FULL_SCAN;
+  const rows = (
+    await db
+      .prepare(`${SOURCE_SQL} AND s.rowid>? AND s.rowid<=? ORDER BY s.rowid LIMIT ?`)
+      .bind(REPLY_LINK_VERSION, window.after, window.through, limit)
+      .all<LinkSource>()
+  ).results;
+  const parsed = rows.map(parse);
   await write(db, parsed, now);
-  if (scheduled && rows.length < FILL_LIMIT)
+  if (scheduled && rows.length < limit)
     await closeScan(db, "mail_reply_links", fingerprint, window, now);
   return {
     selected: rows.length,

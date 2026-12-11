@@ -354,6 +354,13 @@ export default {
       failed = true;
     }
     try {
+      const links = await repairMailReplyLinks(env, Date.now(), true);
+      console.log(JSON.stringify({ event: "mail_reply_links", ...links }));
+    } catch {
+      console.error(JSON.stringify({ event: "mail_reply_links", status: "deferred" }));
+      failed = true;
+    }
+    try {
       const search = await repairContentSearch(env, Date.now(), true);
       console.log(JSON.stringify({ event: "content_search_repair", ...search }));
     } catch {
@@ -439,13 +446,6 @@ export default {
       console.log(JSON.stringify({ event: "sent_reply_projection", ...sent }));
     } catch {
       console.error(JSON.stringify({ event: "sent_reply_projection", status: "deferred" }));
-      failed = true;
-    }
-    try {
-      const links = await repairMailReplyLinks(env, Date.now(), true);
-      console.log(JSON.stringify({ event: "mail_reply_links", ...links }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_reply_links", status: "deferred" }));
       failed = true;
     }
     try {

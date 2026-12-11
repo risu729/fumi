@@ -6,6 +6,9 @@
 -- One row per Message-ID a mail names in its In-Reply-To or References header, parsed ID
 -- by ID: the expression index of migration 0020 holds In-Reply-To as one raw string, so a
 -- reply whose In-Reply-To names two IDs could not be found from either parent.
+-- Rows stay when a mail's source goes missing or is extracted again: a reader uses a
+-- mail's links only while mail_reply_link_sources.manifest_key names its current
+-- extraction, as for mail_previews.
 CREATE TABLE mail_reply_links (
   raw_key TEXT NOT NULL,
   message_id TEXT NOT NULL,
@@ -26,6 +29,6 @@ CREATE TABLE mail_reply_link_sources (
 ALTER TABLE outbound_operations ADD COLUMN reply_parent_message_id TEXT;
 CREATE INDEX outbound_operations_reply_parent ON outbound_operations (
   reply_parent_message_id, principal_id
-) WHERE reply_parent_message_id != '';
+) WHERE reply_parent_message_id IS NOT NULL;
 CREATE INDEX outbound_operations_reply_unprojected ON outbound_operations (created_at)
   WHERE reply_parent_message_id IS NULL;
