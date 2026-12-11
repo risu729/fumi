@@ -79,8 +79,23 @@ describe("mail HTML cleaner", () => {
       null,
       null,
       null,
+      // Written with character references, these name fumi's own host to a browser.
+      null,
+      null,
+      null,
+      // Decoded to check, written back with `&` escaped.
+      "https://shop.example.invalid/?a=1&amp;b=2",
       "https://shop.example.invalid/",
     ]);
+    // A `<` that HTMLRewriter read as text stays text, also where removing the comment,
+    // script or unknown element after it brings it next to a tag name.
+    for (const joined of [
+      "&lt;img src=x onerror=\"parent.pwnedBy='joined'\">",
+      '&lt;a href="https://mail.example.invalid/joined">Joined own link',
+      '&lt;meta http-equiv="refresh"',
+      "a &lt; b",
+    ])
+      expect(cleaned).toContain(joined);
     // A place in the mail moves within the frame; nothing else is opened in it.
     expect(links[3]).toEqual({ href: "#kept" });
     for (const link of links.filter((a) => a["href"] !== "#kept")) {
@@ -95,14 +110,16 @@ describe("mail HTML cleaner", () => {
       found.filter((element) => element.name === "img").map((img) => img.attributes["src"] ?? null),
     ).toEqual([null, expect.stringMatching(/^data:image\/png;base64,/), null, null, null, null]);
     // The only remote addresses left are in the mail's CSS, which the frame's policy
-    // refuses to load (`img-src data:`).
+    // refuses to load (`img-src data:`), and in text.
     expect(cleaned.match(/[^\s"'(]*evil\.example[^\s"')]*/g)).toEqual([
       "https://evil.example/style.png",
+      "0;url=https://evil.example/joined",
       "https://evil.example/inline.png",
     ]);
     expect(cleaned).toContain("url(https://evil.example/style.png)");
     expect(cleaned).toContain('style="background: url(https://evil.example/inline.png)"');
-    expect(cleaned).not.toContain("pwnedBy");
+    // Only once, as the text of the joined trick below.
+    expect(cleaned.split("pwnedBy")).toHaveLength(2);
     // What a reader sees stays.
     for (const kept of [
       "Kept paragraph",
@@ -130,7 +147,7 @@ describe("mail HTML cleaner", () => {
     });
     // The password field and the textarea's markup-looking text are gone.
     expect(cleaned).not.toContain("password");
-    expect(text).not.toContain("onerror");
+    expect(text).not.toContain("textarea");
     // The mail's CSS stays (its remote image is the frame policy's to refuse).
     expect(cleaned).toContain("p.kept { font-family: serif; }");
   });

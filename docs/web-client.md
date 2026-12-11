@@ -348,7 +348,13 @@ the page's own HTML.
   and the like), plus a link's `href` when it is `mailto:`, `tel:`, a place in the mail
   (`#top`) or absolute `http(s)` on another host than fumi's own, and an image's `src`
   when it is a PNG, JPEG, GIF or WebP `data:` URL. Every link but one to a place in the
-  mail gets `target="_blank" rel="noopener noreferrer"`. Comments are removed. The
+  mail gets `target="_blank" rel="noopener noreferrer"`. A link's `href` is checked
+  after its character references are decoded, as a browser reads it
+  (`https://fumi.example&sol;x` names fumi's own host), and written back with `&`
+  escaped; a host with a root dot (`fumi.example.`) is the same host. Comments are
+  removed. Every `<` that HTMLRewriter reads as text is written as `&lt;`: it passes
+  such text through as it is, so in `<<!---->img …>` removing the comment would
+  otherwise join the two into a tag no handler saw (found in review, 2026-12-11). The
   mail's CSS is kept, so remote images it names are refused by the policy
   (`img-src data:`), as are remote images in general; images attached to the mail
   (`cid:`) are not shown yet. The document starts with fumi's own doctype,

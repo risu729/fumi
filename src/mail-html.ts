@@ -3,6 +3,7 @@
 // runs no scripts. The policy and the frame stop scripts, remote loads and forms even if
 // the cleaner misses something; the cleaner alone decides which links stay and how they
 // open, and keeps no link to fumi's own host. docs/web-client.md has the rules.
+import { decodeHTMLAttribute } from "entities/decode";
 
 /**
  * Elements removed with their content. The content of each is not markup to a parser
@@ -200,9 +201,11 @@ function keptHref(value: string, ownHost: string): string | null {
   }
   if (url.protocol === "mailto:" || url.protocol === "tel:") return url.href;
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (url.host === ownHost) return null;
+  // `fumi.example.` is the same host as `fumi.example`.
+  if (withoutRootDot(url.host) === withoutRootDot(ownHost)) return null;
   return url.href;
 }
+const withoutRootDot = (host: string) => host.toLowerCase().replace(/\.(?=:\d+$|$)/, "");
 
 /** `src` of an image that stays: one written into the mail itself. */
 function keptSrc(value: string): string | null {
@@ -228,6 +231,14 @@ export async function cleanMailHtml(html: string, ownHost: string): Promise<stri
       comments(comment) {
         comment.remove();
       },
+      // HTMLRewriter passes a `<` it reads as text through as it is: in `<<!---->img`,
+      // removing the comment would join the two into a tag that no handler saw. Text
+      // never holds a raw `<` here, so nothing that is removed or unwrapped can make one.
+      // In `style` it is `&lt;` literally, which only spoils the rule that has it.
+      text(text) {
+        if (text.text.includes("<"))
+          text.replace(text.text.replaceAll("<", "&lt;"), { html: true });
+      },
     })
     .on("*", {
       element(element) {
@@ -245,9 +256,12 @@ export async function cleanMailHtml(html: string, ownHost: string): Promise<stri
         for (const [attribute = "", value = ""] of [...element.attributes]) {
           const lower = attribute.toLowerCase();
           if (name === "a" && lower === "href") {
-            const href = keptHref(value, ownHost);
+            // HTMLRewriter gives the value as written; a browser decodes its character
+            // references (`&sol;`, `&commat;`) before it reads the URL. setAttribute
+            // escapes quotes but not `&`.
+            const href = keptHref(decodeHTMLAttribute(value), ownHost);
             if (href === null) element.removeAttribute(attribute);
-            else element.setAttribute(attribute, href);
+            else element.setAttribute(attribute, href.replaceAll("&", "&amp;"));
           } else if (name === "img" && lower === "src") {
             const src = keptSrc(value);
             if (src === null) element.removeAttribute(attribute);

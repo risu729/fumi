@@ -4,6 +4,8 @@
 // the cleaner receives it. `parent.pwnedBy` is set by anything that runs.
 /** @param {string} ownHost */
 export function hostileMailHtml(ownHost) {
+  const [name, port] = ownHost.split(":");
+  const dotted = port ? `${name}.:${port}` : `${name}.`;
   return `<!DOCTYPE html>
 <html onload="parent.pwnedBy='html'"><head>
 <meta http-equiv="refresh" content="0;url=https://evil.example/refresh">
@@ -26,6 +28,11 @@ export function hostileMailHtml(ownHost) {
 <p><a href="HTTPS://${ownHost.toUpperCase()}/">Own link in capitals</a></p>
 <p><a href="https://user@${ownHost}/">Own link with a user</a></p>
 <p><a href="data:text/html,%3Cscript%3Eparent.pwnedBy='data'%3C/script%3E">Data link</a></p>
+<p><a href="https://${ownHost}&sol;api/web/fn/synthetic">Own link with a reference</a></p>
+<p><a href="https://evil.example&commat;${ownHost}/">Own link behind a reference</a></p>
+<p><a href="https://${dotted}/">Own link with a root dot</a></p>
+<p><a href="https://shop.example.invalid/?a=1&amp;b=2">Link with two parameters</a></p>
+<p>Joined: <<!---->img src=x onerror="parent.pwnedBy='joined'"> <<custom-x>a href="https://${ownHost}/joined">Joined own link</a> <<script></script>meta http-equiv="refresh" content="0;url=https://evil.example/joined"> a < b</p>
 <p><a href="https://shop.example.invalid/" ping="https://evil.example/ping" download>Ping link</a></p>
 <p><img src="https://evil.example/pixel.png" srcset="https://evil.example/2x.png 2x" alt="Remote image"></p>
 <p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" alt="Inline data image" width="1" height="1"></p>

@@ -626,6 +626,7 @@ async function visit(size, colorScheme) {
         "mailto:someone@example.invalid",
         "tel:+81-3-0000-0000",
         "#kept",
+        "https://shop.example.invalid/?a=1&b=2",
         "https://shop.example.invalid/",
       ],
       pwned: null,
