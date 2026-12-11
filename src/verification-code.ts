@@ -82,7 +82,7 @@ const SERVICE_NUMBER = /^(?:0120|0570)\d{6}$/;
 // and digits with at least one of each. Neighbouring letters, digits, URL and address
 // characters, dates, times, amounts and longer digit runs (`03 1234 5678`) exclude it.
 const CANDIDATE =
-  /(?<![A-Za-z0-9@#&=/._+-]|\d[ -])((?:[A-Za-z]{1,4}-)?\d{3,5}[ -]\d{3,5}|(?:[A-Za-z]{1,4}-)?\d{4,10}|[A-Z]{3}-[A-Z0-9]{3}|(?=[A-Za-z0-9]{5,10}(?![A-Za-z0-9]))(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{5,10})(?![A-Za-z0-9@/_+-]|\.\w|[ -]\d|[年月日時分秒円%件回名人個枚点]|,\d)/g;
+  /(?<![A-Za-z0-9@#&=/._+-]|\d[ -])((?:[A-Za-z]{1,4}-)?\d{3,5}[ -]\d{3,5}|(?:[A-Za-z]{1,4}-)?\d{4,10}|[A-Z]{3}-[A-Z0-9]{3}|(?=[A-Za-z0-9]{5,10}(?![A-Za-z0-9]))(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{5,10})(?![A-Za-z0-9@/_-]|\.\w|[ -]\d|[年月日時分秒円%件回名人個枚点]|,\d)/g;
 // What may stand between a code word and a code right after it: `：`, `は`, `is`,
 // brackets and spaces.
 const LABEL_GAP = /^[\s:：は是=\-–—『「【[(（"'`*]*(?:is|was|:)?[\s:：『「【[(（"'`*]*$/i;
@@ -151,7 +151,7 @@ function candidates(text: string, inSubject: boolean): Candidate[] {
       } else {
         const gap = text.slice(end, wordStart);
         // "123456 is your Example code": a verb links the code to the code word.
-        if (inSubject && gap.length <= 25 && /^\s*(?:is\b|は|が|=|:)/i.test(gap)) rank = 1;
+        if (inSubject && gap.length <= 25 && /^\s*(?:is\b|は|が)[^.;!?。]*$/i.test(gap)) rank = 1;
         else if (ownLine(text, start, end)) rank = 3;
         else if (!inSubject && !gap.includes("\n") && gap.length <= SENTENCE_BEFORE) rank = 4;
       }

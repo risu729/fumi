@@ -191,6 +191,11 @@ describe("extractVerificationCode", () => {
   it("does not take a number that only opens the subject", () => {
     expect(code("2026 verification code changes", "")).toBeNull();
     expect(code("1234 Main St: verification code", "")).toBeNull();
+    expect(code("", "Acme 4455: Your verification code is 482913")?.value).toBe("482913");
+    expect(code("", "2026: verification code 482913")?.value).toBe("482913");
+    expect(code("", "Example: 55555 is your order. Your verification code: 482913")?.value).toBe(
+      "482913",
+    );
   });
 
   it("ignores meeting passcodes but not sign-in codes of meeting services", () => {
