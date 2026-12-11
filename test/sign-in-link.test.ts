@@ -15,7 +15,10 @@ const text = (body: string, subject = "Your login link") =>
   extractSignInLinks(subject, { text: body, html: null });
 
 const anchorLabels = (body: string) =>
-  [...htmlAnchors(body)].map((anchor) => ({ href: anchor.href, labels: anchor.labels() }));
+  [...htmlAnchors(body)].map((anchor) => ({
+    href: anchor.href,
+    labels: anchor.labels()?.own ?? null,
+  }));
 
 describe("anchor text and text-line labels", () => {
   it("reads an anchor's text, image alts and label attributes, with references decoded", () => {
@@ -64,6 +67,20 @@ describe("anchor text and text-line labels", () => {
     expect(anchorLabels('<a href="https://a.example.com/"><!-- </a> -->Sign in</a>')).toEqual([
       { href: "https://a.example.com/", labels: ["Sign in"] },
     ]);
+  });
+  it("gives an anchor the text in front of it and the rest of its sentence", () => {
+    expect(
+      [
+        ...htmlAnchors(
+          `<div class="x">${"y".repeat(2100)}</div><p>Hello,<br>to continue, ` +
+            '<a href="https://a.example.com/">click here</a> now <b>please</b>. Thanks</p>',
+        ),
+      ].map((anchor) => anchor.labels()),
+    ).toEqual([{ own: ["click here"], before: "Hello, to continue,", after: "now please" }]);
+  });
+  it("skips a tag cut off at the front of the text before an anchor", () => {
+    const body = `<p title="${"z".repeat(2100)} Freeze">Sign in below</p><a href="https://a.example.com/">Sign in</a>`;
+    expect([...htmlAnchors(body)][0]!.labels()?.before).toBe("Sign in below");
   });
   it("gives a text URL its line, the two non-empty lines before it and the one after", () => {
     expect(
@@ -273,6 +290,92 @@ describe("sign-in links (ADR 0014)", () => {
       text: `Log in\n${links[2]}\n${links[3]}`,
     });
     expect(result.map((link) => link.url)).toEqual(links.slice(0, SIGN_IN_LINK_LIMITS.links));
+  });
+  it("reads a service name in a label only when the subject names it", () => {
+    const url = `https://app.example.com/view/${token}`;
+    expect(html(`<a href="${url}">Sign in to Example</a>`)).toHaveLength(1);
+    expect(html(`<a href="${url}">Sign in to Example now and get a discount</a>`)).toEqual([]);
+    expect(html(`<a href="${url}">Log in to approve</a>`)).toEqual([]);
+    const login = `https://app.example.com/login/${token}`;
+    expect(html(`<a href="${login}">Continue to Example</a>`)).toHaveLength(1);
+    expect(html(`<a href="${login}">Continue to unsubscribe page</a>`)).toEqual([]);
+  });
+  it("refuses a sign-in phrase beside any other label", () => {
+    expect(
+      html(`<a title="View details" href="https://app.example.com/login/${token}">Sign in</a>`),
+    ).toEqual([]);
+  });
+  it.each([
+    "Accept invitation",
+    "Sign in to recover your account",
+    "Remember this device",
+    "Unlink this device",
+    "Log off everywhere",
+    "Restore access",
+  ])("refuses %j", (label) => {
+    expect(
+      extractSignInLinks(`${label} (sign in)`, {
+        text: null,
+        html: `<a href="https://app.example.com/login/${token}">${label}</a>`,
+      }),
+    ).toEqual([]);
+  });
+  it("refuses a hyperlink whose surrounding text has an action word or whose sentence has an identity word", () => {
+    const url = `https://app.example.com/login/${token}`;
+    expect(html(`<p>To freeze your account, <a href="${url}">click here</a>.</p>`)).toEqual([]);
+    expect(html(`<p>If this wasn't you, <a href="${url}">click here</a>.</p>`)).toEqual([]);
+    expect(html(`<p><a href="${url}">Click here</a> to reset your password.</p>`)).toEqual([]);
+    expect(html(`<p><a href="${url}">Click here</a> if this wasn&rsquo;t you</p>`)).toEqual([]);
+    expect(html(`<p>Fr&shyeeze it: <a href="${url}">click here</a></p>`)).toEqual([]);
+    expect(
+      html(
+        `<p>If you didn't request this, ignore this mail.</p><p><a href="${url}">Sign in</a></p>` +
+          "<p>Questions? Visit our help center.</p>",
+      ),
+    ).toHaveLength(1);
+  });
+  it("lets a text occurrence refuse a hyperlinked URL but not qualify it", () => {
+    const url = `https://app.example.com/login/${token}`;
+    expect(
+      extractSignInLinks("Sign in", {
+        html: `<a href="${url}">Sign in</a>`,
+        text: `Not you? Lock your account:\n${url}`,
+      }),
+    ).toEqual([]);
+    expect(
+      extractSignInLinks("Sign in", {
+        html: `<a href="${url}">Open the app</a>`,
+        text: `Log in:\n${url}`,
+      }),
+    ).toEqual([]);
+  });
+  it("refuses a URL excluded under another spelling", () => {
+    expect(
+      html(
+        `<a href="https://app.example.com/login/${token}">Sign in</a>` +
+          `<a href="https://APP.example.com./LOGIN/%${"61"}${token.slice(1)}">Freeze account</a>`,
+      ),
+    ).toEqual([]);
+  });
+  it("offers nothing in a mail with more URL occurrences than it examines", () => {
+    const filler = Array.from(
+      { length: SIGN_IN_LINK_LIMITS.candidates },
+      (_, index) => `<a href="https://news.example.com/${index}">Item</a>`,
+    ).join("");
+    expect(html(`<a href="https://app.example.com/login/${token}">Sign in</a>${filler}`)).toEqual(
+      [],
+    );
+    expect(
+      html(`<a href="https://app.example.com/login/${token}">Sign in</a>${filler.slice(60)}`),
+    ).toHaveLength(1);
+  });
+  it("stays fast with many URLs on one line", () => {
+    const started = performance.now();
+    extractSignInLinks("Sign in", {
+      text: `${"x\n".repeat(50_000)}${`https://app.example.com/login/${token} `.repeat(20_000)}`,
+      html: null,
+    });
+    expect(performance.now() - started).toBeLessThan(2000);
   });
   it("refuses every stem of the link policy's action list in a path", () => {
     for (const stem of ACTION_STEMS)

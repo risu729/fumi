@@ -5,11 +5,12 @@
  * Fixed rules only, no model, and nothing is fetched: a GET can consume a one-time
  * token. The danger is offering the wrong link, such as a "This wasn't me" reset link, an
  * account-freeze link or an "approve this sign-in" link that sits beside a sign-in code.
- * So the label a reader sees must be a sign-in phrase, or, for a link whose path names a
- * sign-in endpoint, empty or neutral ("Click here", the URL itself); any other wording
- * refuses the link. Exclusion words in the label, the path, the query or the lines
- * around a text URL refuse it too. Mail only: an SMS sender is unauthenticated, so there
- * is no domain to check a link against.
+ * So every label a reader sees must be a sign-in phrase or neutral ("Click here", the URL
+ * itself), and a neutral link needs a sign-in phrase on the line above it (text) or a
+ * path segment that names a sign-in endpoint. Any other wording refuses the link, and so
+ * do exclusion words in the label, the path, the query or the text around the link.
+ * Mail only: an SMS sender is unauthenticated, so there is no domain to check a link
+ * against.
  */
 import { htmlAnchors, normalizeLinkUrl, textLinks } from "./link-extraction.ts";
 import { ACTION_STEMS, isBlockedHostname, percentDecodeRepeatedly } from "./link-policy.ts";
@@ -25,8 +26,9 @@ export interface SignInLink {
 export const SIGN_IN_LINK_LIMITS = {
   /** Links kept per mail, in document order. */
   links: 3,
-  /** URL occurrences examined per mail; later ones are not offered. */
-  candidates: 64,
+  /** URL occurrences examined per mail. A mail with more offers no link: an occurrence
+   * left unread could be one that refuses a URL. */
+  candidates: 128,
   /** Longest URL, in UTF-16 code units, after normalization. */
   urlLength: 2048,
   /** Shortest run of letters, digits, `-` and `_` that counts as a token. */
@@ -40,19 +42,25 @@ const SUBJECT =
   /sign ?-?in|log ?-?in|ログイン|サインイン|magic link|verification|認証|code|コード/iu;
 /** The whole label, after `labelForm`, is a sign-in phrase. */
 const SIGN_IN_LABEL =
-  /^(?:sign ?-?in|log ?-?in|sign in now|log in now|sign in to \S.{0,40}|log ?in to \S.{0,40}|use this link|ログイン|サインイン|ログインする|サインインする|ログインはこちら|こちらからログイン)$/u;
+  /^(?:sign ?-?in|log ?-?in|sign in now|log in now|use this link|ログイン|サインイン|ログインする|サインインする|ログインはこちら|こちらからログイン)$/u;
+/** "Sign in to <name>", where the name must appear in the subject. */
+const SIGN_IN_TO = /^(?:sign ?-?in|log ?-?in) to (\S+(?: \S+){0,3})$/u;
 /** A whole path segment that names a sign-in endpoint. */
 const SIGN_IN_SEGMENT =
   /^(?:login|log-in|signin|sign-in|sign_in|magic|magic_links?|magic-links?|magiclink|callback|otp|passwordless)$/iu;
 /** A label that only points at the link: neither a sign-in phrase nor a warning. */
 const NEUTRAL_LABEL =
-  /^(?:|click here|click|here|continue|continue to \S.{0,40}|open|open link|link|go|こちら|ここ|こちらをクリック|ここをクリック|https?:\/\/\S+)$/u;
+  /^(?:|click here|click|here|continue|open|open link|link|go|こちら|ここ|こちらをクリック|ここをクリック|https?:\/\/\S+)$/u;
+/** "Continue to <name>", neutral when the name appears in the subject. */
+const CONTINUE_TO = /^continue to (\S+(?: \S+){0,3})$/u;
+/** Longest `<name>` in "Sign in to <name>" and "Continue to <name>". */
+const NAME_LENGTH = 41;
 /**
- * Action stems: resetting, freezing, locking, stopping, blocking, reporting, cancelling,
- * deleting, denying, approving, trusting a device, signing out, inviting, settings and
- * help, in English and
- * Japanese, with every stem of the link policy's action list. Matched against compacted
- * labels, the compacted path and query, and the lines around a text URL.
+ * Action stems: resetting, recovering, freezing, locking, stopping, blocking, reporting,
+ * cancelling, deleting, denying, approving, trusting or remembering a device, signing
+ * out, unlinking, inviting, settings and help, in English and Japanese, with every stem
+ * of the link policy's action list. Matched against compacted labels, the compacted path
+ * and query, and the text around a link.
  */
 export const SIGN_IN_ACTION_STEMS = [
   ...ACTION_STEMS,
@@ -70,12 +78,19 @@ export const SIGN_IN_ACTION_STEMS = [
   "remove",
   "logout",
   "signout",
+  "logoff",
+  "signoff",
+  "recover",
+  "restore",
+  "unlink",
+  "destroy",
+  "remember",
   "approv",
   "allow",
   "authoriz",
   "consent",
   "trust",
-  "invite",
+  "invit",
   "join",
   "setting",
   "preference",
@@ -119,9 +134,9 @@ export const SIGN_IN_ACTION_STEMS = [
 ] as const;
 /**
  * Identity stems: "this (was / wasn't / isn't) me", "not you", "didn't", "not my
- * account", "recognize" and their Japanese equivalents. Matched against labels and the
- * path and query, not the lines around a text URL, where "If you didn't request this,
- * ignore this mail" is ordinary.
+ * account", "recognize" and their Japanese equivalents. Matched against labels, the path
+ * and query, and only the sentence a link sits in, not the text around it, where "If you
+ * didn't request this, ignore this mail." is ordinary.
  */
 export const SIGN_IN_IDENTITY_STEMS = [
   "notme",
@@ -156,13 +171,40 @@ function compact(value: string): string {
     .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9fff]+/gu, "");
 }
 
-/** Bidirectional controls can show a word reversed; a label with one is refused. */
+/** The 106 named references HTML decodes without a semicolon. */
+const LEGACY_NAMES = (
+  "AElig AMP Aacute Acirc Agrave Aring Atilde Auml COPY Ccedil ETH Eacute Ecirc " +
+  "Egrave Euml GT Iacute Icirc Igrave Iuml LT Ntilde Oacute Ocirc Ograve Oslash " +
+  "Otilde Ouml QUOT REG THORN Uacute Ucirc Ugrave Uuml Yacute aacute acirc acute " +
+  "aelig agrave amp aring atilde auml brvbar ccedil cedil cent copy curren deg " +
+  "divide eacute ecirc egrave eth euml frac12 frac14 frac34 gt iacute icirc iexcl " +
+  "igrave iquest iuml laquo lt macr micro middot nbsp not ntilde oacute ocirc " +
+  "ograve ordf ordm oslash otilde ouml para plusmn pound quot raquo reg sect shy " +
+  "sup1 sup2 sup3 szlig thorn times uacute ucirc ugrave uml uuml yacute yen yuml"
+).split(" ");
+/** Bidirectional controls can show a word reversed; a value with one is refused. */
 const BIDI_CONTROL = /[\u202a-\u202e\u2066-\u2069]/u;
+/** A named character reference left literal. */
+const LITERAL_REFERENCE = /&[A-Za-z][A-Za-z0-9]{0,31};?/gu;
+/** The HTML legacy references, which text decodes without a semicolon even before a
+ * letter: a browser shows `Fr&shyeeze` as "Freeze". Longest first, as HTML reads the
+ * longest name that fits. */
+const LEGACY_REFERENCE = new RegExp(
+  `&(?:${LEGACY_NAMES.toSorted((a, b) => b.length - a.length).join("|")})`,
+  "gu",
+);
 
 function excluded(value: string, stems: readonly string[] = ALL_STEMS): boolean {
   if (BIDI_CONTROL.test(value)) return true;
-  const compacted = compact(value);
-  return stems.some((stem) => compacted.includes(stem));
+  for (const form of [
+    value,
+    value.replace(LITERAL_REFERENCE, ""),
+    value.replace(LEGACY_REFERENCE, ""),
+  ]) {
+    const compacted = compact(form);
+    if (stems.some((stem) => compacted.includes(stem))) return true;
+  }
+  return false;
 }
 
 const TRIMMED = new Set([..." >»→▶►-–—:：!.。"]);
@@ -195,20 +237,39 @@ function hasToken(value: string): boolean {
   return false;
 }
 
-/** What a reader sees for a link: `own` labels (an anchor's text and attributes, or the
- * rest of a text URL's line), and for a text URL the two non-empty lines `before` it
- * (nearest first) and the one `after` it. */
+/** What a reader sees for one occurrence of a link. */
 interface Labels {
+  /** An anchor's text and attributes, or the rest of a text URL's line. */
   own: string[];
-  before: string[];
-  after: string[];
+  /** For a text URL, the nearest non-empty line above it, read as a heading ("Log in:"). */
+  heading: string | null;
+  /** Text around the link, refused on an action stem: for a hyperlink up to 200
+   * characters before it and the rest of its sentence after it, for a text URL the two
+   * non-empty lines above and the one below. */
+  around: string[];
+  /** The sentence the link sits in, refused on any stem: for a hyperlink the clause in
+   * front of it and the rest of its sentence after it, for a text URL the clause at the
+   * end of the line above. */
+  sentence: string[];
 }
 
 /** How one occurrence of a URL reads: offered, not a sign-in link, or excluded (an
  * exclusion word or unreadable labels), which refuses the URL wherever it appears. */
 type Verdict = SignInLink | "no" | "excluded";
 
-function judge(url: URL, labels: () => Labels | null): Verdict {
+/** The clause after the last sentence end in `value`. */
+function lastClause(value: string): string {
+  const parts = value.split(/[.!?。！？]/u);
+  return parts[parts.length - 1] ?? "";
+}
+
+/** A label form of `pattern` whose `<name>` appears in the subject. */
+function named(form: string, pattern: RegExp, subject: string): boolean {
+  const name = pattern.exec(form)?.[1];
+  return name !== undefined && name.length <= NAME_LENGTH && subject.includes(name);
+}
+
+function judge(url: URL, subject: string, labels: () => Labels | null): Verdict {
   if (
     url.protocol !== "https:" ||
     url.port !== "" ||
@@ -230,14 +291,18 @@ function judge(url: URL, labels: () => Labels | null): Verdict {
   const read = labels();
   if (read === null) return "excluded";
   if (read.own.some((label) => excluded(label))) return "excluded";
-  if ([...read.before, ...read.after].some((line) => excluded(line, SIGN_IN_ACTION_STEMS)))
-    return "excluded";
+  if (read.sentence.some((value) => excluded(value))) return "excluded";
+  if (read.around.some((value) => excluded(value, SIGN_IN_ACTION_STEMS))) return "excluded";
   const own = read.own.map(labelForm);
-  const neutral = own.every((form) => NEUTRAL_LABEL.test(form));
+  const isSignIn = (form: string) => SIGN_IN_LABEL.test(form) || named(form, SIGN_IN_TO, subject);
+  const isNeutral = (form: string) => NEUTRAL_LABEL.test(form) || named(form, CONTINUE_TO, subject);
+  // Every label is a sign-in phrase or neutral: "View details" beside "Sign in" is not.
+  if (!own.every((form) => isSignIn(form) || isNeutral(form))) return "no";
+  const neutral = own.every(isNeutral);
   const signIn =
-    own.some((form) => SIGN_IN_LABEL.test(form)) ||
+    own.some(isSignIn) ||
     // "Log in:" on the line above the URL.
-    (neutral && read.before.length > 0 && SIGN_IN_LABEL.test(labelForm(read.before[0]!))) ||
+    (neutral && read.heading !== null && isSignIn(labelForm(read.heading))) ||
     (neutral && segments.some((segment) => SIGN_IN_SEGMENT.test(segment)));
   if (!signIn) return "no";
   let host = url.hostname;
@@ -245,52 +310,76 @@ function judge(url: URL, labels: () => Labels | null): Verdict {
   return { url: url.href, host };
 }
 
+/** One key for the spellings of a URL, so that an excluded occurrence refuses all of
+ * them: the hostname without a trailing dot, and the path and query percent-decoded and
+ * lowercased. */
+function urlKey(url: URL): string {
+  let host = url.hostname;
+  while (host.endsWith(".")) host = host.slice(0, -1);
+  return `${host}${percentDecodeRepeatedly(`${url.pathname}${url.search}`).toLowerCase()}`;
+}
+
 /**
  * The sign-in links of a mail, at most three distinct ones, in the order they first
  * appear: HTML hyperlinks first, then URLs written in the text part. A URL is offered
- * when one occurrence qualifies and none is excluded; a URL that appears as an HTML
- * hyperlink is judged by its hyperlinks only. None unless the subject has sign-in or
- * code wording. Only the first 512 KiB of each part and the first 64 URL occurrences are
- * examined.
+ * when one occurrence qualifies and none is excluded. A URL that appears as an HTML
+ * hyperlink qualifies by its hyperlinks only; its text occurrences can still exclude it.
+ * None unless the subject has sign-in or code wording, and none when the mail has more
+ * than 128 URL occurrences. Only the first 512 KiB of each part is examined.
  */
 export function extractSignInLinks(
   subject: string,
   body: { text: string | null; html: string | null },
 ): SignInLink[] {
-  if (!SUBJECT.test(subject.normalize("NFKC"))) return [];
+  const subjectForm = subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
+  if (!SUBJECT.test(subjectForm)) return [];
   const verdicts = new Map<string, { link: SignInLink | null; excluded: boolean }>();
   let examined = 0;
-  const consider = (href: string, labels: () => Labels | null, skip?: Set<string>) => {
-    if (href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return;
+  let hyperlinks: Set<string> | null = null;
+  /** False once the mail has too many URL occurrences. */
+  const consider = (href: string, labels: () => Labels | null): boolean => {
+    if (href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return true;
     const url = normalizeLinkUrl(href.trim());
-    if (!url || skip?.has(url.href)) return;
-    examined++;
-    const verdict = judge(url, labels);
-    let entry = verdicts.get(url.href);
-    if (!entry) verdicts.set(url.href, (entry = { link: null, excluded: false }));
+    if (!url) return true;
+    if (++examined > SIGN_IN_LINK_LIMITS.candidates) return false;
+    const key = urlKey(url);
+    const verdict = judge(url, subjectForm, labels);
+    let entry = verdicts.get(key);
+    if (!entry) verdicts.set(key, (entry = { link: null, excluded: false }));
     if (verdict === "excluded") entry.excluded = true;
-    else if (verdict !== "no") entry.link ??= verdict;
+    else if (verdict !== "no" && !hyperlinks?.has(key)) entry.link ??= verdict;
+    return true;
   };
   if (body.html)
     for (const anchor of htmlAnchors(body.html.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters))) {
-      if (examined >= SIGN_IN_LINK_LIMITS.candidates) break;
-      consider(anchor.href, () => {
-        const own = anchor.labels();
-        return own && { own, before: [], after: [] };
+      const kept = consider(anchor.href, () => {
+        const read = anchor.labels();
+        return (
+          read && {
+            own: read.own,
+            heading: null,
+            around: [read.before, read.after],
+            sentence: [lastClause(read.before), read.after],
+          }
+        );
       });
+      if (!kept) return [];
     }
-  const hyperlinks = new Set(verdicts.keys());
+  hyperlinks = new Set(verdicts.keys());
   if (body.text)
     for (const link of textLinks(body.text.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters))) {
-      if (examined >= SIGN_IN_LINK_LIMITS.candidates) break;
-      consider(
-        link.href,
-        () => {
-          const read = link.labels();
-          return read && { own: [read.own], before: read.before, after: read.after };
-        },
-        hyperlinks,
-      );
+      const kept = consider(link.href, () => {
+        const read = link.labels();
+        return (
+          read && {
+            own: [read.own],
+            heading: read.before[0] ?? null,
+            around: [...read.before, ...read.after],
+            sentence: read.before[0] === undefined ? [] : [lastClause(read.before[0])],
+          }
+        );
+      });
+      if (!kept) return [];
     }
   const links: SignInLink[] = [];
   for (const entry of verdicts.values())

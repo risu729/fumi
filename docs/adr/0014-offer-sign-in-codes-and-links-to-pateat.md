@@ -166,25 +166,31 @@ code), and the 15-minute limits.
 
 ## Amendment 2026-12-11: a stricter sign-in link rule (agent)
 
-Not confirmed by the owner. Two independent reviews of the implementation found that
+Not confirmed by the owner. Three independent reviews of the implementation found that
 decision 6 as written offers destructive links: any label that avoids the exclusion
 words passes when the path has a sign-in segment ("This isn't me", "Yes, that was me",
 "End all sessions"), and removing token values before the exclusion check hides words
 glued to a token (`deny-<token>`) or written in a non-ASCII path segment. The
 implementation is stricter, always on the side of offering fewer links:
 
-- A label must be a sign-in phrase. A link whose path names a sign-in endpoint may
-  instead have an empty or neutral label ("Click here", "Continue", `こちら`, the URL
-  itself). Any other wording refuses it.
+- Every label must be a sign-in phrase or neutral ("Click here", "Continue",
+  `こちら`, the URL itself), and a link with only neutral labels needs a path that names
+  a sign-in endpoint or, in text, "Log in:" on the line above. Any other wording means
+  the link is not offered. "Sign in to <name>" counts only when the subject names
+  `<name>`.
 - The exclusion words are checked against the whole path and query, tokens included,
   and against every label, including image `alt`, `aria-label` and `title`. A link whose
   labels cannot be read refuses its URL. The word list also covers identity wording
   ("isn't me", "it was me", "not my account", "recognize", `本人`, `確認`) and stopping,
   blocking and trusting a device.
-- A URL written in text is judged with the two lines before it and the one after it;
-  those lines refuse it only on action words, not on "If you didn't request this,
-  ignore this mail". A URL that is also an HTML hyperlink is judged by its hyperlinks
-  only, and an excluded occurrence refuses the URL everywhere.
+- The text around a link (200 characters before a hyperlink and the rest of its
+  sentence; the two lines before a text URL and the one after) refuses it on action
+  words, and the sentence the link sits in also on identity words, but "If you didn't
+  request this, ignore this mail." elsewhere does not.
+- A URL is offered only when no occurrence is excluded, under any spelling of its host,
+  path and query. A URL that is also an HTML hyperlink qualifies by its hyperlinks only,
+  but its text occurrences can still exclude it. A mail with more than 128 URL
+  occurrences offers none.
 
 Over the same 521 live mails the stricter rule finds 7 genuine sign-in links and the
 same doubtful one, and no destructive link. It no longer offers one sender's links
