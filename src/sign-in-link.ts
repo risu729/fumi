@@ -201,7 +201,7 @@ export const SIGN_IN_CROSS_DEVICE_STEMS = [
   "newlocation",
   "smarttv",
   "yourtv",
-  "tablet",
+  "yourtablet",
   "approv",
   "wasthisyou",
   "isthisyou",

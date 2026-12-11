@@ -254,8 +254,8 @@ other senders together. The rule changes, still with fixed rules and no model:
   still refuse it.
 - **Signing in elsewhere.** With the notice no longer refusing a link, "If you didn't
   try to sign in, ignore this email." beside an approval link for a TV or tablet would
-  pass, so smart TV, your TV, tablet, `テレビ` and `タブレット` join the cross-device
-  words (agent addition from review).
+  pass, so smart TV, your TV, your tablet, `テレビ` and `タブレット` join the
+  cross-device words (agent addition from review).
 
 Measured with an approximation of the rule over the 557 live mails of the period whose
 subject has sign-in, link or code wording: 7 mails offered a link before, 17 after (the

@@ -29,10 +29,10 @@ stricter than decision 6 of the ADR as accepted; see its
    no cross-device stem may appear in the subject, the text of the HTML part (with the
    `alt`, `aria-label`, `title` and `value` of its elements) or the text part
    (`SIGN_IN_CROSS_DEVICE_STEMS`: device, browser, computer, new, another or other
-   phone, new location, smart TV, your TV, tablet, approve, "was this you", "is this
-   you", "this is you", "this was you", "it was you", "was it you", "is it you", "was
-   that you", "is that you", "are you trying", "someone is trying", `デバイス`, `端末`,
-   `ブラウザ`, `スマートフォン`, `パソコン`, `テレビ`, `タブレット`, `承認`,
+   phone, new location, smart TV, your TV, your tablet, approve, "was this you", "is
+   this you", "this is you", "this was you", "it was you", "was it you", "is it you",
+   "was that you", "is that you", "are you trying", "someone is trying", `デバイス`,
+   `端末`, `ブラウザ`, `スマートフォン`, `パソコン`, `テレビ`, `タブレット`, `承認`,
    `あなたによる`, `お客様による`), compared as in rule 6. Otherwise the mail has no
    sign-in links. This is checked last, only for a mail that would offer a link.
 3. **Destination.** After normalization (userinfo and fragment dropped, as in
