@@ -399,30 +399,48 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
 fumi's own mailbox-only web client is the owner's mail client, replacing day-to-day
 Gmail use: served by the fumi Worker behind the same Cloudflare Access protection,
 installable on a phone, calling fumi's own code
-([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). Do not start
-implementation until the owner asks (owner, 2026-11-29 15:49 UTC). The split into the
-steps below is an agent proposal, one PR each.
+([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)). The owner asked to
+start it on 2026-12-11 02:15 UTC. The pages are rendered on the Worker with TanStack
+Start, mail HTML is cleaned on the Worker and shown in a sandboxed frame, and the
+libraries are chosen
+([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)). One PR per item.
+
+What the screens show (owner, 2026-12-09 16:39 and 16:44 UTC): fumi keeps no read or
+unread state and no "seen up to here" mark ("ここまで見た、というの別にいらないのでは");
+the list is live mail, newest first, with each row's dispatch outcome and the rule that
+decided it, filtered by outcome ("not notified"), date range and To address; the
+dispatch outcome is readable under `mail:read`; spam gets no special handling; the phone
+is Android and verification codes arrive by Web Push.
 
 - [ ] Use the [maintained project evidence](web-client-options.md) as research input
       for components (editor, list and reader layout), not as a gate. Calendar,
       booking and drive features are out of scope.
-- [ ] A, read: authenticated inbox list, search, thread view, message HTML in a
-      script-free sandboxed frame with remote content and trackers blocked, legacy
-      charset decoding, attachment download and isolated attachment previews.
-      State-changing routes require a matching `Origin` and a non-cookie header.
-- [ ] B, review: each row's routing outcome, a "not notified since my mark" view and a
-      review mark, read under `mail:read` without giving the browser `mail:routing`.
-      The outcomes mean something only after the private policy is active and the
-      tayori relay is live (phase 2B).
-- [ ] C, send: compose, reply, forward, drafts, address suggestions, the sent list and
-      delivery status through the existing outbound path. The browser principal needs
-      `mail:read`, `mail:draft` and `mail:send` grants.
-- [ ] D, phone: installable web app; Web Push for new mail if the owner picks it.
+- [ ] Hono: route `src/http.ts` through a Hono 5 app with the same paths, checks, status
+      codes and error bodies. No client code.
+- [ ] First client PR: TanStack Start in the build, loaded by a dynamic import; pages
+      and files behind the Access JWT check; one server-rendered page with the nonce
+      Content Security Policy; the build, Vitest and `test/artifact.mjs` changes ADR
+      0013 lists; lint; the screenshot task; the manifest, the service worker and one
+      test push to the phone.
+- [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
+      the Worker and shown in a script-free sandboxed frame with remote content blocked,
+      the inline image route, the hostile-corpus test, legacy charset decoding,
+      attachment download. Server functions require the headers ADR 0013 lists.
+- [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
+      date range and To address filters, read under `mail:read` without giving the
+      browser `mail:routing`. The outcomes mean something only after the private policy
+      is active and the tayori relay is live (phase 2B).
+- [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
+      sent list and delivery status through the existing outbound path. The browser
+      principal needs `mail:read`, `mail:draft` and `mail:send` grants.
+- [ ] D, phone: Web Push subscriptions and sending (VAPID keys as secrets, a D1 table of
+      subscriptions, endpoints only on `fcm.googleapis.com`).
 - [ ] Verification codes ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md),
       [status](verification-codes.md#status)): store each live mail's code and preview
       in D1 from a Workflow step after routing, fill and backfill since 2026-11-11, show
       `code` with a copy button on rows, the mail page and SMS rows, and push code mail
       once D exists.
+- [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 
 ## Decisions still open
@@ -432,11 +450,11 @@ formats, actual classifier model/key, the link-download decisions listed in
 [link downloads](link-downloads.md#open-decisions-for-the-owner), plugin distribution
 and the production webhook receiver remain open. For the web client
 ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)), the owner has not yet
-chosen: a single "reviewed up to" mark or per-message read state, and how spam is
-handled, since fumi has no spam filter while the Gmail copy is filtered. Bounded CEL
-adoption, durable owner offers, generic dispatch, optional Claude classification, local
-ZIP/PDF decryption and managed OCR/hybrid retrieval are implemented with private opt-in
-configuration. Code/tests alone do not establish a complete corpus, real model quality
-or downstream delivery. The API target `fumi.takuk.me`, lexical retrieval and outbound
-send/reply paths have separate recorded production acceptance. Gmail backfill remains in
-progress; deletion is not implied by implementation completion.
+chosen whether to remove the Gmail "Send mail as" identities once the client can send.
+Bounded CEL adoption, durable owner offers, generic dispatch, optional Claude
+classification, local ZIP/PDF decryption and managed OCR/hybrid retrieval are
+implemented with private opt-in configuration. Code/tests alone do not establish a
+complete corpus, real model quality or downstream delivery. The API target
+`fumi.takuk.me`, lexical retrieval and outbound send/reply paths have separate recorded
+production acceptance. Gmail backfill remains in progress; deletion is not implied by
+implementation completion.
