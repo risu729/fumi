@@ -76,6 +76,11 @@ describe("remote images in mail", () => {
     // Percent-encoded, as RFC 2392 writes it, and in another case.
     expect(inlinePart("cid:a%20b%2Fc@example.invalid", inline)).toBe(5);
     expect(inlinePart("cid:stamp.part@example.INVALID", inline)).toBe(3);
+    // Written as the Content-ID is, or with its angle brackets.
+    expect(inlinePart("cid:a b/c@example.invalid", inline)).toBe(5);
+    expect(inlinePart("cid:<logo@example.invalid>", inline)).toBe(0);
+    expect(inlinePart("cid:%3Clogo@example.invalid%3E", inline)).toBe(0);
+    expect(inlinePart("cid:%41@example.invalid", new Map([["%41@example.invalid", 7]]))).toBe(7);
     for (const none of [
       "cid:",
       "cid:other@example.invalid",
@@ -86,8 +91,8 @@ describe("remote images in mail", () => {
       expect(inlinePart(none, inline), none).toBeNull();
   });
 
-  it("serves an image part only as the type its first bytes and its part agree on", async () => {
-    const response = inlineImageResponse(png, "image/png", false);
+  it("serves an image part only when its first bytes are a raster image, typed by them", async () => {
+    const response = inlineImageResponse(png, false);
     expect(Object.fromEntries(response.headers)).toEqual({
       "cache-control": "no-store",
       "content-disposition": "attachment",
@@ -99,13 +104,16 @@ describe("remote images in mail", () => {
       "x-content-type-options": "nosniff",
     });
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(png);
-    expect(inlineImageResponse(png, "image/png", true).body).toBeNull();
-    for (const [bytes, declared] of [
-      [png, "image/jpeg"],
-      [ascii("<svg/>"), "image/png"],
-      [ascii("<html>"), "image/gif"],
-    ] as const)
-      expect(() => inlineImageResponse(bytes, declared, false)).toThrow(
+    expect(inlineImageResponse(png, true).body).toBeNull();
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+    expect(inlineImageResponse(jpeg, false).headers.get("content-type")).toBe("image/jpeg");
+    for (const bytes of [
+      ascii("<svg/>"),
+      ascii("<html>"),
+      ascii("\u0000\u0000\u0000\u001cftypavif\u0000\u0000\u0000\u0000avifmif1"),
+      new Uint8Array(),
+    ])
+      expect(() => inlineImageResponse(bytes, false)).toThrow(
         expect.objectContaining({ status: 404 }),
       );
   });

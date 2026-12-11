@@ -13,6 +13,7 @@ import {
   mailImagePrefix,
   mailInlinePrefix,
   remoteImage,
+  trackingAddress,
   trackingImage,
 } from "./mail-image.ts";
 
@@ -234,7 +235,8 @@ async function imagePath(value: string, ownHost: string, images: Images): Promis
     return part === null ? null : mailInlinePrefix(images.mailId) + part;
   }
   const address = remoteImage(value, ownHost);
-  if (address === null) return null;
+  // Also for a style's or a table's image, which the image rules do not see.
+  if (address === null || trackingAddress(address)) return null;
   const key = await imageKey(address);
   images.found.set(key, address);
   return mailImagePrefix(images.mailId) + key;
@@ -280,7 +282,12 @@ export async function cleanMailHtml(
    * escapes quotes but not `&`), or null to drop it. A URL is checked as a browser
    * reads it: decoded from its character references (`&sol;`, `&commat;`).
    */
-  async function kept(name: string, attribute: string, value: string): Promise<string | null> {
+  async function kept(
+    name: string,
+    attribute: string,
+    value: string,
+    quiet: boolean,
+  ): Promise<string | null> {
     if (name === "a" && attribute === "href")
       return keptHref(decodeHTMLAttribute(value), ownHost)?.replaceAll("&", "&amp;") ?? null;
     if (
@@ -296,7 +303,7 @@ export async function cleanMailHtml(
       // this misses, unless it names one of this mail's image paths (ADR 0016).
       return (
         await imagesInStyle(decodeHTMLAttribute(value), async (address) =>
-          imagePath(address, ownHost, images),
+          quiet ? null : imagePath(address, ownHost, images),
         )
       ).replaceAll("&", "&amp;");
     return keptAttribute(attribute) ? value : null;
@@ -337,24 +344,29 @@ export async function cleanMailHtml(
         const first = new Map<string, string>();
         for (const [attribute, value] of attributes)
           if (!first.has(attribute.toLowerCase())) first.set(attribute.toLowerCase(), value);
+        // An image plainly there to report the opening goes, before anything asks for it
+        // (ADR 0016). One whose source is in the mail (or that has none) reports nothing
+        // and stays, but asks for no remote image of its style either.
+        let quiet = false;
         if (name === "img") {
-          // An image plainly there to report the opening goes, before anything asks
-          // for it (ADR 0016).
           const decoded = new Map(
             [...first].map(([attribute, value]) => [attribute, decodeHTMLAttribute(value)]),
           );
           const src = decoded.get("src");
-          // Only a remote image can report anything: one in the mail stays.
-          if (src !== undefined && !/^\s*(?:data|cid):/i.test(src) && trackingImage(decoded, src)) {
-            element.remove();
-            return;
+          const local = src === undefined || /^\s*(?:data|cid):/i.test(src);
+          if (trackingImage(decoded, local ? "" : src)) {
+            if (!local) {
+              element.remove();
+              return;
+            }
+            quiet = true;
           }
         }
         const decided = new Map(
           await Promise.all(
             [...first].map(
               async ([attribute, value]) =>
-                [attribute, await kept(name, attribute, value)] as const,
+                [attribute, await kept(name, attribute, value, quiet)] as const,
             ),
           ),
         );

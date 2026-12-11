@@ -391,8 +391,11 @@ the page's own HTML.
   one is 0, or its inline style hides it (`display:none`, `visibility:hidden` or
   `collapse`, `opacity` of 0 or less, `max-width` or `max-height` at most 2 px); or its
   path is `/wf/open`, `/track/open`, `/tracking/open`, `/trk/open`, `open.gif`, or a
-  file named `pixel` or `beacon` `.gif` or `.png`. Images written into the mail
-  (`data:`) stay whatever their size; a `width="600" height="1"` divider loads.
+  file named `pixel` or `beacon` `.gif` or `.png`. Such a path is also refused in a
+  `background` attribute or an inline style's `url(…)` (`none` in CSS). Images written
+  into the mail (`data:`), attached to it (`cid:`) or with no `src` stay whatever their
+  size, but when the rules above take one for a tracking image, its inline style's
+  remote images become `none`; a `width="600" height="1"` divider loads.
 
   The route answers `GET` and `HEAD` only with `Sec-Fetch-Dest: image` and
   `Sec-Fetch-Site: same-origin` (403), under `mail:read` (403). It reads the mail's HTML
@@ -417,20 +420,25 @@ the page's own HTML.
   already shows on a condition such as `:hover`
   ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
 
-- **Attached images.** As decided in ADR 0013, with the path amended to name the part by
-  its index. A `cid:` address in an image's `src`, a `background` attribute or an inline
-  style's `url(…)` names a part of the mail by its `Content-ID` (RFC 2392:
-  percent-decoded, compared as written, then ignoring case). The cleaner points it at
-  `/api/web/mail/<id>/inline/<index>`, the part's index in the extraction, when the part
-  has a `Content-ID`, a declared type of PNG, JPEG, GIF or WebP and is not a text part
-  of the body; otherwise the address goes (`none` in CSS). The tracking rules do not
-  apply: a part of the mail tells nobody that it was opened. The route answers like the
+- **Attached images.** As decided in ADR 0013, with the path changed to name the part by
+  its index (see the note in ADR 0013's status). A `cid:` address in an image's `src`, a
+  `background` attribute or an inline style's `url(…)` names a part of the mail by its
+  `Content-ID` (RFC 2392). Each spelling mail uses is tried: percent-decoded and as
+  written, with or without angle brackets, first exactly, then ignoring case. The
+  cleaner points it at `/api/web/mail/<id>/inline/<index>`, the part's index in the
+  extraction, when the part has a `Content-ID`, is declared as PNG, JPEG (also
+  `image/jpg`, `image/pjpeg`), GIF or WebP, is not a text part of the body and is
+  recorded at most 8 MiB (`MAIL_PAGE_LIMITS.inlineBytes`); of two such parts with one
+  `Content-ID`, the first. Otherwise the address goes (`none` in CSS). A `cid:` in the
+  mail's style sheet is not rewritten, so the frame's policy refuses it. A part of the
+  mail tells nobody that it was opened, so the tracking rules only keep a hidden one
+  from loading remote images of its style (see Images). The route answers like the
   image route (`GET`/`HEAD`, `Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`,
-  `mail:read`), reads the part from the current extraction only, at most 8 MiB
-  (`MAIL_PAGE_LIMITS.inlineBytes`, as recorded and as stored), and serves it only when
-  its first bytes are the type it declares, with the image route's headers but
-  `Cache-Control: no-store` (404 otherwise). The path holds a number, never the sender's
-  `Content-ID`.
+  `mail:read`), reads the part from the current extraction only, only when the stored
+  bytes have the recorded size and SHA-256 and arrive within 5 s, and serves them only
+  when their first bytes are PNG, JPEG, GIF or WebP, typed by them (mail often declares
+  one as another), with the image route's headers but `Cache-Control: no-store` (404
+  otherwise). The path holds a number, never the sender's `Content-ID`.
 
 - **Failures.** When `HTMLRewriter` cannot parse the document, the frame shows the
   mail's text (the text part, or the HTML read as text) as escaped text, and the log has
@@ -552,24 +560,28 @@ The text is English. Colours follow the system's light or dark setting
   by its key only, the image fetched by the Worker, `HEAD`, refused `Sec-Fetch-*`
   combinations, method, scope, sign-in, and 404 for a tracker's key, an address the
   mail does not name, another mail, an encoded path and the address in a query); and the
-  attached-image route (the frame naming the part by its index, its headers, `HEAD`,
-  refused `Sec-Fetch-*` combinations, method, scope, sign-in, and 404 for bytes that are
-  not the declared type, another declared type, a part without `Content-ID`, an unknown
-  part, another mail and an encoded path).
+  attached-image route (the frame naming the part by its index, its headers, `HEAD`, a
+  part declared as another image type served as its own, refused `Sec-Fetch-*`
+  combinations, method, scope, sign-in, and 404 for bytes that are no image, a part
+  without `Content-ID`, an unknown part, a mail that does not exist and an encoded
+  path).
 - `test/mail-image.test.ts` checks which addresses fumi may fetch (also fumi's own host
   where the link policy would allow it), keys, the tracking rules (also images that
   stay: dividers, images with a class, paths that only start like one), CSS `url(…)`
   rewriting, and the fetch: headers, types by first bytes (also AVIF with a generic
   major brand), the only request header it sends, and its 502s (HTML, SVG, a video, 404,
   redirects to a private host or fumi's zone, size, network) with logs that name no
-  address; and which part a `cid:` address names and when an attached image is served.
+  address; and which part each spelling of a `cid:` address names, and which first bytes
+  an attached image is served for (not SVG, HTML or AVIF).
 - `test/mail-html.test.ts` cleans the hostile mail of `test/hostile-mail.mjs` and reads
   the result back with `HTMLRewriter`: removed elements, the one `meta`, no handler or
   URL attribute, which links keep their target, which images go through fumi under
   which key (and that the cleaner reports exactly those addresses), which tracking
   images are gone, that images in removed elements get no key, the cap of 100,
   `loading="lazy"`, inline CSS images, the first of two attributes, `cid:` images (also
-  at 1 px, and one the mail does not have),
+  at 1 px, and one the mail does not have; in the hostile mail written with a character
+  reference, percent-encoded brackets, as an SVG part and hidden), no remote style image
+  for a tracking image that stays, tracking paths in styles and `background`,
   what text stays, and the
   preface, the text document and the policy. That is not a browser's parser: the
   browser check is in `mise run test:screens` below.
@@ -580,8 +592,9 @@ The text is English. Colours follow the system's light or dark setting
   no symbols), which of those the "Not notified" list keeps, its pages and the catalog
   rows it reads, the mail page's fields, whether it has HTML, the HTML read for the
   frame (with its text, its limit, missing parts and scope), the image parts a frame can
-  show and their reads (type, `Content-ID`, text parts, both size limits, a missing
-  object, scope, an extraction that is no longer current), body (text part, HTML part
+  show and their reads (type, `image/jpg`, `Content-ID`, the first of two with one,
+  text parts, both size limits, a missing object, bytes of another hash, scope, an
+  extraction that is no longer current), body (text part, HTML part
   read as text, the cuts at both limits, empty and missing parts, text parts kept beside
   the attachments, no current extraction) and attachments, its answers for imported mail
   and IDs that name no mail, the header fields of a mail without an extraction, one row
@@ -618,15 +631,16 @@ The text is English. Colours follow the system's light or dark setting
   would have changed, "Text only" and back, its Cc count, its attachments), a reload, an
   ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
   attribute the browser parses in the frame is on the allow-list, its only links are the
-  allowed ones, its images come only from `data:` or fumi's image route, nothing in it
-  runs, the Worker asked for exactly its ten public remote images and none of its
-  tracking ones, and its only reported problems are the policy's refusals of its style
-  sheet's remote image. On the settings screen it checks that a device stored meanwhile
-  shows when the screen is opened again, that the test button then reaches the push
-  service's stand-in, and that an action updates the count. Nothing in `mise run ci`
-  covers the checks of this paragraph. The task fails on a script error, a policy
-  violation, a failed request or sideways scrolling. It is not part of `mise run ci`: it
-  needs a Chromium (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  allowed ones, its images come only from `data:`, fumi's image route or its attached
+  raster part (not its SVG part), nothing in it runs, the Worker asked for exactly its
+  ten public remote images and none of its tracking ones, and its only reported problems
+  are the policy's refusals of its style sheet's remote image. On the settings screen it
+  checks that a device stored meanwhile shows when the screen is opened again, that the
+  test button then reaches the push service's stand-in, and that an action updates the
+  count. Nothing in `mise run ci` covers the checks of this paragraph. The task fails on
+  a script error, a policy violation, a failed request or sideways scrolling. It is not
+  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.

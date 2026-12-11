@@ -3,6 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
+import { digest } from "../src/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail-image.ts";
 import { sendTestPush } from "../web/push.ts";
 import { getSession } from "../web/session.ts";
@@ -704,14 +705,16 @@ describe("web client", () => {
     );
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
     await env.MAIL_ARCHIVE.put("synthetic/web-app/inline-png", png);
-    await env.MAIL_ARCHIVE.put("synthetic/web-app/inline-text", "Not an image.");
+    const hash = await digest(png);
+    const text = new TextEncoder().encode("Not an image.");
+    await env.MAIL_ARCHIVE.put("synthetic/web-app/inline-text", text);
     const part = (index: number, entry: Record<string, unknown>) => ({
       index,
       filename: null,
       mimeType: "image/png",
       key: "synthetic/web-app/inline-png",
       size: png.byteLength,
-      sha256: "a".repeat(64),
+      sha256: hash,
       contentId: `<part-${index}@example.invalid>`,
       representation: "mime-decoded-attachment",
       ...entry,
@@ -720,8 +723,13 @@ describe("web client", () => {
       bodyHtmlKey: "synthetic/web-app/inline-html",
       attachments: [
         part(0, { contentId: "<stamp@example.invalid>" }),
-        // Declared as an image, but its bytes are not one; declared as another type.
-        part(1, { key: "synthetic/web-app/inline-text" }),
+        // Declared as an image, but its bytes are not one.
+        part(1, {
+          key: "synthetic/web-app/inline-text",
+          size: text.byteLength,
+          sha256: await digest(text),
+        }),
+        // Declared as another image type: served as the type its bytes are.
         part(2, { mimeType: "image/jpeg" }),
         // Not an image part the frame can show.
         part(3, { contentId: null }),
@@ -737,9 +745,9 @@ describe("web client", () => {
     expect(document.text).not.toContain("cid:");
 
     const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
-    const { response, text } = await send(path, { as: "reader", headers: asImage });
+    const { response, text: served } = await send(path, { as: "reader", headers: asImage });
     expect(response.status).toBe(200);
-    expect(text.length).toBeGreaterThan(0);
+    expect(served.length).toBeGreaterThan(0);
     expect(Object.fromEntries(response.headers)).toMatchObject({
       "content-type": "image/png",
       "content-length": String(png.byteLength),
@@ -749,6 +757,15 @@ describe("web client", () => {
     });
     const head = await send(path, { method: "HEAD", as: "reader", headers: asImage });
     expect([head.response.status, head.text]).toEqual([200, ""]);
+    const typed = await send("/api/web/mail/mail_synthetic-inline/inline/2", {
+      method: "HEAD",
+      as: "reader",
+      headers: asImage,
+    });
+    expect([typed.response.status, typed.response.headers.get("content-type")]).toEqual([
+      200,
+      "image/png",
+    ]);
     // Only an image of this origin's pages, under mail:read, after sign-in.
     for (const headers of [
       {},
@@ -767,7 +784,6 @@ describe("web client", () => {
     expect((await send(path, { headers: asImage })).response.status).toBe(401);
     for (const absent of [
       "/api/web/mail/mail_synthetic-inline/inline/1",
-      "/api/web/mail/mail_synthetic-inline/inline/2",
       "/api/web/mail/mail_synthetic-inline/inline/3",
       "/api/web/mail/mail_synthetic-inline/inline/4",
       "/api/web/mail/mail_synthetic-inline/inline/00",

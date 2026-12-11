@@ -32,6 +32,7 @@ describe("mail HTML cleaner", () => {
       hostileMailHtml(own),
       own,
       "mail_synthetic-hostile",
+      new Map([["hostile-stamp@example.invalid", 0]]),
     );
     const { found, text } = await parts(cleaned);
     const names = new Set(found.map((element) => element.name));
@@ -142,6 +143,7 @@ describe("mail HTML cleaner", () => {
       new Map([...paths].map(([url, path]) => [url, path.slice(-32)])),
     );
     const sources = found.filter((element) => element.name === "img").map((img) => img.attributes);
+    const stamp = "/api/web/mail/mail_synthetic-hostile/inline/0";
     expect(sources.map((img) => img["src"] ?? null)).toEqual([
       proxied(evil("photo.png")),
       proxied(evil("protocol-relative.png")),
@@ -158,6 +160,13 @@ describe("mail HTML cleaner", () => {
       proxied(evil("mobile.png")),
       expect.stringMatching(/^data:image\/png;base64,/),
       null,
+      null,
+      // Attached to the mail: as references and percent-encoding spell it, also hidden;
+      // not an SVG part, nor one the mail does not have.
+      stamp,
+      stamp,
+      null,
+      stamp,
       null,
       null,
       null,
@@ -178,6 +187,8 @@ describe("mail HTML cleaner", () => {
       "t9",
       "wf/open",
       "open.gif",
+      // The style of an attached image that is hidden.
+      "hidden-attached",
     ])
       expect(
         [...images.values()].some((url) => url.includes(tracker)),
@@ -280,6 +291,33 @@ describe("mail HTML cleaner", () => {
     ).toContain(
       "img-src data: https://fumi.example/api/web/mail/mail_synthetic/image/ https://fumi.example/api/web/mail/mail_synthetic/inline/;",
     );
+  });
+
+  it("asks for no remote image through a tracking image that stays, nor a tracking path", async () => {
+    const { document, images } = await cleanMailHtml(
+      [
+        // Hidden or tiny, with a source in the mail or none: it stays, its style's image does not.
+        `<img src="cid:logo@example.invalid" hidden style="background:url(https://img.example.com/a.png)">`,
+        `<img src="data:image/gif;base64,R0lGOD" width="1" height="1" style="background:url(https://img.example.com/b.png)">`,
+        `<img style="display:none;background:url(https://img.example.com/c.png)">`,
+        // A tracking path is refused wherever it is named.
+        `<div style="background:url(https://t.example.com/wf/open?u=1)">Open</div>`,
+        `<td background="https://t.example.com/pixel.gif">Cell</td>`,
+        // A shown image keeps its style's image.
+        `<img src="cid:logo@example.invalid" style="background:url(https://img.example.com/d.png)">`,
+      ].join(""),
+      own,
+      "mail_synthetic",
+      new Map([["logo@example.invalid", 2]]),
+    );
+    expect([...images.values()]).toEqual(["https://img.example.com/d.png"]);
+    expect(document).toContain(
+      '<img src="/api/web/mail/mail_synthetic/inline/2" hidden style="background:none" loading="lazy">',
+    );
+    expect(document).toContain('<img style="display:none;background:none">');
+    expect(document).toContain('<div style="background:none">Open</div>');
+    expect(document).toContain("<td>Cell</td>");
+    expect(document).not.toContain("t.example.com");
   });
 
   it("starts the document with its own doctype, charset and white page", async () => {

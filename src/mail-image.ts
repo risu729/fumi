@@ -34,22 +34,32 @@ export const mailInlinePrefix = (id: string) => `/api/web/mail/${id}/inline/`;
 
 /**
  * The part index a `cid:` address names in `inline` (image parts by Content-ID without
- * angle brackets), or null. A `cid:` URL is percent-encoded (RFC 2392); Content-IDs are
- * compared as written, then ignoring case.
+ * angle brackets), or null. A `cid:` URL is percent-encoded (RFC 2392), but mail also
+ * writes it as the Content-ID is, or with its angle brackets: each spelling is tried as
+ * written, then ignoring case.
  */
 export function inlinePart(value: string, inline: ReadonlyMap<string, number>): number | null {
   const match = /^cid:(.+)$/is.exec(value.trim());
   if (!match) return null;
-  let contentId = match[1]!;
+  const raw = match[1]!;
+  let decoded = raw;
   try {
-    contentId = decodeURIComponent(contentId);
+    decoded = decodeURIComponent(raw);
   } catch {
-    // Left as written: a `%` that starts no escape.
+    // Only as written: a `%` that starts no escape.
   }
-  const exact = inline.get(contentId);
-  if (exact !== undefined) return exact;
-  const lower = contentId.toLowerCase();
-  for (const [candidate, index] of inline) if (candidate.toLowerCase() === lower) return index;
+  const spellings = [decoded, raw].flatMap((spelling) => [
+    spelling,
+    spelling.replace(/^<(.*)>$/s, "$1"),
+  ]);
+  for (const spelling of spellings) {
+    const exact = inline.get(spelling);
+    if (exact !== undefined) return exact;
+  }
+  for (const spelling of spellings) {
+    const lower = spelling.toLowerCase();
+    for (const [candidate, index] of inline) if (candidate.toLowerCase() === lower) return index;
+  }
   return null;
 }
 
@@ -155,8 +165,13 @@ export function trackingImage(attributes: Map<string, string>, src: string): boo
   // A side of nothing hides the image whatever the other is, unless a style sheet may
   // size it by its class or ID.
   if (!named && sizes.some(zero)) return true;
+  return trackingAddress(src);
+}
+
+/** True for an address whose path is an open-tracking one (`/wf/open`, `pixel.gif`…). */
+export function trackingAddress(address: string): boolean {
   try {
-    const trimmed = src.trim();
+    const trimmed = address.trim();
     const url = new URL(trimmed.startsWith("//") ? `https:${trimmed}` : trimmed);
     return TRACKING_PATH.test(url.pathname);
   } catch {
@@ -221,13 +236,16 @@ function imageHeaders(type: string, size: number, cache: string): Record<string,
   };
 }
 
+const INLINE_SERVED = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
 /**
- * An image part of the mail (ADR 0013), served only when its first bytes are the type its
- * part declares (PNG, JPEG, GIF or WebP); 404 otherwise. Mail content is not cached.
+ * An image part of the mail (ADR 0013), served only when its first bytes are PNG, JPEG,
+ * GIF or WebP, typed by them (mail often names a JPEG `image/png`); 404 otherwise. Mail
+ * content is not cached.
  */
-export function inlineImageResponse(bytes: Uint8Array, declared: string, head: boolean): Response {
+export function inlineImageResponse(bytes: Uint8Array, head: boolean): Response {
   const type = imageType(bytes);
-  if (type === null || type !== declared) throw new HttpError(404, "not_found");
+  if (type === null || !INLINE_SERVED.has(type)) throw new HttpError(404, "not_found");
   return new Response(head ? null : bytes, {
     headers: imageHeaders(type, bytes.byteLength, "no-store"),
   });

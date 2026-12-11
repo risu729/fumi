@@ -11,8 +11,9 @@ v5", "キャッシュはその通りでいい" ("the cache plan is fine as propo
 [web client](../web-client.md) says what exists. Builds on
 [ADR 0008](0008-owner-web-client-and-gmail-as-backup.md) and does not change it. Amended
 on 2026-12-11 by [ADR 0016](0016-remote-mail-images-through-fumi.md): remote images in
-mail load through fumi instead of being removed. Amended on 2026-12-11 when the inline
-image route was built: its path names the part by its index in the extraction,
+mail load through fumi instead of being removed. Changed on 2026-12-11 by the agent that
+built the inline image route, not decided by the owner: its path names the part by its
+index in the extraction,
 `/api/web/mail/<id>/inline/<index>`, instead of by its `Content-ID`. A `Content-ID` is
 text the sender chooses, often with an address in it, and Workers Logs keep request
 URLs; an index is a small number the route can check without decoding. The cleaner still

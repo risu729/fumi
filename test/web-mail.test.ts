@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { digest } from "../src/attachment-conversion-io.ts";
 import { IDENTITY_VERSION } from "../src/mail-identity.ts";
 import {
   listLiveMail,
@@ -889,13 +890,14 @@ describe("web mail list", () => {
       "synthetic/inline/large",
       new Uint8Array(MAIL_PAGE_LIMITS.inlineBytes + 1),
     );
+    const hash = await digest(png);
     const part = (index: number, entry: Record<string, unknown>) => ({
       index,
       filename: null,
       mimeType: "image/png",
       key: "synthetic/inline/logo",
       size: png.byteLength,
-      sha256: "a".repeat(64),
+      sha256: hash,
       contentId: `<part-${index}@example.invalid>`,
       representation: "mime-decoded-attachment",
       ...entry,
@@ -908,26 +910,31 @@ describe("web mail list", () => {
         part(1, { contentId: null }),
         part(2, { mimeType: "image/svg+xml" }),
         part(3, { representation: "mime-body-text-part" }),
-        // Too large, as recorded or as stored; its object is missing.
+        // Too large, as recorded or as stored; its object is missing; its stored bytes
+        // are not the ones recorded.
         part(4, { size: MAIL_PAGE_LIMITS.inlineBytes + 1 }),
         part(5, { key: "synthetic/inline/large" }),
         part(6, { key: "synthetic/inline/absent" }),
+        part(7, { sha256: "a".repeat(64) }),
+        // A second part with the logo's Content-ID: the first one is shown.
+        part(8, { contentId: "<logo@example.invalid>" }),
+        // A name mail uses for JPEG.
+        part(9, { mimeType: "image/jpg" }),
       ],
     });
     const html = await readMailHtml(env, reader, "mail_synthetic-inline");
     expect(html?.inline).toEqual(
       new Map([
         ["logo@example.invalid", 0],
-        ["part-4@example.invalid", 4],
         ["part-5@example.invalid", 5],
         ["part-6@example.invalid", 6],
+        ["part-7@example.invalid", 7],
+        ["part-9@example.invalid", 9],
       ]),
     );
-    expect(await readMailInline(env, reader, "mail_synthetic-inline", 0)).toEqual({
-      mimeType: "image/png",
-      bytes: png,
-    });
-    const refused = [1, 2, 3, 4, 5, 6, 7];
+    expect(await readMailInline(env, reader, "mail_synthetic-inline", 0)).toEqual({ bytes: png });
+    expect(await readMailInline(env, reader, "mail_synthetic-inline", 9)).toEqual({ bytes: png });
+    const refused = [1, 2, 3, 4, 5, 6, 7, 10];
     expect(
       await Promise.all(
         refused.map((index) => readMailInline(env, reader, "mail_synthetic-inline", index)),

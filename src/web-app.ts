@@ -73,8 +73,8 @@ function imageRequest(request: Request, principal: MailPrincipal): void {
 }
 
 /**
- * One image part of a mail, for a `cid:` image in its frame (ADR 0013): PNG, JPEG, GIF
- * or WebP whose first bytes match the type its part declares.
+ * One image part of a mail, for a `cid:` image in its frame (ADR 0013): a part declared as
+ * an image whose first bytes are PNG, JPEG, GIF or WebP.
  */
 async function mailInline(
   request: Request,
@@ -86,7 +86,7 @@ async function mailInline(
   imageRequest(request, principal);
   const image = await readMailInline(env, principal, id, part);
   if (image === null) throw new HttpError(404, "not_found");
-  return inlineImageResponse(image.bytes, image.mimeType, request.method === "HEAD");
+  return inlineImageResponse(image.bytes, request.method === "HEAD");
 }
 
 /**
