@@ -442,12 +442,14 @@ is Android and verification codes arrive by Web Push.
       manifest and icons load with the Access cookie, and the headers were the ones
       [web client](web-client.md) listed then (`Cache-Control: no-store` on the page).
       Found there: Cloudflare's edge added its Web Analytics script to the page.
-- [ ] Turn off the Web Analytics script that Cloudflare's edge adds, for the owner's
+- [x] Turn off the Web Analytics script that Cloudflare's edge adds, for the owner's
       personal-use sites, in the Cloudflare configuration (risu729/infra) and not in
       the Worker (owner, 2026-12-11 06:35 UTC: "計測スクリプトはそう止めるのやめて、
       自分用のは止めるよう設定すべき", after a proposal to send `Cache-Control:
-      no-transform` on pages). Then confirm that the deployed page has no
-      `cloudflareinsights` script.
+      no-transform` on pages). Done 2026-12-11 06:38 UTC by a configuration rule on the
+      zone ([infra#270](https://github.com/risu729/infra/issues/270),
+      [infra#271](https://github.com/risu729/infra/pull/271)); the deployed page then
+      had no `cloudflareinsights` script.
 - [ ] Test push to the phone, before A (owner, 2026-12-11 06:35 UTC, on the proposal
       to leave it to D: "いや、今やる。ロードマップ更新して"): VAPID keys as secrets, a
       D1 table of subscriptions with endpoints only on `fcm.googleapis.com`, a control
