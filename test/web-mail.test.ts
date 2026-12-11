@@ -475,6 +475,9 @@ describe("web mail list", () => {
       expect(await mail().read("mail_synthetic-labelled")).toMatchObject({
         mail: { outcome: { rule: "synthetic-sign-in", label: "Sign-in code" } },
       });
+      const searched = await mail().search("subject:synthetic-labelled", null);
+      if (searched.status !== "ready") throw new Error(searched.status);
+      expect(searched.rows.map((row) => row.outcome?.label)).toEqual(["Sign-in code"]);
       // Rules that cannot be read name nothing; the list still shows.
       const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
       await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, artifact("{"));

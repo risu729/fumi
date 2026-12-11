@@ -8,7 +8,7 @@ import { toolOutputSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import { ROUTING_CONFIG_KEY, repairRoutingShadow } from "../src/routing-shadow-runtime.ts";
 import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
-import { compileShadowRouter } from "../src/routing.ts";
+import { compileShadowRouter, routingLabelSchema } from "../src/routing.ts";
 import { listRoutingRules } from "../src/routing-rules.ts";
 import { changeRoutingRule, RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
 
@@ -500,6 +500,24 @@ describe("routing rule change validation", () => {
       "rule.label",
     ],
     [
+      "a label with an invisible character",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: "Payment\u200bfailed" },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
+      "a label with a line separator",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: "Payment\u2028failed" },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
       "a label over 80 characters",
       (expected) => ({
         expected_configuration_sha256: expected,
@@ -679,6 +697,17 @@ describe("routing rule change validation", () => {
       rule: { ...fields, label: "Sign-in code" } as never,
     });
     expect(renamed.configuration_sha256).not.toBe(proposed.configuration_sha256);
+    // The same label again is no change.
+    await expect(
+      changeRoutingRule(env, operator, {
+        operation: "update",
+        expectedSha256: renamed.configuration_sha256,
+        ruleId: "synthetic-secret",
+        rule: { ...fields, label: "Sign-in code" } as never,
+      }),
+    ).rejects.toMatchObject({ code: "rule_unchanged" });
+    // 80 characters is the most a label holds.
+    expect(v.is(routingLabelSchema, "あ".repeat(80))).toBe(true);
     expect((await listRoutingRules(env)).candidate.rules.at(-1)).toMatchObject({
       id: "synthetic-secret",
       label: "Sign-in code",

@@ -215,7 +215,7 @@ A row, as the server function returns it:
 ### Outcome
 
 The last line of a row says what fumi did with the mail's notification, before the To
-address: "Notified security · rule synthetic-sign-in", "Not notified model policy
+address: "Notified security · rule Device sign-in", "Not notified model policy
 exclusion", "Handled by synthetic-owner", "Held body not supported". The owner asked
 for it on seeing the first list without it (2026-12-11 08:49 UTC: "え、どう対応されたか
 わかんないじゃん").
@@ -227,8 +227,8 @@ in place of some of the words, not a screen built of icons). Each icon keeps its
 for a screen reader, so the line reads as above, and as a tooltip, which a phone does
 not show. So a word with nothing after it stays on screen beside its icon: "Failed",
 "Notified" without a category, "rule" without an ID and "model" without a reason. The
-category, a rule's label, a reason and an address stay text; a notification's category
-is the line's one word in the text colour.
+category, a rule's label or ID, a reason and an address stay text; a notification's
+category is the line's one word in the text colour.
 
 | Word | Icon (lucide) |
 | --- | --- |
@@ -272,16 +272,17 @@ is restated only on the next routing pass.
   "rule" without an ID means the configuration's default decided, or the row was
   written before the ID was kept. A job that is decided again forgets its rule unless
   a rule decides again; a lane keeps its rule as long as its payload.
-- **The rule's name.** The line names the rule by its `label`, a readable name the
-  rule may carry in the private configuration ("Payment failed or overdue"), else by
-  its ID in words ("security alert a"): the owner chose readable names over IDs, drafted
-  by an agent for the owner to approve, with the ID in words for a rule without one
-  (2026-12-11 16:15 UTC). The answer carries both (`rule` and `label`). The label is
-  the active configuration's at the time of reading (`readRuleLabels` in
+- **The rule's name.** The line names the rule by its `label`, a readable name the rule
+  may carry in the private configuration ("Payment failed or overdue"), else by its ID
+  in words ("security alert a"): the owner chose readable names over IDs, drafted by an
+  agent for the owner to approve, with the ID in words for a rule without one
+  (2026-12-11 16:15 UTC). The answer carries both (`rule` and `label`). The label is the
+  active configuration's at the time of reading (`readRuleLabels` in
   `src/routing-dispatch-config.ts`, one read of the dispatch artifact per list page,
-  search page or mail page, without compiling the rules); a rule no longer among the
-  active ones, or rules that cannot be read (the log has `rule_labels_read_failed`),
-  name it by its ID. The [handling details](#handling) name the rule the same way.
+  search page or mail page, without compiling the rules, given up after 1 s); a rule no
+  longer among the active ones, or rules that cannot be read (the log has
+  `rule_labels_read_failed`), name it by its ID in words. The
+  [handling details](#handling) name the rule the same way.
 - **No outcome** (`outcome: null`, nothing shown): mail without a job (received before
   the dispatch existed, or not routed yet), a job decided for other bytes than the
   catalog holds now, and a `complete` job with neither lane.

@@ -321,10 +321,17 @@ knows the scope was deployed.
 
 A rule's optional `label` is its readable name, which the web client shows in place of
 the ID ([web client: outcome](web-client.md#outcome)); the owner chose to name rules
-this way on 2026-12-11 16:15 UTC. It is 1 to 80 characters with no control or
-direction characters and no space at either end, and no decision reads it. It is part
-of the configuration like any field, so its SHA-256 and the rule tools' conflict check
-change with a label too, and shadow decisions are made again under the new SHA-256.
+this way on 2026-12-11 16:15 UTC, an agent drafting the labels for the owner to
+approve. It is 1 to 80 UTF-16 code units with no control, direction or invisible
+characters and no space at either end, and no decision reads it. Unlike the match
+expression it is shown to `mail:read` principals, so it names what the rule is for and
+never holds an address or a match term. The screens read it from the active (dispatch)
+configuration, so a candidate's label shows once the candidate is activated. It is
+part of the configuration like any field, so its SHA-256 and the rule tools' conflict
+check change with a label too, and shadow decisions are made again under the new
+SHA-256. A Worker version from before labels refuses a configuration with one: before
+rolling back to it, remove the labels (`update_routing_rule` without `label`) from the
+candidate and from the active configuration.
 
 Candidate only. The tools write only the shadow artifact
 `config/routing-shadow-v1.json`, which produces shadow decisions and never dispatches.
