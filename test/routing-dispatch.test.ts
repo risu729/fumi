@@ -295,34 +295,54 @@ async function verifiedWebhook(request: globalThis.Request, secret: string, id: 
   return body;
 }
 
-// Run `inject` once, just before (or with `after`, just after) the first statement
-// whose SQL starts with `prefix` runs, to model a concurrent worker's write.
+/** Runs `inject` once, right before (or with `after`, right after) the first statement
+ * whose SQL starts with `prefix` is run, alone or in a batch. A batch runs as one
+ * transaction, so another worker can only act before or after all of it. */
 function raceOnce(prefix: string, inject: () => Promise<unknown>, after = false) {
   let raced = false;
+  let armed = false;
+  const marked = new WeakSet<object>();
+  const around = async <T>(run: () => Promise<T>) => {
+    if (raced) return run();
+    raced = true;
+    if (!after) await inject();
+    const result = await run();
+    if (after) await inject();
+    return result;
+  };
   const session = (inner: D1DatabaseSession) =>
     new Proxy(inner, {
       get(target, property) {
+        if (property === "batch")
+          return (statements: D1PreparedStatement[]) =>
+            statements.some((statement) => marked.has(statement))
+              ? around(() => target.batch(statements))
+              : target.batch(statements);
         if (property !== "prepare") {
           const value = Reflect.get(target, property, target) as unknown;
           return typeof value === "function" ? value.bind(target) : value;
         }
         return (sql: string) => {
           const statement = target.prepare(sql);
-          if (raced || !sql.startsWith(prefix)) return statement;
-          raced = true;
-          return {
-            bind: (...values: unknown[]) => {
-              const bound = statement.bind(...values);
-              return {
-                run: async () => {
-                  if (!after) await inject();
-                  const result = await bound.run();
-                  if (after) await inject();
-                  return result;
-                },
+          if (armed || !sql.startsWith(prefix)) return statement;
+          armed = true;
+          return new Proxy(statement, {
+            get(prepared, key) {
+              if (key !== "bind") {
+                const value = Reflect.get(prepared, key, prepared) as unknown;
+                return typeof value === "function" ? value.bind(prepared) : value;
+              }
+              return (...values: unknown[]) => {
+                const bound = prepared.bind(...values);
+                marked.add(bound);
+                for (const name of ["run", "first", "all", "raw"] as const) {
+                  const call = (bound[name] as (...a: unknown[]) => Promise<unknown>).bind(bound);
+                  Object.assign(bound, { [name]: (...a: unknown[]) => around(() => call(...a)) });
+                }
+                return bound;
               };
             },
-          };
+          });
         };
       },
     });
@@ -1324,6 +1344,76 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners).toHaveLength(2);
   });
+  it("routes a notification in a bounded number of D1 round trips", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    await source();
+    const run = webhookRuntime(
+      { synthetic: signingSecret },
+      async () => new Response(null, { status: 202 }),
+    );
+    // Each call below is one round trip to D1; on a Workflow far from the database each
+    // costs a quarter of a second (2026-12-11). Was 26 before reads and writes that
+    // belong together were batched.
+    let trips = 0;
+    const counted = (db: D1DatabaseSession): D1DatabaseSession =>
+      new Proxy(db, {
+        get(target, property) {
+          const value = Reflect.get(target, property, target) as unknown;
+          if (property === "batch")
+            return (statements: D1PreparedStatement[]) => {
+              trips++;
+              return target.batch(statements);
+            };
+          if (property === "prepare")
+            return (sql: string) =>
+              new Proxy(target.prepare(sql), {
+                get(statement, key) {
+                  const member = Reflect.get(statement, key, statement) as unknown;
+                  if (key === "first" || key === "all" || key === "run" || key === "raw")
+                    return (...a: unknown[]) => {
+                      trips++;
+                      return (member as (...b: unknown[]) => unknown).apply(statement, a);
+                    };
+                  if (key !== "bind")
+                    return typeof member === "function" ? member.bind(statement) : member;
+                  return (...values: unknown[]) => {
+                    const bound = statement.bind(...values);
+                    for (const name of ["first", "all", "run", "raw"] as const) {
+                      const call = (bound[name] as (...a: unknown[]) => unknown).bind(bound);
+                      Object.assign(bound, {
+                        [name]: (...a: unknown[]) => {
+                          trips++;
+                          return call(...a);
+                        },
+                      });
+                    }
+                    return bound;
+                  };
+                },
+              });
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    const catalog = new Proxy(env.MAIL_CATALOG, {
+      get(target, property) {
+        if (property === "withSession")
+          return (constraint?: D1SessionConstraint) => counted(target.withSession(constraint));
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const result = await dispatchRoutingSource(
+      { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: catalog },
+      "ingest/2026-11-12/synthetic-0001/raw.eml",
+      run,
+    );
+    expect(result).toMatchObject({ status: "complete", processed: 1 });
+    expect((await rows())[0]?.state).toBe("accepted");
+    expect(trips).toBeLessThanOrEqual(16);
+  });
   it("signs one accepted webhook with identifiers and classification only", async () => {
     const config = artifact();
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
@@ -2148,11 +2238,25 @@ describe("durable routing dispatch in workerd", () => {
     const race = async (winner: Artifact, stored: Artifact) => {
       interleaved = false;
       const session = env.MAIL_CATALOG.withSession("first-primary");
+      const closing = new WeakSet<D1PreparedStatement>();
       const catalog = {
         withSession: () => ({
-          prepare: session.prepare.bind(session),
+          prepare: (sql: string) => {
+            const statement = session.prepare(sql);
+            if (!sql.startsWith("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND"))
+              return statement;
+            return {
+              bind: (...values: unknown[]) => {
+                const bound = statement.bind(...values);
+                closing.add(bound);
+                return bound;
+              },
+            };
+          },
           async batch(statements: D1PreparedStatement[]) {
-            if (!interleaved) {
+            // Only the batch that closes acceptance under the fence, not observe()'s
+            // first read of the control row.
+            if (!interleaved && statements.length === 2 && closing.has(statements[0]!)) {
               interleaved = true;
               await configure(winner);
               expect(await activateRoutingDispatch(env)).toBe("active");
