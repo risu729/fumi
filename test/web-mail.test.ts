@@ -389,6 +389,116 @@ describe("web mail list", () => {
     ).toBeNull();
   });
 
+  it("narrows the list to mail that was not notified and that no owner took", async () => {
+    const outcomes: [string, Parameters<typeof insertOutcome>[2] | null][] = [
+      ["notified", { state: "complete", action: { state: "accepted" } }],
+      ["handled", { state: "complete", action: { state: "handled" } }],
+      ["notified-early", { state: "waiting", action: { state: "accepted" } }],
+      ["owner", { state: "complete", owner: { id: "synthetic-owner", state: "handled" } }],
+      ["ignored", { state: "ignored", failureCode: "model_policy_exclusion" }],
+      ["declined", { state: "ignored", owner: { id: "synthetic-owner", state: "not_applicable" } }],
+      ["gated", { state: "ignored", action: { state: "revoked" } }],
+      ["held", { state: "held", failureCode: "body_not_supported" }],
+      ["pending", { state: "waiting", action: { state: "retry" } }],
+      ["failed", { state: "dead", action: { state: "rejected" } }],
+      // A notification of other bytes than the catalog holds now does not count.
+      ["stale", { state: "complete", sourceSha256: "b".repeat(64), action: { state: "accepted" } }],
+      [
+        "stale-owner",
+        {
+          state: "complete",
+          sourceSha256: "b".repeat(64),
+          owner: { id: "synthetic-owner", state: "handled" },
+        },
+      ],
+      ["unrouted", null],
+    ];
+    for (const [index, [name, outcome]] of outcomes.entries()) {
+      // oxlint-disable-next-line no-await-in-loop -- A handful of rows in a fixed order.
+      const key = await insertMail(env.MAIL_CATALOG, `synthetic-${name}`, {
+        receivedAt: new Date(now - index * 60_000).toISOString(),
+      });
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      if (outcome) await insertOutcome(env.MAIL_CATALOG, key, outcome);
+    }
+    const shown = async (show?: "all" | "not_notified") =>
+      ready(await mail().list(null, show)).rows.map((row) =>
+        row.id.slice("mail_synthetic-".length),
+      );
+    expect(await shown()).toHaveLength(outcomes.length);
+    expect(await shown("all")).toHaveLength(outcomes.length);
+    const narrowed = ready(await mail().list(null, "not_notified"));
+    expect(await shown("not_notified")).toEqual([
+      "ignored",
+      "declined",
+      "gated",
+      "held",
+      "pending",
+      "failed",
+      "stale",
+      "stale-owner",
+      "unrouted",
+    ]);
+    // The filter and the outcome line agree: no row left in says it was notified or taken.
+    expect(narrowed.rows.map((row) => row.outcome?.result ?? null)).not.toContain("notified");
+    expect(narrowed.rows.map((row) => row.outcome?.result ?? null)).not.toContain("owner");
+  });
+
+  it("pages through the narrowed list without skipping or repeating mail", async () => {
+    const newest = "2026-12-01T01:00:00.000Z";
+    // Every original here has an accepted notification.
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-sent", 120, newest),
+    );
+    // Between them, mail whose job has neither lane, more than one page of it.
+    const quiet = Array.from({ length: 53 }, (_, index) => ({
+      id: `synthetic-quiet-${String(index).padStart(4, "0")}`,
+      receivedAt: minutesBefore(newest, index * 2),
+    }));
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", quiet);
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM routing_dispatch_outbox WHERE raw_key LIKE 'synthetic/synthetic-quiet-%'",
+    );
+    const ids: string[] = [];
+    let page: string | null = null;
+    let pages = 0;
+    do {
+      // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
+      const result = ready(await mail().list(page, "not_notified"));
+      ids.push(...result.rows.map((row) => row.id));
+      page = result.older;
+      pages += 1;
+    } while (page !== null);
+    expect(pages).toBe(2);
+    expect(ids).toEqual(quiet.map((row) => `mail_${row.id}`));
+    // The walk passes the notified mail between the rows it keeps. A page that fills
+    // stops at its end: older and imported mail adds nothing to it.
+    const cost = async (from: string | null = null) => {
+      const { counter, environment } = countingEnvironment();
+      const result = ready(await webMail(environment, reader, "UTC").list(from, "not_notified"));
+      return { rowsRead: counter.rowsRead, older: result.older };
+    };
+    const { rowsRead: before, older: second } = await cost();
+    const last = (await cost(second)).rowsRead;
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-older", 400, "2026-11-01T00:00:00.000Z"),
+    );
+    await insertManyMail(env.MAIL_CATALOG, "gmail", numbered("synthetic-import", 300, newest));
+    expect((await cost()).rowsRead).toBe(before);
+    // A page that does not fill reads on to the oldest live mail: the 400 older
+    // notified ones here, six catalog rows each.
+    const longer = (await cost(second)).rowsRead;
+    expect(longer).toBeGreaterThan(last);
+    expect(longer - last).toBeLessThan(400 * 7);
+    // About 900: 51 rows kept and the 100 notified ones between them, six catalog rows
+    // each.
+    expect(before).toBeLessThan(1200);
+  });
+
   it("keeps one row per original, also for two deliveries of one message", async () => {
     const keys = await Promise.all(
       ["synthetic-copy-a", "synthetic-copy-b"].map((id) => insertMail(env.MAIL_CATALOG, id)),

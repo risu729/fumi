@@ -160,8 +160,9 @@ A row, as the server function returns it:
   HTML and the browser's agree. A browser that does not know the zone writes UTC: its
   text then differs from the server's, and React renders the screen again in the
   browser.
-- **Not yet.** A row is not a link: the mail page does not exist. The filters and the
-  verification code with its copy button are later roadmap items.
+- **Not yet.** A row is not a link: the mail page does not exist. The date range and To
+  address filters and the verification code with its copy button are later roadmap
+  items.
 
 ### Outcome
 
@@ -210,6 +211,27 @@ is restated only on the next routing pass.
   classifier's answer. Each code, category, rule ID and plugin ID is shown only when it
   is a symbol (`^[a-z][a-z0-9_-]{0,63}$`); of a lane's payload only the classification
   is read, never the mail fields it grants its destination.
+
+### Not notified
+
+Two links above the rows choose what is listed: "All" (`/`) and "Not notified"
+(`/?show=not-notified`). "Not notified" leaves out the mail whose `action` lane is
+`accepted` or `handled` and the mail an owner lane `handled`: the first two rows of the
+table above, read by the same query (`notNotified` of `listLiveMail`), so no row it
+lists says "Notified" or "Handled by". Everything else stays: ignored, held, pending and
+failed mail, and mail without an outcome.
+
+- **Address.** `show` is kept by "Older mail", "Newest mail" and the once-a-minute read.
+  Any other value of `show` lists all mail. The server function takes it as
+  `notNotified: true`; anything else is `false`.
+- **Pages** work as on the full list: a position is a mail's time and ID, so a position
+  from one list is valid in the other.
+- **Cost.** The walk of the page order skips the left-out mail, so a page reads about
+  six catalog rows for each mail it passes, kept or not: about 900 for a page with two
+  notified mails between every two rows. A page that fills ends at its last row, so
+  older and imported mail adds nothing. A page with fewer than 51 rows left, which is
+  the last one, reads on to the oldest live mail, in one query and without a cap: the
+  notified mail older than the oldest mail that was not notified.
 
 ## Notifications
 
@@ -293,14 +315,15 @@ The text is English. Colours follow the system's light or dark setting
 - `test/web-app.test.ts` (in `mise run test`) renders the screens inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
   escaping of the identity text and of a mail's sender, subject, recipient and preview,
+  which of "All" and "Not notified" is marked as shown,
   cache headers, the server function's header checks, also under encoded spellings of
   its path, and no redirect to another host.
 - `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
   out, that a preview comes only from the current extraction of the live original, the
   outcome of every recorded state (also a lane settled before its job, a job for other
   bytes, an import sharing the ID, and classifier's words and IDs that are no symbols),
-  the
-  header fields of a mail without an extraction, one row per original, metadata of
+  which of those the "Not notified" list keeps, its pages and the catalog rows it reads,
+  the header fields of a mail without an extraction, one row per original, metadata of
   unexpected shapes, paging (also across mail of equal or missing times), refused
   positions, that the catalog rows read for a page do not grow with the catalog or with
   the page's depth, the `mail:read` check, a failed catalog read, the request's time
@@ -320,12 +343,13 @@ The text is English. Colours follow the system's light or dark setting
   900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50 rows
-  of 57, the outcome line of five rows, "Older mail" and back, a reload of an older
-  page, a `before` that is not text, that mail arriving while the list is open shows
-  when the window comes back to the front, that the rows stay when that read fails, and
-  the message and "Try again" when "Refresh" fails. On the settings screen it checks
-  that a device stored meanwhile shows when the screen is opened again, that the test
-  button then reaches the push service's stand-in, and that an action updates the count.
+  of 57, the outcome line of five rows, the "Not notified" list (its first rows, its
+  second page and back to "All"), "Older mail" and back, a reload of an older page, a
+  `before` that is not text, that mail arriving while the list is open shows when the
+  window comes back to the front, that the rows stay when that read fails, and the
+  message and "Try again" when "Refresh" fails. On the settings screen it checks that a
+  device stored meanwhile shows when the screen is opened again, that the test button
+  then reaches the push service's stand-in, and that an action updates the count.
   Nothing in `mise run ci` covers the checks of this paragraph. The task fails on a
   script error, a policy violation, a failed request or sideways scrolling. It is not
   part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or

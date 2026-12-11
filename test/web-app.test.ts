@@ -227,6 +227,21 @@ describe("web client", () => {
     // The request carries no time zone here, so times are UTC.
     expect(text).toContain('<time dateTime="2026-12-11T06:00:00.000Z"');
 
+    // The list narrowed to what was not notified, and which of the two is shown.
+    const current = (html: string) =>
+      [...html.matchAll(/<a\b[^>]*aria-current="page"[^>]*>([^<]*)<\/a>/g)].map(
+        (match) => match[1],
+      );
+    expect(current(text)).toEqual(["All"]);
+    const narrowed = await send("/?show=not-notified", { as: "reader" });
+    expect(narrowed.response.status).toBe(200);
+    expect(current(narrowed.text)).toEqual(["Not notified"]);
+    expect(narrowed.text).toContain("Held</span> · body not supported</span>");
+    expect(narrowed.text).not.toContain("Notified</span> · security");
+    expect(narrowed.text).not.toContain("Handled by synthetic-owner");
+    // Any other value shows all of it.
+    expect(current((await send("/?show=synthetic", { as: "reader" })).text)).toEqual(["All"]);
+
     // A position this list did not give out, and a sign-in that cannot read mail.
     const gone = await send("/?before=synthetic", { as: "reader" });
     expect(gone.response.status).toBe(200);

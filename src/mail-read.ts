@@ -954,7 +954,12 @@ export interface RoutingRecord {
 export async function listLiveMail(
   env: MailReadEnvironment,
   principal: MailPrincipal,
-  args: { limit: number; before: { time: string; id: string } | null },
+  args: {
+    limit: number;
+    before: { time: string; id: string } | null;
+    /** Only mail whose notification was not accepted and that no owner plugin took. */
+    notNotified?: boolean;
+  },
 ) {
   requireRead(principal);
   const { before } = args;
@@ -978,6 +983,14 @@ export async function listLiveMail(
        // it among rows of the same time.
        before
          ? " AND COALESCE(s.received_at,'')<=? AND (COALESCE(s.received_at,'')<? OR s.external_id<?)"
+         : ""
+     }${
+       // The same two facts the list's outcome line reads first, so the filter and the
+       // line agree; the walk skips the other rows.
+       args.notNotified
+         ? ` AND NOT COALESCE(a.state IN ('accepted','handled'),0)
+       AND NOT EXISTS (SELECT 1 FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
+         AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled')`
          : ""
      }
      ORDER BY ${NEWEST_FIRST} LIMIT ?`,

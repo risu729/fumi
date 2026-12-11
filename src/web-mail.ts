@@ -3,7 +3,13 @@
 import * as v from "valibot";
 import { listLiveMail, type MailReadEnvironment, type RoutingRecord } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
-import type { MailListResult, MailListRow, MailOutcome, WebMail } from "./web-context.ts";
+import type {
+  MailListResult,
+  MailListRow,
+  MailListShow,
+  MailOutcome,
+  WebMail,
+} from "./web-context.ts";
 
 export const WEB_MAIL_LIMITS = {
   /** Rows of one page of the list. */
@@ -119,6 +125,7 @@ async function list(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   page: string | null,
+  show: MailListShow,
   timeZone: string,
   now: () => number,
 ): Promise<MailListResult> {
@@ -126,7 +133,11 @@ async function list(
   const before = page === null ? null : position(page);
   if (page !== null && !before) return { status: "page_gone" };
   // One more than a page shows, to know whether older mail exists.
-  const found = await listLiveMail(env, principal, { limit: WEB_MAIL_LIMITS.rows + 1, before });
+  const found = await listLiveMail(env, principal, {
+    limit: WEB_MAIL_LIMITS.rows + 1,
+    before,
+    notNotified: show === "not_notified",
+  });
   const mails = found.slice(0, WEB_MAIL_LIMITS.rows);
   const rows = mails.map((mail): MailListRow => {
     const metadata = v.parse(metadataSchema, mail.metadata);
@@ -173,9 +184,9 @@ export function webMail(
   now: () => number = Date.now,
 ): WebMail {
   return {
-    async list(page) {
+    async list(page, show = "all") {
       try {
-        return await list(env, principal, page, timeZone, now);
+        return await list(env, principal, page, show, timeZone, now);
       } catch (error) {
         // A thrown error would reach the browser with its message, which can quote the
         // catalog's rows or SQL. The screen gets a state instead, and the log the name.

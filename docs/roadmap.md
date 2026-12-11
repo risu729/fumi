@@ -483,8 +483,9 @@ is Android and verification codes arrive by Web Push.
       2026-12-10. The row's outcome comes before the rest of A (owner, 2026-12-11 08:49
       UTC, on seeing the list without it: "え、どう対応されたかわかんないじゃん"), then
       the "not notified" filter. Done so far: the outcome and deciding rule on each row
-      ([web client: outcome](web-client.md#outcome)); the rule's ID is kept from then
-      on.
+      ([web client: outcome](web-client.md#outcome)), the rule's ID being kept from
+      then on, and the "not notified" filter
+      ([web client: not notified](web-client.md#not-notified)).
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.
