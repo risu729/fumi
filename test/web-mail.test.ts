@@ -947,6 +947,7 @@ describe("web mail list", () => {
       sender: {
         from: { name: "Synthetic Sender", address: "sender@example.invalid" },
         replyTo: [],
+        live: true,
         // A mail inserted without its receipt (test/mail-auth.test.ts reads one).
         envelopeFrom: null,
         relayed: false,

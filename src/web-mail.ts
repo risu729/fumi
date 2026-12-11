@@ -240,6 +240,8 @@ const noSuchMail = (error: unknown) =>
 
 /** The longest envelope sender shown; SMTP allows 256 octets of path. */
 const ENVELOPE_CHARACTERS = 320;
+/** The most Reply-To addresses shown; a mail names one or two. */
+const REPLY_TO_ADDRESSES = 10;
 
 async function details(
   env: MailReadEnvironment,
@@ -267,11 +269,15 @@ async function details(
     status: "ready",
     sender: {
       from: fromField(metadata.from),
-      replyTo: addresses(metadata.replyTo),
+      replyTo: addresses(metadata.replyTo).slice(0, REPLY_TO_ADDRESSES),
+      live: sender.live,
       envelopeFrom:
         sender.envelope_from === null
           ? null
-          : [...sender.envelope_from].slice(0, ENVELOPE_CHARACTERS).join(""),
+          : // A null reverse path, however it was written.
+            sender.envelope_from === "<>"
+            ? ""
+            : [...sender.envelope_from].slice(0, ENVELOPE_CHARACTERS).join(""),
       relayed: sender.relayed,
       auth: auth && { found: auth.found, results: auth.results, server: auth.server },
     },

@@ -471,29 +471,31 @@ sender and the real sending server, and for no policy IDs (2026-12-11 16:05 UTC:
 "送信元とか押したら署名とかが表示されるように、あとenvelope fromとか実際の送信元とか").
 They open as a sheet from the bottom on a phone and
 a box in the middle of a wider window (`web/mail-details.tsx`, a `<dialog>` that
-Escape, the back gesture, its close button and a tap beside it close). They are read
+Escape, the back gesture, its close button and, where the browser knows `closedby`, a
+tap beside it close). They are read
 only when first opened, by the server function `getMailDetails` (`details` in
 `src/web-mail.ts`), not with the page: the page itself reads no routing evidence and no
 original. The answer is `{ status: "ready", sender, handling, now, timeZone }`, or
 `not_allowed` (no `mail:read`), `not_found` or `unavailable` (the log has
 `web_mail_details_failed` with the error's name only); a failed read is tried again on
-the next opening. The list can open the same sheets for a row (`useMailDetails` and
-`MailDetails`).
+the next opening; a second opening reads nothing.
 
 - **"About the sender"** (`readMailSender` in `src/mail-read.ts`): the sheet's title is
   the sender's name, then one line each, with its icon and word: "From"
   (`Name <address>`), "Reply-To" when the mail has one, "Envelope from" (the SMTP
   `MAIL FROM` Cloudflare was given, from the receipt's `envelope.from`; "none, as a
-  bounce has" for an empty one), "Sent by" (the server that handed the mail to
-  Cloudflare: its reverse DNS name, or "no reverse DNS name", its address, and the name
-  it called itself in HELO when that differs; see [Authentication](#authentication)),
+  bounce has" for an empty one or `<>`), "Sent by" (the server that handed the mail to
+  Cloudflare: its address, then its reverse DNS name or "no reverse DNS name", and the
+  name it called itself in HELO when that differs; see
+  [Authentication](#authentication)),
   then one line per DKIM, SPF, DMARC and ARC result: its result word with an icon (a
   check for `pass`, a mark of alarm for `fail`, `softfail` and `permerror`), its domain,
   and the DMARC policy. A last line says whose record it is: "Cloudflare's record at
   receipt.", or, for mail Gmail forwarded, that it is of the delivery Gmail forwarded
   (the envelope sender and the server are then Gmail's). Imported mail has neither
   envelope nor record: "fumi did not receive this mail itself, so it holds no record of
-  its delivery."
+  its delivery." A live mail whose original cannot be read says so instead. At most 10
+  Reply-To addresses show.
 - **"How fumi handled it"**: the outcome line again under the title, then the
   [handling](#handling) lines. Without `mail:routing`, and for mail no routing looked
   at, it says that fumi recorded nothing more, or that the sign-in may not see it.
@@ -560,10 +562,14 @@ a gate, and [fumi's own DKIM check](dkim.md) serves owners).
   HELO name beside one of the envelope sender.
 - **The sending server.** Once the field is found, Cloudflare's own `Received` (the
   first field) gives `server`: `from <helo> (<reverse DNS name> [<address>]) by
-  cloudflare-email.net`. The address and the reverse DNS name are Cloudflare's view of
-  the connection; a name of one label (`unknown`) is none. The HELO name is the
-  server's own claim, kept only as a domain or an address literal. No address: no
-  `server`.
+  cloudflare-email.net`. The address is the connection's, as Cloudflare saw it. The
+  reverse DNS name is the address's PTR record, which whoever holds the address sets,
+  so the details show it below the address as "reverse DNS"; a name of one label
+  (`unknown`) is none. The HELO name is the server's own claim, kept only as a domain of
+  more than one label or an address literal. Since the HELO name is the sender's text,
+  the parenthesis must end right before Cloudflare's `by cloudflare-email.net`, which
+  must occur once, and no name may hold a parenthesis or bracket: otherwise no
+  `server`. No address: no `server`.
 - **Gmail forwarding.** For mail Gmail forwarded to fumi (`provenance.via:
   gmail_forwarding`, the receipt's `gmail_relay`), Cloudflare judged Gmail's delivery:
   SPF is Gmail's, DMARC can rest on Google's ARC result, and the envelope sender and

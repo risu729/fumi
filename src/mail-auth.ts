@@ -43,9 +43,10 @@ export interface MailAuthResult {
 }
 /**
  * The server that handed the mail to Cloudflare, as Cloudflare's own `Received` field
- * records it: the address it connected from, the name its reverse DNS gave (null for
- * none) and the name the server gave itself in HELO (its own claim; null when it is no
- * domain or address literal).
+ * records it: the address it connected from, the name its reverse DNS gave (the PTR
+ * record, which whoever holds the address sets; null for none) and the name the server
+ * gave itself in HELO (its own claim; null when it is no domain of more than one label
+ * or address literal).
  */
 export interface MailServer {
   ip: string;
@@ -155,21 +156,36 @@ function domain(value: string): string | null {
 function ipAddress(value: string): string | null {
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
   if (v4) return v4.slice(1).every((part) => Number(part) <= 255) ? value : null;
-  return /^[0-9a-f:.]{2,45}$/i.test(value) && value.includes(":") ? value.toLowerCase() : null;
+  if (!/^[0-9a-f:.]{2,45}$/i.test(value) || !value.includes(":")) return null;
+  // The URL parser knows IPv6 and writes it in its short form.
+  try {
+    return new URL(`http://[${value}]/`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
 }
+/** A name of more than one label: `unknown` and `localhost` say nothing. */
+const dotted = (value: string | null) => (value?.includes(".") ? value : null);
 /**
  * Exported for its test: the server of Cloudflare's `Received` value, written as
- * `from <helo> (<reverse DNS name> [<address>]) by cloudflare-email.net …`.
+ * `from <helo> (<reverse DNS name> [<address>]) by cloudflare-email.net …`. The HELO name
+ * is the sending server's own word, so nothing it could write may stand for Cloudflare's
+ * part: the parenthesis must end right before Cloudflare's one `by`.
  */
 export function receivedServer(value: string): MailServer | null {
-  const match = /^from\s+(\S+)\s+\(\s*(?:(\S+)\s+)?\[(?:ipv6:)?([^\]\s]+)\]\s*\)/i.exec(value);
+  if (value.match(/by\s+cloudflare-email\.net/gi)?.length !== 1) return null;
+  const match =
+    /^from\s+(\[[^\s()[\]]+\]|[^\s()[\]]+)\s+\(\s*(?:([^\s()[\]]+)\s+)?\[(?:ipv6:)?([0-9a-f.:]+)\]\s*\)\s+by\s+cloudflare-email\.net(?:[\s;(]|$)/i.exec(
+      value,
+    );
   const ip = match && ipAddress(match[3]!);
   if (!match || !ip) return null;
-  // A name of one label, such as `unknown`, is no reverse DNS name.
-  const host = match[2] === undefined ? null : domain(match[2]);
+  const host = match[2] === undefined ? null : dotted(domain(match[2]));
   const literal = /^\[(?:ipv6:)?([^\]]+)\]$/i.exec(match[1]!);
-  const helo = literal ? ipAddress(literal[1]!) && match[1]!.toLowerCase() : domain(match[1]!);
-  return { ip, host: host?.includes(".") ? host : null, helo: helo || null };
+  const helo = literal
+    ? ipAddress(literal[1]!) && match[1]!.toLowerCase()
+    : dotted(domain(match[1]!));
+  return { ip, host, helo: helo || null };
 }
 
 /**

@@ -1252,6 +1252,8 @@ export async function readMailSender(
   const row = await mailRow(env, id);
   return {
     ...metadata(row),
+    /** fumi received it itself (Email Routing), not from an import. */
+    live: row.source_kind === "email_routing",
     envelope_from: row.envelope_from,
     relayed: row.forward_reason === "gmail_relay",
     authentication: await readMailAuth(env.MAIL_ARCHIVE, row),

@@ -199,14 +199,16 @@ export interface MailAuth {
 
 /**
  * Who sent a mail (docs/web-client.md, "Details"): the header fields, the SMTP envelope
- * sender (`""` for a null one, as bounces have) and Cloudflare's record at receipt. The
- * envelope and `auth` are null for mail fumi did not receive itself (imports).
+ * sender (`""` for a null one, as bounces have) and Cloudflare's record at receipt.
+ * `live`: fumi received the mail itself; the envelope and `auth` are null for imports,
+ * and `auth` also when the original cannot be read.
  * `relayed`: Gmail forwarded the mail to fumi, so the envelope, the server and the
  * verdict are of that delivery. Every text field but the verdict's codes is the sender's.
  */
 export interface MailSender {
   from: { name: string | null; address: string | null } | null;
   replyTo: string[];
+  live: boolean;
   envelopeFrom: string | null;
   relayed: boolean;
   auth: MailAuth | null;

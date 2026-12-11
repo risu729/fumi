@@ -201,6 +201,33 @@ describe("Cloudflare authentication results", () => {
     expect(server("from x.example (x.example) by cloudflare-email.net")).toBeNull();
     expect(server("from x.example (x.example [999.1.1.1]) by cloudflare-email.net")).toBeNull();
     expect(server("by cloudflare-email.net")).toBeNull();
+    expect(server("from x.example (x.example [:::::]) by cloudflare-email.net")).toBeNull();
+    // A HELO of one label says nothing.
+    expect(server("from localhost (unknown [198.51.100.7]) by cloudflare-email.net")).toEqual({
+      ip: "198.51.100.7",
+      host: null,
+      helo: null,
+    });
+    // Nothing the HELO name could hold stands for Cloudflare's part: words after it, a
+    // parenthesis or bracket in it, or a second "by cloudflare-email.net".
+    expect(
+      server(
+        "from x (mail.bank.example [198.51.100.1]) (attacker.example [203.0.113.9]) by cloudflare-email.net",
+      ),
+    ).toBeNull();
+    expect(
+      server(
+        "from x(mail.bank.example [198.51.100.1]) (a.example [203.0.113.9]) by cloudflare-email.net",
+      ),
+    ).toBeNull();
+    expect(
+      server("from [x] (mail.bank.example [198.51.100.1]) by cloudflare-email.net"),
+    ).toMatchObject({ helo: null });
+    expect(
+      server(
+        "from x (mail.bank.example [198.51.100.1]) by cloudflare-email.net (a.example [203.0.113.9]) by cloudflare-email.net",
+      ),
+    ).toBeNull();
     // A Received that fails the checks gives no server either.
     expect(cloudflareAuth(received + sender, true).server).toBeNull();
   });

@@ -58,7 +58,7 @@ export function useMailDetails(id: string) {
  */
 export function MailDetails(props: {
   state: ReturnType<typeof useMailDetails>;
-  /** The sheet's title and the line below it, as the mail's own page or row shows them. */
+  /** The sheet's title and the line below it, as the mail's page shows them. */
   heading: Record<DetailsKind, { title: ReactNode; label: string; sub?: ReactNode }>;
 }) {
   const { open, close, details } = props.state;
@@ -174,10 +174,11 @@ function Sender({ sender }: { sender: MailSender }) {
         )}
         {auth?.server ? (
           <Row icon={Server} word="Sent by">
-            {auth.server.host ?? <span className="text-muted">no reverse DNS name</span>}
+            {auth.server.ip}
             <span className="block text-[13px] text-muted">
               {[
-                auth.server.ip,
+                // The PTR record: whoever holds the address names it.
+                auth.server.host ? `reverse DNS ${auth.server.host}` : "no reverse DNS name",
                 auth.server.helo && auth.server.helo !== auth.server.host
                   ? `called itself ${auth.server.helo}`
                   : null,
@@ -196,7 +197,9 @@ function Sender({ sender }: { sender: MailSender }) {
       </dl>
       <p className="mt-4 text-[13px] text-muted">
         {auth === null
-          ? "fumi did not receive this mail itself, so it holds no record of its delivery."
+          ? sender.live
+            ? "The original of this mail could not be read, so Cloudflare's record is not shown."
+            : "fumi did not receive this mail itself, so it holds no record of its delivery."
           : sender.relayed
             ? "Cloudflare's record at receipt, of the delivery Gmail forwarded, not the sender's own."
             : "Cloudflare's record at receipt."}

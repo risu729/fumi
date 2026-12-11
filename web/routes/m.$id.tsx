@@ -71,7 +71,13 @@ function MailPage() {
           </Link>
         </header>
         {loaded.status === "ready" ? (
-          <Mail mail={loaded.mail} now={loaded.now} timeZone={loaded.timeZone} />
+          // A new mail is a new page: no details of the one before stay open or loading.
+          <Mail
+            key={loaded.mail.id}
+            mail={loaded.mail}
+            now={loaded.now}
+            timeZone={loaded.timeZone}
+          />
         ) : (
           <main className="px-5 py-6 text-sm text-muted">
             {loaded.status === "not_allowed"
@@ -105,12 +111,12 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           <button
             type="button"
             aria-haspopup="dialog"
-            aria-label={`About the sender ${sender}`}
             title="About the sender"
             onClick={() => details.show("sender")}
-            className="-ml-2 flex min-h-11 min-w-0 items-center rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
+            className="-ml-2 flex min-h-11 min-w-11 items-center rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
           >
             <span>
+              <span className="sr-only">About the sender </span>
               <span className="text-[15px] font-semibold">{sender}</span>
               {mail.from?.name && mail.from.address ? (
                 <span className="text-sm text-muted">{` ${mail.from.address}`}</span>
@@ -137,6 +143,7 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
                 onClick={() => details.show("handling")}
                 className="-ml-2 flex min-h-11 min-w-11 items-center rounded-lg px-2 text-left hover:bg-hover"
               >
+                <span className="sr-only">How fumi handled it: </span>
                 <Outcome outcome={mail.outcome} />
               </button>
             ) : null}

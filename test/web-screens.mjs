@@ -409,6 +409,37 @@ await archive.put(
     "Synthetic.",
   ].join("\r\n"),
 );
+// The classifier's policy in force, and its answer on the first mail: the details name
+// the policy as the current one, never by its hash.
+const policyText = JSON.stringify({
+  schemaVersion: 1,
+  enabled: true,
+  provider: "anthropic",
+  model: "claude-synthetic-model",
+  instructions: "Synthetic policy.",
+  maxCallsPerDay: 10,
+  minimumConfidence: 0.7,
+  allowModelIgnore: true,
+});
+await archive.put("config/routing-policy-v1.json", policyText);
+const policySha = createHash("sha256").update(policyText).digest("hex");
+await catalog
+  .prepare(
+    `INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,result_json,failure_code,updated_at)
+     VALUES('ingest/2026-12-11/synthetic-0/raw.eml',?,?,'synthetic/manifest','complete',?,NULL,?)`,
+  )
+  .bind(
+    policySha,
+    "a".repeat(64),
+    JSON.stringify({
+      outcome: "review",
+      category: "security",
+      urgent: true,
+      evidenceCode: "action_required",
+    }),
+    Date.parse("2026-12-11T09:21:10.000Z"),
+  )
+  .run();
 // Its receipt names the envelope sender Cloudflare was given.
 await catalog
   .prepare(
@@ -750,7 +781,7 @@ async function visit(size, colorScheme) {
   await page.getByText("codehost@example.invalid").waitFor();
   assert.equal(
     await page.locator("main p:has(span[title='Notified'])").textContent(),
-    "Notified security · rule synthetic-sign-inTo codehost@example.invalid",
+    "How fumi handled it: Notified security · rule synthetic-sign-inTo codehost@example.invalid",
     name,
   );
   // A tap on the sender shows who sent it: the envelope, the server that handed the mail
@@ -770,7 +801,7 @@ async function visit(size, colorScheme) {
       "Envelope from",
       "bounce@codehost.exampleThe address the sending server gave for replies about delivery",
       "Sent by",
-      "mail.codehost.example192.0.2.1The server that handed the mail to Cloudflare",
+      "192.0.2.1reverse DNS mail.codehost.exampleThe server that handed the mail to Cloudflare",
       "DKIM",
       "passcodehost.example",
       "DMARC",
@@ -785,9 +816,21 @@ async function visit(size, colorScheme) {
   await shot("mail-sender");
   await page.keyboard.press("Escape");
   await senderSheet.waitFor({ state: "hidden" });
+  // Opened again, it shows what was read without reading again; a tap beside it closes it.
+  const reads = [];
+  const count = (request) => {
+    if (request.url().includes("/api/web/fn/")) reads.push(request.url());
+  };
+  page.on("request", count);
+  await page.getByRole("button", { name: "About the sender Example Code Host" }).click();
+  await senderSheet.getByText("Envelope from").waitFor();
+  page.off("request", count);
+  assert.deepEqual(reads, [], name);
+  await page.mouse.click(4, 4);
+  await senderSheet.waitFor({ state: "hidden" });
   // A tap on what fumi did shows how: the rule as configured, the notification's lane and
   // the job.
-  await page.locator("main button:has(span[title='Notified'])").click();
+  await page.getByRole("button", { name: /^How fumi handled it: Notified/ }).click();
   const handlingSheet = page.getByRole("dialog", { name: "How fumi handled it" });
   await handlingSheet.getByText("Notification").waitFor();
   assert.deepEqual(
@@ -795,6 +838,8 @@ async function visit(size, colorScheme) {
     [
       "Rule",
       'synthetic-sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
+      "Classifier",
+      "review · security · urgent · action requiredcurrent policy · claude-synthetic-model · <time>",
       "Notification",
       "accepted · security<time>",
       "Routing",
@@ -802,6 +847,7 @@ async function visit(size, colorScheme) {
     ],
     name,
   );
+  assert.doesNotMatch(await handlingSheet.textContent(), new RegExp(policySha.slice(0, 8)), name);
   await shot("mail-handling");
   await handlingSheet.getByRole("button", { name: "Close" }).click();
   await handlingSheet.waitFor({ state: "hidden" });
