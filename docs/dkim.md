@@ -16,15 +16,19 @@ verifies a DKIM signature (RFC 6376, RFC 8463) that:
   `no-reply@mail.example.com` signed with `d=example.com` gives `"mail.example.com"`; a
   signature by a sibling (`d=shop.example.com`) or a child (`d=mail.example.com` for a
   From of `example.com`) gives `null`;
-- signs `from` and `to` in `h=`, with `to` listed at least as many times as the header
-  has `To` fields, so an unsigned `To` cannot sit beside a signed one;
-- has no `l=`, uses `a=rsa-sha256` or `a=ed25519-sha256`, and has no `x=` in the past;
+- signs `from` and `to` in `h=`, and lists every name in `h=` at least as many times as
+  the header has fields of that name, so an unsigned `To`, `Subject` or `Content-Type`
+  cannot sit above a signed one (DKIM signs the bottom copy; a MIME parser may read the
+  top one). `h=` has at most 100 names and does not list `dkim-signature`;
+- has no `l=`, uses `a=rsa-sha256` or `a=ed25519-sha256`, and has no `x=` in the past or
+  not after `t=`;
 - verifies with a key record of the same key type that is not revoked (`p=`), not in
   testing mode (`t=y`) and, with `t=s`, has an `i=` domain equal to `d=`; an RSA key has
   1,024 to 8,192 bits.
 
 The header must have exactly one `From` field with exactly one mailbox (no list, group,
-route or address literal) and at least one `To` field. The From domain is lowercased and
+route or address literal) and at least one `To` field, and no field name followed by
+whitespace before its colon (`From :`). The From domain is lowercased and
 converted to punycode (`例え.example` gives `xn--r8jz45g.example`).
 
 Everything else gives `null`: a malformed header or tag, a missing or unusable key, a
@@ -35,14 +39,19 @@ At most three aligned signatures are checked.
 Cloudflare's `Authentication-Results`, ARC and SPF are not read (see the ADR's
 alternatives).
 
+What a verified domain does not cover: fields the signer did not list. Many signers do
+not sign `Content-Type` or `Cc`, so a holder of a genuine signed mail can add them; only
+the body bytes and the listed fields are the signer's. A consumer that checks the
+recipient reads the signed `To`, not `Cc` or `Delivered-To`.
+
 ## How it reads the original
 
 1. The header block up to the first empty line. A CRLF or a bare LF ends a line.
 2. The key of each candidate signature is looked up, and the header signature is checked
    first. The body is read only when a header signature verifies; otherwise a stream is
    cancelled unread.
-3. The body is hashed while it streams, once per canonicalization the verified
-   signatures use, with `crypto.DigestStream`.
+3. The body is hashed while it streams, in pieces of at most 64 KiB, once per
+   canonicalization the verified signatures use, with `crypto.DigestStream`.
 
 ## Key lookups
 
@@ -50,6 +59,7 @@ The default resolver asks Cloudflare's DNS over HTTPS JSON API
 (`https://cloudflare-dns.com/dns-query?name=<selector>._domainkey.<domain>&type=TXT`)
 with a 3-second timeout. It joins each record's strings, caches an answer in the
 isolate for its TTL (at most one hour) and a missing record for one minute, keeps at
-most 256 names, and shares one request between concurrent lookups of a name. A failed
+most 256 names. Concurrent lookups of one name are not shared, because a Worker request
+cannot wait on another request's I/O. A failed
 lookup (HTTP error, `SERVFAIL`, timeout) is not cached. Tests pass their own
 `resolveTxt`.

@@ -9,10 +9,11 @@
  *   host name (converted to punycode);
  * - `d=` is that domain or a parent of it (`mail.example.com` is aligned with
  *   `d=example.com`; a sibling such as `d=other.example.com` is not);
- * - `h=` signs `from` and `to`, at least as many times as the header has `To` fields, so
- *   no unsigned `To` can sit beside a signed one;
+ * - `h=` (at most 100 names, not `dkim-signature`) signs `from` and `to`, and lists each
+ *   name at least as many times as the header has fields of that name, so no unsigned
+ *   `To` or `Content-Type` can sit beside a signed one;
  * - no `l=` (the whole body is signed), `a=rsa-sha256` or `a=ed25519-sha256`, and `x=`,
- *   when present, is not in the past;
+ *   when present, is not in the past and is after `t=`;
  * - the key from DNS is a DKIM key of the same type, not revoked, not in testing mode, and
  *   an RSA key has 1,024 to 8,192 bits;
  * - the header signature and the body hash verify per RFC 6376 with the `c=`
@@ -51,6 +52,10 @@ export const DKIM_TIMEOUT_MS = 10_000;
 export const DKIM_MAX_HEADER_BYTES = 256 * 1024;
 /** Aligned signatures whose key is looked up and checked, top first. */
 export const DKIM_MAX_SIGNATURES = 3;
+/** Most names in a signature's `h=`. */
+export const DKIM_MAX_SIGNED_HEADERS = 100;
+/** Input is canonicalized in pieces of at most this size, to bound the output buffers. */
+const PIECE_BYTES = 64 * 1024;
 const MIN_RSA_BITS = 1024;
 const MAX_RSA_BITS = 8192;
 const MAX_KEY_RECORDS = 3;
@@ -93,7 +98,13 @@ export async function authenticatedDomain(
   raw: Uint8Array | ReadableStream<Uint8Array>,
   options: AuthenticatedDomainOptions = {},
 ): Promise<string | null> {
-  const source = new ByteSource(raw);
+  let source: ByteSource;
+  try {
+    source = new ByteSource(raw);
+  } catch {
+    // A locked stream.
+    return null;
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), options.timeoutMs ?? DKIM_TIMEOUT_MS);
@@ -116,13 +127,14 @@ async function verify(source: ByteSource, options: AuthenticatedDomainOptions) {
   if (fromFields.length !== 1 || !fromFields[0]) return null;
   const fromDomain = singleMailboxDomain(fromFields[0].raw);
   if (!fromDomain) return null;
-  const toCount = fields.filter((field) => field.name === "to").length;
-  if (toCount === 0) return null;
+  const counts = new Map<string, number>();
+  for (const field of fields) counts.set(field.name, (counts.get(field.name) ?? 0) + 1);
+  if (!counts.has("to")) return null;
 
   const nowSeconds = Math.floor((options.now ?? Date.now()) / 1000);
   const candidates = fields
     .filter((field) => field.name === "dkim-signature")
-    .map((field) => parseSignature(field, fromDomain, toCount, nowSeconds))
+    .map((field) => parseSignature(field, fromDomain, counts, nowSeconds))
     .filter((signature) => signature !== null)
     .slice(0, DKIM_MAX_SIGNATURES);
   if (candidates.length === 0) return null;
@@ -166,7 +178,7 @@ class ByteSource {
     }
   }
 
-  /** The next chunk, `null` at the end. Throws past {@link MAX_RAW_BYTES}. */
+  /** The next chunk, at most 64 KiB, `null` at the end. Throws past {@link MAX_RAW_BYTES}. */
   async next(): Promise<Uint8Array | null> {
     let chunk: Uint8Array | null = null;
     if (this.#pending) {
@@ -181,6 +193,10 @@ class ByteSource {
       this.#done = true;
       return null;
     }
+    if (chunk.byteLength > PIECE_BYTES) {
+      this.#pending = chunk.subarray(PIECE_BYTES);
+      chunk = chunk.subarray(0, PIECE_BYTES);
+    }
     this.#total += chunk.byteLength;
     if (this.#total > MAX_RAW_BYTES) throw new Error("dkim_input_too_large");
     return chunk;
@@ -188,26 +204,30 @@ class ByteSource {
 
   /** The header block (CRLF line ends, byte string) and the body bytes already read. */
   async readHeader(): Promise<{ header: string; rest: Uint8Array } | null> {
-    const parts: Uint8Array[] = [];
+    // Grows by doubling, so many small chunks cost linear time.
+    let bytes = new Uint8Array(16 * 1024);
     let length = 0;
     for (;;) {
       // oxlint-disable-next-line no-await-in-loop -- One stream, read in order until the blank line.
       const chunk = await this.next();
       if (!chunk) return null;
-      parts.push(chunk);
+      if (length + chunk.byteLength > bytes.byteLength) {
+        const grown = new Uint8Array(Math.max(2 * bytes.byteLength, length + chunk.byteLength));
+        grown.set(bytes.subarray(0, length));
+        bytes = grown;
+      }
+      bytes.set(chunk, length);
+      const from = Math.max(0, length - 2);
       length += chunk.byteLength;
-      const bytes = concat(parts, length);
-      const end = headerEnd(bytes, Math.max(0, length - chunk.byteLength - 2));
+      const end = headerEnd(bytes.subarray(0, length), from);
       if (end) {
         if (end.header > DKIM_MAX_HEADER_BYTES) return null;
         return {
           header: byteString(bytes.subarray(0, end.header)).replace(/\r?\n/g, "\r\n"),
-          rest: bytes.subarray(end.body),
+          rest: bytes.subarray(end.body, length),
         };
       }
       if (length > DKIM_MAX_HEADER_BYTES) return null;
-      parts.length = 0;
-      parts.push(bytes);
     }
   }
 
@@ -217,17 +237,6 @@ class ByteSource {
       this.#reader.cancel().catch(() => undefined);
     }
   }
-}
-
-function concat(parts: Uint8Array[], length: number): Uint8Array {
-  if (parts.length === 1 && parts[0]) return parts[0];
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    bytes.set(part, offset);
-    offset += part.byteLength;
-  }
-  return bytes;
 }
 
 /**
@@ -281,7 +290,8 @@ function parseHeaderFields(header: string): HeaderField[] | null {
     }
     const colon = line.indexOf(":");
     if (colon <= 0) return null;
-    const name = line.slice(0, colon).replace(/[ \t]+$/, "");
+    // `From :` (whitespace before the colon) is refused: MIME parsers disagree on it.
+    const name = line.slice(0, colon);
     if (!FIELD_NAME.test(name)) return null;
     fields.push({ name: name.toLowerCase(), raw: line });
   }
@@ -415,7 +425,7 @@ function aligned(fromDomain: string, domain: string) {
 function parseSignature(
   field: HeaderField,
   fromDomain: string,
-  toCount: number,
+  counts: Map<string, number>,
   nowSeconds: number,
 ): Signature | null {
   const tags = parseTags(field.raw.slice(field.raw.indexOf(":") + 1));
@@ -434,10 +444,16 @@ function parseSignature(
   if (!SELECTOR.test(selector) || `${selector}._domainkey.${domain}`.length > 253) return null;
 
   const signedHeaders = (tags.get("h") ?? "").split(":").map((name) => name.replace(FWS, ""));
+  if (signedHeaders.length > DKIM_MAX_SIGNED_HEADERS) return null;
   if (signedHeaders.some((name) => !FIELD_NAME.test(name))) return null;
   const lower = signedHeaders.map((name) => name.toLowerCase());
-  if (!lower.includes("from")) return null;
-  if (lower.filter((name) => name === "to").length < toCount) return null;
+  if (!lower.includes("from") || !lower.includes("to") || lower.includes("dkim-signature"))
+    return null;
+  // Every field of a signed name must be signed: DKIM signs the bottom copies, while a MIME
+  // parser may read the top one (an unsigned `To` or `Content-Type` added above).
+  const listed = new Map<string, number>();
+  for (const name of lower) listed.set(name, (listed.get(name) ?? 0) + 1);
+  for (const [name, times] of listed) if ((counts.get(name) ?? 0) > times) return null;
 
   const query = tags.get("q");
   if (query !== undefined && !query.split(":").some((item) => item.replace(FWS, "") === "dns/txt"))
@@ -446,7 +462,10 @@ function parseSignature(
   const signed = numericTag(tags.get("t"));
   const expires = numericTag(tags.get("x"));
   if (signed === null || expires === null) return null;
-  if (expires !== undefined && (expires < nowSeconds || (signed !== undefined && expires < signed)))
+  if (
+    expires !== undefined &&
+    (expires < nowSeconds || (signed !== undefined && expires <= signed))
+  )
     return null;
 
   let identityDomain: string | null = null;
@@ -497,13 +516,16 @@ function numericTag(value: string | undefined): number | null | undefined {
 
 /** RFC 6376 3.7: the selected fields bottom-up, then the signature with `b=` emptied. */
 function signedHeaderData(signature: Signature, fields: HeaderField[]): Uint8Array<ArrayBuffer> {
-  const used = new Set<HeaderField>();
+  const byName = new Map<string, HeaderField[]>();
+  for (const field of fields) {
+    const list = byName.get(field.name);
+    if (list) list.push(field);
+    else byName.set(field.name, [field]);
+  }
   let data = "";
   for (const name of signature.signedHeaders) {
-    const field = fields.findLast((item) => item.name === name && !used.has(item));
-    if (!field) continue;
-    used.add(field);
-    data += `${canonicalHeader(field.raw, signature.header)}\r\n`;
+    const field = byName.get(name)?.pop();
+    if (field) data += `${canonicalHeader(field.raw, signature.header)}\r\n`;
   }
   const raw = signature.field.raw;
   const colon = raw.indexOf(":");
@@ -748,7 +770,6 @@ export function createDohResolver(options: DohResolverOptions = {}): ResolveTxt 
   const maxEntries = options.maxEntries ?? DOH_MAX_ENTRIES;
   const now = options.now ?? Date.now;
   const cache = new Map<string, { expires: number; answer: TxtAnswer | null }>();
-  const inFlight = new Map<string, Promise<TxtAnswer | null>>();
 
   const lookup = async (name: string): Promise<TxtAnswer | null> => {
     const url = `${endpoint}?name=${encodeURIComponent(name)}&type=TXT`;
@@ -788,11 +809,8 @@ export function createDohResolver(options: DohResolverOptions = {}): ResolveTxt 
     const cached = cache.get(name);
     if (cached && cached.expires > now()) return Promise.resolve(cached.answer);
     if (cached) cache.delete(name);
-    const pending = inFlight.get(name);
-    if (pending) return pending;
-    const request = lookup(name).finally(() => inFlight.delete(name));
-    inFlight.set(name, request);
-    return request;
+    // No sharing of a pending lookup: a Worker request cannot wait on another's I/O.
+    return lookup(name);
   };
 }
 

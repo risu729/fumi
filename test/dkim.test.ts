@@ -157,6 +157,8 @@ interface SignOptions {
   extraTags?: string;
   /** Fold the signature field over several lines. */
   fold?: boolean;
+  /** Put `b=` before `bh=` instead of last. */
+  bFirst?: boolean;
 }
 
 /** Prepends a DKIM-Signature to a CRLF message. */
@@ -177,11 +179,14 @@ async function sign(message: string, options: SignOptions = {}): Promise<string>
   );
   const headers = options.headers ?? "from:to:subject";
   const separator = options.fold ? ";\r\n\t" : "; ";
-  const signatureField =
+  const template =
     `DKIM-Signature: v=1; a=${algorithm}; c=${canonicalization}; ` +
     `d=${options.domain ?? "example.com"}; s=${options.selector ?? "sel"}` +
     `${separator}t=${NOW / 1000 - 60}; h=${headers}${options.extraTags ?? ""}` +
-    `${separator}bh=${bodyHash}${separator}b=`;
+    (options.bFirst
+      ? `${separator}b=\u0000${separator}bh=${bodyHash}`
+      : `${separator}bh=${bodyHash}${separator}b=\u0000`);
+  const signatureField = template.replace("\u0000", "");
   const used = new Set<number>();
   let data = "";
   for (const name of headers.split(":")) {
@@ -205,7 +210,7 @@ async function sign(message: string, options: SignOptions = {}): Promise<string>
   }
   const b = toBase64(signature);
   const value = options.fold ? b.replace(/(.{60})/g, "$1\r\n ") : b;
-  return `${signatureField}${value}\r\n${message}`;
+  return `${template.replace("\u0000", value)}\r\n${message}`;
 }
 
 const base = crlf(`From: Example Service <no-reply@example.com>
@@ -430,6 +435,122 @@ describe("authenticatedDomain", () => {
   });
 });
 
+describe("authenticatedDomain against review findings", () => {
+  it("refuses an unsigned copy of any signed field", async () => {
+    const signed = await sign(base, { headers: "from:to:subject:content-type" });
+    await expect(check(signed)).resolves.toBe("example.com");
+    for (const added of ["Subject: Evil", "Content-Type: text/html; charset=utf-7"])
+      // oxlint-disable-next-line no-await-in-loop -- Two cases, in order.
+      await expect(check(signed.replace("From:", `${added}\r\nFrom:`))).resolves.toBe(null);
+    // Over-signing (more listings than fields) is fine.
+    await expect(check(await sign(base, { headers: "from:to:subject:subject:cc" }))).resolves.toBe(
+      "example.com",
+    );
+  });
+
+  it("refuses h= with dkim-signature or over 100 names", async () => {
+    await expect(check(await sign(base, { headers: "from:to:dkim-signature" }))).resolves.toBe(
+      null,
+    );
+    const many = `from:to:${Array.from({ length: 99 }, () => "x").join(":")}`;
+    await expect(check(await sign(base, { headers: many }))).resolves.toBe(null);
+    const enough = `from:to:${Array.from({ length: 98 }, () => "x").join(":")}`;
+    await expect(check(await sign(base, { headers: enough }))).resolves.toBe("example.com");
+  });
+
+  it("refuses whitespace before a field's colon", async () => {
+    const signed = await sign(base);
+    await expect(check(signed.replace("From:", "From :"))).resolves.toBe(null);
+  });
+
+  it("refuses x= not after t=, and i= beside a t=s key", async () => {
+    // x= equals t=, checked at a time before both.
+    const early = { now: NOW - 120_000 };
+    await expect(
+      check(await sign(base, { extraTags: `; x=${NOW / 1000 - 60}` }), early),
+    ).resolves.toBe(null);
+    await expect(
+      check(await sign(base, { extraTags: `; x=${NOW / 1000 - 59}` }), early),
+    ).resolves.toBe("example.com");
+    const keys = await keysPromise;
+    const strict = resolver({ "sel._domainkey.example.com": `${keys.rsaRecord}; t=s` });
+    await expect(
+      check(await sign(base, { extraTags: "; i=@mail.example.com" }), { resolveTxt: strict }),
+    ).resolves.toBe(null);
+    await expect(
+      check(await sign(base, { extraTags: "; i=@example.com" }), { resolveTxt: strict }),
+    ).resolves.toBe("example.com");
+    await expect(check(await sign(base, { extraTags: "; i=@mail.example.com" }))).resolves.toBe(
+      "example.com",
+    );
+    await expect(check(await sign(base, { extraTags: "; i=@example.org" }))).resolves.toBe(null);
+  });
+
+  it("verifies b= that is not the last tag", async () => {
+    await expect(check(await sign(base, { bFirst: true }))).resolves.toBe("example.com");
+  });
+
+  it("gives null for a locked stream", async () => {
+    const stream = new ReadableStream<Uint8Array>();
+    stream.getReader();
+    await expect(authenticatedDomain(stream, { resolveTxt: resolver({}) })).resolves.toBe(null);
+  });
+
+  it("verifies a large body passed as one array", async () => {
+    const big = base.replace(
+      "It expires in 10 minutes.",
+      `${"0123456789abcdef \t".repeat(8)}\r\n`.repeat(20_000),
+    );
+    expect(big.length).toBeGreaterThan(2_000_000);
+    await expect(check(await sign(big))).resolves.toBe("example.com");
+    await expect(check(await sign(big, { canonicalization: "simple/simple" }))).resolves.toBe(
+      "example.com",
+    );
+  });
+});
+
+// Signed with dkimpy 1.1 (an external implementation) using throwaway keys made for this
+// test. The body has trailing whitespace, tabs and empty lines at the end; Subject is folded.
+describe("dkimpy known answers", () => {
+  const message =
+    "From: Example Service <no-reply@example.com>\r\n" +
+    "To:   Account  <account@example.net>\r\n" +
+    "Subject:\tYour sign-in\r\n code \r\n" +
+    "Date: Thu, 11 Dec 2026 03:38:40 +0000\r\n" +
+    "\r\n" +
+    "Your code is 482913.  \t\r\n" +
+    "\r\n" +
+    " \tIt expires soon. \r\n" +
+    "\r\n\r\n";
+  const resolveTxt = resolver({
+    "py._domainkey.example.com":
+      "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQD93oSvp6YpW+WRfZ3YTezGK5CKYqCpz8dpuFZFYAvsHRP+2QZFiXHAbx+UaznssL/hzgaYlOiY8oC1DnqSQ82teUuies0uwwGUY/x00Npd0+vAQkgIKhO9sZvvNr3LJiscsMXZ8lOoxEhBhMBd/DTAcPqHR3mx7ScyrwNzFZOWcQIDAQAB",
+    "pyed._domainkey.example.com":
+      "v=DKIM1; k=ed25519; p=OBB/Bb8Uh+h68lgmuUn+K6pRWL4+n4vQVHa1JkTT7JE=",
+  });
+  const signatures = {
+    "simple/simple":
+      "DKIM-Signature: v=1; a=rsa-sha256; c=simple/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=py; t=1796969848; h=from : to : subject;\r\n bh=vhDizlA0ZN8KYcmIwlB489s6JouWJ1SVzkswL0VLu3o=;\r\n b=GISfP6PUqP8mDRziQ/huoDowSB3UtyclrBx+9fxCSDZqLzVcl0bgM7PXMLPHhW6ggwRGs\r\n N9lnc4zGFyvQQIYTTJEG+GUA2YjnrLuvUtFWXH4cnRyjbOfPEwuPpivU06ZdTvPzK61yDKt\r\n a0Lo5c7e7tO0g/qehgaOhYqDVWAud+A=\r\n",
+    "relaxed/simple":
+      "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=py; t=1796969848; h=from : to : subject;\r\n bh=vhDizlA0ZN8KYcmIwlB489s6JouWJ1SVzkswL0VLu3o=;\r\n b=UH8lY9eq6A40SktzzproVeC2dPXhU1nIp9HMQrS1KjSbD1QM0EpK92aJCeovp4dYd0W50\r\n F8wWGemW57ef4jnFMWMLVEs0RsIyWw59uoqH/htpfIfxMAzSuYlQeES4qB/kg2qbKZ/QybY\r\n bimJbEImr/Dxk5SZ6GhkN+ZlfVJ387A=\r\n",
+    "simple/relaxed":
+      "DKIM-Signature: v=1; a=rsa-sha256; c=simple/relaxed; d=example.com;\r\n i=@example.com; q=dns/txt; s=py; t=1796969848; h=from : to : subject;\r\n bh=bQPtb+teO5ECyVp6rta32B5vzmoYQDU144CgRcRRUCI=;\r\n b=OpADi6gfDFw3Oc0q1VZX6Y8aeDYn9XIK81y2h/Tvqv740+cZgb5EObnlV53Zq4ckw3Wap\r\n Bj2xuQSuzxBNfTDKbCigPvwhTg4Zfx2yWyGP/9mLJt16rR0+gQk85Q/gfTh+sCKYoijnxNa\r\n orrS535avVV0jJy3MVhChUngkMFSdJk=\r\n",
+    "ed25519 simple/simple":
+      "DKIM-Signature: v=1; a=ed25519-sha256; c=simple/simple; d=example.com;\r\n i=@example.com; q=dns/txt; s=pyed; t=1796969848; h=from : to :\r\n subject; bh=vhDizlA0ZN8KYcmIwlB489s6JouWJ1SVzkswL0VLu3o=;\r\n b=F1RlooNNL8fIMnOJMuKuTEbcK9hEsCWCLEIvJ7PEQQMfo5p8/Tl7kplRsHXWujeIHCukm\r\n QLvHDtjP0+V62XcBQ==\r\n",
+  };
+
+  it.each(Object.entries(signatures))("verifies %s", async (_, signature) => {
+    await expect(
+      authenticatedDomain(bytes(signature + message), { resolveTxt, now: NOW }),
+    ).resolves.toBe("example.com");
+    const changed = (signature + message).replace("482913.  ", "482913.");
+    const relaxedBody = signature.includes("/relaxed");
+    await expect(authenticatedDomain(bytes(changed), { resolveTxt, now: NOW })).resolves.toBe(
+      relaxedBody ? "example.com" : null,
+    );
+  });
+});
+
 describe("BodyCanonicalizer", () => {
   const canonical = (mode: "simple" | "relaxed", ...chunks: string[]) => {
     const canonicalizer = new BodyCanonicalizer(mode);
@@ -518,7 +639,7 @@ describe("DNS over HTTPS resolver", () => {
     await expect(http("a._domainkey.example.com")).rejects.toThrow("doh_status_502");
   });
 
-  it("shares one request between concurrent lookups and drops the oldest entry", async () => {
+  it("drops the oldest entry", async () => {
     const fetch = vi.fn(async (input: string) =>
       json({
         Status: 0,
@@ -526,7 +647,8 @@ describe("DNS over HTTPS resolver", () => {
       }),
     );
     const resolveTxt = createDohResolver({ fetch, maxEntries: 1 });
-    await Promise.all([resolveTxt("a.example.com"), resolveTxt("a.example.com")]);
+    await resolveTxt("a.example.com");
+    await resolveTxt("a.example.com");
     expect(fetch).toHaveBeenCalledTimes(1);
     await resolveTxt("b.example.com");
     await resolveTxt("a.example.com");
