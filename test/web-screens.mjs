@@ -349,6 +349,61 @@ for (let index = 0; index < rows; index += 1)
     outcomes[index] ?? { state: "ignored", failureCode: "model_policy_exclusion" },
   );
 
+// The content search's index of a few bodies, as the indexer writes it, and one imported
+// mail that only the search shows.
+const importedKey = "gmail/synthetic/synthetic-imported/raw.eml";
+await catalog.batch([
+  catalog
+    .prepare(
+      `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision)
+       VALUES('gmail','gmail:synthetic','synthetic-imported',?1,?1||'.receipt','2026-10-01T00:00:00.000Z','present','missing',?2,0,0)`,
+    )
+    .bind(importedKey, "a".repeat(64)),
+  catalog
+    .prepare(
+      `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
+       VALUES(?1,'mime-v1',?2,1,'synthetic-imported','complete',?3,'[]',0,'synthetic/body-json',NULL,NULL,'synthetic/manifest/synthetic-imported',0)`,
+    )
+    .bind(
+      importedKey,
+      "a".repeat(64),
+      JSON.stringify({
+        subject: "Invoice for September",
+        from: { name: "Example Cloud", address: "cloud@example.invalid" },
+      }),
+    ),
+]);
+for (const [id, rawKey, text] of [
+  [
+    "synthetic-3",
+    "ingest/2026-12-11/synthetic-3/raw.eml",
+    "このたびはご注文ありがとうございます。発送準備が整いましたら改めてご連絡いたします。",
+  ],
+  [
+    "synthetic-4",
+    "ingest/2026-12-11/synthetic-4/raw.eml",
+    "Your invoice is ready to view in the billing console. No action is needed if automatic payment is on. Questions about this invoice go to the billing team.",
+  ],
+  [
+    "synthetic-imported",
+    importedKey,
+    "Hello, your September invoice is attached. The amount will be charged to the card on file on the first business day of the month.",
+  ],
+])
+  // oxlint-disable-next-line no-await-in-loop -- A few rows, in the order the index keeps.
+  await catalog.batch([
+    catalog
+      .prepare(
+        "INSERT INTO mail_search_documents(raw_key,manifest_key,status,coverage_json) VALUES(?,?,'ready','{}')",
+      )
+      .bind(rawKey, `synthetic/manifest/${id}`),
+    catalog
+      .prepare(
+        "INSERT INTO mail_search_chunks(raw_key,part,ordinal,text,sha256) VALUES(?,'body',0,?,?)",
+      )
+      .bind(rawKey, text, createHash("sha256").update(text).digest("hex")),
+  ]);
+
 async function visit(size, colorScheme) {
   const name = `${size}-${colorScheme}`;
   const context = await browser.newContext({ ...sizes[size], colorScheme, deviceScaleFactor: 2 });
@@ -819,6 +874,58 @@ async function visit(size, colorScheme) {
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(hostileKey),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(hostileKey),
   ]);
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+
+  // Search, from the list's header: words are found in bodies, live and imported, and
+  // marked where they were found.
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  const box = page.getByRole("searchbox", { name: "Search mail" });
+  await box.waitFor();
+  assert.equal(new URL(page.url()).pathname, "/search", name);
+  await page.getByText("Words are looked for in bodies").waitFor();
+  await box.fill("invoice");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.getByText("Invoice for September").waitFor();
+  assert.equal(new URL(page.url()).search, "?q=invoice", name);
+  assert.deepEqual(
+    await page.locator("main li a > span:first-child > span").allTextContents(),
+    ["Example Cloud", "Example Cloud"],
+    name,
+  );
+  assert.deepEqual(await page.locator("main li mark").allTextContents(), [
+    "invoice",
+    "invoice",
+    "invoice",
+  ]);
+  assert.equal(await page.locator("main li span[title='Imported']").count(), 1, name);
+  assert.deepEqual(
+    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
+    ["Mail"],
+    name,
+  );
+  await shot("search");
+  // Japanese words, and a search of headers alone, which shows the preview.
+  await box.fill("発送準備");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.locator("main li mark", { hasText: "発送準備" }).waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 1, name);
+  await box.fill("subject:注文");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.getByText("ご注文の確認（注文番号 K-20481）").waitFor();
+  assert.equal(await page.locator("main li mark").count(), 0, name);
+  await box.fill("ab");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.getByText("Search for at least 3 characters.").waitFor();
+  // The address alone renders the results on the Worker, and the mail opens from them.
+  await page.goto(`${access.origin}/search?q=${encodeURIComponent("billing console")}`);
+  await page.locator("main li mark", { hasText: "billing console" }).waitFor();
+  // The page's icon is read after the page itself; a navigation before then cancels it.
+  await page.waitForLoadState("networkidle");
+  await page.getByText("Your invoice for November is available").click();
+  await page.getByRole("heading", { name: "Your invoice for November is available" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-4", name);
+  assert.deepEqual(problems, [], name);
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 

@@ -127,12 +127,48 @@ export type MailPageResult =
   | { status: "ready"; mail: MailPage; now: number; timeZone: string }
   | { status: "not_allowed" | "not_found" | "unavailable" };
 
+/**
+ * One mail a search found, live or imported, with the list's fields. `excerpt`: the
+ * body or text attachment around the words searched for, the sender's text; null for a
+ * search of headers alone. `imported`: the mail came from an import, not live intake.
+ */
+export interface MailSearchRow extends MailListRow {
+  excerpt: string | null;
+  imported: boolean;
+}
+
+/**
+ * `ready` carries one page of what the search found: `words` is the phrase searched
+ * for in bodies and text attachments, or null when the search was of headers alone;
+ * `older` continues it. `invalid`: the search cannot be run as written, `reason` says
+ * why. `page_gone`: `older` was not a position this search gave out.
+ */
+export type MailSearchResult =
+  | {
+      status: "ready";
+      words: string | null;
+      rows: MailSearchRow[];
+      older: string | null;
+      now: number;
+      timeZone: string;
+    }
+  | { status: "invalid"; reason: MailSearchInvalid }
+  | { status: "not_allowed" | "page_gone" | "unavailable" };
+/**
+ * `short`: fewer than 3 characters of words. `long`: over the search's lengths.
+ * `operator`: an operator value fumi does not know, such as `in:trash`. `date`: a date
+ * that is not `YYYY-MM-DD`. `empty`: nothing to search for.
+ */
+export type MailSearchInvalid = "short" | "long" | "operator" | "date" | "empty";
+
 /** Mail for the signed-in principal (src/web-mail.ts). */
 export interface WebMail {
   /** `show` narrows the list: `not_notified` leaves out mail that was notified or taken by an owner plugin. */
   list(page: string | null, show?: MailListShow): Promise<MailListResult>;
   /** One mail by its `mail_<id>`, live or imported. */
   read(id: string): Promise<MailPageResult>;
+  /** Live and imported mail that `query` finds (docs/web-client.md, "Search"). */
+  search(query: string, page: string | null): Promise<MailSearchResult>;
 }
 export type MailListShow = "all" | "not_notified";
 

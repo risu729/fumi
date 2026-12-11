@@ -11,11 +11,19 @@ import {
   readMailHtml,
   readMailInline,
   readMailPage,
+  readMailRows,
   searchMail,
 } from "../src/mail-read.ts";
+import { indexMailContent } from "../src/content-search.ts";
 import type { MailPrincipal } from "../src/principal.ts";
-import type { MailListResult } from "../src/web-context.ts";
-import { mailOutcome, requestTimeZone, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
+import type { MailListResult, MailSearchResult } from "../src/web-context.ts";
+import {
+  mailOutcome,
+  requestTimeZone,
+  splitSearch,
+  WEB_MAIL_LIMITS,
+  webMail,
+} from "../src/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
 import { clearMail, insertMail, insertManyMail, insertOutcome } from "./synthetic-live-mail.ts";
 
@@ -1118,6 +1126,12 @@ describe("web mail list", () => {
     expect(await webMail(failing, limited, "UTC").read("mail_synthetic")).toEqual({
       status: "not_allowed",
     });
+    expect(await webMail(failing, limited, "UTC").search("invoice", null)).toEqual({
+      status: "not_allowed",
+    });
+    await expect(readMailRows(failing, limited, ["mail_synthetic"])).rejects.toEqual(
+      new MailReadError("forbidden"),
+    );
     await expect(listLiveMail(failing, limited, { limit: 1, before: null })).rejects.toEqual(
       new MailReadError("forbidden"),
     );
@@ -1130,11 +1144,242 @@ describe("web mail list", () => {
     expect(await webMail(failing, reader, "UTC").read("mail_synthetic")).toEqual({
       status: "unavailable",
     });
+    expect(await webMail(failing, reader, "UTC").search("subject:invoice", null)).toEqual({
+      status: "unavailable",
+    });
     expect(logged.mock.calls).toEqual([
       [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_read_failed", error: "Error" })],
+      [JSON.stringify({ event: "web_mail_search_failed", error: "Error" })],
     ]);
     logged.mockRestore();
+  });
+});
+
+describe("web mail search", () => {
+  const found = (result: MailSearchResult) => {
+    if (result.status !== "ready") throw new Error(JSON.stringify(result));
+    return result;
+  };
+  /** A mail whose body (and text attachment) the content search has indexed. */
+  async function indexed(
+    id: string,
+    body: string,
+    fields: Parameters<typeof insertMail>[2] = {},
+    attachment?: string,
+  ) {
+    const put = async (text: string) => {
+      const bytes = new TextEncoder().encode(text);
+      const sha256 = await digest(bytes);
+      const key = `synthetic/search/${sha256}`;
+      await env.MAIL_ARCHIVE.put(key, bytes, { sha256 });
+      return { key, sha256, size: bytes.length };
+    };
+    const text = await put(body);
+    const parts = attachment
+      ? [{ index: 1, mimeType: "text/plain", filename: "notes.txt", ...(await put(attachment)) }]
+      : [];
+    const rawKey = await insertMail(env.MAIL_CATALOG, id, {
+      ...fields,
+      bodyTextKey: text.key,
+      attachments: parts,
+    });
+    expect(
+      await indexMailContent(env, {
+        raw_key: rawKey,
+        manifest_key: `synthetic/manifest/${rawKey}`,
+        body_text_key: text.key,
+        body_html_key: null,
+        attachments_json: JSON.stringify(parts),
+      }),
+    ).toBe(true);
+    return rawKey;
+  }
+  beforeEach(async () => {
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_search_chunks; DELETE FROM mail_search_documents;",
+    );
+  });
+
+  it("splits words from the operators that narrow them", () => {
+    expect(splitSearch('  invoice 4821  from:shop subject:"monthly report" ')).toEqual({
+      words: "invoice 4821",
+      operators: 'from:shop subject:"monthly report"',
+    });
+    // A quoted operator is a phrase to find.
+    expect(splitSearch('"subject:monthly report"')).toEqual({
+      words: "subject:monthly report",
+      operators: "",
+    });
+    expect(splitSearch('"order number" subject:"your order" after:2026-12-01')).toEqual({
+      words: "order number",
+      operators: 'subject:"your order" after:2026-12-01',
+    });
+    // A word that only looks like an operator is a word; quotes only group.
+    expect(splitSearch('https://example.invalid/x from: "" 確認コード')).toEqual({
+      words: "https://example.invalid/x from: 確認コード",
+      operators: "",
+    });
+  });
+
+  it("finds words in bodies and text attachments of live and imported mail, one row per mail", async () => {
+    const live = await indexed(
+      "synthetic-live",
+      "Thank you. Your invoice 4821 is attached.",
+      {
+        receivedAt: "2026-12-11T05:00:00.000Z",
+        metadata: { subject: "Invoice", from: { name: "Shop", address: "shop@example.invalid" } },
+        preview: "Thank you.",
+        code: { value: "4821", display: "4821" },
+      },
+      "Invoice 4821, details.",
+    );
+    await indexed("synthetic-import", "Copy of INVOICE 4821 for your records.", {
+      sourceKind: "gmail",
+      receivedAt: "2026-11-01T00:00:00.000Z",
+      metadata: { subject: "Records", from: { name: "", address: "records@example.invalid" } },
+    });
+    await indexed("synthetic-other", "Nothing to see here.");
+    await insertOutcome(env.MAIL_CATALOG, live, {
+      state: "complete",
+      action: { state: "accepted", ruleId: "synthetic-rule", evidence: "static_rule" },
+    });
+    const result = found(await mail().search("invoice 4821", null));
+    expect(result).toMatchObject({
+      words: "invoice 4821",
+      older: null,
+      now,
+      timeZone: "Asia/Tokyo",
+    });
+    // Newest match first, as the content search orders them; the live mail matched in
+    // its body and its attachment and shows once, with its first match.
+    expect(result.rows).toEqual([
+      {
+        id: "mail_synthetic-import",
+        receivedAt: "2026-11-01T00:00:00.000Z",
+        from: "records@example.invalid",
+        to: null,
+        subject: "Records",
+        preview: null,
+        code: null,
+        outcome: null,
+        excerpt: "Copy of INVOICE 4821 for your records.",
+        imported: true,
+      },
+      {
+        id: "mail_synthetic-live",
+        receivedAt: "2026-12-11T05:00:00.000Z",
+        from: "Shop",
+        to: null,
+        subject: "Invoice",
+        preview: "Thank you.",
+        code: { value: "4821", display: "4821" },
+        outcome: expect.objectContaining({ result: "notified", by: "rule" }),
+        excerpt: "Invoice 4821, details.",
+        imported: false,
+      },
+    ]);
+    // Operators narrow the words.
+    expect(
+      found(await mail().search("invoice 4821 from:shop", null)).rows.map((row) => row.id),
+    ).toEqual(["mail_synthetic-live"]);
+    expect(
+      found(await mail().search("invoice 4821 before:2026-12-01", null)).rows.map((row) => row.id),
+    ).toEqual(["mail_synthetic-import"]);
+    expect(found(await mail().search("not in any mail", null)).rows).toEqual([]);
+  });
+
+  it("searches the headers when only operators are given, and pages through them", async () => {
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-report", WEB_MAIL_LIMITS.searchRows + 2, "2026-12-11T06:00:00.000Z"),
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-elsewhere", {
+      sourceKind: "gmail",
+      receivedAt: "2026-12-11T06:30:00.000Z",
+      metadata: { subject: "Elsewhere", from: { name: "", address: "other@example.invalid" } },
+    });
+    const first = found(await mail().search("subject:synthetic-report", null));
+    expect(first.words).toBeNull();
+    expect(first.rows).toHaveLength(WEB_MAIL_LIMITS.searchRows);
+    expect(first.rows[0]).toMatchObject({
+      id: "mail_synthetic-report-0000",
+      subject: "synthetic-report-0000",
+      excerpt: null,
+      imported: false,
+    });
+    const second = found(await mail().search("subject:synthetic-report", first.older));
+    expect(second.rows.map((row) => row.id)).toEqual([
+      `mail_synthetic-report-00${WEB_MAIL_LIMITS.searchRows}`,
+      `mail_synthetic-report-00${WEB_MAIL_LIMITS.searchRows + 1}`,
+    ]);
+    expect(second.older).toBeNull();
+    expect(
+      found(await mail().search("from:other in:inbox", null)).rows.map((row) => [
+        row.id,
+        row.imported,
+      ]),
+    ).toEqual([]);
+    expect(
+      found(await mail().search("from:other", null)).rows.map((row) => [row.id, row.imported]),
+    ).toEqual([["mail_synthetic-elsewhere", true]]);
+  });
+
+  it("says why a search cannot run, and refuses positions it did not give out", async () => {
+    const reasons = await Promise.all(
+      ["ab", "  ", '""', "in:trash", "has:link", "after:2026-13-01", "x".repeat(201)].map(
+        async (query) => mail().search(query, null),
+      ),
+    );
+    expect(reasons).toEqual(
+      ["short", "empty", "empty", "operator", "operator", "date", "long"].map((reason) => ({
+        status: "invalid",
+        reason,
+      })),
+    );
+    expect(await mail().search("x".repeat(WEB_MAIL_LIMITS.searchCharacters + 1), null)).toEqual({
+      status: "invalid",
+      reason: "long",
+    });
+    // Neither a page of another search nor anything else continues a search.
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-page", WEB_MAIL_LIMITS.searchRows + 1, "2026-12-11T06:00:00.000Z"),
+    );
+    const page = found(await mail().search("subject:synthetic-page", null)).older;
+    expect(page).not.toBeNull();
+    for (const [query, position] of [
+      ["subject:synthetic-other", page],
+      ["synthetic", page],
+      ["subject:synthetic-page", "not a position"],
+      ["subject:synthetic-page", "A".repeat(WEB_MAIL_LIMITS.searchPageCharacters + 1)],
+    ] as const)
+      // oxlint-disable-next-line no-await-in-loop -- One search at a time.
+      expect(await mail().search(query, position)).toEqual({ status: "page_gone" });
+  });
+
+  it("reads the rows of the mails found in one read, leaving out IDs that name no mail", async () => {
+    await insertMail(env.MAIL_CATALOG, "synthetic-one");
+    await insertMail(env.MAIL_CATALOG, "synthetic-two", { sourceKind: "gmail" });
+    // Two sources that share an ID name no one mail.
+    await insertMail(env.MAIL_CATALOG, "synthetic-shared");
+    await insertMail(env.MAIL_CATALOG, "synthetic-shared", {
+      sourceKind: "gmail",
+      rawKey: "ingest/2026-12-11/synthetic-shared/copy.eml",
+    });
+    const { counter, environment } = countingEnvironment();
+    const rows = await readMailRows(environment, reader, [
+      "mail_synthetic-two",
+      "mail_synthetic-one",
+      "mail_synthetic-shared",
+      "mail_synthetic-missing",
+    ]);
+    expect([...rows.keys()].sort()).toEqual(["mail_synthetic-one", "mail_synthetic-two"]);
+    expect(rows.get("mail_synthetic-two")?.provenance.source_kind).toBe("gmail");
+    expect(counter.rowsRead).toBeLessThan(40);
+    expect(await readMailRows(environment, reader, [])).toEqual(new Map());
   });
 });
 

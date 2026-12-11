@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
 import { digest } from "../src/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail-image.ts";
+import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
 import { getSession } from "../web/session.ts";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
@@ -357,6 +358,67 @@ describe("web client", () => {
     expect(failed.text).not.toContain("Synthetic D1 failure");
     expect(failed.text).not.toContain("Synthetic subject");
     await clearMail(env.MAIL_CATALOG);
+  });
+
+  it("renders search results on the Worker, the mail's text and the words only as text", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_search_chunks; DELETE FROM mail_search_documents;",
+    );
+    // Quotes only group words in a search, so this markup has none.
+    const markup = "<img/src=x/onerror=alert(1)><script>alert(2)</script>";
+    const body = new TextEncoder().encode(`Before the needle ${markup} after.`);
+    const sha256 = await digest(body);
+    await env.MAIL_ARCHIVE.put(`synthetic/web-app/${sha256}`, body, { sha256 });
+    const rawKey = await insertMail(env.MAIL_CATALOG, "synthetic-found", {
+      receivedAt: "2026-12-11T06:30:00.000Z",
+      metadata: { subject: `Subject ${markup}`, from: { name: "", address: "a@example.invalid" } },
+      bodyTextKey: `synthetic/web-app/${sha256}`,
+    });
+    expect(
+      await indexMailContent(env, {
+        raw_key: rawKey,
+        manifest_key: `synthetic/manifest/${rawKey}`,
+        body_text_key: `synthetic/web-app/${sha256}`,
+        body_html_key: null,
+        attachments_json: "[]",
+      }),
+    ).toBe(true);
+    const words = `needle ${markup}`;
+    const { response, text } = await send(`/search?q=${encodeURIComponent(words)}`, {
+      as: "reader",
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const nonce = /'nonce-([^']+)'/.exec(response.headers.get("content-security-policy")!)![1];
+    expect(text).not.toContain("<img/src=x");
+    expect(text).not.toContain("<script>alert(");
+    for (const script of text.matchAll(/<script\b[^>]*>/gi))
+      expect(script[0]).toContain(`nonce="${nonce}"`);
+    // The row links to the mail, with the place it was found marked.
+    expect(text).toContain('href="/m/mail_synthetic-found"');
+    expect(text).toContain(
+      '<mark class="rounded-sm bg-accent/20 text-text">needle &lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;</mark>',
+    );
+    // The box holds the search, and the place of the app is the mail list's.
+    expect(text).toMatch(/<input type="search"[^>]*name="q" value="needle &lt;img/);
+    expect(
+      await Promise.all(
+        [...text.matchAll(/<a\b[^>]*aria-current="[^"]+"[^>]*>(.*?)<\/a>/gs)].map((match) =>
+          spoken(match[1]!),
+        ),
+      ),
+    ).toEqual(["Mail"]);
+    // An empty box asks the Worker nothing and says what can be searched.
+    const empty = await send("/search", { as: "reader" });
+    expect(empty.response.status).toBe(200);
+    expect(empty.text).toContain("Words are looked for in bodies");
+    // A search that cannot run says why.
+    expect((await send("/search?q=ab", { as: "reader" })).text).toContain(
+      "Search for at least 3 characters.",
+    );
+    // The list links to the search.
+    expect((await send("/", { as: "reader" })).text).toContain('href="/search"');
   });
 
   it("renders a mail's page on the Worker, and links each row of the list to it", async () => {

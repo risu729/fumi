@@ -1,13 +1,16 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
 import * as v from "valibot";
+import { searchMailContent } from "./content-search.ts";
 import { cleanFileName } from "./mail-download.ts";
 import {
   listLiveMail,
   MailReadError,
   type MailReadEnvironment,
   readMailPage,
+  readMailRows,
   type RoutingRecord,
+  searchMail,
 } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type {
@@ -16,6 +19,9 @@ import type {
   MailListShow,
   MailOutcome,
   MailPageResult,
+  MailSearchInvalid,
+  MailSearchResult,
+  MailSearchRow,
   WebMail,
 } from "./web-context.ts";
 
@@ -24,6 +30,12 @@ export const WEB_MAIL_LIMITS = {
   rows: 50,
   /** Characters of a page position; the ones the list gives out are far shorter. */
   pageCharacters: 400,
+  /** Matches one page of search results reads; matches in one mail show as one row. */
+  searchRows: 30,
+  /** Characters of a search, as the address bar carries it. */
+  searchCharacters: 1000,
+  /** Characters of a search's page position; the search tools' tokens are shorter. */
+  searchPageCharacters: 8192,
 } as const;
 
 // Extraction metadata is JSON built from the mail's headers: every field is checked
@@ -145,6 +157,23 @@ function position(page: string): { time: string; id: string } | null {
   }
 }
 
+type Listed = Awaited<ReturnType<typeof listLiveMail>>[number];
+/** A mail as a row of the list or of search results shows it. */
+function listRow(mail: Listed): MailListRow {
+  const metadata = v.parse(metadataSchema, mail.metadata);
+  const to = addresses(metadata.to);
+  return {
+    id: mail.id,
+    receivedAt: mail.received_at,
+    from: metadata.from?.name || metadata.from?.address || null,
+    to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
+    subject: metadata.subject,
+    preview: mail.preview,
+    code: mail.code,
+    outcome: mail.routing ? mailOutcome(mail.routing) : null,
+  };
+}
+
 async function list(
   env: MailReadEnvironment,
   principal: MailPrincipal,
@@ -163,20 +192,7 @@ async function list(
     notNotified: show === "not_notified",
   });
   const mails = found.slice(0, WEB_MAIL_LIMITS.rows);
-  const rows = mails.map((mail): MailListRow => {
-    const metadata = v.parse(metadataSchema, mail.metadata);
-    const to = addresses(metadata.to);
-    return {
-      id: mail.id,
-      receivedAt: mail.received_at,
-      from: metadata.from?.name || metadata.from?.address || null,
-      to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
-      subject: metadata.subject,
-      preview: mail.preview,
-      code: mail.code,
-      outcome: mail.routing ? mailOutcome(mail.routing) : null,
-    };
-  });
+  const rows = mails.map(listRow);
   const last = mails.at(-1);
   return {
     status: "ready",
@@ -246,6 +262,130 @@ async function read(
   };
 }
 
+/** The operators of the search tools (docs/content-search.md); other words are searched for. */
+const OPERATOR = /^(?:from|to|subject|after|before|has|in):./;
+/** Exported for its test: a search split into words to find and operators that narrow it. */
+export function splitSearch(query: string): { words: string; operators: string } {
+  // The search tools' own tokens: runs of characters, where quotes keep spaces in a value.
+  const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+  const operators = tokens.filter((token) => OPERATOR.test(token));
+  // Words are searched as one phrase, as typed; quotes only group them.
+  const words = tokens
+    .filter((token) => !OPERATOR.test(token))
+    .map((token) => token.replaceAll('"', ""))
+    .filter((token) => token !== "")
+    .join(" ");
+  return { words, operators: operators.join(" ") };
+}
+/** What a search tool's refusal means to the screen; any other error is a failure. */
+function searchRefusal(code: string, words: string): MailSearchResult | null {
+  const invalid = (reason: MailSearchInvalid) => ({ status: "invalid", reason }) as const;
+  switch (code) {
+    case "forbidden":
+      return { status: "not_allowed" };
+    case "invalid_content_query":
+      return invalid(words.length > 200 ? "long" : "short");
+    case "query_too_long":
+      return invalid("long");
+    case "unsupported_query":
+      return invalid("operator");
+    case "invalid_search_date":
+      return invalid("date");
+    case "invalid_page_token":
+    case "page_query_mismatch":
+      return { status: "page_gone" };
+    default:
+      return null;
+  }
+}
+/** The citations of content matches carry addresses on this base; the screens show none. */
+const CITATION_BASE = "https://fumi.invalid/";
+
+async function search(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  query: string,
+  page: string | null,
+  timeZone: string,
+  now: () => number,
+): Promise<MailSearchResult> {
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+  if (query.length > WEB_MAIL_LIMITS.searchCharacters) return { status: "invalid", reason: "long" };
+  if (page !== null && page.length > WEB_MAIL_LIMITS.searchPageCharacters)
+    return { status: "page_gone" };
+  const { words, operators } = splitSearch(query);
+  if (words === "" && operators === "") return { status: "invalid", reason: "empty" };
+  // Matches in order, with the excerpt of a mail's first match. Mail fumi sent has no
+  // page in the client yet, so neither search returns it.
+  let found: { id: string; excerpt: string | null }[];
+  let older: string | null;
+  try {
+    if (words !== "") {
+      const result = await searchMailContent(
+        env,
+        principal,
+        {
+          query: words,
+          filters: operators,
+          max_results: WEB_MAIL_LIMITS.searchRows,
+          next_page_token: page ?? undefined,
+        },
+        CITATION_BASE,
+        { sent: false },
+      );
+      // One row per mail, and per copy group: copies of one mail match alike (ADR 0004).
+      // A mail matched again on a later page shows again there.
+      const seen = new Set<string>();
+      found = result.matches.flatMap((match) => {
+        const key = match.group_id ?? match.message_id;
+        if (!MAIL_ID.test(match.message_id) || seen.has(key)) return [];
+        seen.add(key);
+        return [{ id: match.message_id, excerpt: match.excerpt }];
+      });
+      older = result.next_page_token;
+    } else {
+      const result = await searchMail(env, principal, {
+        query: operators,
+        max_results: WEB_MAIL_LIMITS.searchRows,
+        next_page_token: page ?? undefined,
+        archive_source: "all",
+      });
+      found = result.emails.flatMap((mail) =>
+        MAIL_ID.test(mail.id) ? [{ id: mail.id, excerpt: null }] : [],
+      );
+      older = result.next_page_token;
+    }
+  } catch (error) {
+    const refusal = error instanceof MailReadError ? searchRefusal(error.code, words) : null;
+    if (refusal) return refusal;
+    throw error;
+  }
+  const mails = await readMailRows(
+    env,
+    principal,
+    found.map((entry) => entry.id),
+  );
+  return {
+    status: "ready",
+    words: words === "" ? null : words,
+    rows: found.flatMap(({ id, excerpt }): MailSearchRow[] => {
+      const mail = mails.get(id);
+      return mail
+        ? [
+            {
+              ...listRow(mail),
+              excerpt,
+              imported: mail.provenance.source_kind !== "email_routing",
+            },
+          ]
+        : [];
+    }),
+    older,
+    now: now(),
+    timeZone,
+  };
+}
+
 /** The time zone to show times in: the one Cloudflare derives for the request, or UTC. */
 export function requestTimeZone(request: Request): string {
   const zone = (request.cf as { timezone?: unknown } | undefined)?.timezone;
@@ -288,6 +428,20 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_read_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async search(query, page) {
+      try {
+        return await search(env, principal, query, page, timeZone, now);
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_search_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );

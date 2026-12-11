@@ -994,6 +994,8 @@ function webFields(row: WebRow) {
   };
 }
 
+const webRow = (row: WebRow) => ({ ...summary(row), ...webFields(row) });
+
 /**
  * Live mail (`email_routing` originals) newest first, one row per original, for the web
  * client's list. `before` is the time and ID of the last row of the page before.
@@ -1040,9 +1042,34 @@ export async function listLiveMail(
   )
     .bind(...(before ? [before.time, before.time, externalId(before.id)] : []), args.limit)
     .all<WebRow>();
-  return results.map((row) => ({ ...summary(row), ...webFields(row) }));
+  return results.map(webRow);
 }
 
+/**
+ * The list's fields of the given mails, live or imported, for the web client's search
+ * results, in one read. An ID that names no mail, or two sources, is left out.
+ */
+export async function readMailRows(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  ids: string[],
+) {
+  requireRead(principal);
+  if (ids.length === 0) return new Map<string, ReturnType<typeof webRow>>();
+  const { results } = await env.MAIL_CATALOG.prepare(
+    `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}
+     WHERE s.external_id IN (${ids.map(() => "?").join(",")})`,
+  )
+    .bind(...ids.map(externalId))
+    .all<WebRow>();
+  const rows = new Map<string, ReturnType<typeof webRow> | null>();
+  for (const row of results) {
+    const id = inboundMessageId(row.external_id);
+    // As sourceRow: never pick one of two sources that share the ID.
+    rows.set(id, rows.has(id) ? null : webRow(row));
+  }
+  return new Map([...rows].flatMap(([id, row]) => (row === null ? [] : [[id, row] as const])));
+}
 /** Bytes of a body the web client's mail page reads: the text part, or else the HTML. */
 export const MAIL_PAGE_LIMITS = {
   textBytes: 256 * 1024,

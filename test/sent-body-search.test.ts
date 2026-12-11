@@ -529,6 +529,54 @@ describe("sent body search pages", () => {
     ).toBeNull();
   });
 
+  it("leaves sent bodies out for a caller that cannot show them, and refuses their tokens", async () => {
+    const sends: string[] = [];
+    for (const day of [1, 2]) {
+      // oxlint-disable-next-line no-await-in-loop -- Index each send so chunk IDs follow send order.
+      const send = await sent(owner, `send-hidden-${day}`, `2026-11-0${day}T00:00:00.000Z`, {
+        payload: { text: `hidden needle sent ${day}` },
+      });
+      sends.push(send);
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      await indexSentBodies(env);
+    }
+    const archive = [
+      await archived("archive-hidden-1", "hidden needle archive 1"),
+      await archived("archive-hidden-2", "hidden needle archive 2"),
+    ];
+    expect(await ids(owner, "hidden needle")).toEqual([sends[1], sends[0], archive[1], archive[0]]);
+    const options = { sent: false };
+    const first = await searchMailContent(
+      env,
+      owner,
+      { query: "hidden needle", max_results: 1 },
+      base,
+      options,
+    );
+    expect(first.matches.map((match) => match.message_id)).toEqual([archive[1]]);
+    expect(first.coverage.sent_operations).toEqual({ searched: false });
+    const second = await searchMailContent(
+      env,
+      owner,
+      { query: "hidden needle", max_results: 1, next_page_token: first.next_page_token! },
+      base,
+      options,
+    );
+    expect(second.matches.map((match) => match.message_id)).toEqual([archive[0]]);
+    // A token of the sent phase continues nothing here.
+    const sentPage = await search(owner, { query: "hidden needle", max_results: 1 });
+    expect(decode(sentPage.next_page_token!)).toMatchObject({ phase: "sent" });
+    await expect(
+      searchMailContent(
+        env,
+        owner,
+        { query: "hidden needle", max_results: 1, next_page_token: sentPage.next_page_token! },
+        base,
+        options,
+      ),
+    ).rejects.toMatchObject({ code: "invalid_page_token" });
+  });
+
   it("continues a token issued before sent bodies joined as an archive-phase token", async () => {
     await sent(owner, "mine", "2026-11-01T00:00:00.000Z", { payload: { text: "legacy needle" } });
     await indexSentBodies(env);

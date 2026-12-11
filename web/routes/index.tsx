@@ -1,6 +1,7 @@
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import BellOff from "lucide-react/icons/bell-off";
 import RefreshCw from "lucide-react/icons/refresh-cw";
+import SearchIcon from "lucide-react/icons/search";
 import { useEffect, useState } from "react";
 import { MailList } from "../mail-list.tsx";
 import { getMailList } from "../mail.ts";
@@ -99,14 +100,23 @@ function Mail() {
               </p>
             ) : null}
           </div>
-          <button
-            type="button"
-            className="flex items-center gap-2 rounded px-3 py-2 text-sm text-accent hover:bg-hover"
-            onClick={() => void router.invalidate()}
-          >
-            <RefreshCw aria-hidden="true" size={16} strokeWidth={1.8} />
-            Refresh
-          </button>
+          <div className="flex items-center">
+            <Link
+              to="/search"
+              className="flex items-center gap-2 rounded px-3 py-2 text-sm text-accent hover:bg-hover"
+            >
+              <SearchIcon aria-hidden="true" size={16} strokeWidth={1.8} />
+              Search
+            </Link>
+            <button
+              type="button"
+              className="flex items-center gap-2 rounded px-3 py-2 text-sm text-accent hover:bg-hover"
+              onClick={() => void router.invalidate()}
+            >
+              <RefreshCw aria-hidden="true" size={16} strokeWidth={1.8} />
+              Refresh
+            </button>
+          </div>
         </header>
         <main>
           <nav aria-label="Shown mail" className="flex gap-2 border-b border-line px-5 py-2.5">
