@@ -467,7 +467,10 @@ describe("bounded historical Gmail import", () => {
 
   it("keeps an ambiguous dispatch durable and repairs the same identity without replaying raw mail", async () => {
     await startGmailImport(env, "dispatch-unknown", scope);
-    workflow.createBatch.mockRejectedValueOnce(new Error("Synthetic lost creation response"));
+    // Lost for the hinted call and for its retry without the location hint.
+    workflow.createBatch
+      .mockRejectedValueOnce(new Error("Synthetic lost creation response"))
+      .mockRejectedValueOnce(new Error("Synthetic lost creation response"));
     const client = transport();
     expect(await runGmailImportPage(env, client, "dispatch-unknown", scope)).toEqual({
       status: "complete",
@@ -485,14 +488,15 @@ describe("bounded historical Gmail import", () => {
     expect(job).toMatchObject({ state: "pending", failure_code: "dispatch_unavailable" });
     await startGmailImport(env, "dispatch-unknown-replay", scope);
     await runGmailImportPage(env, client, "dispatch-unknown-replay", scope);
-    expect(workflow.createBatch).toHaveBeenCalledTimes(1);
+    // The import's dispatch: the hinted call and its retry without the hint.
+    expect(workflow.createBatch).toHaveBeenCalledTimes(2);
     await repairProcessing(
       env.MAIL_CATALOG,
       workflow,
       job!.created_at + PROCESSING_CHECK_INTERVAL_MS + 1,
     );
-    expect(workflow.createBatch).toHaveBeenCalledTimes(2);
-    expect(workflow.createBatch.mock.calls[1]![0].instances[0].id).toBe(job!.instance_id);
+    expect(workflow.createBatch).toHaveBeenCalledTimes(3);
+    expect(workflow.createBatch.mock.calls[2]![0].instances[0].id).toBe(job!.instance_id);
     expect(client.getRaw).toHaveBeenCalledTimes(1);
     expect(await env.MAIL_CATALOG.prepare("SELECT COUNT(*) n FROM mail_events").first("n")).toBe(0);
   });
