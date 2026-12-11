@@ -22,35 +22,47 @@ export type DetailsKind = "sender" | "handling";
 
 /**
  * What a mail's details show, and `show`, which opens them on what was tapped (the mail
- * page opens all of them in place, so its kind is always "sender"). The details are read
- * when first opened, once for each mail; a failed read is tried again on the next
- * opening, or on `show` while open.
+ * page opens all of them in place, so its kind is always "sender"). Where one sheet
+ * serves many mails (the list), the hook is given no ID and `show` takes the tapped
+ * mail's, with what the row showed of it (`seen`): the details are read again once that
+ * changed, as a row that was pending when first opened may be notified now. The details
+ * are read when first opened, once for each mail and `seen`; a failed read is tried
+ * again on the next opening, or on `show` while open.
  */
-export function useMailDetails(id: string) {
-  const [open, setOpen] = useState<DetailsKind | null>(null);
-  // The details of the mail last read, and the mail being read now.
-  const [loaded, setLoaded] = useState<{ id: string; details: MailDetailsResult } | null>(null);
-  const reading = useRef<string | null>(null);
-  const show = (kind: DetailsKind) => {
-    setOpen(kind);
-    if (reading.current === id) return;
-    if (loaded?.id === id && loaded.details.status !== "unavailable") return;
-    reading.current = id;
+export function useMailDetails(id?: string) {
+  const [open, setOpen] = useState<{ kind: DetailsKind; id: string } | null>(null);
+  // The answers read so far, by mail, and the mails being read now: an answer that comes
+  // late is kept under its own mail, never shown for another.
+  const [loaded, setLoaded] = useState<Readonly<Record<string, MailDetailsResult>>>({});
+  const reading = useRef(new Set<string>());
+  const show = (kind: DetailsKind, mail: string | undefined = id, seen = "") => {
+    if (mail === undefined) return;
+    // The key of the answer: the mail, and what its row showed when it was read.
+    const of = `${mail}\n${seen}`;
+    setOpen({ kind, id: of });
+    if (reading.current.has(of)) return;
+    const known = Object.hasOwn(loaded, of) ? loaded[of] : undefined;
+    if (known && known.status !== "unavailable") return;
+    reading.current.add(of);
     // A failed read shows as loading again while it is tried.
-    if (loaded?.id === id) setLoaded(null);
-    void getMailDetails({ data: { id } })
+    if (known)
+      setLoaded((before) =>
+        Object.fromEntries(Object.entries(before).filter(([key]) => key !== of)),
+      );
+    void getMailDetails({ data: { id: mail } })
       .catch((): MailDetailsResult => ({ status: "unavailable" }))
       .then((details) => {
-        setLoaded({ id, details });
-        if (reading.current === id) reading.current = null;
+        setLoaded((before) => ({ ...before, [of]: details }));
+        reading.current.delete(of);
         return undefined;
       });
   };
+  const shown = open?.id ?? (id === undefined ? undefined : `${id}\n`);
   return {
-    open,
+    open: open?.kind ?? null,
     show,
     close: () => setOpen(null),
-    details: loaded?.id === id ? loaded.details : null,
+    details: shown !== undefined && Object.hasOwn(loaded, shown) ? loaded[shown]! : null,
   };
 }
 

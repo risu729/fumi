@@ -264,8 +264,9 @@ describe("web client", () => {
     expect(text).toContain("data-pull");
     expect(text).not.toContain("<h1");
     expect(text).not.toContain(">Refresh<");
-    // How fumi handled each mail: the result's icon, its word for a screen reader and as
-    // a tooltip, and why at the start of the preview line in the result's colour.
+    // How fumi handled each mail: the result's icon, a button that opens the details with
+    // its word as label and tooltip, and why at the start of the preview line in the
+    // result's colour.
     const row = (id: string) =>
       new RegExp(`<li data-mail="mail_synthetic-${id}".*?</li>`, "s").exec(text)![0];
     for (const [id, word, tone, reason] of [
@@ -279,21 +280,27 @@ describe("web client", () => {
       ["outcome-5", "Failed", "text-bad", null],
     ] as const) {
       const html = row(id);
-      expect(html).toContain(
-        `<span class="flex justify-center pt-0.5 ${tone}"><span title="${word}"`,
+      expect(html).toMatch(
+        new RegExp(
+          `^<li [^>]*><button type="button" aria-haspopup="dialog" aria-label="How fumi handled it: ${word}${reason ? ` · ${reason}` : ""}" title="${word}" class="[^"]* ${tone}">`,
+        ),
       );
       if (reason) expect(html).toContain(`<span class="font-medium ${tone}">${reason}</span>`);
       else expect(html).not.toContain('<span class="font-medium');
     }
     expect(await spoken(row("plain"))).toContain("security · Your sign-in code is L-236213.");
+    // The sender is a button of its own, which opens who sent the mail.
+    expect(row("plain")).toContain(
+      '<button type="button" aria-haspopup="dialog" aria-label="plain@example.invalid, about the sender"',
+    );
     // The recipient is on the mail's page, not on the row.
     expect(await spoken(row("plain"))).not.toContain("service@example.invalid");
     // Which icon stands for which word.
     const glyphs = [
       ...text.matchAll(
-        /<span title="([^"]+)"[^>]*><svg\b[^>]*\bclass="lucide ([^"]*)"[^>]*>.*?<\/svg><span class="([^"]*)">([^<]*)<\/span><\/span>/gs,
+        /<button type="button" aria-haspopup="dialog" aria-label="How fumi handled it: ([^"]+)" title="([^"]+)"[^>]*><svg\b[^>]*\bclass="lucide ([^"]*)"[^>]*>.*?<\/svg><\/button>/gs,
       ),
-    ].map(([, title, names, shown, word]) => ({ title, names: names!.split(" "), shown, word }));
+    ].map(([, label, word, names]) => ({ label, names: names!.split(" "), word }));
     const icons = {
       Notified: "bell",
       "Not notified": "bell-off",
@@ -304,8 +311,7 @@ describe("web client", () => {
     };
     expect(new Set(glyphs.map((glyph) => glyph.word))).toEqual(new Set(Object.keys(icons)));
     for (const glyph of glyphs) {
-      expect(glyph.title).toBe(glyph.word);
-      expect(glyph.shown).toBe("sr-only");
+      expect(glyph.label!.startsWith(glyph.word!)).toBe(true);
       expect(glyph.names).toContain(`lucide-${icons[glyph.word as keyof typeof icons]}`);
     }
     // Every icon on the rows is one of these or a copy button's: none without its word.
@@ -313,7 +319,11 @@ describe("web client", () => {
     // One button for each mail with a code, none for the others.
     expect(text.match(/<button type="button" aria-label="Copy code /g)).toHaveLength(2);
     // The request carries no time zone here, so times are UTC.
-    expect(text).toContain('<time dateTime="2026-12-11T06:00:00.000Z"');
+    expect(text).toContain('<time aria-hidden="true" dateTime="2026-12-11T06:00:00.000Z"');
+    // The link says whose mail it is and when it came, as the line above it shows them.
+    expect(row("plain")).toContain(
+      '<span class="sr-only">plain@example.invalid, 11 Dec 2026, 06:00: </span>',
+    );
 
     // The list narrowed to what was not notified shows a chip that takes the narrowing
     // off; the whole list shows none.
@@ -323,8 +333,8 @@ describe("web client", () => {
     expect(narrowed.response.status).toBe(200);
     expect(narrowed.text).toContain(chip);
     expect(await spoken(narrowed.text)).toContain("body not supported");
-    expect(narrowed.text).not.toContain('<span title="Notified"');
-    expect(narrowed.text).not.toContain('<span title="Handled by"');
+    expect(narrowed.text).not.toContain('aria-label="How fumi handled it: Notified');
+    expect(narrowed.text).not.toContain('aria-label="How fumi handled it: Handled by');
     // Any other value shows all of it.
     expect((await send("/?show=synthetic", { as: "reader" })).text).not.toContain(chip);
 
