@@ -39,7 +39,18 @@ to the web client:
 | another `/api/web/…` path | `404 not_found` |
 | not `GET` or `HEAD` | `405 method_not_allowed` |
 | a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable`. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
-| anything else | The page, rendered by TanStack Start on the Worker. `Cache-Control: no-store` and the Content Security Policy below. A path with no route is Start's 404 page. |
+| anything else | The page, rendered by TanStack Start on the Worker. `Cache-Control: no-store` and the Content Security Policy below. A path with no route is Start's 404 page. A request whose `Accept` header excludes HTML gets Start's `406`. |
+
+Start decodes a path before it looks for a server function, so `/%61pi/web/fn/…` is a
+page path in this table and a server function to Start. `web/start.ts` therefore applies
+the same method and header check (`web/script-call.ts`) to everything Start runs as a
+server function; such a request gets `403` or `405` from Start. A spelling that still
+begins with `/api/`, such as `/api/%77eb/fn/…`, is an API path: `404 not_found`.
+
+Some spellings are redirected, always to a path on this origin (`test/artifact.mjs`
+checks it): the `ASSETS` binding answers `//sw.js` with `307` to `/sw.js`, and Start
+answers a trailing slash with `307` and a doubled leading slash with `308` to the plain
+path. A redirect under `/assets/` gets `Cache-Control: no-cache`, not the long lifetime.
 
 Every answer has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 The Worker runs before the files (`assets.runWorkerFirst` in `cloudflare.config.ts`), so
@@ -59,8 +70,8 @@ frame-ancestors 'none'
 The Worker passes `{ principal, nonce }` (`src/web-context.ts`) to Start for each
 request. Server functions read it with `requestContext()` (`web/request-context.ts`);
 the principal never comes from the request's own content. `web/start.ts` lists Start's
-own same-origin check for server functions and adds `X-Requested-With` to the browser's
-calls.
+own same-origin check for server functions, the header check above, and adds
+`X-Requested-With` to the browser's calls.
 
 ## Files
 
@@ -71,8 +82,9 @@ calls.
 | `src/web-app.ts`, `src/web-context.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
-`body` and `path`) and `notificationclick` (opens a path on fumi's own origin). It has
-no `fetch` handler and stores nothing.
+`body` and `path`) and `notificationclick` (opens that path if the URL parser places it
+on fumi's own origin, otherwise `/`; in an open fumi window when the worker controls
+one, otherwise in a new one). It has no `fetch` handler and stores nothing.
 
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch.
@@ -84,10 +96,12 @@ The text is English. Colours follow the system's light or dark setting
   types of Workers APIs that `src/` uses, so one program cannot hold both.
 - `test/web-app.test.ts` (in `mise run test`) renders the page inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
-  escaping of the identity text, cache headers, the server function's header checks and
-  no redirect to another host.
+  escaping of the identity text, cache headers, the server function's header checks,
+  also under encoded spellings of its path, and no redirect to another host.
 - `test/artifact.mjs` (in `mise run test:artifact`) runs the production build: the
-  page and files need the JWT, and every file the page names is in the build.
+  page and files need the JWT, every file the page names is in the build, the built
+  server function answers only a script's call under each spelling of its path, and
+  redirects stay on the origin.
 - `mise run test:screens` opens the production build in Chromium at 412 × 915 and
   1440 × 900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real

@@ -600,6 +600,50 @@ try {
   const navigation = await signedIn("/api/web/fn/synthetic");
   assert.equal(navigation.status, 403);
   assert.deepEqual(await navigation.json(), { error: { code: "cross_site_request" } });
+  // The built server function answers a script's call, and nothing else under any
+  // spelling of its path: Start decodes the path before it looks the function up.
+  const sources = await Promise.all(
+    named.filter((path) => path.endsWith(".js")).map(async (path) => (await signedIn(path)).text()),
+  );
+  const id = /["'`]([0-9a-f]{64})["'`]/.exec(sources.join("\n"))?.[1];
+  assert.ok(id, "the client bundle names the server function");
+  const scriptCall = {
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-dest": "empty",
+    "x-requested-with": "XMLHttpRequest",
+  };
+  const called = await signedIn(`/api/web/fn/${id}`, scriptCall);
+  const session = await called.text();
+  assert.equal(called.status, 200, session);
+  assert.equal(called.headers.get("cache-control"), "no-store");
+  assert.ok(session.includes("user:synthetic"));
+  await Promise.all(
+    [`/api/web/fn/${id}`, `/%61pi/web/fn/${id}`, `/a%70i/web/fn/${id}`].flatMap((path) =>
+      ["iframe", "document", "image", "empty"].map(async (dest) => {
+        const answer = await signedIn(path, {
+          "sec-fetch-site": "same-origin",
+          "sec-fetch-dest": dest,
+        });
+        assert.equal(answer.status, 403, `${path} as ${dest}`);
+        assert.ok(!(await answer.text()).includes("user:synthetic"), `${path} as ${dest}`);
+      }),
+    ),
+  );
+  // The assets binding and Start redirect some spellings; never to another origin.
+  await Promise.all(
+    ["//evil.example/", "/\\evil.example", "/%2F%2Fevil.example", "/sw.js/", "//sw.js"].map(
+      async (path) => {
+        const answer = await signedIn(path);
+        const location = answer.headers.get("location");
+        assert.ok(
+          location === null || new URL(location, access.origin).origin === access.origin,
+          `${path} redirects to ${location}`,
+        );
+        assert.notEqual(answer.headers.get("cache-control"), null, path);
+        await answer.arrayBuffer();
+      },
+    ),
+  );
   console.log("Web client pages, files and server function checks on the built artifact: passed");
 } finally {
   await webRuntime.dispose();

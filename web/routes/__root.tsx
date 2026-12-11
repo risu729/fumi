@@ -9,8 +9,6 @@ export const Route = createRootRoute({
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { name: "color-scheme", content: "light dark" },
-      { name: "theme-color", media: "(prefers-color-scheme: light)", content: "#ffffff" },
-      { name: "theme-color", media: "(prefers-color-scheme: dark)", content: "#111315" },
       { title: "fumi" },
     ],
     links: [
@@ -31,6 +29,9 @@ function Root() {
   return (
     <html lang="en">
       <head>
+        {/* Written here because the route's head keeps one meta tag per name. */}
+        <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111315" />
         <HeadContent />
       </head>
       <body>

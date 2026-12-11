@@ -4,6 +4,7 @@
 import start from "@tanstack/react-start/server-entry";
 import { HttpError } from "./auth.ts";
 import type { MailPrincipal } from "./principal.ts";
+import { scriptCallRefusal } from "../web/script-call.ts";
 import type { WebContext } from "./web-context.ts";
 
 export const SERVER_FUNCTION_PREFIX = "/api/web/fn/";
@@ -35,23 +36,6 @@ function withHeaders(response: Response, headers: Record<string, string>): Respo
   return result;
 }
 
-/**
- * A server function call must be a script's same-origin request: a navigation, a form, a
- * frame or an image cannot send these three headers together. A call that changes state
- * also names its origin (ADR 0008).
- */
-function requireScriptCall(request: Request): void {
-  const safe = request.method === "GET";
-  if (!safe && request.method !== "POST") throw new HttpError(405, "method_not_allowed");
-  if (
-    request.headers.get("sec-fetch-site") !== "same-origin" ||
-    request.headers.get("sec-fetch-dest") !== "empty" ||
-    request.headers.get("x-requested-with") !== "XMLHttpRequest" ||
-    (!safe && request.headers.get("origin") !== new URL(request.url).origin)
-  )
-    throw new HttpError(403, "cross_site_request");
-}
-
 export async function handleWeb(
   request: Request,
   env: Pick<Env, "ASSETS">,
@@ -62,7 +46,8 @@ export async function handleWeb(
   const context: WebContext = { principal, nonce };
 
   if (pathname.startsWith(SERVER_FUNCTION_PREFIX)) {
-    requireScriptCall(request);
+    const refusal = scriptCallRefusal(request);
+    if (refusal) throw new HttpError(refusal.status, refusal.code);
     return withHeaders(await start.fetch(request, { context }), { "Cache-Control": "no-store" });
   }
   // No other web route exists under /api/ yet.
@@ -73,10 +58,13 @@ export async function handleWeb(
   const file = await env.ASSETS.fetch(request);
   if (file.status !== 404)
     return withHeaders(file, {
-      // Vite names the files under /assets/ by their content, so they never change.
-      "Cache-Control": pathname.startsWith("/assets/")
-        ? "private, max-age=31536000, immutable"
-        : "no-cache",
+      // Vite names the files under /assets/ by their content, so they never change. A
+      // redirect to one (the assets binding answers an encoded spelling with 307) is
+      // not such a file.
+      "Cache-Control":
+        pathname.startsWith("/assets/") && (file.status === 200 || file.status === 304)
+          ? "private, max-age=31536000, immutable"
+          : "no-cache",
     });
 
   return withHeaders(await start.fetch(request, { context }), {

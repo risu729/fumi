@@ -105,9 +105,22 @@ describe("web client", () => {
     const policy = response.headers.get("content-security-policy") ?? "";
     const nonce = /script-src 'nonce-([A-Za-z0-9+/=]{24})' 'strict-dynamic';/.exec(policy)?.[1];
     expect(nonce).toBeDefined();
-    expect(policy).toContain("default-src 'none'");
-    expect(policy).toContain("frame-ancestors 'none'");
-    expect(policy).not.toContain("unsafe");
+    expect(policy).toBe(
+      [
+        "default-src 'none'",
+        `script-src 'nonce-${nonce}' 'strict-dynamic'`,
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "font-src 'self'",
+        "connect-src 'self'",
+        "frame-src 'self'",
+        "manifest-src 'self'",
+        "worker-src 'self'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+      ].join("; "),
+    );
 
     // Every script tag carries this response's nonce, and none comes from the subject.
     const scripts = [...text.matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
@@ -188,6 +201,39 @@ describe("web client", () => {
     expect((await send("/api/web/other", { as: "reader" })).text).toBe(
       '{"error":{"code":"not_found"}}',
     );
+  });
+
+  it("holds a server function to the same headers under an encoded path", async () => {
+    // Start decodes the path before it looks for a server function, so these spellings
+    // are page paths to src/http.ts and src/web-app.ts and a server function to Start.
+    const id = getSession.url.slice("/api/web/fn/".length);
+    const spellings = [`/%61pi/web/fn/${id}`, `/a%70i/web/fn/${id}`, `/%61%70%69/web/fn/${id}`];
+    const notScriptCalls: Record<string, string>[] = [
+      { "sec-fetch-site": "same-origin", "sec-fetch-dest": "iframe" },
+      { "sec-fetch-site": "same-origin", "sec-fetch-dest": "document" },
+      { "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" },
+      { "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty" },
+      { ...scriptCall, "sec-fetch-site": "same-site" },
+      {},
+    ];
+    const answers = await Promise.all(
+      spellings.flatMap((path) =>
+        notScriptCalls.map(async (headers) => {
+          const { response, text } = await send(path, { as: "reader", headers });
+          return [path, response.status, text.includes("user:reader")];
+        }),
+      ),
+    );
+    expect(answers).toEqual(
+      spellings.flatMap((path) => notScriptCalls.map(() => [path, 403, false])),
+    );
+    // An encoded spelling that still begins with /api/ is an API path: not found.
+    expect((await send(`/api/%77eb/fn/${id}`, { as: "reader", headers: scriptCall })).text).toBe(
+      '{"error":{"code":"not_found"}}',
+    );
+    // HEAD passes the page's method check; Start must not run the function for it.
+    const head = await send(spellings[0]!, { as: "reader", headers: scriptCall, method: "HEAD" });
+    expect(head.response.status).toBe(405);
   });
 
   it("does not redirect to another host", async () => {

@@ -7,7 +7,8 @@ proposal an independent subagent had reviewed against the code: "use hono" (03:1
 the recommendations are fine for the rest"); and at 04:19 UTC "server
 renderingはtanstack startでいい" ("TanStack Start is fine for server rendering"), "hono
 v5", "キャッシュはその通りでいい" ("the cache plan is fine as proposed") and
-"画面は英語だけでいい" ("English only for the screens"). Not implemented. Builds on
+"画面は英語だけでいい" ("English only for the screens"). Implemented in part:
+[web client](../web-client.md) says what exists. Builds on
 [ADR 0008](0008-owner-web-client-and-gmail-as-backup.md) and does not change it.
 
 Date: 2026-12-11

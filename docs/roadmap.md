@@ -436,8 +436,10 @@ is Android and verification codes arrive by Web Push.
       0013 lists; lint; the screenshot task; the manifest and the service worker
       ([web client](web-client.md)).
 - [ ] Open the deployed page with a real Access sign-in on the laptop and the phone, and
-      install it on the phone. The test push to the phone moves to D, which stores the
-      subscription and holds the VAPID keys it needs.
+      install it on the phone. ADR 0013 placed one test push to the phone in the first
+      client PR; it moves to D, which stores the subscription and holds the VAPID keys a
+      push needs (order changed while implementing on 2026-12-11, to be confirmed by
+      the owner).
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,

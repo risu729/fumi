@@ -30,7 +30,7 @@ export default defineConfig({
     domains: [workerDomain],
     // The web client's files (ADR 0013). The Worker runs first for every path, so a file
     // is served only after the Access JWT check in src/http.ts.
-    assets: { notFoundHandling: "none", runWorkerFirst: true },
+    assets: { runWorkerFirst: true },
     exports: {
       MailProcessing: exports.workflow({
         name: "fumi-mail-processing",
