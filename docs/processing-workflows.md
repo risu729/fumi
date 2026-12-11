@@ -53,11 +53,12 @@ Workflow slot.
 
 ### Scheduled scan cadence
 
-Four scheduled repairs look for catalog rows that lack a derived row: sources without
+The scheduled repairs look for catalog rows that lack a derived row: sources without
 a processing job, present originals without a current `mail_identity` row, extracted
-messages without a current search projection, and live sources without a current
-routing dispatch job. When such a query finds nothing, SQLite reads its whole driving
-table, so at 6,210 sources these four queries read about 3.4 million D1 rows every
+messages without a current search projection, live sources without a current
+routing dispatch job, and live sources without a current `mail_previews` row. When such
+a query finds nothing, SQLite reads its whole driving table, so at 6,210 sources the
+first four queries read about 3.4 million D1 rows every
 five hours while the archive was idle (D1 query insights, 2026-11-23 08:00 to 13:00
 UTC), and the Gmail Takeout backfill multiplies the table size.
 
@@ -79,6 +80,7 @@ passes a run reads only the cheap part:
 | `repairMailIdentity` | sources with `rowid` above `scanned_rowid` |
 | `repairContentSearch` | messages in `mail_search_pending` and `mail_search_documents` retries that are due, through the `mail_search_documents_retry` index |
 | `repairRoutingDispatch` | `routing_dispatch_jobs` rows in `waiting` or `held` that are due, through `routing_dispatch_jobs_due` |
+| `repairMailPreviews` | sources with `rowid` above `scanned_rowid` ([verification codes](verification-codes.md#storage)) |
 
 A full content-search or routing pass looks only for rows without a current derived row
 (no projection or another manifest; no job or a stale one) and fills its remaining
@@ -92,20 +94,22 @@ projection, a recorded retry or no current extraction.
 
 A pass records itself only when it comes back below its limit and left nothing
 unrecorded behind: a full pass sets the next full pass an hour later and `scanned_rowid`
-to the highest source rowid it covered, and a cheap processing or identity pass only
-moves `scanned_rowid` forward. Cheap content-search and routing passes record nothing. A
-pass that hit its limit, or an identity read that was deferred, records nothing, so the
-next run repeats the same window and a backlog drains every five minutes as before.
+to the highest source rowid it covered, and a cheap processing, identity or preview pass
+only moves `scanned_rowid` forward. Cheap content-search and routing passes record
+nothing. A pass that hit its limit, or an identity read or preview build that was
+deferred, records nothing, so the next run repeats the same window and a backlog drains
+every five minutes as before.
 
 The live paths do not wait for these passes: ingress, the Gmail imports and the Takeout
 import create the processing job, and the MIME Workflow indexes content and dispatches
 routing for each message itself. What only a full pass finds now waits up to an hour
 instead of five minutes: a source whose job creation failed at ingress and that the R2
 sweep catalogued below the mark, an older catalog row that changed after its pass, a
-message the MIME Workflow never indexed without recording a retry, and a live source
-whose Workflow dispatch never ran. The operator repair route (`POST
-/api/admin/archive/repair`) always runs the full processing and content-search queries,
-and the Workflow hooks read only their own source.
+message the MIME Workflow never indexed without recording a retry, a live source whose
+Workflow dispatch never ran, and a live message whose preview step was deferred after a
+cheap pass had already moved past it while its extraction was still running. The
+operator repair route (`POST /api/admin/archive/repair`) always runs the full processing
+and content-search queries, and the Workflow hooks read only their own source.
 
 Production evidence (D1 analytics for `fumi-catalog`, rows read per hour, 2026-11-23):
 675,372 to 739,780 per hour from 08:00 to 13:00 UTC, before this cadence was deployed

@@ -1,0 +1,202 @@
+/**
+ * The list preview and verification code of each live mail, for the owner's web client
+ * ([ADR 0011](../docs/adr/0011-verification-codes-in-the-web-client.md),
+ * [verification codes](../docs/verification-codes.md)). One `mail_previews` row per
+ * live (`email_routing`) original, built from its current MIME extraction.
+ *
+ * Only the row's status leaves this module: the preview and the code never enter
+ * Workflow step state or logs.
+ */
+import { htmlToText } from "./html-text.ts";
+import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
+import { closeScan, FULL_SCAN, openScan } from "./scan-schedule.ts";
+import {
+  extractVerificationCode,
+  VERIFICATION_CODE_BODY_CHARACTERS,
+  VERIFICATION_CODE_VERSION,
+} from "./verification-code.ts";
+
+interface PreviewEnvironment {
+  MAIL_CATALOG: D1Database;
+  MAIL_ARCHIVE: R2Bucket;
+}
+
+/** Characters of the list preview. */
+export const PREVIEW_CHARACTERS = 160;
+/**
+ * Bytes read from the start of a text part. The extractor reads at most twice its
+ * 3,500 characters in UTF-16 units before normalizing, and a UTF-16 unit takes at most
+ * 3 bytes of UTF-8.
+ */
+const TEXT_BYTES = VERIFICATION_CODE_BODY_CHARACTERS * 2 * 3;
+/**
+ * Bytes read from the start of an HTML part. The routing classifier rejects HTML above
+ * this size; the preview reads its first 512 KiB instead.
+ */
+const HTML_BYTES = 512 * 1024;
+/**
+ * Live mail before this time gets no row from the scheduled fill: the owner approved
+ * the backfill of live mail since 2026-11-11 (2026-12-11 03:34 UTC). The Workflow step
+ * still builds a row for any live mail it processes.
+ */
+export const PREVIEW_FILL_FROM = "2026-11-11T00:00:00.000Z";
+/** Rows whose patterns are out of date are rebuilt only for mail of the last 7 days. */
+const REBUILD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** Rows a scheduled pass builds. */
+const FILL_LIMIT = 50;
+
+interface PreviewSource {
+  raw_key: string;
+  manifest_key: string;
+  body_text_key: string | null;
+  body_html_key: string | null;
+  subject: string | null;
+}
+
+const SOURCE_COLUMNS = `e.raw_key,e.manifest_key,e.body_text_key,e.body_html_key,
+  json_extract(e.metadata_json,'$.subject') AS subject`;
+/**
+ * Driven from `archive_sources`, so a query reads email_routing sources through their
+ * rowid window or kind index and never the extractions of imported mail.
+ */
+const SOURCE_JOIN = `FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
+  LEFT JOIN mail_previews p ON p.raw_key=e.raw_key`;
+/** Its name and columns are fixed by migration 0026 (src/mail-read.ts names it too). */
+const KIND_INDEX = "archive_sources_search_kind_order";
+const CURRENT_MIME_SQL = `e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`;
+const LIVE_SQL = `s.source_kind='email_routing' AND ${CURRENT_MIME_SQL}`;
+
+/** The first bytes of an object as text; a cut multi-byte character is dropped. */
+export async function objectPrefix(bucket: R2Bucket, key: string, length: number) {
+  let object: R2ObjectBody | null;
+  try {
+    object = await bucket.get(key, { range: { offset: 0, length } });
+  } catch (error) {
+    // A range on an empty object can be refused as unsatisfiable: an empty part is "".
+    if ((await bucket.head(key))?.size === 0) return "";
+    throw error;
+  }
+  if (!object) return null;
+  const text = new TextDecoder().decode(await object.arrayBuffer());
+  return object.size > length ? text.replace(/�+$/, "") : text;
+}
+
+/** The text a reader sees first: the text part, or for HTML-only mail its HTML as text. */
+async function sourceText(bucket: R2Bucket, source: PreviewSource) {
+  if (source.body_text_key) return objectPrefix(bucket, source.body_text_key, TEXT_BYTES);
+  if (source.body_html_key) {
+    const html = await objectPrefix(bucket, source.body_html_key, HTML_BYTES);
+    return html === null ? null : htmlToText(html);
+  }
+  return "";
+}
+
+export function previewText(text: string): string {
+  return Array.from(text.replace(/\s+/g, " ").trim()).slice(0, PREVIEW_CHARACTERS).join("");
+}
+
+async function build(env: PreviewEnvironment, source: PreviewSource, now: number) {
+  const text = await sourceText(env.MAIL_ARCHIVE, source);
+  // A missing body object is a lasting outcome, stored as a row without a preview so
+  // that no pass selects it again until the extraction or the patterns change.
+  const code = text === null ? null : extractVerificationCode(source.subject ?? "", text);
+  // Written only while the extraction it was built from is still current.
+  const saved = await env.MAIL_CATALOG.prepare(`INSERT INTO mail_previews
+    (raw_key,manifest_key,extractor_version,preview,code_value,code_display,updated_at)
+    SELECT ?,?,?,?,?,?,? FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
+    WHERE s.raw_key=? AND e.manifest_key=? AND ${LIVE_SQL}
+    ON CONFLICT(raw_key) DO UPDATE SET manifest_key=excluded.manifest_key,
+      extractor_version=excluded.extractor_version,preview=excluded.preview,
+      code_value=excluded.code_value,code_display=excluded.code_display,updated_at=excluded.updated_at
+    WHERE mail_previews.manifest_key!=excluded.manifest_key
+      OR mail_previews.extractor_version<excluded.extractor_version`)
+    .bind(
+      source.raw_key,
+      source.manifest_key,
+      VERIFICATION_CODE_VERSION,
+      text === null ? null : previewText(text),
+      code?.value ?? null,
+      code?.display ?? null,
+      now,
+      source.raw_key,
+      source.manifest_key,
+    )
+    .run();
+  // No change: the row was already current, or the extraction changed meanwhile and
+  // its own Workflow step or the next full pass builds the row.
+  if (saved.meta.changes === 0) return "unchanged";
+  return text === null ? "missing" : "built";
+}
+
+/** The Workflow step after routing: builds the row of one live mail. */
+export async function buildMailPreview(env: PreviewEnvironment, rawKey: string, now = Date.now()) {
+  const source = await env.MAIL_CATALOG.prepare(`SELECT ${SOURCE_COLUMNS},
+      p.manifest_key AS preview_manifest,p.extractor_version AS preview_version
+    ${SOURCE_JOIN} WHERE s.raw_key=? AND ${LIVE_SQL}`)
+    .bind(rawKey)
+    .first<PreviewSource & { preview_manifest: string | null; preview_version: number | null }>();
+  if (!source) return { status: "skipped" };
+  if (
+    source.preview_manifest === source.manifest_key &&
+    (source.preview_version ?? 0) >= VERIFICATION_CODE_VERSION
+  )
+    return { status: "current" };
+  return { status: await build(env, source, now) };
+}
+
+/**
+ * Scheduled fill: rows missing since PREVIEW_FILL_FROM, rows built from another
+ * extraction, and rows of the last 7 days built by older patterns. A full pass
+ * (scan-schedule.ts) reads all live mail; between full passes only sources added since
+ * the last clean pass. Newest mail first, at most FILL_LIMIT rows a run.
+ */
+export async function repairMailPreviews(
+  env: PreviewEnvironment,
+  now = Date.now(),
+  scheduled = false,
+) {
+  const db = env.MAIL_CATALOG;
+  const fingerprint = `v${VERIFICATION_CODE_VERSION}`;
+  const window = scheduled ? await openScan(db, "mail_previews", fingerprint, now) : FULL_SCAN;
+  // A full pass walks the email_routing sources through the kind index (named, since
+  // with planner statistics SQLite prefers the rowid bounds and reads every source); a
+  // cheap pass walks only its rowid window ("+" keeps SQLite off the kind index there).
+  const from = window.full
+    ? SOURCE_JOIN.replace("archive_sources s", `archive_sources s INDEXED BY ${KIND_INDEX}`)
+    : SOURCE_JOIN;
+  const live = window.full ? LIVE_SQL : `+s.source_kind='email_routing' AND ${CURRENT_MIME_SQL}`;
+  const rows = (
+    await db
+      .prepare(`SELECT ${SOURCE_COLUMNS} ${from}
+    WHERE ${live} AND s.rowid>? AND s.rowid<=?
+      AND ((p.raw_key IS NULL AND s.received_at>=?) OR p.manifest_key!=e.manifest_key
+        OR (p.extractor_version<? AND s.received_at>=?))
+    ORDER BY s.received_at DESC LIMIT ?`)
+      .bind(
+        window.after,
+        window.through,
+        PREVIEW_FILL_FROM,
+        VERIFICATION_CODE_VERSION,
+        new Date(now - REBUILD_WINDOW_MS).toISOString(),
+        FILL_LIMIT,
+      )
+      .all<PreviewSource>()
+  ).results;
+  let built = 0;
+  let missing = 0;
+  let deferred = 0;
+  for (const row of rows) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- Bound decoded mail memory to one message.
+      const status = await build(env, row, now);
+      if (status === "built") built += 1;
+      if (status === "missing") missing += 1;
+    } catch {
+      // A transient read or write error: the scan stays open, so the next run tries again.
+      deferred += 1;
+    }
+  }
+  if (scheduled && rows.length < FILL_LIMIT && deferred === 0)
+    await closeScan(db, "mail_previews", fingerprint, window, now);
+  return { selected: rows.length, built, missing, deferred, full: window.full };
+}
