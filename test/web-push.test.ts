@@ -177,7 +177,7 @@ describe("web push", () => {
     const { subscription } = await device("synthetic-a");
     // The endpoint with a password and no user name.
     const withPassword = new URL(subscription.endpoint);
-    withPassword.password = "synthetic";
+    withPassword.password = crypto.randomUUID();
     expect(withPassword.href).toContain("https://:");
     const refused = await Promise.all(
       [
