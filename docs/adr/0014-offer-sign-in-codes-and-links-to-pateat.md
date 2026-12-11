@@ -221,3 +221,11 @@ gaps, closed on the side of offering less:
   passes, like any row.
 
 See [sign-in offers](../routing-dispatch.md#sign-in-offers).
+
+## Amendment 2026-12-11: grants come from the owner's manifest
+
+Accepted by the owner at 12:29 UTC in
+[ADR 0015](0015-name-owners-once-and-trust-their-manifests.md): an owner is named once
+in the dispatch artifact and its manifest alone decides what it is offered. Where this
+ADR says a field is offered to an owner "whose manifest, adoption and owner entry grant
+them", read "whose manifest lists them" once ADR 0015 is implemented.
