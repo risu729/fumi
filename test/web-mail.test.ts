@@ -72,7 +72,7 @@ beforeEach(async () => {
 });
 
 describe("web mail list", () => {
-  it("lists live mail newest first with sender, recipient, subject and preview", async () => {
+  it("lists live mail newest first with sender, recipient, subject, preview and code", async () => {
     await insertMail(env.MAIL_CATALOG, "synthetic-older", {
       receivedAt: "2026-12-10T22:00:00.000Z",
       metadata: {
@@ -83,7 +83,8 @@ describe("web mail list", () => {
           { name: "", address: "second@example.invalid" },
         ],
       },
-      preview: "The first characters of the older body.",
+      preview: "Your sign-in code is L-236213.",
+      code: { value: "236213", display: "L-236213" },
     });
     await insertMail(env.MAIL_CATALOG, "synthetic-newer", {
       receivedAt: "2026-12-11T06:30:00.000Z",
@@ -107,6 +108,7 @@ describe("web mail list", () => {
           to: null,
           subject: "Newer",
           preview: null,
+          code: null,
           outcome: null,
         },
         {
@@ -115,41 +117,48 @@ describe("web mail list", () => {
           from: "Synthetic Sender",
           to: { address: "first@example.invalid", others: 1 },
           subject: "Older",
-          preview: "The first characters of the older body.",
+          preview: "Your sign-in code is L-236213.",
+          code: { value: "236213", display: "L-236213" },
           outcome: null,
         },
       ],
     });
   });
 
-  it("shows a preview only from the current extraction", async () => {
+  it("shows a preview and a code only from the current extraction", async () => {
+    const code = { value: "482913", display: "482913" };
     await insertMail(env.MAIL_CATALOG, "synthetic-stale", {
       preview: "Built from an extraction that was replaced.",
+      code,
       previewManifest: "synthetic/manifest/replaced",
     });
     const gone = await insertMail(env.MAIL_CATALOG, "synthetic-gone", {
       receivedAt: "2026-12-11T02:00:00.000Z",
       preview: "Its original is no longer present.",
+      code,
     });
     await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?")
       .bind(gone)
       .run();
-    expect(ready(await mail().list(null)).rows.map((row) => [row.id, row.preview])).toEqual([
-      ["mail_synthetic-stale", null],
-      ["mail_synthetic-gone", null],
+    expect(
+      ready(await mail().list(null)).rows.map((row) => [row.id, row.preview, row.code]),
+    ).toEqual([
+      ["mail_synthetic-stale", null, null],
+      ["mail_synthetic-gone", null, null],
     ]);
   });
 
-  it("takes a preview only from the live original, not from an import sharing its ID", async () => {
+  it("takes preview and code only from the live original, not from an import sharing its ID", async () => {
     await insertMail(env.MAIL_CATALOG, "synthetic-shared");
     await insertMail(env.MAIL_CATALOG, "synthetic-shared", {
       sourceKind: "gmail",
       rawKey: "gmail/synthetic/synthetic-shared/raw.eml",
       preview: "The preview of another original.",
+      code: { value: "482913", display: "482913" },
     });
-    expect(ready(await mail().list(null)).rows.map((row) => [row.id, row.preview])).toEqual([
-      ["mail_synthetic-shared", null],
-    ]);
+    expect(
+      ready(await mail().list(null)).rows.map((row) => [row.id, row.preview, row.code]),
+    ).toEqual([["mail_synthetic-shared", null, null]]);
   });
 
   it("shows the header fields of a mail whose extraction is missing", async () => {
@@ -172,6 +181,7 @@ describe("web mail list", () => {
         to: { address: "first@example.invalid", others: 1 },
         subject: "Header subject",
         preview: null,
+        code: null,
         outcome: null,
       },
     ]);

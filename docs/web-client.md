@@ -13,8 +13,8 @@ Implemented: the build, the [mail list](#mail-list) at `/`, the settings screen 
 [notifications](#notifications) up to a test notification), the web app manifest, the
 icons and the service worker.
 
-Not implemented: the mail page, mail HTML, search, attachments, the filters of the list,
-verification codes on rows, sending, and any notification about mail.
+Not implemented: the mail page, mail HTML, search, attachments, the date range and To
+address filters of the list, sending, and any notification about mail.
 
 ## Requests
 
@@ -112,6 +112,7 @@ A row, as the server function returns it:
   "to": { "address": "codehost@example.invalid", "others": 0 },
   "subject": "[Example] Please verify your device",
   "preview": "Verification code: 482913. This code is valid for 15 minutes.",
+  "code": { "value": "482913", "display": "482913" },
   "outcome": {
     "result": "notified",
     "by": "rule",
@@ -131,6 +132,14 @@ A row, as the server function returns it:
   current extraction ([verification codes](verification-codes.md#storage)), so mail
   from before 2026-11-11 and mail whose row is not built yet have none. Every text is
   the sender's: the page writes it as text, never as markup.
+- **Code.** `code` is the verification code of the same `mail_previews` row, or `null`.
+  The row shows `display`, the code as the mail wrote it (`L-236213`), with a copy
+  button: the copy icon alone, named "Copy code 236213" after `value`, which is what it
+  puts on the clipboard. For two seconds after a click the row says "Copied 236213"
+  beside it, or "Not copied" when the browser refused. A code is shown whatever the
+  mail's age and sender: a phishing mail's code looks like any other
+  ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md)), and the browser only
+  copies it.
 - **Scope.** `mail:read`. Without it the page says "This sign-in may not read mail."
   and reads no table. The outcome needs no `mail:routing` (owner, 2026-12-09 16:44 UTC):
   it names a rule by its ID and gives the classifier's reason code, never a rule's
@@ -161,8 +170,7 @@ A row, as the server function returns it:
   text then differs from the server's, and React renders the screen again in the
   browser.
 - **Not yet.** A row is not a link: the mail page does not exist. The date range and To
-  address filters and the verification code with its copy button are later roadmap
-  items.
+  address filters are later roadmap items.
 
 ### Outcome
 
@@ -314,12 +322,14 @@ The text is English. Colours follow the system's light or dark setting
   types of Workers APIs that `src/` uses, so one program cannot hold both.
 - `test/web-app.test.ts` (in `mise run test`) renders the screens inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
-  escaping of the identity text and of a mail's sender, subject, recipient and preview,
+  escaping of the identity text and of a mail's sender, subject, recipient, preview and
+  code, one copy button for each mail with a code,
   which of "All" and "Not notified" is marked as shown,
   cache headers, the server function's header checks, also under encoded spellings of
   its path, and no redirect to another host.
 - `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
-  out, that a preview comes only from the current extraction of the live original, the
+  out, that a preview and a code come only from the current extraction of the live
+  original, the
   outcome of every recorded state (also a lane settled before its job, a job for other
   bytes, an import sharing the ID, and classifier's words and IDs that are no symbols),
   which of those the "Not notified" list keeps, its pages and the catalog rows it reads,
@@ -343,7 +353,8 @@ The text is English. Colours follow the system's light or dark setting
   900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50 rows
-  of 57, the outcome line of five rows, the "Not notified" list (its first rows, its
+  of 57, the outcome line of five rows, that the copy button puts the code on the
+  clipboard and says so, the "Not notified" list (its first rows, its
   second page and back to "All"), "Older mail" and back, a reload of an older page, a
   `before` that is not text, that mail arriving while the list is open shows when the
   window comes back to the front, that the rows stay when that read fails, and the

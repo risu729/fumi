@@ -1,5 +1,11 @@
+import Check from "lucide-react/icons/check";
+import Copy from "lucide-react/icons/copy";
+import { useEffect, useState } from "react";
 import type { MailListRow, MailOutcome } from "../src/web-context.ts";
 import { receivedTime } from "./time.ts";
+
+/** How long the copy button says what happened. */
+const COPIED_MS = 2000;
 
 const RESULTS = {
   notified: "Notified",
@@ -43,6 +49,56 @@ function Outcome({ outcome }: { outcome: MailOutcome }) {
   );
 }
 
+/**
+ * The verification code the mail asks to type, and a button that copies it. The button
+ * is the copy icon alone; its name says what it copies, which is not always what the
+ * mail wrote: `236213` for `L-236213`. Beside it the row says what a click did, for a
+ * moment. The code is the sender's text like the rest of the row.
+ */
+function Code({ code }: { code: NonNullable<MailListRow["code"]> }) {
+  // A new object for every click, so a second click starts the moment anew.
+  const [result, setResult] = useState<{ copied: boolean } | null>(null);
+  useEffect(() => {
+    if (result === null) return;
+    const timer = setTimeout(() => setResult(null), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [result]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code.value);
+      setResult({ copied: true });
+    } catch {
+      // No clipboard (a page not served over HTTPS), or the browser refused.
+      setResult({ copied: false });
+    }
+  };
+  const name = `Copy code ${code.value}`;
+  return (
+    <p className="mt-0.5 flex items-center gap-1">
+      <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider tabular-nums">
+        {code.display}
+      </span>
+      <button
+        type="button"
+        aria-label={name}
+        title={name}
+        onClick={() => void copy()}
+        className="flex size-10 shrink-0 items-center justify-center rounded-full text-accent hover:bg-hover"
+      >
+        {result?.copied ? (
+          <Check aria-hidden="true" size={17} strokeWidth={1.8} />
+        ) : (
+          <Copy aria-hidden="true" size={17} strokeWidth={1.8} />
+        )}
+      </button>
+      {/* Outside the button, whose name stays the action: a status is read out. */}
+      <output className="shrink-0 text-sm text-muted">
+        {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
+      </output>
+    </p>
+  );
+}
+
 /** One live mail. Every text here is the sender's: React writes it as text only. */
 function Row({ mail, now, timeZone }: { mail: MailListRow; now: number; timeZone: string }) {
   const received = receivedTime(mail.receivedAt, now, timeZone);
@@ -62,6 +118,7 @@ function Row({ mail, now, timeZone }: { mail: MailListRow; now: number; timeZone
       </div>
       <p className="truncate">{mail.subject || "(no subject)"}</p>
       {mail.preview ? <p className="truncate text-sm text-muted">{mail.preview}</p> : null}
+      {mail.code ? <Code code={mail.code} /> : null}
       {mail.outcome || mail.to ? (
         <p className="mt-1 flex gap-3 text-[13px] text-muted">
           {mail.outcome ? <Outcome outcome={mail.outcome} /> : null}

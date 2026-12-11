@@ -74,6 +74,12 @@ export interface MailListRow {
   subject: string | null;
   /** The first characters of the body (docs/verification-codes.md), when stored. */
   preview: string | null;
+  /**
+   * The verification code the mail asks to type (docs/verification-codes.md), when the
+   * patterns found one: `display` as the mail wrote it, `value` as the copy button
+   * copies it. From a phishing mail as from any other.
+   */
+  code: { value: string; display: string } | null;
   /** Null when the mail has no routing job, or one about other bytes than it holds now. */
   outcome: MailOutcome | null;
 }
