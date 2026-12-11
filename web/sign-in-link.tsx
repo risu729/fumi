@@ -62,11 +62,13 @@ const hostEnd = (host: string, length: number) =>
 const https = (url: string | null) => (url?.startsWith("https://") ? url : null);
 
 /**
- * A list row's sign-in link: Open (a plain link to a new tab, its host in the name) and
- * Copy, or a red "Link expired" once expired. Drawn 28 px tall in the row's chip slot,
- * above the row's link; each target reaches 44 px with its `::after`.
+ * A list row's sign-in link, on a line of its own under the row's text: who verifiably
+ * sent it on the left, and on the right Open (a plain link to a new tab, its host in the
+ * name) and Copy, or a red "Link expired" once expired; nothing once it is gone. The line
+ * lets taps through to the row's link beneath, except on Open and Copy, which are drawn
+ * 28 px tall and reach 44 px with their `::after` inside the row's padding.
  */
-export function SignInLinkChip({
+export function SignInLinkLine({
   link,
   receivedAt,
   now: initial,
@@ -80,17 +82,7 @@ export function SignInLinkChip({
   const { result, copy } = useCopy(url ?? "");
   const state = phase(link, now);
   if (state === "gone") return null;
-  if (state === "expired" || url === null)
-    return (
-      // No target: a tap here reaches the row's link beneath.
-      <span
-        title={`Sign-in link on ${link.host} expired`}
-        className="pointer-events-none flex h-7 items-center gap-1 text-[13px] font-medium text-bad"
-      >
-        <LinkIcon aria-hidden="true" size={14} strokeWidth={1.8} />
-        Link expired
-      </span>
-    );
+  const expired = state === "expired" || url === null;
   const received = ago(receivedAt, now);
   const left = span(Date.parse(link.expiresAt) - now);
   const about = [
@@ -101,36 +93,60 @@ export function SignInLinkChip({
     .filter(Boolean)
     .join(" · ");
   return (
-    <span className="flex items-center gap-1">
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`Open sign-in link on ${link.host}`}
-        title={`Open sign-in link on ${link.host}. ${about}`}
-        className="relative flex h-7 max-w-36 items-center gap-1 rounded-md border border-line bg-hover px-2 text-[13px] font-medium text-accent after:absolute after:inset-x-0 after:-inset-y-2"
+    <div className="pointer-events-none col-start-2 mt-1 flex min-w-0 items-center gap-2">
+      <span
+        title="Sender verified by fumi"
+        className="flex min-w-0 flex-1 items-center gap-1 text-[13px] text-muted"
       >
-        <ExternalLink aria-hidden="true" size={14} strokeWidth={1.8} className="shrink-0" />
-        <span className="overflow-hidden whitespace-nowrap">{hostEnd(link.host, 16)}</span>
-      </a>
-      <button
-        type="button"
-        aria-label={`Copy sign-in link on ${link.host}`}
-        title={`Copy sign-in link on ${link.host}`}
-        onClick={() => void copy()}
-        className="relative flex h-7 w-8 items-center justify-center rounded-md border border-line bg-hover text-accent after:absolute after:-inset-x-1.5 after:-inset-y-2"
-      >
-        {result?.copied ? (
-          <Check aria-hidden="true" size={14} strokeWidth={1.8} />
-        ) : (
-          <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
-        )}
-      </button>
-      {/* Outside the button, whose name stays the action. Never the URL itself. */}
-      <output className="sr-only">
-        {result === null ? "" : result.copied ? "Copied sign-in link" : "Not copied"}
-      </output>
-    </span>
+        <ShieldCheck
+          aria-hidden="true"
+          size={14}
+          strokeWidth={1.8}
+          className="shrink-0 text-good"
+        />
+        <span className="truncate">{link.domain}</span>
+      </span>
+      {expired ? (
+        <span
+          title={`Sign-in link on ${link.host} expired`}
+          className="flex h-7 shrink-0 items-center gap-1 text-[13px] font-medium text-bad"
+        >
+          <LinkIcon aria-hidden="true" size={14} strokeWidth={1.8} />
+          Link expired
+        </span>
+      ) : (
+        <span className="pointer-events-auto flex shrink-0 items-center gap-1">
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Open sign-in link on ${link.host}`}
+            title={`Open sign-in link on ${link.host}. ${about}`}
+            className="relative flex h-7 items-center gap-1 rounded-md border border-line bg-hover px-2 text-[13px] font-medium whitespace-nowrap text-accent after:absolute after:inset-x-0 after:-inset-y-2"
+          >
+            <ExternalLink aria-hidden="true" size={14} strokeWidth={1.8} className="shrink-0" />
+            {hostEnd(link.host, 24)}
+          </a>
+          <button
+            type="button"
+            aria-label={`Copy sign-in link on ${link.host}`}
+            title={`Copy sign-in link on ${link.host}`}
+            onClick={() => void copy()}
+            className="relative flex h-7 w-8 items-center justify-center rounded-md border border-line bg-hover text-accent after:absolute after:-inset-x-1.5 after:-inset-y-2"
+          >
+            {result?.copied ? (
+              <Check aria-hidden="true" size={14} strokeWidth={1.8} />
+            ) : (
+              <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
+            )}
+          </button>
+          {/* Outside the button, whose name stays the action. Never the URL itself. */}
+          <output className="sr-only">
+            {result === null ? "" : result.copied ? "Copied sign-in link" : "Not copied"}
+          </output>
+        </span>
+      )}
+    </div>
   );
 }
 

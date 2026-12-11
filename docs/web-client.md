@@ -142,20 +142,22 @@ A row, as the server function returns it:
   or null, `addressed` (false when the mail's To does not hold the address it was
   delivered to), `checked` (false when fumi could not finish the DKIM check),
   `expiresAt`, `stated` and `expired`.
-- **Sign-in link on a row** (`SignInLinkChip` in `web/sign-in-link.tsx`). On the line
-  below the subject: the verified sender domain with a check mark, then the chip at the
-  right, an Open link (`target="_blank" rel="noopener noreferrer"`, named "Open
-  sign-in link on <host>", showing the end of the host, where its registrable domain
-  is, so `accounts.example.com.evil.example` cannot pass for `accounts.example.com`)
-  and a Copy button (its status says "Copied sign-in link", never the URL). Its title
-  says who sent it, how long ago and when it expires. Once expired, when the mail
-  stated the lifetime, the chip is a red "Link expired" that takes no clicks; after 15
-  more minutes, or at the expiry when none was stated, nothing. The chip reads the
-  browser's clock every second (the server's time while the page hydrates), so a list
-  restored from an earlier read never offers an expired link. A row with a code shows
-  the code chip instead: a mail rarely has both, and the link is on its page too. A
-  stray tap 8 px above or below Open opens the link, as for the code chip's copy: the
-  price of a 44 px target.
+- **Sign-in link on a row** (`SignInLinkLine` in `web/sign-in-link.tsx`). A line of its
+  own under the row's text, so neither the subject nor the preview loses width: the
+  verified sender domain with a shield on the left, and on the right an Open link
+  (`target="_blank" rel="noopener noreferrer"`, named "Open sign-in link on <host>",
+  showing the end of the host, where its registrable domain is, so
+  `accounts.example.com.evil.example` cannot pass for `accounts.example.com`) and a Copy
+  button (its status says "Copied sign-in link", never the URL). Open's title says who
+  sent it, how long ago and when it expires. Once expired, when the mail stated the
+  lifetime, the right side is a red "Link expired"; after 15 more minutes, or at the
+  expiry when none was stated, the line goes. The line lets taps through to the row's
+  link except on Open and Copy, which are drawn 28 px tall and reach 44 px with their
+  `::after` inside the row's padding. It reads the browser's clock every second (the
+  server's time while the page hydrates), so a list restored from an earlier read never
+  offers an expired link. A row with a code shows the code chip instead: a mail rarely
+  has both, and the link is on its page too. A stray tap 8 px above or below Open opens
+  the link, as for the code chip's copy: the price of a 44 px target.
 - **Fields.** `from` is the sender's display name, or else its address. `to` is the
   first To address of the headers and the number of further ones. `subject`, `from`
   and `to` come from the extraction's metadata, or from the header fields of the

@@ -1703,8 +1703,8 @@ async function visit(size, colorScheme) {
   assert.equal(await open.getAttribute("rel"), "noopener noreferrer", name);
   await page.getByRole("button", { name: "Copy sign-in link" }).waitFor();
   await shot("sign-in-list");
-  // The sender's line: the chip lies over the right end of the subject line.
-  await page.getByText("Example App", { exact: true }).click();
+  // A tap on the link's line beside its buttons opens the mail, as anywhere on the row.
+  await page.getByText("example.invalid", { exact: true }).click({ force: true });
   await page.getByRole("heading", { name: "Sign in to Example App" }).waitFor();
   const links = page.getByRole("region", { name: "Sign-in links" });
   await links.getByText("From example.invalid (verified)").waitFor();

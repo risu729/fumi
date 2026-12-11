@@ -3,7 +3,7 @@ import Archive from "lucide-react/icons/archive";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
 import { Code, Glyph, RESULTS, TONES, reasonOf } from "./mail-parts.tsx";
-import { SignInLinkChip } from "./sign-in-link.tsx";
+import { SignInLinkLine } from "./sign-in-link.tsx";
 import { receivedTime } from "./time.ts";
 
 /** A row of the list, or of search results with what the search found in it. */
@@ -109,7 +109,7 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
             </time>
           ) : null}
         </span>
-        {/* Room on the right for the code's or link's chip, which lies over the row's link. */}
+        {/* Room on the right for the code's chip, which lies over the row's link. */}
         <span className={`block truncate ${mail.code ? "pr-36" : ""}`}>
           {mail.subject || "(no subject)"}
         </span>
@@ -118,19 +118,10 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
           <span className="line-clamp-2 text-sm text-muted">
             <Marked text={mail.excerpt.replace(/\s+/g, " ")} words={props.words} />
           </span>
-        ) : reason || mail.preview || mail.signInLink ? (
-          <span
-            className={`block truncate text-sm text-muted ${mail.signInLink && !mail.code ? "pr-44" : ""}`}
-          >
+        ) : reason || mail.preview ? (
+          <span className="block truncate text-sm text-muted">
             {reason ? <span className={`font-medium ${tone}`}>{reason}</span> : null}
-            {reason && (mail.signInLink || mail.preview) ? " · " : null}
-            {mail.signInLink && !mail.code ? (
-              // Who verifiably sent the link the chip opens (ADR 0014 amendment).
-              <span title="Sender verified by fumi" className="text-text">
-                {mail.signInLink.domain} ✓
-              </span>
-            ) : null}
-            {mail.signInLink && !mail.code && mail.preview ? " · " : null}
+            {reason && mail.preview ? " · " : null}
             {mail.preview}
           </span>
         ) : null}
@@ -140,12 +131,10 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
           <Code code={mail.code} small />
         </span>
       ) : mail.signInLink ? (
-        // The code first: a mail rarely has both, and the link is on its page too. On the
-        // line below the subject, beside who verifiably sent it, so the subject keeps
-        // its width.
-        <span className="absolute top-[50px] right-3">
-          <SignInLinkChip link={mail.signInLink} receivedAt={mail.receivedAt} now={props.now} />
-        </span>
+        // The code first: a mail rarely has both, and the link is on its page too. A line
+        // of its own under the row's text, so neither the subject nor the preview loses
+        // width.
+        <SignInLinkLine link={mail.signInLink} receivedAt={mail.receivedAt} now={props.now} />
       ) : null}
     </li>
   );
