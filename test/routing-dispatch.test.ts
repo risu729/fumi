@@ -483,6 +483,131 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests).toHaveLength(1);
     expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
   });
+  it("maps a named native RPC owner by its serviceRef and binding index", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.destination = null;
+    config.owners[0]!.adapter = rpcAdapter("synthetic-b");
+    await configure(config);
+    await source();
+    const other = service(),
+      owner = service(),
+      legacy = service();
+    await repairRoutingDispatch({
+      MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+      MAIL_CATALOG: env.MAIL_CATALOG,
+      ROUTING_DISPATCH_RPC: legacy.binding,
+      ROUTING_RPC_OWNERS: JSON.stringify([
+        { ref: "synthetic-a", identity: JSON.stringify(["synthetic-owner-a", "Offer"]) },
+        { ref: "synthetic-b", identity: JSON.stringify(["synthetic-owner-b", "Offer"]) },
+      ]),
+      ROUTING_OWNER_RPC_0: other.binding,
+      ROUTING_OWNER_RPC_1: owner.binding,
+    } as Parameters<typeof repairRoutingDispatch>[0]);
+    expect(owner.requests).toHaveLength(1);
+    expect(other.requests).toHaveLength(0);
+    expect(legacy.requests).toHaveLength(0);
+    expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
+  });
+  it("never lets named metadata replace the default RPC capability", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.destination = null;
+    config.owners[0]!.adapter = rpcAdapter("default");
+    await configure(config);
+    await source();
+    const legacy = service(),
+      other = service();
+    await repairRoutingDispatch({
+      MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+      MAIL_CATALOG: env.MAIL_CATALOG,
+      ROUTING_DISPATCH_RPC: legacy.binding,
+      ROUTING_RPC_OWNERS: JSON.stringify([{ ref: "default", identity: "x" }]),
+      ROUTING_OWNER_RPC_0: other.binding,
+    } as Parameters<typeof repairRoutingDispatch>[0]);
+    expect(legacy.requests).toHaveLength(1);
+    expect(other.requests).toHaveLength(0);
+  });
+  it.each([
+    ["the same identity retries through it", "synthetic-owner", 1],
+    ["another identity is held as changed credentials", "synthetic-other", 0],
+  ])(
+    "moves an unfinished default owner row to a named binding where %s",
+    async (_case, worker, offers) => {
+      const config: Artifact = await withOwner(artifact());
+      config.destination = null;
+      config.owners[0]!.adapter = rpcAdapter("default");
+      await configure(config);
+      await source();
+      const legacy = service("retryable_error"),
+        named = service("handled");
+      const base = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
+      const run: RoutingDispatchRuntime = { now: () => clock };
+      await repairRoutingDispatch(
+        {
+          ...base,
+          ROUTING_DISPATCH_RPC: legacy.binding,
+          ROUTING_DISPATCH_RPC_IDENTITY: JSON.stringify(["synthetic-owner", "Offer"]),
+        },
+        run,
+      );
+      expect(legacy.requests).toHaveLength(1);
+      expect((await rows()).map((row) => row.state)).toEqual(["retry"]);
+      config.revision = 2;
+      config.owners[0]!.adapter = rpcAdapter("synthetic-a");
+      await configure(config);
+      await advance();
+      const moved = {
+        ...base,
+        ROUTING_RPC_OWNERS: JSON.stringify([
+          { ref: "synthetic-a", identity: JSON.stringify([worker, "Offer"]) },
+        ]),
+        ROUTING_OWNER_RPC_0: named.binding,
+      } as Parameters<typeof repairRoutingDispatch>[0];
+      expect(await activateRoutingDispatch(moved, run)).toBe("active");
+      await repairRoutingDispatch(moved, run);
+      expect(named.requests).toHaveLength(offers);
+      expect(legacy.requests).toHaveLength(1);
+      if (offers === 1) {
+        expect(named.requests[0]!.operationId).toBe(legacy.requests[0]!.operationId);
+        expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
+      }
+    },
+  );
+  it.each([
+    ["malformed metadata", "{"],
+    ["a reserved reference", JSON.stringify([{ ref: "default", identity: "x" }])],
+    [
+      "duplicate references",
+      JSON.stringify([
+        { ref: "synthetic-b", identity: "x" },
+        { ref: "synthetic-b", identity: "y" },
+      ]),
+    ],
+    ["no metadata", undefined],
+    [
+      "metadata but no binding at its index",
+      JSON.stringify([
+        { ref: "synthetic-a", identity: "x" },
+        { ref: "synthetic-c", identity: "y" },
+        { ref: "synthetic-b", identity: "z" },
+      ]),
+    ],
+  ])("holds a named RPC owner before any offer when the runtime has %s", async (_case, owners) => {
+    const config: Artifact = await withOwner(artifact());
+    config.destination = null;
+    config.owners[0]!.adapter = rpcAdapter("synthetic-b");
+    await configure(config);
+    await source();
+    const owner = service();
+    await repairRoutingDispatch({
+      MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+      MAIL_CATALOG: env.MAIL_CATALOG,
+      ...(owners === undefined ? {} : { ROUTING_RPC_OWNERS: owners }),
+      ROUTING_OWNER_RPC_0: owner.binding,
+      ROUTING_OWNER_RPC_1: owner.binding,
+    } as Parameters<typeof repairRoutingDispatch>[0]);
+    expect(owner.requests).toHaveLength(0);
+    expect(await rows()).toEqual([]);
+  });
   it("handles an adopted owner with no destination and never re-offers its durable claim", async () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;

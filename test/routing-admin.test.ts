@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { dispatchDigest } from "../src/plugin-offer.ts";
 import { handleRoutingAdmin } from "../src/routing-admin-http.ts";
 import { handleHttp } from "../src/http.ts";
 import { routingRuntime } from "../src/routing-runtime.ts";
@@ -25,6 +26,7 @@ describe("authenticated routing controls", () => {
       "receipt",
       "retry/mail_synthetic",
       "owner-manifest",
+      "owner-manifest/synthetic",
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- Verify the authorization boundary for each independent control.
       expect((await handleRoutingAdmin(request(action), env, reader)).status).toBe(403);
@@ -90,6 +92,72 @@ describe("authenticated routing controls", () => {
         )
       ).status,
     ).toBe(400);
+  });
+  it("reads a named owner's manifest only through its configured binding", async () => {
+    const json = JSON.stringify({
+      schemaVersion: 1,
+      pluginId: "synthetic-owner",
+      version: "1.0.0",
+      protocol: "fumi-offer-v1",
+      mode: "exclusive",
+      inputFields: ["subject"],
+      capabilities: ["offer"],
+      match: 'subject == "Synthetic"',
+    });
+    const publication = { json, sha256: await dispatchDigest(json) };
+    const named = { manifest: async () => publication };
+    const unused = { manifest: vi.fn() };
+    const withOwners = {
+      ...env,
+      ROUTING_RPC_OWNERS: JSON.stringify([
+        { ref: "synthetic-a", identity: JSON.stringify(["synthetic-owner-a", "Offer"]) },
+        { ref: "synthetic-b", identity: JSON.stringify(["synthetic-owner-b", "Offer"]) },
+      ]),
+      ROUTING_OWNER_RPC_0: unused,
+      ROUTING_OWNER_RPC_1: named,
+    } as Env;
+    const response = await handleRoutingAdmin(
+      request("owner-manifest/synthetic-b", "GET"),
+      withOwners,
+      operator,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ...publication,
+      binding: { kind: "rpc", serviceRef: "synthetic-b", name: "ROUTING_OWNER_RPC_1" },
+    });
+    expect(unused.manifest).not.toHaveBeenCalled();
+    for (const action of [
+      "owner-manifest/synthetic-c",
+      "owner-manifest/Synthetic-b",
+      "owner-manifest/default",
+      "owner-manifest/",
+      "owner-manifest/synthetic-b/",
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- Each unknown selector is checked on its own.
+      expect((await handleRoutingAdmin(request(action, "GET"), withOwners, operator)).status).toBe(
+        404,
+      );
+    }
+    expect(
+      (await handleRoutingAdmin(request("owner-manifest/synthetic-b"), withOwners, operator))
+        .status,
+    ).toBe(405);
+    expect(
+      (
+        await handleRoutingAdmin(
+          request("owner-manifest/synthetic-b?ref=synthetic-a", "GET"),
+          withOwners,
+          operator,
+        )
+      ).status,
+    ).toBe(400);
+    const unbound = { ...withOwners, ROUTING_OWNER_RPC_1: undefined } as Env;
+    expect(
+      (await handleRoutingAdmin(request("owner-manifest/synthetic-b", "GET"), unbound, operator))
+        .status,
+    ).toBe(503);
+    expect(unused.manifest).not.toHaveBeenCalled();
   });
   it("connects unresolved classification to a disabled-by-default policy", async () => {
     const source = {

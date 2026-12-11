@@ -186,7 +186,8 @@ remain uncertain. HTTP adapters use bearer credentials resolved from the private
 optional `ROUTING_DISPATCH_AUTH` secret map. Bound HTTP/RPC services use trusted
 capability mappings, never mail-selected bindings. A default optional
 `ROUTING_DISPATCH_SERVICE` or `ROUTING_DISPATCH_RPC` binding maps to `serviceRef`
-`default`; injected trusted transports can map separately configured bindings.
+`default`; named native RPC owners (below) and injected trusted transports map
+separately configured bindings.
 A reference resolves only to an entry that the secret map or capability mapping
 defines itself. Any other name, including an inherited object member such as
 `constructor`, is unmapped: a new operation is held before an outbox row or offer
@@ -202,6 +203,24 @@ the build. The locked cf configuration API declares this service binding as
 to `serviceRef: "default"`; neither mail nor an owner manifest selects its target.
 The deployment workflow carries both variables so later reviewed deployments
 preserve the same declared capability. There is no default target.
+
+Further RPC owners are named in the production variable `FUMI_ROUTING_RPC_OWNERS`
+([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), a JSON list of at
+most 16 entries such as
+`[{"ref":"kogane","worker":"<worker>","entrypoint":"FumiOffer"},{"ref":"pateat","worker":"pateat-api","entrypoint":"FumiOffer"}]`.
+A `ref` is a lowercase identifier of at most 32 characters, unique and not `default`;
+`worker` and `entrypoint` follow the paired variables' rules. Absent or empty adds
+nothing; anything malformed fails the build. The owner at index `i` is bound as
+`ROUTING_OWNER_RPC_<i>`, and the text binding `ROUTING_RPC_OWNERS` lists
+`{ref, identity}` in binding-index order, with the identity
+`JSON.stringify([worker, entrypoint])` in the same format as the default pair. An owner
+therefore keeps its credential fingerprint when its adoption moves from `default` to its
+own `ref` in a new activated revision: an unfinished row keeps its operation and is
+retried through the new binding, while a different identity is held as changed
+credentials. An adapter's `serviceRef` picks the binding. Malformed runtime metadata
+exposes no named owner, so an adoption that uses one is held. Keep `default` until no
+unfinished outbox row uses it. Add an owner only after its Worker deploys the
+entrypoint: a missing entrypoint is not a quiet hold but an unknown result.
 
 Before owner activation, verify the target deployment and named entrypoint,
 authenticate its manifest distribution, pin the exact manifest bytes/version/hash,
@@ -631,17 +650,20 @@ References: [D1 batches](https://developers.cloudflare.com/d1/worker-api/d1-data
 The authenticated GET /api/admin/routing/owner-manifest control requires the
 mail:routing grant and accepts no query selectors or body. It reads only
 ROUTING_DISPATCH_RPC.manifest() on the default service capability under a shared
-five-second deadline. The owner must return {json, sha256}; Fumi validates the
-bounded 8 KiB UTF-8 JSON publication with the existing manifest/CEL restrictions
-and verifies its exact-byte SHA-256 before returning the unchanged JSON, digest
-and fixed binding attestation. Missing capability is 503; invalid, unavailable or
-timed-out publication is a redacted 502. This read invokes neither offer nor
-receipt and grants no adoption. The binding attestation identifies a private RPC
-capability, not an authenticated public website origin. The administrator still
-reviews the publication, pins its exact bytes/version/hash and supplies the
-explicit adoption origin and field grants before activation.
+five-second deadline. GET /api/admin/routing/owner-manifest/<ref> reads the named
+owner's `ROUTING_OWNER_RPC_<i>` the same way and attests its `serviceRef` and binding
+name; a `ref` that is not configured, `default` included, is 404, and a configured `ref`
+whose binding is missing is 503. The owner must return {json, sha256}; Fumi validates
+the bounded 8 KiB UTF-8 JSON publication with the existing manifest/CEL restrictions and
+verifies its exact-byte SHA-256 before returning the unchanged JSON, digest and fixed
+binding attestation. Missing capability is 503; invalid, unavailable or timed-out
+publication is a redacted 502. This read invokes neither offer nor receipt and grants no
+adoption. The binding attestation identifies a private RPC capability, not an
+authenticated public website origin. The administrator still reviews the publication,
+pins its exact bytes/version/hash and supplies the explicit adoption origin and field
+grants before activation.
 
-The native binding also emits its Worker/export identity as deploy metadata.
+Each native RPC binding also emits its Worker/export identity as deploy metadata.
 Dispatch snapshots and hashes that identity into the existing durable credential
 fence. Changing the bound Worker or export cannot query the new owner's status
 for an old uncertain operation or release it for re-offer/fallback. Previously
