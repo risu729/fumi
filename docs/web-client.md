@@ -56,17 +56,22 @@ plain path. A redirect from the `ASSETS` binding under `/assets/` gets
 header.
 
 `no-transform` on the page is for Cloudflare's edge, which adds scripts of its own to
-HTML it proxies. On 2026-12-11 the deployed page carried the Web Analytics script
-(`static.cloudflareinsights.com/beacon.min.js`), and the edge had given it the
+HTML it proxies. On 2026-12-11 at 06:23 UTC the deployed page carried the Web Analytics
+script (`static.cloudflareinsights.com/beacon.min.js`), and the edge had given it the
 response's nonce, so the policy below did not stop it. Cloudflare documents that it
-leaves a response with `no-transform` unchanged
-([Web Analytics FAQ](https://developers.cloudflare.com/web-analytics/faq/)). The same
-directive keeps other edge rewrites, such as email address obfuscation, away from pages
-that will show mail.
+does not transform a body sent with `no-transform`
+([Origin cache control](https://developers.cloudflare.com/cache/concepts/cache-control/),
+[Web Analytics FAQ](https://developers.cloudflare.com/web-analytics/faq/)).
 
-Every answer has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
-The Worker runs before the files (`assets.runWorkerFirst` in `cloudflare.config.ts`), so
-no file is served without the JWT check.
+- The cost: the same page says the edge does not compress such a response either. The
+  page is under 3 KB today. When a server-rendered mail list makes it large, compress
+  in the Worker, or turn off Web Analytics' automatic setup for the hostname and drop
+  the directive.
+- Only HTML from Start gets the directive. Script and style files do not, so the edge
+  still compresses them.
+- The mail HTML document of roadmap step A is a separate response and must send
+  `no-transform` itself: Cloudflare's email address obfuscation rewrites addresses in
+  HTML and skips a response with this directive.
 
 A page's policy, with a new nonce for each response:
 

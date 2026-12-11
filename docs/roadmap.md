@@ -437,11 +437,14 @@ is Android and verification codes arrive by Web Push.
       0013 lists; lint; the screenshot task; the manifest and the service worker
       ([web client](web-client.md)).
 - [x] Open the deployed page with a real Access sign-in on the laptop (2026-12-11
-      06:25 UTC, the owner's Chrome on Windows): the page renders and takes over, the
-      Refresh button's server function call answers 200, the service worker registers,
-      the manifest and icons load with the Access cookie, and the headers are the ones
-      [web client](web-client.md) lists. Found there: Cloudflare's edge added its Web
-      Analytics script to the page; the page now sends `no-transform`.
+      06:23 UTC, the owner's Chrome): the page renders and takes over, the Refresh
+      button's server function call answers 200, the service worker registers, the
+      manifest and icons load with the Access cookie, and the headers were the ones
+      [web client](web-client.md) listed then (`Cache-Control: no-store` on the page).
+      Found there: Cloudflare's edge added its Web Analytics script to the page.
+- [ ] After the page sends `no-transform`: open the deployed page again and confirm
+      that it has no `cloudflareinsights` script, and note whether the page still
+      arrives compressed.
 - [ ] Open it on the phone and install it there (the owner). ADR 0013 placed one test
       push to the phone in the first client PR; it moves to D, which stores the
       subscription and holds the VAPID keys a push needs (order changed while
@@ -449,7 +452,8 @@ is Android and verification codes arrive by Web Push.
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
-      attachment download. Server functions require the headers ADR 0013 lists.
+      attachment download. Server functions require the headers ADR 0013 lists. The
+      mail HTML document sends `no-transform` ([web client](web-client.md#requests)).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
