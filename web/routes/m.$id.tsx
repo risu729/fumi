@@ -1,8 +1,9 @@
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
 import Download from "lucide-react/icons/download";
+import FileIcon from "lucide-react/icons/file";
 import FileText from "lucide-react/icons/file-text";
-import Paperclip from "lucide-react/icons/paperclip";
+import X from "lucide-react/icons/x";
 import { useEffect, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
 import { Code, Glyph, Outcome, To } from "../mail-parts.tsx";
@@ -129,7 +130,7 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             type="button"
             aria-pressed={asText}
             onClick={() => setAsText(!asText)}
-            className="mt-2 -ml-2 flex h-9 items-center rounded-full px-2 text-[13px] text-muted hover:bg-hover aria-pressed:font-medium aria-pressed:text-accent"
+            className="mt-2 -ml-3 flex h-11 items-center rounded-full px-3 text-[13px] text-muted hover:bg-hover aria-pressed:font-medium aria-pressed:text-accent"
           >
             <Glyph icon={FileText} word="Text only" alone />
           </button>
@@ -139,43 +140,169 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
         <Handling handling={mail.handling} auth={mail.auth} now={now} timeZone={timeZone} />
       ) : null}
       {mail.html && !asText ? <MailFrame id={mail.id} /> : <Body body={mail.body} />}
-      {mail.attachments.length > 0 ? (
-        <ul className="border-t border-line px-5 py-3 text-sm">
-          {mail.attachments.map((file, index) => (
-            // The list never changes while the page is shown; names can repeat.
-            // oxlint-disable-next-line react/no-array-index-key
-            <li key={index}>
-              {file.download === null ? (
-                <span className="flex gap-2 py-1">
-                  <Attachment name={file.name} bytes={file.size} />
-                </span>
-              ) : (
-                // The Worker's `Content-Disposition` names the file and makes the browser
-                // save it: the page stays.
-                <a
-                  href={file.download}
-                  className="-mx-2 flex gap-2 rounded-md px-2 py-1 hover:bg-hover"
-                >
-                  <Attachment name={file.name} bytes={file.size} />
-                  <Glyph icon={Download} word="Download" className="shrink-0 text-accent" />
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {mail.attachments.length > 0 ? <Attachments files={mail.attachments} /> : null}
     </main>
   );
 }
 
-/** An attachment's name and size, after its paper clip. */
-function Attachment(props: { name: string | null; bytes: number }) {
+type Attachment = Loaded["mail"]["attachments"][number];
+
+/**
+ * The attachments as tiles, two in a row on a phone and three on a wider window: what the
+ * file holds when fumi can show it (an image, whole, which a tap opens over the window),
+ * else a file icon with its extension, then its name and size and a download button of
+ * 44 px. The owner asked to see attachments on opening the mail and to enlarge them by a
+ * tap (2026-12-11 15:07 and 15:17 UTC).
+ */
+function Attachments({ files }: { files: Attachment[] }) {
+  const [shown, setShown] = useState<Attachment | null>(null);
+  return (
+    <section aria-label="Attachments" className="border-t border-line px-3 py-3 md:px-5">
+      <ul className="grid grid-cols-2 gap-2 md:grid-cols-3">
+        {files.map((file, index) => (
+          <li
+            // The list never changes while the page is shown; names can repeat.
+            // oxlint-disable-next-line react/no-array-index-key
+            key={index}
+            className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line"
+          >
+            <AttachmentTile file={file} open={() => setShown(file)} />
+          </li>
+        ))}
+      </ul>
+      <ImageViewer file={shown} close={() => setShown(null)} />
+    </section>
+  );
+}
+
+/** `PDF` for `report.pdf`: what an icon says of a file it cannot show. */
+const extension = (name: string | null) =>
+  /\.([A-Za-z0-9]{1,8})$/.exec(name ?? "")?.[1]?.toUpperCase() ?? null;
+
+const FACE = "flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-hover";
+
+function AttachmentTile({ file, open }: { file: Attachment; open: () => void }) {
+  const name = file.name ?? "(no name)";
+  // A part declared as an image whose bytes are none: the route answers 404.
+  const [broken, setBroken] = useState(false);
+  const picture = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    // The server's HTML can have failed to load it before this page's script ran.
+    const image = picture.current;
+    if (image?.complete && image.naturalWidth === 0) setBroken(true);
+  }, []);
+  const image = file.image !== null && !broken ? file.image : null;
+  const icon = (
+    <span className="flex flex-col items-center gap-1 text-muted">
+      <FileIcon aria-hidden="true" size={36} strokeWidth={1.4} />
+      <span className="text-xs font-medium tracking-wide">{extension(file.name)}</span>
+    </span>
+  );
   return (
     <>
-      <Glyph icon={Paperclip} word="Attachment" className="shrink-0 text-muted" />
-      <span className="min-w-0 wrap-anywhere">{props.name ?? "(no name)"}</span>
-      <span className="ml-auto shrink-0 text-muted tabular-nums">{size(props.bytes)}</span>
+      {image ? (
+        <button
+          type="button"
+          aria-label={`Show ${name}`}
+          onClick={open}
+          className={`${FACE} hover:opacity-90`}
+        >
+          <img
+            ref={picture}
+            src={image}
+            alt=""
+            loading="lazy"
+            onError={() => setBroken(true)}
+            // Whole, and no larger than it is: a 48 px stamp stays small.
+            className="max-h-full max-w-full object-contain"
+          />
+        </button>
+      ) : file.download ? (
+        // The same file as the download button, for a tap anywhere on the tile; the
+        // button is the one a keyboard or screen reader reaches.
+        <a
+          href={file.download}
+          tabIndex={-1}
+          aria-hidden="true"
+          className={`${FACE} hover:opacity-90`}
+        >
+          {icon}
+        </a>
+      ) : (
+        <div className={FACE}>{icon}</div>
+      )}
+      <div className="flex min-h-14 items-center gap-1 border-t border-line py-1 pl-3">
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-[13px] leading-snug wrap-anywhere">{name}</span>
+          <span className="block text-xs text-muted tabular-nums">{size(file.size)}</span>
+        </span>
+        {file.download ? (
+          // The Worker's `Content-Disposition` names the file and makes the browser save
+          // it: the page stays.
+          <a
+            href={file.download}
+            aria-label={`Download ${name}`}
+            title="Download"
+            className="mr-1 flex size-11 shrink-0 items-center justify-center rounded-full text-accent hover:bg-hover"
+          >
+            <Download aria-hidden="true" size={22} strokeWidth={1.8} />
+          </a>
+        ) : null}
+      </div>
     </>
+  );
+}
+
+/**
+ * An image attachment over the whole window, as large as it fits, with its name, a
+ * download button and a close button. Escape, and the back gesture on Android, close it.
+ */
+function ImageViewer({ file, close }: { file: Attachment | null; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (file && !element.open) element.showModal();
+    if (!file && element.open) element.close();
+  }, [file]);
+  const name = file?.name ?? "(no name)";
+  return (
+    <dialog
+      ref={dialog}
+      onClose={close}
+      aria-label={name}
+      className="m-0 size-full max-h-none max-w-none bg-black p-0 text-white backdrop:bg-black"
+    >
+      {file?.image ? (
+        <div className="flex h-full flex-col">
+          <div className="flex items-center gap-2 p-2">
+            <button
+              type="button"
+              aria-label="Close"
+              title="Close"
+              onClick={() => dialog.current?.close()}
+              className="flex size-12 shrink-0 items-center justify-center rounded-full hover:bg-white/15"
+            >
+              <X aria-hidden="true" size={22} strokeWidth={1.8} />
+            </button>
+            <p className="min-w-0 flex-1 truncate text-sm">{name}</p>
+            {file.download ? (
+              <a
+                href={file.download}
+                aria-label={`Download ${name}`}
+                title="Download"
+                className="flex size-12 shrink-0 items-center justify-center rounded-full hover:bg-white/15"
+              >
+                <Download aria-hidden="true" size={22} strokeWidth={1.8} />
+              </a>
+            ) : null}
+          </div>
+          <div className="flex min-h-0 flex-1 items-center justify-center p-2 pt-0">
+            <img src={file.image} alt={name} className="max-h-full max-w-full object-contain" />
+          </div>
+        </div>
+      ) : null}
+    </dialog>
   );
 }
 

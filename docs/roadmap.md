@@ -211,16 +211,16 @@ establish production delivery.
       ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)) come first; then the
       Email Routing cutover, after the owner's OK, and the first handled offer.
 - [ ] Offer sign-in codes and links to Pateat as a second exclusive owner
-      ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), owner
-      2026-12-11 04:38 UTC), in this order: named RPC owner bindings; `channel`, SMS
-      offers and immediate SMS owner lanes with two-owner tests; owner failures always
-      notified; the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the
-      15-minute payload scrub; then the SMS latency record and Pateat's adoption once
-      Pateat publishes its manifest. Done except the SMS latency record: Pateat
-      (`pluginId` `pateat`, `ref` `pateat`, after Kogane) is adopted in production
-      revision 8, active 2026-12-11 15:21 UTC (owner, 15:13 UTC). Pateat takes no code
-      until the owner sets its `FUMI_OWNER_ID`; the latency record follows its first SMS
-      offers.
+      ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), owner 2026-12-11
+      04:38 UTC), in this order: named RPC owner bindings; `channel`, SMS offers and
+      immediate SMS owner lanes with two-owner tests; owner failures always notified;
+      the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the 15-minute
+      payload scrub; then the SMS latency record and Pateat's adoption once Pateat
+      publishes its manifest. Done except the SMS latency record: Pateat (`pluginId`
+      `pateat`, `ref` `pateat`, after Kogane) is adopted in production revision 8,
+      active 2026-12-11 15:21 UTC (owner, 15:13 UTC). Pateat takes codes since its
+      `FUMI_OWNER_ID` was set at 15:34 UTC (owner, 15:33 UTC); the latency record
+      follows its first SMS offers.
 - [x] Name each owner once and trust its manifest
       ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), owner
       2026-12-11 12:29 UTC), in this order: the artifact and shadow candidate read the
@@ -485,10 +485,14 @@ is Android and verification codes arrive by Web Push.
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
-      attachment download. Server functions require the headers ADR 0013 lists. One PR
-      per part; done so far: the live mail list with the verification code and its
-      copy button on each row ([web client: mail list](web-client.md#mail-list)), and
-      the mail page with the body as text and the attachments' names
+      attachment download, attachment previews shown when the mail opens (images, and
+      PDFs drawn in the page by PDF.js, owner, 2026-12-11 15:16 UTC), hit targets of at
+      least 44 px, and the mail frame's background following the app's light or dark
+      scheme (owner, 2026-12-11 15:10 UTC). Server functions require the headers ADR
+      0013 lists. One PR per part; done so far: the live mail list with the verification
+      code and its copy button on each row
+      ([web client: mail list](web-client.md#mail-list)), and the mail page with the
+      body as text and the attachments' names
       ([web client: mail page](web-client.md#mail-page)), and mail HTML cleaned on the
       Worker in a script-free sandboxed frame, with the hostile-corpus test
       ([web client: mail HTML](web-client.md#mail-html)), and its remote images loaded
@@ -496,7 +500,8 @@ is Android and verification codes arrive by Web Push.
       [ADR 0016](adr/0016-remote-mail-images-through-fumi.md)), and the inline image
       route for the mail's own `cid:` images, and attachment download, and search of
       live and imported mail by words in bodies and text attachments or by header
-      operators ([web client: search](web-client.md#search)).
+      operators ([web client: search](web-client.md#search)), and image attachments
+      shown as tiles on the mail page with hit targets of at least 44 px.
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
@@ -513,6 +518,12 @@ is Android and verification codes arrive by Web Push.
       results on the mail page and in `read_email`, as Cloudflare's own
       `Authentication-Results` at receipt (owner, 2026-12-11 15:19 UTC;
       [web client: authentication](web-client.md#authentication)).
+- [ ] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
+      page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
+      mail of its thread and its replies, linked by Message-IDs in In-Reply-To and
+      References, fumi-sent mail included, without subject matching (owner, 15:27 UTC,
+      [web client: conversation](web-client.md#conversation)). One PR per part; done so
+      far: the reply links in D1.
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.

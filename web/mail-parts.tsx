@@ -10,7 +10,7 @@ import Mail from "lucide-react/icons/mail";
 import Sparkles from "lucide-react/icons/sparkles";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
 import UserCheck from "lucide-react/icons/user-check";
-import { type ComponentType, type ReactNode, useEffect, useState } from "react";
+import { type ComponentType, type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import type { MailListRow, MailOutcome } from "../src/web-context.ts";
 
 /** How long the copy button says what happened. */
@@ -29,13 +29,18 @@ type Icon = ComponentType<{
  * not for a screen of icons (2026-12-11 09:54 UTC). A phone shows no tooltip, so a word
  * with nothing after it (`alone`) stays on screen beside its icon. On a row the link to
  * the mail lies over everything, so with a mouse the icon is lifted above it to keep
- * its tooltip.
+ * its tooltip, and a click on it follows that link: no spot of a row is dead.
  */
 export function Glyph(props: { icon: Icon; word: string; alone?: boolean; className?: string }) {
   return (
+    // Only a mouse reaches a lifted icon; the keyboard and touch reach the link itself.
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <span
       title={props.word}
-      className={["pointer-fine:relative", props.className].filter(Boolean).join(" ")}
+      onClick={followRowLink}
+      className={["pointer-fine:relative pointer-fine:in-[li]:cursor-pointer", props.className]
+        .filter(Boolean)
+        .join(" ")}
     >
       <props.icon
         aria-hidden="true"
@@ -45,6 +50,27 @@ export function Glyph(props: { icon: Icon; word: string; alone?: boolean; classN
       />
       <span className={props.alone ? "ml-1" : "sr-only"}>{props.word}</span>
     </span>
+  );
+}
+
+/** A click on an icon lifted above a row's link opens what the link opens. */
+function followRowLink(event: MouseEvent<HTMLSpanElement>) {
+  const icon = event.currentTarget;
+  if (icon.closest("a, button")) return;
+  const link = icon.closest("li")?.querySelector("a[href]");
+  if (!(link instanceof HTMLAnchorElement)) return;
+  // With the keys held, so Ctrl or Cmd still opens the mail in a new tab.
+  const { ctrlKey, metaKey, shiftKey, altKey, button } = event;
+  link.dispatchEvent(
+    new window.MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey,
+      metaKey,
+      shiftKey,
+      altKey,
+      button,
+    }),
   );
 }
 
@@ -141,7 +167,7 @@ export function Code({ code }: { code: NonNullable<MailListRow["code"]> }) {
         aria-label={name}
         title={name}
         onClick={() => void copy()}
-        className="relative flex size-10 shrink-0 items-center justify-center rounded-full text-accent hover:bg-hover"
+        className="relative flex size-11 shrink-0 items-center justify-center rounded-full text-accent hover:bg-hover"
       >
         {result?.copied ? (
           <Check aria-hidden="true" size={17} strokeWidth={1.8} />
