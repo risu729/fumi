@@ -26,7 +26,7 @@ and monorepo-specific checks are not copied.
 | Workers toolchain         | `cf` and native configuration     | Installed: cf 1.0.0-rc.2 with native TypeScript configuration, following Pateat. See [cf agents guide](https://developers.cloudflare.com/cf/agents/).                                                                                                                                                                                                        |
 | Runtime tests             | Vitest + Cloudflare Vitest plugin | Installed: Vitest 5.1.1 and Cloudflare Vitest plugin 1.8.5 exercise the handler and R2 in the Workers runtime. SMTP forwarding acceptance is verified separately. [Testing guide](https://developers.cloudflare.com/workers/testing/vitest-integration/).                                                                                                       |
 | MIME                      | `postal-mime`                     | Installed: `postal-mime@4.2.1` for bounded Workflow body/attachment decoding; see [MIME extraction](mime-extraction.md). [Upstream](https://github.com/postalsys/postal-mime).                                                                                                                                                                                                          |
-| HTTP API                  | Hono + @hono/standard-validator   | Selected, not installed: Hono 5 (owner, 2026-12-11 03:14 and 04:19 UTC, [ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)). Follow the current Pateat pattern with a schema-neutral wrapper. Keep native email/queue handlers separate. [Integration policy](schema-boundaries.md). |
+| HTTP API                  | Hono + @hono/standard-validator   | Installed: `hono` 5.0.1 routes `src/http.ts` (owner, 2026-12-11 03:14 and 04:19 UTC, [ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)); paths match the URL path without percent-decoding, and a HEAD request gets the status and headers without a body. `@hono/standard-validator` is selected, not installed: no route validates input through Hono yet. Follow the current Pateat pattern with a schema-neutral wrapper. Keep native email/queue handlers separate. [Integration policy](schema-boundaries.md). |
 | Runtime schemas           | Valibot + Standard Schema         | Selected: Valibot authoring, Standard Schema validation boundaries, and explicit Standard JSON Schema conversion for MCP/model APIs. [Integration policy](schema-boundaries.md).                                                                                                                                                                                |
 | Claude/GPT abstraction    | Vercel AI SDK                     | Useful when both providers are required; direct provider SDKs remain a smaller alternative. Check the pinned version's structured-output API and budgets. [Official docs](https://ai-sdk.dev/docs/introduction).                                                                                                                                                |
 | MCP                       | `@modelcontextprotocol/server`    | Current v2 server package and Streamable HTTP. Avoid starting on the old v1 `@modelcontextprotocol/sdk` line. Optional Cloudflare transport adapter, no DO solely for stateless tools. [SDK](https://github.com/modelcontextprotocol/typescript-sdk), [Workers transport](https://developers.cloudflare.com/agents/model-context-protocol/protocol/transport/). |
@@ -37,9 +37,9 @@ and monorepo-specific checks are not copied.
 ## Web client
 
 Selected by the owner on 2026-12-11
-([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)); none is installed
-yet. Versions are npm `latest` on 2026-12-11; the installing PR pins what is current
-then.
+([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)); only `hono` is
+installed so far. Versions are npm `latest` on 2026-12-11; the installing PR pins what
+is current then.
 
 | Area | Selected | Version | Role |
 | --- | --- | --- | --- |

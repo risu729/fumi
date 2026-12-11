@@ -1,3 +1,5 @@
+import { Hono, type MiddlewareHandler } from "hono";
+import { TrieRouter } from "hono/router/trie-router";
 import { apiOrigin, authenticate, HttpError } from "./auth.ts";
 import { eventRuntime } from "./event-runtime.ts";
 import { handleMailResource, handleMcp } from "./mcp.ts";
@@ -9,6 +11,12 @@ import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
 import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
+import type { MailPrincipal } from "./principal.ts";
+
+type App = { Bindings: Env };
+// Only a route that lists accessJwt can read c.var.principal: without it the route does
+// not compile.
+type Authenticated = App & { Variables: { principal: MailPrincipal } };
 
 function secured(response: Response): Response {
   const result = new Response(response.body, response);
@@ -17,101 +25,117 @@ function secured(response: Response): Response {
   result.headers.set("Referrer-Policy", "no-referrer");
   return result;
 }
-export async function handleHttp(request: Request, env: Env): Promise<Response> {
-  try {
-    const url = new URL(request.url);
-    const gmailImport = url.pathname.startsWith("/api/admin/gmail-import/");
-    const routingAdmin = url.pathname.startsWith("/api/admin/routing/");
-    const archiveRepair = url.pathname === "/api/admin/archive/repair";
-    const processingRetry = url.pathname.startsWith("/api/admin/archive/retry/");
-    const upload = url.pathname.startsWith(UPLOAD_PATH_PREFIX);
-    const sms = url.pathname === SMS_INGEST_PATH;
-    if (
-      !upload &&
-      !sms &&
-      url.pathname !== "/mcp" &&
-      !url.pathname.startsWith("/api/mail/") &&
-      !gmailImport &&
-      !routingAdmin &&
-      !archiveRepair &&
-      !processingRetry
-    )
-      throw new HttpError(404, "not_found");
-    const origin = apiOrigin(env);
-    if (
-      url.origin !== origin ||
-      (request.headers.has("origin") && request.headers.get("origin") !== origin)
-    )
-      throw new HttpError(403, "origin_not_allowed");
-    // The two routes without an Access JWT. Access bypasses these paths (and their
-    // subpaths) in risu729/infra; neither answers a CORS preflight.
-    // ADR 0009: the single-use upload token is the credential.
-    if (upload) return secured(await handleAttachmentUpload(request, env));
-    // ADR 0010: the HMAC signature from the owner's phone is the credential.
-    if (sms) return secured(await handleSmsIngest(request, env));
-    const principal = await authenticate(request, env);
-    if (processingRetry) return secured(await handleProcessingRetry(request, env, principal));
-    if (archiveRepair) return secured(await handleArchiveRepair(request, env, principal));
-    if (routingAdmin) return secured(await handleRoutingAdmin(request, env, principal));
-    if (gmailImport) {
-      if (!principal.scopes.includes("mail:import")) throw new HttpError(403, "forbidden");
-      if (url.pathname === CONNECTOR_STAGE_PATH)
-        return secured(await handleConnectorStage(request, env, principal));
-      return secured(await handleGmailImport(request, env, principal, gmailImportRuntime(env)));
-    }
-    if (url.pathname === "/mcp") {
-      if (!["POST", "GET", "DELETE"].includes(request.method))
-        throw new HttpError(405, "method_not_allowed");
-      return secured(
-        await handleMcp(request, { ...env, eventRuntime: eventRuntime(env) }, principal),
-      );
-    }
-    if (request.method !== "GET") throw new HttpError(405, "method_not_allowed");
-    const conversion =
-      /^\/api\/mail\/([^/]+)\/conversions\/(part_\d+)\/([a-f0-9]{64})(?:\/members\/([0-7])\/([a-f0-9]{64}))?$/.exec(
-        url.pathname,
-      );
-    if (conversion)
-      return secured(
-        await readAttachmentConversion(
-          request,
-          env,
-          principal,
-          conversion[1]!,
-          conversion[2]!,
-          conversion[3]!,
-          conversion[4] === undefined
-            ? undefined
-            : { index: Number(conversion[4]), sha: conversion[5]! },
-        ),
-      );
-    const match = /^\/api\/mail\/([^/]+)\/(raw|body|text|attachments\/([^/]+))$/.exec(url.pathname);
-    if (!match) throw new HttpError(404, "not_found");
-    return secured(
-      await handleMailResource(
-        request,
-        env,
-        principal,
-        match[1]!,
-        match[3]
-          ? "attachment"
-          : match[2] === "raw"
-            ? "raw"
-            : match[2] === "text"
-              ? "text"
-              : "body",
-        match[3],
-      ),
+
+function errorResponse(error: unknown): Response {
+  const status =
+    error instanceof HttpError ? error.status : error instanceof MailReadError ? 404 : 500;
+  const code =
+    error instanceof HttpError
+      ? error.code
+      : error instanceof MailReadError
+        ? "mail_unavailable"
+        : "internal_error";
+  return Response.json({ error: { code } }, { status });
+}
+
+// A request must target the configured API origin, and an Origin header, when present,
+// must name it. A request without an Origin header passes (ADR 0008).
+const sameOrigin: MiddlewareHandler<App> = async (c, next) => {
+  const origin = apiOrigin(c.env);
+  const sent = c.req.header("origin");
+  if (new URL(c.req.url).origin !== origin || (sent !== undefined && sent !== origin))
+    throw new HttpError(403, "origin_not_allowed");
+  await next();
+};
+
+const accessJwt: MiddlewareHandler<Authenticated> = async (c, next) => {
+  c.set("principal", await authenticate(c.req.raw, c.env));
+  await next();
+};
+
+function allowMethods(request: Request, methods: readonly string[]): void {
+  if (!methods.includes(request.method)) throw new HttpError(405, "method_not_allowed");
+}
+
+// Routes match the URL's path as the URL parser gives it, without percent-decoding.
+// A path that matches no route is a 404 before the origin and JWT checks.
+// TrieRouter is named because Hono's default tries RegExpRouter first, which refuses
+// the REST pattern below and falls back to TrieRouter on the first request.
+const app = new Hono<App>({
+  router: new TrieRouter(),
+  getPath: (request) => new URL(request.url).pathname,
+});
+
+app.notFound(() => errorResponse(new HttpError(404, "not_found")));
+app.onError((error) => errorResponse(error));
+
+// Everything under a prefix: "/x/" and longer, slashes included, but not "/x"
+// (Hono's "/x/*" also matches "/x").
+const REST = ":rest{.*}";
+
+// The two routes without an Access JWT. Access bypasses these paths (and their
+// subpaths) in risu729/infra; neither answers a CORS preflight.
+// ADR 0009: the single-use upload token is the credential.
+app.all(`${UPLOAD_PATH_PREFIX}${REST}`, sameOrigin, (c) =>
+  handleAttachmentUpload(c.req.raw, c.env),
+);
+// ADR 0010: the HMAC signature from the owner's phone is the credential.
+app.all(SMS_INGEST_PATH, sameOrigin, (c) => handleSmsIngest(c.req.raw, c.env));
+
+app.all(`/api/admin/archive/retry/${REST}`, sameOrigin, accessJwt, (c) =>
+  handleProcessingRetry(c.req.raw, c.env, c.var.principal),
+);
+app.all("/api/admin/archive/repair", sameOrigin, accessJwt, (c) =>
+  handleArchiveRepair(c.req.raw, c.env, c.var.principal),
+);
+app.all(`/api/admin/routing/${REST}`, sameOrigin, accessJwt, (c) =>
+  handleRoutingAdmin(c.req.raw, c.env, c.var.principal),
+);
+app.all(`/api/admin/gmail-import/${REST}`, sameOrigin, accessJwt, (c) => {
+  const principal = c.var.principal;
+  if (!principal.scopes.includes("mail:import")) throw new HttpError(403, "forbidden");
+  if (new URL(c.req.url).pathname === CONNECTOR_STAGE_PATH)
+    return handleConnectorStage(c.req.raw, c.env, principal);
+  return handleGmailImport(c.req.raw, c.env, principal, gmailImportRuntime(c.env));
+});
+
+app.all("/mcp", sameOrigin, accessJwt, (c) => {
+  allowMethods(c.req.raw, ["POST", "GET", "DELETE"]);
+  return handleMcp(c.req.raw, { ...c.env, eventRuntime: eventRuntime(c.env) }, c.var.principal);
+});
+
+app.all(`/api/mail/${REST}`, sameOrigin, accessJwt, (c) => {
+  allowMethods(c.req.raw, ["GET"]);
+  const pathname = new URL(c.req.url).pathname;
+  const conversion =
+    /^\/api\/mail\/([^/]+)\/conversions\/(part_\d+)\/([a-f0-9]{64})(?:\/members\/([0-7])\/([a-f0-9]{64}))?$/.exec(
+      pathname,
     );
-  } catch (error) {
-    const status =
-      error instanceof HttpError ? error.status : error instanceof MailReadError ? 404 : 500;
-    const code =
-      error instanceof HttpError
-        ? error.code
-        : error instanceof MailReadError
-          ? "mail_unavailable"
-          : "internal_error";
-    return secured(Response.json({ error: { code } }, { status }));
-  }
+  if (conversion)
+    return readAttachmentConversion(
+      c.req.raw,
+      c.env,
+      c.var.principal,
+      conversion[1]!,
+      conversion[2]!,
+      conversion[3]!,
+      conversion[4] === undefined
+        ? undefined
+        : { index: Number(conversion[4]), sha: conversion[5]! },
+    );
+  const match = /^\/api\/mail\/([^/]+)\/(raw|body|text|attachments\/([^/]+))$/.exec(pathname);
+  if (!match) throw new HttpError(404, "not_found");
+  return handleMailResource(
+    c.req.raw,
+    c.env,
+    c.var.principal,
+    match[1]!,
+    match[3] ? "attachment" : match[2] === "raw" ? "raw" : match[2] === "text" ? "text" : "body",
+    match[3],
+  );
+});
+
+// Hono passes whatever a middleware or handler throws to onError above.
+export async function handleHttp(request: Request, env: Env): Promise<Response> {
+  return secured(await app.fetch(request, env));
 }

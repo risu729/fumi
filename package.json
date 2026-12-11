@@ -9,6 +9,7 @@
     "@valibot/to-json-schema": "1.8.1",
     "@zip.js/zip.js": "2.25.1",
     "entities": "9.0.0",
+    "hono": "5.0.1",
     "jose": "6.3.1",
     "postal-mime": "4.2.1",
     "valibot": "1.6.0"
