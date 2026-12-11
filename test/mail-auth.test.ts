@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cloudflareAuth,
   MAIL_AUTH_HEADER_BYTES,
@@ -105,6 +105,20 @@ describe("Cloudflare authentication results", () => {
     ).toEqual(none);
   });
 
+  it("reads nothing a sender's folded first line could join, nor other line ends", () => {
+    const score = "X-CF-Spamh-Score: 3\r\n";
+    const withoutScore = cloudflare.replace(score, "");
+    const fold = " ; dkim=pass header.d=bank.example; dmarc=pass header.from=bank.example\r\n";
+    // Cloudflare's field last in its run: the sender's folded line would join it.
+    expect(cloudflareAuth(received + withoutScore + fold + sender, true)).toEqual(none);
+    // Behind the score field, the fold joins that field and changes nothing.
+    expect(cloudflareAuth(received + cloudflare + fold + sender, true)).toEqual(expected);
+    // Lines ended by CR alone are no lines.
+    expect(cloudflareAuth((received + cloudflare + sender).replaceAll("\r\n", "\r"), true)).toEqual(
+      none,
+    );
+  });
+
   it("reads nothing from a header the read cut inside Cloudflare's run", () => {
     expect(cloudflareAuth(received + cloudflare, false)).toEqual(none);
     // Cut after the run ended: the run is whole.
@@ -131,6 +145,20 @@ describe("Cloudflare authentication results", () => {
         { method: "spf", result: "pass", properties: { "smtp.mailfrom": "example.org" } },
       ],
     });
+    // No results, reasons with separators inside, spaces around `=`.
+    expect(parseAuthenticationResults("mx.cloudflare.net; none")).toEqual({
+      by: "mx.cloudflare.net",
+      found: true,
+      results: [],
+    });
+    expect(
+      parseAuthenticationResults(
+        'mx.cloudflare.net; dkim = fail reason="bad; b=c" header.d = example.com; spf=pass',
+      )?.results,
+    ).toEqual([
+      { method: "dkim", result: "fail", properties: { "header.d": "example.com" } },
+      { method: "spf", result: "pass", properties: {} },
+    ]);
     // An unclosed comment or quote, or another authserv-id, reads nothing.
     expect(parseAuthenticationResults("mx.cloudflare.net; dkim=pass (open")).toBeNull();
     expect(parseAuthenticationResults('mx.cloudflare.net; dkim=pass header.d="open')).toBeNull();
@@ -199,5 +227,20 @@ describe("Cloudflare authentication results", () => {
     expect((await readMailPage(env, reader, "mail_synthetic-auth")).auth).toMatchObject({
       relayed: true,
     });
+  });
+
+  it("leaves the mail readable when its original cannot be read", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = {
+      get: () => Promise.reject(new Error("synthetic R2 outage")),
+      head: () => Promise.reject(new Error("synthetic R2 outage")),
+    } as unknown as R2Bucket;
+    expect(
+      await readMailAuth(failing, { source_kind: "email_routing", raw_key: "synthetic/auth/x" }),
+    ).toBeNull();
+    expect(error).toHaveBeenCalledWith(
+      JSON.stringify({ event: "mail_auth_read_failed", error: "Error" }),
+    );
+    error.mockRestore();
   });
 });

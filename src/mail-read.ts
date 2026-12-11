@@ -274,7 +274,7 @@ export async function readMail(
     return { ...data, authentication: await readMailAuth(env.MAIL_ARCHIVE, row) };
   if (format === "raw")
     return { ...data, raw: { file_uri: resourceUri(base, id, "raw"), inline: false } };
-  // Read beside the body.
+  // Read beside the body; it never rejects.
   const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
   const attachmentRows = row.attachments_json
     ? (JSON.parse(row.attachments_json) as Attachment[])
@@ -1154,6 +1154,8 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}`,
     id,
   );
+  // Read beside the body; it never rejects.
+  const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
   const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   const textParts = entries.filter((entry) => entry.representation === "mime-body-text-part");
   const attachments = entries
@@ -1191,7 +1193,7 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     } else body = { text: "", from: "text", truncated: false, omitted };
   }
   const html = extractionCurrent(row) && row.body_html_key !== null;
-  const auth = await readMailAuth(env.MAIL_ARCHIVE, row);
+  const auth = await authentication;
   return {
     ...summary(row),
     ...webFields(row),

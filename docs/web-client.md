@@ -473,17 +473,21 @@ Cloudflare's verdict over a check of fumi's own when offered both (15:19 UTC:
 reads it ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) rejected it
 as a gate, and [fumi's own DKIM check](dkim.md) serves owners).
 
-- **Which field.** Cloudflare does not remove an `Authentication-Results` field a
-  sender wrote, so the field is taken by position and fails closed: the original's
-  first field must be Cloudflare's `Received` (`by cloudflare-email.net`), and the
-  unbroken run of Cloudflare's own fields after it (`ARC-Seal`,
-  `ARC-Message-Signature`, `ARC-Authentication-Results`, `Received-SPF`,
-  `Authentication-Results`, `X-CF-Spamh-Score`) must hold exactly one
-  `Authentication-Results`, with the authserv-id `mx.cloudflare.net`. A sender's field
-  sits below the run (not read), or joins it right after Cloudflare's (two fields:
-  nothing is read), so a sender can hide the result but not replace it. A run the
-  64 KiB read cuts reads nothing. Anything else says "This mail holds no result from
-  Cloudflare." (`found: false`).
+- **Which field.** Cloudflare does not remove an `Authentication-Results` field a sender
+  wrote, so the field is taken by position and fails closed: the original's first field
+  must be Cloudflare's `Received` (`by cloudflare-email.net`), and the unbroken run of
+  Cloudflare's own fields after it (`ARC-Seal`, `ARC-Message-Signature`,
+  `ARC-Authentication-Results`, `Received-SPF`, `Authentication-Results`,
+  `X-CF-Spamh-Score`) must hold exactly one `Authentication-Results`, with the
+  authserv-id `mx.cloudflare.net`. A sender's field sits below the run (not read), or
+  joins it right after Cloudflare's (two fields: nothing is read), so a sender can hide
+  the result but not replace it. The field must not be the run's last (Cloudflare writes
+  `X-CF-Spamh-Score` after it): a sender's first line that starts with whitespace folds
+  into the field before it. A run the 64 KiB read cuts reads nothing, and so does an
+  original that cannot be read (the log has `mail_auth_read_failed`). The values inside
+  the field are Cloudflare's own: fumi trusts its quoting, as the owner chose to trust
+  its verdict. Anything else says "This mail holds no result from Cloudflare."
+  (`found: false`).
 - **What is kept.** The value is read as RFC 8601: folded lines joined, comments
   (nested, with `;` and `=` inside) dropped, quoted values unquoted. Only the `dkim`,
   `spf`, `dmarc` and `arc` results are kept, at most 16, each with its result word and

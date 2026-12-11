@@ -143,8 +143,10 @@ function domain(value: string): string | null {
  * when its authserv-id is Cloudflare's; null for any other or a value it cannot read.
  */
 export function parseAuthenticationResults(value: string): MailAuth | null {
-  const plain = withoutComments(value);
-  if (plain === null) return null;
+  const comments = withoutComments(value);
+  if (comments === null) return null;
+  // RFC 8601 allows whitespace around `=`; a quoted value keeps its own.
+  const plain = comments.replaceAll(/\s*=\s*/g, "=");
   const [authserv, ...resinfos] = split(plain, /;/);
   // authserv-id, optionally followed by a version.
   if (authserv?.split(/\s+/)[0]?.toLowerCase() !== CLOUDFLARE_AUTHSERV) return null;
@@ -192,19 +194,35 @@ export function cloudflareAuth(header: string, complete: boolean): MailAuth {
   if (run.some((field) => field.cut) || (run.length === rest.length && !complete)) return none;
   const found = run.filter((field) => field.name === "authentication-results");
   if (found.length !== 1) return none;
+  // A sender's first line that starts with whitespace folds into the field before it:
+  // the run's last field can carry the sender's text. Cloudflare writes its
+  // Authentication-Results before X-CF-Spamh-Score, so it is never last.
+  if (run.at(-1) === found[0]) return none;
   return parseAuthenticationResults(found[0]!.value) ?? none;
 }
 
 /**
  * Cloudflare's verdict on a live original (`email_routing`), read from its first
  * `MAIL_AUTH_HEADER_BYTES`; null for other sources (Gmail imports, mailbox exports:
- * their headers were written by other hosts) and while the original is missing.
+ * their headers were written by other hosts), while the original is missing and when
+ * it cannot be read.
  */
 export async function readMailAuth(
   bucket: R2Bucket,
   source: { source_kind: string; raw_key: string },
 ): Promise<MailAuth | null> {
   if (source.source_kind !== "email_routing") return null;
-  const prefix = await objectPrefix(bucket, source.raw_key, MAIL_AUTH_HEADER_BYTES);
-  return prefix && cloudflareAuth(prefix.text, !prefix.truncated);
+  try {
+    const prefix = await objectPrefix(bucket, source.raw_key, MAIL_AUTH_HEADER_BYTES);
+    return prefix && cloudflareAuth(prefix.text, !prefix.truncated);
+  } catch (error) {
+    // The mail reads without it; the log gets the error's name only.
+    console.error(
+      JSON.stringify({
+        event: "mail_auth_read_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return null;
+  }
 }
