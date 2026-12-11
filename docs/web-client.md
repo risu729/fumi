@@ -466,11 +466,16 @@ its subject, the sender's name (its address when it has none), which opens the
 [details](#details), the full time, the verification code with its copy button, the
 body (its
 [HTML](#mail-html) in a frame, or
-its text), and the attachments' names and sizes, each a link that downloads it. The
-window's title is the subject. The
-page reads any mail ID the MCP tools read, imported mail too; that mail has no code or
-outcome.
+its text), the attachments' names and sizes, each a link that downloads it, and at its
+foot the mail's ID with a copy button. The window's title is the subject. The page reads
+any mail ID the MCP tools read, imported mail too; that mail has no code or outcome.
 
+- **Mail ID.** The ID the MCP tools take (`mail_<uuid>`), in a monospace line at the
+  foot of the page, with a 44 px copy button like the code's, beside which "Copied mail
+  ID" shows for a moment (not the ID again, which would make the line wider than a
+  phone), so the owner can name the mail to Claude or a bot (owner, 2026-12-11 16:06
+  UTC: "claudeとかbotに伝えたり報告するために、メールのIDを表示して、コピー
+  ボタンとともに").
 - **Text.** Mail without an HTML part, and any mail after "Text only" (a button with a
   page icon, shown for mail with an HTML part), shows its text: the extraction's text
   part, or, for mail with only an HTML part, that part
@@ -552,7 +557,8 @@ outcome.
   `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer` and
   `Cache-Control: no-store`, so no browser shows it as a document.
 - **Hit targets.** Every link and button of the mail page is at least 44 × 44 CSS px
-  (the back arrow, "Text only", the code's copy button, the download buttons), and the
+  (the back arrow, "Text only", the code's and the ID's copy buttons, the download
+  buttons), and the
   screens test checks it at phone and laptop size. The owner found the download control
   too small and many hit targets wrong (2026-12-11 15:07 UTC: "DLボタン小さすぎるので
   なんとかして。他も当たり判定おかしい部分が多い"): the attachment rows were 28 px tall,
