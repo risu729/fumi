@@ -184,8 +184,14 @@ describe("web mail list", () => {
         "notified-rule",
         {
           state: "complete",
-          ruleId: "synthetic-alerts",
-          action: { state: "accepted", category: "security", evidence: "static_rule" },
+          // A notification's rule is the one on its lane.
+          ruleId: "synthetic-other",
+          action: {
+            state: "accepted",
+            ruleId: "synthetic-alerts",
+            category: "security",
+            evidence: "static_rule",
+          },
         },
         { ...none, result: "notified", by: "rule", rule: "synthetic-alerts", category: "security" },
       ],
@@ -204,9 +210,43 @@ describe("web mail list", () => {
           reason: "action_required",
         },
       ],
+      // A failure notification: its category repeats the evidence code.
+      [
+        "notified-failure",
+        {
+          state: "complete",
+          action: { state: "accepted", category: "owner_failed", evidence: "owner_failed" },
+        },
+        { ...none, result: "notified", reason: "owner_failed" },
+      ],
+      // The lane is settled before the job is restated.
+      [
+        "notified-early",
+        {
+          state: "waiting",
+          failureCode: "notification_pending",
+          action: { state: "accepted", category: "security", evidence: "model_security_alert" },
+        },
+        {
+          ...none,
+          result: "notified",
+          by: "model",
+          category: "security",
+          reason: "security_alert",
+        },
+      ],
       [
         "owner",
         { state: "complete", owner: { id: "synthetic-owner", state: "handled" } },
+        { ...none, result: "owner", owner: "synthetic-owner" },
+      ],
+      [
+        "owner-early",
+        {
+          state: "waiting",
+          failureCode: "owner_uncertain",
+          owner: { id: "synthetic-owner", state: "handled" },
+        },
         { ...none, result: "owner", owner: "synthetic-owner" },
       ],
       [
@@ -223,11 +263,20 @@ describe("web mail list", () => {
         { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-drop" },
         { ...none, result: "not_notified", by: "rule", rule: "synthetic-drop" },
       ],
-      // A job written before the rule was kept.
+      // The configuration's default, or a job written before the rule was kept.
       [
-        "ignored-old",
+        "ignored-default",
         { state: "ignored", failureCode: "static_rule" },
         { ...none, result: "not_notified", by: "rule" },
+      ],
+      [
+        "ignored-gate",
+        {
+          state: "ignored",
+          failureCode: "source_already_notified",
+          action: { state: "revoked", ruleId: "synthetic-alerts", category: "security" },
+        },
+        { ...none, result: "not_notified", reason: "source_already_notified" },
       ],
       [
         "held",
@@ -235,23 +284,57 @@ describe("web mail list", () => {
         { ...none, result: "held", reason: "body_not_supported" },
       ],
       [
+        "held-model",
+        { state: "held", failureCode: "model_uncertain" },
+        { ...none, result: "held", by: "model", reason: "uncertain" },
+      ],
+      [
         "pending",
         { state: "waiting", failureCode: "notification_pending", action: { state: "retry" } },
         { ...none, result: "pending", reason: "notification_pending" },
       ],
       [
+        "pending-owner",
+        {
+          state: "waiting",
+          failureCode: "owner_pending",
+          owner: { id: "synthetic-owner", state: "retry" },
+        },
+        { ...none, result: "pending", reason: "owner_pending" },
+      ],
+      [
         "failed",
         { state: "dead", failureCode: "notification_pending", action: { state: "rejected" } },
-        { ...none, result: "failed", reason: "notification_pending" },
+        { ...none, result: "failed" },
       ],
-      // The classifier's words are shown only when they are symbols.
+      [
+        "failed-owner",
+        { state: "dead", failureCode: "owner_failed" },
+        { ...none, result: "failed", reason: "owner_failed" },
+      ],
+      // The classifier's words, and any ID, are shown only when they are symbols.
       [
         "hostile",
         {
           state: "complete",
-          action: { state: "accepted", category: "<b>Category</b>", evidence: "model_<script>" },
+          action: {
+            state: "accepted",
+            ruleId: "<b>Rule</b>",
+            category: "<b>Category</b>",
+            evidence: "model_<script>",
+          },
         },
         { ...none, result: "notified", by: "model" },
+      ],
+      [
+        "hostile-rule",
+        { state: "ignored", failureCode: "static_rule", ruleId: "<b>Rule</b>" },
+        { ...none, result: "not_notified", by: "rule" },
+      ],
+      [
+        "hostile-owner",
+        { state: "complete", owner: { id: "<b>Owner</b>", state: "handled" } },
+        null,
       ],
       // Decided for other bytes than the catalog holds now.
       [
@@ -259,8 +342,13 @@ describe("web mail list", () => {
         { state: "complete", sourceSha256: "b".repeat(64), action: { state: "accepted" } },
         null,
       ],
-      // Complete without a notification or an owner says nothing.
+      // Complete without a notification or an owner that took it says nothing.
       ["bare", { state: "complete" }, null],
+      [
+        "bare-declined",
+        { state: "complete", owner: { id: "synthetic-owner", state: "not_applicable" } },
+        null,
+      ],
       ["none", null, null],
     ];
     for (const [index, [name, outcome]] of cases.entries()) {
@@ -293,6 +381,7 @@ describe("web mail list", () => {
         job_failure_code: null,
         job_rule_id: null,
         action_state: null,
+        action_rule_id: null,
         action_category: null,
         action_evidence: null,
         owner: null,

@@ -98,15 +98,15 @@ export async function insertManyMail(
     // Each has a job and a notification that was accepted.
     catalog
       .prepare(
-        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,rule_id,updated_at)
-         SELECT 'synthetic/'||(value->>'id'),?,0,1,'complete','synthetic-rule',0 FROM json_each(?) ORDER BY key`,
+        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
+         SELECT 'synthetic/'||(value->>'id'),?,0,1,'complete',0 FROM json_each(?) ORDER BY key`,
       )
       .bind(sha256, rows),
     catalog
       .prepare(
-        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
+        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
          SELECT value->>'id','synthetic/'||(value->>'id'),'action',1,1,?,0,'synthetic/manifest','synthetic-destination','{}',
-         '{"classification":{"category":"security","evidenceCode":"static_rule"}}',?,'[]','accepted',0,0
+         '{"classification":{"category":"security","evidenceCode":"static_rule"}}',?,'[]','synthetic-rule','accepted',0,0
          FROM json_each(?) ORDER BY key`,
       )
       .bind(sha256, sha256, rows),
@@ -117,11 +117,12 @@ export async function insertManyMail(
 export interface SyntheticOutcome {
   state: "waiting" | "complete" | "ignored" | "held" | "dead";
   failureCode?: string | null;
+  /** The rule kept on the job. */
   ruleId?: string | null;
   /** The SHA-256 the job was decided for, when it is not the original's. */
   sourceSha256?: string;
-  /** The notification's lane: its state and the classification in its payload. */
-  action?: { state: string; category?: unknown; evidence?: unknown };
+  /** The notification's lane: its state, its rule and the classification in its payload. */
+  action?: { state: string; ruleId?: string; category?: unknown; evidence?: unknown };
   /** An owner plugin's lane. */
   owner?: { id: string; state: string };
 }
@@ -131,11 +132,17 @@ export async function insertOutcome(
   outcome: SyntheticOutcome,
 ) {
   const sha256 = "a".repeat(64);
-  const lane = (name: string, target: string, state: string, payload: unknown) =>
+  const lane = (
+    name: string,
+    target: string,
+    state: string,
+    payload: unknown,
+    ruleId: string | null = null,
+  ) =>
     catalog
       .prepare(
-        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
-         VALUES(?,?,?,1,1,?,0,'synthetic/manifest',?,'{}',?,?,'[]',?,0,0)`,
+        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
+         VALUES(?,?,?,1,1,?,0,'synthetic/manifest',?,'{}',?,?,'[]',?,?,0,0)`,
       )
       .bind(
         `${rawKey}#${name}`,
@@ -145,6 +152,7 @@ export async function insertOutcome(
         target,
         JSON.stringify(payload),
         sha256,
+        ruleId,
         state,
       );
   await catalog.batch([
@@ -162,16 +170,22 @@ export async function insertOutcome(
       ),
     ...(outcome.action
       ? [
-          lane("action", "synthetic-destination", outcome.action.state, {
-            // What a notification grants of the mail stays in the payload.
-            input: { subject: "Synthetic granted subject" },
-            classification: {
-              outcome: "review",
-              category: outcome.action.category ?? null,
-              urgent: true,
-              evidenceCode: outcome.action.evidence ?? "static_rule",
+          lane(
+            "action",
+            "synthetic-destination",
+            outcome.action.state,
+            {
+              // What a notification grants of the mail stays in the payload.
+              input: { subject: "Synthetic granted subject" },
+              classification: {
+                outcome: "review",
+                category: outcome.action.category ?? null,
+                urgent: true,
+                evidenceCode: outcome.action.evidence ?? "static_rule",
+              },
             },
-          }),
+            outcome.action.ruleId,
+          ),
         ]
       : []),
     ...(outcome.owner

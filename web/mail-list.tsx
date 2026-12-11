@@ -29,13 +29,14 @@ function Outcome({ outcome }: { outcome: MailOutcome }) {
         : outcome.reason
           ? words(outcome.reason)
           : null;
-  const details = [outcome.category, decided].filter((part) => part !== null);
+  const details = [outcome.category === null ? null : words(outcome.category), decided].filter(
+    (part) => part !== null,
+  );
   const done = outcome.result === "notified" || outcome.result === "owner";
   return (
     <span className="min-w-0 shrink truncate">
       <span className={done ? "font-medium text-accent" : "font-medium"}>
-        {RESULTS[outcome.result]}
-        {outcome.owner ? ` ${outcome.owner}` : ""}
+        {outcome.owner ? `${RESULTS[outcome.result]} ${outcome.owner}` : RESULTS[outcome.result]}
       </span>
       {details.map((part) => ` · ${part}`).join("")}
     </span>

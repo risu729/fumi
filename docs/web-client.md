@@ -176,14 +176,17 @@ It is read with the row from the [routing dispatch](routing-dispatch.md)'s own r
 `routing_dispatch_outbox` (the notification) and an `owner:<plugin>` lane in state
 `handled`. `mailOutcome` in `src/web-mail.ts` turns them into `outcome`:
 
-| Job state | Lanes | `result` | Shown as |
-| --- | --- | --- | --- |
-| `complete` | `action` is `accepted` or `handled` | `notified` | "Notified", the category, who decided |
-| `complete` | an owner lane is `handled` | `owner` | "Handled by" and the plugin's ID |
-| `ignored` | | `not_notified` | "Not notified", who decided |
-| `held` | | `held` | "Held", who decided or why |
-| `waiting` | | `pending` | "Pending" and the job's code |
-| `dead` | | `failed` | "Failed" and the job's code |
+| What is recorded | `result` | Shown as |
+| --- | --- | --- |
+| the `action` lane is `accepted` or `handled` | `notified` | "Notified", the category, who decided |
+| otherwise an owner lane is `handled` | `owner` | "Handled by" and the plugin's ID |
+| otherwise the job is `ignored` | `not_notified` | "Not notified", who decided |
+| the job is `held` | `held` | "Held", who decided or why |
+| the job is `waiting` | `pending` | "Pending" and the job's code |
+| the job is `dead` | `failed` | "Failed" and the job's code, unless it is `notification_pending` |
+
+The lanes are read before the job's state: a receipt settles a lane at once, and the job
+is restated only on the next routing pass.
 
 - **Who decided** comes from the evidence code: the `action` lane's classification for
   a notification, the job's `failure_code` otherwise. `static_rule` is a rule (`by:
@@ -191,15 +194,18 @@ It is read with the row from the [routing dispatch](routing-dispatch.md)'s own r
   the code as `reason`, such as `policy_exclusion` or `action_required`), and any other
   code is shown as the reason in words (`received_before_cutoff`,
   `notification_not_configured`, `source_already_notified`).
-- **The rule.** The dispatch keeps the ID of the static rule that decided in
-  `routing_dispatch_jobs.rule_id` (migration 0035) from this change on. "rule" without
-  an ID means the configuration's default decided, or the job was written before the ID
-  was kept and no later routing pass has decided it again. A notification that was
-  already sent keeps its rule when a later revision restates the job
-  (`prior_routing_outcome`).
+- **The rule.** The dispatch keeps the ID of the static rule that decided (migration
+  0035, from this change on): on the `action` lane (`routing_dispatch_outbox.rule_id`)
+  for a notification, written with the payload that was built under that rule, and on
+  the job (`routing_dispatch_jobs.rule_id`) when the rule ended the routing without one.
+  "rule" without an ID means the configuration's default decided, or the row was
+  written before the ID was kept. A job that is decided again forgets its rule unless
+  a rule decides again; a lane keeps its rule as long as its payload.
 - **No outcome** (`outcome: null`, nothing shown): mail without a job (received before
   the dispatch existed, or not routed yet), a job decided for other bytes than the
   catalog holds now, and a `complete` job with neither lane.
+- **`by: "model"`** also covers a classifier step that gave no answer: "Held · model:
+  budget exhausted".
 - **Untrusted values.** The category and the evidence code pass through the
   classifier's answer. Each code, category, rule ID and plugin ID is shown only when it
   is a symbol (`^[a-z][a-z0-9_-]{0,63}$`); of a lane's payload only the classification
@@ -291,8 +297,9 @@ The text is English. Colours follow the system's light or dark setting
   its path, and no redirect to another host.
 - `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
   out, that a preview comes only from the current extraction of the live original, the
-  outcome of every job state (also a job for other bytes, an import sharing the ID, and
-  a classifier's words that are no symbols), the
+  outcome of every recorded state (also a lane settled before its job, a job for other
+  bytes, an import sharing the ID, and classifier's words and IDs that are no symbols),
+  the
   header fields of a mail without an extraction, one row per original, metadata of
   unexpected shapes, paging (also across mail of equal or missing times), refused
   positions, that the catalog rows read for a page do not grow with the catalog or with

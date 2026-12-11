@@ -46,9 +46,12 @@ export interface MailOutcome {
    * notification is still under way. `failed`: the notification was refused for good.
    */
   result: "notified" | "not_notified" | "owner" | "held" | "pending" | "failed";
-  /** Who decided: a static rule, the classifier, or neither of them. */
+  /**
+   * Where the outcome came from: a static rule, the classifier step (also when it gave
+   * no answer, such as `reason: "budget_exhausted"`), or neither of them.
+   */
   by: "rule" | "model" | null;
-  /** The ID of the deciding rule; null for the default and for jobs from before it was kept. */
+  /** The ID of the deciding rule; null for the default and for rows from before it was kept. */
   rule: string | null;
   /** The category a notification carries, such as `security`. */
   category: string | null;

@@ -43,23 +43,25 @@ function decidedBy(
     return { by: "model", rule: null, reason: symbol(code.slice("model_".length)) };
   return { by: null, rule: null, reason: symbol(code) };
 }
-/** Exported for its test: every job state and what the list says about it. */
+/** Exported for its test: what the dispatch recorded, and what the list says about it. */
 export function mailOutcome(row: RoutingRecord): MailOutcome | null {
   const none = { by: null, rule: null, category: null, owner: null, reason: null } as const;
-  const sent = row.action_state === "accepted" || row.action_state === "handled";
+  // The lanes say what left fumi, whatever the job says meanwhile: a job is restated
+  // only on the next routing pass after a receipt settles a lane.
+  if (row.action_state === "accepted" || row.action_state === "handled") {
+    const decided = decidedBy(row.action_evidence, row.action_rule_id);
+    const category = symbol(row.action_category);
+    return {
+      ...none,
+      result: "notified",
+      ...decided,
+      // A failure notification's category repeats its evidence code.
+      category: category === decided.reason ? null : category,
+    };
+  }
+  const owner = symbol(row.owner);
+  if (owner) return { ...none, result: "owner", owner };
   switch (row.state) {
-    case "complete": {
-      // A job is complete when its notification was accepted or an owner took the mail.
-      if (sent)
-        return {
-          ...none,
-          result: "notified",
-          ...decidedBy(row.action_evidence, row.job_rule_id),
-          category: symbol(row.action_category),
-        };
-      const owner = symbol(row.owner);
-      return owner ? { ...none, result: "owner", owner } : null;
-    }
     case "ignored":
       return {
         ...none,
@@ -71,8 +73,15 @@ export function mailOutcome(row: RoutingRecord): MailOutcome | null {
     case "waiting":
       return { ...none, result: "pending", reason: symbol(row.job_failure_code) };
     case "dead":
-      return { ...none, result: "failed", reason: symbol(row.job_failure_code) };
+      // A notification refused for good still carries the code of its last wait.
+      return {
+        ...none,
+        result: "failed",
+        reason:
+          row.job_failure_code === "notification_pending" ? null : symbol(row.job_failure_code),
+      };
     default:
+      // `complete` with neither lane, or a state this code does not know.
       return null;
   }
 }

@@ -107,7 +107,7 @@ const written = [
 // What the routing dispatch recorded for the newest mails; the rest were left out by
 // the classifier.
 const outcomes = [
-  { state: "complete", ruleId: "synthetic-sign-in", action: ["security", "static_rule"] },
+  { state: "complete", action: ["security", "static_rule", "synthetic-sign-in"] },
   { state: "complete", action: ["schedule", "model_action_required"] },
   { state: "ignored", failureCode: "model_policy_exclusion" },
   { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-shop-receipts" },
@@ -167,15 +167,16 @@ async function insertMail(id, receivedAt, [name, to, subject, preview], outcome)
               "action",
               "accepted",
               { classification: { category: outcome.action[0], evidenceCode: outcome.action[1] } },
+              outcome.action[2] ?? null,
             ],
-            outcome.owner && [`owner:${outcome.owner}`, "handled", {}],
+            outcome.owner && [`owner:${outcome.owner}`, "handled", {}, null],
           ]
             .filter(Boolean)
-            .map(([lane, state, payload]) =>
+            .map(([lane, state, payload, ruleId]) =>
               catalog
                 .prepare(
-                  `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
-                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,0,0)`,
+                  `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
+                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,0,0)`,
                 )
                 .bind(
                   `${id}#${lane}`,
@@ -184,6 +185,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview], outcome)
                   "a".repeat(64),
                   JSON.stringify(payload),
                   "a".repeat(64),
+                  ruleId,
                   state,
                 ),
             ),

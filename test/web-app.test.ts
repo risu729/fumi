@@ -172,9 +172,32 @@ describe("web client", () => {
     });
     await insertOutcome(env.MAIL_CATALOG, plain, {
       state: "complete",
-      ruleId: "synthetic-alerts",
-      action: { state: "accepted", category: "security", evidence: "static_rule" },
+      action: {
+        state: "accepted",
+        ruleId: "synthetic-alerts",
+        category: "security",
+        evidence: "static_rule",
+      },
     });
+    // One mail for each other wording of the outcome line.
+    const outcomes: Parameters<typeof insertOutcome>[2][] = [
+      { state: "complete", owner: { id: "synthetic-owner", state: "handled" } },
+      { state: "held", failureCode: "body_not_supported" },
+      { state: "ignored", failureCode: "static_rule" },
+      { state: "ignored", failureCode: "model_policy_exclusion" },
+      { state: "waiting", failureCode: "notification_pending" },
+      { state: "dead", failureCode: "notification_pending" },
+    ];
+    for (const [index, outcome] of outcomes.entries())
+      // oxlint-disable-next-line no-await-in-loop -- A handful of rows in a fixed order.
+      await insertOutcome(
+        env.MAIL_CATALOG,
+        // oxlint-disable-next-line no-await-in-loop -- As above.
+        await insertMail(env.MAIL_CATALOG, `synthetic-outcome-${index}`, {
+          receivedAt: `2026-12-11T05:0${index}:00.000Z`,
+        }),
+        outcome,
+      );
     const { response, text } = await send("/", { as: "reader" });
     expect(response.status).toBe(200);
     const nonce = /'nonce-([^']+)'/.exec(response.headers.get("content-security-policy")!)![1];
@@ -193,6 +216,12 @@ describe("web client", () => {
       "Newest first",
       // What fumi did with the mail, as one line of the row.
       "Notified</span> · security · rule synthetic-alerts",
+      "Handled by synthetic-owner</span></span>",
+      "Held</span> · body not supported</span>",
+      "Not notified</span> · rule</span>",
+      "Not notified</span> · model: policy exclusion</span>",
+      "Pending</span> · notification pending</span>",
+      "Failed</span></span>",
     ])
       expect(text).toContain(shown);
     // The request carries no time zone here, so times are UTC.
