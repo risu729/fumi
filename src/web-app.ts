@@ -62,7 +62,7 @@ export async function handleWeb(
       // redirect to one (the assets binding answers an encoded spelling with 307) is
       // not such a file.
       "Cache-Control":
-        pathname.startsWith("/assets/") && (file.status === 200 || file.status === 304)
+        pathname.startsWith("/assets/") && (file.ok || file.status === 304)
           ? "private, max-age=31536000, immutable"
           : "no-cache",
     });

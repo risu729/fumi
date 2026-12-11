@@ -2,11 +2,13 @@
 // notification names. It has no fetch handler and stores nothing (ADR 0013).
 
 // Only a page on this origin can be opened. The URL parser decides, as the browser will:
-// "//host" and "/\host" both name another origin.
+// "//host" and "/\host" both name another origin, and a blob: URL made here has this
+// origin without being a page.
 function pageOnThisOrigin(path) {
   try {
     const url = new URL(typeof path === "string" ? path : "/", self.location.origin);
-    if (url.origin === self.location.origin) return url.href;
+    if (url.origin === self.location.origin && url.protocol === self.location.protocol)
+      return url.href;
   } catch {
     // Not a URL: open the first page.
   }
@@ -36,17 +38,15 @@ self.addEventListener("notificationclick", (event) => {
   const page = pageOnThisOrigin(event.notification.data?.page);
   event.waitUntil(
     (async () => {
-      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
-      if (open) {
-        try {
-          await open.navigate(page);
-          return await open.focus();
-        } catch {
-          // A window this worker does not control yet cannot be navigated.
-        }
+      // Only windows this worker controls: it cannot navigate another one.
+      const [open] = await self.clients.matchAll({ type: "window" });
+      if (!open) return self.clients.openWindow(page);
+      try {
+        await open.navigate(page);
+      } catch {
+        return self.clients.openWindow(page);
       }
-      return self.clients.openWindow(page);
+      return open.focus();
     })(),
   );
 });

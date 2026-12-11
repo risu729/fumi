@@ -129,6 +129,8 @@ describe("web client", () => {
     expect(text).not.toContain("<img/src=x");
     expect(text).not.toContain("<script>alert(2)");
     expect(text).toContain("Signed in as");
+    // One tag for each colour scheme.
+    expect(text.match(/<meta name="theme-color"/g)).toHaveLength(2);
     expect(text).toContain("user:x&quot;&#x27;&lt;img/src=x/onerror=alert(1)&gt;");
 
     const again = await send("/", { as: "reader" });
@@ -231,7 +233,7 @@ describe("web client", () => {
     expect((await send(`/api/%77eb/fn/${id}`, { as: "reader", headers: scriptCall })).text).toBe(
       '{"error":{"code":"not_found"}}',
     );
-    // HEAD passes the page's method check; Start must not run the function for it.
+    // HEAD passes the page's method check; Start does not run a function for it.
     const head = await send(spellings[0]!, { as: "reader", headers: scriptCall, method: "HEAD" });
     expect(head.response.status).toBe(405);
   });

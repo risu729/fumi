@@ -2,8 +2,7 @@ import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/r
 import { scriptCallRefusal } from "./script-call.ts";
 
 // A file named start.ts replaces Start's defaults, so its check that a server function
-// call comes from this origin is listed here. src/web-app.ts checks the same requests
-// before Start sees them.
+// call comes from this origin is listed here.
 const sameOriginCalls = createCsrfMiddleware({ filter: (ctx) => ctx.handlerType === "serverFn" });
 
 // The header check for everything Start runs as a server function, whatever spelling of

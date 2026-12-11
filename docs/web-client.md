@@ -44,13 +44,15 @@ to the web client:
 Start decodes a path before it looks for a server function, so `/%61pi/web/fn/…` is a
 page path in this table and a server function to Start. `web/start.ts` therefore applies
 the same method and header check (`web/script-call.ts`) to everything Start runs as a
-server function; such a request gets `403` or `405` from Start. A spelling that still
-begins with `/api/`, such as `/api/%77eb/fn/…`, is an API path: `404 not_found`.
+server function: under such a spelling too, only a script's call is answered, and any
+other request gets `403` or `405` from Start. A spelling that still begins with `/api/`,
+such as `/api/%77eb/fn/…`, is an API path: `404 not_found`.
 
 Some spellings are redirected, always to a path on this origin (`test/artifact.mjs`
-checks it): the `ASSETS` binding answers `//sw.js` with `307` to `/sw.js`, and Start
-answers a trailing slash with `307` and a doubled leading slash with `308` to the plain
-path. A redirect under `/assets/` gets `Cache-Control: no-cache`, not the long lifetime.
+checks the origin): the `ASSETS` binding answers `//sw.js` with `307` to `/sw.js`, and
+Start answers a trailing slash with `307` and a doubled leading slash with `308` to the
+plain path. A redirect from the `ASSETS` binding under `/assets/` gets
+`Cache-Control: no-cache`, not the long lifetime; Start's redirects get `no-store`.
 
 Every answer has `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 The Worker runs before the files (`assets.runWorkerFirst` in `cloudflare.config.ts`), so
@@ -83,8 +85,8 @@ own same-origin check for server functions, the header check above, and adds
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
 `body` and `path`) and `notificationclick` (opens that path if the URL parser places it
-on fumi's own origin, otherwise `/`; in an open fumi window when the worker controls
-one, otherwise in a new one). It has no `fetch` handler and stores nothing.
+on fumi's own origin, otherwise `/`; in a window the worker controls when there is one,
+otherwise in a new one). It has no `fetch` handler and stores nothing.
 
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch.

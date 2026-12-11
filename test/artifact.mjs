@@ -644,6 +644,13 @@ try {
       },
     ),
   );
+  // Another spelling of a hashed file is a redirect to it, without the file's lifetime.
+  const script = named.find((path) => path.endsWith(".js"));
+  const respelled = await signedIn(script.replace("/assets/", "/assets//"));
+  assert.equal(respelled.status, 307);
+  assert.equal(respelled.headers.get("location"), script);
+  assert.equal(respelled.headers.get("cache-control"), "no-cache");
+  await respelled.arrayBuffer();
   console.log("Web client pages, files and server function checks on the built artifact: passed");
 } finally {
   await webRuntime.dispose();

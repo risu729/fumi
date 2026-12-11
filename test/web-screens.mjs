@@ -81,6 +81,20 @@ async function visit(size, colorScheme) {
     return new URL(registration.active.scriptURL).pathname;
   });
   assert.equal(registered, "/sw.js", name);
+  // The worker opens only pages of this origin, whatever path a push names.
+  const [serviceWorker] = context.serviceWorkers();
+  const pages = await serviceWorker.evaluate(() =>
+    [
+      "/m/1",
+      "//evil.example/x",
+      "/\\evil.example",
+      "https://evil.example/",
+      "javascript:alert(1)",
+      `blob:${self.location.origin}/synthetic`,
+      undefined,
+    ].map((path) => new URL(pageOnThisOrigin(path)).pathname),
+  );
+  assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
   const sideways = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth,
   );
