@@ -206,10 +206,12 @@ establish production delivery.
       durable decline of a controlled no-code message are verified. Repeat-receipt
       verification and real end-to-end OTP acceptance remain unverified. See
       [owner status](plugins.md#kogane-implementation-and-adoption-status).
-- [ ] Route V Point code mail through fumi instead of Kogane's direct route (owner,
-      2026-12-11 03:33 UTC). Owner offers at ingress
-      ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)) come first; then the
-      Email Routing cutover, after the owner's OK, and the first handled offer.
+- [x] Route V Point code mail through fumi instead of Kogane's direct route (owner,
+      2026-12-11 03:33 UTC): owner offers at ingress
+      ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)), the Email Routing
+      cutover (owner OK 2026-12-11 04:46 UTC) and handled offers, measured in
+      [owner status](plugins.md#kogane-implementation-and-adoption-status). The
+      backlog latency check is still open.
 - [ ] Offer sign-in codes and links to Pateat as a second exclusive owner
       ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), owner 2026-12-11
       04:38 UTC), in this order: named RPC owner bindings; `channel`, SMS offers and
