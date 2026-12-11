@@ -110,6 +110,7 @@ Routing:
 - [Routing shadow](routing-shadow.md)
 - [Routing policy and notification context](routing-policy.md)
 - [Routing dispatch](routing-dispatch.md)
+- [DKIM verification](dkim.md)
 - [Owner-maintained plugins](plugins.md)
 
 Evaluations and research snapshots:
