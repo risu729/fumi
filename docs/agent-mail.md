@@ -94,7 +94,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `get_profile` | Scopes, sender addresses/domains, limits and coverage; with `sms:read`, `sms.last_received_at` |
 | `search_emails`, `search_email_ids` | Archived mail and the caller's own [sent mail](#searching-sent-mail); bounded pages, opaque continuation token, one result per [copy group](copy-grouping.md) unless `expand_copies` |
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations |
-| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from) and `envelope_from` (the SMTP envelope sender) in full and metadata, see [web client: authentication](web-client.md#authentication) |
+| `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from) and `envelope_from` (the SMTP envelope sender) in full and metadata, see [web client: authentication](web-client.md#authentication); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation) |
 | `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies` |
 | `read_attachment` | Parent message plus attachment ID; authenticated download |
 | `preview_email` | Validate without sending |
@@ -324,6 +324,21 @@ Evidence, 2026-11-23 00:59 UTC, synthetic local D1 with 2,004 sources: a two-mes
 live thread read 8,045 rows before these indexes and 44 after; a two-message Gmail
 thread read 8,074 and 73. Before, each message read scanned every source for its
 external ID and the thread query scanned every source of its kind.
+
+### Conversation
+
+The owner asked on 2026-12-11 at 15:33 UTC that MCP reads also return a mail's replies
+and related mail. `read_email` in `full` and `metadata` carries `conversation`: the web
+client's [conversation](web-client.md#conversation) of the `mail_` or `sent_` message
+without the message itself, oldest first, as
+`{ messages: [{ id, at, from, to, subject }], truncated }`. `from` is a mail's sender
+address, `to` a send's first To address (in address order); the other is null. Sends
+are this principal's only. `truncated` says only part may be listed (the limits of the
+web client's walk). It is null when the message has no conversation to read or the
+read failed (logged as `mcp_conversation_failed`); the message itself is returned
+either way. `batch_read_email`, `minimal` and `raw` carry none, and
+`read_email_thread` keeps its own rules above. Links are the senders' header claims:
+they never prove that mails belong together or grant access.
 
 ## Attachment limits
 

@@ -259,6 +259,14 @@ const messageOutput = v.looseObject({
   ),
   content_truncated: v.optional(v.boolean()),
   extraction_file_uri: v.optional(v.string()),
+  conversation: v.optional(
+    v.nullable(
+      v.looseObject({
+        messages: v.array(v.looseObject({ id: identifier, at: v.nullable(v.string()) })),
+        truncated: v.boolean(),
+      }),
+    ),
+  ),
 });
 const searchOutput = v.looseObject({
   emails: v.array(v.looseObject({ id: identifier })),
