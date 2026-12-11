@@ -147,7 +147,7 @@ describe("sign-in links (ADR 0014)", () => {
     ["a link without a token", "https://app.example.com/login"],
     ["a short token", "https://app.example.com/login/Ab12Cd34"],
     ["a token of letters only", "https://app.example.com/login/abcdefghijklmnopqrstu"],
-    ["a token only in the fragment", `https://app.example.com/login#${token}`],
+    ["a fragment token of letters only", "https://app.example.com/login#abcdefghijklmnopqrstu"],
     ["plain http", `http://app.example.com/login/${token}`],
     ["a port", `https://app.example.com:8443/login/${token}`],
     ["a private address", `https://10.0.0.1/login/${token}`],
@@ -155,6 +155,44 @@ describe("sign-in links (ADR 0014)", () => {
     ["an overlong URL", `https://app.example.com/login/${token}?p=${"a".repeat(2048)}`],
   ])("refuses %s", (_label, url) => {
     expect(html(`<a href="${url}">Sign in</a>`)).toEqual([]);
+  });
+  it("keeps a fragment that holds the only token, and reads it for exclusion words", () => {
+    // As claude.ai's magic links: `/magic-link#<32 hex>:<20 hex>`.
+    const url = `https://app.example.com/magic-link#${token}:${otherToken}`;
+    expect(html(`<a href="${url}">Sign in</a>`)).toEqual([{ url, host: "app.example.com" }]);
+    expect(
+      html(`<a href="https://app.example.com/magic-link?client=web#${token}">Sign in</a>`),
+    ).toEqual([
+      { url: `https://app.example.com/magic-link?client=web#${token}`, host: "app.example.com" },
+    ]);
+    expect(html(`<a href="https://app.example.com/magic-link#deny-${token}">Sign in</a>`)).toEqual(
+      [],
+    );
+    // A token in the path or query: the fragment is dropped, as before.
+    expect(html(`<a href="https://app.example.com/l/${token}#${otherToken}">Sign in</a>`)).toEqual([
+      { url: `https://app.example.com/l/${token}`, host: "app.example.com" },
+    ]);
+    // Another occurrence of the same path refuses it, whatever its fragment.
+    expect(
+      html(
+        `<a href="${url}">Sign in</a><a href="https://app.example.com/magic-link#${otherToken}">Not me</a>`,
+      ),
+    ).toEqual([]);
+    // So does one without a token: it shares the key.
+    for (const other of ["", "#x"])
+      expect(
+        html(
+          `<a href="${url}">Sign in</a><a href="https://app.example.com/magic-link${other}">This wasn't me</a>`,
+        ),
+      ).toEqual([]);
+    expect(
+      extractSignInLinks("Sign in", {
+        html: `<a href="${url}">Sign in</a>`,
+        text: "Not you? https://app.example.com/magic-link",
+      }),
+    ).toEqual([]);
+    // Only the URL as written: `##<token>` would be offered as `#<token>`.
+    expect(html(`<a href="https://app.example.com/magic-link##${token}">Sign in</a>`)).toEqual([]);
   });
   it("needs a sign-in label besides the token", () => {
     expect(html(`<a href="https://app.example.com/view/${token}">Open the app</a>`)).toEqual([]);
@@ -354,12 +392,47 @@ describe("sign-in links (ADR 0014)", () => {
     expect(html(`<p><a href="${url}">Sign in</a> to reset your password.</p>`)).toEqual([]);
     expect(html(`<p><a href="${url}">Sign in</a> if this wasn&rsquo;t you</p>`)).toEqual([]);
     expect(html(`<p>Fr&shyeeze it: <a href="${url}">sign in</a></p>`)).toEqual([]);
-    // A false refusal, on the safe side.
+  });
+  it.each([
+    `<p>If you didn't request this, ignore this mail.</p><p><a href="URL">Sign in</a></p>`,
+    `<p><a href="URL">Sign in</a></p><p>If you didn&rsquo;t request this email, you can safely ignore it.</p>`,
+    `<p><a href="URL">Sign in</a></p><p>If you did not try to sign in to Example.com, please disregard this email.</p>`,
+    `<p>お心当たりがない場合は、このメールを破棄してください。</p><a href="URL">ログイン</a>`,
+    `<p>身に覚えのない場合は、お手数ですが本メールを削除してください。</p><a href="URL">ログイン</a>`,
+  ])("lets the notice to ignore an unrequested mail stand beside a link: %s", (layout) => {
+    const url = `https://app.example.com/login/${token}`;
+    expect(html(layout.replace("URL", url))).toEqual([{ url, host: "app.example.com" }]);
+  });
+  it.each([
+    `<p>If you didn't request this, reset your password.</p><p><a href="URL">Sign in</a></p>`,
+    `<p>If you didn't request this, ignore it and lock your account.</p><a href="URL">Sign in</a>`,
+    `<p>If you didn't request this, ignore this. Not you? <a href="URL">Sign in</a></p>`,
+    `<p>If you didn't request this, <a href="URL">sign in</a></p>`,
+    `<p>If you didn't make this request, contact us.</p><a href="URL">Sign in</a>`,
+    `<p>心当たりがない場合は、パスワードを変更してください。</p><a href="URL">ログイン</a>`,
+    `<p>If you didn't try to sign in to Reset-Password-Freeze, ignore it.</p><a href="URL">Sign in</a>`,
+    `<p>If you didn't try to sign in to this-was-not-me-report, ignore this email.</p><a href="URL">Sign in</a>`,
+    `<p>If you didn't try to sign in to パスワードをリセット, ignore it.</p><a href="URL">Sign in</a>`,
+    // Look-alike letters with a combining mark, which NFKC would merge into a letter the
+    // homoglyph map does not list.
+    `<p>Change your pass\u0077\u03bf\u0301rd: <a href="URL">Sign in</a></p>`,
+    `<p>Lo\u0441\u043a\u0301 your account: <a href="URL">Sign in</a></p>`,
+    `<p>If you didn't request this, ignore it. Rep\u043e\u0308rt it: <a href="URL">Sign in</a></p>`,
+  ])("still refuses a link beside any other identity wording: %s", (layout) => {
+    expect(html(layout.replace("URL", `https://app.example.com/login/${token}`))).toEqual([]);
+  });
+  it("offers a secure link mail (subject without a sign-in word)", () => {
+    const url = `https://app.example.com/magic-link#${token}:${otherToken}`;
     expect(
-      html(
-        `<p>If you didn't request this, ignore this mail.</p><p><a href="${url}">Sign in</a></p>`,
-      ),
-    ).toEqual([]);
+      extractSignInLinks("Your secure link to Example is here | 2026-12-12 00:54:27", {
+        text: null,
+        html:
+          "<h1>Sign in to Example</h1><p>Click the button below to finish signing in. This link" +
+          ` expires in 10 minutes.</p><table><tr><td><a href="${url}">Sign in</a></td></tr></table>` +
+          "<p>If you didn&#39;t request this email, you can safely ignore it.</p>" +
+          '<p>Need a hand? Contact <a href="https://example.com/help">Example Support</a>.</p>',
+      }),
+    ).toEqual([{ url, host: "app.example.com" }]);
   });
   it("lets a text occurrence refuse a hyperlinked URL but not qualify it", () => {
     const url = `https://app.example.com/login/${token}`;

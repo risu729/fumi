@@ -230,3 +230,30 @@ Accepted by the owner at 12:29 UTC in
 in the dispatch artifact and its manifest alone decides what it is offered. Where this
 ADR says a field is offered to an owner "whose manifest, adoption and owner entry grant
 them", read "whose manifest lists them" for an owner named once under ADR 0015.
+
+## Amendment 2026-12-11: secure-link subjects, fragment tokens and the ignore notice
+
+Accepted by the owner at 16:18 UTC ("そうね、まず直して", "yes, fix it first"), after
+being told that no Anthropic sign-in link was ever found: the stricter rule above
+refused every one of them three times over. Over the live mail of 2026-11-11 to
+2026-12-11 the mail from `mail.anthropic.com` with the subject "Your secure link to
+Claude is here" (and "… to the Claude Console …") carried 10 magic links, more than all
+other senders together. The rule changes, still with fixed rules and no model:
+
+- **Subject.** `secure link` counts as sign-in wording.
+- **Fragment token.** A URL whose token is only in its fragment, such as
+  `https://claude.ai/magic-link#<32 hex>:<20 hex>`, has that token, and the offered URL
+  keeps the fragment: the page reads it in the browser, so the link does not work
+  without it. The fragment is then read for exclusion words with the path and query. A
+  URL with a token in its path or query still loses its fragment.
+- **The ignore notice.** "If you didn't request this email, you can safely ignore it."
+  and `お心当たりがない場合は、このメールを破棄してください。` no longer refuse the link
+  beside them. Only the whole notice is taken out of the text around a link, and only
+  when it says to ignore, disregard or delete the mail itself; "If you didn't request
+  this, reset your password", "Not you?" or "If you didn't try to sign in, [Sign in]"
+  still refuse it.
+
+Measured with an approximation of the rule over the 557 live mails of the period whose
+subject has sign-in, link or code wording: 7 mails offered a link before, 17 after (the
+10 Anthropic mails added, links to `claude.ai` and `platform.claude.com`), and no other
+link. See [sign-in links](../sign-in-links.md).

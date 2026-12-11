@@ -22,8 +22,8 @@ stricter than decision 6 of the ADR as accepted; see its
 [amendment](adr/0014-offer-sign-in-codes-and-links-to-pateat.md#amendment-2026-12-11-a-stricter-sign-in-link-rule-agent).
 
 1. **Subject.** The subject (NFKC) has `sign in`, `sign-in`, `signin`, `log in`,
-   `log-in`, `login`, `ログイン`, `サインイン`, `magic link`, `verification`, `認証`,
-   `code` or `コード`. Otherwise the mail has no sign-in links.
+   `log-in`, `login`, `ログイン`, `サインイン`, `magic link`, `secure link`,
+   `verification`, `認証`, `code` or `コード`. Otherwise the mail has no sign-in links.
 2. **Not another device's sign-in.** A link that approves a sign-in started on another
    device or browser looks exactly like a magic link: same label, same kind of path. So
    no cross-device stem may appear in the subject, the text of the HTML part (with the
@@ -39,8 +39,10 @@ stricter than decision 6 of the ADR as accepted; see its
    [link downloads](link-downloads.md)): `https:`, no port other than 443, a host that
    the link policy's `isBlockedHostname` accepts, and at most 2,048 characters.
 4. **Token.** A percent-decoded path segment or query value has a run of 16 or more
-   letters, digits, `-` and `_` with both letters and digits. A token only in the
-   fragment is dropped with the fragment.
+   letters, digits, `-` and `_` with both letters and digits. When neither has one, the
+   percent-decoded fragment may (`https://claude.ai/magic-link#<32 hex>:<20 hex>`): the
+   offered URL then keeps its fragment, which rule 6 reads with the path and query.
+   Otherwise the fragment is dropped.
 5. **Sign-in label.** Each label is trimmed (NFKC, lowercase, and spaces, arrows,
    dashes, colons, `!`, `.` and `。` removed from both ends). One label is exactly a
    sign-in phrase: `sign in`, `log in`, `sign in now`, `log in now`, `use this link`,
@@ -81,15 +83,22 @@ stricter than decision 6 of the ADR as accepted; see its
      a semicolon removed (`Fr&shyeeze` reads "Freeze"), and with each named reference
      read as its first letter (`&eacute;` as `e`, `&fopf;` as `f`). A bidirectional
      control character counts as excluded.
-   - So "If you didn't request this, ignore this mail." right above a "Sign in" button
-     refuses it. That is a false refusal, on the safe side.
+   - The notice to ignore an unrequested mail is taken out of the text around a link
+     first (`IGNORE_NOTICES`): "If you didn't request this email, you can safely ignore
+     it.", "If you did not try to sign in to Example.com, please disregard this email.",
+     `お心当たりがない場合は、このメールを破棄してください。` (owner, 2026-12-11 16:18
+     UTC). Only the whole notice goes, and only when it says to ignore, disregard or
+     delete the mail itself: "If you didn't request this, reset your password" or "If
+     you didn't request this, [Sign in]" still refuse the link.
    - A random token spells a stem only rarely (about 0.1% of 32-character tokens); such
      a link is then not offered.
-7. **Occurrences.** A URL is offered when one of its occurrences passes rules 3 to 6
-   and none is excluded by rule 6. Rule 6 is applied to every occurrence with a token,
-   offerable or not, and occurrences are matched by hostname without a trailing dot and
-   percent-decoded, lowercased path (without trailing slashes) and query, whatever the
-   scheme and port, so another spelling of an excluded URL is excluded too. A URL that
+7. **Occurrences.** A URL is offered when one of its occurrences passes rules 3 to 6 and
+   none is excluded by rule 6. Rule 6 is applied to every occurrence, offerable or not
+   and with a token or not, and occurrences are matched by hostname without a trailing
+   dot and percent-decoded, lowercased path (without trailing slashes) and query,
+   whatever the scheme, port and fragment, so another spelling of an excluded URL is
+   excluded too: "This wasn't me" on `/magic-link` refuses `/magic-link#<token>`. A kept
+   fragment must read back exactly as written (`##<token>` is not offered). A URL that
    appears as an HTML hyperlink qualifies by its hyperlinks only; its occurrences in the
    text part can still exclude it.
 8. **Limits.** At most three links, in the order they first appear (HTML hyperlinks
@@ -125,6 +134,15 @@ Links come from mail only. An SMS sender is unauthenticated, so there is no doma
 check a link against.
 
 ## Evaluation
+
+After the secure-link, fragment and notice changes (2026-12-11, owner 16:18 UTC), over
+the live mail of 2026-11-11 to 2026-12-11 whose subject has sign-in, link or code
+wording (557 mails), an approximation of the rule offers links in 17 mails: the 6 below,
+one more Cloudflare Access mail of 2026-12-11, and 10 Anthropic magic links
+(`claude.ai/magic-link#…`, `platform.claude.com/magic-link#…`, subject "Your secure link
+to Claude is here"), which every earlier version refused, and no other link.
+
+Before those changes:
 
 Over the live mail of 2026-11-11 to 2026-12-11 whose subject passes rule 1 (521 of 2,361
 mails), evaluated on 2026-12-11 after each review. The final rule offers 6 genuine

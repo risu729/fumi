@@ -17,7 +17,8 @@ import { htmlAnchors, htmlText, normalizeLinkUrl, textLinks } from "./link-extra
 import { ACTION_STEMS, isBlockedHostname, percentDecodeRepeatedly } from "./link-policy.ts";
 
 export interface SignInLink {
-  /** Absolute https URL without userinfo or fragment. */
+  /** Absolute https URL without userinfo, and without its fragment unless the fragment
+   * holds the only token (`https://claude.ai/magic-link#<token>`). */
   url: string;
   /** Its hostname without a trailing dot, for an owner that opens only links of the
    * sender's site. */
@@ -41,9 +42,10 @@ export const SIGN_IN_LINK_LIMITS = {
   bodyCharacters: 512 * 1024,
 } as const;
 
-/** The subject must have sign-in or code wording. */
+/** The subject must have sign-in, link or code wording ("Your secure link to Claude is
+ * here" names neither a sign-in nor a code). */
 const SUBJECT =
-  /sign ?-?in|log ?-?in|ログイン|サインイン|magic link|verification|認証|code|コード/iu;
+  /sign ?-?in|log ?-?in|ログイン|サインイン|magic link|secure link|verification|認証|code|コード/iu;
 /** The whole label, after `labelForm`, is a sign-in phrase. */
 const SIGN_IN_LABEL =
   /^(?:sign ?-?in|log ?-?in|sign in now|log in now|use this link|ログイン|サインイン|ログインする|サインインする|ログインはこちら|こちらからログイン)$/u;
@@ -220,6 +222,44 @@ export const SIGN_IN_CROSS_DEVICE_STEMS = [
 ] as const;
 const ALL_STEMS = [...SIGN_IN_ACTION_STEMS, ...SIGN_IN_IDENTITY_STEMS];
 
+/**
+ * The notice nearly every sign-in mail carries, which says to ignore the mail when the
+ * reader did not ask for it: "If you didn't request this email, you can safely ignore
+ * it." and 「お心当たりがない場合は、このメールを破棄してください。」. Its "didn't" and
+ * 「心当たり」 are identity stems, so it refused the link beside it. Only the whole
+ * notice is taken out of the text around a link, and only when the action it names is
+ * to ignore, disregard or delete the mail itself: "If you didn't request this, reset
+ * your password" or "If you didn't try to sign in, [Sign in]" still refuse the link.
+ */
+const APOSTROPHE = String.raw`(?:[''ʼ]|&rsquo;|&#0*39;|&#x0*27;)`;
+const IGNORE_NOTICES = [
+  new RegExp(
+    String.raw`\bif\s+you\s+(?:didn${APOSTROPHE}?t|did\s+not)\s+(?:request|ask\s+for|make|initiate|try\s+to\s+(?:sign|log)\s*in(?:\s+to\s+([\p{L}\p{N}]+(?:[.-][\p{L}\p{N}]+){0,5}))?)` +
+      String.raw`(?:\s+(?:this|it|that))?(?:\s+(?:email|e-mail|mail|message|link|request|code|sign-in|login))?` +
+      String.raw`[,;]?\s+(?:then\s+)?(?:you\s+can\s+|please\s+)?(?:safely\s+)?(?:just\s+)?(?:ignore|disregard|delete)` +
+      String.raw`\s+(?:it|this|this\s+(?:email|e-mail|mail|message|link))` +
+      String.raw`(?:\s+and\s+no\s+(?:further\s+)?action\s+is\s+(?:needed|required))?(?=$|[\s.!])`,
+    "giu",
+  ),
+  /(?:お?心当たり|身に覚え)(?:が|の)(?:ない|ありません|ございません)(?:場合|方)(?:は|には)?[、，,]?\s*(?:お手数ですが[、，,]?\s*)?(?:この|本)(?:メール|Eメール|メッセージ)(?:は|を)\s*(?:破棄|削除|無視)(?:して(?:ください|下さい|いただけます(?:ようお願い(?:いたし|し)ます)?)?|ください|下さい)/gu,
+];
+
+/**
+ * `value` without the ignore notices. Nothing else in it changes: it is not normalized,
+ * so `excluded` reads the rest exactly as before (NFKC first would merge a look-alike
+ * letter and a combining mark into a letter that `HOMOGLYPHS` does not list). A notice
+ * whose service name is itself an exclusion word ("If you didn't try to sign in to
+ * Reset-Password, ignore it.") stays.
+ */
+function withoutIgnoreNotices(value: string): string {
+  let rest = value;
+  for (const notice of IGNORE_NOTICES)
+    rest = rest.replace(notice, (whole, name: string | undefined) =>
+      typeof name === "string" && excluded(name) ? whole : " ",
+    );
+  return rest;
+}
+
 /** Cyrillic, Greek and Armenian letters that look like Latin ones, read as those. */
 const HOMOGLYPHS = new Map(
   [..."авеёкмнорстухѕіїјԁԛԝьαβεηικνορτυχωӏһօ"].map((letter, index) => [
@@ -367,25 +407,46 @@ function named(form: string, pattern: RegExp, subject: string): boolean {
   return false;
 }
 
-function judge(url: URL, subject: string, labels: () => Labels | null): Verdict {
-  // The whole path and query, tokens included: a word glued to a token
-  // (`deny-<token>`) or written beside one must not hide. A random token spells a stem
-  // only rarely, and then the link is not offered, which is the safe side.
-  if (excluded(percentDecodeRepeatedly(`${url.pathname}${url.search}`.replaceAll("+", " "))))
-    return "excluded";
-  // Without a token the URL cannot be offered, nor share its key with one that can.
+/**
+ * `fragment` is the URL's own fragment without `#`, or "". It is kept, and read, only
+ * when the token is there and nowhere in the path or query, as in
+ * `https://claude.ai/magic-link#<token>`: the page reads it in the browser, so the link
+ * does not work without it.
+ */
+function judge(url: URL, fragment: string, subject: string, labels: () => Labels | null): Verdict {
   const segments = url.pathname.split("/").map((segment) => percentDecodeRepeatedly(segment));
-  if (!segments.some(hasToken) && ![...url.searchParams.values()].some(hasToken)) return "no";
-  // Labels and context are read for every spelling with a token, offerable or not, so
-  // that an http or percent-encoded spelling labelled "This wasn't me" refuses the URL.
+  const inPathOrQuery = segments.some(hasToken) || [...url.searchParams.values()].some(hasToken);
+  const kept = inPathOrQuery ? "" : fragment;
+  // The whole path and query, tokens included, and a kept fragment: a word glued to a
+  // token (`deny-<token>`) or written beside one must not hide. A random token spells a
+  // stem only rarely, and then the link is not offered, which is the safe side.
+  if (
+    excluded(percentDecodeRepeatedly(`${url.pathname}${url.search}#${kept}`.replaceAll("+", " ")))
+  )
+    return "excluded";
+  // Labels and context are read for every occurrence, offerable or not, so that an http
+  // or percent-encoded spelling labelled "This wasn't me" refuses the URL, and so does
+  // an occurrence without the token: `/magic-link#<token>` shares its key with
+  // `/magic-link` and `/magic-link#x`.
   const read = labels();
   if (read === null) return "excluded";
   const images = read.images.map((name) => percentDecodeRepeatedly(name));
-  if ([...read.own, ...images, ...read.context].some((value) => excluded(value))) return "excluded";
+  if (
+    [...read.own, ...images, ...read.context.map(withoutIgnoreNotices)].some((value) =>
+      excluded(value),
+    )
+  )
+    return "excluded";
+  // Without a token the URL cannot be offered.
+  if (!inPathOrQuery && !hasToken(percentDecodeRepeatedly(kept))) return "no";
+  const offered = new URL(url.href);
+  offered.hash = kept;
+  // The hash setter drops one leading `#` (`##<token>`): offer only the URL as written.
+  if (offered.hash.slice(1) !== kept) return "no";
   if (
     url.protocol !== "https:" ||
     url.port !== "" ||
-    url.href.length > SIGN_IN_LINK_LIMITS.urlLength ||
+    offered.href.length > SIGN_IN_LINK_LIMITS.urlLength ||
     isBlockedHostname(url.hostname)
   )
     return "no";
@@ -397,7 +458,16 @@ function judge(url: URL, subject: string, labels: () => Labels | null): Verdict 
   if (!own.some(isSignIn) || !own.every((form) => isSignIn(form) || isNeutral(form))) return "no";
   let host = url.hostname;
   while (host.endsWith(".")) host = host.slice(0, -1);
-  return { url: url.href, host };
+  return { url: offered.href, host };
+}
+
+/** The fragment of `href` without `#`, as the URL parser serializes it, or "". */
+function fragmentOf(href: string): string {
+  try {
+    return new URL(href).hash.slice(1);
+  } catch {
+    return "";
+  }
 }
 
 /** One key for the spellings of a URL, so that an excluded occurrence refuses all of
@@ -439,12 +509,13 @@ export function extractSignInLinks(
   const consider = (href: string, labels: () => Labels | null): boolean => {
     const url = normalizeLinkUrl(href.trim());
     if (!url) return true;
+    const fragment = fragmentOf(href.trim());
     // An overlong spelling could be another spelling of an offerable URL, and reading it
     // costs time: the mail offers nothing.
     if (url.href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return false;
     if (++examined > SIGN_IN_LINK_LIMITS.candidates) return false;
     const key = urlKey(url);
-    const verdict = judge(url, subjectForm, labels);
+    const verdict = judge(url, fragment, subjectForm, labels);
     let entry = verdicts.get(key);
     if (!entry) verdicts.set(key, (entry = { link: null, excluded: false }));
     if (verdict === "excluded") entry.excluded = true;
