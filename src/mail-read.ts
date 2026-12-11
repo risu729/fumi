@@ -923,13 +923,32 @@ function newerFirst(a: { time: string; id: string }, b: { time: string; id: stri
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
 /**
+ * What the routing dispatch recorded for an original: its job, its notification's lane
+ * and the owner plugin that took it.
+ */
+export interface RoutingRecord {
+  /** The job: `waiting`, `complete`, `ignored`, `held` or `dead`, and why. */
+  state: string;
+  job_failure_code: string | null;
+  /** The static rule that decided, when the job kept one. */
+  job_rule_id: string | null;
+  /** The notification's lane, and the classification its payload carries. */
+  action_state: string | null;
+  action_category: string | null;
+  action_evidence: string | null;
+  /** The owner plugin whose lane is `handled`. */
+  owner: string | null;
+}
+/**
  * Live mail (`email_routing` originals) newest first, one row per original, for the web
  * client's list. `before` is the time and ID of the last row of the page before.
  *
  * `searchMail` returns the same rows for `archive_source: "email_routing"` with
  * `expand_copies: true`, but looks up every row's copy group first, which reads about
  * a hundred catalog rows for each one returned. This list is read again once a minute
- * and shows no copies, so it walks the index of the page order and nothing else.
+ * and shows no copies, so it walks the index of the page order and, for each row it
+ * returns, reads what the list shows beside the mail: the preview of the current
+ * extraction and the routing dispatch's record.
  */
 export async function listLiveMail(
   env: MailReadEnvironment,
@@ -939,10 +958,22 @@ export async function listLiveMail(
   requireRead(principal);
   const { before } = args;
   const { results } = await env.MAIL_CATALOG.prepare(
-    // The first bound on the time lets the walk start in the index; the second places
-    // it among rows of the same time.
-    `SELECT ${MAIL_COLUMNS} FROM archive_sources s INDEXED BY archive_sources_search_kind_order ${MAIL_JOINS}
+    // Only the classification is read from a lane's payload, never the mail fields it
+    // grants. The job counts only when it was decided for the bytes held now.
+    `SELECT ${MAIL_COLUMNS},pv.preview AS list_preview,j.state AS job_state,
+       j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,a.state AS action_state,
+       json_extract(a.payload_json,'$.classification.category') AS action_category,
+       json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
+       (SELECT substr(o.lane,7) FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
+         AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled' ORDER BY o.lane LIMIT 1) AS owner
+     FROM archive_sources s INDEXED BY archive_sources_search_kind_order ${MAIL_JOINS}
+     LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
+       AND ${CURRENT_EXTRACTION_SQL}
+     LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
+     LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'
      WHERE s.source_kind='email_routing'${
+       // The first bound on the time lets the walk start in the index; the second places
+       // it among rows of the same time.
        before
          ? " AND COALESCE(s.received_at,'')<=? AND (COALESCE(s.received_at,'')<? OR s.external_id<?)"
          : ""
@@ -950,8 +981,28 @@ export async function listLiveMail(
      ORDER BY ${NEWEST_FIRST} LIMIT ?`,
   )
     .bind(...(before ? [before.time, before.time, externalId(before.id)] : []), args.limit)
-    .all<MailRow>();
-  return results.map(summary);
+    .all<
+      MailRow & { list_preview: string | null; job_state: string | null } & Omit<
+          RoutingRecord,
+          "state"
+        >
+    >();
+  return results.map((row) => ({
+    ...summary(row),
+    preview: row.list_preview,
+    routing:
+      row.job_state === null
+        ? null
+        : ({
+            state: row.job_state,
+            job_failure_code: row.job_failure_code,
+            job_rule_id: row.job_rule_id,
+            action_state: row.action_state,
+            action_category: row.action_category,
+            action_evidence: row.action_evidence,
+            owner: row.owner,
+          } satisfies RoutingRecord),
+  }));
 }
 
 export async function searchMail(

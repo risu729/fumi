@@ -202,6 +202,13 @@ replaced by a competing activation leaves that row's acceptance open. Missing, d
 invalid or uncredentialed configuration cannot send. Keep private rule sets, real
 endpoint details and credentials outside Git.
 
+A job row keeps the outcome of its source: `state`, `failure_code` and, when a static
+rule decided the ordinary routing (a `review` or `ignore` rule, not the
+configuration's default and not the classifier), that rule's ID in `rule_id`
+(migration 0035). A pass that restates an outcome already sent
+(`prior_routing_outcome`) keeps the stored rule. The web client's list reads these
+([web client: outcome](web-client.md#outcome)).
+
 With `destination: null`, adopted owners still receive only their granted inputs. An
 owner claim remains exclusive; declined or unmatched mail is durably held with
 `notification_not_configured`, unless it was received before an optional

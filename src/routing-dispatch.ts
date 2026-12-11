@@ -585,6 +585,7 @@ async function failedSource(db: Session, rawKey: string): Promise<RoutingDispatc
     return null;
   }
 }
+const KEPT_RULE = Symbol("kept rule");
 async function job(
   db: Session,
   item: RoutingDispatchSource,
@@ -593,16 +594,22 @@ async function job(
   reason: string | null,
   now: number,
   token: string,
+  // The static rule that decided the outcome being written, when one did; KEPT_RULE
+  // when the outcome is an earlier pass's and so is its rule.
+  ruleId: string | null | typeof KEPT_RULE = null,
 ) {
   await db
     .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
-    failure_code=?,next_attempt_at=?,updated_at=? WHERE raw_key=? AND lease_token=?`)
+    failure_code=?,rule_id=CASE WHEN ? THEN rule_id ELSE ? END,next_attempt_at=?,updated_at=?
+    WHERE raw_key=? AND lease_token=?`)
     .bind(
       item.rawSha256,
       item.extractionUpdatedAt,
       revision,
       state,
       reason,
+      ruleId === KEPT_RULE ? 1 : 0,
+      ruleId === KEPT_RULE ? null : ruleId,
       now + 30_000,
       now,
       item.rawKey,
@@ -1626,6 +1633,7 @@ async function routeOne(
       "prior_routing_outcome",
       now,
       token,
+      KEPT_RULE,
     );
     return;
   }
@@ -1821,7 +1829,11 @@ async function routeOne(
     return;
   }
   let resolution: RoutingFallback | null = fixed;
+  // Kept with the job for the web client's list. A decision the model resolves, and a
+  // fixed failure notification, have no rule.
+  let ruleId: string | null = null;
   if (!resolution && decision) {
+    if (decision.fallback.outcome !== "unresolved") ruleId = decision.fallback.ruleId;
     resolution =
       decision.fallback.outcome === "review"
         ? {
@@ -1852,6 +1864,7 @@ async function routeOne(
       resolution.evidenceCode,
       now,
       token,
+      ruleId,
     );
     return;
   }
@@ -1880,6 +1893,7 @@ async function routeOne(
     fixed !== FAILURE_RESOLUTION && fixed !== OWNER_FAILURE_RESOLUTION,
   );
   if (typeof state !== "string") {
+    // The notification gate decided, not the rule.
     await job(db, item, config.artifact.revision, "ignored", state.evidenceCode, now, token);
     return;
   }
@@ -1895,6 +1909,7 @@ async function routeOne(
     ["handled", "accepted"].includes(state) ? null : "notification_pending",
     now,
     token,
+    ruleId,
   );
 }
 

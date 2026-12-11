@@ -13,9 +13,8 @@ Implemented: the build, the [mail list](#mail-list) at `/`, the settings screen 
 [notifications](#notifications) up to a test notification), the web app manifest, the
 icons and the service worker.
 
-Not implemented: the mail page, mail HTML, search, attachments, the dispatch outcome
-and filters of the list, verification codes on rows, sending, and any notification
-about mail.
+Not implemented: the mail page, mail HTML, search, attachments, the filters of the list,
+verification codes on rows, sending, and any notification about mail.
 
 ## Requests
 
@@ -112,7 +111,15 @@ A row, as the server function returns it:
   "from": "Example Code Host",
   "to": { "address": "codehost@example.invalid", "others": 0 },
   "subject": "[Example] Please verify your device",
-  "preview": "Verification code: 482913. This code is valid for 15 minutes."
+  "preview": "Verification code: 482913. This code is valid for 15 minutes.",
+  "outcome": {
+    "result": "notified",
+    "by": "rule",
+    "rule": "synthetic-sign-in",
+    "category": "security",
+    "owner": null,
+    "reason": null
+  }
 }
 ```
 
@@ -125,7 +132,9 @@ A row, as the server function returns it:
   from before 2026-11-11 and mail whose row is not built yet have none. Every text is
   the sender's: the page writes it as text, never as markup.
 - **Scope.** `mail:read`. Without it the page says "This sign-in may not read mail."
-  and reads no table.
+  and reads no table. The outcome needs no `mail:routing` (owner, 2026-12-09 16:44 UTC):
+  it names a rule by its ID and gives the classifier's reason code, never a rule's
+  expression or the policy text, which stay behind `mail:routing`.
 - **Pages.** "Older mail" links to `/?before=<position>`. A position is the time and
   ID of the last row of the page before, as base64url JSON
   (`["2026-12-11T06:30:00.000Z","mail_<id>"]`), and the next page is the mail that sorts
@@ -151,8 +160,50 @@ A row, as the server function returns it:
   HTML and the browser's agree. A browser that does not know the zone writes UTC: its
   text then differs from the server's, and React renders the screen again in the
   browser.
-- **Not yet.** A row is not a link: the mail page does not exist. The dispatch outcome,
-  the filters and the verification code with its copy button are later roadmap items.
+- **Not yet.** A row is not a link: the mail page does not exist. The filters and the
+  verification code with its copy button are later roadmap items.
+
+### Outcome
+
+The last line of a row says what fumi did with the mail's notification, before the To
+address: "Notified · security · rule synthetic-sign-in", "Not notified · model: policy
+exclusion", "Handled by synthetic-owner", "Held · body not supported". The owner asked
+for it on seeing the first list without it (2026-12-11 08:49 UTC: "え、どう対応されたか
+わかんないじゃん").
+
+It is read with the row from the [routing dispatch](routing-dispatch.md)'s own records
+(`listLiveMail`): the mail's row in `routing_dispatch_jobs`, the `action` lane of
+`routing_dispatch_outbox` (the notification) and an `owner:<plugin>` lane in state
+`handled`. `mailOutcome` in `src/web-mail.ts` turns them into `outcome`:
+
+| Job state | Lanes | `result` | Shown as |
+| --- | --- | --- | --- |
+| `complete` | `action` is `accepted` or `handled` | `notified` | "Notified", the category, who decided |
+| `complete` | an owner lane is `handled` | `owner` | "Handled by" and the plugin's ID |
+| `ignored` | | `not_notified` | "Not notified", who decided |
+| `held` | | `held` | "Held", who decided or why |
+| `waiting` | | `pending` | "Pending" and the job's code |
+| `dead` | | `failed` | "Failed" and the job's code |
+
+- **Who decided** comes from the evidence code: the `action` lane's classification for
+  a notification, the job's `failure_code` otherwise. `static_rule` is a rule (`by:
+  "rule"`), a code starting with `model_` is the classifier (`by: "model"`, the rest of
+  the code as `reason`, such as `policy_exclusion` or `action_required`), and any other
+  code is shown as the reason in words (`received_before_cutoff`,
+  `notification_not_configured`, `source_already_notified`).
+- **The rule.** The dispatch keeps the ID of the static rule that decided in
+  `routing_dispatch_jobs.rule_id` (migration 0035) from this change on. "rule" without
+  an ID means the configuration's default decided, or the job was written before the ID
+  was kept and no later routing pass has decided it again. A notification that was
+  already sent keeps its rule when a later revision restates the job
+  (`prior_routing_outcome`).
+- **No outcome** (`outcome: null`, nothing shown): mail without a job (received before
+  the dispatch existed, or not routed yet), a job decided for other bytes than the
+  catalog holds now, and a `complete` job with neither lane.
+- **Untrusted values.** The category and the evidence code pass through the
+  classifier's answer. Each code, category, rule ID and plugin ID is shown only when it
+  is a symbol (`^[a-z][a-z0-9_-]{0,63}$`); of a lane's payload only the classification
+  is read, never the mail fields it grants its destination.
 
 ## Notifications
 
@@ -240,6 +291,8 @@ The text is English. Colours follow the system's light or dark setting
   its path, and no redirect to another host.
 - `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
   out, that a preview comes only from the current extraction of the live original, the
+  outcome of every job state (also a job for other bytes, an import sharing the ID, and
+  a classifier's words that are no symbols), the
   header fields of a mail without an extraction, one row per original, metadata of
   unexpected shapes, paging (also across mail of equal or missing times), refused
   positions, that the catalog rows read for a page do not grow with the catalog or with
@@ -256,20 +309,19 @@ The text is English. Colours follow the system's light or dark setting
   server function answers only a script's call under each spelling of its path, a POST
   to any server function is refused unless it names this origin, and redirects stay on
   the origin.
-- `mise run test:screens` opens the production build in Chromium at 412 × 915 and
-  1440 × 900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
+- `mise run test:screens` opens the production build in Chromium at 412 × 915 and 1440 ×
+  900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
-  `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50
-  rows of 57, "Older mail" and back, a reload of an older page, a `before` that is not
-  text, that mail arriving while the list is open shows when the window comes back to
-  the front, that the rows stay when that read fails, and the message and "Try again"
-  when "Refresh" fails. On the settings
-  screen it checks that a device stored meanwhile shows when the screen is opened
-  again, that the test button then reaches the push service's stand-in, and that an
-  action updates the count. Nothing in `mise run ci` covers the checks of this
-  paragraph. The task fails on a script
-  error, a policy violation, a failed request or sideways scrolling. It is not part of
-  `mise run ci`: it needs a Chromium (`playwright install chromium`, or
+  `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50 rows
+  of 57, the outcome line of five rows, "Older mail" and back, a reload of an older
+  page, a `before` that is not text, that mail arriving while the list is open shows
+  when the window comes back to the front, that the rows stay when that read fails, and
+  the message and "Try again" when "Refresh" fails. On the settings screen it checks
+  that a device stored meanwhile shows when the screen is opened again, that the test
+  button then reaches the push service's stand-in, and that an action updates the count.
+  Nothing in `mise run ci` covers the checks of this paragraph. The task fails on a
+  script error, a policy violation, a failed request or sideways scrolling. It is not
+  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and

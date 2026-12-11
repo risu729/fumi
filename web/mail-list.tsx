@@ -1,5 +1,46 @@
-import type { MailListRow } from "../src/web-context.ts";
+import type { MailListRow, MailOutcome } from "../src/web-context.ts";
 import { receivedTime } from "./time.ts";
+
+const RESULTS = {
+  notified: "Notified",
+  not_notified: "Not notified",
+  owner: "Handled by",
+  held: "Held",
+  pending: "Pending",
+  failed: "Failed",
+} as const;
+/** `body_not_supported` as words. The codes are symbols the Worker checked. */
+const words = (code: string) => code.replaceAll("_", " ");
+
+/**
+ * What fumi did with the mail: "Notified · security · rule synthetic-id",
+ * "Not notified · model: policy exclusion", "Handled by synthetic-owner".
+ */
+function Outcome({ outcome }: { outcome: MailOutcome }) {
+  const decided =
+    outcome.by === "rule"
+      ? outcome.rule
+        ? `rule ${outcome.rule}`
+        : "rule"
+      : outcome.by === "model"
+        ? outcome.reason
+          ? `model: ${words(outcome.reason)}`
+          : "model"
+        : outcome.reason
+          ? words(outcome.reason)
+          : null;
+  const details = [outcome.category, decided].filter((part) => part !== null);
+  const done = outcome.result === "notified" || outcome.result === "owner";
+  return (
+    <span className="min-w-0 shrink truncate">
+      <span className={done ? "font-medium text-accent" : "font-medium"}>
+        {RESULTS[outcome.result]}
+        {outcome.owner ? ` ${outcome.owner}` : ""}
+      </span>
+      {details.map((part) => ` · ${part}`).join("")}
+    </span>
+  );
+}
 
 /** One live mail. Every text here is the sender's: React writes it as text only. */
 function Row({ mail, now, timeZone }: { mail: MailListRow; now: number; timeZone: string }) {
@@ -20,10 +61,15 @@ function Row({ mail, now, timeZone }: { mail: MailListRow; now: number; timeZone
       </div>
       <p className="truncate">{mail.subject || "(no subject)"}</p>
       {mail.preview ? <p className="truncate text-sm text-muted">{mail.preview}</p> : null}
-      {mail.to ? (
-        <p className="mt-1 truncate text-[13px] text-muted">
-          To {mail.to.address}
-          {mail.to.others > 0 ? ` and ${mail.to.others} more` : ""}
+      {mail.outcome || mail.to ? (
+        <p className="mt-1 flex gap-3 text-[13px] text-muted">
+          {mail.outcome ? <Outcome outcome={mail.outcome} /> : null}
+          {mail.to ? (
+            <span className="min-w-0 flex-1 truncate">
+              To {mail.to.address}
+              {mail.to.others > 0 ? ` and ${mail.to.others} more` : ""}
+            </span>
+          ) : null}
         </p>
       ) : null}
     </li>

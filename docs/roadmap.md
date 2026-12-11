@@ -479,7 +479,12 @@ is Android and verification codes arrive by Web Push.
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
-      is active and the tayori relay is live (phase 2B).
+      is active and the tayori relay is live (phase 2B), which they are since
+      2026-12-10. The row's outcome comes before the rest of A (owner, 2026-12-11 08:49
+      UTC, on seeing the list without it: "え、どう対応されたかわかんないじゃん"), then
+      the "not notified" filter. Done so far: the outcome and deciding rule on each row
+      ([web client: outcome](web-client.md#outcome)); the rule's ID is kept from then
+      on.
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.

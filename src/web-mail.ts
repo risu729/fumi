@@ -1,9 +1,9 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
 import * as v from "valibot";
-import { CURRENT_EXTRACTION_SQL, listLiveMail, type MailReadEnvironment } from "./mail-read.ts";
+import { listLiveMail, type MailReadEnvironment, type RoutingRecord } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
-import type { MailListResult, MailListRow, WebMail } from "./web-context.ts";
+import type { MailListResult, MailListRow, MailOutcome, WebMail } from "./web-context.ts";
 
 export const WEB_MAIL_LIMITS = {
   /** Rows of one page of the list. */
@@ -29,21 +29,52 @@ const metadataSchema = v.fallback(
   { subject: null, from: null, to: [] },
 );
 
-/** The previews of live mail by message ID, only from rows of the current extraction. */
-async function previews(env: MailReadEnvironment, ids: string[]): Promise<Map<string, string>> {
-  if (!ids.length) return new Map();
-  const { results } = await env.MAIL_CATALOG.prepare(
-    // The unary `+` keeps SQLite on the external_id index instead of reading every
-    // source of the kind.
-    `SELECT s.external_id,p.preview FROM archive_sources s
-     CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
-     CROSS JOIN mail_previews p ON p.raw_key=e.raw_key AND p.manifest_key=e.manifest_key
-     WHERE s.external_id IN (SELECT value FROM json_each(?)) AND +s.source_kind='email_routing'
-       AND ${CURRENT_EXTRACTION_SQL} AND p.preview IS NOT NULL`,
-  )
-    .bind(JSON.stringify(ids.map((id) => id.slice("mail_".length))))
-    .all<{ external_id: string; preview: string }>();
-  return new Map(results.map((row) => [`mail_${row.external_id}`, row.preview]));
+// Codes and IDs are fumi's own symbols, but the category and the evidence code pass
+// through the classifier's answer: anything that is not such a symbol reads as missing.
+const symbol = (value: string | null) =>
+  value !== null && /^[a-z][a-z0-9_-]{0,63}$/.test(value) ? value : null;
+/** Who decided, from the evidence code the dispatch wrote. */
+function decidedBy(
+  code: string | null,
+  ruleId: string | null,
+): Pick<MailOutcome, "by" | "rule" | "reason"> {
+  if (code === "static_rule") return { by: "rule", rule: symbol(ruleId), reason: null };
+  if (code?.startsWith("model_"))
+    return { by: "model", rule: null, reason: symbol(code.slice("model_".length)) };
+  return { by: null, rule: null, reason: symbol(code) };
+}
+/** Exported for its test: every job state and what the list says about it. */
+export function mailOutcome(row: RoutingRecord): MailOutcome | null {
+  const none = { by: null, rule: null, category: null, owner: null, reason: null } as const;
+  const sent = row.action_state === "accepted" || row.action_state === "handled";
+  switch (row.state) {
+    case "complete": {
+      // A job is complete when its notification was accepted or an owner took the mail.
+      if (sent)
+        return {
+          ...none,
+          result: "notified",
+          ...decidedBy(row.action_evidence, row.job_rule_id),
+          category: symbol(row.action_category),
+        };
+      const owner = symbol(row.owner);
+      return owner ? { ...none, result: "owner", owner } : null;
+    }
+    case "ignored":
+      return {
+        ...none,
+        result: "not_notified",
+        ...decidedBy(row.job_failure_code, row.job_rule_id),
+      };
+    case "held":
+      return { ...none, result: "held", ...decidedBy(row.job_failure_code, row.job_rule_id) };
+    case "waiting":
+      return { ...none, result: "pending", reason: symbol(row.job_failure_code) };
+    case "dead":
+      return { ...none, result: "failed", reason: symbol(row.job_failure_code) };
+    default:
+      return null;
+  }
 }
 
 // A position in the list: the time and ID of the last row of the page before, as
@@ -88,10 +119,6 @@ async function list(
   // One more than a page shows, to know whether older mail exists.
   const found = await listLiveMail(env, principal, { limit: WEB_MAIL_LIMITS.rows + 1, before });
   const mails = found.slice(0, WEB_MAIL_LIMITS.rows);
-  const preview = await previews(
-    env,
-    mails.map((mail) => mail.id),
-  );
   const rows = mails.map((mail): MailListRow => {
     const metadata = v.parse(metadataSchema, mail.metadata);
     const to = metadata.to.flatMap((entry) => (entry?.address ? [entry.address] : []));
@@ -101,7 +128,8 @@ async function list(
       from: metadata.from?.name || metadata.from?.address || null,
       to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
       subject: metadata.subject,
-      preview: preview.get(mail.id) ?? null,
+      preview: mail.preview,
+      outcome: mail.routing ? mailOutcome(mail.routing) : null,
     };
   });
   const last = mails.at(-1);

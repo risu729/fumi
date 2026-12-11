@@ -5,9 +5,9 @@ import { IDENTITY_VERSION } from "../src/mail-identity.ts";
 import { listLiveMail, MailReadError, searchMail } from "../src/mail-read.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { MailListResult } from "../src/web-context.ts";
-import { requestTimeZone, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
+import { mailOutcome, requestTimeZone, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
-import { clearMail, insertMail, insertManyMail } from "./synthetic-live-mail.ts";
+import { clearMail, insertMail, insertManyMail, insertOutcome } from "./synthetic-live-mail.ts";
 
 const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
 const now = Date.parse("2026-12-11T07:00:00.000Z");
@@ -107,6 +107,7 @@ describe("web mail list", () => {
           to: null,
           subject: "Newer",
           preview: null,
+          outcome: null,
         },
         {
           id: "mail_synthetic-older",
@@ -115,6 +116,7 @@ describe("web mail list", () => {
           to: { address: "first@example.invalid", others: 1 },
           subject: "Older",
           preview: "The first characters of the older body.",
+          outcome: null,
         },
       ],
     });
@@ -170,8 +172,132 @@ describe("web mail list", () => {
         to: { address: "first@example.invalid", others: 1 },
         subject: "Header subject",
         preview: null,
+        outcome: null,
       },
     ]);
+  });
+
+  it("shows what fumi did with each mail's notification", async () => {
+    const none = { by: null, rule: null, category: null, owner: null, reason: null };
+    const cases: [string, Parameters<typeof insertOutcome>[2] | null, unknown][] = [
+      [
+        "notified-rule",
+        {
+          state: "complete",
+          ruleId: "synthetic-alerts",
+          action: { state: "accepted", category: "security", evidence: "static_rule" },
+        },
+        { ...none, result: "notified", by: "rule", rule: "synthetic-alerts", category: "security" },
+      ],
+      [
+        "notified-model",
+        {
+          state: "complete",
+          failureCode: "prior_routing_outcome",
+          action: { state: "handled", category: "schedule", evidence: "model_action_required" },
+        },
+        {
+          ...none,
+          result: "notified",
+          by: "model",
+          category: "schedule",
+          reason: "action_required",
+        },
+      ],
+      [
+        "owner",
+        { state: "complete", owner: { id: "synthetic-owner", state: "handled" } },
+        { ...none, result: "owner", owner: "synthetic-owner" },
+      ],
+      [
+        "declined",
+        {
+          state: "ignored",
+          failureCode: "model_policy_exclusion",
+          owner: { id: "synthetic-owner", state: "not_applicable" },
+        },
+        { ...none, result: "not_notified", by: "model", reason: "policy_exclusion" },
+      ],
+      [
+        "ignored-rule",
+        { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-drop" },
+        { ...none, result: "not_notified", by: "rule", rule: "synthetic-drop" },
+      ],
+      // A job written before the rule was kept.
+      [
+        "ignored-old",
+        { state: "ignored", failureCode: "static_rule" },
+        { ...none, result: "not_notified", by: "rule" },
+      ],
+      [
+        "held",
+        { state: "held", failureCode: "body_not_supported" },
+        { ...none, result: "held", reason: "body_not_supported" },
+      ],
+      [
+        "pending",
+        { state: "waiting", failureCode: "notification_pending", action: { state: "retry" } },
+        { ...none, result: "pending", reason: "notification_pending" },
+      ],
+      [
+        "failed",
+        { state: "dead", failureCode: "notification_pending", action: { state: "rejected" } },
+        { ...none, result: "failed", reason: "notification_pending" },
+      ],
+      // The classifier's words are shown only when they are symbols.
+      [
+        "hostile",
+        {
+          state: "complete",
+          action: { state: "accepted", category: "<b>Category</b>", evidence: "model_<script>" },
+        },
+        { ...none, result: "notified", by: "model" },
+      ],
+      // Decided for other bytes than the catalog holds now.
+      [
+        "stale",
+        { state: "complete", sourceSha256: "b".repeat(64), action: { state: "accepted" } },
+        null,
+      ],
+      // Complete without a notification or an owner says nothing.
+      ["bare", { state: "complete" }, null],
+      ["none", null, null],
+    ];
+    for (const [index, [name, outcome]] of cases.entries()) {
+      // oxlint-disable-next-line no-await-in-loop -- A handful of rows in a fixed order.
+      const key = await insertMail(env.MAIL_CATALOG, `synthetic-${name}`, {
+        receivedAt: new Date(now - index * 60_000).toISOString(),
+      });
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      if (outcome) await insertOutcome(env.MAIL_CATALOG, key, outcome);
+    }
+    // An import that shares a live mail's ID has its own job.
+    await insertOutcome(
+      env.MAIL_CATALOG,
+      await insertMail(env.MAIL_CATALOG, "synthetic-none", {
+        sourceKind: "gmail",
+        rawKey: "gmail/synthetic/synthetic-none/raw.eml",
+      }),
+      { state: "held", failureCode: "body_not_supported" },
+    );
+    const result = ready(await mail().list(null));
+    expect(result.rows.map((row) => [row.id, row.outcome])).toEqual(
+      cases.map(([name, , outcome]) => [`mail_synthetic-${name}`, outcome]),
+    );
+    // Nothing a notification granted of the mail comes with its classification.
+    expect(JSON.stringify(result)).not.toContain("granted");
+    // A state this code does not know says nothing.
+    expect(
+      mailOutcome({
+        state: "synthetic",
+        job_failure_code: null,
+        job_rule_id: null,
+        action_state: null,
+        action_category: null,
+        action_evidence: null,
+        owner: null,
+      }),
+    ).toBeNull();
   });
 
   it("keeps one row per original, also for two deliveries of one message", async () => {
@@ -331,9 +457,9 @@ describe("web mail list", () => {
     );
     expect((await cost(null)).rowsRead).toBe(first.rowsRead);
     expect((await cost(first.older)).rowsRead).toBe(second.rowsRead);
-    // About 400: 51 rows walked with their extraction and identity rows, and the
-    // previews of 50.
-    expect(Math.max(first.rowsRead, second.rowsRead)).toBeLessThan(500);
+    // About 300: 51 rows walked, each with its extraction, identity, preview, routing
+    // job and notification lane.
+    expect(Math.max(first.rowsRead, second.rowsRead)).toBeLessThan(400);
   });
 
   it("needs the scope that reads mail, and reads nothing without it", async () => {

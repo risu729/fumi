@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
 import { sendTestPush } from "../web/push.ts";
 import { getSession } from "../web/session.ts";
-import { clearMail, insertMail } from "./synthetic-live-mail.ts";
+import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
 
 const origin = "https://mail.example.invalid";
 const issuer = "https://synthetic.cloudflareaccess.com";
@@ -161,7 +161,7 @@ describe("web client", () => {
       },
       preview: `Preview ${markup} </script><script>alert(3)</script>`,
     });
-    await insertMail(env.MAIL_CATALOG, "synthetic-plain", {
+    const plain = await insertMail(env.MAIL_CATALOG, "synthetic-plain", {
       receivedAt: "2026-12-11T06:00:00.000Z",
       metadata: {
         subject: "Synthetic subject",
@@ -169,6 +169,11 @@ describe("web client", () => {
         to: [{ name: "", address: "service@example.invalid" }],
       },
       preview: "The first characters of the body.",
+    });
+    await insertOutcome(env.MAIL_CATALOG, plain, {
+      state: "complete",
+      ruleId: "synthetic-alerts",
+      action: { state: "accepted", category: "security", evidence: "static_rule" },
     });
     const { response, text } = await send("/", { as: "reader" });
     expect(response.status).toBe(200);
@@ -186,6 +191,8 @@ describe("web client", () => {
       "The first characters of the body.",
       "service@example.invalid",
       "Newest first",
+      // What fumi did with the mail, as one line of the row.
+      "Notified</span> · security · rule synthetic-alerts",
     ])
       expect(text).toContain(shown);
     // The request carries no time zone here, so times are UTC.

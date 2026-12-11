@@ -62,7 +62,7 @@ export async function insertMail(catalog: D1Database, id: string, mail: Syntheti
 
 /**
  * Many originals of one kind at once, each with its current extraction (the ID as its
- * subject) and a preview row.
+ * subject), a preview row and a routing job whose notification was accepted.
  */
 export async function insertManyMail(
   catalog: D1Database,
@@ -95,10 +95,96 @@ export async function insertManyMail(
          FROM json_each(?) ORDER BY key`,
       )
       .bind(rows),
+    // Each has a job and a notification that was accepted.
+    catalog
+      .prepare(
+        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,rule_id,updated_at)
+         SELECT 'synthetic/'||(value->>'id'),?,0,1,'complete','synthetic-rule',0 FROM json_each(?) ORDER BY key`,
+      )
+      .bind(sha256, rows),
+    catalog
+      .prepare(
+        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
+         SELECT value->>'id','synthetic/'||(value->>'id'),'action',1,1,?,0,'synthetic/manifest','synthetic-destination','{}',
+         '{"classification":{"category":"security","evidenceCode":"static_rule"}}',?,'[]','accepted',0,0
+         FROM json_each(?) ORDER BY key`,
+      )
+      .bind(sha256, sha256, rows),
+  ]);
+}
+
+/** A routing dispatch job for an original, with its notification lane and owner lane. */
+export interface SyntheticOutcome {
+  state: "waiting" | "complete" | "ignored" | "held" | "dead";
+  failureCode?: string | null;
+  ruleId?: string | null;
+  /** The SHA-256 the job was decided for, when it is not the original's. */
+  sourceSha256?: string;
+  /** The notification's lane: its state and the classification in its payload. */
+  action?: { state: string; category?: unknown; evidence?: unknown };
+  /** An owner plugin's lane. */
+  owner?: { id: string; state: string };
+}
+export async function insertOutcome(
+  catalog: D1Database,
+  rawKey: string,
+  outcome: SyntheticOutcome,
+) {
+  const sha256 = "a".repeat(64);
+  const lane = (name: string, target: string, state: string, payload: unknown) =>
+    catalog
+      .prepare(
+        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
+         VALUES(?,?,?,1,1,?,0,'synthetic/manifest',?,'{}',?,?,'[]',?,0,0)`,
+      )
+      .bind(
+        `${rawKey}#${name}`,
+        rawKey,
+        name,
+        sha256,
+        target,
+        JSON.stringify(payload),
+        sha256,
+        state,
+      );
+  await catalog.batch([
+    catalog
+      .prepare(
+        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,rule_id,updated_at)
+         VALUES(?,?,0,1,?,?,?,0)`,
+      )
+      .bind(
+        rawKey,
+        outcome.sourceSha256 ?? sha256,
+        outcome.state,
+        outcome.failureCode ?? null,
+        outcome.ruleId ?? null,
+      ),
+    ...(outcome.action
+      ? [
+          lane("action", "synthetic-destination", outcome.action.state, {
+            // What a notification grants of the mail stays in the payload.
+            input: { subject: "Synthetic granted subject" },
+            classification: {
+              outcome: "review",
+              category: outcome.action.category ?? null,
+              urgent: true,
+              evidenceCode: outcome.action.evidence ?? "static_rule",
+            },
+          }),
+        ]
+      : []),
+    ...(outcome.owner
+      ? [
+          lane(`owner:${outcome.owner.id}`, outcome.owner.id, outcome.owner.state, {
+            pluginId: outcome.owner.id,
+          }),
+        ]
+      : []),
   ]);
 }
 
 export const clearMail = (catalog: D1Database) =>
   catalog.exec(
-    "DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM archive_sources;",
+    "DELETE FROM routing_dispatch_outbox; DELETE FROM routing_dispatch_jobs; DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM archive_sources;",
   );

@@ -839,6 +839,85 @@ describe("durable routing dispatch in workerd", () => {
       await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
     }
   });
+  it("keeps the static rule that decided an outcome with the job, and none for a model's", async () => {
+    const config = artifact();
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [
+        { id: "synthetic-notify", priority: 1, match: 'subject == "Notify"', outcome: "review" },
+        { id: "synthetic-drop", priority: 2, match: 'subject == "Drop"', outcome: "ignore" },
+      ],
+      fallback: "unresolved",
+    });
+    await configure(config);
+    const notified = await source(1, { subject: "Notify" });
+    const dropped = await source(2, { subject: "Drop" });
+    const modelled = await source(3, { subject: "Other" });
+    const excluded = await source(4, { subject: "Another" });
+    const destination = service(),
+      run = runtime({ "active-a": destination.binding });
+    run.resolveFallback = async (item) => ({
+      outcome: item.rawKey === modelled.rawKey ? "review" : "ignore",
+      category: null,
+      urgent: false,
+      evidenceCode: "synthetic_model",
+    });
+    await repairRoutingDispatch(env, run);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    const jobs = async () =>
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT raw_key,state,failure_code,rule_id FROM routing_dispatch_jobs ORDER BY raw_key",
+        ).all()
+      ).results;
+    expect(await jobs()).toEqual([
+      {
+        raw_key: notified.rawKey,
+        state: "complete",
+        failure_code: null,
+        rule_id: "synthetic-notify",
+      },
+      {
+        raw_key: dropped.rawKey,
+        state: "ignored",
+        failure_code: "static_rule",
+        rule_id: "synthetic-drop",
+      },
+      { raw_key: modelled.rawKey, state: "complete", failure_code: null, rule_id: null },
+      {
+        raw_key: excluded.rawKey,
+        state: "ignored",
+        failure_code: "synthetic_model",
+        rule_id: null,
+      },
+    ]);
+    expect(destination.requests).toHaveLength(2);
+
+    // A later revision without the rules decides again what was not sent.
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [],
+      fallback: "unresolved",
+    });
+    config.revision = 2;
+    await configure(config);
+    await repairRoutingDispatch(env, run);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(
+      (await jobs()).map((row) => [row["state"], row["failure_code"], row["rule_id"]]),
+    ).toEqual([
+      // The notification already sent stays the outcome, with the rule that sent it.
+      ["complete", "prior_routing_outcome", "synthetic-notify"],
+      ["ignored", "synthetic_model", null],
+      ["complete", "prior_routing_outcome", null],
+      ["ignored", "synthetic_model", null],
+    ]);
+  });
+
   it("ignores the held backlog once a destination arrives with a cutoff, but notifies newer mail", async () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
