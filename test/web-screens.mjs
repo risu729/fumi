@@ -74,12 +74,43 @@ const written = [
     "Verification code: G-482913. This code is valid for 15 minutes.",
     // What is copied is not always what the mail wrote.
     { value: "482913", display: "G-482913" },
+    {
+      text: [
+        "Hey synthetic-user!",
+        "",
+        "A sign in attempt requires further verification because we did not recognize your device. To complete the sign in, enter the verification code on the unrecognized device.",
+        "",
+        "Device: Chromium on Linux",
+        "Verification code: G-482913",
+        "",
+        "If you did not attempt to sign in to your account, your password may be compromised. Visit https://codehost.example.invalid/settings/security?device=4f1c2a7e9b3d4c5f8a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f to create a new, strong password.",
+        "",
+        "Thanks,",
+        "The Example Code Host Team",
+      ].join("\n"),
+    },
   ],
   [
     "サンプル証券",
     "sample-sec@example.invalid",
     "【約定のお知らせ】国内株式",
     "ご注文が約定しました。銘柄、数量、約定単価は取引報告書をご確認ください。",
+    undefined,
+    {
+      // No text part: the page shows the HTML part read as text.
+      html: "<html><body><p>サンプル 太郎 様</p><p>ご注文が約定しました。銘柄、数量、約定単価は添付の取引報告書をご確認ください。</p><table><tr><td>銘柄</td><td>サンプル工業</td></tr><tr><td>数量</td><td>100 株</td></tr></table><p>サンプル証券<br>カスタマーサポート</p><script>document.title='script ran'</script></body></html>",
+      cc: ["family@example.invalid"],
+      attachments: [
+        { filename: "取引報告書_20261211.pdf", mimeType: "application/pdf", size: 48_213 },
+        { filename: null, mimeType: "image/png", size: 912 },
+        {
+          filename:
+            "an-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx",
+          mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          size: 3_400_000,
+        },
+      ],
+    },
   ],
   [
     "Example Events",
@@ -119,8 +150,16 @@ const outcomes = [
   { state: "dead", failureCode: "notification_pending" },
   { state: "ignored", failureCode: "static_rule" },
 ];
-async function insertMail(id, receivedAt, [name, to, subject, preview, code], outcome) {
+const archive = await worker.getR2Bucket("MAIL_ARCHIVE", config.name);
+async function insertMail(id, receivedAt, [name, to, subject, preview, code, body], outcome) {
   const rawKey = `ingest/2026-12-11/${id}/raw.eml`;
+  const part = async (kind, content) => {
+    if (content === undefined) return null;
+    await archive.put(`synthetic/${id}/${kind}`, content);
+    return `synthetic/${id}/${kind}`;
+  };
+  const textKey = await part("text", body?.text);
+  const htmlKey = await part("html", body?.html);
   await catalog.batch([
     catalog
       .prepare(
@@ -130,8 +169,8 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code], ou
       .bind(id, rawKey, new Date(receivedAt).toISOString(), "a".repeat(64)),
     catalog
       .prepare(
-        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at)
-         VALUES(?1,'mime-v1',?2,1,?3,'complete',?4,'[]',0,'synthetic/body-json',?5,0)`,
+        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
+         VALUES(?1,'mime-v1',?2,1,?3,'complete',?4,?6,?7,'synthetic/body-json',?8,?9,?5,0)`,
       )
       .bind(
         rawKey,
@@ -141,8 +180,22 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code], ou
           subject,
           from: { name, address: "sender@example.invalid" },
           to: [{ name: "", address: to }],
+          cc: (body?.cc ?? []).map((address) => ({ name: "", address })),
         }),
         `synthetic/manifest/${id}`,
+        JSON.stringify(
+          (body?.attachments ?? []).map((file, index) => ({
+            ...file,
+            index,
+            key: `synthetic/${id}/attachment-${index}`,
+            sha256: "a".repeat(64),
+            related: false,
+            representation: "mime-decoded-attachment",
+          })),
+        ),
+        body?.attachments?.length ?? 0,
+        textKey,
+        htmlKey,
       ),
     ...(preview
       ? [
@@ -411,6 +464,67 @@ async function visit(size, colorScheme) {
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(new URL(page.url()).searchParams.get("before"), "123", name);
   problems.length = 0;
+
+  // A click anywhere on a row but its copy button opens the mail: here the row's last
+  // line, which is not part of the link's text.
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  const lastLine = await page.locator("li p:last-child").first().boundingBox();
+  await page.mouse.click(lastLine.x + lastLine.width - 4, lastLine.y + lastLine.height / 2);
+  await page.getByRole("heading", { name: "[Example] Please verify your device" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-0", name);
+  // The page says who sent it, what fumi did with it, and its text as the mail wrote it.
+  await page.getByText("codehost@example.invalid").waitFor();
+  assert.equal(
+    await page.locator("main p:has(span[title='Notified'])").textContent(),
+    "Notified security · rule synthetic-sign-inTo codehost@example.invalid",
+    name,
+  );
+  await page.getByText("Device: Chromium on Linux").waitFor();
+  assert.equal(await page.getByText("the mail is written in HTML").count(), 0, name);
+  // The code copies here as on the row.
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await page.getByRole("button", { name: "Copy code 482913" }).click();
+  await page.getByRole("status").getByText("Copied 482913").waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "482913", name);
+  await page.getByText("Copied 482913").waitFor({ state: "detached" });
+  // The place of the app stays marked while a mail is open.
+  assert.deepEqual(
+    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
+    ["Mail"],
+    name,
+  );
+  await shot("mail-page");
+  // Back goes to the list, and the link of a row opens the next mail: one written in
+  // HTML only, shown as text, with its attachments named.
+  await page.getByRole("link", { name: "Back to the mail list" }).click();
+  await page.getByText("Synthetic subject 20").waitFor();
+  await page.getByRole("link", { name: /【約定のお知らせ】国内株式/ }).click();
+  await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
+  await page.getByText("Shown as text; the mail is written in HTML.").waitFor();
+  await page.getByText("数量 100 株").waitFor();
+  // The script of that HTML would have renamed the window.
+  assert.equal(await page.title(), "【約定のお知らせ】国内株式 · fumi", name);
+  await page.getByText("sample-sec@example.invalid and 1 more").waitFor();
+  assert.deepEqual(
+    await page.locator("main li").evaluateAll((files) => files.map((file) => file.textContent)),
+    [
+      "Attachment取引報告書_20261211.pdf48 kB",
+      "Attachment(no name)912 B",
+      "Attachmentan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MB",
+    ],
+    name,
+  );
+  await shot("mail-page-html");
+  // A mail's address works by itself, rendered on the Worker, and an ID that names no
+  // mail says so.
+  await page.reload();
+  await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
+  await page.goto(`${access.origin}/m/mail_synthetic-none`);
+  await page.getByText("There is no such mail.").waitFor();
+  await page.getByRole("link", { name: "Back to the mail list" }).click();
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.deepEqual(problems, [], name);
 
   // Settings: who is signed in, and notifications.
   await page.getByRole("link", { name: "Settings" }).click();

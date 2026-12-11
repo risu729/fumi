@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 // One module per icon: the package's main entry loads every icon it has.
 import Inbox from "lucide-react/icons/inbox";
 import Settings from "lucide-react/icons/settings";
@@ -14,6 +14,8 @@ const places = [
  * the left side on a wider window, and the screen beside them.
  */
 export function Shell({ children }: { children: ReactNode }) {
+  // A mail's page belongs to the mail list, whose link is then no link to this page.
+  const inMail = useLocation({ select: (location) => location.pathname.startsWith("/m/") });
   return (
     <div className="md:flex">
       <nav
@@ -25,7 +27,8 @@ export function Shell({ children }: { children: ReactNode }) {
             key={to}
             to={to}
             activeOptions={{ exact: true, includeSearch: false }}
-            className="flex flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted hover:bg-hover aria-[current=page]:font-semibold aria-[current=page]:text-text md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded md:px-3 md:py-2 md:text-sm"
+            {...(inMail && to === "/" ? { "aria-current": "true" as const } : {})}
+            className="flex flex-1 flex-col items-center justify-center gap-1 text-xs font-medium text-muted hover:bg-hover aria-[current]:font-semibold aria-[current]:text-text md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded md:px-3 md:py-2 md:text-sm"
           >
             <Icon aria-hidden="true" size={20} strokeWidth={1.8} />
             {label}

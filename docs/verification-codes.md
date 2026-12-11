@@ -12,7 +12,8 @@ and pushes code mail to the owner's devices
 | D1 table `mail_previews` and Workflow step after routing | implemented |
 | Scheduled fill and backfill since 2026-11-11 | implemented; the backfill runs through the scheduled fill (owner approved it, 2026-12-11 03:34 UTC) |
 | `code` on web client list rows | implemented ([web client: mail list](web-client.md#mail-list)) |
-| `code` on the mail page and SMS rows | not yet (phase 4) |
+| `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
+| `code` on SMS rows | not yet (phase 4) |
 | Push for code mail | not yet (needs Web Push, phase 4 D) |
 | `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); no adoption grants it in production yet |
 
@@ -97,7 +98,8 @@ call stays far below a second even on long text.
   mail. A transient error
   keeps the scan open. It reads only stored derivatives and sends nothing.
 - **Readers.** The web client's list rows read `preview` and `code`
-  ([web client](web-client.md#mail-list)); the mail page does not exist. A reader needs
+  ([web client](web-client.md#mail-list)), and the mail page reads `code`
+  ([web client](web-client.md#mail-page)). A reader needs
   `mail:read` and takes only a row whose `manifest_key` names the current extraction
   (`CURRENT_EXTRACTION_SQL`): a row stays behind when its extraction later stops being
   current. MCP tools do not return them.

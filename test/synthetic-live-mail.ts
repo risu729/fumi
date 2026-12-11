@@ -12,6 +12,11 @@ export interface SyntheticMail {
   previewManifest?: string;
   /** The key of the original, when two sources share one ID. */
   rawKey?: string;
+  /** The R2 keys of the stored text and HTML parts; the test puts the objects. */
+  bodyTextKey?: string;
+  bodyHtmlKey?: string;
+  /** The extraction's attachment entries as stored. */
+  attachments?: unknown[];
 }
 
 export async function insertMail(catalog: D1Database, id: string, mail: SyntheticMail = {}) {
@@ -36,7 +41,7 @@ export async function insertMail(catalog: D1Database, id: string, mail: Syntheti
     catalog
       .prepare(
         `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
-         VALUES(?,'mime-v1',?,1,?,'complete',?,'[]',0,'synthetic/body-json',NULL,NULL,?,0)`,
+         VALUES(?,'mime-v1',?,1,?,'complete',?,?,?,'synthetic/body-json',?,?,?,0)`,
       )
       .bind(
         rawKey,
@@ -47,6 +52,10 @@ export async function insertMail(catalog: D1Database, id: string, mail: Syntheti
             ? { subject: `Subject ${id}`, from: { name: "", address: "sender@example.invalid" } }
             : mail.metadata,
         ),
+        JSON.stringify(mail.attachments ?? []),
+        mail.attachments?.length ?? 0,
+        mail.bodyTextKey ?? null,
+        mail.bodyHtmlKey ?? null,
         manifest,
       ),
     ...(mail.preview === undefined
