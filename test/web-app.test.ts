@@ -161,7 +161,7 @@ describe("web client", () => {
       },
       preview: `Preview ${markup} </script><script>alert(3)</script>`,
       // The extractor writes letters and digits; the page does not rely on it.
-      code: { value: "482913", display: `482913${markup}` },
+      code: { value: `482913${markup}`, display: `482913${markup}` },
     });
     const plain = await insertMail(env.MAIL_CATALOG, "synthetic-plain", {
       receivedAt: "2026-12-11T06:00:00.000Z",
@@ -218,7 +218,9 @@ describe("web client", () => {
       // The code as the mail wrote it, and a button named after what it copies.
       ">L-236213</span>",
       'aria-label="Copy code 236213"',
-      "482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;",
+      ">482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;",
+      'aria-label="Copy code 482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;',
+      'title="Copy code 482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;',
       "service@example.invalid",
       "Newest first",
       // What fumi did with the mail, as one line of the row.

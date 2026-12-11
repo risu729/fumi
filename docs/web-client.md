@@ -13,8 +13,8 @@ Implemented: the build, the [mail list](#mail-list) at `/`, the settings screen 
 [notifications](#notifications) up to a test notification), the web app manifest, the
 icons and the service worker.
 
-Not implemented: the mail page, mail HTML, search, attachments, the filters of the list,
-verification codes on rows, sending, and any notification about mail.
+Not implemented: the mail page, mail HTML, search, attachments, the date range and To
+address filters of the list, sending, and any notification about mail.
 
 ## Requests
 
@@ -135,9 +135,9 @@ A row, as the server function returns it:
 - **Code.** `code` is the verification code of the same `mail_previews` row, or `null`.
   The row shows `display`, the code as the mail wrote it (`L-236213`), with a copy
   button: the copy icon alone, named "Copy code 236213" after `value`, which is what it
-  puts on the clipboard. For two seconds after a click it says "Copied 236213", or "Not
-  copied" when the browser refused. A code is shown whatever the mail's age and sender:
-  a phishing mail's code looks like any other
+  puts on the clipboard. For two seconds after a click the row says "Copied 236213"
+  beside it, or "Not copied" when the browser refused. A code is shown whatever the
+  mail's age and sender: a phishing mail's code looks like any other
   ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md)), and the browser only
   copies it.
 - **Scope.** `mail:read`. Without it the page says "This sign-in may not read mail."

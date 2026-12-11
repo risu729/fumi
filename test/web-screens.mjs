@@ -71,8 +71,9 @@ const written = [
     "Example Code Host",
     "codehost@example.invalid",
     "[Example] Please verify your device",
-    "Verification code: 482913. This code is valid for 15 minutes.",
-    { value: "482913", display: "482913" },
+    "Verification code: G-482913. This code is valid for 15 minutes.",
+    // What is copied is not always what the mail wrote.
+    { value: "482913", display: "G-482913" },
   ],
   [
     "サンプル証券",
@@ -269,16 +270,21 @@ async function visit(size, colorScheme) {
     page.getByRole("button", { name: "Refresh" }).click(),
   ]);
   assert.equal(refreshed.status(), 200, name);
-  // The one mail with a verification code shows it with a button that copies it.
+  // The one mail with a verification code shows it with a button that copies it: the
+  // value, not the code as the mail wrote it. The clipboard is cleared first, so what
+  // it holds afterwards is this click's.
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: access.origin });
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  const code = page.getByRole("listitem").first();
   const copy = page.getByRole("listitem").getByRole("button");
   assert.equal(await copy.count(), 1, name);
+  await code.getByText("G-482913", { exact: true }).waitFor();
   assert.equal(await copy.getAttribute("aria-label"), "Copy code 482913", name);
   await copy.click();
-  // It says so for a moment, then is the bare icon again.
-  await copy.getByText("Copied 482913").waitFor();
+  // The row says so for a moment.
+  await code.getByRole("status").getByText("Copied 482913").waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "482913", name);
-  await copy.getByText("Copied 482913").waitFor({ state: "detached" });
+  await code.getByText("Copied 482913").waitFor({ state: "detached" });
   const registered = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
     return new URL(registration.active.scriptURL).pathname;

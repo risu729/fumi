@@ -52,11 +52,12 @@ function Outcome({ outcome }: { outcome: MailOutcome }) {
 /**
  * The verification code the mail asks to type, and a button that copies it. The button
  * is the copy icon alone; its name says what it copies, which is not always what the
- * mail wrote: `236213` for `L-236213`. After a click it says what happened for a moment.
- * The code is the sender's text like the rest of the row.
+ * mail wrote: `236213` for `L-236213`. Beside it the row says what a click did, for a
+ * moment. The code is the sender's text like the rest of the row.
  */
 function Code({ code }: { code: NonNullable<MailListRow["code"]> }) {
-  const [result, setResult] = useState<"copied" | "failed" | null>(null);
+  // A new object for every click, so a second click starts the moment anew.
+  const [result, setResult] = useState<{ copied: boolean } | null>(null);
   useEffect(() => {
     if (result === null) return;
     const timer = setTimeout(() => setResult(null), COPIED_MS);
@@ -65,15 +66,15 @@ function Code({ code }: { code: NonNullable<MailListRow["code"]> }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(code.value);
-      setResult("copied");
+      setResult({ copied: true });
     } catch {
       // No clipboard (a page not served over HTTPS), or the browser refused.
-      setResult("failed");
+      setResult({ copied: false });
     }
   };
   const name = `Copy code ${code.value}`;
   return (
-    <p className="mt-1 flex items-center gap-1.5">
+    <p className="mt-0.5 flex items-center gap-1">
       <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider tabular-nums">
         {code.display}
       </span>
@@ -82,18 +83,18 @@ function Code({ code }: { code: NonNullable<MailListRow["code"]> }) {
         aria-label={name}
         title={name}
         onClick={() => void copy()}
-        className="flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-2 text-sm text-accent hover:bg-hover"
+        className="flex size-10 shrink-0 items-center justify-center rounded-full text-accent hover:bg-hover"
       >
-        {result === "copied" ? (
+        {result?.copied ? (
           <Check aria-hidden="true" size={17} strokeWidth={1.8} />
         ) : (
           <Copy aria-hidden="true" size={17} strokeWidth={1.8} />
         )}
-        {/* Read out when it changes; the button's name stays the action. */}
-        <span aria-live="polite">
-          {result === "copied" ? `Copied ${code.value}` : result === "failed" ? "Not copied" : ""}
-        </span>
       </button>
+      {/* Outside the button, whose name stays the action: a status is read out. */}
+      <output className="shrink-0 text-sm text-muted">
+        {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
+      </output>
     </p>
   );
 }
