@@ -217,6 +217,21 @@ describe("bounded private routing policy in workerd", () => {
     );
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it("never lets the model mark mail as an owner failure (ADR 0014)", async () => {
+    await configure();
+    const input = await source();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(output({ ...review, category: "owner_failed" }));
+    expect(
+      await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now }),
+    ).toEqual({
+      outcome: "review",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_action_required",
+    });
+  });
   it("uses only the fixed provider, constrained output and untrusted data boundary; replays cached decisions", async () => {
     await configure();
     const input = await source();

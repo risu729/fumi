@@ -122,20 +122,34 @@ source was held and never notified.
 
 - **What fails.** An exclusive owner lane that ended `rejected` or `dead` (its retries
   exhausted), an `uncertain` lane whose status reconciliation is exhausted
-  (`reconciliation_exhausted`), or a lane still open 15 minutes after the source's
-  receipt: `ready`, `sending`, `retry`, `uncertain`, a sent row that was withdrawn, or
-  an owner whose adapter cannot be called, such as a missing binding. A lane that never
-  reached the owner and was withdrawn is not a failure.
+  (`reconciliation_exhausted`), or a lane that was sent at least once and is still open
+  (`sending`, `retry`, `uncertain`, or withdrawn as `revoked`) 15 minutes after the
+  later of the source's receipt and the lane's first row. An owner that still cannot be
+  called 15 minutes after receipt, such as one with a missing binding, has failed too. A
+  lane that never reached the owner is not a failure, and a source first routed long
+  after receipt, such as one waiting for its extraction, still gets its owner's retries.
 - **What is sent.** The source is notified once on its ordinary `action` lane with the
   fixed classification
   `{outcome: "review", category: "owner_failed", urgent: false, evidenceCode: "owner_failed"}`
-  and no granted fields. No rule, classifier or gate runs, and owners are not offered
-  again. The cutoff and the destination apply as to any source, and a source whose MIME
-  processing failed keeps its [failure](#failed-mime-processing) classification.
+  and no granted fields. No rule or classifier runs, and owners are not offered again.
+  The notification gate is skipped too, as for a [failure](#failed-mime-processing): an
+  agent's choice, so that the owner's decision "always notify" holds whatever the gate's
+  policy says. The cutoff and the destination apply as to any source, and a source whose
+  MIME processing failed keeps its failure classification. `owner_failed` is reserved: a
+  rule that sets it is rejected and a classifier answer that names it is read as no
+  category.
+- **A notification already sent.** Once a source's ordinary notification has been sent
+  at least once, it is the source's one notification: it keeps retrying with its own
+  classification while no owner lane is handled or still in flight, an owner adopted
+  afterwards is not offered the source, and an owner lane that ended without handling it
+  neither holds it nor turns it into an owner failure.
 - **Afterwards.** The owner rows keep their states, and status reconciliation of an
-  unknown row goes on. If it later finds the owner handled the source, both the
-  owner's action and the notification stand. Observer matches
-remain shadow-only; this executor implements exclusive owner claims.
+  unknown row goes on. If it later finds that the owner handled the source after the
+  failure notification was delivered, both the owner's action and the notification
+  stand; a notification not yet delivered is not retried, as for any source an owner
+  handled.
+
+Observer matches remain shadow-only; this executor implements exclusive owner claims.
 
 Ordinary `review` rules may attach a bounded generic `category` identifier and
 urgency. The default has no category and is nonurgent. These values are evidence

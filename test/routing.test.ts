@@ -154,6 +154,8 @@ describe("bounded shadow CEL routing in workerd", () => {
   it.each([
     { category: "https://notification.example.com/offer" },
     { category: "a".repeat(65) },
+    // Only fumi marks an owner failure (ADR 0014).
+    { category: "owner_failed" },
     { target: "desk" },
   ])(
     "rejects destinations and legacy bot targets as classification evidence %#",

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { ROUTING_LIMITS } from "./routing.ts";
+import { OWNER_FAILED_CATEGORY, ROUTING_LIMITS, routingCategorySchema } from "./routing.ts";
 import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { inboundMessageId } from "./mail-read.ts";
@@ -196,7 +196,8 @@ const INGRESS_MANIFEST = "ingress-owner-v1";
  * second to fourth offers go out within 7 seconds, inside the owner's sixty-second code
  * window. The last one waits a minute, past that window, so an owner that stays busy
  * answers it with a durable decline (ordinary routing then goes ahead) rather than the
- * budget running out inside the window, which holds the source as `dead`. */
+ * budget running out inside the window, which ends the lane `dead` and notifies the source
+ * as an owner failure (ADR 0014) instead of routing it. */
 const OWNER_RETRY_DELAYS = [1000, 2000, 4000, 60_000] as const;
 function ownerRetryDelay(attempts: number) {
   return OWNER_RETRY_DELAYS[Math.min(Math.max(attempts, 1), OWNER_RETRY_DELAYS.length) - 1]!;
@@ -212,7 +213,7 @@ const FAILURE_RESOLUTION: RoutingFallback = {
  * failure and not urgent, with no rule, classifier or gate. */
 const OWNER_FAILURE_RESOLUTION: RoutingFallback = {
   outcome: "review",
-  category: "owner_failed",
+  category: OWNER_FAILED_CATEGORY,
   urgent: false,
   evidenceCode: "owner_failed",
 };
@@ -278,7 +279,7 @@ export function boundedAddress(address: string | undefined): string {
 }
 const fallbackSchema = v.strictObject({
   outcome: v.picklist(["review", "ignore", "hold"]),
-  category: v.nullable(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_-]{0,63}$/))),
+  category: v.nullable(routingCategorySchema),
   urgent: v.boolean(),
   evidenceCode: v.pipe(v.string(), v.regex(reasonPattern)),
 });
@@ -1346,16 +1347,18 @@ async function ingressOwnerCandidates(db: Session, rawKey: string): Promise<Shad
 }
 
 /** Whether an exclusive owner lane of this source failed (ADR 0014): it ended `rejected`
- * or `dead`, its unknown result exhausted reconciliation, or, once `late` (15 minutes
- * after receipt), it is still open. A row withdrawn before it was ever sent is not a
- * failure: that owner never saw the source. */
-async function ownerLaneFailed(db: Session, item: RoutingDispatchSource, late: boolean) {
+ * or `dead`, its unknown result exhausted reconciliation, or it was sent and is still
+ * open 15 minutes after receipt or after the lane was first created, whichever is later.
+ * A row never sent is not a failure: that owner never saw the source, and a source first
+ * routed long after receipt still gets its owner's retries. */
+async function ownerLaneFailed(db: Session, item: RoutingDispatchSource, now: number) {
+  const received = item.receivedAt === null ? 0 : Date.parse(item.receivedAt) || 0;
   return !!(await db
     .prepare(`SELECT 1 FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
     AND (state IN ('rejected','dead') OR (state='uncertain' AND failure_code='reconciliation_exhausted')
-      OR (? AND (state IN ('ready','sending','retry','uncertain') OR (state='revoked' AND attempts>0))))
+      OR (attempts>0 AND state IN ('sending','retry','uncertain','revoked') AND ?>=MAX(created_at,?)+?))
     LIMIT 1`)
-    .bind(item.rawKey, late ? 1 : 0)
+    .bind(item.rawKey, now, received, OWNER_SETTLE_MS)
     .first());
 }
 
@@ -1369,18 +1372,23 @@ async function routeOne(
   budget: { remaining: number },
 ) {
   const now = runtime.now?.() ?? Date.now();
+  // A notification that already left fumi is the source's one notification: it keeps
+  // retrying with its own classification, no owner is offered the source after it, and
+  // an owner lane that ended without handling it no longer holds it.
+  const actionSent = !!(await db
+    .prepare("SELECT 1 FROM routing_dispatch_outbox WHERE operation_id=? AND attempts>0")
+    .bind(await routingOperationId(item.rawKey, "action"))
+    .first());
   const prior = await db
     .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
-    AND (state IN ('handled','accepted','sending','uncertain') OR (lane!='action' AND state IN ('rejected','dead')))
+    AND (state IN ('handled','accepted','sending','uncertain') OR (?=0 AND lane!='action' AND state IN ('rejected','dead')))
     ORDER BY CASE WHEN state IN ('handled','accepted') THEN 0 ELSE 1 END LIMIT 1`)
-    .bind(item.rawKey)
+    .bind(item.rawKey, actionSent ? 1 : 0)
     .first<{ state: string }>();
   // An owner that failed is notified once, Kogane included (owner, 2026-12-11 04:38 UTC,
   // ADR 0014); before that, its rejection, exhaustion and unknown results held the source.
-  const late = item.receivedAt !== null && now >= Date.parse(item.receivedAt) + OWNER_SETTLE_MS;
-  let ownerFailed =
-    !["handled", "accepted"].includes(prior?.state ?? "") &&
-    (await ownerLaneFailed(db, item, late));
+  const failureAllowed = !actionSent && !["handled", "accepted"].includes(prior?.state ?? "");
+  let ownerFailed = failureAllowed && (await ownerLaneFailed(db, item, now));
   if (prior && !ownerFailed) {
     await job(
       db,
@@ -1427,13 +1435,14 @@ async function routeOne(
   // the rest out), and only when its line is known (ADR 0014).
   // A failed source has no metadata to match, but an owner offer that already left fumi
   // at ingress (ADR 0012) keeps retrying its frozen body before the failure is notified.
-  const candidates = ownerFailed
-    ? []
-    : item.basis === "failed" && !frozen
-      ? await ingressOwnerCandidates(db, item.rawKey)
-      : fixed || (item.basis === "sms" && !item.envelope)
-        ? []
-        : (decision?.candidates ?? []);
+  const candidates =
+    ownerFailed || actionSent
+      ? []
+      : item.basis === "failed" && !frozen
+        ? await ingressOwnerCandidates(db, item.rawKey)
+        : fixed || (item.basis === "sms" && !item.envelope)
+          ? []
+          : (decision?.candidates ?? []);
   for (const candidate of candidates) {
     if (candidate.mode !== "exclusive") continue;
     const adoption = config.adoptions.find(
@@ -1487,9 +1496,19 @@ async function routeOne(
       return;
     }
     if (state === "not_applicable") continue;
-    // A lane that ended rejected or dead, or is still open 15 minutes after receipt, is
-    // an owner failure: it is notified below instead of holding the source.
-    if (state !== "handled" && (["dead", "rejected"].includes(state) || late)) {
+    // A lane that failed (see ownerLaneFailed), or an owner that still cannot be reached
+    // 15 minutes after receipt, is notified below instead of holding the source.
+    if (
+      failureAllowed &&
+      state !== "handled" &&
+      (["dead", "rejected"].includes(state) ||
+        // oxlint-disable-next-line no-await-in-loop -- Read the lane this attempt just wrote.
+        (await ownerLaneFailed(db, item, now)) ||
+        (state === "held" &&
+          item.receivedAt !== null &&
+          now >= Date.parse(item.receivedAt) + OWNER_SETTLE_MS &&
+          !ready(owner.adapter, transportFor(env, runtime))))
+    ) {
       ownerFailed = true;
       fixed ??= OWNER_FAILURE_RESOLUTION;
       decision = null;
@@ -1512,8 +1531,8 @@ async function routeOne(
     ? null
     : await db
         .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
-    AND state IN ('sending','uncertain','handled','rejected','dead') LIMIT 1`)
-        .bind(item.rawKey)
+    AND (state IN ('sending','uncertain','handled') OR (?=0 AND state IN ('rejected','dead'))) LIMIT 1`)
+        .bind(item.rawKey, actionSent ? 1 : 0)
         .first<{ state: string }>();
   if (blocking) {
     await job(

@@ -2041,7 +2041,7 @@ describe("durable routing dispatch in workerd", () => {
       .first();
     expect(record).toMatchObject({ extraction_updated_at: 2, state: "waiting" });
   });
-  it("retries a guaranteed-no-effect owner error with the same id/hash then dead-letters", async () => {
+  it("retries a guaranteed-no-effect owner error with the same id/hash, then ends the lane dead", async () => {
     await configure(await withOwner(artifact()));
     await source(1, atClock());
     const owner = service("retryable_error");
@@ -2055,6 +2055,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(new Set(owner.requests.map((request) => request.operationId)).size).toBe(1);
     expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
     expect((await rows())[0]?.state).toBe("dead");
+    // Its owner failure notification (ADR 0014) waits for the destination's binding.
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).held).toHaveLength(1);
   });
   it("quarantines repeated unknown status and allows verified administrative receipt reconciliation", async () => {
@@ -3179,6 +3180,33 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     });
   });
 
+  it("notifies a MIME failure as such, not as an owner failure, after a rejected ingress offer", async () => {
+    const config = await withOwner(artifact(), fields);
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    const item = await unextracted(1, atClock());
+    const owner = service("rejected");
+    const sent: string[] = [];
+    const run: RoutingDispatchRuntime = {
+      ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+        sent.push(await request.text());
+        return new Response(null, { status: 200 });
+      }),
+    };
+    run.transport = { ...run.transport!, rpcServices: { owner: owner.binding } };
+    sleeping(run);
+    await offer(item.rawKey, run);
+    await processing(item.rawKey, "failed");
+    clock += 1000;
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect(owner.requests).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!)).toMatchObject({
+      classification: { category: null, evidenceCode: "extraction_failed" },
+    });
+  });
+
   it("starts no offer after the deadline", async () => {
     await configure(await withOwner(artifact(), fields));
     const item = await unextracted();
@@ -3585,6 +3613,13 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       input: {},
     });
   }
+  async function jobState(rawKey: string) {
+    return env.MAIL_CATALOG.prepare(
+      "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+    )
+      .bind(rawKey)
+      .first();
+  }
   function watched(bindings: Record<string, RoutingOfferService>) {
     const run = runtime(bindings);
     run.resolveFallback = vi.fn();
@@ -3663,11 +3698,101 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
     const config = await withOwner(artifact());
     config.notifyReceivedAfter = new Date(clock + 60_000).toISOString();
     await configure(config);
-    await source(1, atClock());
+    const item = await source(1, atClock());
     const owner = service("rejected"),
       destination = service();
     await passes(watched({ owner: owner.binding, "active-a": destination.binding }), 3);
     expect(owner.requests).toHaveLength(1);
     expect(destination.requests).toHaveLength(0);
+    expect(await jobState(item.rawKey)).toEqual({
+      state: "ignored",
+      failure_code: "received_before_cutoff",
+    });
   });
+  it("gives a source first routed long after receipt its owner's retries", async () => {
+    await configure(await withOwner(artifact()));
+    await source(1, { receivedAt: new Date(clock - 60 * 60_000).toISOString() });
+    const owner = service("retryable_error"),
+      destination = service();
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    await passes(run, 2);
+    expect(owner.requests).toHaveLength(2);
+    expect(destination.requests).toHaveLength(0);
+    owner.setOffer("handled");
+    await passes(run, 2);
+    expect(owner.requests).toHaveLength(3);
+    expect(destination.requests).toHaveLength(0);
+    expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
+  });
+  it("notifies an offer still unsettled 15 minutes after it was first sent", async () => {
+    await configure(await withOwner(artifact()));
+    await source(1, atClock());
+    // The owner never answers: every offer and status lookup stays unknown.
+    const owner = service("uncertain"),
+      destination = service();
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    clock += 14 * 60_000;
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(0);
+    clock += 61_000;
+    await passes(run, 2);
+    expect(destination.requests).toHaveLength(1);
+    failureNotification(destination.requests[0]!);
+  });
+  it("keeps a notification that already left fumi on its own classification", async () => {
+    const config = artifact();
+    await configure(config);
+    await source(1, atClock());
+    const owner = service("rejected"),
+      destination = service("retryable_error");
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    run.gateNotification = async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" });
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(1);
+    // An owner adopted afterwards is not offered the source, and its lane cannot turn the
+    // notification in flight into an owner failure.
+    config.revision = 2;
+    await withOwner(config);
+    await configure(config);
+    destination.setOffer("handled");
+    clock += 16 * 60_000;
+    await passes(run, 2);
+    expect(owner.requests).toHaveLength(0);
+    expect(destination.requests).toHaveLength(2);
+    expect(destination.requests[1]!.requestSha256).toBe(destination.requests[0]!.requestSha256);
+    expect((await rows()).map((row) => [row.lane, row.state])).toEqual([["action", "handled"]]);
+  });
+  it.each([
+    ["never sent", 0, 0],
+    ["sent", 1, 1],
+  ] as const)(
+    "treats a revoked owner offer that was %s accordingly once late",
+    async (_label, attempts, notified) => {
+      await configure(await withOwner(artifact()));
+      const item = await source(1, atClock());
+      const owner = service(),
+        destination = service();
+      const run = watched({ owner: owner.binding, "active-a": destination.binding });
+      clock += 16 * 60_000;
+      // A withdrawn owner row; its owner is now bound, but the row stays revoked.
+      await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,
+        source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,
+        request_sha256,grant_fields_json,state,attempts,created_at,updated_at)
+        VALUES(?,?,'owner:synthetic-owner',1,1,?,1,?,'synthetic-owner','{}','x','{}','x','[]','revoked',?,?,?)`)
+        .bind(
+          await routingOperationId(item.rawKey, "owner:synthetic-owner"),
+          item.rawKey,
+          rawSha,
+          item.manifestKey,
+          attempts,
+          clock - 16 * 60_000,
+          clock - 16 * 60_000,
+        )
+        .run();
+      await passes(run, 2);
+      expect(destination.requests).toHaveLength(notified);
+      if (notified) failureNotification(destination.requests[0]!);
+    },
+  );
 });
