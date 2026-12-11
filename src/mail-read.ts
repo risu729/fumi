@@ -653,11 +653,12 @@ const gmailLabel = (label: "INBOX" | "SENT") =>
   `(+s.source_kind='gmail' AND EXISTS(SELECT 1 FROM json_each(COALESCE(g.label_ids_json,'[]')) WHERE value='${label}'))`;
 /**
  * Imported sent mail that carries no Gmail API label: a Takeout message whose labels
- * include the whole label `Sent` (Takeout writes localized display names, comma
- * separated), and a PST item in a top-level sent folder (owner, 2026-12-11 15:32 UTC).
+ * include the whole label `Sent` (Takeout writes display names, comma separated, a
+ * non-ASCII one RFC 2047 encoded; the owner's exports are English), and a PST item in a
+ * top-level sent folder (owner, 2026-12-11 15:32 UTC).
  */
 const IMPORTED_SENT_SQL = `(+s.source_kind='gmail' AND EXISTS(SELECT 1 FROM gmail_takeout_labels t
-    WHERE t.raw_key=s.raw_key AND (instr(','||t.labels||',',',Sent,')>0 OR instr(','||t.labels||',',',送信済みメール,')>0)))
+    WHERE t.raw_key=s.raw_key AND instr(','||t.labels||',',',Sent,')>0))
   OR (+s.source_kind='mailbox_export' AND EXISTS(SELECT 1 FROM pst_messages p
     WHERE p.raw_key=s.raw_key AND json_extract(p.folder_json,'$[0]') IN ('Sent Items','送信済みアイテム')))`;
 /** Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. */

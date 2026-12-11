@@ -212,6 +212,7 @@ beforeEach(async () => {
       "mail_search_chunks",
       "mail_search_documents",
       "gmail_messages",
+      "gmail_takeout_labels",
       "mail_identity",
       "mail_extractions",
       "archive_sources",
@@ -379,6 +380,15 @@ describe("sent body search filters and states", () => {
     // Bcc addresses are not in results, citations or the indexed text.
     const page = await search(owner, { query: "quarterly needle" });
     expect(JSON.stringify(page)).not.toContain("hidden@example.invalid");
+    // A Takeout copy labeled Sent is archived sent mail too (owner, 2026-12-11 15:32 UTC).
+    const takeoutSent = await archived("takeout-sent", "quarterly needle takeout", []);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO gmail_takeout_labels(raw_key,account_namespace,message_id,labels,run_id,entry_offset) VALUES ('ingest/2026-11-11/takeout-sent/raw.eml','account-a','takeout-sent','Archived,Sent','run',0)",
+    ).run();
+    expect((await ids(owner, "quarterly needle", "in:sent")).slice(2).sort()).toEqual(
+      [gmailSent, takeoutSent].sort(),
+    );
+    expect(await ids(owner, "quarterly needle", "in:inbox")).not.toContain(takeoutSent);
   });
 
   it("indexes and searches submitted sends only, and repeats the state check at query time", async () => {

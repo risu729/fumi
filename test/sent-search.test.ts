@@ -266,7 +266,6 @@ describe("metadata search over fumi-sent mail", () => {
       "2026-11-02T00:00:00.000Z",
       "Sent items,Unsent,Category personal",
     );
-    const takeoutJa = await takeout("takeout-ja", "2026-11-03T00:00:00.000Z", "送信済みメール");
     const pst = async (id: string, at: string, folder: string[]) => {
       const key = `pst/${id}/raw.eml`;
       await env.MAIL_CATALOG.batch([
@@ -293,21 +292,12 @@ describe("metadata search over fumi-sent mail", () => {
     await pst("pst-inbox", "2026-11-05T00:00:00.000Z", ["Inbox", "Sent Items"]);
     const pstJa = await pst("pst-sent-ja", "2026-11-06T00:00:00.000Z", ["送信済みアイテム"]);
     const mine = await sent(owner, "mine", "2026-11-07T00:00:00.000Z");
-    expect(await ids(owner, { query: "in:sent" })).toEqual([
-      mine,
-      pstJa,
-      pstSent,
-      takeoutJa,
-      takeoutSent,
-    ]);
+    expect(await ids(owner, { query: "in:sent" })).toEqual([mine, pstJa, pstSent, takeoutSent]);
     expect(await ids(owner, { query: "in:sent", archive_source: "mailbox_export" })).toEqual([
       pstJa,
       pstSent,
     ]);
-    expect(await ids(owner, { query: "in:sent", archive_source: "gmail" })).toEqual([
-      takeoutJa,
-      takeoutSent,
-    ]);
+    expect(await ids(owner, { query: "in:sent", archive_source: "gmail" })).toEqual([takeoutSent]);
   });
 
   it("applies each metadata operator to sent mail", async () => {

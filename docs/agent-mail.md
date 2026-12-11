@@ -144,7 +144,8 @@ follows header links among the PST originals of the same mailbox (every export o
 one mailbox shares its namespace). Up to ten `label_ids` combine with
 AND: imported messages retain provider label IDs; live ingress has `INBOX` and a `sent_`
 record `SENT`. Gmail SENT messages imported through the Gmail API carry `SENT`;
-`in:sent` finds them together with fumi-sent mail. For compatibility, `SENT` in
+`in:sent` finds them together with fumi-sent mail; `SENT` in `label_ids` still means
+the Gmail API label only. For compatibility, `SENT` in
 `label_ids` without `archive_source` still lists every outgoing operation of the caller
 over MCP and accepts only an empty query. Continuation tokens bind query, source, labels
 and `expand_copies`; changing filters requires a new search. Other Gmail query syntax is
@@ -199,7 +200,7 @@ states, metadata_unavailable }`, or `{ searched: false }` when the filters exclu
 sent mail.
 
 - **Mailboxes.** `in:sent` selects `sent_` records, imported Gmail mail labeled `SENT`,
-  Takeout mail whose labels include the whole label `Sent` (or `送信済みメール`), and
+  Takeout mail whose labels include the whole label `Sent`, and
   PST items whose top-level folder is `Sent Items` (or `送信済みアイテム`). The owner
   chose the Takeout and PST part on 2026-12-11 at 15:32 UTC, for the web client's sent
   list and MCP alike; production then held 2,808 Takeout `Sent` and 33 PST `Sent Items`
