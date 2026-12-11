@@ -12,8 +12,9 @@ authenticated and how long offered codes are stored. For owner failures the owne
 decided at 04:38 UTC: "失敗したときは常に通知でいい。kogane含む。ただ失敗したことが
 わかるように通知。基本無視していいので" ("always notify when it fails, Kogane included,
 but so that it is clear it failed; I can usually ignore those"). Implemented except
-decision 11's SMS latency record; Pateat's adoption waits for its manifest (see the
-[roadmap](../roadmap.md)). Amends
+decision 11's SMS latency record. Pateat is adopted in production since 2026-12-11
+15:21 UTC (after Kogane); it takes no code until its owner setting `FUMI_OWNER_ID` is
+set (see the [roadmap](../roadmap.md)). Amends
 [ADR 0011](0011-verification-codes-in-the-web-client.md): codes are now offered to
 owners granted the new field, and fumi now records an authenticated sender domain.
 Amends [ADR 0012](0012-offer-exclusive-owners-at-ingress.md): an owner that exhausts

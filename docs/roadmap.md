@@ -216,7 +216,11 @@ establish production delivery.
       offers and immediate SMS owner lanes with two-owner tests; owner failures always
       notified; the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the
       15-minute payload scrub; then the SMS latency record and Pateat's adoption once
-      Pateat publishes its manifest.
+      Pateat publishes its manifest. Done except the SMS latency record: Pateat
+      (`pluginId` `pateat`, `ref` `pateat`, after Kogane) is adopted in production
+      revision 8, active 2026-12-11 15:21 UTC (owner, 15:13 UTC). Pateat takes no code
+      until the owner sets its `FUMI_OWNER_ID`; the latency record follows its first SMS
+      offers.
 - [x] Name each owner once and trust its manifest
       ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), owner
       2026-12-11 12:29 UTC), in this order: the artifact and shadow candidate read the
