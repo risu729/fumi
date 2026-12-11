@@ -208,6 +208,16 @@ const FAILURE_RESOLUTION: RoutingFallback = {
   urgent: false,
   evidenceCode: "extraction_failed",
 };
+/** The fixed classification of an owner failure (ADR 0014): notified once, marked as a
+ * failure and not urgent, with no rule, classifier or gate. */
+const OWNER_FAILURE_RESOLUTION: RoutingFallback = {
+  outcome: "review",
+  category: "owner_failed",
+  urgent: false,
+  evidenceCode: "owner_failed",
+};
+/** An exclusive owner lane not settled this long after receipt has failed (ADR 0014). */
+const OWNER_SETTLE_MS = 15 * 60_000;
 const LEASE = 180_000;
 /** The job lease of one owner offer at ingress: above the claim's 30-second outbox lease
  * and the five-second adapter bound, below Cron's. */
@@ -1335,6 +1345,20 @@ async function ingressOwnerCandidates(db: Session, rawKey: string): Promise<Shad
   });
 }
 
+/** Whether an exclusive owner lane of this source failed (ADR 0014): it ended `rejected`
+ * or `dead`, its unknown result exhausted reconciliation, or, once `late` (15 minutes
+ * after receipt), it is still open. A row withdrawn before it was ever sent is not a
+ * failure: that owner never saw the source. */
+async function ownerLaneFailed(db: Session, item: RoutingDispatchSource, late: boolean) {
+  return !!(await db
+    .prepare(`SELECT 1 FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+    AND (state IN ('rejected','dead') OR (state='uncertain' AND failure_code='reconciliation_exhausted')
+      OR (? AND (state IN ('ready','sending','retry','uncertain') OR (state='revoked' AND attempts>0))))
+    LIMIT 1`)
+    .bind(item.rawKey, late ? 1 : 0)
+    .first());
+}
+
 async function routeOne(
   env: RoutingDispatchEnvironment,
   db: Session,
@@ -1351,7 +1375,13 @@ async function routeOne(
     ORDER BY CASE WHEN state IN ('handled','accepted') THEN 0 ELSE 1 END LIMIT 1`)
     .bind(item.rawKey)
     .first<{ state: string }>();
-  if (prior) {
+  // An owner that failed is notified once, Kogane included (owner, 2026-12-11 04:38 UTC,
+  // ADR 0014); before that, its rejection, exhaustion and unknown results held the source.
+  const late = item.receivedAt !== null && now >= Date.parse(item.receivedAt) + OWNER_SETTLE_MS;
+  let ownerFailed =
+    !["handled", "accepted"].includes(prior?.state ?? "") &&
+    (await ownerLaneFailed(db, item, late));
+  if (prior && !ownerFailed) {
     await job(
       db,
       item,
@@ -1385,6 +1415,7 @@ async function routeOne(
     };
     fixed = FAILURE_RESOLUTION;
   } else if (item.basis === "failed") fixed = FAILURE_RESOLUTION;
+  else if (ownerFailed) fixed = OWNER_FAILURE_RESOLUTION;
   else {
     decision = config.router.evaluate(item.metadata, "live");
     if (decision.status !== "shadow") {
@@ -1396,8 +1427,9 @@ async function routeOne(
   // the rest out), and only when its line is known (ADR 0014).
   // A failed source has no metadata to match, but an owner offer that already left fumi
   // at ingress (ADR 0012) keeps retrying its frozen body before the failure is notified.
-  const candidates =
-    item.basis === "failed" && !frozen
+  const candidates = ownerFailed
+    ? []
+    : item.basis === "failed" && !frozen
       ? await ingressOwnerCandidates(db, item.rawKey)
       : fixed || (item.basis === "sms" && !item.envelope)
         ? []
@@ -1455,12 +1487,20 @@ async function routeOne(
       return;
     }
     if (state === "not_applicable") continue;
+    // A lane that ended rejected or dead, or is still open 15 minutes after receipt, is
+    // an owner failure: it is notified below instead of holding the source.
+    if (state !== "handled" && (["dead", "rejected"].includes(state) || late)) {
+      ownerFailed = true;
+      fixed ??= OWNER_FAILURE_RESOLUTION;
+      decision = null;
+      break;
+    }
     // oxlint-disable-next-line no-await-in-loop -- Persist the lane outcome before another scheduled attempt.
     await job(
       db,
       item,
       config.artifact.revision,
-      state === "handled" ? "complete" : ["dead", "rejected"].includes(state) ? "dead" : "waiting",
+      state === "handled" ? "complete" : "waiting",
       state === "handled" ? null : state === "uncertain" ? "owner_uncertain" : "owner_pending",
       now,
       token,
@@ -1468,11 +1508,13 @@ async function routeOne(
     return;
   }
   // A removed matcher cannot bypass an old claim. Consult all prior exclusive offers.
-  const blocking = await db
-    .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+  const blocking = ownerFailed
+    ? null
+    : await db
+        .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
     AND state IN ('sending','uncertain','handled','rejected','dead') LIMIT 1`)
-    .bind(item.rawKey)
-    .first<{ state: string }>();
+        .bind(item.rawKey)
+        .first<{ state: string }>();
   if (blocking) {
     await job(
       db,
@@ -1588,7 +1630,7 @@ async function routeOne(
     runtime,
     budget,
     resolution,
-    fixed !== FAILURE_RESOLUTION,
+    fixed !== FAILURE_RESOLUTION && fixed !== OWNER_FAILURE_RESOLUTION,
   );
   if (typeof state !== "string") {
     await job(db, item, config.artifact.revision, "ignored", state.evidenceCode, now, token);
@@ -1660,8 +1702,8 @@ export async function repairRoutingDispatch(
         .bind(Date.now(), config.artifact.revision, ...(due ? [now] : []), LIMIT)
         .all<Row & { due_at: number }>()
     ).results;
-  /** SMS without a current job, or whose owners all declined at ingest and are due for
-   * ordinary routing: those of the last day (the `received_at` index), or all of them.
+  /** SMS without a current job, or whose owners declined or failed at ingest and are due
+   * for ordinary routing or an owner-failure notification: those of the last day (the `received_at` index), or all of them.
    * SMS rows are few. No Workflow hook names an SMS, so only Cron routes them. */
   const smsRows = async (scope: "recent" | "all") =>
     (
@@ -1670,7 +1712,7 @@ export async function repairRoutingDispatch(
       LEFT JOIN routing_dispatch_jobs j ON j.raw_key=m.raw_key
       WHERE ${scope === "recent" ? "m.received_at>=?" : "1"}
       AND COALESCE(j.lease_until,0)<=? AND (${STALE_SMS_JOB_SQL}
-      OR (j.state='waiting' AND j.failure_code='owner_declined' AND j.next_attempt_at<=?))
+      OR (j.state='waiting' AND j.failure_code IN ('owner_declined','owner_failed') AND j.next_attempt_at<=?))
       ORDER BY COALESCE(j.next_attempt_at,0),m.raw_key LIMIT ?`)
         .bind(
           ...(scope === "recent" ? [new Date(now - SMS_RECENT_MS).toISOString()] : []),
@@ -2016,11 +2058,13 @@ async function ingressRound(
     // The MIME Workflow routes the source again once it is extracted: this job's
     // extraction time (0) never matches an extraction's, so the hook and the full pass
     // select it. Only the owner lane's state is recorded here.
+    // A lane that ended rejected or dead stays `waiting` too: the later pass notifies it
+    // as an owner failure (ADR 0014).
     await job(
       db,
       item,
       config.artifact.revision,
-      state === "handled" ? "complete" : ["dead", "rejected"].includes(state) ? "dead" : "waiting",
+      state === "handled" ? "complete" : "waiting",
       state === "handled"
         ? null
         : state === "uncertain"
@@ -2029,7 +2073,9 @@ async function ingressRound(
             ? "owner_declined"
             : state === "held"
               ? "ingress_held"
-              : "owner_pending",
+              : ["dead", "rejected"].includes(state)
+                ? "owner_failed"
+                : "owner_pending",
       now,
       token,
     );

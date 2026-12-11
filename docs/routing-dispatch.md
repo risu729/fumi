@@ -32,7 +32,8 @@ window. The fifth and last offer of the budget is due 60 seconds later, past the
 and goes out from the next Cron pass after that. An owner whose code request has expired
 by then declines durably and ordinary routing goes ahead, instead of the budget running
 out inside the window. An owner that still answers `retryable_error` to the fifth offer
-exhausts the budget, and the source is held as `dead`, as before. Other lanes keep their
+exhausts the budget, its lane ends `dead`, and the source is notified as an
+[owner failure](#owner-failures). Other lanes keep their
 backoff. The hook waits in place for a retry that is due within four seconds, and for up
 to four seconds when another pass holds the source's lease, at most four times. Neither
 helper starts a promise of its own; the only background work is the email handler's
@@ -72,9 +73,9 @@ the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it
   seconds, one offer per lease), with the attempt expiry stamped before the D1 claim; a
   durable `not_applicable` moves on to the next owner. A `retryable_error` is retried
   when due. No round starts later than 20 seconds after receipt. The job row then
-  records the owner lane's state (`complete`, `dead`, or `waiting` with
-  `owner_declined`, `owner_pending`, `owner_uncertain` or `ingress_held`) and
-  extraction time 0.
+  records the owner lane's state (`complete`, or `waiting` with `owner_declined`,
+  `owner_failed`, `owner_pending`, `owner_uncertain` or `ingress_held`) and extraction
+  time 0.
 - **Afterwards.** The extraction's time never matches 0, so the Workflow hook (and a
   full Cron pass) routes the source again. It returns an owner's recorded outcome, and
   resends a retryable ingress offer with its frozen body and request hash against the
@@ -83,8 +84,9 @@ the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it
   message's MIME processing fails instead, a sent ingress offer that may still be
   retried (`retry` or `revoked`) is retried from its frozen body before the failure
   notification, whatever the current rules and adoptions say: the operation already
-  reached the owner. A durable decline lets the notification go; a `handled`,
-  uncertain or exhausted owner stops it as in the extracted path. A message with no
+  reached the owner. A durable decline lets the notification go, and so does an
+  [owner failure](#owner-failures); a `handled` owner, or one still open within 15
+  minutes of receipt, stops it as in the extracted path. A message with no
   such ingress row is notified as before.
 - **Logs.** One `owner_ingress` line for each message an owner rule matched: a fixed
   status (`offered`, `busy`, `inactive`, `not_live`, `no_owner`, `input_unavailable`,
@@ -105,9 +107,34 @@ asynchronous classification at 45 seconds and gating at ten seconds per call.
 
 Specialist matches run first in deterministic CEL priority order. Only a durable
 `not_applicable` allows the next exclusive owner and normal fallback. `handled`
-stops the exclusive lane. Rejection, exhausted retries and unknown results cannot
-fall through. Existing handled or unknown owner operations remain authoritative
-when a new manifest stops matching or an adoption is removed. Observer matches
+stops the exclusive lane. Rejection, exhausted retries and unknown results do not
+fall through to rules or the classifier; they are notified as an
+[owner failure](#owner-failures). Existing handled or unknown owner operations remain
+authoritative when a new manifest stops matching or an adoption is removed.
+
+### Owner failures
+
+Decision (owner, 2026-12-11 04:38 UTC, "失敗したときは常に通知でいい。kogane含む。
+ただ失敗したことがわかるように通知。基本無視していいので", "always notify when it fails,
+Kogane included, but so that it is clear it failed; I can usually ignore those";
+[ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). Before it, such a
+source was held and never notified.
+
+- **What fails.** An exclusive owner lane that ended `rejected` or `dead` (its retries
+  exhausted), an `uncertain` lane whose status reconciliation is exhausted
+  (`reconciliation_exhausted`), or a lane still open 15 minutes after the source's
+  receipt: `ready`, `sending`, `retry`, `uncertain`, a sent row that was withdrawn, or
+  an owner whose adapter cannot be called, such as a missing binding. A lane that never
+  reached the owner and was withdrawn is not a failure.
+- **What is sent.** The source is notified once on its ordinary `action` lane with the
+  fixed classification
+  `{outcome: "review", category: "owner_failed", urgent: false, evidenceCode: "owner_failed"}`
+  and no granted fields. No rule, classifier or gate runs, and owners are not offered
+  again. The cutoff and the destination apply as to any source, and a source whose MIME
+  processing failed keeps its [failure](#failed-mime-processing) classification.
+- **Afterwards.** The owner rows keep their states, and status reconciliation of an
+  unknown row goes on. If it later finds the owner handled the source, both the
+  owner's action and the notification stand. Observer matches
 remain shadow-only; this executor implements exclusive owner claims.
 
 Ordinary `review` rules may attach a bounded generic `category` identifier and
@@ -491,15 +518,17 @@ mail.
   map and `receivedAt` = fumi's receive time; `text` is the SMS body from its D1 row.
   An SMS whose line number is unknown is offered to no owner. Owners come first in
   priority order, as for mail; only a durable `not_applicable` lets the SMS go on to
-  rules, the classifier, the gate and the destination.
+  rules, the classifier, the gate and the destination, and an
+  [owner failure](#owner-failures) is notified as one.
 - **Owners at once.** After the ingest endpoint answers `stored`, the same request's
   `waitUntil` offers the SMS to its matching owners (`offerSmsOwners`), with the same
   outbox rows, operation IDs and retries as the scheduled pass, under the 45-second
   lease of an offer at ingress, and starts no round later than 20 seconds after receipt.
-  It runs only the owner lanes: a declined SMS keeps its job `waiting` and due
-  (`owner_declined`), and the next scheduled pass picks it up with the new SMS and
-  routes it to rules, the classifier and the destination. The scheduled pass also offers
-  owners an SMS the request did not finish. It logs
+  It runs only the owner lanes: a declined or failed SMS keeps its job `waiting` and due
+  (`owner_declined`, `owner_failed`), and the next scheduled pass picks it up with the
+  new SMS and routes it to rules, the classifier and the destination, or notifies the
+  owner failure. The scheduled pass also offers owners an SMS the request did not
+  finish. It logs
   `{"event":"sms_owner","smsId":...,"status":...,"result":...,"sends":...,"firstOfferMs":...,"elapsedMs":...}`,
   with no SMS content, unless no owner matched or dispatch is inactive.
 - **Classifier.** The same private policy, told that it is classifying SMS data:
@@ -599,7 +628,7 @@ Receipts have exactly `schemaVersion: 1`, `operationId`, `requestSha256`, and `r
 | `handled` | Owner durably accepted responsibility; strict notification adapter completed its declared endpoint action | Terminal; no ordinary fallback or other-endpoint replay |
 | `not_applicable` | No claim/effect; owner durably declines this operation | Advance exclusive lane; invalid as a notification success |
 | `retryable_error` | Guaranteed no claim/effect or pending action | Retry the same key/body within budget |
-| `rejected` | Permanent failure | Dead-letter/hold; never infer unmatched |
+| `rejected` | Permanent failure | Dead-letter; never infer unmatched; an owner's is notified as an owner failure |
 | `uncertain` | Outcome unknown | Status reconciliation; no offer/fallback |
 | `not_found` | Status only: no durable claim/effect or pending action for the key/hash | Reoffer the same frozen body after expiry, within budget |
 

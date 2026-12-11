@@ -107,6 +107,9 @@ async function withOwner<T extends Artifact>(
   ];
   return config;
 }
+/** A source received at the test clock: an owner lane open 15 minutes after receipt is
+ * a failure (ADR 0014), and the default receipt time is long past. */
+const atClock = () => ({ receivedAt: new Date(clock).toISOString() });
 async function source(
   index = 1,
   options: {
@@ -235,6 +238,7 @@ async function rows() {
   return (
     await env.MAIL_CATALOG.prepare("SELECT * FROM routing_dispatch_outbox ORDER BY lane").all<{
       operation_id: string;
+      lane: string;
       state: string;
       payload_json: string;
       request_sha256: string;
@@ -537,7 +541,7 @@ describe("durable routing dispatch in workerd", () => {
       config.destination = null;
       config.owners[0]!.adapter = rpcAdapter("default");
       await configure(config);
-      await source();
+      await source(1, atClock());
       const legacy = service("retryable_error"),
         named = service("handled");
       const base = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
@@ -1533,7 +1537,7 @@ describe("durable routing dispatch in workerd", () => {
       config.destination = null;
       config.owners[0]!.adapter = rpcAdapter(ref);
       await configure(config);
-      const item = await source();
+      const item = await source(1, atClock());
       const owner = service();
       await repairRoutingDispatch(env, runtime({ owner: owner.binding }));
       expect(owner.requests).toHaveLength(0);
@@ -1759,7 +1763,7 @@ describe("durable routing dispatch in workerd", () => {
     const config = await withOwner(artifact());
     config.owners[0]!.adapter = { kind: "rpc", serviceRef: "owner", timeoutMs: 5 };
     await configure(config);
-    await source();
+    await source(1, atClock());
     const destination = service();
     const owner: RoutingOfferService = {
       offer: () => new Promise(() => undefined),
@@ -1796,7 +1800,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("holds ambiguity and reconciles before any fallback", async () => {
     await configure(await withOwner(artifact()));
-    await source();
+    await source(1, atClock());
     const owner = service("uncertain"),
       destination = service();
     const run = runtime({ owner: owner.binding, "active-a": destination.binding });
@@ -2039,7 +2043,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("retries a guaranteed-no-effect owner error with the same id/hash then dead-letters", async () => {
     await configure(await withOwner(artifact()));
-    await source();
+    await source(1, atClock());
     const owner = service("retryable_error");
     const run = runtime({ owner: owner.binding });
     for (let index = 0; index < 6; index++) {
@@ -2936,7 +2940,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
 
   it("retries a retryable answer as soon as it is due until the deadline, then the Workflow resends the same frozen body", async () => {
     await configure(await withOwner(artifact(), fields));
-    const item = await unextracted();
+    const item = await unextracted(1, atClock());
     const owner = service("retryable_error");
     const run = runtime({ owner: owner.binding });
     const waits = sleeping(run);
@@ -3080,7 +3084,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
 
   it("retries an owner from the Workflow hook within seconds instead of waiting for Cron", async () => {
     await configure(await withOwner(artifact(), fields));
-    const item = await source();
+    const item = await source(1, atClock());
     const owner = service("retryable_error");
     const run = runtime({ owner: owner.binding });
     const waits = sleeping(run);
@@ -3097,7 +3101,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
   });
   it("keeps the last attempt past the owner's window, so a busy owner ends in a decline and ordinary routing", async () => {
     await configure(await withOwner(artifact(), fields));
-    const item = await unextracted();
+    const item = await unextracted(1, atClock());
     const owner = service("retryable_error"),
       destination = service();
     const run = runtime({ owner: owner.binding, "active-a": destination.binding });
@@ -3122,7 +3126,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.destination.offerFields = [];
     await configure(config);
-    const item = await unextracted();
+    const item = await unextracted(1, atClock());
     const owner = service("retryable_error");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
@@ -3152,7 +3156,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.destination.offerFields = [];
     await configure(config);
-    const item = await unextracted();
+    const item = await unextracted(1, atClock());
     const owner = service("retryable_error");
     const sent: string[] = [];
     const run: RoutingDispatchRuntime = {
@@ -3480,20 +3484,48 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
     expect(owner.requests[0]!.input).toMatchObject({ channel: "sms" });
     expect(destination.requests).toHaveLength(0);
   });
-  it("ends a rejected SMS without a notification, and starts no round after the window", async () => {
-    await configure(await withOwners(artifact(), [signIn]));
+  it("notifies a rejected SMS as an owner failure, and starts no round after the window", async () => {
+    const config = await withOwners(artifact(), [signIn]);
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
+    await configure(config);
     const message = await sms("Synthetic code 000000");
-    const owner = service("rejected"),
-      destination = service("handled");
-    const run = runtime({ "synthetic-sign-in": owner.binding, "active-a": destination.binding });
+    const owner = service("rejected");
+    const sent: globalThis.Request[] = [];
+    const base = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 202 });
+    });
+    const run: RoutingDispatchRuntime = {
+      ...base,
+      transport: { ...base.transport!, rpcServices: { "synthetic-sign-in": owner.binding } },
+      resolveFallback: vi.fn(),
+    };
     expect(await offerSmsOwners(env, message.rawKey, run)).toMatchObject({
       status: "offered",
       result: "rejected",
     });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(message.rawKey)
+        .first(),
+    ).toEqual({ state: "waiting", failure_code: "owner_failed" });
     await advance();
     await repairRoutingDispatch(env, run, undefined, true);
     expect(owner.requests).toHaveLength(1);
-    expect(destination.requests).toHaveLength(0);
+    expect(run.resolveFallback).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(1);
+    const row = (await rows()).find((entry) => entry.lane === "action")!;
+    expect(
+      JSON.parse(await verifiedWebhook(sent[0]!, signingSecret, row.operation_id)),
+    ).toMatchObject({
+      messageId: message.id,
+      classification: { category: "owner_failed", urgent: false },
+      input: {},
+    });
     const late = await sms("Synthetic code 000001", new Date(clock - 21_000).toISOString());
     expect(await offerSmsOwners(env, late.rawKey, run)).toEqual({ status: "late" });
     expect(owner.requests).toHaveLength(1);
@@ -3529,5 +3561,113 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
       await repairRoutingDispatch(env, runtime({ "synthetic-sign-in": owner.binding })),
     ).toEqual({ status: "invalid_config", processed: 0 });
     expect(owner.requests).toHaveLength(0);
+  });
+});
+
+describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", () => {
+  /** Runs `count` passes 100 seconds apart, as Cron would. */
+  async function passes(run: RoutingDispatchRuntime, count: number) {
+    for (let index = 0; index < count; index++) {
+      // oxlint-disable-next-line no-await-in-loop -- Sequential scheduled passes.
+      await repairRoutingDispatch(env, run);
+      clock += 100_000;
+    }
+  }
+  function failureNotification(request: PluginOfferRequest) {
+    expect(request).toMatchObject({
+      kind: "notification",
+      classification: {
+        outcome: "review",
+        category: "owner_failed",
+        urgent: false,
+        evidenceCode: "owner_failed",
+      },
+      input: {},
+    });
+  }
+  function watched(bindings: Record<string, RoutingOfferService>) {
+    const run = runtime(bindings);
+    run.resolveFallback = vi.fn();
+    run.gateNotification = vi.fn();
+    return run;
+  }
+
+  it.each(["rejected", "retryable_error"] as const)(
+    "notifies once, marked as an owner failure, when the owner's lane ends %s",
+    async (result) => {
+      await configure(await withOwner(artifact()));
+      await source(1, atClock());
+      const owner = service(result),
+        destination = service();
+      const run = watched({ owner: owner.binding, "active-a": destination.binding });
+      await passes(run, 7);
+      expect(owner.requests).toHaveLength(result === "rejected" ? 1 : 5);
+      expect(destination.requests).toHaveLength(1);
+      failureNotification(destination.requests[0]!);
+      expect(run.resolveFallback).not.toHaveBeenCalled();
+      expect(run.gateNotification).not.toHaveBeenCalled();
+      expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
+        ["action", "handled"],
+        ["owner:synthetic-owner", result === "rejected" ? "rejected" : "dead"],
+      ]);
+    },
+  );
+  it("notifies an unknown owner result once its reconciliation is exhausted", async () => {
+    await configure(await withOwner(artifact()));
+    await source(1, atClock());
+    const owner = service("uncertain"),
+      destination = service();
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    await passes(run, 3);
+    expect(destination.requests).toHaveLength(0);
+    // Five status lookups, each at least a minute apart, still inside 15 minutes.
+    await passes(run, 4);
+    expect(owner.lookups).toHaveLength(5);
+    expect(destination.requests).toHaveLength(1);
+    failureNotification(destination.requests[0]!);
+  });
+  it("holds an owner without a binding for 15 minutes, then notifies it as a failure", async () => {
+    await configure(await withOwner(artifact()));
+    const item = await source(1, atClock());
+    const destination = service();
+    const run = watched({ "active-a": destination.binding });
+    await passes(run, 8);
+    expect(destination.requests).toHaveLength(0);
+    clock = Date.parse(
+      (await env.MAIL_CATALOG.prepare("SELECT received_at FROM archive_sources WHERE raw_key=?")
+        .bind(item.rawKey)
+        .first<{ received_at: string }>())!.received_at,
+    );
+    clock += 15 * 60_000;
+    await passes(run, 2);
+    expect(destination.requests).toHaveLength(1);
+    failureNotification(destination.requests[0]!);
+    // Nothing is sent twice.
+    await passes(run, 2);
+    expect(destination.requests).toHaveLength(1);
+  });
+  it("never notifies a handled owner lane as a failure, however late", async () => {
+    await configure(await withOwner(artifact()));
+    await source(1, atClock());
+    await source(2, atClock());
+    const owner = service("handled"),
+      destination = service();
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    clock += 16 * 60_000;
+    await passes(run, 2);
+    expect(owner.requests).toHaveLength(2);
+    expect(destination.requests).toHaveLength(0);
+  });
+  it("keeps the cutoff for an owner failure", async () => {
+    const config = await withOwner(artifact());
+    config.notifyReceivedAfter = new Date(clock + 60_000).toISOString();
+    await configure(config);
+    await source(1, atClock());
+    const owner = service("rejected"),
+      destination = service();
+    await passes(watched({ owner: owner.binding, "active-a": destination.binding }), 3);
+    expect(owner.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(0);
   });
 });
