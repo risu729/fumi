@@ -395,7 +395,7 @@ the page's own HTML.
   `background` attribute or an inline style's `url(…)` (`none` in CSS). Images written
   into the mail (`data:`), attached to it (`cid:`) or with no `src` stay whatever their
   size, but when the rules above take one for a tracking image, its inline style's
-  remote images become `none`; a `width="600" height="1"` divider loads.
+  images other than `data:` become `none`; a `width="600" height="1"` divider loads.
 
   The route answers `GET` and `HEAD` only with `Sec-Fetch-Dest: image` and
   `Sec-Fetch-Site: same-origin` (403), under `mail:read` (403). It reads the mail's HTML
@@ -418,7 +418,8 @@ the page's own HTML.
   style sheet can name one of the mail's own image paths relative to the frame
   (`url(image/<key>)`, a sender can compute the key) and so load an image the mail
   already shows on a condition such as `:hover`
-  ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
+  ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)). The size and hiding rules
+  look at `img` only: a 1 px `div` with a background image loads through fumi.
 
 - **Attached images.** As decided in ADR 0013, with the path changed to name the part by
   its index (see the note in ADR 0013's status). A `cid:` address in an image's `src`, a
@@ -428,17 +429,20 @@ the page's own HTML.
   cleaner points it at `/api/web/mail/<id>/inline/<index>`, the part's index in the
   extraction, when the part has a `Content-ID`, is declared as PNG, JPEG (also
   `image/jpg`, `image/pjpeg`), GIF or WebP, is not a text part of the body and is
-  recorded at most 8 MiB (`MAIL_PAGE_LIMITS.inlineBytes`); of two such parts with one
-  `Content-ID`, the first. Otherwise the address goes (`none` in CSS). A `cid:` in the
-  mail's style sheet is not rewritten, so the frame's policy refuses it. A part of the
-  mail tells nobody that it was opened, so the tracking rules only keep a hidden one
-  from loading remote images of its style (see Images). The route answers like the
-  image route (`GET`/`HEAD`, `Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`,
-  `mail:read`), reads the part from the current extraction only, only when the stored
-  bytes have the recorded size and SHA-256 and arrive within 5 s, and serves them only
-  when their first bytes are PNG, JPEG, GIF or WebP, typed by them (mail often declares
-  one as another), with the image route's headers but `Cache-Control: no-store` (404
-  otherwise). The path holds a number, never the sender's `Content-ID`.
+  recorded at most 8 MiB (`MAIL_PAGE_LIMITS.inlineBytes`). A `Content-ID` names the
+  first part that has it, shown only when that part qualifies. Otherwise the address
+  goes (`none` in CSS). A `cid:` in the mail's style sheet is not rewritten, so the
+  frame's policy refuses it. A part of the mail tells nobody that it was opened, so the
+  tracking rules only keep a hidden one from loading remote images of its style (see
+  Images). The route answers like the image route (`GET`/`HEAD`,
+  `Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`, `mail:read`), reads the part
+  from the current extraction only, only when the stored bytes have the recorded size
+  and SHA-256 and are read within 5 s once R2 answers (the log has
+  `web_mail_inline_unavailable` with `source_missing`, `source_size`, `source_changed`
+  or `read_failed` otherwise), and serves them only when their first bytes are PNG,
+  JPEG, GIF or WebP, typed by them (mail often declares one as another), with the image
+  route's headers but `Cache-Control: no-store` (404 otherwise). The path holds a
+  number, never the sender's `Content-ID`.
 
 - **Failures.** When `HTMLRewriter` cannot parse the document, the frame shows the
   mail's text (the text part, or the HTML read as text) as escaped text, and the log has
@@ -592,16 +596,16 @@ The text is English. Colours follow the system's light or dark setting
   no symbols), which of those the "Not notified" list keeps, its pages and the catalog
   rows it reads, the mail page's fields, whether it has HTML, the HTML read for the
   frame (with its text, its limit, missing parts and scope), the image parts a frame can
-  show and their reads (type, `image/jpg`, `Content-ID`, the first of two with one,
-  text parts, both size limits, a missing object, bytes of another hash, scope, an
-  extraction that is no longer current), body (text part, HTML part
-  read as text, the cuts at both limits, empty and missing parts, text parts kept beside
-  the attachments, no current extraction) and attachments, its answers for imported mail
-  and IDs that name no mail, the header fields of a mail without an extraction, one row
-  per original, metadata of unexpected shapes, paging (also across mail of equal or
-  missing times), refused positions, that the catalog rows read for a page do not grow
-  with the catalog or with the page's depth, the `mail:read` check, a failed catalog
-  read, the request's time zone and the text of times.
+  show and their reads (type, `image/jpg`, `Content-ID`, the first part of a
+  `Content-ID`, text parts, both size limits, a missing object, bytes of another hash,
+  scope, an extraction that is no longer current), body (text part, HTML part read as
+  text, the cuts at both limits, empty and missing parts, text parts kept beside the
+  attachments, no current extraction) and attachments, its answers for imported mail and
+  IDs that name no mail, the header fields of a mail without an extraction, one row per
+  original, metadata of unexpected shapes, paging (also across mail of equal or missing
+  times), refused positions, that the catalog rows read for a page do not grow with the
+  catalog or with the page's depth, the `mail:read` check, a failed catalog read, the
+  request's time zone and the text of times.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's

@@ -920,6 +920,8 @@ describe("web mail list", () => {
         part(8, { contentId: "<logo@example.invalid>" }),
         // A name mail uses for JPEG.
         part(9, { mimeType: "image/jpg" }),
+        // A Content-ID names its first part, here the SVG one: nothing is shown for it.
+        part(10, { contentId: "<part-2@example.invalid>" }),
       ],
     });
     const html = await readMailHtml(env, reader, "mail_synthetic-inline");
@@ -934,7 +936,7 @@ describe("web mail list", () => {
     );
     expect(await readMailInline(env, reader, "mail_synthetic-inline", 0)).toEqual({ bytes: png });
     expect(await readMailInline(env, reader, "mail_synthetic-inline", 9)).toEqual({ bytes: png });
-    const refused = [1, 2, 3, 4, 5, 6, 7, 10];
+    const refused = [1, 2, 3, 4, 5, 6, 7, 11];
     expect(
       await Promise.all(
         refused.map((index) => readMailInline(env, reader, "mail_synthetic-inline", index)),

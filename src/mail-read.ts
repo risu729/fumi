@@ -1,5 +1,5 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
-import { readVerified } from "./attachment-conversion-io.ts";
+import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
@@ -1136,12 +1136,21 @@ export async function readMailHtml(env: MailReadEnvironment, principal: MailPrin
   return {
     html: html.text,
     /** Image parts by Content-ID without its angle brackets, for `cid:` images. */
-    // The first of two parts with one Content-ID, as mail clients resolve it.
-    inline: entries.filter(servableInlinePart).reduce((parts, entry) => {
-      const contentId = entry.contentId!.replace(/^<(.*)>$/s, "$1");
-      if (!parts.has(contentId)) parts.set(contentId, entry.index);
-      return parts;
-    }, new Map<string, number>()),
+    // A Content-ID names the first part that has it, as mail clients resolve it; that
+    // part is shown only when it is one fumi serves.
+    inline: new Map(
+      [
+        ...entries
+          .filter((entry) => typeof entry.contentId === "string" && entry.contentId !== "")
+          .reduce((parts, entry) => {
+            const contentId = entry.contentId!.replace(/^<(.*)>$/s, "$1");
+            if (!parts.has(contentId)) parts.set(contentId, entry);
+            return parts;
+          }, new Map<string, Attachment>()),
+      ]
+        .filter(([, entry]) => servableInlinePart(entry))
+        .map(([contentId, entry]) => [contentId, entry.index] as const),
+    ),
     text: async () => {
       const part = row.body_text_key
         ? await objectPrefix(env.MAIL_ARCHIVE, row.body_text_key, MAIL_PAGE_LIMITS.textBytes)
@@ -1170,7 +1179,8 @@ export async function readMailInline(
   const entry = entries.find((candidate) => candidate.index === index);
   if (!entry || !servableInlinePart(entry)) return null;
   try {
-    // The stored bytes, only when they are the part's recorded size and hash, within 5 s.
+    // The stored bytes, only when they are the part's recorded size and hash, read within
+    // 5 s once R2 answers.
     const bytes = await readVerified(
       env.MAIL_ARCHIVE,
       entry.key,
@@ -1179,7 +1189,13 @@ export async function readMailInline(
       entry.size,
     );
     return { bytes };
-  } catch {
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: "web_mail_inline_unavailable",
+        outcome: error instanceof ConversionBlocked ? error.code : "read_failed",
+      }),
+    );
     return null;
   }
 }

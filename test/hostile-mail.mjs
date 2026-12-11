@@ -1,10 +1,11 @@
 // A synthetic hostile mail HTML body: every way it tries to run a script, load from the
 // network, submit a form, navigate or link back to fumi is one the mail page's cleaner
-// (src/mail-html.ts) or the frame's policy must stop; remote images may load only through
-// fumi's image route, and images plainly there for tracking not at all. Images attached
-// to the mail (`cid:`) come from fumi's inline route when the mail has the part as a
-// raster image (`hostile-stamp@example.invalid`, not `hostile-svg@example.invalid`).
-// `ownHost` is fumi's own host, as the cleaner receives it. `parent.pwnedBy` is set by anything that runs.
+// (src/mail-html.ts) or the frame's policy must stop; remote images may load only
+// through fumi's image route, and images plainly there for tracking not at all. Images
+// attached to the mail (`cid:`) come from fumi's inline route when the mail has the part
+// as a raster image (`hostile-stamp@example.invalid`, not `hostile-svg@example.invalid`).
+// `ownHost` is fumi's own host, as the cleaner receives it. `parent.pwnedBy` is set by
+// anything that runs.
 /** @param {string} ownHost */
 export function hostileMailHtml(ownHost) {
   const [name, port] = ownHost.split(":");
