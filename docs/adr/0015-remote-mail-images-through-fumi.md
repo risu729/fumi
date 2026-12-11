@@ -29,44 +29,54 @@ Date: 2026-12-11
 
 ## Decision
 
-1. **Remote images load through fumi.** The cleaner points an image's `src`, the
-   `background` attribute of `body`, `table`, `tr`, `td` and `th`, and each `url(…)` in
-   an inline `style` at `/api/web/image?url=<encoded URL>`. Only an absolute `http(s)`
-   address (or `//host/…`, read as https) that passes the link policy and is not
-   fumi's own host is written; anything else loses its address (`none` in CSS).
-   Images in the mail's `<style>` sheet are not rewritten.
-2. **The frame's policy allows that path only:** `img-src data:
-   https://<fumi's origin>/api/web/image`. Whatever the cleaner misses (a CSS escape,
-   `image-set`, a style sheet) stays refused, as before.
+1. **Remote images load through fumi, named by a key.** The cleaner points an image's
+   `src`, the `background` attribute of `body`, `table`, `tr`, `td` and `th`, and each
+   `url(…)` in an inline `style` at `/api/web/mail/<id>/image/<key>`, where `<key>` is
+   the first 128 bits of the SHA-256 of the address, in hex. Only an absolute `http(s)`
+   address (or `//host/…`, read as https) without a user name that passes the link
+   policy and is not fumi's own host gets one; anything else loses its address (`none`
+   in CSS). Images in the mail's `<style>` sheet are not rewritten. A remote image gets
+   `loading="lazy"`. Of two attributes with one name, the cleaner reads and keeps the
+   first, as a browser does.
+2. **The frame's policy allows that mail's image path only:** `img-src data:
+   https://<fumi's origin>/api/web/mail/<id>/image/`. Whatever the cleaner misses (a CSS
+   escape, `image-set`, a style sheet) stays refused, as before.
 3. **The route** answers `GET` and `HEAD` only for `Sec-Fetch-Dest: image` and
-   `Sec-Fetch-Site: same-origin`, under `mail:read`, for an address written exactly as
-   the cleaner writes it (400 otherwise). The Worker fetches it with the link fetcher:
-   no cookies, referrer or other request headers, at most 5 redirects each checked by
-   the policy, 10 s, 4 MiB. The answer is served only when its first bytes are PNG,
-   JPEG, GIF, WebP or AVIF, typed by those bytes (never SVG), with
-   `Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy:
-   default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin` and
-   `Cache-Control: private, max-age=86400`. Anything else is 502; the log names the
-   outcome, never the address.
+   `Sec-Fetch-Site: same-origin`, under `mail:read`. It reads the mail as the frame
+   does, cleans it again, and fetches the address whose key matches (404 when the mail
+   names none). The address therefore never appears in a request path or a log, and
+   only addresses a readable mail's cleaned HTML names can be fetched. The Worker
+   fetches with the link fetcher: `Accept` for the served image types and no cookie,
+   referrer or other request header, at most 5 redirects each checked by the policy,
+   10 s, 4 MiB. The answer is served only when its first bytes are PNG, JPEG, GIF, WebP
+   or AVIF, typed by those bytes (never SVG), with `Content-Disposition: attachment`,
+   `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`,
+   `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: private,
+   max-age=86400`. Anything else is 502; the log names the outcome only.
 4. **Images plainly there for tracking are removed** by the cleaner before anything
    asks for them: every size the image states (`width`, `height`, or the same in its
-   inline style, which wins) is at most 2 px; it is hidden (`hidden`, `display:none`,
-   `visibility:hidden` or `collapse`, `opacity:0`, `max-width` or `max-height` at most
-   2 px); or its path is an open-tracking one (`/wf/open`, `/track/open`,
-   `/tracking/open`, `/trk/open`, or a file named `open`, `pixel` or `beacon` `.gif`
-   or `.png`). Images written into the mail (`data:`) stay whatever their size.
+   inline style, which wins) is at most 2 px; it has `hidden`; or, when it has no
+   `class` or `id` that a style sheet could use to show it, its inline style hides it
+   (`display:none`, `visibility:hidden` or `collapse`, `opacity:0`, `max-width` or
+   `max-height` at most 2 px); or its path is an open-tracking one (`/wf/open`,
+   `/track/open`, `/tracking/open`, `/trk/open`, `open.gif`, or a file named `pixel`
+   or `beacon` `.gif` or `.png`). Images written into the mail (`data:`) stay whatever
+   their size.
 
 ## Consequences
 
-- Senders see a Cloudflare address and no cookie, referrer or browser details. An
-  image that is not caught still tells its sender that the mail was opened, at the
-  first opening on each device; the day-long cache keeps later openings from asking
-  again.
-- Divider lines (`width="600" height="1"`) and spacers with one large side still
-  load; an image whose path or host only says "track" in another form is not caught.
-- A mail's style sheet could name `/api/web/image?url=…` itself and so load a remote
-  image through fumi without the tracking rules. That needs a sender who targets fumi,
-  and still gets no cookie or address.
+- Image hosts see a Cloudflare address, no cookie or referrer, and nothing of the
+  owner's browser. They do see the `CF-Worker` header Cloudflare adds to every Worker
+  request, which names fumi's zone (`takuk.me`). An image that is not caught still
+  tells its sender that the mail was opened, at the first opening on each device; the
+  day-long cache keeps later openings from asking again.
+- Divider lines (`width="600" height="1"`), spacers with one large side and images
+  meant for phones only (hidden by inline style, shown by a class) still load; an
+  image that hides only through the style sheet, or whose path says "track" in another
+  form, is not caught.
+- Each image request reads the mail's HTML part (at most 4 MiB) and cleans it again.
+  For one owner that is cheap; lazy loading keeps a long mail from asking for every
+  image at once.
 - `src/link-fetch.ts` now runs in production, for images only. Image paths with action
   or login words (`confirm.png`, `login-banner.png`) do not load: the same rule keeps a
   mail from making fumi open a confirmation link.
@@ -78,8 +88,12 @@ Date: 2026-12-11
   display.
 - **Load directly from the sender**: exposes the owner's address and browser, and
   needs the frame's policy to allow every host.
-- **Signed image addresses** (an HMAC in the URL so that only cleaner-written addresses
-  load): closes the style-sheet case above but needs a new secret; the route already
-  refuses addresses the cleaner would not write, and the frame is the only caller.
+- **The address in the route's query** (`/api/web/image?url=…`, the first version of
+  this change): simpler and needs no second cleaning, but Workers Logs record request
+  URLs, so every image address, tracking tokens included, would be stored; and a mail's
+  style sheet could name any address through it, past the tracking rules (found in
+  review, 2026-12-11).
+- **Signed image addresses** (an HMAC in the URL): opaque too, but needs a new secret
+  and still allows any address the key signed.
 - **Checking the image's pixel size after fetching**: too late, since the sender has
   already seen the request.

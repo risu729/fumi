@@ -1,15 +1,13 @@
 // Remote images in a mail's HTML (ADR 0015): the cleaner points each one at fumi's own
-// image route, which fetches it on the Worker, so the sender sees Cloudflare's address
-// instead of the owner's and gets no cookie or referrer. Images that are plainly there to
-// report that the mail was opened (1 px, hidden, a known open-tracking path) are removed
-// instead. docs/web-client.md has the rules.
+// route for that mail, `/api/web/mail/<id>/image/<key>`, whose key names the image's
+// address without spelling it. The Worker cleans the mail again to find the address and
+// fetches it, so the sender sees Cloudflare instead of the owner's browser, and no
+// address reaches a request log or another mail. Images plainly there to report that
+// the mail was opened (1 px, hidden, a known open-tracking path) are removed instead.
+// docs/web-client.md has the rules.
 import { HttpError } from "./auth.ts";
 import { fetchLinkFile } from "./link-fetch.ts";
 import { checkLinkUrl } from "./link-policy.ts";
-import { hasScope, type MailPrincipal } from "./principal.ts";
-
-/** The image route. The mail document's policy allows images from this path only. */
-export const MAIL_IMAGE_PATH = "/api/web/image";
 
 /** Limits of one image fetch: smaller than a link download's, as a page waits for it. */
 export const MAIL_IMAGE_LIMITS = {
@@ -18,12 +16,21 @@ export const MAIL_IMAGE_LIMITS = {
   maxRedirects: 5,
 } as const;
 
+/** `/api/web/mail/mail_<id>/image/<key>`: one remote image of one mail. */
+export const MAIL_IMAGE_ROUTE =
+  /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/image\/([0-9a-f]{32})$/;
+
+/** Where a mail's remote images are served; the mail document's policy allows only it. */
+export const mailImagePrefix = (id: string) => `/api/web/mail/${id}/image/`;
+
+const withoutRootDot = (host: string) => host.toLowerCase().replace(/\.(?=:\d+$|$)/, "");
+
 /**
- * The address to request a remote image through fumi, or null when the image stays
- * out: not `http(s)`, fumi's own host, or refused by the link policy (a private or
- * reserved host, a port, userinfo, an action or login word in the path).
+ * The address of a remote image fumi may fetch, or null: not `http(s)`, fumi's own host,
+ * a user name, or refused by the link policy (a private or reserved host, fumi's zone,
+ * a port, an action or login word in the path).
  */
-export function proxiedImage(value: string, ownHost: string): string | null {
+export function remoteImage(value: string, ownHost: string): string | null {
   let url: URL;
   try {
     // A mail has no base: `//host/x` is read as https, a relative address as nothing.
@@ -37,10 +44,16 @@ export function proxiedImage(value: string, ownHost: string): string | null {
   if (url.username !== "" || url.password !== "") return null;
   if (withoutRootDot(url.host) === withoutRootDot(ownHost)) return null;
   const checked = checkLinkUrl(url);
-  if (!checked.ok) return null;
-  return `${MAIL_IMAGE_PATH}?url=${encodeURIComponent(checked.url.href)}`;
+  return checked.ok ? checked.url.href : null;
 }
-const withoutRootDot = (host: string) => host.toLowerCase().replace(/\.(?=:\d+$|$)/, "");
+
+/** The key of an address: the first 128 bits of its SHA-256, in hex. */
+export async function imageKey(address: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(address));
+  return Array.from(new Uint8Array(digest).subarray(0, 16), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
 
 /** A length of at most 2 px: `0`, `1`, `2px`, `1.5`. */
 const tiny = (value: string) => {
@@ -70,23 +83,27 @@ function declarations(style: string): Map<string, string> {
  * `pixel.png`, `beacon.gif`).
  */
 const TRACKING_PATH =
-  /(?:^|\/)(?:wf|track|tracking|trk)\/open(?:[./]|$)|(?:^|\/)(?:open|pixel|beacon)\.(?:gif|png)$/i;
+  /(?:^|\/)(?:wf|track|tracking|trk)\/open(?:[./]|$)|(?:^|\/)(?:open\.gif|(?:pixel|beacon)\.(?:gif|png))$/i;
 
 /**
  * True for an image that is plainly there to report that the mail was opened: every
  * size it states is at most 2 px, it is hidden, or its address is an open-tracking path.
- * `attributes` holds the image's decoded attributes by lowercase name.
+ * `attributes` holds the image's decoded attributes by lowercase name. An image with a
+ * `class` or `id` is not taken as hidden by its inline style: the mail's style sheet may
+ * show it, as mails do with images meant for phones only.
  */
 export function trackingImage(attributes: Map<string, string>, src: string): boolean {
   const style = declarations(attributes.get("style") ?? "");
   if (attributes.has("hidden")) return true;
-  if (style.get("display") === "none") return true;
-  if (["hidden", "collapse"].includes(style.get("visibility") ?? "")) return true;
-  const opacity = style.get("opacity");
-  if (opacity !== undefined && /^0*(?:\.0*)?%?$/.test(opacity)) return true;
-  for (const most of ["max-width", "max-height"]) {
-    const value = style.get(most);
-    if (value !== undefined && tiny(value)) return true;
+  if (!attributes.has("class") && !attributes.has("id")) {
+    if (style.get("display") === "none") return true;
+    if (["hidden", "collapse"].includes(style.get("visibility") ?? "")) return true;
+    const opacity = style.get("opacity");
+    if (opacity !== undefined && /^(?:0+(?:\.0*)?|\.0+)%?$/.test(opacity)) return true;
+    for (const most of ["max-width", "max-height"]) {
+      const value = style.get(most);
+      if (value !== undefined && tiny(value)) return true;
+    }
   }
   // The style's size wins over the attribute's, as in a browser.
   const sizes = ["width", "height"]
@@ -102,22 +119,29 @@ export function trackingImage(attributes: Map<string, string>, src: string): boo
   }
 }
 
+/** PNG, JPEG, GIF or WebP written into the mail itself. */
+export const DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$/i;
+
 /**
- * Every `url(…)` in a decoded `style` value pointed at fumi's image route, or `none`
- * when the address stays out. `data:` images stay as they are. The frame's policy
- * refuses whatever this misses (a CSS escape in `url`, `image-set`).
+ * A decoded `style` value with every `url(…)` given by `image`, or `none` when it gives
+ * null. `data:` images stay as they are. The frame's policy refuses whatever this misses
+ * (a CSS escape in `url`, `image-set`).
  */
-export function proxiedStyle(style: string, ownHost: string): string {
-  return style.replaceAll(
-    /url\(\s*(?:"([^"]*)"|'([^']*)'|([^'"()\s]*))\s*\)/gi,
-    (_match, double?: string, single?: string, bare?: string) => {
+export async function imagesInStyle(
+  style: string,
+  image: (address: string) => Promise<string | null>,
+): Promise<string> {
+  const pattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^'"()\s]*))\s*\)/gi;
+  const replaced = await Promise.all(
+    [...style.matchAll(pattern)].map(async ([, double, single, bare]) => {
       const address = (double ?? single ?? bare ?? "").trim();
-      if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$/i.test(address))
-        return `url("${address.replaceAll(/\s+/g, "")}")`;
-      const proxied = proxiedImage(address, ownHost);
-      return proxied === null ? "none" : `url("${proxied}")`;
-    },
+      if (DATA_IMAGE.test(address)) return `url("${address.replaceAll(/\s+/g, "")}")`;
+      const path = await image(address);
+      return path === null ? "none" : `url("${path}")`;
+    }),
   );
+  let index = 0;
+  return style.replaceAll(pattern, () => replaced[index++] ?? "none");
 }
 
 /** The image types served, by their first bytes. SVG is not one: it can hold markup. */
@@ -129,7 +153,12 @@ function imageType(bytes: Uint8Array): string | null {
   if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";
   if (ascii(0, "GIF87a") || ascii(0, "GIF89a")) return "image/gif";
   if (ascii(0, "RIFF") && ascii(8, "WEBP")) return "image/webp";
-  if (ascii(4, "ftypavif") || ascii(4, "ftypavis")) return "image/avif";
+  // AVIF: an `ftyp` box naming `avif` or `avis` as its major or a compatible brand.
+  if (ascii(4, "ftyp")) {
+    const size = Math.min(new DataView(bytes.buffer, bytes.byteOffset).getUint32(0), 64);
+    for (let at = 8; at + 4 <= size; at += 4)
+      if (ascii(at, "avif") || ascii(at, "avis")) return "image/avif";
+  }
   return null;
 }
 
@@ -139,46 +168,31 @@ export interface MailImageOptions {
 }
 
 /**
- * Fetch a remote image for the mail frame (ADR 0015). Only an image request from fumi's
- * own pages is answered, under `mail:read`, for an address that passes the link policy;
- * the answer is the image itself, typed by its first bytes, or an error. URLs can carry
- * a recipient's token, so nothing here logs one.
+ * One of a mail's remote images, fetched by its address (ADR 0015), which the caller
+ * found by cleaning the mail: the image itself, typed by its first bytes, or a 502.
+ * Addresses can carry a recipient's token, so nothing here logs one.
  */
-export async function mailImage(
-  request: Request,
-  principal: MailPrincipal,
+export async function remoteImageResponse(
+  address: string,
+  head: boolean,
   options: MailImageOptions = {},
 ): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "HEAD")
-    throw new HttpError(405, "method_not_allowed");
-  if (
-    request.headers.get("sec-fetch-dest") !== "image" ||
-    request.headers.get("sec-fetch-site") !== "same-origin"
-  )
-    throw new HttpError(403, "cross_site_request");
-  if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
-  const requestUrl = new URL(request.url);
-  const address = requestUrl.searchParams.get("url") ?? "";
-  // The cleaner writes only addresses that pass; anything else was not written by it.
-  if (
-    proxiedImage(address, requestUrl.host) !==
-    `${MAIL_IMAGE_PATH}?url=${encodeURIComponent(address)}`
-  )
-    throw new HttpError(400, "invalid_image_url");
   const result = await fetchLinkFile(address, {
     limits: MAIL_IMAGE_LIMITS,
+    accept: "image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9",
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
-  if (!result.ok) {
-    console.warn(JSON.stringify({ event: "web_mail_image_unavailable", outcome: result.outcome }));
+  const type = result.ok ? imageType(result.bytes) : null;
+  if (!result.ok || type === null) {
+    console.warn(
+      JSON.stringify({
+        event: "web_mail_image_unavailable",
+        outcome: result.ok ? "not_an_image" : result.outcome,
+      }),
+    );
     throw new HttpError(502, "image_unavailable");
   }
-  const type = imageType(result.bytes);
-  if (type === null) {
-    console.warn(JSON.stringify({ event: "web_mail_image_unavailable", outcome: "not_an_image" }));
-    throw new HttpError(502, "image_unavailable");
-  }
-  return new Response(request.method === "HEAD" ? null : result.bytes, {
+  return new Response(head ? null : result.bytes, {
     headers: {
       "Content-Type": type,
       "Content-Length": String(result.bytes.byteLength),

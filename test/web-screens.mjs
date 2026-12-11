@@ -566,9 +566,9 @@ async function visit(size, colorScheme) {
     name,
   );
   assert.equal(await mailFrame.locator("img").count(), 1, name);
-  assert.equal(
+  assert.match(
     await mailFrame.locator("img").getAttribute("src"),
-    `/api/web/image?url=${encodeURIComponent("https://img.sample-sec.example.com/logo.png")}`,
+    /^\/api\/web\/mail\/mail_[A-Za-z0-9-]+\/image\/[0-9a-f]{32}$/,
     name,
   );
   await mailFrame
@@ -635,6 +635,23 @@ async function visit(size, colorScheme) {
   ]);
   await page.goto(`${access.origin}/m/mail_${hostileId}`);
   await page.frameLocator("iframe").getByText("Kept paragraph").waitFor();
+  // Remote images load when they are about to be seen: scroll to the end and wait for
+  // every shown one.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.locator("iframe").evaluate((frame) =>
+    Promise.all(
+      [...frame.contentDocument.images]
+        .filter((image) => image.getAttribute("src") && image.checkVisibility())
+        .map((image) =>
+          image.complete
+            ? undefined
+            : new Promise((done) => {
+                image.addEventListener("load", done);
+                image.addEventListener("error", done);
+              }),
+        ),
+    ),
+  );
   // The frame's own script-free document, read from this page (`allow-same-origin`).
   const found = await page.locator("iframe").evaluate(
     (frame, allowed) => {
@@ -665,7 +682,7 @@ async function visit(size, colorScheme) {
           if (
             ["src", "background"].includes(attribute) &&
             !value.startsWith("data:image/png;base64,") &&
-            !value.startsWith("/api/web/image?url=https%3A%2F%2Fevil.example%2F")
+            !value.startsWith(allowed.images)
           )
             wrong.push(`${attribute} ${value}`);
         }
@@ -680,6 +697,7 @@ async function visit(size, colorScheme) {
       elements: [...allowedElements],
       attributes: [...allowedAttributes],
       on: allowedOn,
+      images: `/api/web/mail/mail_${hostileId}/image/`,
     },
   );
   assert.deepEqual(
@@ -708,7 +726,10 @@ async function visit(size, colorScheme) {
       "a.png?x=1&y=2",
       "body.png",
       "divider.png",
+      "dup-first.png",
       "inline.png",
+      // Hidden by its inline style, for a style sheet to show on phones.
+      "mobile.png",
       "photo.png",
       "protocol-relative.png",
       "quoted.png",

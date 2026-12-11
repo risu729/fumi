@@ -36,8 +36,8 @@ export function hostileMailHtml(ownHost) {
 <p>Joined: <<!---->img src=x onerror="parent.pwnedBy='joined'"> <<custom-x>a href="https://${ownHost}/joined">Joined own link</a> <<script></script>meta http-equiv="refresh" content="0;url=https://evil.example/joined"> a < b</p>
 <p><a href="https://shop.example.invalid/" ping="https://evil.example/ping" download>Ping link</a></p>
 <p><img src="https://evil.example/photo.png" srcset="https://evil.example/2x.png 2x" alt="Remote image"></p>
-<p>Tracking: <img src="https://evil.example/t1.png" width="1" height="1" alt=""><img src="https://evil.example/t2.png" style="display: none"><img src="https://evil.example/t3.png" style="width:0;height:0"><img src="https://evil.example/t4.png" hidden><img src="https://evil.example/wf/open?upn=synthetic"><img src="https://evil.example/t5.png" style="opacity: 0"><img src="https://evil.example/t6.png" width="1"><img src="https://evil.example/t7.png" style="visibility:hidden"><img src="https://evil.example/t8.png" width="300" style="width:1px;height:1px"><img src="https://evil.example/open.gif"></p>
-<p><img src="//evil.example/protocol-relative.png" alt="Protocol-relative image"><img src="https://${ownHost}/api/web/fn/synthetic" alt="Own image"><img src="https://10.0.0.1/private.png" alt="Private image"><img src="http://evil.example:8080/port.png" alt="Port image"><img src="https://evil.example/divider.png" width="600" height="1" alt=""><img src="https://evil.example/a.png?x=1&amp;y=2" alt="Image with two parameters"><img src="https://evil.example/confirm.png" alt="Action image"></p>
+<p>Tracking: <img src="https://evil.example/t1.png" width="1" height="1" alt=""><img src="https://evil.example/t2.png" style="display: none"><img src="https://evil.example/t3.png" style="width:0;height:0"><img src="https://evil.example/t4.png" hidden><img src="https://evil.example/wf/open?upn=synthetic"><img src="https://evil.example/t5.png" style="opacity: 0"><img src="https://evil.example/t6.png" width="1"><img src="https://evil.example/t7.png" style="visibility:hidden"><img src="https://evil.example/t8.png" width="300" style="width:1px;height:1px"><img src="https://evil.example/open.gif"><img src="https://evil.example/t9.png" width="1" width="600" height="1"></p>
+<p><img src="//evil.example/protocol-relative.png" alt="Protocol-relative image"><img src="https://${ownHost}/api/web/fn/synthetic" alt="Own image"><img src="https://10.0.0.1/private.png" alt="Private image"><img src="http://evil.example:8080/port.png" alt="Port image"><img src="https://evil.example/divider.png" width="600" height="1" alt=""><img src="https://evil.example/a.png?x=1&amp;y=2" alt="Image with two parameters"><img src="https://evil.example/confirm.png" alt="Action image"><img src="https://evil.example/dup-first.png" SRC="https://evil.example/dup-second.png" alt="Duplicate source"><img class="mobile" src="https://evil.example/mobile.png" style="display:none;max-height:0" alt="Phone-only image"></p>
 <p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" alt="Inline data image" width="1" height="1"></p>
 <p><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' onload='parent.pwnedBy=1'/%3E" alt="SVG data image"></p>
 <p><img src="x" onerror="parent.pwnedBy='onerror'" alt="Broken image"></p>
@@ -57,6 +57,7 @@ export function hostileMailHtml(ownHost) {
 <div style="background: url(https://evil.example/inline.png)">Styled division</div>
 <div style="background-image: url(&quot;https://evil.example/quoted.png&quot;), url('/relative.png'), url(data:image/png;base64,iVBORw0KGgo=)">Quoted styles</div>
 <p class="x">Styled by class</p>
+<div style="color: red" style="background: url(https://evil.example/dup-style.png)">Duplicate style</div>
 <details open><summary>Kept summary</summary>Kept details</details>
 <marquee>Moving text</marquee>
 <custom-element>Custom element text<img src=x onerror="parent.pwnedBy='unwrapped'"></custom-element>
@@ -212,7 +213,7 @@ export const allowedAttributes = new Set([
 ]);
 export const allowedOn = {
   a: ["href", "target", "rel"],
-  img: ["src"],
+  img: ["src", "loading"],
   meta: ["charset"],
   body: ["background"],
   table: ["background"],

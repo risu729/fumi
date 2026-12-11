@@ -4,7 +4,7 @@
 import start from "@tanstack/react-start/server-entry";
 import { HttpError } from "./auth.ts";
 import { cleanMailHtml, mailDocumentHeaders, textDocument } from "./mail-html.ts";
-import { MAIL_IMAGE_PATH, mailImage } from "./mail-image.ts";
+import { MAIL_IMAGE_ROUTE, remoteImageResponse } from "./mail-image.ts";
 import { readMailHtml } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
@@ -40,7 +40,7 @@ async function mailHtml(
   if (mail === null) throw new HttpError(404, "not_found");
   let document: string;
   try {
-    document = await cleanMailHtml(mail.html, new URL(request.url).host);
+    ({ document } = await cleanMailHtml(mail.html, new URL(request.url).host, id));
   } catch (error) {
     console.error(
       JSON.stringify({
@@ -51,8 +51,40 @@ async function mailHtml(
     document = textDocument(await mail.text());
   }
   return new Response(request.method === "HEAD" ? null : document, {
-    headers: mailDocumentHeaders(new URL(request.url).origin),
+    headers: mailDocumentHeaders(new URL(request.url).origin, id),
   });
+}
+
+/**
+ * One remote image of a mail (ADR 0015). Only an image request from fumi's own pages
+ * gets it, under `mail:read`, and only for an address the cleaned mail names: the
+ * Worker cleans the mail again to find it. The path holds a key, never the address.
+ */
+async function mailImage(
+  request: Request,
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  key: string,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD")
+    throw new HttpError(405, "method_not_allowed");
+  if (
+    request.headers.get("sec-fetch-dest") !== "image" ||
+    request.headers.get("sec-fetch-site") !== "same-origin"
+  )
+    throw new HttpError(403, "cross_site_request");
+  if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
+  const mail = await readMailHtml(env, principal, id);
+  if (mail === null) throw new HttpError(404, "not_found");
+  let address: string | undefined;
+  try {
+    address = (await cleanMailHtml(mail.html, new URL(request.url).host, id)).images.get(key);
+  } catch {
+    // The frame showed this mail as text: it names no image.
+  }
+  if (address === undefined) throw new HttpError(404, "not_found");
+  return remoteImageResponse(address, request.method === "HEAD");
 }
 
 // Scripts run only with the nonce of this response; everything else comes from this
@@ -103,7 +135,8 @@ export async function handleWeb(
   }
   const html = MAIL_HTML_PATH.exec(pathname);
   if (html) return mailHtml(request, env, principal, html[1]!);
-  if (pathname === MAIL_IMAGE_PATH) return mailImage(request, principal);
+  const image = MAIL_IMAGE_ROUTE.exec(pathname);
+  if (image) return mailImage(request, env, principal, image[1]!, image[2]!);
   // No other web route exists under /api/ yet.
   if (pathname.startsWith("/api/")) throw new HttpError(404, "not_found");
   if (request.method !== "GET" && request.method !== "HEAD")

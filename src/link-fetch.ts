@@ -52,6 +52,8 @@ export interface LinkFetchOptions {
   fetch?: typeof fetch;
   now?: () => number;
   limits?: Partial<LinkFetchLimits>;
+  /** `Accept` sent with every request of the chain; none by default. */
+  accept?: string;
 }
 
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
@@ -143,6 +145,7 @@ async function follow(
   limits: LinkFetchLimits,
   signal: AbortSignal,
   deadline: Promise<never>,
+  accept: string | undefined,
 ): Promise<LinkFetchResult> {
   let checked = checkLinkUrl(start);
   for (let redirects = 0; ; redirects++) {
@@ -150,9 +153,10 @@ async function follow(
     const url = checked.url;
     // GET with no body, cookies or credentials. `redirect: "manual"` returns a 3xx
     // without contacting its Location; workerd rejects `redirect: "error"`.
+    const headers = new Headers(accept === undefined ? {} : { Accept: accept });
     // oxlint-disable-next-line no-await-in-loop -- Each hop depends on the previous response.
     const response = await Promise.race([
-      send(url.href, { method: "GET", headers: new Headers(), redirect: "manual", signal }),
+      send(url.href, { method: "GET", headers, redirect: "manual", signal }),
       deadline,
     ]);
     if (redirectStatuses.has(response.status) && response.headers.has("Location")) {
@@ -240,6 +244,7 @@ export async function fetchLinkFile(
       limits,
       signal,
       deadline,
+      options.accept,
     );
   } catch (error) {
     if (error instanceof Timeout || signal.aborted) return { ok: false, outcome: "timeout" };
