@@ -411,6 +411,10 @@ describe("bounded shadow CEL routing in workerd", () => {
         { json: JSON.stringify({ ...JSON.parse(json), mode: "observer" }) },
       ]),
     ).rejects.toThrow(RoutingConfigError);
+    // Its snapshot carries no origin: the binding is what authenticates it.
+    await expect(
+      compileShadowRouter(JSON.stringify(config), [{ json, authenticatedOrigin: origin }]),
+    ).rejects.toThrow(RoutingConfigError);
     // A reference names a binding: no other spelling, and no extra adoption keys.
     for (const adoption of [
       { ...named, ref: "Default" },

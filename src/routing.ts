@@ -440,6 +440,8 @@ export async function compileShadowRouter(
         throw new RoutingConfigError();
       // An owner named once is an exclusive owner: it gets an RPC adapter and offers.
       if (named && manifest.mode !== "exclusive") throw new RoutingConfigError();
+      // Its binding authenticates it; an origin beside it would be an unchecked claim.
+      if (named && bundle.origin !== undefined) throw new RoutingConfigError();
       const version = named ? manifest.version : adoption.version;
       const manifestSha256 = named ? bundle.sha256 : adoption.manifestSha256;
       adoptions.push({

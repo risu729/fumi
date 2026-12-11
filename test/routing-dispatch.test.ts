@@ -566,8 +566,8 @@ describe("durable routing dispatch in workerd", () => {
     const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
     expect(loaded?.owners).toEqual([]);
     expect(loaded?.adoptions[0]?.enabled).toBe(false);
-    // A legacy adoption served by an entry under the named owner's plugin ID would
-    // share its lane name.
+    // A legacy adoption whose handler reference is the named owner's plugin ID would
+    // resolve to the same owner entry, so one binding would serve both plugins.
     const mixed = named(await withOwner(artifact()));
     mixed.destination = null;
     const second = JSON.stringify({

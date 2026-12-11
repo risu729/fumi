@@ -34,7 +34,7 @@ An adoption can instead name its owner once
 `{pluginId, ref, priority, enabled}` and nothing else. `ref` names the deploy-time RPC
 binding (`default` or a named RPC owner, see
 [routing dispatch](routing-dispatch.md#private-administrator-artifact)), which
-authenticates the owner, so its pinned manifest snapshot carries no
+authenticates the owner, so its pinned manifest snapshot must not carry an
 `authenticatedOrigin`. Its version, SHA-256, `inputFields` and offer fields are read
 from that snapshot: no second list grants them. The manifest's own checks still apply
 (fields the rule language knows, `channel` offered when read). Such an adoption needs
