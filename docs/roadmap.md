@@ -482,13 +482,13 @@ is Android and verification codes arrive by Web Push.
       notification") at 07:57 UTC ("1-3 done"), and the app installed at 07:58 UTC
       ("installed"). The catalog then held one subscription, stored at 07:57 UTC, on
       `fcm.googleapis.com`. This is the first delivery through Chrome's push service.
-- [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
+- [x] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
       attachment download. Server functions require the headers ADR 0013 lists. One PR
-      per part; done so far: the live mail list with the verification code and its
-      copy button on each row ([web client: mail list](web-client.md#mail-list)), and
-      the mail page with the body as text and the attachments' names
+      per part: the live mail list with the verification code and its copy button on
+      each row ([web client: mail list](web-client.md#mail-list)), and the mail page
+      with the body as text and the attachments' names
       ([web client: mail page](web-client.md#mail-page)), and mail HTML cleaned on the
       Worker in a script-free sandboxed frame, with the hostile-corpus test
       ([web client: mail HTML](web-client.md#mail-html)), and its remote images loaded
@@ -496,7 +496,10 @@ is Android and verification codes arrive by Web Push.
       [ADR 0016](adr/0016-remote-mail-images-through-fumi.md)), and the inline image
       route for the mail's own `cid:` images, and attachment download, and search of
       live and imported mail by words in bodies and text attachments or by header
-      operators ([web client: search](web-client.md#search)).
+      operators ([web client: search](web-client.md#search)), and legacy charsets, which
+      the MIME extraction already decodes to UTF-8
+      ([web client: mail page](web-client.md#mail-page), checked for ISO-2022-JP,
+      Shift_JIS and EUC-JP). Done 2026-12-11.
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy

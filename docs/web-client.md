@@ -387,6 +387,14 @@ outcome.
   object, and a longer mail says "The mail is longer than what is shown here." Mail
   without a current extraction, or whose stored part is missing, says "The body of this
   mail is not available."
+- **Charsets.** The page and the frame read only UTF-8. The MIME extraction
+  (`postal-mime`, in the Worker) decodes headers and body parts from their declared
+  charset when fumi processes the mail (on arrival, import or repair): Japanese legacy
+  charsets (ISO-2022-JP with its NEC characters such as ①, Shift_JIS as Windows writes
+  it, EUC-JP) and the single-byte ones. The frame is served as
+  `text/html; charset=utf-8`, and the cleaner drops the mail's own `<meta charset>`, so
+  the browser never decodes the mail again. `test/mime-extraction.test.ts` checks the
+  three Japanese charsets in workerd.
 - **Text kept beside the attachments.** A body text part beyond the extractor's budget
   is stored beside the attachments (`representation: "mime-body-text-part"`, in its
   declared charset). The page does not list it as an attachment and does not read it:
