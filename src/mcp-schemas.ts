@@ -303,6 +303,8 @@ const ruleSetOutput = {
   ),
 };
 const ruleOperation = v.picklist(["propose", "update", "retire"]);
+/** A candidate revision is also written when fumi pins an owner's manifest (ADR 0015). */
+const revisionOperation = v.picklist(["propose", "update", "retire", "manifest"]);
 const ruleChangeOutput = v.strictObject({
   configuration: v.literal("candidate"),
   operation: ruleOperation,
@@ -336,7 +338,7 @@ const routingOutputs = {
       revision_id: v.nullable(v.string()),
       previous_revision_id: v.nullable(v.string()),
       previous_configuration_sha256: v.nullable(sha256),
-      operation: v.nullable(ruleOperation),
+      operation: v.nullable(revisionOperation),
       rule_id: v.nullable(routingId),
       changed_by: v.nullable(v.string()),
       changed_at: v.nullable(isoTime),

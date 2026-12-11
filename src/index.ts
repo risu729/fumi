@@ -17,6 +17,7 @@ import { repairAttachmentConversions } from "./attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
 import { repairRoutingShadow } from "./routing-shadow-runtime.ts";
 import { repairRoutingDispatch } from "./routing-dispatch.ts";
+import { repinOwnerManifests } from "./routing-owner-repin.ts";
 import { routingRuntime } from "./routing-runtime.ts";
 import { repairManagedMailCorpus } from "./managed-mail-corpus.ts";
 import { ensureTakeoutWorkflow } from "./gmail-takeout-import.ts";
@@ -393,6 +394,21 @@ export default {
       console.log(JSON.stringify({ event: "pst_import", ...pst }));
     } catch {
       console.error(JSON.stringify({ event: "pst_import", status: "deferred" }));
+      failed = true;
+    }
+    try {
+      // Before the dispatch repair, so a newly pinned revision is taken up in the same pass.
+      const repin = await repinOwnerManifests(env);
+      const refused = repin.owners.some((owner) => owner.outcome.startsWith("refused_"));
+      // A refused publication stays refused until the owner fixes it: an error log, but not
+      // a failed pass every five minutes. The dispatch repair below reports a bad artifact.
+      if (repin.status === "invalid_config" || refused) {
+        console.error(JSON.stringify({ event: "owner_manifest_repin", ...repin }));
+      } else {
+        console.log(JSON.stringify({ event: "owner_manifest_repin", ...repin }));
+      }
+    } catch {
+      console.error(JSON.stringify({ event: "owner_manifest_repin", status: "deferred" }));
       failed = true;
     }
     try {

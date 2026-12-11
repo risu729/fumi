@@ -74,6 +74,18 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
     throw new Error("Invalid dispatch configuration");
   }
   const json = await readDispatchBytes(object.body, 256 * 1024, 5000);
+  return {
+    ...(await parseDispatchArtifact(json)),
+    uploaded: object.uploaded,
+    /** For a conditional write of the next revision (ADR 0015). */
+    etag: object.etag,
+  };
+}
+
+/** Every check the loader makes, on artifact bytes that may not be stored yet. */
+export async function parseDispatchArtifact(json: string) {
+  if (new TextEncoder().encode(json).byteLength > 256 * 1024)
+    throw new Error("Invalid dispatch configuration");
   const artifact = v.parse(artifactSchema, JSON.parse(json) as unknown);
   const router = await compileShadowRouter(artifact.routing.configJson, artifact.routing.manifests);
   const adoptions = router.adoptions;
@@ -121,7 +133,8 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
     owners,
     configurationSha256,
     destinationSha256,
-    uploaded: object.uploaded,
+    /** The bytes as stored, so a writer can change one field and keep the rest. */
+    json,
   };
 }
 export interface DispatchOwner {

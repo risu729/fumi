@@ -207,6 +207,52 @@ replaced by a competing activation leaves that row's acceptance open. Missing, d
 invalid or uncredentialed configuration cannot send. Keep private rule sets, real
 endpoint details and credentials outside Git.
 
+### Owner manifest updates
+
+fumi pins an owner's new manifest by itself
+([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md) decisions 4 and 5).
+Each scheduled pass, before the dispatch repair, calls `manifest()` on the binding of
+every enabled adoption (`ref` `default` is `ROUTING_DISPATCH_RPC`, any other `ref` its
+`ROUTING_OWNER_RPC_<i>`) under the five-second deadline, with the same checks as the
+`owner-manifest` control below. For each owner it records one outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| `unchanged` | The bytes equal the pinned copy |
+| `unreadable` | No binding, an error, a timeout, or bytes that fail the manifest checks or their SHA-256; the pinned copy stays |
+| `refused_plugin_id`, `refused_mode`, `refused_version` | Another `pluginId`, a `mode` other than `exclusive`, or a `version` lower than the pinned one; never pinned, logged as an error on every pass |
+| `first_sighting` | New bytes, stored in D1 `routing_owner_manifest_sightings` (`plugin_id`, `sha256`, `seen_at`; migration 0036) |
+| `waiting` | The same new bytes as the last pass, held by a guard below |
+| `pinned` | Written in the next revision |
+| `refused_invalid` | The next artifact would fail the configuration loader |
+
+New bytes are pinned only when a pass reads the same SHA-256 that the previous read
+stored; different bytes replace the sighting, and the pinned bytes clear it, so an owner
+whose gradual deployment serves old and new bytes in turn is not pinned until it
+settles. Versions compare part by part on `.` and `-`, numbers as numbers (`1.10.0` is
+above `1.9.0`).
+
+Confirmed bytes are written only while dispatch is active on the stored artifact: the
+control row has the stored revision and its configuration SHA-256, accepts, and is not
+paused, and no outbox row is `sending` or `uncertain`. Otherwise the pass reports
+`held` with `not_active` or `in_flight` and a later pass writes, without a new sighting.
+The write takes the stored artifact bytes, raises `revision` by one, replaces only the
+confirmed owners' snapshots, checks the result with the loader (same generation and
+destination), and writes it with the etag that was read; a lost race reports `held` with
+`conflict` and the next pass reads again. The pass never activates: the dispatch repair
+right after it moves to the new revision as for any revision, which waits while an
+operator's drain is in place. The shadow candidate follows the pinned bytes with a
+revision record whose `operation` is `manifest` (see
+[routing shadow](routing-shadow.md#scheduled-persistence-and-private-configuration)).
+
+The pass logs `event: "owner_manifest_repin"` with `status` (`disabled`,
+`invalid_config`, `checked`, `held`, `pinned`), `hold` and each owner's `pluginId` and
+outcome; nothing from the manifest. `POST /api/admin/routing/repin` (`mail:routing`, no
+query or body) runs the same pass at once and returns the same object; it counts as one
+of the two reads. An administrator who writes the artifact reads the latest bytes first
+and keeps the owners' snapshots, so two writers never put different bytes under one
+revision.
+
 A job row keeps the outcome of its source in `state` and `failure_code`. The ID of the
 static rule that decided the ordinary routing (a `review` or `ignore` rule, not the
 configuration's default and not the classifier) is kept too (migration 0035): on the
@@ -800,8 +846,8 @@ verifies its exact-byte SHA-256 before returning the unchanged JSON, digest and 
 binding attestation. Missing capability is 503; invalid, unavailable or timed-out
 publication is a redacted 502. This read invokes neither offer nor receipt and grants no
 adoption. The binding attestation identifies a private RPC capability, not an
-authenticated public website origin. The administrator pins the returned `json` bytes
-as the owner's snapshot in a new revision.
+authenticated public website origin. The scheduled pass pins new bytes itself (see
+[owner manifest updates](#owner-manifest-updates)).
 
 Each native RPC binding also emits its Worker/export identity as deploy metadata.
 Dispatch snapshots and hashes that identity into the existing durable credential

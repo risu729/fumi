@@ -24,6 +24,7 @@ describe("authenticated routing controls", () => {
       "drain",
       "reconcile",
       "receipt",
+      "repin",
       "retry/mail_synthetic",
       "owner-manifest",
       "owner-manifest/synthetic",
@@ -51,6 +52,16 @@ describe("authenticated routing controls", () => {
     expect(await (await handleRoutingAdmin(request("activate"), env, operator)).json()).toEqual({
       status: "disabled",
       mode: "unobserved",
+    });
+  });
+  it("runs the owner-manifest pass on request, bodyless and POST only", async () => {
+    expect((await handleRoutingAdmin(request("repin", "GET"), env, operator)).status).toBe(405);
+    expect((await handleRoutingAdmin(request("repin", "POST", "x"), env, operator)).status).toBe(
+      400,
+    );
+    expect(await (await handleRoutingAdmin(request("repin"), env, operator)).json()).toEqual({
+      status: "disabled",
+      owners: [],
     });
   });
   it("rejects malformed receipt evidence and missing retry sources", async () => {

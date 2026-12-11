@@ -17,9 +17,11 @@ fumi holds an adoption record that names the owner once
 reference of its deploy-time Service Binding, priority and enabled state. The binding
 authenticates the owner, and the pinned manifest is trusted for everything else: its
 version, digest, input fields and the fields it is offered. Credentials and private
-configuration are not part of the public repository.
-Installing a new version is an explicit adoption update, not an unreviewed fetch
-of a moving `main` branch on every incoming message.
+configuration are not part of the public repository. A new version is pinned by fumi's
+scheduled pass, never fetched per message: the owner's binding must return the same
+bytes on two passes, with the same `pluginId`, `mode: "exclusive"` and no lower
+`version`, and the result is a new revision of the dispatch artifact
+([owner manifest updates](routing-dispatch.md#owner-manifest-updates)).
 
 The manifest can contain declarative CEL expressions for cheap static matching,
 its input schema, requested capabilities, supported protocol version and handler

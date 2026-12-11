@@ -131,8 +131,15 @@ acknowledgements and urgent escalation are not ported by this foundation.
 `config/routing-shadow-v1.json`. Its strict JSON shape is `schemaVersion: 1`,
 `configJson` (a string containing administrator configuration), and `manifests`
 (an array of `{json}`). Provisioning this object is an explicit administrator action
-outside this change. Only the administrator may write that key, and takes each manifest
-from the owner's own binding. The JSON value itself is not authentication.
+outside this change. Only the administrator, the rule change tools below and fumi's
+owner manifest pass may write that key; each manifest comes from the owner's own
+binding. When the pass pins an adopted owner's new bytes in the dispatch artifact, or
+finds the candidate holding other bytes than the pinned ones the owner still returns, it
+replaces that owner's snapshot in the candidate (if the candidate adopts it) with a
+revision record whose `operation` is `manifest`, `ruleId` the plugin ID and
+`principalId` `system:owner-manifest`, rule times carried forward
+([owner manifest updates](routing-dispatch.md#owner-manifest-updates)). The JSON value
+itself is not authentication.
 No HTTP origin fetch or key selected by message content is permitted.
 
 The artifact is bounded to 256 KiB and read through an exact-size buffer with a
@@ -215,14 +222,15 @@ artifact, or D1 could not be read for the `routing_dispatch_control` row. A late
 may succeed. Neither returns rules or a SHA-256, and `routing_rule_usage` then counts
 nothing.
 
-History. R2 keeps only the current object under each fixed key. When the candidate
-was last written by the rule change tools below, its custom metadata names a revision
+History. R2 keeps only the current object under each fixed key. When the candidate was
+last written by the rule change tools below, its custom metadata names a revision
 record, and `history` reports that record (`revision_id`, `operation`, `rule_id`,
 `changed_by`, `changed_at`, the previous revision and SHA-256). Each candidate rule's
-`added_at` and `changed_at` then come from that record; a time is `null` when the rule
-was last changed outside these tools. A candidate written directly to R2 has no record,
-so `history.available` is `false` and every time is `null`. Active rules never carry
-times. `uploaded_at` is the upload time of the whole current artifact.
+`added_at` and `changed_at` then come from that record (a `manifest` record, written
+when fumi pinned an owner's new manifest, carries them forward); a time is `null` when
+the rule was last changed outside these tools. A candidate written directly to R2 has no
+record, so `history.available` is `false` and every time is `null`. Active rules never
+carry times. `uploaded_at` is the upload time of the whole current artifact.
 
 Usage. Counts come from `routing_shadow_decisions` for the selected configuration's
 SHA-256, restricted to live provenance (`email_routing`, `notify_events = 1`).

@@ -217,14 +217,14 @@ establish production delivery.
       notified; the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the
       15-minute payload scrub; then the SMS latency record and Pateat's adoption once
       Pateat publishes its manifest.
-- [ ] Name each owner once and trust its manifest
+- [x] Name each owner once and trust its manifest
       ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), owner
       2026-12-11 12:29 UTC), in this order: the artifact and shadow candidate read the
       new owner shape (`{ref, pluginId, priority, enabled}` plus the pinned manifest) as
       well as the old one; the production artifacts move to it and the old shape is
       removed; then the 5-minute pass applies manifest updates by itself, with its
       guards. Pateat's adoption uses the new shape. Done: the new shape is the only one,
-      and production moved to it.
+      production moved to it, and the scheduled pass pins manifest updates.
 - [x] Deterministic rules first, optional bounded Claude structured classification
       for unresolved cases, then one administrator-configured generic webhook.
       Actual classifier credentials and webhook receiver are deferred. A webhook

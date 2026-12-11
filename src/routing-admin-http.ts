@@ -13,6 +13,7 @@ import {
 import { readDispatchBytes } from "./plugin-offer.ts";
 import { readRoutingOwnerManifest } from "./routing-owner-manifest.ts";
 import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
+import { repinOwnerManifests } from "./routing-owner-repin.ts";
 
 const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const receiptSchema = v.strictObject({
@@ -53,7 +54,7 @@ export async function handleRoutingAdmin(
     return Response.json(await routingDispatchStatus(env.MAIL_CATALOG));
   }
   const retry = /^retry\/(mail_[a-zA-Z0-9-]{1,128})$/.exec(action);
-  if (!["activate", "drain", "reconcile", "receipt"].includes(action) && !retry)
+  if (!["activate", "drain", "reconcile", "receipt", "repin"].includes(action) && !retry)
     return error("not_found", 404);
   if (request.method !== "POST") return error("method_not_allowed", 405);
   let body: string;
@@ -89,6 +90,8 @@ export async function handleRoutingAdmin(
     const status = await activateRoutingDispatch(env, routingRuntime(env));
     return Response.json({ status, mode: (await routingDispatchStatus(env.MAIL_CATALOG)).mode });
   }
+  // The scheduled owner-manifest pass, run now: it counts as one of the two reads.
+  if (action === "repin") return Response.json(await repinOwnerManifests(env));
   if (action === "reconcile")
     return Response.json(await reconcileRoutingDispatch(env, routingRuntime(env)));
   const source = await env.MAIL_CATALOG.prepare(
