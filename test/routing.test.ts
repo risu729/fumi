@@ -22,7 +22,6 @@ const manifest = {
   capabilities: ["offer"],
   match: 'subject.contains("確認")',
 };
-const origin = "https://plugin.example.invalid";
 const baseConfig = {
   schemaVersion: 1,
   adoptions: [] as Record<string, unknown>[],
@@ -51,20 +50,13 @@ async function adopted(
   const json = JSON.stringify({ ...manifest, ...ownerOverrides });
   const adoption = {
     pluginId: manifest.pluginId,
-    origin,
-    version: manifest.version,
-    manifestSha256: await hash(json),
-    enabled: true,
+    ref: "default",
     priority: 1,
-    inputFields: ["subject"],
-    capabilities: ["offer"],
-    handlerRef: "synthetic-binding",
-    timeoutMs: 1000,
-    onFailure: "hold",
+    enabled: true,
     ...overrides,
   };
   const config = { ...baseConfig, adoptions: [adoption] };
-  const published = [{ json, authenticatedOrigin: origin }];
+  const published = [{ json }];
   return {
     config,
     published,
@@ -76,7 +68,7 @@ describe("bounded shadow CEL routing in workerd", () => {
   it("evaluates an SMS only against manifests that read channel (ADR 0014)", async () => {
     const sms = { subject: "", from: "+81000000009", to: "+817000000001", hasAttachments: false };
     const reading = await adopted(
-      { inputFields: ["subject", "channel"] },
+      {},
       {
         inputFields: ["subject", "channel"],
         match: 'channel == "sms" || subject.contains("確認")',
@@ -97,7 +89,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     await expect(
       (
         await adopted(
-          { inputFields: ["subject", "channel"], offerInputFields: ["subject", "envelope"] },
+          {},
           {
             inputFields: ["subject", "channel"],
             offerInputFields: ["subject", "envelope"],
@@ -105,10 +97,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         )
       ).router(),
     ).rejects.toThrow(RoutingConfigError);
-    // A manifest cannot read `channel` unless its adoption grants it, and rules cannot.
-    await expect(
-      (await adopted({}, { inputFields: ["subject", "channel"] })).router(),
-    ).rejects.toThrow(RoutingConfigError);
+    // Ordinary rules cannot read `channel`.
     await expect(
       compileShadowRouter(
         JSON.stringify({
@@ -270,10 +259,10 @@ describe("bounded shadow CEL routing in workerd", () => {
     first.config.adoptions.push({
       ...first.config.adoptions[0]!,
       pluginId: "second-owner",
+      ref: "second",
       priority: 2,
-      manifestSha256: await hash(secondJson),
     });
-    first.published.push({ json: secondJson, authenticatedOrigin: origin });
+    first.published.push({ json: secondJson });
     const router = await first.router();
     const decision = router.evaluate(mail, "live");
     expect(decision.candidates.map((candidate) => candidate.pluginId)).toEqual([
@@ -285,11 +274,10 @@ describe("bounded shadow CEL routing in workerd", () => {
     ).toEqual({ state: "awaiting_claim", pluginId: "second-owner" });
   });
 
-  it("keeps observers out of the exclusive claim lane", async () => {
-    const router = await (await adopted({}, { mode: "observer" })).router();
-    const decision = router.evaluate(mail, "live");
-    expect(decision.candidates[0]?.mode).toBe("observer");
-    expect(shadowClaimState(decision, []).state).toBe("fallback");
+  it("adopts only an exclusive owner (ADR 0015)", async () => {
+    await expect((await adopted({}, { mode: "observer" })).router()).rejects.toThrow(
+      RoutingConfigError,
+    );
   });
 
   it("suppresses historical mail before exposing candidates or fallback rules", async () => {
@@ -319,30 +307,33 @@ describe("bounded shadow CEL routing in workerd", () => {
   });
 
   it.each([
+    // An adoption names the owner only: pins and grants come from its manifest.
     { version: "2.0.0" },
     { manifestSha256: "0".repeat(64) },
-    { origin: "https://other.example.invalid" },
-    { origin: `${origin}/path` },
-    { origin: "http://plugin.example.invalid" },
+    { origin: "https://plugin.example.invalid" },
     { inputFields: [] },
     { capabilities: ["send"] },
-    { timeoutMs: 5001 },
+    { timeoutMs: 5000 },
+    { handlerRef: "synthetic-binding" },
     { endpoint: "https://evil.invalid" },
-  ])("rejects mismatch or overgrant in explicit adoption %#", async (overrides) => {
+    { ref: "Default" },
+    { ref: "a".repeat(33) },
+    { pluginId: "other-owner" },
+  ])("rejects anything but a named owner with its manifest %#", async (overrides) => {
     await expect((await adopted(overrides)).router()).rejects.toBeInstanceOf(RoutingConfigError);
   });
 
-  it("rejects unauthenticated publisher, missing adoption bundle, and changed exact bytes", async () => {
+  it("needs the adopted owner's manifest and fingerprints its exact bytes", async () => {
     const setup = await adopted();
-    setup.published[0]!.authenticatedOrigin = "https://untrusted.example.invalid";
-    await expect(setup.router()).rejects.toThrow("Invalid routing configuration");
-    await expect(compileShadowRouter(JSON.stringify(setup.config), [])).rejects.toThrow();
-    setup.published[0]!.authenticatedOrigin = origin;
+    const before = await setup.router();
+    await expect(compileShadowRouter(JSON.stringify(setup.config), [])).rejects.toThrow(
+      "Invalid routing configuration",
+    );
     setup.published[0]!.json += " ";
-    await expect(setup.router()).rejects.toThrow();
+    expect((await setup.router()).configurationSha256).not.toBe(before.configurationSha256);
   });
 
-  it("reads an owner named once from its pinned manifest alone (ADR 0015)", async () => {
+  it("reads an owner from its pinned manifest alone (ADR 0015)", async () => {
     const json = JSON.stringify({
       ...manifest,
       inputFields: ["subject", "channel"],
@@ -358,7 +349,6 @@ describe("bounded shadow CEL routing in workerd", () => {
         pluginId: manifest.pluginId,
         enabled: true,
         priority: 1,
-        handlerRef: manifest.pluginId,
         ref: "default",
         version: "1.0.0",
         manifestSha256: await hash(json),
@@ -411,10 +401,6 @@ describe("bounded shadow CEL routing in workerd", () => {
         { json: JSON.stringify({ ...JSON.parse(json), mode: "observer" }) },
       ]),
     ).rejects.toThrow(RoutingConfigError);
-    // Its snapshot carries no origin: the binding is what authenticates it.
-    await expect(
-      compileShadowRouter(JSON.stringify(config), [{ json, authenticatedOrigin: origin }]),
-    ).rejects.toThrow(RoutingConfigError);
     // A reference names a binding: no other spelling, and no extra adoption keys.
     for (const adoption of [
       { ...named, ref: "Default" },
@@ -428,48 +414,10 @@ describe("bounded shadow CEL routing in workerd", () => {
       ).rejects.toThrow(RoutingConfigError);
   });
 
-  it("keeps a legacy adoption's own grants and fingerprint beside a named owner", async () => {
-    const legacy = await adopted();
-    const before = await legacy.router();
-    expect(before.adoptions[0]).toMatchObject({
-      handlerRef: "synthetic-binding",
-      inputFields: ["subject"],
-      offerInputFields: ["subject"],
-    });
-    expect(before.adoptions[0]?.ref).toBeUndefined();
-    // The fingerprint of a configuration without a named owner is unchanged in form.
-    expect(before.configurationSha256).toBe(
-      await hash(JSON.stringify({ version: "shadow-cel-v1", config: legacy.config })),
-    );
-    const secondJson = JSON.stringify({ ...manifest, pluginId: "second-owner" });
-    const config = {
-      ...legacy.config,
-      adoptions: [
-        ...legacy.config.adoptions,
-        { pluginId: "second-owner", ref: "second", priority: 2, enabled: true },
-      ],
-    };
-    const both = await compileShadowRouter(JSON.stringify(config), [
-      ...legacy.published,
-      { json: secondJson },
-    ]);
-    expect(both.adoptions.map((adoption) => [adoption.pluginId, adoption.ref])).toEqual([
-      ["synthetic-owner", undefined],
-      ["second-owner", "second"],
-    ]);
-    // A legacy adoption still needs its authenticated origin.
-    await expect(
-      compileShadowRouter(JSON.stringify(config), [
-        { json: legacy.published[0]!.json },
-        { json: secondJson },
-      ]),
-    ).rejects.toThrow(RoutingConfigError);
-  });
-
-  it("revocation removes the plugin without loading its manifest", async () => {
-    const setup = await adopted({ enabled: false });
-    const router = await compileShadowRouter(JSON.stringify(setup.config), []);
+  it("revocation keeps the pinned manifest but never evaluates the owner", async () => {
+    const router = await (await adopted({ enabled: false })).router();
     expect(router.evaluate(mail, "live").candidates).toEqual([]);
+    expect(router.adoptions[0]?.enabled).toBe(false);
   });
 
   it.each([

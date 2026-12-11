@@ -72,7 +72,6 @@ async function configureActive(config: unknown = activeConfig, activate = true) 
     enabled: true,
     routing: { configJson: JSON.stringify(config), manifests: [] },
     destination: null,
-    owners: [],
   };
   await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(artifact));
   if (activate)

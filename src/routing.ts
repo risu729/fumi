@@ -62,20 +62,6 @@ const manifestSchema = v.strictObject({
   capabilities: v.tuple([v.literal("offer")]),
   match: matchSchema,
 });
-const adoptionSchema = v.strictObject({
-  pluginId: idSchema,
-  origin: v.pipe(v.string(), v.maxLength(256)),
-  version: versionSchema,
-  manifestSha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
-  enabled: v.boolean(),
-  priority: prioritySchema,
-  inputFields: fieldsSchema,
-  offerInputFields: v.optional(offerFieldsSchema),
-  capabilities: v.tuple([v.literal("offer")]),
-  handlerRef: idSchema,
-  timeoutMs: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5000)),
-  onFailure: v.literal("hold"),
-});
 /** An owner named once (ADR 0015): its binding reference, the `pluginId` that names its
  * lane, and fumi's own order and switch. Everything else comes from its pinned manifest. */
 const ownerAdoptionSchema = v.strictObject({
@@ -84,15 +70,14 @@ const ownerAdoptionSchema = v.strictObject({
   priority: prioritySchema,
   enabled: v.boolean(),
 });
-/** An adoption as the router uses it, whichever shape it was written in. */
+/** An adoption as the router uses it: the owner's entry and what its pinned manifest
+ * says. */
 export interface RoutingAdoption {
   pluginId: string;
   enabled: boolean;
   priority: number;
-  /** The owner entry that serves it: `handlerRef` of a legacy adoption, else `pluginId`. */
-  handlerRef: string;
-  /** The binding reference of an owner named once (ADR 0015); absent for a legacy one. */
-  ref?: string;
+  /** The deploy-time binding that serves it. */
+  ref: string;
   version: string;
   manifestSha256: string;
   inputFields: Field[];
@@ -118,10 +103,7 @@ export const routingRuleSchema = v.strictObject({
 });
 const configSchema = v.strictObject({
   schemaVersion: v.literal(1),
-  adoptions: v.pipe(
-    v.array(v.union([adoptionSchema, ownerAdoptionSchema])),
-    v.maxLength(ROUTING_LIMITS.plugins),
-  ),
+  adoptions: v.pipe(v.array(ownerAdoptionSchema), v.maxLength(ROUTING_LIMITS.plugins)),
   rules: v.pipe(v.array(routingRuleSchema), v.maxLength(ROUTING_LIMITS.rules)),
   fallback: outcomeSchema,
 });
@@ -307,12 +289,9 @@ function compilePredicate(expression: string, allowed: readonly Field[]) {
 }
 
 export interface PublishedManifest {
+  /** The manifest bytes exactly as the owner's binding returned them. The binding, not
+   * the bytes, authenticates the owner (ADR 0015). */
   json: string;
-  // Supplied only after the caller authenticates the distribution channel.
-  // This API does not fetch, authenticate, or trust an origin from mail content.
-  // Required by a legacy adoption, which compares it; an owner named once (ADR 0015) is
-  // authenticated by its deploy-time binding instead.
-  authenticatedOrigin?: string | undefined;
 }
 
 export interface ShadowCandidate {
@@ -352,13 +331,14 @@ export async function compileShadowRouter(
     const config = v.parse(configSchema, boundedJson(configJson, ROUTING_LIMITS.configBytes));
     if (published.length > ROUTING_LIMITS.plugins) throw new RoutingConfigError();
     unique(config.adoptions.map((adoption) => adoption.pluginId));
+    // One binding serves one owner, so a reference never stands for two lanes.
+    unique(config.adoptions.map((adoption) => adoption.ref));
     unique(config.rules.map((rule) => rule.id));
     const bundles = new Map<
       string,
       {
         manifest: v.InferOutput<typeof manifestSchema>;
         json: string;
-        origin: string | undefined;
         sha256: string;
       }
     >();
@@ -371,7 +351,6 @@ export async function compileShadowRouter(
       bundles.set(manifest.pluginId, {
         manifest,
         json: bundle.json,
-        origin: bundle.authenticatedOrigin,
         sha256: "",
       });
     }
@@ -390,72 +369,28 @@ export async function compileShadowRouter(
     }[] = [];
     const adoptions: RoutingAdoption[] = [];
     for (const adoption of config.adoptions) {
-      const named = "ref" in adoption;
-      if (!named) {
-        unique(adoption.inputFields);
-        const origin = new URL(adoption.origin);
-        if (origin.protocol !== "https:" || origin.origin !== adoption.origin)
-          throw new RoutingConfigError();
-      }
-      if (!named && !adoption.enabled) {
-        // A disabled legacy adoption is not checked against its manifest, as before.
-        adoptions.push({
-          pluginId: adoption.pluginId,
-          enabled: false,
-          priority: adoption.priority,
-          handlerRef: adoption.handlerRef,
-          version: adoption.version,
-          manifestSha256: adoption.manifestSha256,
-          inputFields: adoption.inputFields,
-          offerInputFields: adoption.offerInputFields ?? adoption.inputFields,
-        });
-        continue;
-      }
+      // An owner has nothing but its manifest, so it needs it even while disabled.
       const bundle = bundles.get(adoption.pluginId);
-      // An owner named once has nothing but its manifest, so it needs it even while disabled.
-      if (
-        !bundle ||
-        (!named &&
-          (bundle.origin !== adoption.origin ||
-            bundle.manifest.version !== adoption.version ||
-            bundle.sha256 !== adoption.manifestSha256))
-      )
-        throw new RoutingConfigError();
+      if (!bundle) throw new RoutingConfigError();
       const manifest = bundle.manifest;
       unique(manifest.inputFields);
       const requestedOffer = manifest.offerInputFields ?? manifest.inputFields;
       unique(requestedOffer);
-      if (!named) {
-        // A legacy adoption grants fields itself; the manifest must stay inside them.
-        const grantedOffer = adoption.offerInputFields ?? adoption.inputFields;
-        unique(grantedOffer);
-        if (requestedOffer.some((field) => !grantedOffer.some((allowed) => allowed === field)))
-          throw new RoutingConfigError();
-        if (manifest.inputFields.some((field) => !adoption.inputFields.includes(field)))
-          throw new RoutingConfigError();
-      }
       // An owner evaluated for SMS must be told which channel each offer comes from: an
       // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
       if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
         throw new RoutingConfigError();
-      // An owner named once is an exclusive owner: it gets an RPC adapter and offers.
-      if (named && manifest.mode !== "exclusive") throw new RoutingConfigError();
-      // Its binding authenticates it; an origin beside it would be an unchecked claim.
-      if (named && bundle.origin !== undefined) throw new RoutingConfigError();
-      const version = named ? manifest.version : adoption.version;
-      const manifestSha256 = named ? bundle.sha256 : adoption.manifestSha256;
+      // An adopted owner is an exclusive owner: it gets an RPC adapter and offers.
+      if (manifest.mode !== "exclusive") throw new RoutingConfigError();
       adoptions.push({
         pluginId: adoption.pluginId,
         enabled: adoption.enabled,
         priority: adoption.priority,
-        handlerRef: named ? adoption.pluginId : adoption.handlerRef,
-        ...(named ? { ref: adoption.ref } : {}),
-        version,
-        manifestSha256,
-        inputFields: named ? manifest.inputFields : adoption.inputFields,
-        offerInputFields: named
-          ? requestedOffer
-          : (adoption.offerInputFields ?? adoption.inputFields),
+        ref: adoption.ref,
+        version: manifest.version,
+        manifestSha256: bundle.sha256,
+        inputFields: manifest.inputFields,
+        offerInputFields: requestedOffer,
       });
       if (!adoption.enabled) continue;
       plugins.push({
@@ -463,8 +398,8 @@ export async function compileShadowRouter(
         priority: adoption.priority,
         candidate: {
           pluginId: adoption.pluginId,
-          manifestVersion: version,
-          manifestSha256,
+          manifestVersion: manifest.version,
+          manifestSha256: bundle.sha256,
           mode: manifest.mode,
         },
         channel: manifest.inputFields.includes("channel"),
@@ -487,14 +422,12 @@ export async function compileShadowRouter(
       .sort(order);
     // Include the evaluator version and deterministic parsed configuration. The
     // pinned manifest digests include owner rule bytes; whitespace in config is immaterial.
-    // An owner named once has no digest in the configuration, so its manifest's is added.
-    const named = adoptions
-      .filter((adoption) => adoption.ref !== undefined)
-      .map((adoption) => [adoption.pluginId, adoption.manifestSha256]);
+    // The configuration names owners only, so their manifests' digests are added.
+    const manifests = adoptions.map((adoption) => [adoption.pluginId, adoption.manifestSha256]);
     const configurationSha256 = await digest(
       JSON.stringify(
-        named.length
-          ? { version: ROUTING_VERSION, config, manifests: named }
+        manifests.length
+          ? { version: ROUTING_VERSION, config, manifests }
           : { version: ROUTING_VERSION, config },
       ),
     );

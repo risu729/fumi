@@ -1678,10 +1678,8 @@ async function routeOne(
           : (decision?.candidates ?? []);
   for (const candidate of candidates) {
     if (candidate.mode !== "exclusive") continue;
-    const adoption = config.adoptions.find(
-      (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
-    );
-    const owner = config.owners.find((entry) => entry.handlerRef === adoption?.handlerRef);
+    // Only an enabled adoption has an owner.
+    const owner = config.owners.find((entry) => entry.pluginId === candidate.pluginId);
     // An unprovisioned/revoked owner cannot receive data. No old attempt is allowed to fall through if ambiguous.
     if (!owner) {
       // oxlint-disable-next-line no-await-in-loop -- Check durable ambiguity before skipping a revoked owner.
@@ -2241,10 +2239,8 @@ export function ingressOwnerMatches(config: DispatchConfiguration, metadata: Rou
   if (decision.status !== "shadow") return [];
   return decision.candidates.flatMap((candidate) => {
     if (candidate.mode !== "exclusive") return [];
-    const adoption = config.adoptions.find(
-      (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
-    );
-    const owner = config.owners.find((entry) => entry.handlerRef === adoption?.handlerRef);
+    // Only an enabled adoption has an owner.
+    const owner = config.owners.find((entry) => entry.pluginId === candidate.pluginId);
     return owner ? [{ candidate, owner }] : [];
   });
 }

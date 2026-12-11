@@ -77,35 +77,13 @@ async function configure() {
       routing: {
         configJson: JSON.stringify({
           schemaVersion: 1,
-          adoptions: [
-            {
-              pluginId: "synthetic-owner",
-              origin: "https://owner.example.com",
-              version: "1.0.0",
-              manifestSha256: await dispatchDigest(json),
-              enabled: true,
-              priority: 1,
-              inputFields: ["subject"],
-              offerInputFields: ["subject", "envelope", "text"],
-              capabilities: ["offer"],
-              handlerRef: "synthetic-owner",
-              timeoutMs: 5000,
-              onFailure: "hold",
-            },
-          ],
+          adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
           rules: [],
           fallback: "unresolved",
         }),
-        manifests: [{ json, authenticatedOrigin: "https://owner.example.com" }],
+        manifests: [{ json }],
       },
       destination: null,
-      owners: [
-        {
-          handlerRef: "synthetic-owner",
-          adapter: { kind: "rpc", serviceRef: "default", timeoutMs: 5000 },
-          offerFields: ["subject", "envelope", "text"],
-        },
-      ],
     }),
   );
 }

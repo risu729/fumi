@@ -1,11 +1,6 @@
 import * as v from "valibot";
 import { compileShadowRouter } from "./routing.ts";
-import {
-  adapterSchema,
-  notificationAdapterSchema,
-  dispatchDigest,
-  readDispatchBytes,
-} from "./plugin-offer.ts";
+import { notificationAdapterSchema, dispatchDigest, readDispatchBytes } from "./plugin-offer.ts";
 
 export const DISPATCH_CONFIG_KEY = "config/routing-dispatch-v1.json";
 export const offerFieldSchema = v.picklist([
@@ -46,13 +41,7 @@ const artifactSchema = v.strictObject({
   routing: v.strictObject({
     configJson: v.pipe(v.string(), v.maxLength(64 * 1024)),
     manifests: v.pipe(
-      v.array(
-        v.strictObject({
-          json: v.pipe(v.string(), v.maxLength(8192)),
-          // Absent for an owner named once (ADR 0015): its binding authenticates it.
-          authenticatedOrigin: v.optional(v.pipe(v.string(), v.maxLength(256))),
-        }),
-      ),
+      v.array(v.strictObject({ json: v.pipe(v.string(), v.maxLength(8192)) })),
       v.maxLength(16),
     ),
   }),
@@ -61,18 +50,9 @@ const artifactSchema = v.strictObject({
   ),
   /** Mail received before this instant is never notified. */
   notifyReceivedAfter: v.optional(instant),
-  /** Owners of legacy adoptions only. An owner named once (ADR 0015) is derived from
-   * its adoption and pinned manifest, so it has no entry here. */
-  owners: v.optional(
-    v.pipe(
-      v.array(v.strictObject({ handlerRef: id, adapter: adapterSchema, offerFields: grant })),
-      v.maxLength(16),
-    ),
-    [],
-  ),
 });
-/** The RPC deadline of an owner named once (ADR 0015). */
-export const NAMED_OWNER_TIMEOUT_MS = 5000;
+/** The RPC deadline of an owner (ADR 0015). */
+export const OWNER_TIMEOUT_MS = 5000;
 
 /** The dispatch artifact or its activation state could not be read from storage. */
 export class DispatchConfigurationUnavailableError extends Error {
@@ -97,29 +77,23 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
   const artifact = v.parse(artifactSchema, JSON.parse(json) as unknown);
   const router = await compileShadowRouter(artifact.routing.configJson, artifact.routing.manifests);
   const adoptions = router.adoptions;
-  // An enabled owner named once is offered what its pinned manifest asks for, through the
-  // binding its `ref` names (ADR 0015).
-  const owners: DispatchOwner[] = [
-    ...artifact.owners,
-    ...adoptions.flatMap((adoption) =>
-      adoption.ref !== undefined && adoption.enabled
-        ? [
-            {
-              handlerRef: adoption.handlerRef,
-              adapter: {
-                kind: "rpc" as const,
-                serviceRef: adoption.ref,
-                timeoutMs: NAMED_OWNER_TIMEOUT_MS,
-              },
-              offerFields: [...adoption.offerInputFields],
+  // An enabled owner is offered what its pinned manifest asks for, through the binding
+  // its `ref` names (ADR 0015).
+  const owners: DispatchOwner[] = adoptions.flatMap((adoption) =>
+    adoption.enabled
+      ? [
+          {
+            pluginId: adoption.pluginId,
+            adapter: {
+              kind: "rpc" as const,
+              serviceRef: adoption.ref,
+              timeoutMs: OWNER_TIMEOUT_MS,
             },
-          ]
-        : [],
-    ),
-  ];
-  // This also refuses a listed entry for an owner named once: its owner is derived.
-  if (new Set(owners.map((owner) => owner.handlerRef)).size !== owners.length)
-    throw new Error("Invalid dispatch configuration");
+            offerFields: [...adoption.offerInputFields],
+          },
+        ]
+      : [],
+  );
   // Without a cutoff, configuring a destination would notify every held backlog source.
   if (artifact.destination && artifact.notifyReceivedAfter === undefined)
     throw new Error("Invalid dispatch configuration");
@@ -138,38 +112,6 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
     )
   )
     throw new Error("Invalid dispatch configuration");
-  const enabledRefs = adoptions
-    .filter((adoption) => adoption.enabled)
-    .map((adoption) => adoption.handlerRef);
-  if (new Set(enabledRefs).size !== enabledRefs.length)
-    throw new Error("Invalid dispatch configuration");
-  for (const owner of artifact.owners) {
-    const adoption = adoptions.find((item) => item.handlerRef === owner.handlerRef && item.enabled);
-    const manifest = adoption
-      ? artifact.routing.manifests
-          .map(
-            (entry) =>
-              JSON.parse(entry.json) as {
-                pluginId: string;
-                offerInputFields?: OfferField[];
-                inputFields: OfferField[];
-              },
-          )
-          .find((entry) => entry.pluginId === adoption.pluginId)
-      : undefined;
-    if (
-      !adoption ||
-      !manifest ||
-      owner.offerFields.some(
-        (field) =>
-          !adoption.offerInputFields.some((allowed) => allowed === field) ||
-          !(manifest.offerInputFields ?? manifest.inputFields).includes(field),
-      ) ||
-      // An owner evaluated for SMS receives `channel` with every offer (ADR 0014).
-      (manifest.inputFields.includes("channel") && !owner.offerFields.includes("channel"))
-    )
-      throw new Error("Invalid dispatch configuration");
-  }
   const configurationSha256 = await dispatchDigest(JSON.stringify(artifact));
   const destinationSha256 = await dispatchDigest(JSON.stringify(artifact.destination));
   return {
@@ -182,9 +124,9 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
     uploaded: object.uploaded,
   };
 }
-interface DispatchOwner {
-  handlerRef: string;
-  adapter: v.InferOutput<typeof adapterSchema>;
+export interface DispatchOwner {
+  pluginId: string;
+  adapter: { kind: "rpc"; serviceRef: string; timeoutMs: number };
   offerFields: OfferField[];
 }
 export type DispatchConfiguration = NonNullable<

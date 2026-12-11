@@ -8,8 +8,8 @@ Bindings rather than an external API (11:33 to 11:34 UTC) and asked that fumi le
 manifest update ("更新したらfumiに更新を知らせる"). After two independent reviews of the
 proposal against the code, the owner chose "fumi が 5 分ごとに確認して自動反映" ("fumi
 checks every 5 minutes and applies it automatically") at 12:29 UTC. Partly
-implemented: the configuration reads both shapes; the production move and the
-automatic re-pin follow.
+implemented: production uses the new shape (revision 6), the original shape is
+removed, and the automatic re-pin follows.
 Replaces the adoption record of [owner plugins](../plugins.md#ownership-and-adoption)
 and the owner grants of [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md)
 ("manifest, adoption and owner entry grant them").
