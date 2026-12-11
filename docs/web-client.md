@@ -189,9 +189,9 @@ sending one test notification. Nothing about mail is pushed yet.
   name) name no endpoint: its path is the device's push address.
 
 Not implemented: a control to remove a device, and pushes for mail (roadmap step D and
-[verification codes](verification-codes.md)). Not checked from the cloud: a real
-subscription and delivery through Chrome's push service (the roadmap has the owner's
-phone check).
+[verification codes](verification-codes.md)). A real subscription and delivery through
+Chrome's push service cannot be checked from the cloud; the owner did it on the phone
+on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 ## Files
 
