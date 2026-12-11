@@ -11,6 +11,7 @@ import {
   routingRecord,
 } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
+import { VERIFICATION_CODE_BODY_CHARACTERS } from "./verification-code.ts";
 
 export interface SmsReadEnvironment {
   MAIL_CATALOG: D1Database;
@@ -21,10 +22,10 @@ export const SMS_READ_LIMITS = {
   searchText: 2000,
   /**
    * Characters of text read per row of the web client's list: as many as the code
-   * patterns look at (`VERIFICATION_CODE_BODY_CHARACTERS`), so that a row shows the code
-   * its page does. The row shows the first 300.
+   * patterns read before they normalize and cut (`extractVerificationCode`), so that a
+   * row shows the code its page does. The row shows the first 300.
    */
-  listText: 4000,
+  listText: VERIFICATION_CODE_BODY_CHARACTERS * 2,
 } as const;
 
 interface SmsRow {

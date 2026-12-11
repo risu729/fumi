@@ -497,8 +497,8 @@ may not read SMS." The type filter is a later change.
   A row is a `MailListRow` with `sms: { line }` (the owner's number of the line it came
   to, or null), the sender as the phone reported it in `from`, its first 300 characters
   with runs of white space as one space in `preview`, the code the
-  [verification code](verification-codes.md) patterns find in its first 4,000
-  characters (as many as they look at, so the row shows the code its page does), and
+  [verification code](verification-codes.md) patterns find in its first 7,000
+  characters (as many as they read, so the row shows the code its page does), and
   its outcome; it has no subject, To, attachments or sign-in link.
 - **Look.** A speech-bubble icon (its tooltip "SMS") before the sender, its text in two
   lines where a mail has its subject, and why below it. Anyone can send an SMS that

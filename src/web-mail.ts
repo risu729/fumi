@@ -174,9 +174,9 @@ function smsCode(body: string) {
   const code = extractVerificationCode("", body);
   return code && { value: code.value, display: code.display };
 }
-/** An SMS as a row of the list shows it: its sender, its text and how it was handled. */
 /** Characters of an SMS's text a row shows; it holds two lines. */
 const SMS_PREVIEW_CHARACTERS = 300;
+/** An SMS as a row of the list shows it: its sender, its text and how it was handled. */
 function smsListRow(sms: ListedSms, labels: Map<string, string>): MailListRow {
   // By code points, so that no surrogate pair is cut in half.
   const preview = Array.from(sms.text.replace(/\s+/g, " ").trim())
