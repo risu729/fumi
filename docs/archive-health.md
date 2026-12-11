@@ -18,7 +18,11 @@ failures separately. V1 and v3 receipts both count as forwarding failures; v3 ad
 intentional forwarding omission as `receipt_forward_skipped`; it is neither successful
 forwarding nor a forwarding failure. V4 [Gmail relay](gmail-relay.md#health) receipts
 count there too, and also as `receipt_gmail_relay`; `gmail_relay` counts relayed
-deliveries, including dropped copies, over its own 1,000-row window. A failure remains
+deliveries, including dropped copies, over its own 1,000-row window. V5
+[receipts written before the forward settles](ingress.md#receipts-written-before-the-forward-settles-v5)
+count as `receipt_forward_not_recorded`, not as skipped: the mail was forwarded and the
+outcome is only in the log. Their forward failures are not counted, and a v5 row never
+marks an older failure as recovered. A failure remains
 known when a later scan finds the receipt object missing. Missing, malformed or absent
 snapshots are unknown; they do not prove successful capture or forwarding. Gmail imports
 have no SMTP forwarding receipt and are not counted as failed ingress snapshots.
