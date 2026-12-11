@@ -199,8 +199,17 @@ export interface MailPage {
   body: { text: string; from: "text" | "html"; truncated: boolean; omitted: number } | null;
   /** The mail has an HTML part, shown in a frame from `/api/web/mail/<id>/html`. */
   html: boolean;
-  /** `download`: the path that downloads it, or null while it cannot be downloaded. */
-  attachments: { name: string | null; type: string; size: number; download: string | null }[];
+  /**
+   * `download`: the path that downloads it, or null while it cannot be downloaded.
+   * `image`: the path that shows it as an image, for a part declared as one.
+   */
+  attachments: {
+    name: string | null;
+    type: string;
+    size: number;
+    download: string | null;
+    image: string | null;
+  }[];
 }
 
 /**

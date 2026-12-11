@@ -69,6 +69,7 @@ const attachmentSchema = v.object({
     v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(9999))),
     null,
   ),
+  image: v.fallback(v.boolean(), false),
   filename: text,
   mime_type: v.fallback(v.string(), "application/octet-stream"),
   size: v.fallback(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
@@ -265,16 +266,16 @@ async function read(
       body: mail.body,
       html: mail.html,
       attachments: mail.attachments.map((entry) => {
-        const { index, filename, mime_type: type, size } = v.parse(attachmentSchema, entry);
+        const { index, image, filename, mime_type: type, size } = v.parse(attachmentSchema, entry);
+        const path = index === null || !MAIL_ID.test(mail.id) ? null : `/api/web/mail/${mail.id}`;
         return {
           // As it is saved: no direction marks that would show another extension.
           name: cleanFileName(filename),
           type,
           size,
-          download:
-            index === null || !MAIL_ID.test(mail.id)
-              ? null
-              : `/api/web/mail/${mail.id}/attachment/${index}`,
+          download: path && `${path}/attachment/${index}`,
+          // Typed by its first bytes when it is served: an image that is none shows nothing.
+          image: path && image ? `${path}/inline/${index}` : null,
         };
       }),
     },
