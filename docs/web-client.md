@@ -329,8 +329,8 @@ as typed.
   copy when it is among them, so the row has its outcome and code. A mail matched
   again on a later page shows again there.
 - Mail fumi sent is left out of both searches (`sent: false` of `searchMailContent`),
-  because the client shows no sent mail yet: sending is part C. `in:sent` finds imported
-  Gmail mail labelled `SENT`.
+  because the client shows no sent mail yet: sending is part C. `in:sent` finds
+  imported sent mail: Gmail `SENT`, Takeout `Sent` and PST `Sent Items`.
 - A search that cannot run says why: fewer than 3 characters of words, too long (1,000
   characters in all), control characters (only an address can carry them), an operator
   value fumi does not know (`in:trash`, `has:link`), a

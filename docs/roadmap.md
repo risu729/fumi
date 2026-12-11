@@ -306,8 +306,9 @@ establish production delivery.
       [sent mail body search](sent-body-search.md), which keeps
       `search_mail_semantic` archive-only). Migration `0024` adds the index; a
       scheduled stage fills it. Verified in production on 2026-11-24.
-- [ ] Find Takeout-imported Gmail SENT mail with `in:sent` once the owner confirms
-      the Takeout label name of Gmail's Sent label.
+- [x] Find Takeout-imported Gmail SENT mail with `in:sent`: the whole Takeout label
+      `Sent`, and PST items of a top-level `Sent Items` folder (owner, 2026-12-11 15:32
+      UTC, [searching sent mail](agent-mail.md#searching-sent-mail)).
 - [ ] Deferred: verify signed MCP Events end to end with ChatGPT, the only known
       client of the draft MCP Events proposal, once the owner's ChatGPT
       subscription resumes. Until then the implementation stays in place, unused,

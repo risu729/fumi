@@ -331,7 +331,8 @@ backfill (see the latency bullet above; question 5).
 
 - `filters` accepts `in:sent` and `in:inbox`, which ignore case. Without `in:`, the
   caller's sent bodies and the archive are both searched, as in `search_emails`.
-  `in:sent` searches sent bodies and archived Gmail messages labeled `SENT`;
+  `in:sent` searches sent bodies and archived sent mail, as `search_emails` selects it
+  ([mailboxes](agent-mail.md#searching-sent-mail));
   `in:inbox` searches only the archive, as live ingress or Gmail `INBOX`. Other values
   fail with `unsupported_query`.
 - Other operators apply to sent mail exactly as in part 1 (`sentFilterSql`): `to:`
