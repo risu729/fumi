@@ -88,6 +88,8 @@ describe("remote images in mail", () => {
       { class: " ", style: "display: none" },
       { style: "width: 0; height: auto" },
       { width: "0", height: "100%" },
+      { style: "width: .0; height: 40px" },
+      { style: "height: -0px; width: 300px" },
       { class: "logo", width: "1", height: "1" },
     ])
       expect(image(tracker), JSON.stringify(tracker)).toBe(true);
@@ -116,6 +118,8 @@ describe("remote images in mail", () => {
       // or ID (images meant for phones only).
       { class: "mobile", style: "display:none;max-height:0" },
       { id: "wide", style: "visibility: hidden" },
+      // The usual phone-only pattern: a style sheet sizes it by its class.
+      { class: "m", style: "display:none;width:0;max-height:0" },
     ])
       expect(image(kept), JSON.stringify(kept)).toBe(false);
     for (const path of [

@@ -235,18 +235,27 @@ describe("mail HTML cleaner", () => {
     expect(cleaned).toContain("p.kept { font-family: serif; }");
   });
 
-  it("gives at most 100 remote images of one mail a path", async () => {
-    const html = Array.from(
+  it("serves at most 100 remote addresses of one mail, counted in the document", async () => {
+    // Images in a removed element are not counted: 100 of them come first here.
+    const hidden = Array.from(
+      { length: 100 },
+      (_, index) => `<img src="https://img.example.com/object-${index}.png">`,
+    ).join("");
+    const shown = Array.from(
       { length: 102 },
       (_, index) => `<img src="https://img.example.com/${index % 101}.png">`,
     ).join("");
-    const { document, images } = await cleanMailHtml(html, own, "mail_synthetic");
-    expect(images.size).toBe(100);
-    // The same address again keeps its path; the 101st address has none.
-    expect(document.match(/<img src="\/api\/web\/mail\/mail_synthetic\/image\//g)).toHaveLength(
-      101,
+    const { images } = await cleanMailHtml(
+      `<object>${hidden}</object>${shown}`,
+      own,
+      "mail_synthetic",
     );
-    expect(document).toContain('<img><img src="/api/web/mail/mail_synthetic/image/');
+    expect(images.size).toBe(100);
+    expect([...images.values()].every((url) => /\/\d+\.png$/.test(url))).toBe(true);
+    // The 101st address is not served; the first again is.
+    expect(images.has(await imageKey("https://img.example.com/0.png"))).toBe(true);
+    expect(images.has(await imageKey("https://img.example.com/99.png"))).toBe(true);
+    expect(images.has(await imageKey("https://img.example.com/100.png"))).toBe(false);
   });
 
   it("starts the document with its own doctype, charset and white page", async () => {

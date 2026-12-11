@@ -37,8 +37,8 @@ Date: 2026-12-11
    policy and is not fumi's own host gets one; anything else loses its address (`none`
    in CSS). Images in the mail's `<style>` sheet are not rewritten. A remote image gets
    `loading="lazy"`. Of two attributes with one name, the cleaner reads and keeps the
-   first, as a browser does. One mail shows at most 100 remote addresses; later ones
-   lose theirs.
+   first, as a browser does. The route serves the first 100 remote addresses the
+   cleaned document names; later ones are not served.
 2. **The frame's policy allows that mail's image path only:** `img-src data:
    https://<fumi's origin>/api/web/mail/<id>/image/`. Whatever the cleaner misses (a CSS
    escape, `image-set`, a style sheet) is refused, unless it names that path itself; see
@@ -59,10 +59,11 @@ Date: 2026-12-11
    `Cache-Control: private, max-age=86400`. Anything else is 502; the log names the
    outcome only.
 4. **Images plainly there for tracking are removed** by the cleaner before anything asks
-   for them: every size the image states (`width`, `height`, or the same in its inline
-   style, which wins) is at most 2 px, or one of them is 0; it has `hidden`; or, when it
-   has no `class` or `id` that a style sheet could use to show it, its inline style
-   hides it (`display:none`, `visibility:hidden` or `collapse`, `opacity` of 0 or less,
+   for them: every size its `width` and `height` attributes state is at most 2 px; it
+   has `hidden`; or, when it has no `class` or `id` that a style sheet could use to show
+   or size it (as mails do with images for phones only), its sizes with its inline
+   style winning are all at most 2 px or one is 0, or its inline style hides it
+   (`display:none`, `visibility:hidden` or `collapse`, `opacity` of 0 or less,
    `max-width` or `max-height` at most 2 px); or its path is an open-tracking one
    (`/wf/open`, `/track/open`, `/tracking/open`, `/trk/open`, `open.gif`, or a file
    named `pixel` or `beacon` `.gif` or `.png`). Images written into the mail (`data:`)

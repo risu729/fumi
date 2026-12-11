@@ -379,17 +379,17 @@ the page's own HTML.
   zone, `workers.dev`, port, or action or login word in the path, such as
   `confirm.png`). Other addresses go (`none` in CSS). A remote image gets
   `loading="lazy"`. Of two attributes with one name, the first is read and kept, as a
-  browser does. One mail shows at most 100 remote addresses
-  (`MAIL_IMAGE_LIMITS.perMail`); later ones lose theirs. Before that the cleaner removes
-  an image that is plainly there to report the opening: every size it states is at most
-  2 px (`width`, `height`, or the same in its inline style, which wins), or one is 0; it
-  has `hidden`; it has no `class` or `id` (by which a style sheet could show it, as
-  mails do with images for phones only) and its inline style hides it (`display:none`,
-  `visibility:hidden` or `collapse`, `opacity` of 0 or less, `max-width` or `max-height`
-  at most 2 px); or its path is `/wf/open`, `/track/open`, `/tracking/open`,
-  `/trk/open`, `open.gif`, or a file named `pixel` or `beacon` `.gif` or `.png`. Images
-  written into the mail (`data:`) stay whatever their size; a `width="600" height="1"`
-  divider loads.
+  browser does. The route serves the first 100 remote addresses the cleaned document
+  names (`MAIL_IMAGE_LIMITS.perMail`); later ones are not served. Before that the
+  cleaner removes an image that is plainly there to report the opening: every size its
+  `width` and `height` attributes state is at most 2 px; it has `hidden`; or it has no
+  `class` or `id` (by which a style sheet could show or size it, as mails do with images
+  for phones only) and its sizes with its inline style winning are all at most 2 px or
+  one is 0, or its inline style hides it (`display:none`, `visibility:hidden` or
+  `collapse`, `opacity` of 0 or less, `max-width` or `max-height` at most 2 px); or its
+  path is `/wf/open`, `/track/open`, `/tracking/open`, `/trk/open`, `open.gif`, or a
+  file named `pixel` or `beacon` `.gif` or `.png`. Images written into the mail
+  (`data:`) stay whatever their size; a `width="600" height="1"` divider loads.
 
   The route answers `GET` and `HEAD` only with `Sec-Fetch-Dest: image` and
   `Sec-Fetch-Site: same-origin` (403), under `mail:read` (403). It reads the mail's HTML

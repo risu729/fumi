@@ -14,7 +14,7 @@ export const MAIL_IMAGE_LIMITS = {
   maxBytes: 4 * 1024 * 1024,
   timeoutMs: 10_000,
   maxRedirects: 5,
-  /** Remote images one mail may show; each request for one cleans the mail again. */
+  /** Remote addresses served for one mail; each request for one cleans it again. */
   perMail: 100,
 } as const;
 
@@ -64,7 +64,9 @@ const tiny = (value: string) => {
 };
 /** A length of nothing, whatever its unit: `0`, `0px`, `0em`, `0%`. */
 const zero = (value: string) =>
-  /^0+(?:\.0*)?(?:[a-z]+|%)?$/.test(value.replaceAll(/\s+/g, "").toLowerCase());
+  /^[-+]?(?:0+(?:\.0*)?|\.0+)(?:e[-+]?\d+)?(?:[a-z]+|%)?$/.test(
+    value.replaceAll(/\s+/g, "").toLowerCase(),
+  );
 
 /** An `img`'s declarations, by property, from its decoded `style`. */
 function declarations(style: string): Map<string, string> {
@@ -116,13 +118,15 @@ export function trackingImage(attributes: Map<string, string>, src: string): boo
       if (value !== undefined && tiny(value)) return true;
     }
   }
-  // The style's size wins over the attribute's, as in a browser.
+  // The style's size wins over the attribute's, as in a browser; an image with a class
+  // or ID is sized by its attributes only, since the style sheet may override the rest.
   const sizes = ["width", "height"]
-    .map((side) => style.get(side) ?? attributes.get(side))
+    .map((side) => (named ? undefined : style.get(side)) ?? attributes.get(side))
     .filter((size) => size !== undefined);
   if (sizes.length > 0 && sizes.every(tiny)) return true;
-  // A side of nothing hides the image whatever the other is.
-  if (sizes.some(zero)) return true;
+  // A side of nothing hides the image whatever the other is, unless a style sheet may
+  // size it by its class or ID.
+  if (!named && sizes.some(zero)) return true;
   try {
     const trimmed = src.trim();
     const url = new URL(trimmed.startsWith("//") ? `https:${trimmed}` : trimmed);

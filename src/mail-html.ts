@@ -228,8 +228,6 @@ async function imagePath(value: string, ownHost: string, images: Images): Promis
   const address = remoteImage(value, ownHost);
   if (address === null) return null;
   const key = await imageKey(address);
-  // One mail shows at most so many: each request for one cleans the mail again.
-  if (!images.found.has(key) && images.found.size >= MAIL_IMAGE_LIMITS.perMail) return null;
   images.found.set(key, address);
   return mailImagePrefix(images.mailId) + key;
 }
@@ -380,8 +378,11 @@ export async function cleanMailHtml(
   const prefix = mailImagePrefix(mailId);
   const collect = (value: string | null) => {
     if (value === null) return;
-    for (let at = value.indexOf(prefix); at >= 0; at = value.indexOf(prefix, at + 1))
-      named.add(value.slice(at + prefix.length, at + prefix.length + 32));
+    for (let at = value.indexOf(prefix); at >= 0; at = value.indexOf(prefix, at + 1)) {
+      const key = value.slice(at + prefix.length, at + prefix.length + 32);
+      // Only so many are served for one mail: each request for one cleans it again.
+      if (named.size < MAIL_IMAGE_LIMITS.perMail) named.add(key);
+    }
   };
 
   await new HTMLRewriter()
