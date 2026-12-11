@@ -278,6 +278,8 @@ export interface MailPage {
     crossDevice: string | null;
     domain: string | null;
     addressed: boolean;
+    /** False when fumi could not finish checking the sender (`domain` is then null). */
+    checked: boolean;
     expiresAt: string;
     expired: boolean;
   } | null;

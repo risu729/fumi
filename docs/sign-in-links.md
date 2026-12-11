@@ -220,6 +220,7 @@ it at the same time as `extract-preview-v1`:
 6. `offered` marks only the list's link; `addressed` records the `To` check for the
    page's warning. When a key lookup fails or times out, the row is written unverified
    (`dkim_pending` 1) so the page shows the candidates meanwhile, and the step throws.
+   When every attempt fails, the row stays so; readers return `checked: false`.
 
 The row also keeps the verified `domain` (or `NULL`), the candidates with their URLs,
 the same without URLs for the expired line, and the cross-device word. The scheduled

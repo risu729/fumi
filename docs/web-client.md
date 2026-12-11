@@ -133,13 +133,13 @@ A row, as the server function returns it:
 ```
 
 - **Sign-in link.** `signInLink` is the one sign-in link the mail offers, or null
-  ([sign-in links](sign-in-links.md#in-the-web-client)): `{"url":
-  "https://app.example.com/login/<token>", "host": "app.example.com", "domain":
-  "example.com", "expiresAt": "2026-12-11T06:40:00.000Z", "expired": false}`. `url` is
-  null once `expired`. The mail page has `signIn` instead: up to three `candidates`
-  (`url`, `host`, `label` `sign_in` or `neutral`, warning `words`, `offered`), the
-  `crossDevice` word, the verified `domain` or null, `addressed` (false when the mail's
-  To does not hold the address it was delivered to), `expiresAt` and `expired`.
+  ([sign-in links](sign-in-links.md#in-the-web-client)):
+  `{"url": "https://app.example.com/login/<token>", "host": "app.example.com", "domain": "example.com", "expiresAt": "2026-12-11T06:40:00.000Z", "expired": false}`.
+  `url` is null once `expired`. The mail page has `signIn` instead: up to three
+  `candidates` (`url`, `host`, `label` `sign_in` or `neutral`, warning `words`,
+  `offered`), the `crossDevice` word, the verified `domain` or null, `addressed` (false
+  when the mail's To does not hold the address it was delivered to), `checked` (false
+  when fumi could not finish the DKIM check), `expiresAt` and `expired`.
 - **Fields.** `from` is the sender's display name, or else its address. `to` is the
   first To address of the headers and the number of further ones. `subject`, `from`
   and `to` come from the extraction's metadata, or from the header fields of the

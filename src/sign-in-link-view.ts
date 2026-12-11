@@ -60,6 +60,9 @@ export interface SignInCandidatesView {
   /** The parsed To holds the address the mail was delivered to: when false, the mail
    * may be a genuine sign-in mail for another account, forwarded to the owner. */
   addressed: boolean;
+  /** False when the DKIM check could not finish (a key lookup failed or timed out):
+   * `domain` is then null without fumi having found the signature wrong. */
+  checked: boolean;
   expires_at: string;
   expired: boolean;
 }
@@ -71,7 +74,7 @@ export async function readMailSignInCandidates(
   now = Date.now(),
 ): Promise<SignInCandidatesView | null> {
   const row =
-    await env.MAIL_CATALOG.prepare(`SELECT l.domain,l.addressed,l.candidates_json,l.hosts_json,
+    await env.MAIL_CATALOG.prepare(`SELECT l.domain,l.addressed,l.dkim_pending,l.candidates_json,l.hosts_json,
       l.cross_device,l.expires_at,l.lifetime_stated FROM mail_sign_in_links l
     JOIN archive_sources s ON s.raw_key=l.raw_key AND s.raw_sha256=l.raw_sha256
     WHERE l.raw_key=?`)
@@ -79,6 +82,7 @@ export async function readMailSignInCandidates(
       .first<{
         domain: string | null;
         addressed: number;
+        dkim_pending: number;
         candidates_json: string | null;
         hosts_json: string;
         cross_device: string | null;
@@ -104,6 +108,7 @@ export async function readMailSignInCandidates(
     cross_device: row.cross_device,
     domain: row.domain,
     addressed: row.addressed === 1,
+    checked: row.dkim_pending !== 1,
     expires_at: new Date(row.expires_at).toISOString(),
     expired,
   };

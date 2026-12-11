@@ -246,6 +246,7 @@ describe("sign-in links of live mail", () => {
     expect(await row(rawKey)).toMatchObject({ link_url: null, domain: null, dkim_pending: 1 });
     expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toMatchObject({
       domain: null,
+      checked: false,
       candidates: [{ url, offered: false }],
     });
     // The next attempt builds the row again.
@@ -357,6 +358,7 @@ describe("sign-in links of live mail", () => {
       cross_device: null,
       domain: "example.com",
       addressed: true,
+      checked: true,
       expires_at: new Date(RECEIVED + 20 * MINUTE).toISOString(),
       expired: false,
     });
@@ -390,6 +392,7 @@ describe("sign-in links of live mail", () => {
       cross_device: null,
       domain: "example.com",
       addressed: true,
+      checked: true,
       expires_at: new Date(RECEIVED + 20 * MINUTE).toISOString(),
       expired: true,
     });
