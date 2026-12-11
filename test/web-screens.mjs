@@ -83,8 +83,78 @@ const logo = solidPng(120, 28, [255, 255, 255]);
 const stamp = solidPng(48, 48, [200, 30, 30]);
 // A photo sent as a file of no declared type, named as a PNG.
 const photo = solidPng(800, 600, [40, 120, 90]);
+/**
+ * A synthetic PDF of two pages, each with a blue bar, a line in Helvetica (a standard font
+ * PDF.js draws from its data files) and one in Japanese in a font the PDF names but does
+ * not hold (drawn through a predefined CMap), padded by a comment to `total` bytes. A
+ * hostile one also asks, on opening and on each page, to run script and launch a program,
+ * and covers each page with a link to `javascript:`.
+ */
+function syntheticPdf(total, { hostile = false } = {}) {
+  const page = (number) =>
+    `0.1 0.3 0.6 rg 72 720 300 40 re f 0 g BT /F1 20 Tf 72 660 Td (Synthetic statement, page ${number}) Tj ET BT /F2 20 Tf 72 620 Td <53D65F155831544A66F8> Tj ET`;
+  const opening = hostile
+    ? " /OpenAction 11 0 R /Names << /JavaScript << /Names [(run) 11 0 R] >> >>"
+    : "";
+  const onPage = hostile ? " /Annots [12 0 R] /AA << /O 13 0 R >>" : "";
+  const objects = [
+    `<< /Type /Catalog /Pages 2 0 R${opening} >>`,
+    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    ...[5, 6].map(
+      (content) =>
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${content} 0 R /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >>${onPage} >>`,
+    ),
+    ...[1, 2].map(
+      (number) => `<< /Length ${page(number).length} >>\nstream\n${page(number)}\nendstream`,
+    ),
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H /DescendantFonts [9 0 R] >>",
+    "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor 10 0 R >>",
+    "<< /Type /FontDescriptor /FontName /HeiseiMin-W3 /Flags 6 /FontBBox [0 -141 1000 859] /ItalicAngle 0 /Ascent 859 /Descent -141 /CapHeight 680 /StemV 69 >>",
+    ...(hostile
+      ? [
+          "<< /S /JavaScript /JS (app.alert(1); parent.pwnedBy = 'pdf script') >>",
+          "<< /Type /Annot /Subtype /Link /Rect [0 0 595 842] /Border [0 0 0] /A << /S /URI /URI (javascript:parent.pwnedBy='pdf link') >> >>",
+          "<< /S /Launch /F (calc.exe) /Next 11 0 R >>",
+        ]
+      : []),
+  ];
+  const build = (padding) => {
+    let body = `%PDF-1.4\n%${" ".repeat(padding)}\n`;
+    const offsets = objects.map((object, index) => {
+      const at = body.length;
+      body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+      return at;
+    });
+    const xref = body.length;
+    body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
+      .map((at) => `${String(at).padStart(10, "0")} 00000 n \n`)
+      .join(
+        "",
+      )}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return Buffer.from(body, "latin1");
+  };
+  if (total === undefined) return build(0);
+  // The offsets grow by a digit at times as the padding grows: settle on the size.
+  let padding = total - build(0).length;
+  while (build(padding).length !== total) padding += total - build(padding).length;
+  return build(padding);
+}
+// Where the build puts PDF.js's data files (vite.config.ts).
+const { version: pdfjsVersion } = JSON.parse(
+  await readFile(new URL("../node_modules/pdfjs-dist/package.json", import.meta.url), "utf8"),
+);
 // A synthetic PDF of 48,213 bytes, as the attachment list shows it.
-const statement = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(48_204, 0x20)]);
+const statement = syntheticPdf(48_213);
+// A PDF that asks to run script, launch a program and follow `javascript:` links, and one
+// that needs a password (from the synthetic fixtures of `build:attachment-fixtures`).
+const hostilePdf = syntheticPdf(undefined, { hostile: true });
+const lockedPdf = Buffer.from(
+  JSON.parse(
+    await readFile(new URL("../.cloudflare/attachment-fixture.json", import.meta.url), "utf8"),
+  ).encryptedPdf,
+  "base64",
+);
 const outboundService = {
   type: "fetcher",
   handler: (request) => {
@@ -523,6 +593,9 @@ async function visit(size, colorScheme) {
     if (/^Blocked script execution in '[^']+\/html'/.test(message.text())) return;
     if (message.type() === "error") problems.push(`console: ${message.text()}`);
   });
+  // Every address the page and its workers asked for.
+  const requested = [];
+  page.on("request", (request) => requested.push(request.url()));
   page.on("requestfailed", (request) => {
     // A navigation that turns into a download ends the request, as Chromium reports it;
     // the download itself is checked where it is started.
@@ -536,6 +609,8 @@ async function visit(size, colorScheme) {
   page.on("response", (response) => {
     if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
   });
+  page.on("dialog", (dialog) => problems.push(`dialog: ${dialog.message()}`));
+  context.on("page", (opened) => problems.push(`window: ${opened.url()}`));
   const called = () => page.waitForResponse((response) => response.url().includes("/api/web/fn/"));
   const sideways = () =>
     page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -925,6 +1000,9 @@ async function visit(size, colorScheme) {
   const tiles = page.locator("section[aria-label=Attachments] li");
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await tiles.locator("img").first().waitFor();
+  // The PDF's first page, drawn by PDF.js in the page.
+  await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).waitFor();
+  await tiles.getByText("48 kB · 2 pages").waitFor();
   await page.waitForFunction(() =>
     [...document.querySelectorAll("section[aria-label=Attachments] img")].every(
       (image) => image.complete,
@@ -939,7 +1017,7 @@ async function visit(size, colorScheme) {
       ]),
     ),
     [
-      ["PDF取引報告書_20261211.pdf48 kB", null, "Download 取引報告書_20261211.pdf"],
+      ["取引報告書_20261211.pdf48 kB · 2 pages", null, "Download 取引報告書_20261211.pdf"],
       [`(no name)${stamp.length} B`, 48, "Download (no name)"],
       [
         "XLSXan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MB",
@@ -963,6 +1041,46 @@ async function visit(size, colorScheme) {
       .map(([label, box]) => `${label} ${Math.round(box.width)}x${Math.round(box.height)}`),
   );
   assert.deepEqual(small, [], name);
+  // Every canvas the selector names shows its PDF page's blue bar: drawn, not blank.
+  const drawnBlue = (selector) => {
+    const canvases = [...document.querySelectorAll(selector)];
+    return (
+      canvases.length > 0 &&
+      canvases.every((canvas) => {
+        const scale = canvas.width / 595;
+        const [red, , blue] = canvas
+          .getContext("2d")
+          .getImageData(Math.round(200 * scale), Math.round(100 * scale), 1, 1).data;
+        return blue > 100 && red < 100;
+      })
+    );
+  };
+  await page.waitForFunction(drawnBlue, "section[aria-label=Attachments] canvas");
+  // A tap on the PDF opens its pages over the window, each drawn as wide as the window
+  // allows; its Japanese line needs a CMap, one of PDF.js's data files from fumi.
+  await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).click();
+  const pdfViewer = page.getByRole("dialog", { name: "取引報告書_20261211.pdf" });
+  await pdfViewer.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
+  assert.equal(await pdfViewer.getByRole("listitem").count(), 2, name);
+  // A page is drawn when it comes near the screen: the first at once, the second on the
+  // way down.
+  await page.waitForFunction(drawnBlue, "dialog[open] li:first-child canvas");
+  await shot("attachment-pdf");
+  await pdfViewer.getByRole("listitem", { name: "Page 2 of 2" }).scrollIntoViewIfNeeded();
+  await page.waitForFunction(drawnBlue, "dialog[open] canvas");
+  const pageWidth = await pdfViewer
+    .locator("canvas")
+    .first()
+    .evaluate((canvas) => canvas.clientWidth);
+  assert.equal(pageWidth, Math.min(900, sizes[size].viewport.width - 16), name);
+  assert.ok(
+    requested.some((url) =>
+      url.includes(`/assets/pdfjs-${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`),
+    ),
+    name,
+  );
+  await page.keyboard.press("Escape");
+  await pdfViewer.waitFor({ state: "hidden" });
   // A tap on an image opens it over the window, as large as it fits; Escape closes it.
   await page.getByRole("button", { name: "Show receipt-photo.png" }).click();
   const viewer = page.getByRole("dialog", { name: "receipt-photo.png" });
@@ -1010,6 +1128,8 @@ async function visit(size, colorScheme) {
   // mail says so.
   await page.reload();
   await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
+  // PDF.js has read the PDF before the page is left, which would end its requests.
+  await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).waitFor();
   await page.goto(`${access.origin}/m/mail_synthetic-none`);
   await page.getByText("There is no such mail.").waitFor();
   await page.getByRole("link", { name: "Back to the mail list" }).click();
@@ -1043,8 +1163,17 @@ async function visit(size, colorScheme) {
             `<svg xmlns="http://www.w3.org/2000/svg" onload="parent.pwnedBy='svg part'"/>`,
           ),
         },
+        // Declared as a PDF, but PDF.js cannot read it: its tile shows it as a file.
+        {
+          filename: "broken.pdf",
+          mimeType: "application/pdf",
+          bytes: Buffer.from("%PDF-1.4\nnot a PDF"),
+        },
         // Declared as an image, but its bytes are none: its tile shows it as a file.
         { filename: "not-really.jpg", mimeType: "image/jpeg", bytes: Buffer.from("<b>x</b>") },
+        { filename: "hostile.pdf", mimeType: "application/pdf", bytes: hostilePdf },
+        // A PDF that needs a password is shown as a file.
+        { filename: "locked.pdf", mimeType: "application/pdf", bytes: lockedPdf },
       ],
     },
   ]);
@@ -1156,20 +1285,39 @@ async function visit(size, colorScheme) {
   );
   // An attachment declared as an image whose bytes are none is shown as a file: the
   // route refuses it (404), and the browser reports that.
-  await page
-    .locator("section[aria-label=Attachments] li")
-    .last()
-    .getByText("JPG", { exact: true })
-    .waitFor();
+  const hostileTiles = page.locator("section[aria-label=Attachments] li");
+  await hostileTiles.nth(3).getByText("JPG", { exact: true }).waitFor();
   assert.equal(await page.locator("section[aria-label=Attachments] img").count(), 1, name);
+  await hostileTiles.nth(2).getByText("PDF", { exact: true }).waitFor();
+  await hostileTiles.nth(5).getByText("PDF", { exact: true }).waitFor();
   const refused = [
-    `404 ${access.origin}/api/web/mail/mail_${hostileId}/inline/2`,
+    `404 ${access.origin}/api/web/mail/mail_${hostileId}/inline/3`,
     "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
   ];
   assert.ok(problems.length > 0, name);
   for (const problem of problems.filter((entry) => !refused.includes(entry)))
     assert.match(problem, /evil\.example\/style\.png/, `${name} ${problem}`);
   problems.length = 0;
+  // The hostile PDF is drawn, and nothing it asks for happens: no script, no dialog, no
+  // window, no navigation, also when its page is tapped where its link lies.
+  await page.waitForFunction(
+    (tile) =>
+      document.querySelectorAll("section[aria-label=Attachments] li")[tile]?.querySelector("canvas")
+        ?.width > 0,
+    4,
+  );
+  await page.getByRole("button", { name: "Show hostile.pdf" }).click();
+  const hostileViewer = page.getByRole("dialog", { name: "hostile.pdf" });
+  await hostileViewer.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
+  await page.waitForFunction(drawnBlue, "dialog[open] li:first-child canvas");
+  const at = page.url();
+  await hostileViewer.locator("canvas").first().click();
+  await page.waitForLoadState("networkidle");
+  assert.equal(page.url(), at, name);
+  assert.equal(await page.evaluate(() => window.pwnedBy ?? null), null, name);
+  await page.keyboard.press("Escape");
+  await hostileViewer.waitFor({ state: "hidden" });
+  assert.deepEqual(problems, [], name);
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(hostileKey),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(hostileKey),

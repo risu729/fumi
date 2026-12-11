@@ -502,10 +502,10 @@ is Android and verification codes arrive by Web Push.
       route for the mail's own `cid:` images, and attachment download, and search of
       live and imported mail by words in bodies and text attachments or by header
       operators ([web client: search](web-client.md#search)), and image attachments
-      shown as tiles on the mail page with hit targets of at least 44 px, and legacy
-      charsets, which the MIME extraction already decodes to UTF-8
-      ([web client: mail page](web-client.md#mail-page), checked for ISO-2022-JP,
-      Shift_JIS and EUC-JP).
+      shown as tiles on the mail page with hit targets of at least 44 px, PDF
+      attachments drawn there by PDF.js, and legacy charsets, which the MIME extraction
+      already decodes to UTF-8 ([web client: mail page](web-client.md#mail-page),
+      checked for ISO-2022-JP, Shift_JIS and EUC-JP).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
