@@ -252,8 +252,9 @@ async function keptSrc(value: string, ownHost: string, images: Images): Promise<
 const BACKGROUND = new Set(["body", "table", "tr", "td", "th"]);
 
 /**
- * Shown before the mail: a white page in the frame whatever the app's colour scheme,
- * since mail is written for one, and long words wrapped instead of widening the frame.
+ * Shown before the mail: a white page, since mail is written for one (the mail page's
+ * script recolours it in the dark scheme, web/mail-dark.ts), and long words wrapped
+ * instead of widening the frame.
  */
 const PREFACE = `<!DOCTYPE html><meta charset="utf-8"><style>:root{color-scheme:light;background:#fff;color:#000}body{margin:0;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>`;
 

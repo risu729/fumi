@@ -46,3 +46,10 @@ body {
 html:has([data-pull]) {
   overscroll-behavior-y: contain;
 }
+
+/* The mail's frame shows even if the page's script never recolours it (web/routes/m.$id.tsx). */
+@keyframes reveal {
+  to {
+    visibility: visible;
+  }
+}

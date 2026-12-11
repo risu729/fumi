@@ -9,6 +9,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
+import { darkenMail } from "../mail-dark.ts";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
 import { getConversation, getMail } from "../mail.ts";
@@ -454,7 +455,19 @@ function MailFrame({ id }: { id: string }) {
       // styles in its HTML, but not a script's.
       element.style.height = `${Math.min(FRAME_MAX, Math.max(content, 80))}px`;
     };
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    // The scheme the frame's document was last drawn in.
+    let drawnDark: boolean | undefined;
     const loaded = () => {
+      const document = element.contentDocument;
+      drawnDark = scheme.matches;
+      try {
+        if (document && drawnDark) darkenMail(document);
+      } catch (error) {
+        // The mail stays as written; it is still shown and fitted.
+        console.error(error);
+      }
+      element.setAttribute("data-ready", "");
       fit();
       observer?.disconnect();
       // Images and fonts settle after the load event.
@@ -465,6 +478,19 @@ function MailFrame({ id }: { id: string }) {
       }
     };
     element.addEventListener("load", loaded);
+    // A change of the system's scheme draws the mail again as written, then recoloured.
+    // It waits a moment: a scheme can flip back at once (as a test browser's emulation
+    // does when it navigates), and a page being left needs no new frame.
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const redraw = () => {
+      clearTimeout(pending);
+      pending = setTimeout(() => {
+        if (drawnDark === undefined || scheme.matches === drawnDark) return;
+        element.removeAttribute("data-ready");
+        element.contentWindow?.location.reload();
+      }, 300);
+    };
+    scheme.addEventListener("change", redraw);
     // The server's HTML can have loaded the frame before this page's script ran.
     if (
       element.contentDocument?.readyState === "complete" &&
@@ -473,6 +499,8 @@ function MailFrame({ id }: { id: string }) {
       loaded();
     return () => {
       element.removeEventListener("load", loaded);
+      scheme.removeEventListener("change", redraw);
+      clearTimeout(pending);
       observer?.disconnect();
     };
   }, []);
@@ -483,7 +511,9 @@ function MailFrame({ id }: { id: string }) {
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
       title="The mail as its sender wrote it"
-      className="block h-80 w-full border-0 bg-white"
+      // Hidden in the dark scheme until recoloured, so no white page flashes first; shown
+      // after 2 s whatever happens (`reveal` in web/app.css), should the script not run.
+      className="block h-80 w-full border-0 bg-white dark:bg-surface dark:[&:not([data-ready])]:invisible dark:[&:not([data-ready])]:animate-[reveal_0s_2s_forwards]"
     />
   );
 }
