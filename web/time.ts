@@ -1,15 +1,24 @@
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-function parts(time: number, timeZone: string) {
-  const fields = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
+function formatter(timeZone: string) {
+  const options = {
     year: "numeric",
     month: "numeric",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-  }).formatToParts(time);
+  } as const;
+  try {
+    return new Intl.DateTimeFormat("en-GB", { ...options, timeZone });
+  } catch {
+    // The Worker checked the zone against its own list; a browser may know fewer.
+    return new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });
+  }
+}
+
+function parts(time: number, timeZone: string) {
+  const fields = formatter(timeZone).formatToParts(time);
   // Only the numbers are taken: whether a formatter pads them differs between engines.
   const field = (type: Intl.DateTimeFormatPartTypes) =>
     Number(fields.find((part) => part.type === type)?.value);

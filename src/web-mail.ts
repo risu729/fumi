@@ -1,12 +1,7 @@
 // Mail for the web client's screens (ADR 0013, docs/web-client.md): the functions the
 // Worker binds to the request's principal and hands to the server functions.
 import * as v from "valibot";
-import {
-  CURRENT_EXTRACTION_SQL,
-  MailReadError,
-  searchMail,
-  type MailReadEnvironment,
-} from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL, listLiveMail, type MailReadEnvironment } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type { MailListResult, MailListRow, WebMail } from "./web-context.ts";
 
@@ -14,13 +9,17 @@ export const WEB_MAIL_LIMITS = {
   /** Rows of one page of the list. */
   rows: 50,
   /** Characters of a page position; the ones the list gives out are far shorter. */
-  pageCharacters: 2000,
+  pageCharacters: 400,
 } as const;
 
 // Extraction metadata is JSON built from the mail's headers: every field is checked
 // before it reaches a screen.
 const text = v.fallback(v.nullable(v.string()), null);
-const address = v.fallback(v.nullable(v.object({ name: text, address: text })), null);
+// The header fields of the identity row (ADR 0007) carry an address without a name.
+const address = v.fallback(
+  v.nullable(v.object({ name: v.optional(text, null), address: text })),
+  null,
+);
 const metadataSchema = v.fallback(
   v.object({
     subject: text,
@@ -47,6 +46,35 @@ async function previews(env: MailReadEnvironment, ids: string[]): Promise<Map<st
   return new Map(results.map((row) => [`mail_${row.external_id}`, row.preview]));
 }
 
+// A position in the list: the time and ID of the last row of the page before, as
+// base64url JSON. It is the caller's text (the address bar), so it is checked.
+const positionSchema = v.strictTuple([
+  v.pipe(v.string(), v.maxLength(64)),
+  v.pipe(v.string(), v.regex(/^mail_[a-zA-Z0-9-]{1,128}$/)),
+]);
+const base64url = {
+  encode: (value: string) =>
+    btoa(String.fromCharCode(...new TextEncoder().encode(value)))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replaceAll("=", ""),
+  decode: (value: string) =>
+    new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+      Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (character) =>
+        character.charCodeAt(0),
+      ),
+    ),
+};
+function position(page: string): { time: string; id: string } | null {
+  if (page.length > WEB_MAIL_LIMITS.pageCharacters || !/^[A-Za-z0-9_-]+$/.test(page)) return null;
+  try {
+    const [time, id] = v.parse(positionSchema, JSON.parse(base64url.decode(page)));
+    return { time, id };
+  } catch {
+    return null;
+  }
+}
+
 async function list(
   env: MailReadEnvironment,
   principal: MailPrincipal,
@@ -55,44 +83,38 @@ async function list(
   now: () => number,
 ): Promise<MailListResult> {
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
-  if (page !== null && (page === "" || page.length > WEB_MAIL_LIMITS.pageCharacters))
-    return { status: "page_gone" };
-  let found: Awaited<ReturnType<typeof searchMail>>;
-  try {
-    // Live mail, one row per original: two deliveries of one message to two addresses
-    // are two rows, each with its own To address.
-    found = await searchMail(env, principal, {
-      archive_source: "email_routing",
-      expand_copies: true,
-      max_results: WEB_MAIL_LIMITS.rows,
-      ...(page === null ? {} : { next_page_token: page }),
-    });
-  } catch (error) {
-    // A position from the address bar that this list never gave out.
-    if (
-      error instanceof MailReadError &&
-      (error.code === "invalid_page_token" || error.code === "page_query_mismatch")
-    )
-      return { status: "page_gone" };
-    throw error;
-  }
+  const before = page === null ? null : position(page);
+  if (page !== null && !before) return { status: "page_gone" };
+  // One more than a page shows, to know whether older mail exists.
+  const found = await listLiveMail(env, principal, { limit: WEB_MAIL_LIMITS.rows + 1, before });
+  const mails = found.slice(0, WEB_MAIL_LIMITS.rows);
   const preview = await previews(
     env,
-    found.emails.map((mail) => mail.id),
+    mails.map((mail) => mail.id),
   );
-  const rows = found.emails.map((mail): MailListRow => {
-    const metadata = v.parse(metadataSchema, "metadata" in mail ? mail.metadata : null);
+  const rows = mails.map((mail): MailListRow => {
+    const metadata = v.parse(metadataSchema, mail.metadata);
     const to = metadata.to.flatMap((entry) => (entry?.address ? [entry.address] : []));
     return {
       id: mail.id,
-      receivedAt: "received_at" in mail ? mail.received_at : null,
+      receivedAt: mail.received_at,
       from: metadata.from?.name || metadata.from?.address || null,
       to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
       subject: metadata.subject,
       preview: preview.get(mail.id) ?? null,
     };
   });
-  return { status: "ready", rows, older: found.next_page_token, now: now(), timeZone };
+  const last = mails.at(-1);
+  return {
+    status: "ready",
+    rows,
+    older:
+      found.length > mails.length && last
+        ? base64url.encode(JSON.stringify([last.received_at ?? "", last.id]))
+        : null,
+    now: now(),
+    timeZone,
+  };
 }
 
 /** The time zone to show times in: the one Cloudflare derives for the request, or UTC. */

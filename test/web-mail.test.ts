@@ -7,7 +7,7 @@ import type { MailPrincipal } from "../src/principal.ts";
 import type { MailListResult } from "../src/web-context.ts";
 import { requestTimeZone, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
-import { clearMail, insertMail } from "./synthetic-live-mail.ts";
+import { clearMail, insertMail, insertManyMail } from "./synthetic-live-mail.ts";
 
 const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
 const now = Date.parse("2026-12-11T07:00:00.000Z");
@@ -16,6 +16,53 @@ const ready = (result: MailListResult) => {
   if (result.status !== "ready") throw new Error(result.status);
   return result;
 };
+/** A position as the list writes one, from any JSON. */
+const positionOf = (value: unknown) =>
+  btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+/** The IDs of every page from the newest on, and the number of pages. */
+async function everyPage() {
+  const ids: string[] = [];
+  let pages = 0;
+  let page: string | null = null;
+  do {
+    // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
+    const result = ready(await mail().list(page));
+    ids.push(...result.rows.map((row) => row.id));
+    pages += 1;
+    page = result.older;
+  } while (page !== null);
+  return { ids, pages };
+}
+/** The catalog with a count of the rows D1 reads. */
+function countingEnvironment() {
+  const counter = { rowsRead: 0 };
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+    new Proxy(statement, {
+      get(target, property) {
+        if (property === "bind") return (...values: unknown[]) => wrap(target.bind(...values));
+        if (property === "all")
+          return async () => {
+            const result = await target.all();
+            counter.rowsRead += result.meta.rows_read;
+            return result;
+          };
+        const value = Reflect.get(target, property) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  const environment = {
+    MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+    MAIL_CATALOG: { prepare: (sql: string) => wrap(env.MAIL_CATALOG.prepare(sql)) },
+  } as unknown as typeof env;
+  return { counter, environment };
+}
+const minutesBefore = (newest: string, index: number) =>
+  new Date(Date.parse(newest) - index * 60_000).toISOString();
+const numbered = (prefix: string, count: number, newest: string) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}-${String(index).padStart(4, "0")}`,
+    receivedAt: minutesBefore(newest, index),
+  }));
 
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
@@ -91,6 +138,42 @@ describe("web mail list", () => {
     ]);
   });
 
+  it("takes a preview only from the live original, not from an import sharing its ID", async () => {
+    await insertMail(env.MAIL_CATALOG, "synthetic-shared");
+    await insertMail(env.MAIL_CATALOG, "synthetic-shared", {
+      sourceKind: "gmail",
+      rawKey: "gmail/synthetic/synthetic-shared/raw.eml",
+      preview: "The preview of another original.",
+    });
+    expect(ready(await mail().list(null)).rows.map((row) => [row.id, row.preview])).toEqual([
+      ["mail_synthetic-shared", null],
+    ]);
+  });
+
+  it("shows the header fields of a mail whose extraction is missing", async () => {
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-headers", {
+      preview: "Built from an extraction that is gone.",
+    });
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(key),
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO mail_identity(raw_key,identity_version,raw_sha256,status,from_address,to_json,subject,group_id,group_rule,indexed_at)
+         VALUES(?,?,?,'complete','sender@example.invalid','["first@example.invalid","second@example.invalid"]',
+           '=?UTF-8?B?SGVhZGVyIHN1YmplY3Q=?=','synthetic-single','single','2026-12-11T03:00:00.000Z')`,
+      ).bind(key, IDENTITY_VERSION, "a".repeat(64)),
+    ]);
+    expect(ready(await mail().list(null)).rows).toEqual([
+      {
+        id: "mail_synthetic-headers",
+        receivedAt: "2026-12-11T03:00:00.000Z",
+        from: "sender@example.invalid",
+        to: { address: "first@example.invalid", others: 1 },
+        subject: "Header subject",
+        preview: null,
+      },
+    ]);
+  });
+
   it("keeps one row per original, also for two deliveries of one message", async () => {
     const keys = await Promise.all(
       ["synthetic-copy-a", "synthetic-copy-b"].map((id) => insertMail(env.MAIL_CATALOG, id)),
@@ -131,34 +214,115 @@ describe("web mail list", () => {
     ]);
   });
 
-  it("continues through older pages and refuses a position it did not give out", async () => {
-    const count = WEB_MAIL_LIMITS.rows + 3;
-    for (let index = 0; index < count; index += 1)
-      // oxlint-disable-next-line no-await-in-loop -- Rows get increasing times.
-      await insertMail(env.MAIL_CATALOG, `synthetic-${String(index).padStart(3, "0")}`, {
-        receivedAt: new Date(Date.parse("2026-12-01T00:00:00.000Z") + index * 60_000).toISOString(),
-      });
+  it("continues through older pages and refuses what is not a position", async () => {
+    expect(WEB_MAIL_LIMITS.rows).toBe(50);
+    const newest = "2026-12-01T01:00:00.000Z";
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", numbered("synthetic", 53, newest));
     const first = ready(await mail().list(null));
-    expect(first.rows).toHaveLength(WEB_MAIL_LIMITS.rows);
-    expect(first.rows[0]!.id).toBe(`mail_synthetic-${String(count - 1).padStart(3, "0")}`);
-    expect(first.older).not.toBeNull();
+    expect(first.rows).toHaveLength(50);
+    expect(first.rows[0]!.id).toBe("mail_synthetic-0000");
+    expect(first.older).toBe(positionOf([minutesBefore(newest, 49), "mail_synthetic-0049"]));
     const second = ready(await mail().list(first.older));
     expect(second.rows.map((row) => row.id)).toEqual([
-      "mail_synthetic-002",
-      "mail_synthetic-001",
-      "mail_synthetic-000",
+      "mail_synthetic-0050",
+      "mail_synthetic-0051",
+      "mail_synthetic-0052",
     ]);
     expect(second.older).toBeNull();
+    // Exactly one page of mail has no older page.
+    expect(
+      ready(await mail().list(positionOf([minutesBefore(newest, 2), "mail_synthetic-0002"]))).older,
+    ).toBeNull();
 
-    const foreign = btoa(JSON.stringify({ ...JSON.parse(atob(first.older!)), query: "[]" }));
     for (const page of [
       "",
       "not a position",
       "x".repeat(WEB_MAIL_LIMITS.pageCharacters + 1),
-      foreign,
+      // A page token of the MCP search.
+      btoa(JSON.stringify({ query: "[]", after: ["", ""] })),
+      positionOf({ time: newest, id: "mail_synthetic-0002" }),
+      positionOf([newest]),
+      positionOf([newest, "mail_synthetic-0002", "more"]),
+      positionOf([7, "mail_synthetic-0002"]),
+      positionOf([newest, "synthetic-0002"]),
+      positionOf([newest, "mail_' OR 1=1 --"]),
+      positionOf(["9".repeat(65), "mail_synthetic-0002"]),
+      positionOf(null),
+      // Bytes that are not UTF-8, and text that is not JSON.
+      "_w",
+      positionOf("text").slice(0, -2),
     ])
-      // oxlint-disable-next-line no-await-in-loop -- Four short calls.
-      expect(await mail().list(page)).toEqual({ status: "page_gone" });
+      // oxlint-disable-next-line no-await-in-loop -- A few short calls.
+      expect([page, await mail().list(page)]).toEqual([page, { status: "page_gone" }]);
+  });
+
+  it("neither skips nor repeats mail whose times are equal or missing", async () => {
+    const newest = "2026-12-01T01:00:00.000Z";
+    const tied = minutesBefore(newest, 48);
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", [
+      ...numbered("synthetic-a", 48, newest),
+      // The first page ends between mails of one time.
+      ...Array.from({ length: 5 }, (_, index) => ({
+        id: `synthetic-b-${index}`,
+        receivedAt: tied,
+      })),
+      ...Array.from({ length: 4 }, (_, index) => ({
+        id: `synthetic-c-${index}`,
+        receivedAt: null,
+      })),
+    ]);
+    expect(await everyPage()).toEqual({
+      pages: 2,
+      ids: [
+        ...numbered("mail_synthetic-a", 48, newest).map((row) => row.id),
+        ...[4, 3, 2, 1, 0].map((index) => `mail_synthetic-b-${index}`),
+        ...[3, 2, 1, 0].map((index) => `mail_synthetic-c-${index}`),
+      ],
+    });
+
+    await clearMail(env.MAIL_CATALOG);
+    // Every page ends between mails without a time.
+    const untimed = Array.from({ length: 103 }, (_, index) => ({
+      id: `synthetic-${String(index).padStart(4, "0")}`,
+      receivedAt: null,
+    }));
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", untimed);
+    expect(await everyPage()).toEqual({
+      pages: 3,
+      ids: untimed.map((row) => `mail_${row.id}`).toReversed(),
+    });
+  });
+
+  it("reads a number of catalog rows that does not grow with the catalog", async () => {
+    const newest = "2026-12-01T01:00:00.000Z";
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-live", 120, newest),
+    );
+    await insertManyMail(env.MAIL_CATALOG, "gmail", numbered("synthetic-import", 300, newest));
+    const cost = async (page: string | null) => {
+      const { counter, environment } = countingEnvironment();
+      const result = ready(await webMail(environment, reader, "UTC").list(page));
+      return { rowsRead: counter.rowsRead, older: result.older };
+    };
+    const first = await cost(null);
+    const second = await cost(first.older);
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-older", 400, "2026-11-01T00:00:00.000Z"),
+    );
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "gmail",
+      numbered("synthetic-more", 400, "2026-12-02T00:00:00.000Z"),
+    );
+    expect((await cost(null)).rowsRead).toBe(first.rowsRead);
+    expect((await cost(first.older)).rowsRead).toBe(second.rowsRead);
+    // About 400: 51 rows walked with their extraction and identity rows, and the
+    // previews of 50.
+    expect(Math.max(first.rowsRead, second.rowsRead)).toBeLessThan(500);
   });
 
   it("needs the scope that reads mail, and reads nothing without it", async () => {

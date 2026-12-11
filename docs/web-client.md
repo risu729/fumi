@@ -91,11 +91,17 @@ adds `X-Requested-With` to the browser's calls.
 ## Mail list
 
 `/` lists live mail (`email_routing` originals), newest first, 50 rows a page
-(`src/web-mail.ts`, `web/routes/index.tsx`). It is the set the MCP tool `search_emails`
-returns for `archive_source: "email_routing"` with `expand_copies: true`, read by the
-same code (`searchMail`): one row per original, so two deliveries of one message to two
-addresses are two rows, each with its own To address and, later, its own dispatch
-outcome. Imported mail is reached by search, which is not implemented.
+(`src/web-mail.ts`, `web/routes/index.tsx`). One row per original, so two deliveries of
+one message to two addresses are two rows, each with its own To address and, later, its
+own dispatch outcome. Imported mail is reached by search, which is not implemented.
+
+These are the rows the MCP tool `search_emails` returns for
+`archive_source: "email_routing"` with `expand_copies: true`, but the list has its own
+query (`listLiveMail` in `src/mail-read.ts`). `searchMail` looks up the copy group of
+every row before it returns it, which read about 6,000 catalog rows for one page of 50
+(measured on synthetic data in the review of the first version, 2026-12-11); this list
+is read again once a minute and shows no copies, so it walks the index of the page order
+(`archive_sources_search_kind_order`) and reads about 400.
 
 A row, as the server function returns it:
 
@@ -120,19 +126,25 @@ A row, as the server function returns it:
   the sender's: the page writes it as text, never as markup.
 - **Scope.** `mail:read`. Without it the page says "This sign-in may not read mail."
   and reads no table.
-- **Pages.** "Older mail" links to `/?before=<position>`, the `next_page_token` of
-  `search_emails`; it is a position in the list at the time the first page was read, so
-  mail that arrives meanwhile does not shift the pages. A `before` this list did not
-  give out shows "This part of the list is no longer available." with a link to the
-  newest page.
+- **Pages.** "Older mail" links to `/?before=<position>`. A position is the time and
+  ID of the last row of the page before, as base64url JSON
+  (`["2026-12-11T06:30:00.000Z","mail_<id>"]`), and the next page is the mail that sorts
+  after it. Pages are not a snapshot: mail that arrives meanwhile shows on the newest
+  page and moves no older page. A `before` that is text but no such position shows
+  "This part of the list is no longer available." with a link to the newest page; a
+  `before` that is not text (`?before=123`) is ignored. A position written by hand
+  lists the mail older than it, which the same sign-in can read anyway.
 - **Refreshing.** The newest page reads the list again once a minute while it is on
-  screen, when the window comes back to the front, and on "Refresh". A failed read
-  shows "The page could not be loaded." with "Try again".
+  screen and when the window comes back to the front. When that read fails (offline, or
+  the sign-in ended), the rows stay as they are, "updated" keeps the time of the last
+  read, and the next turn tries again. "Refresh" runs the loader: when it fails, the
+  page shows "The page could not be loaded." with "Try again", which loads the address
+  anew, so an ended sign-in goes through Access again.
 - **Times.** A row shows the time of day for today, the day for this year and the day
   with its year before that, in the time zone Cloudflare derives from the request's IP
   address (`request.cf.timezone`, UTC without it). The Worker sends that zone and its
   clock with the rows and the browser formats with the same two values, so the server's
-  HTML and the browser's agree.
+  HTML and the browser's agree. A browser that does not know the zone writes UTC.
 - **Not yet.** A row is not a link: the mail page does not exist. The dispatch outcome,
   the filters and the verification code with its copy button are later roadmap items.
 
@@ -184,7 +196,8 @@ sending one test notification. Nothing about mail is pushed yet.
   section says "Notifications could not be loaded. Refresh to try again."
   (`web_push_state_failed` in the logs). The count comes from the screen's loader, so
   opening the screen and every action on it update it. If the loader itself fails in the
-  browser, the page shows "The page could not be loaded." with "Try again".
+  browser, the page shows "The page could not be loaded." with "Try again", which loads
+  the address anew.
 - **Logs** (`web_push_refused` with the status, `web_push_failed` with the error's
   name) name no endpoint: its path is the device's push address.
 
@@ -220,9 +233,11 @@ The text is English. Colours follow the system's light or dark setting
   cache headers, the server function's header checks, also under encoded spellings of
   its path, and no redirect to another host.
 - `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
-  out, that a preview comes only from the current extraction, one row per original,
-  metadata of unexpected shapes, paging, refused positions, the `mail:read` check, the
-  request's time zone and the text of times.
+  out, that a preview comes only from the current extraction of the live original, the
+  header fields of a mail without an extraction, one row per original, metadata of
+  unexpected shapes, paging (also across mail of equal or missing times), refused
+  positions, that the catalog rows read for a page do not grow with the catalog, the
+  `mail:read` check, the request's time zone and the text of times.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's
@@ -238,8 +253,10 @@ The text is English. Colours follow the system's light or dark setting
   1440 × 900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50
-  rows of 57, "Older mail" and back, a reload of an older page, the read when the
-  window comes back to the front, and the message for a failed reload. On the settings
+  rows of 57, "Older mail" and back, a reload of an older page, a `before` that is not
+  text, that mail arriving while the list is open shows when the window comes back to
+  the front, that the rows stay when that read fails, and the message and "Try again"
+  when "Refresh" fails. On the settings
   screen it checks that a device stored meanwhile shows when the screen is opened
   again, that the test button then reaches the push service's stand-in, and that an
   action updates the count. Nothing in `mise run ci` covers the checks of this

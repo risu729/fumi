@@ -94,10 +94,11 @@ call stays far below a second even on long text.
   with `INDEXED BY`), a cheap pass only the new rowid window; neither reads imported
   mail. A transient error
   keeps the scan open. It reads only stored derivatives and sends nothing.
-- **Readers.** None yet. The web client's list rows and mail page will read `preview`
-  and `code` under `mail:read`, and only from a row whose `manifest_key` names the
-  current extraction (`CURRENT_EXTRACTION_SQL`): a row stays behind when its extraction
-  later stops being current. MCP tools do not return them.
+- **Readers.** The web client's list rows read `preview`
+  ([web client](web-client.md#mail-list)); `code` has no reader yet, and the mail page
+  does not exist. A reader needs `mail:read` and takes only a row whose `manifest_key`
+  names the current extraction (`CURRENT_EXTRACTION_SQL`): a row stays behind when its
+  extraction later stops being current. MCP tools do not return them.
 
 ## Evaluation
 

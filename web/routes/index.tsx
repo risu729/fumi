@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import RefreshCw from "lucide-react/icons/refresh-cw";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { MailList } from "../mail-list.tsx";
 import { getMailList } from "../mail.ts";
 import { LoadFailed } from "../load-failed.tsx";
@@ -10,38 +10,60 @@ import { clockTime } from "../time.ts";
 /** How often the newest page reads the list again while it is on screen. */
 const REFRESH_MS = 60_000;
 
+/** The position an "Older mail" link carries; anything else in the address is none. */
+const position = (search: Record<string, unknown>) =>
+  typeof search["before"] === "string" && search["before"] !== "" ? search["before"] : null;
+
 export const Route = createFileRoute("/")({
-  // `before` is the position an "Older mail" link carries; anything else is dropped.
-  validateSearch: (search: Record<string, unknown>): { before?: string } =>
-    typeof search["before"] === "string" && search["before"] !== ""
-      ? { before: search["before"] }
-      : {},
-  loaderDeps: ({ search }) => ({ before: search.before ?? null }),
+  validateSearch: (search: Record<string, unknown>): { before?: string } => {
+    const before = position(search);
+    return before === null ? {} : { before };
+  },
+  // The router hands on what the address held beside the validated value, so the
+  // position is taken with the same check everywhere it is read.
+  loaderDeps: ({ search }) => ({ before: position(search) }),
   loader: ({ deps }) => getMailList({ data: { page: deps.before } }),
   component: Mail,
   errorComponent: LoadFailed,
 });
 
 function Mail() {
-  const list = Route.useLoaderData();
-  const { before } = Route.useSearch();
+  const loaded = Route.useLoaderData();
+  const newest = position(Route.useSearch()) === null;
   const router = useRouter();
-  const newest = before === undefined;
+  // What a background read brought, kept only while the loader's answer is the one it
+  // replaced: a navigation or the Refresh button always shows the loader's own answer.
+  const [fresh, setFresh] = useState<{ base: typeof loaded; list: typeof loaded } | null>(null);
+  const list = fresh?.base === loaded ? fresh.list : loaded;
 
   // The newest page follows new mail: once a minute while it is on screen, and when
-  // the window comes back to the front.
+  // the window comes back to the front. A read that fails leaves the rows as they
+  // are, and the next turn tries again.
   useEffect(() => {
     if (!newest) return undefined;
-    const refresh = () => {
-      if (document.visibilityState === "visible") void router.invalidate();
+    let live = true;
+    let turn = 0;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible") return;
+      turn += 1;
+      const mine = turn;
+      try {
+        const next = await getMailList({ data: { page: null } });
+        if (live && mine === turn) setFresh({ base: loaded, list: next });
+      } catch {
+        // Offline, or the sign-in ended: "updated" keeps the time of the last read.
+      }
     };
-    const timer = setInterval(refresh, REFRESH_MS);
-    document.addEventListener("visibilitychange", refresh);
+    const timer = setInterval(() => void refresh(), REFRESH_MS);
+    const shown = () => void refresh();
+    document.addEventListener("visibilitychange", shown);
     return () => {
+      // An answer still on its way belongs to a screen that is gone.
+      live = false;
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("visibilitychange", shown);
     };
-  }, [newest, router]);
+  }, [newest, loaded]);
 
   return (
     <Shell>
@@ -70,7 +92,7 @@ function Mail() {
             <>
               {newest ? null : (
                 <p className="border-b border-line px-5 py-3 text-sm">
-                  <Link to="/" className="text-accent">
+                  <Link to="/" activeOptions={{ exact: true }} className="text-accent">
                     Newest mail
                   </Link>
                 </p>
@@ -78,7 +100,12 @@ function Mail() {
               <MailList rows={list.rows} now={list.now} timeZone={list.timeZone} />
               {list.older === null ? null : (
                 <p className="px-5 py-4 text-sm">
-                  <Link to="/" search={{ before: list.older }} className="text-accent">
+                  <Link
+                    to="/"
+                    search={{ before: list.older }}
+                    activeOptions={{ exact: true }}
+                    className="text-accent"
+                  >
                     Older mail
                   </Link>
                 </p>
@@ -89,7 +116,7 @@ function Mail() {
           ) : (
             <p className="px-5 py-6 text-sm text-muted">
               This part of the list is no longer available.{" "}
-              <Link to="/" className="text-accent">
+              <Link to="/" activeOptions={{ exact: true }} className="text-accent">
                 Newest mail
               </Link>
             </p>
