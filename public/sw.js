@@ -28,6 +28,8 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(title, {
       body,
       icon: "/icon-192.png",
+      // Android draws the status bar icon from this one's alpha alone.
+      badge: "/badge-96.png",
       data: { page: pageOnThisOrigin(message.path) },
     }),
   );

@@ -811,12 +811,30 @@ on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
-`body` and `path`) and `notificationclick` (opens that path if the URL parser places it
-on fumi's own origin, otherwise `/`; in a window the worker controls when there is one,
-otherwise in a new one). It has no `fetch` handler and stores nothing.
+`body` and `path`, with the [icons](#icons) `icon-192.png` and `badge-96.png`) and
+`notificationclick` (opens that path if the URL parser places it on fumi's own origin,
+otherwise `/`; in a window the worker controls when there is one, otherwise in a new
+one). It has no `fetch` handler and stores nothing.
 
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch.
+
+### Icons
+
+The icon is a mizuhiki cord knot (水引, a trefoil with a gap at each crossing), in one
+colour. The owner chose it on 2026-12-11 at 16:26 UTC from sixteen one-colour ideas,
+after ruling out the kanji 文 as it is (16:10 UTC). One colour because Android draws a
+notification's status bar icon from the alpha alone.
+
+| File | What |
+| --- | --- |
+| `public/icon.svg` | The favicon and the source of the others: the knot alone on a 24 × 24 grid, stroke 2.2, `#1b1d1f`, or `#e8eaed` under `prefers-color-scheme: dark`. |
+| `public/icon-192.png`, `public/icon-512.png` | The manifest's `any` icons: the knot in `#e8eaed`, 62 % of the side, on a `#111315` square with corners of 22 % of the side, transparent outside. |
+| `public/icon-maskable-512.png` | The manifest's `maskable` icon: the same knot at 56 % of the side on a full `#111315` square, so it stays inside the 80 % safe circle. |
+| `public/badge-96.png` | The notification `badge` in `public/sw.js`: the knot in white at 92 % on transparent. |
+
+The PNG files are Chromium screenshots of SVG files built from `icon.svg`'s paths at
+those sizes; nothing in the build generates them.
 
 ## Checks
 
