@@ -479,10 +479,24 @@ mail.
   does not match an SMS, but a negated or catch-all rule (`!from.endsWith(...)`,
   `true`) does. A rule for SMS names a sender number, such as
   `from == "+81..." && subject == ""`.
-- **No owners.** Owner manifests describe mail and the offer protocol has no channel
-  field, so an SMS is never offered to an owner (Kogane's OTP owner included), even
-  when a manifest matches. It goes straight to rules, then the classifier, the gate
-  and the destination.
+- **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). An SMS
+  is evaluated only against owner manifests whose `inputFields` list `channel`; a
+  manifest without it (Kogane's OTP owner today) never sees an SMS, even when its
+  `match` would. For an SMS `channel` is `"sms"` (mail: `"mail"`), and an owner granted
+  `envelope` gets `{from, to, receivedAt}` with `from` = the sender **as the phone
+  reported it** (not authenticated: anyone can send an SMS that shows any number), `to`
+  = the owner's line number and `receivedAt` = fumi's receive time; `text` is the SMS
+  body. An SMS whose line number is unknown is offered to no owner. Owners come first
+  in priority order, as for mail; when none handles the SMS it goes on to rules, the
+  classifier, the gate and the destination.
+- **Owners at once.** After the ingest endpoint answers `stored`, the same request's
+  `waitUntil` offers the SMS to its matching owners (`offerSmsOwners`), under the same
+  job lease, outbox rows, operation IDs and retries as the scheduled pass, and starts no
+  round later than 20 seconds after receipt. It runs only the owner lanes: a declined
+  SMS keeps its job `waiting` and due (`owner_declined`), and the next scheduled pass
+  routes it to rules, the classifier and the destination. It logs
+  `{"event":"sms_owner","smsId":...,"status":...,"sends":...,"firstOfferMs":...,"elapsedMs":...}`,
+  with no SMS content, unless no owner matched.
 - **Classifier.** The same private policy, told that it is classifying SMS data:
   the model gets `untrustedSms: {from, to, body}` instead of `untrustedMail`. Results
   are kept in `sms_routing_classifications` (migration 0032), the same shape as
@@ -507,13 +521,14 @@ mail.
 
 ## Input disclosure and source integrity
 
-Match `inputFields` remain the four bounded metadata fields. The owner manifest
-and adoption can separately declare `offerInputFields`, defaulting to their
-existing metadata input grants for compatibility. Allowed offer fields are
-`subject`, `from`, `to`, `hasAttachments`, `envelope` and `text`. The dispatch adapter's
-`offerFields` must be a subset of both the owner's requested fields and the explicit
-administrator adoption grant. No arbitrary JavaScript or private archive credential
-is supplied to an owner.
+Match `inputFields` are the four bounded metadata fields and `channel` (`"mail"` or
+`"sms"`, ADR 0014); ordinary rules read only the four. The owner manifest and adoption
+can separately declare `offerInputFields`, defaulting to their existing metadata input
+grants for compatibility. Allowed offer fields are `subject`, `from`, `to`,
+`hasAttachments`, `channel`, `envelope` and `text`. The dispatch adapter's `offerFields`
+must be a subset of both the owner's requested fields and the explicit administrator
+adoption grant. No arbitrary JavaScript or private archive credential is supplied to an
+owner.
 
 Envelope fields come from a validated SMTP receipt tied to the exact raw object key,
 SHA and received time. Parsed MIME `To` remains an untrusted claim and never becomes

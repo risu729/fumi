@@ -20,6 +20,7 @@ import {
   dispatchRoutingSource,
   drainRoutingDispatch,
   offerOwnerAtIngress,
+  offerSmsOwners,
   recordRoutingDispatchReceipt,
   repairRoutingDispatch,
   routingDispatchStatus,
@@ -1168,7 +1169,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(body).not.toContain("合成");
     expect(sent[0]!.headers.get("Authorization")).toBeNull();
   });
-  it("notifies an SMS through the same rules, classifier, gate and webhook, never offering it to an owner", async () => {
+  it("notifies an SMS through the same rules, classifier, gate and webhook, never offering it to an owner that does not read channel", async () => {
     // An owner whose manifest matches everything still never sees an SMS.
     const config = await withOwner(artifact(), ["subject"], "1.0.0", "true");
     const rules = JSON.parse(config.routing.configJson) as { rules: unknown[] };
@@ -3201,5 +3202,266 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     };
     await dispatchRoutingSource(env, item.rawKey, run);
     expect(owner.requests).toHaveLength(1);
+  });
+});
+
+describe("SMS offers and two exclusive owners (ADR 0014)", () => {
+  interface OwnerSpec {
+    id: string;
+    priority: number;
+    match: string;
+    inputFields: string[];
+    offerFields: OfferField[];
+    enabled?: boolean;
+  }
+  /** Adopts each owner with its own manifest and an RPC adapter named after it. */
+  async function withOwners<T extends Artifact>(config: T, owners: OwnerSpec[]) {
+    const rules = JSON.parse(config.routing.configJson) as { adoptions: unknown[] };
+    config.routing.manifests = [];
+    rules.adoptions = [];
+    config.owners = [];
+    for (const owner of owners) {
+      const manifest = JSON.stringify({
+        schemaVersion: 1,
+        pluginId: owner.id,
+        version: "1.0.0",
+        protocol: "fumi-offer-v1",
+        mode: "exclusive",
+        inputFields: owner.inputFields,
+        offerInputFields: owner.offerFields,
+        capabilities: ["offer"],
+        match: owner.match,
+      });
+      config.routing.manifests.push({
+        json: manifest,
+        authenticatedOrigin: "https://owner.example.com",
+      });
+      rules.adoptions.push({
+        pluginId: owner.id,
+        origin: "https://owner.example.com",
+        version: "1.0.0",
+        // oxlint-disable-next-line no-await-in-loop -- A handful of synthetic manifests.
+        manifestSha256: await dispatchDigest(manifest),
+        enabled: owner.enabled ?? true,
+        priority: owner.priority,
+        inputFields: owner.inputFields,
+        offerInputFields: owner.offerFields,
+        capabilities: ["offer"],
+        handlerRef: owner.id,
+        timeoutMs: 5000,
+        onFailure: "hold",
+      });
+      if (owner.enabled ?? true)
+        config.owners.push({
+          handlerRef: owner.id,
+          adapter: rpcAdapter(owner.id),
+          offerFields: owner.offerFields,
+        });
+    }
+    config.routing.configJson = JSON.stringify(rules);
+    return config;
+  }
+  const otp: OwnerSpec = {
+    id: "synthetic-otp",
+    priority: 1,
+    match: 'subject.contains("確認")',
+    inputFields: ["subject"],
+    offerFields: ["subject", "envelope", "text"],
+  };
+  const signIn: OwnerSpec = {
+    id: "synthetic-sign-in",
+    priority: 10,
+    match: 'channel == "sms" || subject.contains("確認")',
+    inputFields: ["subject", "channel"],
+    offerFields: ["channel", "envelope"],
+  };
+  async function ownerRows() {
+    return (
+      await env.MAIL_CATALOG.prepare(
+        "SELECT lane,state FROM routing_dispatch_outbox WHERE lane!='action' ORDER BY lane",
+      ).all<{ lane: string; state: string }>()
+    ).results;
+  }
+
+  it("offers one code to both owners in priority order and stops at the first handled", async () => {
+    await configure(await withOwners(artifact(), [signIn, otp]));
+    const item = await source();
+    const first = service("not_applicable"),
+      second = service("handled"),
+      destination = service();
+    const run = runtime({
+      "synthetic-otp": first.binding,
+      "synthetic-sign-in": second.binding,
+      "active-a": destination.binding,
+    });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect(first.requests).toHaveLength(1);
+    expect(second.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(0);
+    expect(first.requests[0]!.input).toEqual({
+      subject: "合成の確認",
+      envelope: expect.any(Object),
+      text: item.text,
+    });
+    expect(second.requests[0]!.input).toEqual({
+      channel: "mail",
+      envelope: expect.any(Object),
+    });
+    expect(await ownerRows()).toEqual([
+      { lane: "owner:synthetic-otp", state: "not_applicable" },
+      { lane: "owner:synthetic-sign-in", state: "handled" },
+    ]);
+    // Handled once: later passes offer nothing again.
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(first.requests).toHaveLength(1);
+    expect(second.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(0);
+  });
+  it("routes a source neither owner claims to the ordinary destination", async () => {
+    await configure(await withOwners(artifact(), [otp, signIn]));
+    const item = await source();
+    const first = service("not_applicable"),
+      second = service("not_applicable"),
+      destination = service("handled");
+    await dispatchRoutingSource(
+      env,
+      item.rawKey,
+      runtime({
+        "synthetic-otp": first.binding,
+        "synthetic-sign-in": second.binding,
+        "active-a": destination.binding,
+      }),
+    );
+    expect(first.requests).toHaveLength(1);
+    expect(second.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(1);
+  });
+  it("sends a revoked owner nothing and writes it no row", async () => {
+    await configure(await withOwners(artifact(), [otp, { ...signIn, enabled: false }]));
+    const item = await source();
+    const first = service("not_applicable"),
+      second = service("handled"),
+      destination = service("handled");
+    await dispatchRoutingSource(
+      env,
+      item.rawKey,
+      runtime({
+        "synthetic-otp": first.binding,
+        "synthetic-sign-in": second.binding,
+        "active-a": destination.binding,
+      }),
+    );
+    expect(second.requests).toHaveLength(0);
+    expect(await ownerRows()).toEqual([{ lane: "owner:synthetic-otp", state: "not_applicable" }]);
+    expect(destination.requests).toHaveLength(1);
+  });
+  it("offers an SMS at once only to the owner that reads channel, with its line as the envelope", async () => {
+    // The mail owner's manifest would match every SMS if it were evaluated for one.
+    await configure(
+      await withOwners(artifact(), [
+        { ...otp, match: "true" },
+        { ...signIn, offerFields: ["channel", "envelope", "text", "from"] },
+      ]),
+    );
+    const message = await sms("Synthetic code 000000");
+    const first = service("handled"),
+      second = service("handled"),
+      destination = service("handled");
+    const run = runtime({
+      "synthetic-otp": first.binding,
+      "synthetic-sign-in": second.binding,
+      "active-a": destination.binding,
+    });
+    expect(await offerSmsOwners(env, message.rawKey, run)).toMatchObject({
+      status: "offered",
+      result: "handled",
+      sends: 1,
+    });
+    expect(first.requests).toHaveLength(0);
+    expect(second.requests).toHaveLength(1);
+    expect(second.requests[0]!.input).toEqual({
+      channel: "sms",
+      envelope: {
+        from: "+81000000009",
+        to: "+817000000001",
+        receivedAt: new Date(clock).toISOString(),
+      },
+      text: "Synthetic code 000000",
+      from: "+81000000009",
+    });
+    // The scheduled pass finds it handled and notifies nothing.
+    await advance();
+    await repairRoutingDispatch(env, run, undefined, true);
+    expect(second.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(0);
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(message.rawKey)
+        .first(),
+    ).toEqual({ state: "complete" });
+  });
+  it("leaves a declined SMS waiting and due for the scheduled pass's ordinary routing", async () => {
+    const config = await withOwners(artifact(), [signIn]);
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
+    await configure(config);
+    const message = await sms("Synthetic notice");
+    const owner = service("not_applicable");
+    const sent: globalThis.Request[] = [];
+    const base = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 202 });
+    });
+    const run: RoutingDispatchRuntime = {
+      ...base,
+      transport: { ...base.transport!, rpcServices: { "synthetic-sign-in": owner.binding } },
+      resolveFallback: async () => ({
+        outcome: "review",
+        category: null,
+        urgent: false,
+        evidenceCode: "synthetic_review",
+      }),
+    };
+    expect(await offerSmsOwners(env, message.rawKey, run)).toMatchObject({
+      status: "offered",
+      result: "not_applicable",
+    });
+    expect(sent).toHaveLength(0);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(message.rawKey)
+        .first(),
+    ).toEqual({ state: "waiting", failure_code: "owner_declined" });
+    await advance();
+    await repairRoutingDispatch(env, run, undefined, true);
+    expect(owner.requests).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+  });
+  it("offers no owner an SMS whose line is unknown, and nothing when no owner reads channel", async () => {
+    await configure(await withOwners(artifact(), [signIn]));
+    const message = await sms("Synthetic code 000000");
+    await env.MAIL_CATALOG.prepare("UPDATE sms_messages SET line_number=NULL WHERE raw_key=?")
+      .bind(message.rawKey)
+      .run();
+    const owner = service("handled");
+    const run = runtime({ "synthetic-sign-in": owner.binding });
+    expect(await offerSmsOwners(env, message.rawKey, run)).toEqual({ status: "no_owner" });
+    await repairRoutingDispatch(env, run, undefined, true);
+    expect(owner.requests).toHaveLength(0);
+    await configure(await withOwners(artifact(), [{ ...otp, match: "true" }]));
+    const other = await sms("Synthetic code 000001");
+    expect(
+      await offerSmsOwners(env, other.rawKey, runtime({ "synthetic-otp": owner.binding })),
+    ).toEqual({ status: "no_owner" });
+    expect(owner.requests).toHaveLength(0);
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT 1 FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(other.rawKey)
+        .first(),
+    ).toBeNull();
   });
 });

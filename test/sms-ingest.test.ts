@@ -124,7 +124,8 @@ describe("SMS ingest", () => {
     const now = day("2026-01-01");
     const body = webhook();
     const envelopeId = JSON.parse(body).id as string;
-    const first = await handleSmsIngest(await signed(body, now), smsEnv(), () => now);
+    const stored = vi.fn();
+    const first = await handleSmsIngest(await signed(body, now), smsEnv(), () => now, stored);
     expect(first.status).toBe(200);
     expect(await json(first)).toEqual({ status: "stored" });
 
@@ -154,12 +155,16 @@ describe("SMS ingest", () => {
     ]);
 
     // The app regenerates X-Timestamp and the signature on every attempt.
+    // The stored SMS, and only it, is handed on to the owner offer (ADR 0014).
+    expect(stored).toHaveBeenCalledExactlyOnceWith(keys[0], new Date(now).toISOString());
     const retry = await handleSmsIngest(
       await signed(body, now + 60_000),
       smsEnv(),
       () => now + 60_000,
+      stored,
     );
     expect(await json(retry)).toEqual({ status: "duplicate" });
+    expect(stored).toHaveBeenCalledTimes(1);
     expect(await rowsFor(envelopeId)).toHaveLength(1);
     expect(await objects("2026-01-01")).toHaveLength(2);
   });
@@ -522,8 +527,15 @@ describe("SMS ingest", () => {
     expect(unsigned.status).toBe(401);
     expect(unsigned.headers.get("cache-control")).toBe("no-store");
     expect(await json(unsigned)).toEqual({ error: { code: "signature_invalid" } });
-    const stored = await handleHttp(await signed(webhook(), now), httpEnv);
+    // The stored SMS is offered to owners after the answer, in the request's waitUntil.
+    const waits: Promise<unknown>[] = [];
+    const stored = await handleHttp(await signed(webhook(), now), httpEnv, {
+      waitUntil: (promise: Promise<unknown>) => void waits.push(promise),
+      passThroughOnException: () => undefined,
+    } as unknown as Parameters<typeof handleHttp>[2]);
     expect(await json(stored)).toEqual({ status: "stored" });
+    expect(waits).toHaveLength(1);
+    await Promise.all(waits);
 
     for (const path of ["/api/smsX", "/api/sms/ingest/", "/api/sms/other", "/api/sms"]) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.

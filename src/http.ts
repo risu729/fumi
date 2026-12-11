@@ -1,4 +1,4 @@
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { TrieRouter } from "hono/router/trie-router";
 import { apiOrigin, authenticate, HttpError } from "./auth.ts";
 import { eventRuntime } from "./event-runtime.ts";
@@ -11,6 +11,7 @@ import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
 import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
+import { offerStoredSms } from "./sms-owner.ts";
 import type { MailPrincipal } from "./principal.ts";
 
 type App = { Bindings: Env };
@@ -73,6 +74,16 @@ app.onError((error) => errorResponse(error));
 // (Hono's "/x/*" also matches "/x").
 const REST = ":rest{.*}";
 
+/** The request's execution context, or none when a caller (a test) passed none: Hono
+ * throws on reading a missing one. */
+function executionContext(c: Context<App>): Pick<ExecutionContext, "waitUntil"> | undefined {
+  try {
+    return c.executionCtx;
+  } catch {
+    return undefined;
+  }
+}
+
 // The two routes without an Access JWT. Access bypasses these paths (and their
 // subpaths) in risu729/infra; neither answers a CORS preflight.
 // ADR 0009: the single-use upload token is the credential.
@@ -80,7 +91,18 @@ app.all(`${UPLOAD_PATH_PREFIX}${REST}`, sameOrigin, (c) =>
   handleAttachmentUpload(c.req.raw, c.env),
 );
 // ADR 0010: the HMAC signature from the owner's phone is the credential.
-app.all(SMS_INGEST_PATH, sameOrigin, (c) => handleSmsIngest(c.req.raw, c.env));
+// A newly stored SMS is offered to owners after the answer, in waitUntil (ADR 0014).
+app.all(SMS_INGEST_PATH, sameOrigin, (c) => {
+  const ctx = executionContext(c);
+  return handleSmsIngest(
+    c.req.raw,
+    c.env,
+    undefined,
+    ctx
+      ? (rawKey, receivedAt) => ctx.waitUntil(offerStoredSms(c.env, rawKey, receivedAt))
+      : undefined,
+  );
+});
 
 app.all(`/api/admin/archive/retry/${REST}`, sameOrigin, accessJwt, (c) =>
   handleProcessingRetry(c.req.raw, c.env, c.var.principal),
@@ -136,6 +158,10 @@ app.all(`/api/mail/${REST}`, sameOrigin, accessJwt, (c) => {
 });
 
 // Hono passes whatever a middleware or handler throws to onError above.
-export async function handleHttp(request: Request, env: Env): Promise<Response> {
-  return secured(await app.fetch(request, env));
+export async function handleHttp(
+  request: Request,
+  env: Env,
+  ctx?: Parameters<typeof app.fetch>[2],
+): Promise<Response> {
+  return secured(await app.fetch(request, env, ctx));
 }
