@@ -641,8 +641,11 @@ async function visit(size, colorScheme) {
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(arrived),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(arrived),
   ]);
-  await shown();
-  await page.getByText("Arrived while the list was open").waitFor({ state: "detached" });
+  // While the newest row is less than a minute old, the list reads again every 5 s by
+  // itself.
+  await page
+    .getByText("Arrived while the list was open")
+    .waitFor({ state: "detached", timeout: 12_000 });
   assert.deepEqual(problems, [], name);
   // When that read fails, the rows stay, and the next one works again.
   await page.route("**/api/web/fn/**", (route) => route.abort());
@@ -735,6 +738,8 @@ async function visit(size, colorScheme) {
   await page.getByText(/^Could not update · Updated /).waitFor();
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   await page.unroute("**/api/web/fn/**");
+  // A new turn of the wheel: the one that read has ended.
+  await page.waitForTimeout(300);
   await Promise.all([called(), pullDown()]);
   await page.getByText(/^Could not update/).waitFor({ state: "detached" });
   problems.length = 0;
@@ -750,6 +755,15 @@ async function visit(size, colorScheme) {
     .nth(1)
     .locator('span[title="Notified"]')
     .boundingBox();
+  // With a mouse, the icon lies above the row's link, so its tooltip shows.
+  if (!sizes[size].hasTouch)
+    assert.ok(
+      await page.evaluate(
+        ([left, down]) => document.elementFromPoint(left, down)?.closest("span[title]") !== null,
+        [bell.x + bell.width / 2, bell.y + bell.height / 2],
+      ),
+      name,
+    );
   await page.mouse.click(bell.x + bell.width / 2, bell.y + bell.height / 2);
   await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
   // Its images load before the page is left, which would end their requests.

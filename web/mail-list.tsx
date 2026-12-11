@@ -64,6 +64,8 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
       <span className={`flex justify-center pt-0.5 ${tone}`}>
         {result ? (
           <Glyph
+            // Above the link's cover, so a mouse reaches it for its tooltip.
+            className="pointer-fine:z-[1]"
             icon={result.icon}
             // Why, in words, when the line below shows where a search found its words
             // in place of the reason.
@@ -71,7 +73,7 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
             size={17}
           />
         ) : mail.imported ? (
-          <Glyph icon={Archive} word="Imported" size={17} />
+          <Glyph icon={Archive} word="Imported" size={17} className="pointer-fine:z-[1]" />
         ) : null}
       </span>
       <Link
@@ -124,7 +126,7 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
         ) : null}
       </Link>
       {mail.code ? (
-        <span className="absolute top-[1.85rem] right-3">
+        <span className="absolute top-[30px] right-3">
           <Code code={mail.code} small />
         </span>
       ) : null}

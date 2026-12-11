@@ -197,28 +197,31 @@ export function Code({
   const name = `Copy code ${code.value}`;
   if (small)
     return (
-      <button
-        type="button"
-        aria-label={name}
-        title={name}
-        onClick={() => void copy()}
-        // Drawn 28 px tall; its `::after` reaches 8 px above and below, a target of 44 px.
-        className="relative flex h-7 max-w-36 shrink-0 items-center gap-1.5 rounded-md border border-line bg-hover px-2 text-text after:absolute after:inset-x-0 after:-inset-y-2"
-      >
-        <span className="truncate text-[15px] font-semibold tracking-wider tabular-nums">
-          {code.display}
-        </span>
-        <span className="shrink-0 text-accent">
-          {result?.copied ? (
-            <Check aria-hidden="true" size={14} strokeWidth={1.8} />
-          ) : (
-            <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
-          )}
-        </span>
+      <>
+        <button
+          type="button"
+          aria-label={name}
+          title={name}
+          onClick={() => void copy()}
+          // Drawn 28 px tall; its `::after` reaches 8 px above and below, a target of 44 px.
+          className="relative flex h-7 max-w-36 shrink-0 items-center gap-1.5 rounded-md border border-line bg-hover px-2 text-text after:absolute after:inset-x-0 after:-inset-y-2"
+        >
+          <span className="truncate text-[15px] font-semibold tracking-wider tabular-nums">
+            {code.display}
+          </span>
+          <span className="shrink-0 text-accent">
+            {result?.copied ? (
+              <Check aria-hidden="true" size={14} strokeWidth={1.8} />
+            ) : (
+              <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
+            )}
+          </span>
+        </button>
+        {/* Outside the button, whose name stays the action: a status is read out. */}
         <output className="sr-only">
           {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
         </output>
-      </button>
+      </>
     );
   return (
     <p className="mt-0.5 flex items-center gap-1">

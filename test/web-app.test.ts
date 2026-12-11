@@ -255,7 +255,8 @@ describe("web client", () => {
     // script, and when the list was read; no heading and no Refresh button.
     expect(text).toContain('action="/search" method="get"');
     expect(text).toContain('aria-label="Search mail"');
-    expect(text).toMatch(/<span aria-live="polite">Updated \d\d:\d\d<\/span>/);
+    expect(text).toMatch(/<output><\/output><span>Updated \d\d:\d\d<\/span>/);
+    expect(text).toContain('aria-label="Update now"');
     expect(text).toContain("data-pull");
     expect(text).not.toContain("<h1");
     expect(text).not.toContain(">Refresh<");
@@ -349,7 +350,11 @@ describe("web client", () => {
     ]);
     logged.mockRestore();
     expect(failed.response.status).toBe(200);
-    expect(failed.text).toContain("Mail could not be loaded. Pull down to try again.");
+    expect(failed.text).toContain("Mail could not be loaded.");
+    expect(failed.text).toContain(
+      '<a href="/" class="inline-flex min-h-11 items-center text-accent">Try again</a>',
+    );
+    expect(failed.text).not.toContain("data-pull");
     expect(failed.text).toContain('href="/settings"');
     // The error's message can quote what the catalog held: none of it is sent.
     expect(failed.text).not.toContain("Synthetic D1 failure");

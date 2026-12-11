@@ -21,6 +21,12 @@ import { clockTime } from "../time.ts";
 
 /** How often the newest page reads the list again while it is on screen. */
 const REFRESH_MS = 60_000;
+/**
+ * How often instead while the newest mail arrived less than `FRESH_MS` ago: its preview,
+ * code and outcome follow it by about 20 s (owner, 2026-12-11 16:38 UTC).
+ */
+const FAST_MS = 5_000;
+const FRESH_MS = 60_000;
 /** How far, in pixels, the list is pulled down at its top to read it again. */
 const PULL = 72;
 
@@ -346,8 +352,9 @@ function List({ listKey }: { listKey: string }) {
       if (next?.status !== "ready") throw new Error(String(next?.status));
       if (!live.current) return;
       setStale(false);
+      // An answer older than the rows (the router read again meanwhile) is no news.
       setView((current) =>
-        current.shown
+        current.shown && next.now >= current.shown.now
           ? {
               shown: merged(current.shown, shownOf(next)),
               anchor: held(placed, current, heldOnScreen()),
@@ -366,20 +373,32 @@ function List({ listKey }: { listKey: string }) {
   useEffect(() => {
     updateRef.current = update;
   });
+  // Each read is timed from the end of the one before, by how new the newest row is; a
+  // new newest row times the next read afresh.
+  const newestAt = shown?.rows[0]?.receivedAt ?? null;
   useEffect(() => {
     if (!newest) return undefined;
-    const refresh = () => {
+    let timer = 0;
+    let stopped = false;
+    const arm = () => {
+      const fresh = newestAt !== null && Date.now() - Date.parse(newestAt) < FRESH_MS;
+      timer = window.setTimeout(() => void turn(), fresh ? FAST_MS : REFRESH_MS);
+    };
+    const turn = async () => {
+      if (document.visibilityState === "visible") await updateRef.current();
+      if (!stopped) arm();
+    };
+    const visible = () => {
       if (document.visibilityState === "visible") void updateRef.current();
     };
-    const timer = setInterval(refresh, REFRESH_MS);
-    document.addEventListener("visibilitychange", refresh);
+    arm();
+    document.addEventListener("visibilitychange", visible);
     return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
     };
-  }, [newest]);
-  const pull = usePull(() => void updateRef.current());
-  const ago = useAgo(shown?.now ?? null);
+  }, [newest, newestAt]);
 
   // The links also work before the page's script runs; then they read the next rows.
   const more = (direction: "older" | "newer") => (event: MouseEvent) => {
@@ -434,41 +453,19 @@ function List({ listKey }: { listKey: string }) {
             </form>
           </search>
           {shown ? (
-            <p className="flex min-h-7 items-center gap-1.5 px-3 text-xs text-muted">
-              <RefreshCw
-                aria-hidden="true"
-                size={12}
-                strokeWidth={2}
-                className={updating ? "animate-spin" : undefined}
-              />
-              <span aria-live="polite">
-                {updating ? "Updating · " : stale ? "Could not update · " : null}
-                {ago ?? `Updated ${clockTime(shown.now, shown.timeZone)}`}
-              </span>
-            </p>
+            <Updated
+              time={shown.now}
+              timeZone={shown.timeZone}
+              updating={updating || busy === "newer"}
+              stale={stale}
+              onUpdate={() => void updateRef.current()}
+            />
           ) : null}
         </header>
         {/* Pulled down at the top, the list reads the newest mail again; the page's own
-            gesture takes the place of the browser's reload (web/app.css). */}
-        <div
-          data-pull
-          aria-hidden="true"
-          className="flex justify-center overflow-hidden text-accent"
-          // Styles only in the browser: the page's policy refuses them in its HTML.
-          {...(pull > 0 ? { style: { height: Math.min(pull, PULL) } } : {})}
-        >
-          {pull > 0 ? (
-            <span
-              className="flex size-9 items-center justify-center self-end rounded-full border border-line bg-surface"
-              style={{
-                transform: `rotate(${(pull / PULL) * 270}deg)`,
-                opacity: pull >= PULL ? 1 : 0.6,
-              }}
-            >
-              <RefreshCw size={18} strokeWidth={2} />
-            </span>
-          ) : null}
-        </div>
+            gesture takes the place of the browser's reload (web/app.css). Without rows
+            there is nothing to bring up to date: the browser's reload stays. */}
+        {shown ? <Pull onPull={() => void updateRef.current()} /> : null}
         <main>
           {narrowed ? (
             // A narrowing in force shows as a chip that takes it off; the sheet that
@@ -519,7 +516,11 @@ function List({ listKey }: { listKey: string }) {
             <p className="px-5 py-6 text-sm text-muted">This sign-in may not read mail.</p>
           ) : loaded.status === "unavailable" ? (
             <p className="px-5 py-6 text-sm text-muted">
-              Mail could not be loaded. Pull down to try again.
+              Mail could not be loaded.{" "}
+              {/* A reload, so that an ended sign-in goes through Access again. */}
+              <a href="/" className="inline-flex min-h-11 items-center text-accent">
+                Try again
+              </a>
             </p>
           ) : (
             <p className="px-5 py-6 text-sm text-muted">
@@ -539,6 +540,69 @@ function List({ listKey }: { listKey: string }) {
  * How far the list is pulled down past its top, by a finger or by a wheel or touchpad
  * turned up while the page is at its top; at `PULL` or more, letting go reads again.
  */
+function Pull({ onPull }: { onPull: () => void }) {
+  const pull = usePull(onPull);
+  return (
+    <div
+      data-pull
+      aria-hidden="true"
+      className="flex justify-center overflow-hidden text-accent"
+      // Styles only in the browser: the page's policy refuses them in its HTML.
+      {...(pull > 0 ? { style: { height: Math.min(pull, PULL) } } : {})}
+    >
+      {pull > 0 ? (
+        <span
+          className="flex size-9 items-center justify-center self-end rounded-full border border-line bg-surface"
+          style={{
+            transform: `rotate(${(pull / PULL) * 270}deg)`,
+            opacity: pull >= PULL ? 1 : 0.6,
+          }}
+        >
+          <RefreshCw size={18} strokeWidth={2} />
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * When the list was last read, counted on in the browser, and a button that reads it
+ * now: for a keyboard and a screen reader, which have no pull. After a read that
+ * failed, the button loads the page anew, so an ended sign-in goes through Access again.
+ * Its own component, so that the count, once a second, draws this line alone.
+ */
+function Updated(props: {
+  time: number;
+  timeZone: string;
+  updating: boolean;
+  stale: boolean;
+  onUpdate: () => void;
+}) {
+  const ago = useAgo(props.time);
+  return (
+    <p className="flex items-center text-xs text-muted">
+      <button
+        type="button"
+        aria-label={props.stale ? "Reload the page" : "Update now"}
+        title={props.stale ? "Reload the page" : "Update now"}
+        disabled={props.updating}
+        onClick={() => (props.stale ? window.location.reload() : props.onUpdate())}
+        className="flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-hover"
+      >
+        <RefreshCw
+          aria-hidden="true"
+          size={13}
+          strokeWidth={2}
+          className={props.updating ? "animate-spin" : undefined}
+        />
+      </button>
+      {/* Only a change of state is read out, not the count. */}
+      <output>{props.updating ? "Updating · " : props.stale ? "Could not update · " : ""}</output>
+      <span>{ago ?? `Updated ${clockTime(props.time, props.timeZone)}`}</span>
+    </p>
+  );
+}
+
 function usePull(onPull: () => void): number {
   const [pulled, setPulled] = useState(0);
   const callback = useRef(onPull);
@@ -568,20 +632,31 @@ function usePull(onPull: () => void): number {
     };
     const touchEnd = () => {
       if (start !== null && distance >= PULL) callback.current();
+      touchCancel();
+    };
+    const touchCancel = () => {
       start = null;
       distance = 0;
       setPulled(0);
     };
     // A wheel has no letting go: the pull counts once it is far enough, and fades when
-    // the wheel stops.
+    // the wheel stops. Only a turn that starts at the top counts, so a fling that
+    // reaches the top with momentum left reads nothing; a pinch (Ctrl) is no pull.
     let wheel = 0;
     let fade = 0;
+    let last = Number.NEGATIVE_INFINITY;
+    let atTop = false;
     const onWheel = (event: WheelEvent) => {
-      if (window.scrollY > 0 || event.deltaY >= 0) return;
+      const now = event.timeStamp;
+      if (now - last > 250) atTop = window.scrollY <= 0;
+      last = now;
+      if (!atTop || event.ctrlKey || window.scrollY > 0 || event.deltaY >= 0) return;
       wheel += -event.deltaY / 3;
       clearTimeout(fade);
       if (wheel >= PULL) {
         wheel = 0;
+        // The rest of this turn reads nothing more.
+        atTop = false;
         setPulled(0);
         callback.current();
         return;
@@ -595,14 +670,14 @@ function usePull(onPull: () => void): number {
     window.addEventListener("touchstart", touchStart, { passive: true });
     window.addEventListener("touchmove", touchMove, { passive: true });
     window.addEventListener("touchend", touchEnd);
-    window.addEventListener("touchcancel", touchEnd);
+    window.addEventListener("touchcancel", touchCancel);
     window.addEventListener("wheel", onWheel, { passive: true });
     return () => {
       clearTimeout(fade);
       window.removeEventListener("touchstart", touchStart);
       window.removeEventListener("touchmove", touchMove);
       window.removeEventListener("touchend", touchEnd);
-      window.removeEventListener("touchcancel", touchEnd);
+      window.removeEventListener("touchcancel", touchCancel);
       window.removeEventListener("wheel", onWheel);
     };
   }, []);

@@ -605,7 +605,7 @@ try {
     "Synthetic Sender",
     "Synthetic &lt;b&gt;subject&lt;/b&gt;",
     // The outcome: the result as an icon with its word, and why before the preview.
-    '<span title="Not notified" class="pointer-fine:relative pointer-fine:in-[li]:cursor-pointer">',
+    '<span title="Not notified" class="pointer-fine:relative pointer-fine:in-[li]:cursor-pointer pointer-fine:z-[1]">',
     '<span class="sr-only">Not notified</span>',
     '<span class="font-medium text-muted">policy exclusion</span> · <!-- -->Synthetic preview text.',
   ])

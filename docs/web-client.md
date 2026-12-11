@@ -182,37 +182,49 @@ A row, as the server function returns it:
   "This part of the list is no longer available." with a link to the newest page; a
   `before` that is not text (`?before=123`) is ignored. A position written by hand
   lists the mail older than it, which the same sign-in can read anyway.
-- **Layout.** The owner chose a dense, framed list on 2026-12-11 at 16:23 UTC (design
-  D on the design canvas: "いいと思う、これで", after "カードすぎて密度が下がっている"
-  at 16:16 UTC) and its top on 2026-12-11 at 16:25 UTC (design E: no "Mail" heading, a
+- **Layout.** The owner chose a dense, framed list on 2026-12-11 at 16:23 UTC (design D
+  on the design canvas: "いいと思う、これで", after "カードすぎて密度が下がっている" at
+  16:16 UTC) and its top on 2026-12-11 at 16:25 UTC (design E: no "Mail" heading, a
   search box across the full width, "Not notified" not shown by default, filters shared
   with the search, From and To suggestions while typing, an SMS filter). The rows lie in
   one bordered panel on a grey ground with hairlines between them. The top of the screen
   is the search box, a `GET` form to `/search`, and under it "Updated 12 s ago" with a
-  refresh icon that turns while a read runs; it counts in the browser, and the Worker
-  writes the clock time of its read ("Updated 16:32"). The owner asked on 2026-12-11 at
-  16:02 UTC for no "Search" and "Refresh" words and icons in place of "Loading…": an end
-  of the list that is being read shows a turning icon, with its words kept for a screen
-  reader. Sent is a place of the app beside Mail and Settings. The filters, the From and
-  To suggestions and SMS rows are later changes.
+  refresh icon that turns while a read runs; it counts in the browser ("12 s", then "4
+  min", then the clock time after an hour), and the Worker writes the clock time of its
+  read ("Updated 16:32"). The icon is also a 44 px button, "Update now", for a keyboard
+  and a screen reader, which have no pull; after a failed read it is "Reload the page",
+  which loads the page anew so that an ended sign-in goes through Access again. Only
+  "Updating" and "Could not update" are read out, not the count. The owner asked on
+  2026-12-11 at 16:02 UTC for no "Search" and "Refresh" words and icons in place of
+  "Loading…": an end of the list that is being read shows a turning icon, with its words
+  kept for a screen reader. Sent is a place of the app beside Mail and Settings. The
+  filters, the From and To suggestions and SMS rows are later changes.
 - **Failures.** When the Worker cannot read the list, the screen says "Mail could not be
-  loaded. Pull down to try again." and the log has `web_mail_list_failed` with the
-  error's name. The error itself is not thrown to the screen: its message would be sent
-  to the browser, and a catalog or parsing error can quote what it read.
+  loaded." with a "Try again" link that loads the page anew, and the log has
+  `web_mail_list_failed` with the error's name. The error itself is not thrown to the
+  screen: its message would be sent to the browser, and a catalog or parsing error can
+  quote what it read.
 - **Refreshing.** Once the rows reach the newest mail, the list reads its newest page
-  again once a minute while it is on screen and when the window comes back to the front.
-  That page is the truth for the rows it spans: new mail comes on top, mail that left
-  the list (deleted, or notified in "Not notified") leaves, and rows below it stay. When
-  that read fails (offline, or the sign-in ended), the rows stay as they are, the line
-  under the search box says "Could not update · Updated 3 min ago", and the next turn
-  tries again.
+  again while it is on screen and when the window comes back to the front: 5 s after the
+  end of the last read while the newest row arrived less than a minute ago, else a
+  minute after it. A new mail's preview, code and outcome follow it by about 20 s
+  (median 21 s, measured on live mail), and the owner chose the faster turn on
+  2026-12-11 at 16:38 UTC ("Dは実装していいよ", proposal D of the pipeline latency
+  thread). It is decided by the newest row's time, not by empty fields, which are empty
+  for other reasons too. That page is the truth for the rows it spans: new mail comes on
+  top, mail that left the list (deleted, or notified in "Not notified") leaves, and rows
+  below it stay. When that read fails (offline, or the sign-in ended), the rows stay as
+  they are, the line under the search box says "Could not update · Updated 3 min ago",
+  and the next turn tries again.
 - **Pull to update.** There is no Refresh button: the list pulled down at its top reads
   the newest page again, as the owner asked on 2026-12-11 at 16:02 UTC (no button, and
   not the browser's reload). A finger pulls it at half its own way, and letting go past
-  72 px reads; a wheel or touchpad turned up at the top reads once it has gone the same
-  way. `overscroll-behavior-y: contain` on the page (`web/app.css`) keeps the browser's
-  own pull-to-reload from running. A list opened at an older position reads its newer
-  rows instead.
+  72 px reads, and a cancelled touch reads nothing; a wheel or touchpad turned up at the
+  top reads once it has gone the same way, only when the turn started at the top (a
+  fling that reaches the top reads nothing) and not with Ctrl (a pinch).
+  `overscroll-behavior-y: contain` on the page (`web/app.css`) keeps the browser's own
+  pull-to-reload from running. A list opened at an older position reads its newer rows
+  instead.
 - **Times.** A row shows the time of day for today, the day for this year and the day
   with its year before that, in the time zone Cloudflare derives from the request's IP
   address (`request.cf.timezone`, UTC without it). The Worker sends that zone and its
@@ -226,7 +238,7 @@ A row, as the server function returns it:
   the link for their tooltips, and a click on one follows the link (`Glyph` in
   `web/mail-parts.tsx`), so no spot of a row is dead. The search box is 44 px tall. A
   code's copy chip is drawn 28 px tall and its `::after` reaches 8 px above and below,
-  a target of 44 px; so does the "Not notified" chip, drawn 32 px tall.
+  a target of 44 px; the "Not notified" chip, drawn 32 px tall, is a target of 48 px.
 - **Not yet.** The date range and To address filters are later roadmap items.
 
 ### Outcome
@@ -235,16 +247,17 @@ A row says what fumi did with the mail's notification: an icon of the result at 
 left, in the result's colour (accent for notified and handled, amber for held, red for
 failed, grey otherwise), and why at the start of the last line in the same colour,
 before the preview: "security · Verification code: …", "policy exclusion · …",
-"synthetic-owner", "body not supported · …". Why is the owner plugin, else the
-category, else the deciding rule's ID in words ("synthetic shop receipts"; "Rule" when
-the ID was not kept), else the classifier's reason or the job's code in words. The owner
-asked for the outcome on seeing the first list without it (2026-12-11 08:49 UTC: "え、
-どう対応されたかわかんないじゃん"), and on 2026-12-11 at 16:05 UTC for no policy IDs on
-the list and the details behind a tap; rules are to get readable names (owner,
-2026-12-11 16:15 UTC), which take the place of the ID when they exist. The recipient is
-on the mail page, not on the row. The mail page keeps the full line described below.
+"synthetic-owner", "body not supported · …". Why is the owner plugin, else the category,
+else the deciding rule's ID in words ("synthetic shop receipts"; "Rule" when the ID was
+not kept), else the classifier's reason ("Classifier" without one) or the job's code in
+words. The owner asked for the outcome on seeing the first list without it (2026-12-11
+08:49 UTC: "え、 どう対応されたかわかんないじゃん"), and on 2026-12-11 at 16:05 UTC for
+no policy IDs on the list and the details behind a tap; rules are to get readable names
+(owner, 2026-12-11 16:15 UTC), which take the place of the ID when they exist. The
+recipient is on the mail page, not on the row. The mail page keeps the full line
+described below.
 
-Some of its words are icons (`Glyph` in `web/mail-list.tsx`). The owner asked for that
+Some of its words are icons (`Glyph` in `web/mail-parts.tsx`). The owner asked for that
 on seeing the line in words (2026-12-11 09:54 UTC: "アイコンとかちゃんと使って、見やすい
 デザインにして。アイコンが中心ではなく、文字の代わりに一部アイコンを使うような",
 icons in place of some of the words, not a screen built of icons). Each icon keeps its

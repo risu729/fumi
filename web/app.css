@@ -39,8 +39,8 @@ body {
   color: var(--text);
 }
 
-/* Pull to update (web/routes/index.tsx): the page's own gesture, not the browser's
-   reload, and no glow at the top that would hide it. */
+/* Pull to update (web/routes/index.tsx): the page's own gesture in place of the
+   browser's pull-to-reload. */
 html:has([data-pull]) {
   overscroll-behavior-y: contain;
 }
