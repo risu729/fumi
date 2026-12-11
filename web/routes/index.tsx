@@ -2,6 +2,7 @@ import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import BellOff from "lucide-react/icons/bell-off";
 import RefreshCw from "lucide-react/icons/refresh-cw";
 import SearchIcon from "lucide-react/icons/search";
+import Send from "lucide-react/icons/send";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MailListRow } from "../../src/web-context.ts";
 import { MailList } from "../mail-list.tsx";
@@ -376,6 +377,13 @@ function List({ listKey }: { listKey: string }) {
             >
               <SearchIcon aria-hidden="true" size={16} strokeWidth={1.8} />
               Search
+            </Link>
+            <Link
+              to="/sent"
+              className="flex min-h-11 items-center gap-2 rounded px-3 text-sm text-accent hover:bg-hover"
+            >
+              <Send aria-hidden="true" size={16} strokeWidth={1.8} />
+              Sent
             </Link>
             <button
               type="button"
