@@ -539,10 +539,10 @@ is Android and verification codes arrive by Web Push.
       device, and the pushes other items send.
 - [ ] Verification codes ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md),
       [status](verification-codes.md#status)): store each live mail's code and preview
-      in D1 from a Workflow step after routing, fill and backfill since 2026-11-11, show
-      `code` with a copy button on rows, the mail page and SMS rows, and push code mail
-      once D exists. Done so far: the storage, the fill and the backfill, and the code
-      with its copy button on the list's rows and the mail page.
+      in D1 from a Workflow step beside routing, fill and backfill since 2026-11-11,
+      show `code` with a copy button on rows, the mail page and SMS rows, and push code
+      mail once D exists. Done so far: the storage, the fill and the backfill, and the
+      code with its copy button on the list's rows and the mail page.
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 
