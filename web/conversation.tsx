@@ -1,0 +1,119 @@
+// The conversation under a mail or a send (docs/web-client.md, "Conversation").
+import { Link } from "@tanstack/react-router";
+import Archive from "lucide-react/icons/archive";
+import Send from "lucide-react/icons/send";
+import type { ConversationResult, ConversationRow } from "../src/web-context.ts";
+import { Glyph } from "./mail-parts.tsx";
+import { receivedTime } from "./time.ts";
+
+/**
+ * Who a row is from, or to whom it was sent. Every text here is the sender's or a
+ * recipient's: React writes it as text only, and a row's place in the conversation is a
+ * claim of its headers, so the sender is always shown.
+ */
+function Who({ row }: { row: ConversationRow }) {
+  if (row.sent)
+    return (
+      <>
+        <Glyph icon={Send} word="Sent" alone={!row.to} />
+        {row.to
+          ? ` To ${row.to.address}${row.to.others > 0 ? ` and ${row.to.others} more` : ""}`
+          : null}
+      </>
+    );
+  return <>{row.from ?? "Unknown sender"}</>;
+}
+
+function Row(props: {
+  row: ConversationRow;
+  subject: string | null;
+  now: number;
+  timeZone: string;
+}) {
+  const { row } = props;
+  const at = receivedTime(row.at, props.now, props.timeZone);
+  const text = (
+    <>
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="truncate text-sm font-semibold">
+          <Who row={row} />
+        </span>
+        {at && row.at ? (
+          <time
+            dateTime={row.at}
+            title={at.full}
+            className="shrink-0 text-[13px] text-muted tabular-nums"
+          >
+            {at.short}
+          </time>
+        ) : null}
+      </span>
+      {/* The subject only where it differs from the page's own. */}
+      {row.subject && row.subject !== props.subject ? (
+        <span className="block truncate text-sm">{row.subject}</span>
+      ) : null}
+      {row.preview ? (
+        <span className="block truncate text-[13px] text-muted">{row.preview}</span>
+      ) : null}
+      {row.imported ? (
+        <span className="block text-[13px] text-muted">
+          <Glyph icon={Archive} word="Imported" alone />
+        </span>
+      ) : null}
+    </>
+  );
+  const box = "block min-h-11 rounded-md px-3 py-2";
+  if (row.current)
+    return (
+      <li aria-current="page" className={`${box} bg-hover`}>
+        {text}
+      </li>
+    );
+  return (
+    <li>
+      {row.sent ? (
+        <Link to="/sent/$id" params={{ id: row.id }} className={`${box} hover:bg-hover`}>
+          {text}
+        </Link>
+      ) : (
+        <Link to="/m/$id" params={{ id: row.id }} className={`${box} hover:bg-hover`}>
+          {text}
+        </Link>
+      )}
+    </li>
+  );
+}
+
+/**
+ * The mail and sends linked with this one by Message-ID, oldest first, this one marked.
+ * Nothing shows when nothing else is linked, or when the conversation cannot be read:
+ * the page is still the mail's.
+ */
+export function Conversation(props: { conversation: ConversationResult; subject: string | null }) {
+  const { conversation } = props;
+  if (conversation.status !== "ready" || conversation.rows.length < 2) return null;
+  return (
+    <section aria-labelledby="conversation" className="border-t border-line px-2 py-3">
+      <h2 id="conversation" className="px-3 pb-1 text-[13px] font-medium text-muted">
+        This conversation
+      </h2>
+      <ol>
+        {conversation.rows.map((row) => (
+          <Row
+            key={row.id}
+            row={row}
+            subject={props.subject}
+            now={conversation.now}
+            timeZone={conversation.timeZone}
+          />
+        ))}
+      </ol>
+      {conversation.truncated ? (
+        <p className="px-3 pt-1 text-[13px] text-muted">
+          Only part of this conversation may be shown here: the mail nearest this one in time, a few
+          replies deep.
+        </p>
+      ) : null}
+    </section>
+  );
+}

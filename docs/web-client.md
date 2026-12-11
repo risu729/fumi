@@ -820,11 +820,44 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
   whose input is missing or altered. `reply_message_id` in `input.json` is the parent's
   archive key, not its Message-ID, so it would miss the parent's other copies.
 
-Header values are claims by the sender: a link never grants access or proves who wrote
-a mail. `mail_reply_links` has no principal: a reader shows linked mail only under
+Header values are claims by the sender: a link never grants access or proves who wrote a
+mail. `mail_reply_links` has no principal: a reader shows linked mail only under
 `mail:read`, and fumi-sent mail only of the reader's own `principal_id` and sent states.
-Not implemented: reading the conversation and showing it on the mail page and in MCP
-reads.
+The mail page and the page of a send show "This conversation" under the mail when
+anything else is linked (`src/mail-conversation.ts`, `web/conversation.tsx`, server
+function `getConversation`). Members, oldest first, the open one marked:
+
+- From the anchor's own Message-ID and the IDs it names (In-Reply-To, then the
+  References root and newest, as the links keep them), each round looks up by index:
+  the mails whose links name an ID (`mail_reply_links`, only while
+  `mail_reply_link_sources` names the manifest of the mail's extraction) and this
+  principal's sends whose `reply_parent_message_id` is one, for replies; and the mails
+  whose Message-ID header (the expression index of migration 0020) or sends whose
+  `provider_message_id` is one, for the mail named. Each round then looks for replies to
+  what it found, and for the mail that what it found names: a mail's In-Reply-To and
+  References (so a chain of In-Reply-To alone is followed up from its newest mail) and a
+  send's answered mail (a support desk's reply names the owner's send, and the send
+  names the mail it answered). Four rounds at most.
+- An imported Gmail mail adds its account's Gmail thread, as `read_email_thread` does.
+- Mail is one row per copy group (ADR 0004), the anchor's own copy for its group. A send
+  is never merged with an archived mail of the same Message-ID: anyone who received it
+  knows that ID. A copy of a send that came back to the mailbox shows beside the send.
+- Each lookup reads at most 100 rows (in index order, not by time) and at most 200
+  mails are gathered; the section shows the 50 members nearest the open one in time
+  among them. It says that only part may be shown when a lookup or the gathering was
+  cut, rows were left out, or the fourth round still found mail whose answers were not
+  looked for.
+- A row shows the sender (a send: "To" and its first To address in address order, with
+  the send icon), the time, the subject where it differs from the page's, the preview
+  and the Imported icon, and opens that mail's or send's page. Sends are this
+  principal's only; another principal's send ID is not found.
+
+A Message-ID header stored with more than the ID (a comment, spaces) is not found by its
+own ID, as for `read_email_thread`; a reply naming it is still found by its links. A
+mail with no Message-ID, or whose extraction is not done, walks from the IDs it names
+and its Gmail thread only. The conversation is read beside the mail on the Worker; a
+failed request for it leaves the page with the mail alone. Not implemented: related mail
+in MCP reads.
 
 ## Notifications
 
@@ -888,9 +921,9 @@ on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `sent-parts.tsx` (a send's delivery), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
+| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
 `body` and `path`, with the [icons](#icons) `icon-192.png` and `badge-96.png`) and

@@ -531,7 +531,8 @@ is Android and verification codes arrive by Web Push.
       References, fumi-sent mail included, without subject matching (owner, 15:27 UTC,
       [web client: conversation](web-client.md#conversation)). One PR per part; done so
       far: the reply links in D1, imported sent mail in `in:sent`, the Sent list and
-      the page of a send ([web client: sent](web-client.md#sent)).
+      the page of a send ([web client: sent](web-client.md#sent)), the conversation on
+      both pages. Next: related mail in MCP reads (owner, 15:33 UTC).
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.

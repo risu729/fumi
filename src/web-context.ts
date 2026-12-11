@@ -364,6 +364,31 @@ export type SentPageResult =
   | { status: "ready"; mail: SentPage; now: number; timeZone: string }
   | { status: "not_allowed" | "not_found" | "content_unavailable" | "unavailable" };
 
+/**
+ * One mail or send of a conversation (docs/web-client.md, "Conversation"): a `mail_<id>`
+ * (one per copy group) or one of this principal's sends, `sent_<operation id>`.
+ */
+export interface ConversationRow {
+  id: string;
+  /** When it was received (mail) or sent (fumi), ISO 8601. */
+  at: string | null;
+  /** A mail's sender, its display name or else its address. */
+  from: string | null;
+  /** A send's first To address in address order, and how many more. */
+  to: { address: string; others: number } | null;
+  subject: string | null;
+  preview: string | null;
+  sent: boolean;
+  imported: boolean;
+  /** The mail or send whose page this is. */
+  current: boolean;
+}
+
+/** `truncated`: more mail was linked than the 50 rows nearest this one in time. */
+export type ConversationResult =
+  | { status: "ready"; rows: ConversationRow[]; truncated: boolean; now: number; timeZone: string }
+  | { status: "not_allowed" | "not_found" | "unavailable" };
+
 /** Mail for the signed-in principal (src/web-mail.ts). */
 export interface WebMail {
   /**
@@ -386,6 +411,8 @@ export interface WebMail {
   sent(page: string | null): Promise<SentListResult>;
   /** One mail sent through fumi by its `sent_<id>`. */
   readSent(id: string): Promise<SentPageResult>;
+  /** The conversation of a `mail_<id>` or a `sent_<id>`, oldest first. */
+  conversation(id: string): Promise<ConversationResult>;
 }
 export type MailListShow = "all" | "not_notified";
 export type MailListDirection = "older" | "newer";

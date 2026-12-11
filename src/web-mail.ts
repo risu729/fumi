@@ -15,10 +15,13 @@ import {
   searchMail,
 } from "./mail-read.ts";
 import { htmlToText } from "./html-text.ts";
+import { readMailConversation, readSentConversation } from "./mail-conversation.ts";
 import { previewText } from "./mail-preview.ts";
 import { getSentMail, OutboundError } from "./outbound.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type {
+  ConversationResult,
+  ConversationRow,
   MailListDirection,
   MailListResult,
   MailListRow,
@@ -503,6 +506,7 @@ async function sentDetails(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   operations: string[],
+  withDelivery = hasScope(principal, "mail:send"),
 ) {
   const details = new Map<string, { preview: string | null; delivery: SentDelivery | null }>();
   if (!operations.length) return details;
@@ -514,8 +518,8 @@ async function sentDetails(
        WHERE c.part='body' AND c.ordinal=0 AND c.operation_id IN (SELECT value FROM json_each(?))`,
     ).bind(principal.id, ids),
   ];
-  // Delivery is read only under the scope that shows it.
-  if (hasScope(principal, "mail:send"))
+  // Delivery is read only under the scope that shows it, and only where it is shown.
+  if (withDelivery)
     statements.push(
       env.MAIL_CATALOG.prepare(
         `SELECT o.operation_id,o.state,json_group_array(r.state) AS recipients FROM outbound_operations o
@@ -699,6 +703,95 @@ async function readSent(
   };
 }
 
+/** Subject, first To address and preview of this principal's sends, by operation ID. */
+async function sentRows(env: MailReadEnvironment, principal: MailPrincipal, operations: string[]) {
+  const rows = new Map<string, Pick<ConversationRow, "subject" | "to" | "preview">>();
+  if (!operations.length) return rows;
+  const [{ results }, details] = await Promise.all([
+    env.MAIL_CATALOG.prepare(
+      `SELECT o.operation_id,o.subject,
+         (SELECT MIN(r.address) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS first_to,
+         (SELECT COUNT(*) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS to_count
+       FROM outbound_operations o WHERE o.principal_id=? AND o.operation_id IN (SELECT value FROM json_each(?))`,
+    )
+      .bind(principal.id, JSON.stringify(operations))
+      .all<{
+        operation_id: string;
+        subject: string | null;
+        first_to: string | null;
+        to_count: number;
+      }>(),
+    sentDetails(env, principal, operations, false),
+  ]);
+  for (const row of results) {
+    rows.set(row.operation_id, {
+      subject: row.subject,
+      to: row.first_to === null ? null : { address: row.first_to, others: row.to_count - 1 },
+      preview: details.get(row.operation_id)?.preview ?? null,
+    });
+  }
+  return rows;
+}
+
+async function conversation(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  timeZone: string,
+  now: () => number,
+): Promise<ConversationResult> {
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+  let found;
+  if (SENT_ID.test(id)) {
+    found = await readSentConversation(env, principal, id.slice(5));
+    if (!found) return { status: "not_found" };
+  } else {
+    try {
+      found = await readMailConversation(env, principal, id);
+    } catch (error) {
+      if (
+        error instanceof MailReadError &&
+        ["message_not_found", "message_conflict", "invalid_message_id"].includes(error.code)
+      )
+        return { status: "not_found" };
+      throw error;
+    }
+  }
+  const mailIds = found.members.flatMap((member) => (MAIL_ID.test(member.id) ? [member.id] : []));
+  const operations = found.members.flatMap((member) =>
+    SENT_ID.test(member.id) ? [member.id.slice(5)] : [],
+  );
+  const [mail, sends] = await Promise.all([
+    readMailRows(env, principal, mailIds),
+    sentRows(env, principal, operations),
+  ]);
+  const rows = found.members.flatMap((member): ConversationRow[] => {
+    const current = member.id === id;
+    const send = SENT_ID.test(member.id) ? sends.get(member.id.slice(5)) : undefined;
+    if (send)
+      return [
+        { id: member.id, at: member.at, from: null, ...send, sent: true, imported: false, current },
+      ];
+    const row = mail.get(member.id);
+    if (!row) return [];
+    const listed = listRow(row);
+    return [
+      {
+        id: member.id,
+        at: listed.receivedAt,
+        from: listed.from,
+        to: null,
+        subject: listed.subject,
+        preview: listed.preview,
+        sent: false,
+        imported: row.provenance.source_kind !== "email_routing",
+        current,
+      },
+    ];
+  });
+  return { status: "ready", rows, truncated: found.truncated, now: now(), timeZone };
+}
+
 /** The time zone to show times in: the one Cloudflare derives for the request, or UTC. */
 export function requestTimeZone(request: Request): string {
   const zone = (request.cf as { timezone?: unknown } | undefined)?.timezone;
@@ -783,6 +876,20 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_read_sent_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async conversation(id) {
+      try {
+        return await conversation(env, principal, id, timeZone, now);
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_conversation_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );

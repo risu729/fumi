@@ -291,6 +291,8 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
           from: { name, address: "sender@example.invalid" },
           to: [{ name: "", address: to }],
           cc: (body?.cc ?? []).map((address) => ({ name: "", address })),
+          // Message-ID headers as the extraction stores them.
+          ...body?.headers,
         }),
         `synthetic/manifest/${id}`,
         JSON.stringify(
@@ -1246,12 +1248,39 @@ async function visit(size, colorScheme) {
   await catalog.batch([
     catalog
       .prepare(
-        `INSERT OR IGNORE INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,from_address,input_key,receipt_key,state,created_at,updated_at,subject,attachment_count,reply_parent_message_id) VALUES ('send_synthetic-screens','user:synthetic','screens',?,'owner@example.invalid','outbound/sent/send_synthetic-screens/input.json','outbound/sent/send_synthetic-screens/receipt.json','accepted',?,?,'Synthetic quarterly report',0,'')`,
+        `INSERT OR IGNORE INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,from_address,input_key,receipt_key,state,created_at,updated_at,subject,attachment_count,reply_parent_message_id,provider_message_id) VALUES ('send_synthetic-screens','user:synthetic','screens',?,'owner@example.invalid','outbound/sent/send_synthetic-screens/input.json','outbound/sent/send_synthetic-screens/receipt.json','accepted',?,?,'Synthetic quarterly report',0,'','<send-screens@fumi.invalid>')`,
       )
       .bind(createHash("sha256").update(sentInput).digest("hex"), start - 3_600_000, start),
     catalog.prepare(
       "INSERT OR IGNORE INTO outbound_recipients (operation_id,address,kind,state) VALUES ('send_synthetic-screens','first@example.invalid','to','delivered'),('send_synthetic-screens','second@example.invalid','to','bounced')",
     ),
+  ]);
+  // A reply to the send, linked by its In-Reply-To as the reply links store it.
+  const replyKey = await insertMail("synthetic-sent-reply", start - 1_800_000, [
+    "Example Support",
+    "owner@example.invalid",
+    "Re: Synthetic quarterly report",
+    undefined,
+    undefined,
+    {
+      text: "Thank you, the report arrived.",
+      headers: {
+        messageId: "<reply-screens@example.invalid>",
+        inReplyTo: "<send-screens@fumi.invalid>",
+      },
+    },
+  ]);
+  await catalog.batch([
+    catalog
+      .prepare(
+        "INSERT INTO mail_reply_links (raw_key,message_id) VALUES (?,'<send-screens@fumi.invalid>')",
+      )
+      .bind(replyKey),
+    catalog
+      .prepare(
+        "INSERT INTO mail_reply_link_sources (raw_key,manifest_key,version,updated_at) VALUES (?,'synthetic/manifest/synthetic-sent-reply',1,0)",
+      )
+      .bind(replyKey),
   ]);
   await page.getByRole("link", { name: "Sent", exact: true }).click();
   await page.getByText("Synthetic quarterly report").waitFor();
@@ -1264,12 +1293,33 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).pathname, "/sent/sent_send_synthetic-screens", name);
   await page.getByText("The quarterly report is attached in the next mail.").waitFor();
   await page.getByText("Bounced").waitFor();
+  // Its conversation: the send itself, marked, and the reply.
+  const conversation = page.getByRole("region", { name: "This conversation" });
+  await conversation.getByRole("link", { name: /Example Support/ }).waitFor();
+  assert.equal(await conversation.locator("li[aria-current='page']").count(), 1, name);
   await shot("sent-page");
   // Back returns to the list it came from.
   await page.getByRole("link", { name: "Back to sent mail" }).click();
   await page.getByText("To first@example.invalid and 1 more").waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent", name);
+  // The reply's page shows the send it answers, and opens it.
+  await page.goto(`${access.origin}/m/mail_synthetic-sent-reply`);
+  await page.getByRole("heading", { name: "Re: Synthetic quarterly report" }).waitFor();
+  await conversation.getByText("To first@example.invalid and 1 more").waitFor();
+  const rowHeights = await conversation
+    .locator("a")
+    .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
+  for (const height of rowHeights) assert.ok(height >= 44, `${name} conversation row ${height}`);
+  await shot("conversation");
+  await conversation.getByText("To first@example.invalid and 1 more").click();
+  await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/sent/sent_send_synthetic-screens", name);
   assert.deepEqual(problems, [], name);
+  await catalog.batch(
+    ["mail_reply_links", "mail_reply_link_sources", "mail_extractions", "archive_sources"].map(
+      (table) => catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(replyKey),
+    ),
+  );
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
