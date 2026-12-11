@@ -67,6 +67,14 @@ manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self';
 frame-ancestors 'none'
 ```
 
+Cloudflare's edge can add scripts of its own to HTML it proxies, and it gives them the
+response's nonce, so this policy does not stop them. On 2026-12-11 at 06:23 UTC the
+deployed page carried the Web Analytics script
+(`static.cloudflareinsights.com/beacon.min.js`). The owner decided at 06:35 UTC that
+such features are turned off for personal-use sites in the Cloudflare configuration
+(risu729/infra), not with `Cache-Control: no-transform` from the Worker
+([roadmap](roadmap.md#phase-4-owner-web-client)).
+
 ## Server code and the principal
 
 The Worker passes `{ principal, nonce }` (`src/web-context.ts`) to Start for each
