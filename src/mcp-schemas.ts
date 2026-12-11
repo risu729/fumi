@@ -259,6 +259,16 @@ const messageOutput = v.looseObject({
   ),
   content_truncated: v.optional(v.boolean()),
   extraction_file_uri: v.optional(v.string()),
+  routing_outcome: v.optional(
+    v.nullable(
+      v.looseObject({
+        result: v.picklist(["notified", "not_notified", "owner", "held", "pending", "failed"]),
+        by: v.nullable(v.picklist(["rule", "model"])),
+        rule: v.nullable(v.string()),
+        label: v.nullable(v.string()),
+      }),
+    ),
+  ),
   conversation: v.optional(
     v.nullable(
       v.looseObject({

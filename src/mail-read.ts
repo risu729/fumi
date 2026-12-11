@@ -2,6 +2,8 @@ import { hasScope, type MailPrincipal } from "./principal.ts";
 import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
+import { labelled, mailOutcome } from "./mail-outcome.ts";
+import { readRuleLabels } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 import { decodeWords } from "postal-mime";
@@ -270,6 +272,17 @@ function copyFields(row: MailRow): { group_id?: string | null; copies?: number }
 async function receipt(row: MailRow, authentication: Promise<MailAuth | null>) {
   return { envelope_from: row.envelope_from, authentication: await authentication };
 }
+/**
+ * What the routing did with a live mail, as the web client's list says it (the owner,
+ * 2026-12-11 15:33 UTC: the MCP read shows how fumi handled the mail too): no match
+ * expression, so `mail:read` sees it. Null for imported mail and before the routing ran.
+ */
+async function routingOutcome(env: MailReadEnvironment, row: WebRow) {
+  const { routing } = webFields(row);
+  const outcome = routing ? mailOutcome(routing) : null;
+  // The labels are read only for an outcome a rule decided.
+  return outcome?.rule ? labelled(outcome, await readRuleLabels(env.MAIL_ARCHIVE)) : outcome;
+}
 export async function readMail(
   env: MailReadEnvironment,
   principal: MailPrincipal,
@@ -278,15 +291,28 @@ export async function readMail(
   base = "https://fumi.invalid",
 ) {
   requireRead(principal);
-  const row = await mailRow(env, id);
+  // Full and metadata also say what the routing did, from the list's columns.
+  const row =
+    format === "full" || format === "metadata"
+      ? await sourceRow<WebRow>(
+          env,
+          `SELECT ${MAIL_COLUMNS},${WEB_COLUMNS} FROM archive_sources s ${MAIL_JOINS} ${WEB_JOINS}`,
+          id,
+        )
+      : await mailRow(env, id);
   const data = summary(row);
   if (format === "minimal") return { ...data, metadata: undefined, metadata_source: undefined };
   if (format === "metadata")
-    return { ...data, ...(await receipt(row, readMailAuth(env.MAIL_ARCHIVE, row))) };
+    return {
+      ...data,
+      ...(await receipt(row, readMailAuth(env.MAIL_ARCHIVE, row))),
+      routing_outcome: await routingOutcome(env, row as WebRow),
+    };
   if (format === "raw")
     return { ...data, raw: { file_uri: resourceUri(base, id, "raw"), inline: false } };
-  // Read beside the body; it never rejects.
+  // Read beside the body; they never reject.
   const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
+  const outcome = routingOutcome(env, row as WebRow);
   const attachmentRows = row.attachments_json
     ? (JSON.parse(row.attachments_json) as Attachment[])
     : [];
@@ -312,6 +338,7 @@ export async function readMail(
     return {
       ...data,
       ...(await receipt(row, authentication)),
+      routing_outcome: await outcome,
       attachments: attachmentsWithCoverage,
       content: null,
       content_truncated: false,
@@ -331,6 +358,7 @@ export async function readMail(
   return {
     ...data,
     ...(await receipt(row, authentication)),
+    routing_outcome: await outcome,
     attachments: attachmentsWithCoverage,
     content,
     content_truncated: truncated,

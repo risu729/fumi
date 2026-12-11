@@ -286,7 +286,11 @@ category is the line's one word in the text colour.
 It is read with the row from the [routing dispatch](routing-dispatch.md)'s own records
 (`listLiveMail`): the mail's row in `routing_dispatch_jobs`, the `action` lane of
 `routing_dispatch_outbox` (the notification) and an `owner:<plugin>` lane in state
-`handled`. `mailOutcome` in `src/web-mail.ts` turns them into `outcome`:
+`handled`. `mailOutcome` in `src/mail-outcome.ts` turns them into `outcome`, which the
+MCP `read_email` and `batch_read_email` tools also return as `routing_outcome` in full
+and metadata (the owner asked the MCP read to show how fumi handled the mail too,
+2026-12-11 15:33 UTC:
+"mcpでも関連メールとして？返信とかレスポンスに出るようにしてね。dikmとかも"):
 
 | What is recorded | `result` | Shown as |
 | --- | --- | --- |
