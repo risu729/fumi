@@ -115,13 +115,15 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           <button
             type="button"
             aria-expanded={details.open !== null}
-            aria-controls={infoId}
+            aria-controls={details.open === null ? undefined : infoId}
             title="About this mail"
             onClick={() => (details.open === null ? details.show("sender") : details.close())}
             className="-ml-2 flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
           >
-            <span className="sr-only">About this mail, from </span>
-            <span className="text-[15px] font-semibold">{sender}</span>
+            <span>
+              <span className="text-[15px] font-semibold">{sender}</span>
+              <span className="sr-only">, about this mail</span>
+            </span>
             <ChevronDown
               aria-hidden="true"
               size={16}
@@ -142,6 +144,7 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           <MailInfo
             id={infoId}
             state={details}
+            from={mail.from}
             to={mail.to}
             cc={mail.cc}
             outcome={mail.outcome ? <Outcome outcome={mail.outcome} /> : null}

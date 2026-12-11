@@ -419,8 +419,9 @@ downloaded there yet. Sending and replying are part C.
 ## Mail page
 
 `/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`, `web/routes/m.$id.tsx`):
-its subject, the sender's name (its address when it has none), the full time, the
-verification code with its copy button, the body (its
+its subject, the sender's name (its address when it has none), which opens the
+[details](#details), the full time, the verification code with its copy button, the
+body (its
 [HTML](#mail-html) in a frame, or
 its text), and the attachments' names and sizes, each a link that downloads it. The
 window's title is the subject. The
@@ -559,24 +560,26 @@ then for all of the mail's metadata, the outcome line and the owners' results to
 folded and opened by a tap, free to move (2026-12-11 17:13 UTC:
 "DKIMとか詳細情報上に出てるの邪魔だから、ownerとか含めメタデータ、送信元とかpolicy
 exclusionとかそこら、押したら展開される、みたいな感じにして。位置動かしていいし"). The
-details (`MailInfo` in `web/mail-details.tsx`, a region "About this mail") list every To
-and Cc address, then "Sender" and "How fumi handled it" below. The addresses come with
-the page; the rest is read only when first opened, by the server function
-`getMailDetails` (`mailDetails` in `src/web-mail.ts`), not with the page: the page
-itself reads no routing evidence and no original. The answer is
+details (`MailInfo` in `web/mail-details.tsx`, a region "About this mail") list "From"
+(`Name <address>`) and every To and Cc address, then "How fumi handled it" and "How it
+arrived". The addresses and the outcome line come with the page and show at once, also
+when the rest cannot be read; the rest is read only when first opened, by the server
+function `getMailDetails` (`mailDetails` in `src/web-mail.ts`), not with the page: the
+page itself reads no routing evidence and no original. The answer is
 `{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
 `mail:read`), `not_found` or `unavailable` (the log has `web_mail_details_failed` with
-the error's name only); a failed read is tried again on the next opening; a second
-opening reads nothing. `MailDetails` in the same file shows the same two parts as a
-sheet over the page (a `<dialog>` from the bottom on a phone, in the middle of a wider
-window), for screens that have no room in place.
+the error's name only); a failed read says "The details could not be loaded." with a
+"Try again" button, and is tried again on the next opening too; a second opening reads
+nothing. `MailDetails` in the same file, the same parts as a sheet over the page (a
+`<dialog>` from the bottom on a phone, in the middle of a wider window), is used by no
+screen now; the mail list's details are planned to open in it.
 
-- **"Sender"** (`readMailSender` in `src/mail-read.ts`): one line each, with its icon
-  and word: "From" (`Name <address>`), "Reply-To" when the mail has one, "Envelope from"
-  (the SMTP `MAIL FROM` Cloudflare was given, from the receipt's `envelope.from`; "none,
-  as a bounce has" for an empty one or `<>`), "Sent by" (the server that handed the mail
-  to Cloudflare: its address, then its reverse DNS name or "no reverse DNS name", and
-  the name it called itself in HELO when that differs; see
+- **"How it arrived"** (`readMailSender` in `src/mail-read.ts`): one line each, with its
+  icon and word ("From" too, in the sheet): "Reply-To" when the mail has one, "Envelope
+  from" (the SMTP `MAIL FROM` Cloudflare was given, from the receipt's `envelope.from`;
+  "none, as a bounce has" for an empty one or `<>`), "Sent by" (the server that handed
+  the mail to Cloudflare: its address, then its reverse DNS name or "no reverse DNS
+  name", and the name it called itself in HELO when that differs; see
   [Authentication](#authentication)), then one line per DKIM, SPF, DMARC and ARC result:
   its result word with an icon (a check for `pass`, a mark of alarm for `fail`,
   `softfail` and `permerror`), its domain, and the DMARC policy. A last line says whose
@@ -585,7 +588,8 @@ window), for screens that have no room in place.
   Gmail's). Imported mail has neither envelope nor record: "fumi did not receive this
   mail itself, so it holds no record of its delivery." A live mail whose original cannot
   be read says so instead. At most 10 Reply-To addresses show.
-- **"How fumi handled it"**: the outcome line of the mail's row, then the
+- **"How fumi handled it"** (shown when the mail has an outcome or the read is done):
+  the outcome line of the mail's row, then the
   [handling](#handling) lines. Without `mail:routing`, and for mail no routing looked
   at, it says that fumi recorded nothing more, or that the sign-in may not see it.
 
@@ -1012,30 +1016,29 @@ those sizes; nothing in the build generates them.
 - `test/web-app.test.ts` (in `mise run test`) renders the screens inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
   escaping of the identity text and of a mail's sender, subject, recipient, preview and
-  code, one copy button for each mail with a code, the outcome line's words, which
-  icon stands for each word and which words stay on screen,
-  which of "All" and "Not notified" is marked as shown, the link of each row to its mail
-  page, the copy button lying above the row's link, the mail page's escaping, time,
-  outcome line, attachments and their download links, frame for HTML and "Text only"
-  button, and marked place,
-  and its answers for no such mail, no scope and a failed read, the mail HTML route
-  (its headers, the cleaned body, `HEAD`, the refused `Sec-Fetch-*` combinations,
-  methods, scope and sign-in, IDs that name no mail or no HTML, encoded spellings, and
-  the text it sends when the cleaner fails),
-  cache headers, the server function's header checks, also under encoded spellings of
-  its path, and no redirect to another host; the image route (the frame naming an image
-  by its key only, the image fetched by the Worker, `HEAD`, refused `Sec-Fetch-*`
-  combinations, method, scope, sign-in, and 404 for a tracker's key, an address the
-  mail does not name, another mail, an encoded path and the address in a query); and the
-  attached-image route (the frame naming the part by its index, its headers, `HEAD`, a
-  part declared as another image type served as its own, refused `Sec-Fetch-*`
-  combinations, method, scope, sign-in, and 404 for bytes that are no image, a part
-  without `Content-ID`, an unknown part, a mail that does not exist and an encoded
-  path); and the download route (the page's links, the bytes and headers, a file
-  without a name, `HEAD`, refused `Sec-Fetch-*` combinations, the `303` for a link
-  followed from elsewhere, method, scope, sign-in,
-  and 404 for a body text part, an unknown part, `00`, a mail that does not exist and
-  an encoded path).
+  code, one copy button for each mail with a code, the outcome line's words, which icon
+  stands for each word and which words stay on screen, which of "All" and "Not notified"
+  is marked as shown, the link of each row to its mail page, the copy button lying above
+  the row's link, the mail page's escaping, time, its sender's folded details button and
+  that the outcome line and the addresses are not on the page until it is tapped,
+  attachments and their download links, frame for HTML and "Text only" button, and
+  marked place, and its answers for no such mail, no scope and a failed read, the mail
+  HTML route (its headers, the cleaned body, `HEAD`, the refused `Sec-Fetch-*`
+  combinations, methods, scope and sign-in, IDs that name no mail or no HTML, encoded
+  spellings, and the text it sends when the cleaner fails), cache headers, the server
+  function's header checks, also under encoded spellings of its path, and no redirect to
+  another host; the image route (the frame naming an image by its key only, the image
+  fetched by the Worker, `HEAD`, refused `Sec-Fetch-*` combinations, method, scope,
+  sign-in, and 404 for a tracker's key, an address the mail does not name, another mail,
+  an encoded path and the address in a query); and the attached-image route (the frame
+  naming the part by its index, its headers, `HEAD`, a part declared as another image
+  type served as its own, refused `Sec-Fetch-*` combinations, method, scope, sign-in,
+  and 404 for bytes that are no image, a part without `Content-ID`, an unknown part, a
+  mail that does not exist and an encoded path); and the download route (the page's
+  links, the bytes and headers, a file without a name, `HEAD`, refused `Sec-Fetch-*`
+  combinations, the `303` for a link followed from elsewhere, method, scope, sign-in,
+  and 404 for a body text part, an unknown part, `00`, a mail that does not exist and an
+  encoded path).
 - `test/mail-download.test.ts` checks the saved file's name (separators, controls,
   direction marks, lone surrogates, joiners, leading dots, empty names, the length in
   bytes, the extension, and the longest name the extractor keeps), its

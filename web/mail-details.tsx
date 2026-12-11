@@ -8,10 +8,10 @@ import CircleCheck from "lucide-react/icons/circle-check";
 import CircleMinus from "lucide-react/icons/circle-minus";
 import LoaderCircle from "lucide-react/icons/loader-circle";
 import Mail from "lucide-react/icons/mail";
-import Users from "lucide-react/icons/users";
 import Reply from "lucide-react/icons/reply";
 import Server from "lucide-react/icons/server";
 import ShieldCheck from "lucide-react/icons/shield-check";
+import Users from "lucide-react/icons/users";
 import X from "lucide-react/icons/x";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MailAuth, MailDetailsResult, MailSender } from "../src/web-context.ts";
@@ -21,9 +21,10 @@ import { getMailDetails } from "./mail.ts";
 export type DetailsKind = "sender" | "handling";
 
 /**
- * What a mail's details sheet shows, and `show`, which opens it on what was tapped. The
- * details are read when first opened, once for each mail; a failed read is tried again
- * on the next opening.
+ * What a mail's details show, and `show`, which opens them on what was tapped (the mail
+ * page opens all of them in place, so its kind is always "sender"). The details are read
+ * when first opened, once for each mail; a failed read is tried again on the next
+ * opening, or on `show` while open.
  */
 export function useMailDetails(id: string) {
   const [open, setOpen] = useState<DetailsKind | null>(null);
@@ -110,65 +111,87 @@ export function MailDetails(props: {
 }
 
 /**
- * A mail's metadata, opened in place below its sender by a tap on the sender: whom it was
- * sent to, who sent it and how it arrived, and how fumi handled it. The addresses and the
- * outcome come with the page; the rest is read when first opened.
+ * A mail's metadata, opened in place below its sender by a tap on the sender: its
+ * addresses, how fumi handled it, and how it arrived. The addresses and the outcome come
+ * with the page and show at once; the rest is read when first opened.
  */
 export function MailInfo(props: {
   id: string;
   state: ReturnType<typeof useMailDetails>;
+  from: MailSender["from"];
   to: string[];
   cc: string[];
   /** The outcome as the list shows it, or null when fumi recorded none. */
   outcome: ReactNode;
 }) {
-  const { details } = props.state;
+  const { details, show } = props.state;
+  const ready = details?.status === "ready" ? details : null;
   return (
     <section
       id={props.id}
       aria-label="About this mail"
       className="mt-2 flex flex-col gap-5 rounded-xl border border-line px-4 py-4"
     >
-      {props.to.length > 0 || props.cc.length > 0 ? (
-        <dl className={ROWS}>
-          {props.to.length > 0 ? (
-            <Row icon={Mail} word="To">
-              {props.to.join(", ")}
-            </Row>
-          ) : null}
-          {props.cc.length > 0 ? (
-            <Row icon={Users} word="Cc">
-              {props.cc.join(", ")}
-            </Row>
-          ) : null}
-        </dl>
+      <dl className={ROWS}>
+        <Row icon={AtSign} word="From">
+          {named(props.from)}
+        </Row>
+        {props.to.length > 0 ? (
+          <Row icon={Mail} word="To">
+            {props.to.join(", ")}
+          </Row>
+        ) : null}
+        {props.cc.length > 0 ? (
+          <Row icon={Users} word="Cc">
+            {props.cc.join(", ")}
+          </Row>
+        ) : null}
+      </dl>
+      {props.outcome || ready ? (
+        <div>
+          <h2 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h2>
+          {props.outcome ? <p className="mb-3 flex min-w-0 text-[14px]">{props.outcome}</p> : null}
+          {ready ? <Content kind="handling" details={ready} /> : null}
+        </div>
       ) : null}
-      {details?.status === "ready" ? (
-        <>
-          <div>
-            <h2 className="mb-3 text-[13px] font-semibold text-muted">Sender</h2>
-            <Sender sender={details.sender} />
-          </div>
-          <div>
-            <h2 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h2>
-            {props.outcome ? <p className="mb-3 text-[14px]">{props.outcome}</p> : null}
-            <Content kind="handling" details={details} />
-          </div>
-        </>
+      {ready ? (
+        <div>
+          <h2 className="mb-3 text-[13px] font-semibold text-muted">How it arrived</h2>
+          <Sender sender={ready.sender} withFrom={false} />
+        </div>
       ) : (
         // Loading, or why the rest could not be shown.
-        <Content kind="sender" details={details} />
+        <Content kind="sender" details={details} retry={() => show("sender")} />
       )}
     </section>
   );
 }
 
-function Content({ kind, details }: { kind: DetailsKind; details: MailDetailsResult | null }) {
+function Content(props: {
+  kind: DetailsKind;
+  details: MailDetailsResult | null;
+  /** Reads again in place; without it, closing and opening again does. */
+  retry?: () => void;
+}) {
+  const { kind, details, retry } = props;
   if (details === null)
     return (
       <p className="flex justify-center py-6 text-muted">
         <LoaderCircle aria-hidden="true" size={22} strokeWidth={1.8} className="animate-spin" />
         <span className="sr-only">Loading</span>
+      </p>
+    );
+  if (details.status === "unavailable" && retry)
+    return (
+      <p className="flex items-center gap-3 text-sm text-muted">
+        The details could not be loaded.
+        <button
+          type="button"
+          onClick={retry}
+          className="-my-2 flex h-11 items-center rounded-full px-3 font-medium text-accent hover:bg-hover"
+        >
+          Try again
+        </button>
       </p>
     );
   if (details.status !== "ready")
@@ -201,14 +224,16 @@ const named = (from: MailSender["from"]) =>
       : (from.name ?? from.address ?? "Unknown");
 
 /** Who sent the mail: the header fields, the envelope, the server and Cloudflare's verdict. */
-function Sender({ sender }: { sender: MailSender }) {
+function Sender({ sender, withFrom = true }: { sender: MailSender; withFrom?: boolean }) {
   const { auth } = sender;
   return (
     <>
       <dl className={ROWS}>
-        <Row icon={AtSign} word="From">
-          {named(sender.from)}
-        </Row>
+        {withFrom ? (
+          <Row icon={AtSign} word="From">
+            {named(sender.from)}
+          </Row>
+        ) : null}
         {sender.replyTo.length > 0 ? (
           <Row icon={Reply} word="Reply-To">
             {sender.replyTo.join(", ")}

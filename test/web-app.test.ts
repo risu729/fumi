@@ -486,7 +486,7 @@ describe("web client", () => {
     for (const shown of [
       // Character references stay as the page wrote them.
       "Subject &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;",
-      "About this mail, from Sender &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;11 Dec 2026, 06:30",
+      "Sender &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, about this mail11 Dec 2026, 06:30",
       "L-236213",
       "First line.\n  An indented line &quot;&gt;&lt;img",
       "https://example.invalid/a?b=1&amp;c=2",
@@ -496,7 +496,7 @@ describe("web client", () => {
     // The addresses and the outcome are folded behind the sender until it is tapped.
     expect(said).not.toContain("Not notified");
     expect(said).not.toContain("@example.invalid");
-    expect(text).toMatch(/<button type="button" aria-expanded="false" aria-controls="[^"]+"/);
+    expect(text).toContain('<button type="button" aria-expanded="false" title="About this mail"');
     // The copy button lies above the row's link on the list; here it is the same part.
     expect(text).toMatch(
       /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,

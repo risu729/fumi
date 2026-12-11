@@ -858,7 +858,7 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-0", name);
   // The page says who sent it and its text as the mail wrote it; the rest of what is known
   // about the mail is folded behind the sender (the owner, 2026-12-11 17:13 UTC).
-  const about = page.getByRole("button", { name: "About this mail, from Example Code Host" });
+  const about = page.getByRole("button", { name: /^Example Code Host ?, about this mail$/ });
   await about.waitFor();
   assert.equal(await about.getAttribute("aria-expanded"), "false", name);
   assert.equal(await page.getByText("codehost@example.invalid").count(), 0, name);
@@ -870,17 +870,48 @@ async function visit(size, colorScheme) {
     (await part.locator("dt, dd").allTextContents()).map((text) =>
       text.replace(/\d{1,2} \w{3} \d{4}, \d\d:\d\d$/, "<time>"),
     );
+  const target = await about.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44, `${name} ${JSON.stringify(target)}`);
+  // A read that fails says so in place, with what came with the page above it, and a tap
+  // on "Try again" reads again.
+  await page.route("**/api/web/fn/**", (route) => route.abort());
   await about.click();
   const info = page.getByRole("region", { name: "About this mail" });
-  await info.getByText("Envelope from").waitFor();
+  await info.getByText("The details could not be loaded.").waitFor();
   assert.equal(await about.getAttribute("aria-expanded"), "true", name);
+  assert.equal(
+    await info.locator("p:has(span[title='Notified'])").textContent(),
+    "Notified security · rule Device sign-in",
+    name,
+  );
+  await page.unroute("**/api/web/fn/**");
+  // The refused read is the only problem so far.
+  assert.ok(
+    problems.every(
+      (entry) =>
+        entry.startsWith("failed: ") ||
+        entry === "console: Failed to load resource: net::ERR_FAILED",
+    ),
+    `${name} ${JSON.stringify(problems)}`,
+  );
+  problems.length = 0;
+  await info.getByRole("button", { name: "Try again" }).click();
+  await info.getByText("Envelope from").waitFor();
   assert.deepEqual(
     await facts(info),
     [
-      "To",
-      "codehost@example.invalid",
       "From",
       "Example Code Host <sender@example.invalid>",
+      "To",
+      "codehost@example.invalid",
+      "Rule",
+      'Device sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
+      "Classifier",
+      "review · security · urgent · action requiredcurrent policy · claude-synthetic-model · <time>",
+      "Notification",
+      "accepted · security<time>",
+      "Routing",
+      "done · revision 1<time>",
       "Envelope from",
       "bounce@codehost.exampleThe address the sending server gave for replies about delivery",
       "Sent by",
@@ -893,14 +924,6 @@ async function visit(size, colorScheme) {
       "passcodehost.example",
       "ARC",
       "none",
-      "Rule",
-      'Device sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
-      "Classifier",
-      "review · security · urgent · action requiredcurrent policy · claude-synthetic-model · <time>",
-      "Notification",
-      "accepted · security<time>",
-      "Routing",
-      "done · revision 1<time>",
     ],
     name,
   );
@@ -993,15 +1016,22 @@ async function visit(size, colorScheme) {
   assert.equal(await page.title(), "【約定のお知らせ】国内株式 · fumi", name);
   assert.equal(await page.evaluate(() => window.pwnedBy), undefined, name);
   // Its Cc address is among the details its sender opens.
-  await page.getByRole("button", { name: "About this mail, from サンプル証券" }).click();
+  await page.getByRole("button", { name: /^サンプル証券 ?, about this mail$/ }).click();
   const ccInfo = page.getByRole("region", { name: "About this mail" });
   await ccInfo.getByText("family@example.invalid").waitFor();
   assert.deepEqual(
-    (await facts(ccInfo)).slice(0, 4),
-    ["To", "sample-sec@example.invalid", "Cc", "family@example.invalid"],
+    (await facts(ccInfo)).slice(0, 6),
+    [
+      "From",
+      "サンプル証券 <sender@example.invalid>",
+      "To",
+      "sample-sec@example.invalid",
+      "Cc",
+      "family@example.invalid",
+    ],
     name,
   );
-  await page.getByRole("button", { name: "About this mail, from サンプル証券" }).click();
+  await page.getByRole("button", { name: /^サンプル証券 ?, about this mail$/ }).click();
   await ccInfo.waitFor({ state: "detached" });
   // The attachments are tiles: each image whole, as fumi serves it, and a file icon with
   // its extension for the rest.
@@ -1136,8 +1166,10 @@ async function visit(size, colorScheme) {
   // mail says so.
   await page.reload();
   await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
-  // PDF.js has read the PDF before the page is left, which would end its requests.
+  // PDF.js has read the PDF, and the character maps its text asks for, before the page is
+  // left, which would end their requests.
   await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).waitFor();
+  await page.waitForLoadState("networkidle");
   await page.goto(`${access.origin}/m/mail_synthetic-none`);
   await page.getByText("There is no such mail.").waitFor();
   await page.getByRole("link", { name: "Back to the mail list" }).click();
