@@ -1,14 +1,15 @@
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
+import ChevronDown from "lucide-react/icons/chevron-down";
 import Download from "lucide-react/icons/download";
 import FileIcon from "lucide-react/icons/file";
 import FileText from "lucide-react/icons/file-text";
 import X from "lucide-react/icons/x";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
-import { Code, Glyph, Outcome, To } from "../mail-parts.tsx";
+import { Code, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
-import { MailDetails, useMailDetails } from "../mail-details.tsx";
+import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
 import { getConversation, getMail } from "../mail.ts";
 import { Shell } from "../shell.tsx";
@@ -100,11 +101,11 @@ type Loaded = Extract<Awaited<ReturnType<typeof getMail>>, { status: "ready" }>;
 /** One mail. Every text here is the sender's: React writes it as text only. */
 function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; timeZone: string }) {
   const received = receivedTime(mail.receivedAt, now, timeZone);
-  const first = mail.to[0];
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
-  // The details a tap on the sender or on the outcome opens over the page.
+  // The metadata a tap on the sender opens in place (the owner, 2026-12-11 17:13 UTC).
   const details = useMailDetails(mail.id);
+  const infoId = useId();
   const sender = mail.from?.name ?? mail.from?.address ?? "Unknown sender";
   return (
     <main>
@@ -113,18 +114,22 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
         <p className="mt-2 flex items-center justify-between gap-3">
           <button
             type="button"
-            aria-haspopup="dialog"
-            title="About the sender"
-            onClick={() => details.show("sender")}
-            className="-ml-2 flex min-h-11 min-w-11 items-center rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
+            aria-expanded={details.open !== null}
+            aria-controls={details.open === null ? undefined : infoId}
+            title="About this mail"
+            onClick={() => (details.open === null ? details.show("sender") : details.close())}
+            className="-ml-2 flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
           >
             <span>
-              <span className="sr-only">About the sender </span>
               <span className="text-[15px] font-semibold">{sender}</span>
-              {mail.from?.name && mail.from.address ? (
-                <span className="text-sm text-muted">{` ${mail.from.address}`}</span>
-              ) : null}
+              <span className="sr-only">, about this mail</span>
             </span>
+            <ChevronDown
+              aria-hidden="true"
+              size={16}
+              strokeWidth={2}
+              className={`shrink-0 text-muted transition-transform ${details.open === null ? "" : "rotate-180"}`}
+            />
           </button>
           {received && mail.receivedAt ? (
             <time
@@ -135,26 +140,17 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             </time>
           ) : null}
         </p>
+        {details.open === null ? null : (
+          <MailInfo
+            id={infoId}
+            state={details}
+            from={mail.from}
+            to={mail.to}
+            cc={mail.cc}
+            outcome={mail.outcome ? <Outcome outcome={mail.outcome} /> : null}
+          />
+        )}
         {mail.code ? <Code code={mail.code} /> : null}
-        {mail.outcome || first !== undefined ? (
-          <p className="flex items-center gap-3 text-[13px] text-muted">
-            {mail.outcome ? (
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                title="How fumi handled it"
-                onClick={() => details.show("handling")}
-                className="-ml-2 flex min-h-11 min-w-11 items-center rounded-lg px-2 text-left hover:bg-hover"
-              >
-                <span className="sr-only">How fumi handled it: </span>
-                <Outcome outcome={mail.outcome} />
-              </button>
-            ) : null}
-            {first === undefined ? null : (
-              <To address={first} others={mail.to.length - 1 + mail.cc.length} />
-            )}
-          </p>
-        ) : null}
         {mail.html ? (
           <button
             type="button"
@@ -171,21 +167,6 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
         // A new mail starts with its own tiles and frees the PDFs of the one before.
         <Attachments key={mail.id} files={mail.attachments} />
       ) : null}
-      <MailDetails
-        state={details}
-        heading={{
-          sender: {
-            title: sender,
-            label: "About the sender",
-            sub: mail.from?.name ? mail.from.address : null,
-          },
-          handling: {
-            title: "How fumi handled it",
-            label: "How fumi handled it",
-            sub: mail.outcome ? <Outcome outcome={mail.outcome} /> : null,
-          },
-        }}
-      />
     </main>
   );
 }

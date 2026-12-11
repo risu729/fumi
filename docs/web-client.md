@@ -419,9 +419,9 @@ downloaded there yet. Sending and replying are part C.
 ## Mail page
 
 `/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`, `web/routes/m.$id.tsx`):
-its subject, the sender's name and address, the full time, the verification code with
-its copy button, the outcome line of its row with the first To address and how many
-further To and Cc addresses there are, the body (its
+its subject, the sender's name (its address when it has none), which opens the
+[details](#details), the full time, the verification code with its copy button, the
+body (its
 [HTML](#mail-html) in a frame, or
 its text), and the attachments' names and sizes, each a link that downloads it. The
 window's title is the subject. The
@@ -548,40 +548,48 @@ outcome.
 
 ### Details
 
-The sender's name and the outcome line in the mail's header are buttons (at least 44 px
-each way) that open details over the page. The owner asked for such details behind a
-tap rather than on the page, a tap on the sender showing the signatures, the envelope
-sender and the real sending server, and for no policy IDs (2026-12-11 16:05 UTC:
+Everything else known about a mail is folded behind its sender's name: the name is a
+button (at least 44 px each way, with a chevron that turns when open) that opens the
+details in place below it, and a second tap folds them. The owner first asked for such
+details behind a tap rather than on the page, a tap on the sender showing the
+signatures, the envelope sender and the real sending server, and for no policy IDs
+(2026-12-11 16:05 UTC:
 "policyはIDじゃなくていい。あとこういう詳細情報はアイコンを押せば出るようにしたらいい",
-"送信元とか押したら署名とかが表示されるように、あとenvelope fromとか実際の送信元とか").
-They open as a sheet from the bottom on a phone and
-a box in the middle of a wider window (`web/mail-details.tsx`, a `<dialog>` that
-Escape, the back gesture, its close button and, where the browser knows `closedby`, a
-tap beside it close). They are read
-only when first opened, by the server function `getMailDetails` (`mailDetails` in
-`src/web-mail.ts`), not with the page: the page itself reads no routing evidence and no
-original. The answer is `{ status: "ready", sender, handling, now, timeZone }`, or
-`not_allowed` (no `mail:read`), `not_found` or `unavailable` (the log has
-`web_mail_details_failed` with the error's name only); a failed read is tried again on
-the next opening; a second opening reads nothing.
+"送信元とか押したら署名とかが表示されるように、あとenvelope fromとか実際の送信元とか"),
+then for all of the mail's metadata, the outcome line and the owners' results too,
+folded and opened by a tap, free to move (2026-12-11 17:13 UTC:
+"DKIMとか詳細情報上に出てるの邪魔だから、ownerとか含めメタデータ、送信元とかpolicy
+exclusionとかそこら、押したら展開される、みたいな感じにして。位置動かしていいし"). The
+details (`MailInfo` in `web/mail-details.tsx`, a region "About this mail") list "From"
+(`Name <address>`) and every To and Cc address, then "How fumi handled it" and "How it
+arrived". The addresses and the outcome line come with the page and show at once, also
+when the rest cannot be read; the rest is read only when first opened, by the server
+function `getMailDetails` (`mailDetails` in `src/web-mail.ts`), not with the page: the
+page itself reads no routing evidence and no original. The answer is
+`{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
+`mail:read`), `not_found` or `unavailable` (the log has `web_mail_details_failed` with
+the error's name only); a failed read says "The details could not be loaded." with a
+"Try again" button, and is tried again on the next opening too; a second opening reads
+nothing. `MailDetails` in the same file, the same parts as a sheet over the page (a
+`<dialog>` from the bottom on a phone, in the middle of a wider window), is used by no
+screen now; the mail list's details are planned to open in it.
 
-- **"About the sender"** (`readMailSender` in `src/mail-read.ts`): the sheet's title is
-  the sender's name, then one line each, with its icon and word: "From"
-  (`Name <address>`), "Reply-To" when the mail has one, "Envelope from" (the SMTP
-  `MAIL FROM` Cloudflare was given, from the receipt's `envelope.from`; "none, as a
-  bounce has" for an empty one or `<>`), "Sent by" (the server that handed the mail to
-  Cloudflare: its address, then its reverse DNS name or "no reverse DNS name", and the
-  name it called itself in HELO when that differs; see
-  [Authentication](#authentication)),
-  then one line per DKIM, SPF, DMARC and ARC result: its result word with an icon (a
-  check for `pass`, a mark of alarm for `fail`, `softfail` and `permerror`), its domain,
-  and the DMARC policy. A last line says whose record it is: "Cloudflare's record at
-  receipt.", or, for mail Gmail forwarded, that it is of the delivery Gmail forwarded
-  (the envelope sender and the server are then Gmail's). Imported mail has neither
-  envelope nor record: "fumi did not receive this mail itself, so it holds no record of
-  its delivery." A live mail whose original cannot be read says so instead. At most 10
-  Reply-To addresses show.
-- **"How fumi handled it"**: the outcome line again under the title, then the
+- **"How it arrived"** (`readMailSender` in `src/mail-read.ts`): one line each, with its
+  icon and word ("From" too, in the sheet): "Reply-To" when the mail has one, "Envelope
+  from" (the SMTP `MAIL FROM` Cloudflare was given, from the receipt's `envelope.from`;
+  "none, as a bounce has" for an empty one or `<>`), "Sent by" (the server that handed
+  the mail to Cloudflare: its address, then its reverse DNS name or "no reverse DNS
+  name", and the name it called itself in HELO when that differs; see
+  [Authentication](#authentication)), then one line per DKIM, SPF, DMARC and ARC result:
+  its result word with an icon (a check for `pass`, a mark of alarm for `fail`,
+  `softfail` and `permerror`), its domain, and the DMARC policy. A last line says whose
+  record it is: "Cloudflare's record at receipt.", or, for mail Gmail forwarded, that it
+  is of the delivery Gmail forwarded (the envelope sender and the server are then
+  Gmail's). Imported mail has neither envelope nor record: "fumi did not receive this
+  mail itself, so it holds no record of its delivery." A live mail whose original cannot
+  be read says so instead. At most 10 Reply-To addresses show.
+- **"How fumi handled it"** (shown when the mail has an outcome or the read is done):
+  the outcome line of the mail's row, then the
   [handling](#handling) lines. Without `mail:routing`, and for mail no routing looked
   at, it says that fumi recorded nothing more, or that the sign-in may not see it.
 
@@ -1008,30 +1016,29 @@ those sizes; nothing in the build generates them.
 - `test/web-app.test.ts` (in `mise run test`) renders the screens inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
   escaping of the identity text and of a mail's sender, subject, recipient, preview and
-  code, one copy button for each mail with a code, the outcome line's words, which
-  icon stands for each word and which words stay on screen,
-  which of "All" and "Not notified" is marked as shown, the link of each row to its mail
-  page, the copy button lying above the row's link, the mail page's escaping, time,
-  outcome line, attachments and their download links, frame for HTML and "Text only"
-  button, and marked place,
-  and its answers for no such mail, no scope and a failed read, the mail HTML route
-  (its headers, the cleaned body, `HEAD`, the refused `Sec-Fetch-*` combinations,
-  methods, scope and sign-in, IDs that name no mail or no HTML, encoded spellings, and
-  the text it sends when the cleaner fails),
-  cache headers, the server function's header checks, also under encoded spellings of
-  its path, and no redirect to another host; the image route (the frame naming an image
-  by its key only, the image fetched by the Worker, `HEAD`, refused `Sec-Fetch-*`
-  combinations, method, scope, sign-in, and 404 for a tracker's key, an address the
-  mail does not name, another mail, an encoded path and the address in a query); and the
-  attached-image route (the frame naming the part by its index, its headers, `HEAD`, a
-  part declared as another image type served as its own, refused `Sec-Fetch-*`
-  combinations, method, scope, sign-in, and 404 for bytes that are no image, a part
-  without `Content-ID`, an unknown part, a mail that does not exist and an encoded
-  path); and the download route (the page's links, the bytes and headers, a file
-  without a name, `HEAD`, refused `Sec-Fetch-*` combinations, the `303` for a link
-  followed from elsewhere, method, scope, sign-in,
-  and 404 for a body text part, an unknown part, `00`, a mail that does not exist and
-  an encoded path).
+  code, one copy button for each mail with a code, the outcome line's words, which icon
+  stands for each word and which words stay on screen, which of "All" and "Not notified"
+  is marked as shown, the link of each row to its mail page, the copy button lying above
+  the row's link, the mail page's escaping, time, its sender's folded details button and
+  that the outcome line and the addresses are not on the page until it is tapped,
+  attachments and their download links, frame for HTML and "Text only" button, and
+  marked place, and its answers for no such mail, no scope and a failed read, the mail
+  HTML route (its headers, the cleaned body, `HEAD`, the refused `Sec-Fetch-*`
+  combinations, methods, scope and sign-in, IDs that name no mail or no HTML, encoded
+  spellings, and the text it sends when the cleaner fails), cache headers, the server
+  function's header checks, also under encoded spellings of its path, and no redirect to
+  another host; the image route (the frame naming an image by its key only, the image
+  fetched by the Worker, `HEAD`, refused `Sec-Fetch-*` combinations, method, scope,
+  sign-in, and 404 for a tracker's key, an address the mail does not name, another mail,
+  an encoded path and the address in a query); and the attached-image route (the frame
+  naming the part by its index, its headers, `HEAD`, a part declared as another image
+  type served as its own, refused `Sec-Fetch-*` combinations, method, scope, sign-in,
+  and 404 for bytes that are no image, a part without `Content-ID`, an unknown part, a
+  mail that does not exist and an encoded path); and the download route (the page's
+  links, the bytes and headers, a file without a name, `HEAD`, refused `Sec-Fetch-*`
+  combinations, the `303` for a link followed from elsewhere, method, scope, sign-in,
+  and 404 for a body text part, an unknown part, `00`, a mail that does not exist and an
+  encoded path).
 - `test/mail-download.test.ts` checks the saved file's name (separators, controls,
   direction marks, lone surrogates, joiners, leading dots, empty names, the length in
   bytes, the extension, and the longest name the extractor keeps), its
@@ -1105,38 +1112,41 @@ those sizes; nothing in the build generates them.
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50 rows
   of 57, the outcome line of nine rows and the words that stay on screen, that the copy
-  button puts the code on the clipboard and says so, that each header control is a
-  44 px target, the "Not notified" list (its first rows, its older rows read by
-  scrolling, still narrowed, and back to "All"), older rows read by scrolling to the end
-  of all 57, a mail opened far down and the return by the back arrow and by the
-  browser's Back to the same rows at the same place, a list opened at an older position
-  reading newer rows above without moving the rows on screen, a `before` that is not
-  text, that mail arriving while the list is open shows on top when the window comes
-  back to the front and leaves again, that the rows stay when that read fails, and
-  the message and "Try again" when "Refresh" fails. On search it checks the list's link
-  to it, the hint of an empty search, a search typed in the box (its address, two rows
-  of live and imported mail, the marked words, the "Imported" icon, the marked place),
-  Japanese words, a search of headers alone, a search that is too short, and results
-  rendered from the address alone opening their mail. On the mail page it checks that a
-  click on a row's last line opens it, the outcome line, the body, the copy button, the
-  marked place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
-  height, its link opening outside the frame, its logo loaded through fumi from a
-  stand-in image host, its attached stamp image (`cid:`) drawn from the mail, its
-  tracking image gone and never asked for, the title and the page variable its script
-  would have changed, "Text only" and back, its Cc count, its attachments, and a tap on
-  one saving it under its Japanese name with its bytes while the page stays), a reload,
-  an ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element
-  and attribute the browser parses in the frame is on the allow-list, its only links are
-  the allowed ones, its images come only from `data:`, fumi's image route or its
-  attached raster part (not its SVG part), nothing in it runs, the Worker asked for
-  exactly its ten public remote images and none of its tracking ones, and its only
-  reported problems are the policy's refusals of its style sheet's remote image. On the
-  settings screen it checks that a device stored meanwhile shows when the screen is
-  opened again, that the test button then reaches the push service's stand-in, and that
-  an action updates the count. Nothing in `mise run ci` covers the checks of this
-  paragraph. The task fails on a script error, a policy violation, a failed request or
-  sideways scrolling. It is not part of `mise run ci`: it needs a Chromium
-  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  button puts the code on the clipboard and says so, that each header control is a 44 px
+  target, the "Not notified" list (its first rows, its older rows read by scrolling,
+  still narrowed, and back to "All"), older rows read by scrolling to the end of all 57,
+  a mail opened far down and the return by the back arrow and by the browser's Back to
+  the same rows at the same place, a list opened at an older position reading newer rows
+  above without moving the rows on screen, a `before` that is not text, that mail
+  arriving while the list is open shows on top when the window comes back to the front
+  and leaves again, that the rows stay when that read fails, and the message and "Try
+  again" when "Refresh" fails. On search it checks the list's link to it, the hint of an
+  empty search, a search typed in the box (its address, two rows of live and imported
+  mail, the marked words, the "Imported" icon, the marked place), Japanese words, a
+  search of headers alone, a search that is too short, and results rendered from the
+  address alone opening their mail. On the mail page it checks that a click on a row's
+  last line opens it, that only the subject, the sender's name, the time and the code
+  show until the sender is tapped, the details it opens in place (To, sender,
+  Cloudflare's verdict, the rule's label, classifier, notification and job, no policy
+  hash) and folds again without a second read, the body, the copy button, the marked
+  place, the back arrow, a mail in HTML only (its frame, fitted to the mail's height,
+  its link opening outside the frame, its logo loaded through fumi from a stand-in image
+  host, its attached stamp image (`cid:`) drawn from the mail, its tracking image gone
+  and never asked for, the title and the page variable its script would have changed,
+  "Text only" and back, its Cc address in the details, its attachments, and a tap on one
+  saving it under its Japanese name with its bytes while the page stays), a reload, an
+  ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
+  attribute the browser parses in the frame is on the allow-list, its only links are the
+  allowed ones, its images come only from `data:`, fumi's image route or its attached
+  raster part (not its SVG part), nothing in it runs, the Worker asked for exactly its
+  ten public remote images and none of its tracking ones, and its only reported problems
+  are the policy's refusals of its style sheet's remote image. On the settings screen it
+  checks that a device stored meanwhile shows when the screen is opened again, that the
+  test button then reaches the push service's stand-in, and that an action updates the
+  count. Nothing in `mise run ci` covers the checks of this paragraph. The task fails on
+  a script error, a policy violation, a failed request or sideways scrolling. It is not
+  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.
