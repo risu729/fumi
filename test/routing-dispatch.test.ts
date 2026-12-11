@@ -109,6 +109,23 @@ async function withOwner<T extends Artifact>(
   ];
   return config;
 }
+/** Rewrite withOwner's adoption in the shape of ADR 0015: the owner named once by its
+ * binding reference, its version and fields read from its pinned manifest. */
+function named(config: Artifact, ref = "owner"): Artifact {
+  const rules = JSON.parse(config.routing.configJson) as {
+    adoptions: { pluginId: string; priority: number; enabled: boolean }[];
+  };
+  rules.adoptions = rules.adoptions.map(({ pluginId, priority, enabled }) => ({
+    pluginId,
+    ref,
+    priority,
+    enabled,
+  }));
+  config.routing.configJson = JSON.stringify(rules);
+  config.routing.manifests = config.routing.manifests.map(({ json }) => ({ json }));
+  config.owners = [];
+  return config;
+}
 /** A source received at the test clock: an owner lane open 15 minutes after receipt is
  * a failure (ADR 0014), and the default receipt time is long past. */
 const atClock = () => ({ receivedAt: new Date(clock).toISOString() });
@@ -496,6 +513,113 @@ describe("durable routing dispatch in workerd", () => {
     expect(owner.requests).toHaveLength(1);
     expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
   });
+  it("offers an owner named once what its pinned manifest asks for, through its ref (ADR 0015)", async () => {
+    const config = named(await withOwner(artifact(), ["subject", "envelope"]));
+    config.destination = null;
+    await configure(config);
+    const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    expect(loaded?.owners).toEqual([
+      {
+        handlerRef: "synthetic-owner",
+        adapter: rpcAdapter("owner"),
+        offerFields: ["subject", "envelope"],
+      },
+    ]);
+    expect(loaded?.adoptions[0]).toMatchObject({ version: "1.0.0", ref: "owner" });
+    await source();
+    const owner = service();
+    const run = runtime({ owner: owner.binding });
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(1);
+    expect(Object.keys(owner.requests[0]!.input).toSorted()).toEqual(["envelope", "subject"]);
+    expect(owner.requests[0]).toMatchObject({
+      pluginId: "synthetic-owner",
+      manifestVersion: "1.0.0",
+      manifestSha256: await dispatchDigest(config.routing.manifests[0]!.json),
+    });
+    expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
+      ["owner:synthetic-owner", "handled"],
+    ]);
+    // A new pinned manifest is the new grant: no other place lists the fields.
+    config.revision = 2;
+    named(await withOwner(config, ["subject"], "2.0.0"));
+    await configure(config);
+    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners[0]?.offerFields).toEqual([
+      "subject",
+    ]);
+  });
+  it("refuses a listed owner for an owner named once and derives none while it is disabled", async () => {
+    const listed = named(await withOwner(artifact()));
+    listed.destination = null;
+    listed.owners = [
+      { handlerRef: "synthetic-owner", adapter: rpcAdapter("owner"), offerFields: ["subject"] },
+    ];
+    await configure(listed);
+    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    const disabled = named(await withOwner(artifact()));
+    disabled.destination = null;
+    disabled.routing.configJson = disabled.routing.configJson.replace(
+      '"enabled":true',
+      '"enabled":false',
+    );
+    await configure(disabled);
+    const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    expect(loaded?.owners).toEqual([]);
+    expect(loaded?.adoptions[0]?.enabled).toBe(false);
+    // A legacy adoption whose handler reference is the named owner's plugin ID would
+    // resolve to the same owner entry, so one binding would serve both plugins.
+    const mixed = named(await withOwner(artifact()));
+    mixed.destination = null;
+    const second = JSON.stringify({
+      ...(JSON.parse(mixed.routing.manifests[0]!.json) as object),
+      pluginId: "second-owner",
+    });
+    const rules = JSON.parse(mixed.routing.configJson) as { adoptions: unknown[] };
+    rules.adoptions.push({
+      pluginId: "second-owner",
+      origin: "https://owner.example.com",
+      version: "1.0.0",
+      manifestSha256: await dispatchDigest(second),
+      enabled: true,
+      priority: 2,
+      inputFields: ["subject"],
+      offerInputFields: ["subject"],
+      capabilities: ["offer"],
+      handlerRef: "synthetic-owner",
+      timeoutMs: 5000,
+      onFailure: "hold",
+    });
+    mixed.routing.configJson = JSON.stringify(rules);
+    mixed.routing.manifests.push({
+      json: second,
+      authenticatedOrigin: "https://owner.example.com",
+    });
+    mixed.owners = [
+      { handlerRef: "synthetic-owner", adapter: rpcAdapter("other"), offerFields: ["subject"] },
+    ];
+    await configure(mixed);
+    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    // With its own handler reference the legacy adoption sits beside the named owner.
+    rules.adoptions[1] = { ...(rules.adoptions[1] as object), handlerRef: "second-owner" };
+    mixed.routing.configJson = JSON.stringify(rules);
+    mixed.owners = [
+      { handlerRef: "second-owner", adapter: rpcAdapter("other"), offerFields: ["subject"] },
+    ];
+    await configure(mixed);
+    expect(
+      (await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners.map((owner) => [
+        owner.handlerRef,
+        owner.adapter.serviceRef,
+      ]),
+    ).toEqual([
+      ["second-owner", "other"],
+      ["synthetic-owner", "owner"],
+    ]);
+    // A disabled owner named once still needs its manifest.
+    disabled.routing.manifests = [];
+    await configure(disabled);
+    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+  });
   it("maps a named native RPC owner by its serviceRef and binding index", async () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
@@ -551,7 +675,7 @@ describe("durable routing dispatch in workerd", () => {
       await configure(config);
       await source(1, atClock());
       const legacy = service("retryable_error"),
-        named = service("handled");
+        bound = service("handled");
       const base = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
       const run: RoutingDispatchRuntime = { now: () => clock };
       await repairRoutingDispatch(
@@ -573,14 +697,14 @@ describe("durable routing dispatch in workerd", () => {
         ROUTING_RPC_OWNERS: JSON.stringify([
           { ref: "synthetic-a", identity: JSON.stringify([worker, "Offer"]) },
         ]),
-        ROUTING_OWNER_RPC_0: named.binding,
+        ROUTING_OWNER_RPC_0: bound.binding,
       } as Parameters<typeof repairRoutingDispatch>[0];
       expect(await activateRoutingDispatch(moved, run)).toBe("active");
       await repairRoutingDispatch(moved, run);
-      expect(named.requests).toHaveLength(offers);
+      expect(bound.requests).toHaveLength(offers);
       expect(legacy.requests).toHaveLength(1);
       if (offers === 1) {
-        expect(named.requests[0]!.operationId).toBe(legacy.requests[0]!.operationId);
+        expect(bound.requests[0]!.operationId).toBe(legacy.requests[0]!.operationId);
         expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
       }
     },

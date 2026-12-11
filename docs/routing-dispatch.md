@@ -180,12 +180,22 @@ Its strict v1 fields are:
 - `schemaVersion: 1`, positive integer `revision` and `generation`, and `enabled`.
 - `routing: {configJson, manifests}`: the existing strict adopted CEL configuration
   and authenticated owner snapshots. A manifest-origin string is an administrator
-  attestation after authenticating the owner channel, not self-authentication.
+  attestation after authenticating the owner channel, not self-authentication. The
+  snapshot of an owner named once must not carry an origin: its binding authenticates
+  it.
 - `destination: {id, adapter, offerFields}` or explicit `null`: one configured
   generic endpoint, or owner-only dispatch without ordinary notifications. The
   field remains required; omission is invalid.
 - `owners: [{handlerRef, adapter, offerFields}]`: administrator-provisioned adapters
-  for enabled owner adoptions. There are at most sixteen.
+  for enabled adoptions in the original shape. There are at most sixteen. The field
+  may be left out; it reads as `[]`. An owner named once
+  ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md),
+  `{pluginId, ref, priority, enabled}` in `configJson`) has no entry here: fumi derives
+  `{handlerRef: pluginId, adapter: {kind: "rpc", serviceRef: ref, timeoutMs: 5000},
+  offerFields}` from it, with the offer fields its pinned manifest requests
+  (`offerInputFields`, else `inputFields`) in the manifest's order. Listing an entry
+  for such an owner, or two owners under one `handlerRef`, is invalid. A disabled
+  owner named once gets no adapter.
 - `notifyReceivedAfter`: a UTC instant in `toISOString` form, for example
   `"2026-11-29T00:00:00.000Z"`. It is required whenever `destination` is not `null`
   and optional with `destination: null`. See
@@ -586,9 +596,12 @@ grants for compatibility. Allowed offer fields are `subject`, `from`, `to`,
 `hasAttachments`, `channel`, `envelope`, `text`, `signIn` and `authenticatedDomain`
 ([sign-in offers](#sign-in-offers)); at most nine. The dispatch adapter's `offerFields`
 must be a subset of both the owner's requested fields and the explicit administrator
-adoption grant. A notification destination is never granted `signIn` or
-`authenticatedDomain`: a configuration that grants either is refused. No arbitrary
-JavaScript or private archive credential is supplied to an owner.
+adoption grant. An owner named once
+([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)) has no separate
+grant: it is offered exactly what its pinned manifest requests. A notification
+destination is never granted `signIn` or `authenticatedDomain`: a configuration that
+grants either is refused. No arbitrary JavaScript or private archive credential is
+supplied to an owner.
 
 For mail, envelope fields come from a validated SMTP receipt tied to the exact raw
 object key, SHA and received time; for an SMS they are the phone's report and the

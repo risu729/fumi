@@ -296,6 +296,44 @@ describe("list_routing_rules", () => {
     expect(Object.keys(listed.active)).not.toContain("destination");
   });
 
+  it("lists an owner named once with the version and fields of its pinned manifest", async () => {
+    const json = JSON.stringify({
+      schemaVersion: 1,
+      pluginId: "synthetic-owner",
+      version: "3.1.0",
+      protocol: "fumi-offer-v1",
+      mode: "exclusive",
+      inputFields: ["subject"],
+      offerInputFields: ["subject", "signIn"],
+      capabilities: ["offer"],
+      match: 'subject.contains("alpha")',
+    });
+    const config = {
+      ...candidateConfig,
+      adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
+    };
+    await env.MAIL_ARCHIVE.put(
+      ROUTING_CONFIG_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        configJson: JSON.stringify(config),
+        manifests: [{ json }],
+      }),
+    );
+    const listed = await listRoutingRules(env);
+    expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
+    expect(listed.candidate.adoptions).toEqual([
+      {
+        plugin_id: "synthetic-owner",
+        version: "3.1.0",
+        manifest_sha256: await dispatchDigest(json),
+        enabled: true,
+        priority: 1,
+        input_fields: ["subject"],
+      },
+    ]);
+  });
+
   it("does not report an artifact as activated before the control row accepts it", async () => {
     await configureActive(activeConfig, false);
     expect((await listRoutingRules(env)).active.activated).toBe(false);

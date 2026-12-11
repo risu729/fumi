@@ -1681,7 +1681,7 @@ async function routeOne(
     const adoption = config.adoptions.find(
       (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
     );
-    const owner = config.artifact.owners.find((entry) => entry.handlerRef === adoption?.handlerRef);
+    const owner = config.owners.find((entry) => entry.handlerRef === adoption?.handlerRef);
     // An unprovisioned/revoked owner cannot receive data. No old attempt is allowed to fall through if ambiguous.
     if (!owner) {
       // oxlint-disable-next-line no-await-in-loop -- Check durable ambiguity before skipping a revoked owner.
@@ -2244,7 +2244,7 @@ export function ingressOwnerMatches(config: DispatchConfiguration, metadata: Rou
     const adoption = config.adoptions.find(
       (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
     );
-    const owner = config.artifact.owners.find((entry) => entry.handlerRef === adoption?.handlerRef);
+    const owner = config.owners.find((entry) => entry.handlerRef === adoption?.handlerRef);
     return owner ? [{ candidate, owner }] : [];
   });
 }

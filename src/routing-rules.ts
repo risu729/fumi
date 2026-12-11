@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { readRoutingConfig, type RoutingConfig } from "./routing.ts";
+import { readRoutingConfig, type RoutingAdoption, type RoutingConfig } from "./routing.ts";
 import {
   loadShadowConfiguration,
   ShadowConfigurationUnavailableError,
@@ -45,6 +45,9 @@ interface RuleSet {
   configurationSha256: string | null;
   uploadedAt: string | null;
   config: RoutingConfig | null;
+  /** The adoptions as the router reads them, version and fields from the pinned manifest
+   * for an owner named once (ADR 0015). */
+  adoptions: readonly RoutingAdoption[];
   /** The committed revision record behind the candidate; always null for active. */
   history: RuleRevision | null;
 }
@@ -63,6 +66,7 @@ const empty = (status: RuleSet["status"]): RuleSet => ({
   configurationSha256: null,
   uploadedAt: null,
   config: null,
+  adoptions: [],
   history: null,
 });
 
@@ -78,6 +82,7 @@ export async function loadRoutingRuleSets(env: RoutingRulesEnvironment): Promise
           configurationSha256: loaded.router.configurationSha256,
           uploadedAt: loaded.uploaded.toISOString(),
           config: readRoutingConfig(loaded.artifact.configJson),
+          adoptions: loaded.router.adoptions,
           history: await readRuleRevision(
             env.MAIL_ARCHIVE,
             loaded.customMetadata,
@@ -119,6 +124,7 @@ export async function loadRoutingRuleSets(env: RoutingRulesEnvironment): Promise
         configurationSha256: loaded.router.configurationSha256,
         uploadedAt: loaded.uploaded.toISOString(),
         config: readRoutingConfig(artifact.routing.configJson),
+        adoptions: loaded.router.adoptions,
         history: null,
         revision: artifact.revision,
         generation: artifact.generation,
@@ -180,7 +186,7 @@ function publicRuleSet(set: RuleSet, other: RuleSet) {
               ? "same"
               : "changed",
     })),
-    adoptions: (set.config?.adoptions ?? []).map((adoption) => ({
+    adoptions: set.adoptions.map((adoption) => ({
       plugin_id: adoption.pluginId,
       version: adoption.version,
       manifest_sha256: adoption.manifestSha256,
