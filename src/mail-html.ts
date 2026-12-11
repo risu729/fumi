@@ -9,8 +9,11 @@ import {
   imageKey,
   MAIL_IMAGE_LIMITS,
   imagesInStyle,
+  inlinePart,
   mailImagePrefix,
+  mailInlinePrefix,
   remoteImage,
+  trackingAddress,
   trackingImage,
 } from "./mail-image.ts";
 
@@ -221,12 +224,19 @@ interface Images {
   mailId: string;
   /** Address by key, for the image route (ADR 0016). */
   found: Map<string, string>;
+  /** The mail's image parts by Content-ID, for `cid:` images (ADR 0013). */
+  inline: ReadonlyMap<string, number>;
 }
 
 /** fumi's path for a remote image, or null when the address stays out (ADR 0016). */
 async function imagePath(value: string, ownHost: string, images: Images): Promise<string | null> {
+  if (/^\s*cid:/i.test(value)) {
+    const part = inlinePart(value, images.inline);
+    return part === null ? null : mailInlinePrefix(images.mailId) + part;
+  }
   const address = remoteImage(value, ownHost);
-  if (address === null) return null;
+  // Also for a style's or a table's image, which the image rules do not see.
+  if (address === null || trackingAddress(address)) return null;
   const key = await imageKey(address);
   images.found.set(key, address);
   return mailImagePrefix(images.mailId) + key;
@@ -257,20 +267,27 @@ export interface CleanMail {
  * The mail's HTML with only allowed elements and attributes, and the remote images it
  * names. `ownHost` is the host of fumi's own origin, whose links are removed: a
  * navigation from the frame counts as same-origin. `mailId` names the mail in its image
- * paths. Throws when HTMLRewriter cannot parse the document.
+ * paths; `inline` holds its image parts by Content-ID, which `cid:` images name. Throws
+ * when HTMLRewriter cannot parse the document.
  */
 export async function cleanMailHtml(
   html: string,
   ownHost: string,
   mailId: string,
+  inline: ReadonlyMap<string, number> = new Map(),
 ): Promise<CleanMail> {
-  const images: Images = { mailId, found: new Map() };
+  const images: Images = { mailId, found: new Map(), inline };
   /**
    * What an allowed element keeps of one attribute, as setAttribute writes it (it
    * escapes quotes but not `&`), or null to drop it. A URL is checked as a browser
    * reads it: decoded from its character references (`&sol;`, `&commat;`).
    */
-  async function kept(name: string, attribute: string, value: string): Promise<string | null> {
+  async function kept(
+    name: string,
+    attribute: string,
+    value: string,
+    quiet: boolean,
+  ): Promise<string | null> {
     if (name === "a" && attribute === "href")
       return keptHref(decodeHTMLAttribute(value), ownHost)?.replaceAll("&", "&amp;") ?? null;
     if (
@@ -286,7 +303,7 @@ export async function cleanMailHtml(
       // this misses, unless it names one of this mail's image paths (ADR 0016).
       return (
         await imagesInStyle(decodeHTMLAttribute(value), async (address) =>
-          imagePath(address, ownHost, images),
+          quiet ? null : imagePath(address, ownHost, images),
         )
       ).replaceAll("&", "&amp;");
     return keptAttribute(attribute) ? value : null;
@@ -327,23 +344,29 @@ export async function cleanMailHtml(
         const first = new Map<string, string>();
         for (const [attribute, value] of attributes)
           if (!first.has(attribute.toLowerCase())) first.set(attribute.toLowerCase(), value);
+        // An image plainly there to report the opening goes, before anything asks for it
+        // (ADR 0016). One whose source is in the mail (or that has none) reports nothing
+        // and stays, but asks for no remote image of its style either.
+        let quiet = false;
         if (name === "img") {
-          // An image plainly there to report the opening goes, before anything asks
-          // for it (ADR 0016).
           const decoded = new Map(
             [...first].map(([attribute, value]) => [attribute, decodeHTMLAttribute(value)]),
           );
           const src = decoded.get("src");
-          if (src !== undefined && !src.trim().startsWith("data:") && trackingImage(decoded, src)) {
-            element.remove();
-            return;
+          const local = src === undefined || /^\s*(?:data|cid):/i.test(src);
+          if (trackingImage(decoded, local ? "" : src)) {
+            if (!local) {
+              element.remove();
+              return;
+            }
+            quiet = true;
           }
         }
         const decided = new Map(
           await Promise.all(
             [...first].map(
               async ([attribute, value]) =>
-                [attribute, await kept(name, attribute, value)] as const,
+                [attribute, await kept(name, attribute, value, quiet)] as const,
             ),
           ),
         );
@@ -418,7 +441,7 @@ export function mailDocumentHeaders(origin: string, mailId: string): Record<stri
     "Content-Security-Policy": [
       "default-src 'none'",
       "style-src 'unsafe-inline'",
-      `img-src data: ${origin}${mailImagePrefix(mailId)}`,
+      `img-src data: ${origin}${mailImagePrefix(mailId)} ${origin}${mailInlinePrefix(mailId)}`,
       "form-action 'none'",
       "base-uri 'none'",
       "frame-ancestors 'self'",

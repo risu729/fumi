@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { deflateSync } from "node:zlib";
@@ -73,6 +74,7 @@ function solidPng(width, height, [red, green, blue]) {
 const imagesFetched = [];
 const imageHosts = new Set(["img.sample-sec.example.com", "evil.example"]);
 const logo = solidPng(120, 28, [255, 255, 255]);
+const stamp = solidPng(48, 48, [200, 30, 30]);
 const outboundService = {
   type: "fetcher",
   handler: (request) => {
@@ -151,13 +153,19 @@ const written = [
 <p>サンプル 太郎 様</p><p>ご注文が約定しました。銘柄、数量、約定単価は添付の取引報告書をご確認ください。</p>
 <div class="box"><table><tr><td>銘柄</td><td><b>サンプル工業</b></td></tr><tr><td>数量</td><td>100 株</td></tr><tr><td>約定単価</td><td>1,234 円</td></tr></table></div>
 <p><a href="https://sample-sec.example.invalid/reports" style="display:inline-block;background:#0b3d91;color:#fff;padding:8px 16px;border-radius:4px;text-decoration:none">取引報告書を見る</a></p>
-<p style="color:#59636e;font-size:13px">サンプル証券 カスタマーサポート<br>このメールは送信専用です。</p>
+<p style="color:#59636e;font-size:13px"><img src="cid:stamp@sample-sec.example.invalid" width="48" height="48" alt="印" style="float:right"> サンプル証券 カスタマーサポート<br>このメールは送信専用です。</p>
 <img src="https://tracker.example.invalid/open.gif" width="1" height="1" alt="">
 <script>parent.pwnedBy = "fixture"; document.title = "script ran";</script></body></html>`,
       cc: ["family@example.invalid"],
       attachments: [
         { filename: "取引報告書_20261211.pdf", mimeType: "application/pdf", size: 48_213 },
-        { filename: null, mimeType: "image/png", size: 912 },
+        {
+          filename: null,
+          mimeType: "image/png",
+          size: stamp.length,
+          contentId: "<stamp@sample-sec.example.invalid>",
+          bytes: stamp,
+        },
         {
           filename:
             "an-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx",
@@ -214,6 +222,10 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
     return `synthetic/${id}/${kind}`;
   };
   const textKey = await part("text", body?.text);
+  // Attachments with bytes are stored where the extraction says.
+  for (const [index, file] of (body?.attachments ?? []).entries())
+    // oxlint-disable-next-line no-await-in-loop -- A few synthetic parts.
+    if (file.bytes) await archive.put(`synthetic/${id}/attachment-${index}`, file.bytes);
   const htmlKey = await part("html", body?.html);
   await catalog.batch([
     catalog
@@ -239,11 +251,13 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
         }),
         `synthetic/manifest/${id}`,
         JSON.stringify(
-          (body?.attachments ?? []).map((file, index) => ({
+          (body?.attachments ?? []).map(({ bytes, ...file }, index) => ({
             ...file,
             index,
             key: `synthetic/${id}/attachment-${index}`,
-            sha256: "a".repeat(64),
+            // Stored bytes are read only as recorded.
+            ...(bytes && { size: bytes.length }),
+            sha256: bytes ? createHash("sha256").update(bytes).digest("hex") : "a".repeat(64),
             related: false,
             representation: "mime-decoded-attachment",
           })),
@@ -565,18 +579,33 @@ async function visit(size, colorScheme) {
     "_blank",
     name,
   );
-  assert.equal(await mailFrame.locator("img").count(), 1, name);
+  assert.equal(await mailFrame.locator("img").count(), 2, name);
   assert.match(
-    await mailFrame.locator("img").getAttribute("src"),
+    await mailFrame.locator("img").first().getAttribute("src"),
     /^\/api\/web\/mail\/mail_[A-Za-z0-9-]+\/image\/[0-9a-f]{32}$/,
     name,
   );
-  await mailFrame
-    .locator("img")
-    .evaluate((image) =>
-      image.complete ? undefined : new Promise((done) => (image.onload = done)),
-    );
-  assert.equal(await mailFrame.locator("img").evaluate((image) => image.naturalWidth), 120, name);
+  // The logo through fumi, and the stamp attached to the mail (`cid:`), both drawn.
+  const drawn = await mailFrame.locator("img").evaluateAll((images) =>
+    Promise.all(
+      images.map(async (image) => {
+        if (!image.complete)
+          await new Promise((done) => {
+            image.addEventListener("load", done);
+            image.addEventListener("error", done);
+          });
+        return [image.getAttribute("src").replace(/[0-9a-f]{32}$/, "<key>"), image.naturalWidth];
+      }),
+    ),
+  );
+  assert.deepEqual(
+    drawn.map(([src, width]) => [src.replace(/mail_[A-Za-z0-9-]+/, "mail_<id>"), width]),
+    [
+      ["/api/web/mail/mail_<id>/image/<key>", 120],
+      ["/api/web/mail/mail_<id>/inline/1", 48],
+    ],
+    name,
+  );
   assert.ok(imagesFetched.includes("https://img.sample-sec.example.com/logo.png"), name);
   assert.ok(!imagesFetched.some((url) => url.includes("tracker")), name);
   const fitted = await page.locator("iframe").evaluate((frame) => ({
@@ -592,7 +621,7 @@ async function visit(size, colorScheme) {
     await page.locator("main li").evaluateAll((files) => files.map((file) => file.textContent)),
     [
       "Attachment取引報告書_20261211.pdf48 kB",
-      "Attachment(no name)912 B",
+      `Attachment(no name)${stamp.length} B`,
       "Attachmentan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MB",
     ],
     name,
@@ -631,7 +660,25 @@ async function visit(size, colorScheme) {
     "Hostile HTML",
     "",
     undefined,
-    { html: hostileMailHtml(new URL(access.origin).host) },
+    {
+      html: hostileMailHtml(new URL(access.origin).host),
+      attachments: [
+        {
+          filename: null,
+          mimeType: "image/png",
+          contentId: "<hostile-stamp@example.invalid>",
+          bytes: stamp,
+        },
+        {
+          filename: null,
+          mimeType: "image/svg+xml",
+          contentId: "<hostile-svg@example.invalid>",
+          bytes: Buffer.from(
+            `<svg xmlns="http://www.w3.org/2000/svg" onload="parent.pwnedBy='svg part'"/>`,
+          ),
+        },
+      ],
+    },
   ]);
   await page.goto(`${access.origin}/m/mail_${hostileId}`);
   await page.frameLocator("iframe").getByText("Kept paragraph").waitFor();
@@ -682,7 +729,8 @@ async function visit(size, colorScheme) {
           if (
             ["src", "background"].includes(attribute) &&
             !value.startsWith("data:image/png;base64,") &&
-            !value.startsWith(allowed.images)
+            !value.startsWith(allowed.images) &&
+            value !== allowed.stamp
           )
             wrong.push(`${attribute} ${value}`);
         }
@@ -698,6 +746,7 @@ async function visit(size, colorScheme) {
       attributes: [...allowedAttributes],
       on: allowedOn,
       images: `/api/web/mail/mail_${hostileId}/image/`,
+      stamp: `/api/web/mail/mail_${hostileId}/inline/0`,
     },
   );
   assert.deepEqual(

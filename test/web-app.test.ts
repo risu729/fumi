@@ -3,6 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
+import { digest } from "../src/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail-image.ts";
 import { sendTestPush } from "../web/push.ts";
 import { getSession } from "../web/session.ts";
@@ -532,7 +533,7 @@ describe("web client", () => {
     expect(Object.fromEntries(response.headers)).toMatchObject({
       "content-type": "text/html; charset=utf-8",
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; img-src data: https://mail.example.invalid/api/web/mail/mail_synthetic-frame/image/; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data: https://mail.example.invalid/api/web/mail/mail_synthetic-frame/image/ https://mail.example.invalid/api/web/mail/mail_synthetic-frame/inline/; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
@@ -693,6 +694,105 @@ describe("web client", () => {
       expect(asked).toEqual([]);
     } finally {
       fetched.mockImplementation(certs);
+    }
+  });
+
+  it("serves a mail's own image parts (cid:) only to its frame", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/inline-html",
+      '<p>Stamp <img src="cid:stamp@example.invalid" alt="Stamp"></p>',
+    );
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    await env.MAIL_ARCHIVE.put("synthetic/web-app/inline-png", png);
+    const hash = await digest(png);
+    const text = new TextEncoder().encode("Not an image.");
+    await env.MAIL_ARCHIVE.put("synthetic/web-app/inline-text", text);
+    const part = (index: number, entry: Record<string, unknown>) => ({
+      index,
+      filename: null,
+      mimeType: "image/png",
+      key: "synthetic/web-app/inline-png",
+      size: png.byteLength,
+      sha256: hash,
+      contentId: `<part-${index}@example.invalid>`,
+      representation: "mime-decoded-attachment",
+      ...entry,
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-inline", {
+      bodyHtmlKey: "synthetic/web-app/inline-html",
+      attachments: [
+        part(0, { contentId: "<stamp@example.invalid>" }),
+        // Declared as an image, but its bytes are not one.
+        part(1, {
+          key: "synthetic/web-app/inline-text",
+          size: text.byteLength,
+          sha256: await digest(text),
+        }),
+        // Declared as another image type: served as the type its bytes are.
+        part(2, { mimeType: "image/jpeg" }),
+        // Not an image part the frame can show.
+        part(3, { contentId: null }),
+      ],
+    });
+    const frame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+    const document = await send("/api/web/mail/mail_synthetic-inline/html", {
+      as: "reader",
+      headers: frame,
+    });
+    const path = "/api/web/mail/mail_synthetic-inline/inline/0";
+    expect(document.text).toContain(`<img src="${path}" alt="Stamp" loading="lazy">`);
+    expect(document.text).not.toContain("cid:");
+
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const { response, text: served } = await send(path, { as: "reader", headers: asImage });
+    expect(response.status).toBe(200);
+    expect(served.length).toBeGreaterThan(0);
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "content-type": "image/png",
+      "content-length": String(png.byteLength),
+      "content-disposition": "attachment",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    });
+    const head = await send(path, { method: "HEAD", as: "reader", headers: asImage });
+    expect([head.response.status, head.text]).toEqual([200, ""]);
+    const typed = await send("/api/web/mail/mail_synthetic-inline/inline/2", {
+      method: "HEAD",
+      as: "reader",
+      headers: asImage,
+    });
+    expect([typed.response.status, typed.response.headers.get("content-type")]).toEqual([
+      200,
+      "image/png",
+    ]);
+    // Only an image of this origin's pages, under mail:read, after sign-in.
+    for (const headers of [
+      {},
+      frame,
+      scriptCall,
+      { "sec-fetch-dest": "image", "sec-fetch-site": "cross-site" },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const refused = await send(path, { as: "reader", headers });
+      expect([headers, refused.response.status]).toEqual([headers, 403]);
+    }
+    expect(
+      (await send(path, { as: "reader", method: "POST", headers: asImage })).response.status,
+    ).toBe(405);
+    expect((await send(path, { as: "events", headers: asImage })).response.status).toBe(403);
+    expect((await send(path, { headers: asImage })).response.status).toBe(401);
+    for (const absent of [
+      "/api/web/mail/mail_synthetic-inline/inline/1",
+      "/api/web/mail/mail_synthetic-inline/inline/3",
+      "/api/web/mail/mail_synthetic-inline/inline/4",
+      "/api/web/mail/mail_synthetic-inline/inline/00",
+      "/api/web/mail/mail_synthetic-absent/inline/0",
+      "/api/web/mail/mail_synthetic-inline/%69nline/0",
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const refused = await send(absent, { as: "reader", headers: asImage });
+      expect([absent, refused.response.status]).toEqual([absent, 404]);
     }
   });
 

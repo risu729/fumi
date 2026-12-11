@@ -25,6 +25,44 @@ export const MAIL_IMAGE_ROUTE =
 /** Where a mail's remote images are served; the mail document's policy allows only it. */
 export const mailImagePrefix = (id: string) => `/api/web/mail/${id}/image/`;
 
+/** `/api/web/mail/mail_<id>/inline/<part>`: an image part of one mail (`cid:`). */
+export const MAIL_INLINE_ROUTE =
+  /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/inline\/(0|[1-9]\d{0,3})$/;
+
+/** Where a mail's image parts are served (ADR 0013). */
+export const mailInlinePrefix = (id: string) => `/api/web/mail/${id}/inline/`;
+
+/**
+ * The part index a `cid:` address names in `inline` (image parts by Content-ID without
+ * angle brackets), or null. A `cid:` URL is percent-encoded (RFC 2392), but mail also
+ * writes it as the Content-ID is, or with its angle brackets: each spelling is tried as
+ * written, then ignoring case.
+ */
+export function inlinePart(value: string, inline: ReadonlyMap<string, number>): number | null {
+  const match = /^cid:(.+)$/is.exec(value.trim());
+  if (!match) return null;
+  const raw = match[1]!;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    // Only as written: a `%` that starts no escape.
+  }
+  const spellings = [decoded, raw].flatMap((spelling) => [
+    spelling,
+    spelling.replace(/^<(.*)>$/s, "$1"),
+  ]);
+  for (const spelling of spellings) {
+    const exact = inline.get(spelling);
+    if (exact !== undefined) return exact;
+  }
+  for (const spelling of spellings) {
+    const lower = spelling.toLowerCase();
+    for (const [candidate, index] of inline) if (candidate.toLowerCase() === lower) return index;
+  }
+  return null;
+}
+
 const withoutRootDot = (host: string) => host.toLowerCase().replace(/\.(?=:\d+$|$)/, "");
 
 /**
@@ -127,8 +165,13 @@ export function trackingImage(attributes: Map<string, string>, src: string): boo
   // A side of nothing hides the image whatever the other is, unless a style sheet may
   // size it by its class or ID.
   if (!named && sizes.some(zero)) return true;
+  return trackingAddress(src);
+}
+
+/** True for an address whose path is an open-tracking one (`/wf/open`, `pixel.gif`…). */
+export function trackingAddress(address: string): boolean {
   try {
-    const trimmed = src.trim();
+    const trimmed = address.trim();
     const url = new URL(trimmed.startsWith("//") ? `https:${trimmed}` : trimmed);
     return TRACKING_PATH.test(url.pathname);
   } catch {
@@ -162,7 +205,7 @@ export async function imagesInStyle(
 }
 
 /** The image types served, by their first bytes. SVG is not one: it can hold markup. */
-function imageType(bytes: Uint8Array): string | null {
+export function imageType(bytes: Uint8Array): string | null {
   const starts = (...expected: number[]) => expected.every((byte, index) => bytes[index] === byte);
   const ascii = (from: number, text: string) =>
     [...text].every((character, index) => bytes[from + index] === character.charCodeAt(0));
@@ -177,6 +220,35 @@ function imageType(bytes: Uint8Array): string | null {
       if (ascii(at, "avif") || ascii(at, "avis")) return "image/avif";
   }
   return null;
+}
+
+/** Headers of an image served to the mail frame. */
+function imageHeaders(type: string, size: number, cache: string): Record<string, string> {
+  return {
+    "Content-Type": type,
+    "Content-Length": String(size),
+    "Content-Disposition": "attachment",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": cache,
+  };
+}
+
+const INLINE_SERVED = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+/**
+ * An image part of the mail (ADR 0013), served only when its first bytes are PNG, JPEG,
+ * GIF or WebP, typed by them (mail often names a JPEG `image/png`); 404 otherwise. Mail
+ * content is not cached.
+ */
+export function inlineImageResponse(bytes: Uint8Array, head: boolean): Response {
+  const type = imageType(bytes);
+  if (type === null || !INLINE_SERVED.has(type)) throw new HttpError(404, "not_found");
+  return new Response(head ? null : bytes, {
+    headers: imageHeaders(type, bytes.byteLength, "no-store"),
+  });
 }
 
 export interface MailImageOptions {
@@ -209,17 +281,8 @@ export async function remoteImageResponse(
     );
     throw new HttpError(502, "image_unavailable");
   }
+  // Kept on the device for a day: opening the mail again does not ask the sender.
   return new Response(head ? null : result.bytes, {
-    headers: {
-      "Content-Type": type,
-      "Content-Length": String(result.bytes.byteLength),
-      "Content-Disposition": "attachment",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-      "Cross-Origin-Resource-Policy": "same-origin",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer",
-      // Kept on the device for a day: opening the mail again does not ask the sender.
-      "Cache-Control": "private, max-age=86400",
-    },
+    headers: imageHeaders(type, result.bytes.byteLength, "private, max-age=86400"),
   });
 }

@@ -93,7 +93,9 @@ Date: 2026-12-11
 - `src/link-fetch.ts` now runs in production, for images only. Image paths with action
   or login words (`confirm.png`, `login-banner.png`) do not load: the same rule keeps a
   mail from making fumi open a confirmation link.
-- Images attached to the mail (`cid:`) are still not shown; that is a separate route.
+- Images attached to the mail (`cid:`) are not part of this decision; they have their
+  own route ([ADR 0013](0013-web-client-server-rendering-and-libraries.md), built on
+  2026-12-11).
 
 ## Alternatives
 

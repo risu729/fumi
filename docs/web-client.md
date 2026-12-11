@@ -10,12 +10,13 @@ is implemented. The order of the remaining work is in the
 
 Implemented: the build, the [mail list](#mail-list) at `/`, the
 [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that runs no
-scripts (its remote images loaded through fumi), or its text, the settings screen at
+scripts (its remote images loaded through fumi, and the images attached to it), or its
+text, the settings screen at
 `/settings` (the signed-in identity, its scopes and
 [notifications](#notifications) up to a test notification), the web app manifest, the
 icons and the service worker.
 
-Not implemented: images attached to mail HTML (`cid:`), search, attachment download, the
+Not implemented: search, attachment download, the
 date range and To address filters of the list, sending, and any notification about mail.
 
 ## Requests
@@ -330,8 +331,9 @@ the page's own HTML.
 
   ```text
   default-src 'none'; style-src 'unsafe-inline';
-  img-src data: https://<fumi's origin>/api/web/mail/<id>/image/; form-action 'none';
-  base-uri 'none'; frame-ancestors 'self';
+  img-src data: https://<fumi's origin>/api/web/mail/<id>/image/
+    https://<fumi's origin>/api/web/mail/<id>/inline/;
+  form-action 'none'; base-uri 'none'; frame-ancestors 'self';
   sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox
   ```
 
@@ -348,17 +350,18 @@ the page's own HTML.
   nothing (`class`, `style`, `align`, `width`, `name`, `role`, `aria-*`, `data-*` and
   the like), plus a link's `href` when it is `mailto:`, `tel:`, a place in the mail
   (`#top`) or absolute `http(s)` on another host than fumi's own, and an image's `src`
-  when it is a PNG, JPEG, GIF or WebP `data:` URL or a remote image (see Images). Every
-  link but one to a place in the mail gets `target="_blank" rel="noopener noreferrer"`.
-  A link's `href` is checked after its character references are decoded, as a browser
-  reads it (`https://fumi.example&sol;x` names fumi's own host), and written back with
-  `&` escaped; a host with a root dot (`fumi.example.`) is the same host. Comments are
+  when it is a PNG, JPEG, GIF or WebP `data:` URL, a remote image (see Images) or an
+  image attached to the mail (see Attached images). Every link but one to a place in the
+  mail gets `target="_blank" rel="noopener noreferrer"`. A link's `href` is checked
+  after its character references are decoded, as a browser reads it
+  (`https://fumi.example&sol;x` names fumi's own host), and written back with `&`
+  escaped; a host with a root dot (`fumi.example.`) is the same host. Comments are
   removed. Every `<` that HTMLRewriter reads as text is written as `&lt;`: it passes
   such text through as it is, so in `<<!---->img …>` removing the comment would
   otherwise join the two into a tag no handler saw (found in review, 2026-12-11). The
-  mail's CSS is kept, so remote images its style sheet names are refused by the policy;
-  images attached to the mail (`cid:`) are not shown yet. The document starts with
-  fumi's own doctype, `<meta charset="utf-8">` and a white page.
+  mail's CSS is kept, so remote images its style sheet names are refused by the policy.
+  The document starts with fumi's own doctype, `<meta charset="utf-8">` and a white
+  page.
 
 - **Strictness.** The owner asked on 2026-12-11 at 11:30 UTC to loosen the first version
   within what is safe, since many mails would break
@@ -388,8 +391,11 @@ the page's own HTML.
   one is 0, or its inline style hides it (`display:none`, `visibility:hidden` or
   `collapse`, `opacity` of 0 or less, `max-width` or `max-height` at most 2 px); or its
   path is `/wf/open`, `/track/open`, `/tracking/open`, `/trk/open`, `open.gif`, or a
-  file named `pixel` or `beacon` `.gif` or `.png`. Images written into the mail
-  (`data:`) stay whatever their size; a `width="600" height="1"` divider loads.
+  file named `pixel` or `beacon` `.gif` or `.png`. Such a path is also refused in a
+  `background` attribute or an inline style's `url(…)` (`none` in CSS). Images written
+  into the mail (`data:`), attached to it (`cid:`) or with no `src` stay whatever their
+  size, but when the rules above take one for a tracking image, its inline style's
+  images other than `data:` become `none`; a `width="600" height="1"` divider loads.
 
   The route answers `GET` and `HEAD` only with `Sec-Fetch-Dest: image` and
   `Sec-Fetch-Site: same-origin` (403), under `mail:read` (403). It reads the mail's HTML
@@ -412,7 +418,31 @@ the page's own HTML.
   style sheet can name one of the mail's own image paths relative to the frame
   (`url(image/<key>)`, a sender can compute the key) and so load an image the mail
   already shows on a condition such as `:hover`
-  ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
+  ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)). The size and hiding rules
+  look at `img` only: a 1 px `div` with a background image loads through fumi.
+
+- **Attached images.** As decided in ADR 0013, with the path changed to name the part by
+  its index (see the note in ADR 0013's status). A `cid:` address in an image's `src`, a
+  `background` attribute or an inline style's `url(…)` names a part of the mail by its
+  `Content-ID` (RFC 2392). Each spelling mail uses is tried: percent-decoded and as
+  written, with or without angle brackets, first exactly, then ignoring case. The
+  cleaner points it at `/api/web/mail/<id>/inline/<index>`, the part's index in the
+  extraction, when the part has a `Content-ID`, is declared as PNG, JPEG (also
+  `image/jpg`, `image/pjpeg`), GIF or WebP, is not a text part of the body and is
+  recorded at most 8 MiB (`MAIL_PAGE_LIMITS.inlineBytes`). A `Content-ID` names the
+  first part that has it, shown only when that part qualifies. Otherwise the address
+  goes (`none` in CSS). A `cid:` in the mail's style sheet is not rewritten, so the
+  frame's policy refuses it. A part of the mail tells nobody that it was opened, so the
+  tracking rules only keep a hidden one from loading remote images of its style (see
+  Images). The route answers like the image route (`GET`/`HEAD`,
+  `Sec-Fetch-Dest: image`, `Sec-Fetch-Site: same-origin`, `mail:read`), reads the part
+  from the current extraction only, only when the stored bytes have the recorded size
+  and SHA-256 and are read within 5 s once R2 answers (the log has
+  `web_mail_inline_unavailable` with `source_missing`, `source_size`, `source_changed`
+  or `read_failed` otherwise), and serves them only when their first bytes are PNG,
+  JPEG, GIF or WebP, typed by them (mail often declares one as another), with the image
+  route's headers but `Cache-Control: no-store` (404 otherwise). The path holds a
+  number, never the sender's `Content-ID`.
 
 - **Failures.** When `HTMLRewriter` cannot parse the document, the frame shows the
   mail's text (the text part, or the HTML read as text) as escaped text, and the log has
@@ -533,20 +563,29 @@ The text is English. Colours follow the system's light or dark setting
   its path, and no redirect to another host; the image route (the frame naming an image
   by its key only, the image fetched by the Worker, `HEAD`, refused `Sec-Fetch-*`
   combinations, method, scope, sign-in, and 404 for a tracker's key, an address the
-  mail does not name, another mail, an encoded path and the address in a query).
+  mail does not name, another mail, an encoded path and the address in a query); and the
+  attached-image route (the frame naming the part by its index, its headers, `HEAD`, a
+  part declared as another image type served as its own, refused `Sec-Fetch-*`
+  combinations, method, scope, sign-in, and 404 for bytes that are no image, a part
+  without `Content-ID`, an unknown part, a mail that does not exist and an encoded
+  path).
 - `test/mail-image.test.ts` checks which addresses fumi may fetch (also fumi's own host
   where the link policy would allow it), keys, the tracking rules (also images that
   stay: dividers, images with a class, paths that only start like one), CSS `url(…)`
   rewriting, and the fetch: headers, types by first bytes (also AVIF with a generic
   major brand), the only request header it sends, and its 502s (HTML, SVG, a video, 404,
   redirects to a private host or fumi's zone, size, network) with logs that name no
-  address.
+  address; and which part each spelling of a `cid:` address names, and which first bytes
+  an attached image is served for (not SVG, HTML or AVIF).
 - `test/mail-html.test.ts` cleans the hostile mail of `test/hostile-mail.mjs` and reads
   the result back with `HTMLRewriter`: removed elements, the one `meta`, no handler or
   URL attribute, which links keep their target, which images go through fumi under
   which key (and that the cleaner reports exactly those addresses), which tracking
   images are gone, that images in removed elements get no key, the cap of 100,
-  `loading="lazy"`, inline CSS images, the first of two attributes,
+  `loading="lazy"`, inline CSS images, the first of two attributes, `cid:` images (also
+  at 1 px, and one the mail does not have; in the hostile mail written with a character
+  reference, percent-encoded brackets, as an SVG part and hidden), no remote style image
+  for a tracking image that stays, tracking paths in styles and `background`,
   what text stays, and the
   preface, the text document and the policy. That is not a browser's parser: the
   browser check is in `mise run test:screens` below.
@@ -556,14 +595,17 @@ The text is English. Colours follow the system's light or dark setting
   job for other bytes, an import sharing the ID, and classifier's words and IDs that are
   no symbols), which of those the "Not notified" list keeps, its pages and the catalog
   rows it reads, the mail page's fields, whether it has HTML, the HTML read for the
-  frame (with its text, its limit, missing parts and scope), body (text part, HTML part
-  read as text, the cuts at both limits, empty and missing parts, text parts kept beside
-  the attachments, no current extraction) and attachments, its answers for imported mail
-  and IDs that name no mail, the header fields of a mail without an extraction, one row
-  per original, metadata of unexpected shapes, paging (also across mail of equal or
-  missing times), refused positions, that the catalog rows read for a page do not grow
-  with the catalog or with the page's depth, the `mail:read` check, a failed catalog
-  read, the request's time zone and the text of times.
+  frame (with its text, its limit, missing parts and scope), the image parts a frame can
+  show and their reads (type, `image/jpg`, `Content-ID`, the first part of a
+  `Content-ID`, text parts, both size limits, a missing object, bytes of another hash,
+  scope, an extraction that is no longer current), body (text part, HTML part read as
+  text, the cuts at both limits, empty and missing parts, text parts kept beside the
+  attachments, no current extraction) and attachments, its answers for imported mail and
+  IDs that name no mail, the header fields of a mail without an extraction, one row per
+  original, metadata of unexpected shapes, paging (also across mail of equal or missing
+  times), refused positions, that the catalog rows read for a page do not grow with the
+  catalog or with the page's depth, the `mail:read` check, a failed catalog read, the
+  request's time zone and the text of times.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's
@@ -588,20 +630,21 @@ The text is English. Colours follow the system's light or dark setting
   click on a row's last line opens it, the outcome line, the body, the copy button, the
   marked place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
   height, its link opening outside the frame, its logo loaded through fumi from a
-  stand-in image host, its tracking image gone and never asked for, the title and the
-  page variable its script would have changed, "Text only" and back, its Cc count, its
-  attachments), a reload, an ID that names no mail, and a hostile mail
-  (`test/hostile-mail.mjs`): every element and attribute the browser parses in the frame
-  is on the allow-list, its only links are the allowed ones, its images come only from
-  `data:` or fumi's image route, nothing in it runs, the Worker asked for exactly its
-  ten public remote images and none of its tracking ones, and its only reported
-  problems are the policy's refusals of its style sheet's remote image. On the
-  settings screen it checks that a device stored meanwhile shows when the screen is
-  opened again, that the test button then reaches the push service's stand-in, and that
-  an action updates the count. Nothing in `mise run ci` covers the checks of this
-  paragraph. The task fails on a script error, a policy violation, a failed request or
-  sideways scrolling. It is not part of `mise run ci`: it needs a Chromium
-  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  stand-in image host, its attached stamp image (`cid:`) drawn from the mail, its
+  tracking image gone and never asked for, the title and the page variable its script
+  would have changed, "Text only" and back, its Cc count, its attachments), a reload, an
+  ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
+  attribute the browser parses in the frame is on the allow-list, its only links are the
+  allowed ones, its images come only from `data:`, fumi's image route or its attached
+  raster part (not its SVG part), nothing in it runs, the Worker asked for exactly its
+  ten public remote images and none of its tracking ones, and its only reported problems
+  are the policy's refusals of its style sheet's remote image. On the settings screen it
+  checks that a device stored meanwhile shows when the screen is opened again, that the
+  test button then reaches the push service's stand-in, and that an action updates the
+  count. Nothing in `mise run ci` covers the checks of this paragraph. The task fails on
+  a script error, a policy violation, a failed request or sideways scrolling. It is not
+  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.

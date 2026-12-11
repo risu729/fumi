@@ -4,8 +4,13 @@
 import start from "@tanstack/react-start/server-entry";
 import { HttpError } from "./auth.ts";
 import { cleanMailHtml, mailDocumentHeaders, textDocument } from "./mail-html.ts";
-import { MAIL_IMAGE_ROUTE, remoteImageResponse } from "./mail-image.ts";
-import { readMailHtml } from "./mail-read.ts";
+import {
+  inlineImageResponse,
+  MAIL_IMAGE_ROUTE,
+  MAIL_INLINE_ROUTE,
+  remoteImageResponse,
+} from "./mail-image.ts";
+import { readMailHtml, readMailInline } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
 import type { MailReadEnvironment } from "./mail-read.ts";
@@ -40,7 +45,7 @@ async function mailHtml(
   if (mail === null) throw new HttpError(404, "not_found");
   let document: string;
   try {
-    ({ document } = await cleanMailHtml(mail.html, new URL(request.url).host, id));
+    ({ document } = await cleanMailHtml(mail.html, new URL(request.url).host, id, mail.inline));
   } catch (error) {
     console.error(
       JSON.stringify({
@@ -55,6 +60,35 @@ async function mailHtml(
   });
 }
 
+/** Only an image request of fumi's own pages, under `mail:read`, gets a mail's image. */
+function imageRequest(request: Request, principal: MailPrincipal): void {
+  if (request.method !== "GET" && request.method !== "HEAD")
+    throw new HttpError(405, "method_not_allowed");
+  if (
+    request.headers.get("sec-fetch-dest") !== "image" ||
+    request.headers.get("sec-fetch-site") !== "same-origin"
+  )
+    throw new HttpError(403, "cross_site_request");
+  if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
+}
+
+/**
+ * One image part of a mail, for a `cid:` image in its frame (ADR 0013): a part declared as
+ * an image whose first bytes are PNG, JPEG, GIF or WebP.
+ */
+async function mailInline(
+  request: Request,
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  part: number,
+): Promise<Response> {
+  imageRequest(request, principal);
+  const image = await readMailInline(env, principal, id, part);
+  if (image === null) throw new HttpError(404, "not_found");
+  return inlineImageResponse(image.bytes, request.method === "HEAD");
+}
+
 /**
  * One remote image of a mail (ADR 0016). Only an image request from fumi's own pages
  * gets it, under `mail:read`, and only for an address the cleaned mail names: the
@@ -67,19 +101,14 @@ async function mailImage(
   id: string,
   key: string,
 ): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "HEAD")
-    throw new HttpError(405, "method_not_allowed");
-  if (
-    request.headers.get("sec-fetch-dest") !== "image" ||
-    request.headers.get("sec-fetch-site") !== "same-origin"
-  )
-    throw new HttpError(403, "cross_site_request");
-  if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
+  imageRequest(request, principal);
   const mail = await readMailHtml(env, principal, id);
   if (mail === null) throw new HttpError(404, "not_found");
   let address: string | undefined;
   try {
-    address = (await cleanMailHtml(mail.html, new URL(request.url).host, id)).images.get(key);
+    address = (
+      await cleanMailHtml(mail.html, new URL(request.url).host, id, mail.inline)
+    ).images.get(key);
   } catch {
     // The frame showed this mail as text: it names no image.
   }
@@ -137,6 +166,8 @@ export async function handleWeb(
   if (html) return mailHtml(request, env, principal, html[1]!);
   const image = MAIL_IMAGE_ROUTE.exec(pathname);
   if (image) return mailImage(request, env, principal, image[1]!, image[2]!);
+  const inline = MAIL_INLINE_ROUTE.exec(pathname);
+  if (inline) return mailInline(request, env, principal, inline[1]!, Number(inline[2]));
   // No other web route exists under /api/ yet.
   if (pathname.startsWith("/api/")) throw new HttpError(404, "not_found");
   if (request.method !== "GET" && request.method !== "HEAD")

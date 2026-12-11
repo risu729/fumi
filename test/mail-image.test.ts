@@ -3,6 +3,8 @@ import { HttpError } from "../src/auth.ts";
 import {
   imageKey,
   imagesInStyle,
+  inlineImageResponse,
+  inlinePart,
   MAIL_IMAGE_LIMITS,
   remoteImage,
   remoteImageResponse,
@@ -61,6 +63,59 @@ describe("remote images in mail", () => {
       "https://worker.example.workers.dev/x.png",
     ])
       expect(remoteImage(refused, own), refused).toBeNull();
+  });
+
+  it("finds the image part a cid: address names", () => {
+    const inline = new Map([
+      ["logo@example.invalid", 0],
+      ["Stamp.Part@Example.invalid", 3],
+      ["a b/c@example.invalid", 5],
+    ]);
+    expect(inlinePart("cid:logo@example.invalid", inline)).toBe(0);
+    expect(inlinePart(" CID:logo@example.invalid ", inline)).toBe(0);
+    // Percent-encoded, as RFC 2392 writes it, and in another case.
+    expect(inlinePart("cid:a%20b%2Fc@example.invalid", inline)).toBe(5);
+    expect(inlinePart("cid:stamp.part@example.INVALID", inline)).toBe(3);
+    // Written as the Content-ID is, or with its angle brackets.
+    expect(inlinePart("cid:a b/c@example.invalid", inline)).toBe(5);
+    expect(inlinePart("cid:<logo@example.invalid>", inline)).toBe(0);
+    expect(inlinePart("cid:%3Clogo@example.invalid%3E", inline)).toBe(0);
+    expect(inlinePart("cid:%41@example.invalid", new Map([["%41@example.invalid", 7]]))).toBe(7);
+    for (const none of [
+      "cid:",
+      "cid:other@example.invalid",
+      "cid:%E0%A4%A",
+      "logo@example.invalid",
+      "https://x/cid:logo@example.invalid",
+    ])
+      expect(inlinePart(none, inline), none).toBeNull();
+  });
+
+  it("serves an image part only when its first bytes are a raster image, typed by them", async () => {
+    const response = inlineImageResponse(png, false);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "cache-control": "no-store",
+      "content-disposition": "attachment",
+      "content-length": String(png.byteLength),
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "image/png",
+      "cross-origin-resource-policy": "same-origin",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    });
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(png);
+    expect(inlineImageResponse(png, true).body).toBeNull();
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+    expect(inlineImageResponse(jpeg, false).headers.get("content-type")).toBe("image/jpeg");
+    for (const bytes of [
+      ascii("<svg/>"),
+      ascii("<html>"),
+      ascii("\u0000\u0000\u0000\u001cftypavif\u0000\u0000\u0000\u0000avifmif1"),
+      new Uint8Array(),
+    ])
+      expect(() => inlineImageResponse(bytes, false)).toThrow(
+        expect.objectContaining({ status: 404 }),
+      );
   });
 
   it("finds images that are plainly there to report the opening", () => {

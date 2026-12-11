@@ -1,8 +1,11 @@
 // A synthetic hostile mail HTML body: every way it tries to run a script, load from the
 // network, submit a form, navigate or link back to fumi is one the mail page's cleaner
-// (src/mail-html.ts) or the frame's policy must stop; remote images may load only through
-// fumi's image route, and images plainly there for tracking not at all. `ownHost` is fumi's own host, as
-// the cleaner receives it. `parent.pwnedBy` is set by anything that runs.
+// (src/mail-html.ts) or the frame's policy must stop; remote images may load only
+// through fumi's image route, and images plainly there for tracking not at all. Images
+// attached to the mail (`cid:`) come from fumi's inline route when the mail has the part
+// as a raster image (`hostile-stamp@example.invalid`, not `hostile-svg@example.invalid`).
+// `ownHost` is fumi's own host, as the cleaner receives it. `parent.pwnedBy` is set by
+// anything that runs.
 /** @param {string} ownHost */
 export function hostileMailHtml(ownHost) {
   const [name, port] = ownHost.split(":");
@@ -41,6 +44,7 @@ export function hostileMailHtml(ownHost) {
 <p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" alt="Inline data image" width="1" height="1"></p>
 <p><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' onload='parent.pwnedBy=1'/%3E" alt="SVG data image"></p>
 <p><img src="x" onerror="parent.pwnedBy='onerror'" alt="Broken image"></p>
+<p>Attached: <img src="c&#105;d:hostile-stamp@example.invalid" alt="Attached image"><img src="CID:%3Chostile-stamp@example.invalid%3E" alt="Attached, bracketed"><img src="cid:hostile-svg@example.invalid" alt="Attached SVG"><img src="cid:hostile-stamp@example.invalid" hidden style="background: url(https://evil.example/hidden-attached.png)" alt="Hidden attached"><img src="cid:absent@example.invalid" alt="Absent part"></p>
 <svg><script>parent.pwnedBy = "svg";</script><a href="https://evil.example/svg">SVG link</a><image href="https://evil.example/svg.png"/></svg>
 <math><mtext><table><mglyph><style><img src=x onerror="parent.pwnedBy='math'"></style></mglyph></table></mtext></math>
 <noscript><p title="</noscript><img src=x onerror=parent.pwnedBy='noscript'>"></p></noscript>

@@ -1,5 +1,5 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
-import { readVerified } from "./attachment-conversion-io.ts";
+import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
@@ -66,6 +66,8 @@ interface Attachment {
   sha256: string;
   representation?: string;
   charset?: string | null;
+  /** `Content-ID` as written, angle brackets included: `<logo@example.com>`. */
+  contentId?: string | null;
 }
 /** A body text part too large for the body, kept as its bytes beside the attachments. */
 function textPart(a: Attachment) {
@@ -1047,7 +1049,29 @@ export const MAIL_PAGE_LIMITS = {
   htmlBytes: 512 * 1024,
   /** The HTML shown in the mail page's frame: what the extractor keeps of a body part. */
   frameBytes: 4 * 1024 * 1024,
+  /** An image part the frame shows in the mail (`cid:`). */
+  inlineBytes: 8 * 1024 * 1024,
 } as const;
+
+/** Image types the mail's HTML can show from its own parts, with names mail uses for them. */
+const INLINE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/pjpeg",
+  "image/gif",
+  "image/webp",
+]);
+/**
+ * A part the mail's HTML can show as an image: one with a Content-ID, declared as PNG,
+ * JPEG, GIF or WebP, no text part of the body, and not recorded as too large.
+ */
+const servableInlinePart = (entry: Attachment) =>
+  typeof entry.contentId === "string" &&
+  entry.contentId !== "" &&
+  INLINE_TYPES.has(entry.mimeType.toLowerCase()) &&
+  entry.representation !== "mime-body-text-part" &&
+  entry.size <= MAIL_PAGE_LIMITS.inlineBytes;
 /**
  * One mail for the web client's mail page: the list's fields, the attachments' names
  * and the body as text. `body.from` says where the text came from: the mail's text
@@ -1108,8 +1132,25 @@ export async function readMailHtml(env: MailReadEnvironment, principal: MailPrin
   if (!extractionCurrent(row) || !row.body_html_key) return null;
   const html = await objectPrefix(env.MAIL_ARCHIVE, row.body_html_key, MAIL_PAGE_LIMITS.frameBytes);
   if (html === null) return null;
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   return {
     html: html.text,
+    /** Image parts by Content-ID without its angle brackets, for `cid:` images. */
+    // A Content-ID names the first part that has it, as mail clients resolve it; that
+    // part is shown only when it is one fumi serves.
+    inline: new Map(
+      [
+        ...entries
+          .filter((entry) => typeof entry.contentId === "string" && entry.contentId !== "")
+          .reduce((parts, entry) => {
+            const contentId = entry.contentId!.replace(/^<(.*)>$/s, "$1");
+            if (!parts.has(contentId)) parts.set(contentId, entry);
+            return parts;
+          }, new Map<string, Attachment>()),
+      ]
+        .filter(([, entry]) => servableInlinePart(entry))
+        .map(([contentId, entry]) => [contentId, entry.index] as const),
+    ),
     text: async () => {
       const part = row.body_text_key
         ? await objectPrefix(env.MAIL_ARCHIVE, row.body_text_key, MAIL_PAGE_LIMITS.textBytes)
@@ -1117,6 +1158,46 @@ export async function readMailHtml(env: MailReadEnvironment, principal: MailPrin
       return part?.text ?? htmlToText(html.text);
     },
   };
+}
+
+/**
+ * One image part of a mail for a `cid:` image in its frame: declared as PNG, JPEG, GIF or
+ * WebP, with a Content-ID, at most `MAIL_PAGE_LIMITS.inlineBytes`. Null when the mail has
+ * no current extraction or no such part, or its stored bytes are missing, of another
+ * size or hash than recorded, or slower than 5 s. The caller types them by their bytes.
+ */
+export async function readMailInline(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+) {
+  requireRead(principal);
+  const row = await mailRow(env, id);
+  if (!extractionCurrent(row)) return null;
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
+  const entry = entries.find((candidate) => candidate.index === index);
+  if (!entry || !servableInlinePart(entry)) return null;
+  try {
+    // The stored bytes, only when they are the part's recorded size and hash, read within
+    // 5 s once R2 answers.
+    const bytes = await readVerified(
+      env.MAIL_ARCHIVE,
+      entry.key,
+      entry.sha256,
+      MAIL_PAGE_LIMITS.inlineBytes,
+      entry.size,
+    );
+    return { bytes };
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: "web_mail_inline_unavailable",
+        outcome: error instanceof ConversionBlocked ? error.code : "read_failed",
+      }),
+    );
+    return null;
+  }
 }
 
 export async function searchMail(
