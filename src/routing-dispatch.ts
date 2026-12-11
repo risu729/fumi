@@ -1138,13 +1138,11 @@ async function attempt(
     const noEffect = row.receipt_json
       ? (JSON.parse(row.receipt_json) as { result?: string }).result
       : null;
-    if (
-      !(
-        row.state === "revoked" &&
-        row.generation < config.artifact.generation &&
-        (noEffect === "retryable_error" || noEffect === "not_found")
-      )
-    )
+    if (!(
+      row.state === "revoked" &&
+      row.generation < config.artifact.generation &&
+      (noEffect === "retryable_error" || noEffect === "not_found")
+    ))
       return "held";
   }
   if (row && (grantChanged(row) || classificationChanged(row))) return "held";
