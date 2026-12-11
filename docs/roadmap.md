@@ -450,12 +450,16 @@ is Android and verification codes arrive by Web Push.
       zone ([infra#270](https://github.com/risu729/infra/issues/270),
       [infra#271](https://github.com/risu729/infra/pull/271)); the deployed page then
       had no `cloudflareinsights` script.
-- [ ] Test push to the phone, before A (owner, 2026-12-11 06:35 UTC, on the proposal
+- [x] Test push to the phone, before A (owner, 2026-12-11 06:35 UTC, on the proposal
       to leave it to D: "いや、今やる。ロードマップ更新して"): VAPID keys as secrets, a
       D1 table of subscriptions with endpoints only on `fcm.googleapis.com`, a control
       on the page that asks for notification permission and stores the subscription,
       and a control that sends one test push to the owner's devices. ADR 0013 placed
-      this test in the first client PR.
+      this test in the first client PR. Implemented as
+      [web client: notifications](web-client.md#notifications); a subscription the push
+      service reports as gone is dropped there too.
+- [ ] Set the VAPID key pair as the production secret `WEB_PUSH_VAPID` and check on the
+      deployed page that the notification controls appear.
 - [ ] Open the page on the phone, install it, allow notifications and receive the test
       push (the owner).
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
@@ -469,9 +473,8 @@ is Android and verification codes arrive by Web Push.
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.
-- [ ] D, phone: what the test push above leaves of Web Push: removing a device,
-      dropping subscriptions the push service reports as gone, and the pushes other
-      items send.
+- [ ] D, phone: what the test push above leaves of Web Push: a control to remove a
+      device, and the pushes other items send.
 - [ ] Verification codes ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md),
       [status](verification-codes.md#status)): store each live mail's code and preview
       in D1 from a Workflow step after routing, fill and backfill since 2026-11-11, show

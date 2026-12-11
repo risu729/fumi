@@ -40,6 +40,7 @@ Server secrets:
 | `WEBHOOK_ORIGINS` | JSON array of administrator-trusted exact HTTPS origins |
 | `GMAIL_IMPORT_CONFIG` | Optional private operator run/account/cutoff configuration |
 | `GMAIL_IMPORT_ACCESS_TOKEN` | Optional manually provisioned Gmail read-only access token |
+| `WEB_PUSH_VAPID` | Optional VAPID key pair for the web client's [notifications](web-client.md#notifications) |
 
 Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An unlisted
 principal has no access. Grants contain `scopes`, `fromAddresses` and optional

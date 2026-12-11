@@ -64,6 +64,21 @@ export async function syntheticAccess(config, grants, origin = "https://mail.exa
 }
 
 /**
+ * A synthetic VAPID key pair as the WEB_PUSH_VAPID secret holds it: the public key as an
+ * uncompressed P-256 point and the private scalar, both base64url.
+ */
+export async function syntheticVapid() {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign"],
+  );
+  const point = Buffer.from(await crypto.subtle.exportKey("raw", publicKey));
+  const { d } = await crypto.subtle.exportKey("jwk", privateKey);
+  return JSON.stringify({ publicKey: point.toString("base64url"), privateKey: d });
+}
+
+/**
  * A stand-in for Cloudflare Access in front of the built Worker: it adds the signed
  * identity header to every request, as Access does once the owner has signed in. List it
  * first in Miniflare's workers so the browser's requests reach it.
