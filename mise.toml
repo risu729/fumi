@@ -86,7 +86,7 @@ run = "node test/artifact.mjs"
 
 [tasks."test:screens"]
 description = "Open the built web client in Chromium at phone and laptop size and save screenshots."
-depends = ["build"]
+depends = ["build", "build:attachment-fixtures"]
 # Needs a Chromium for the locked Playwright: `playwright install chromium`, or
 # PLAYWRIGHT_CHROMIUM_EXECUTABLE set to an installed one.
 run = "node test/web-screens.mjs"

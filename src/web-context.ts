@@ -251,7 +251,9 @@ export interface MailPage {
   html: boolean;
   /**
    * `download`: the path that downloads it, or null while it cannot be downloaded.
-   * `image`: the path that shows it as an image, for a part declared as one.
+   * `image`: the path that shows it as an image, for a part declared as one. `pdf`: the
+   * path a script of the page reads it from to draw it with PDF.js, for a part declared
+   * as a PDF.
    */
   attachments: {
     name: string | null;
@@ -259,6 +261,7 @@ export interface MailPage {
     size: number;
     download: string | null;
     image: string | null;
+    pdf: string | null;
   }[];
 }
 

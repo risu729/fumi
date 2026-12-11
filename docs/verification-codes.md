@@ -9,7 +9,7 @@ and pushes code mail to the owner's devices
 | Part | State |
 | --- | --- |
 | Extractor `src/verification-code.ts` | implemented, tested on synthetic texts |
-| D1 table `mail_previews` and Workflow step after routing | implemented |
+| D1 table `mail_previews` and Workflow step beside routing | implemented |
 | Scheduled fill and backfill since 2026-11-11 | implemented; the backfill runs through the scheduled fill (owner approved it, 2026-12-11 03:34 UTC) |
 | `code` on web client list rows | implemented ([web client: mail list](web-client.md#mail-list)) |
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
@@ -82,11 +82,14 @@ call stays far below a second even on long text.
   it was built from is current. When the body object is missing, the row has a null
   `preview` and no code, and no pass reads it again until the extraction or the
   patterns change.
-- **Workflow step.** `extract-preview-v1` runs after `dispatch-routing-v1` and before
-  lexical indexing, so it cannot delay a notification. It retries twice (5 s, then
-  10 s), returns only `{status}`, and a failure only logs
-  `{"event":"mail_preview","status":"deferred"}`. The reply-link step `link-replies-v1`
-  ([web client: conversation](web-client.md#conversation)) follows it.
+- **Workflow step.** `extract-preview-v1` runs at the same time as `dispatch-routing-v1`
+  (`Promise.all`, each with its own catch), so the code does not wait for the classifier
+  and the notification webhook, and a preview failure cannot delay a notification
+  ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md), changed 2026-12-11).
+  The preview step retries twice (5 s, then 10 s), returns only `{status}`, and a
+  failure only logs `{"event":"mail_preview","status":"deferred"}`. The reply-link step
+  `link-replies-v1` ([web client: conversation](web-client.md#conversation)) follows
+  both, then lexical indexing.
 - **Scheduled fill.** `repairMailPreviews` runs every five minutes on the
   [scan cadence](processing-workflows.md#scheduled-scan-cadence) under the name
   `mail_previews`, newest mail first, 50 rows a run. It builds rows that are missing for

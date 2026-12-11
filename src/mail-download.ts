@@ -7,6 +7,10 @@ import { truncateBytes } from "./outbound-compose.ts";
 export const MAIL_ATTACHMENT_ROUTE =
   /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/attachment\/(0|[1-9]\d{0,3})$/;
 
+/** `/api/web/mail/mail_<id>/pdf/<index>`: one PDF attachment, for PDF.js in the page. */
+export const MAIL_PDF_ROUTE =
+  /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/pdf\/(0|[1-9]\d{0,3})$/;
+
 /** At most this many UTF-8 bytes, which file systems take (most allow 255). */
 const MAX_NAME_BYTES = 200;
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
@@ -86,6 +90,42 @@ export function attachmentResponse(
       "Content-Type": "application/octet-stream",
       "Content-Length": String(size),
       "Content-Disposition": attachmentDisposition(name),
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cross-Origin-Resource-Policy": "same-origin",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+/**
+ * Only a script of fumi's own pages reads a PDF's bytes to draw them: a `GET` with
+ * `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and
+ * `X-Requested-With: XMLHttpRequest`, which a navigation, a frame, an image, a form or
+ * another site cannot send together.
+ */
+export function pdfRequestRefusal(request: Request): HttpError | null {
+  if (request.method !== "GET") return new HttpError(405, "method_not_allowed");
+  if (
+    request.headers.get("sec-fetch-site") !== "same-origin" ||
+    request.headers.get("sec-fetch-dest") !== "empty" ||
+    request.headers.get("x-requested-with") !== "XMLHttpRequest"
+  )
+    return new HttpError(403, "cross_site_request");
+  return null;
+}
+
+/**
+ * A PDF's bytes for PDF.js in the page. Opened as a document by any other means, the
+ * browser would save it, and it could run nothing.
+ */
+export function pdfResponse(size: number, body: ReadableStream | null): Response {
+  return new Response(body, {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Length": String(size),
+      "Content-Disposition": "attachment",
       "Content-Security-Policy": "default-src 'none'; sandbox",
       "Cross-Origin-Resource-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
