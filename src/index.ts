@@ -22,6 +22,7 @@ import { repairManagedMailCorpus } from "./managed-mail-corpus.ts";
 import { ensureTakeoutWorkflow } from "./gmail-takeout-import.ts";
 import { ensurePstWorkflow } from "./pst-import.ts";
 import { repairMailIdentity } from "./mail-identity.ts";
+import { INGRESS_OWNER_LIMITS, offerPreparedOwner, prepareOwnerOffer } from "./owner-ingress.ts";
 import { classifyForwardError, type ForwardErrorReason } from "./forward-failure.ts";
 import {
   isGmailRelay,
@@ -117,16 +118,76 @@ async function captureOutcome(
   }
 }
 
+/** The archive outcome, with the captured bytes for the owner offer at ingress. */
 async function archiveRaw(
   message: ForwardableEmailMessage,
   bucket: R2Bucket,
   key: string,
   metadata: Record<string, string>,
   bounded: boolean,
-): Promise<ArchiveOutcome> {
+): Promise<[ArchiveOutcome, Uint8Array | null]> {
   const bytes = await captureOutcome(message);
-  if (!(bytes instanceof Uint8Array)) return bytes;
-  return storeRaw(bytes, bucket, key, metadata, bounded);
+  if (!(bytes instanceof Uint8Array)) return [bytes, null];
+  return [await storeRaw(bytes, bucket, key, metadata, bounded), bytes];
+}
+
+/**
+ * Background work for a stored message: an exclusive owner offer straight from the
+ * original bytes (ADR 0012), alongside the MIME Workflow. A message that an owner rule
+ * matches is catalogued before its Workflow is requested, so the two catalog commits do
+ * not race; that preparation is bounded, and the Workflow is requested once it ends or
+ * times out. No failure here changes the email event's result.
+ */
+async function afterStore(
+  env: Env,
+  rawKey: string,
+  ingestId: string,
+  receivedAt: string,
+  owner: { bytes: Uint8Array; rawSha256: string } | null,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // A preparation that outlives its bound commits nothing more: the Workflow's own catalog
+  // commit must not race with it.
+  const deadline = Date.now() + INGRESS_OWNER_LIMITS.prepareMs;
+  const prepared = owner
+    ? await Promise.race([
+        prepareOwnerOffer(env, rawKey, owner.bytes, deadline).catch(() => null),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), INGRESS_OWNER_LIMITS.prepareMs);
+        }),
+      ])
+    : null;
+  if (timer !== undefined) clearTimeout(timer);
+  const processing = requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey).catch(() => {
+    console.error(JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }));
+  });
+  if (owner && prepared?.status === "ready") {
+    const received = Date.parse(receivedAt);
+    try {
+      const offered = await offerPreparedOwner(env, prepared, {
+        rawKey,
+        rawSha256: owner.rawSha256,
+        receivedAt,
+      });
+      // Latency evidence: fixed states and milliseconds since receipt, no mail content.
+      const { firstSentAt, ...outcome } =
+        offered.status === "offered" ? offered : { ...offered, firstSentAt: 0 };
+      console.log(
+        JSON.stringify({
+          event: "owner_ingress",
+          ingestId,
+          ...outcome,
+          ...(firstSentAt ? { firstOfferMs: firstSentAt - received } : {}),
+          elapsedMs: Date.now() - received,
+        }),
+      );
+    } catch {
+      console.error(JSON.stringify({ event: "owner_ingress", status: "deferred", ingestId }));
+    }
+  } else if (owner && prepared === null) {
+    console.error(JSON.stringify({ event: "owner_ingress", status: "deferred", ingestId }));
+  }
+  await processing;
 }
 
 async function storeRaw(
@@ -424,6 +485,7 @@ export default {
     };
     let archive: ArchiveOutcome;
     let forwarding: ForwardOutcome | undefined;
+    let captured: Uint8Array | null = null;
     if (relay) {
       const bytes = await captureOutcome(message);
       if (bytes instanceof Uint8Array) {
@@ -458,10 +520,11 @@ export default {
           rawMetadata,
           mode === "archive-only",
         );
+        captured = bytes;
       } else archive = bytes;
     } else {
       // Neither outcome gates the other. Both stay in the email event's awaited lifetime.
-      [archive, forwarding] = await Promise.all([
+      [[archive, captured], forwarding] = await Promise.all([
         archiveRaw(
           message,
           env.MAIL_ARCHIVE,
@@ -534,14 +597,20 @@ export default {
       );
     }
     if (archive.status === "stored" || receiptStatus === "stored") {
-      // Delivery has already been attempted. A D1/Workflow outage never changes
-      // its result; R2 sweeps recover work lost beyond the background lifetime.
+      // Delivery has already been attempted. A D1/Workflow outage or an owner offer
+      // never changes its result; R2 sweeps recover work lost beyond the background
+      // lifetime. Only a message whose original and receipt are both stored can be
+      // catalogued as live mail for an owner offer, and a large one is not kept in memory
+      // for it.
+      const owner =
+        archive.status === "stored" &&
+        receiptStatus === "stored" &&
+        captured &&
+        captured.byteLength <= INGRESS_OWNER_LIMITS.rawBytes
+          ? { bytes: captured, rawSha256: archive.sha256 }
+          : null;
       ctx.waitUntil(
-        requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, `${prefix}/raw.eml`).catch(() => {
-          console.error(
-            JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }),
-          );
-        }),
+        afterStore(env, `${prefix}/raw.eml`, ingestId, receivedAt, owner).catch(() => undefined),
       );
     }
     // Gmail forwarding is optional and fumi's archive is the copy that counts (owner,

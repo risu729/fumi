@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { ROUTING_LIMITS } from "./routing.ts";
-import type { RoutingMetadata, ShadowDecision } from "./routing.ts";
+import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { inboundMessageId } from "./mail-read.ts";
 import { validSigningSecret } from "./webhook-signature.ts";
@@ -29,8 +29,11 @@ export interface RoutingDispatchSource {
    * owners, classifier or gate. `frozen`: a failure notification that was already sent
    * at least once keeps retrying its own frozen identity. `sms`: an SMS from the owner's
    * phone (ADR 0010), routed like mail by the same rules, classifier, gate and
-   * destination, but never offered to an owner. */
-  basis: "mime" | "failed" | "frozen" | "sms";
+   * destination, but never offered to an owner. `ingress`: live mail offered to an
+   * exclusive owner from the email handler before MIME processing (ADR 0012); its
+   * metadata and text come from the original bytes in memory, and its rows are fenced
+   * on those bytes alone. */
+  basis: "mime" | "failed" | "frozen" | "sms" | "ingress";
   rawKey: string;
   /** The `read_email` ID of this live message, `mail_<ingestId>`, or the `read_sms` ID
    * of an SMS, `sms_<uuid>`. */
@@ -50,6 +53,9 @@ export interface RoutingDispatchSource {
   envelope: { from: string; to: string } | null;
   /** An SMS's text, from its D1 row. */
   sms?: { text: string };
+  /** An `ingress` source's body text, decoded from the original bytes in memory, or null
+   * when there is none within the owner text bound. */
+  ingressText?: string | null;
 }
 export interface RoutingFallback {
   outcome: "review" | "ignore" | "hold";
@@ -69,6 +75,8 @@ export interface RoutingDispatchRuntime {
   ): Promise<{ outcome: "allow" | "ignore" | "hold"; evidenceCode: string }>;
   transport?: OfferTransport;
   now?: () => number;
+  /** Waits before an owner retry; tests advance their clock instead. */
+  sleep?: (ms: number) => Promise<void>;
 }
 export interface RoutingDispatchEnvironment {
   MAIL_ARCHIVE: R2Bucket;
@@ -169,6 +177,19 @@ const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR
 const SMS_RECENT_MS = 24 * 60 * 60 * 1000;
 /** The `manifest_key` of a failure notification's outbox row: there is no manifest. */
 const FAILED_MANIFEST = "mime-v1:failed";
+/** The `manifest_key` of an owner row built at ingress (ADR 0012): there is no MIME
+ * manifest yet. Its `extraction_updated_at` is 0. */
+const INGRESS_MANIFEST = "ingress-owner-v1";
+/** Delays before the second to fifth offer of an owner after a guaranteed no-effect
+ * answer such as Kogane's `retryable_error` while its code request is in flight. The
+ * second to fourth offers go out within 7 seconds, inside the owner's sixty-second code
+ * window. The last one waits a minute, past that window, so an owner that stays busy
+ * answers it with a durable decline (ordinary routing then goes ahead) rather than the
+ * budget running out inside the window, which holds the source as `dead`. */
+const OWNER_RETRY_DELAYS = [1000, 2000, 4000, 60_000] as const;
+function ownerRetryDelay(attempts: number) {
+  return OWNER_RETRY_DELAYS[Math.min(Math.max(attempts, 1), OWNER_RETRY_DELAYS.length) - 1]!;
+}
 /** The one classification of a failure notification. */
 const FAILURE_RESOLUTION: RoutingFallback = {
   outcome: "review",
@@ -177,6 +198,9 @@ const FAILURE_RESOLUTION: RoutingFallback = {
   evidenceCode: "extraction_failed",
 };
 const LEASE = 180_000;
+/** The job lease of one owner offer at ingress: above the claim's 30-second outbox lease
+ * and the five-second adapter bound, below Cron's. */
+const INGRESS_LEASE = 45_000;
 const MAX_ATTEMPTS = 5;
 const MAX_RECONCILIATIONS = 5;
 /** A generic webhook row that has been sent at least once stays with the
@@ -201,7 +225,7 @@ const metadataSchema = v.object({
   to: v.array(mailbox),
 });
 /** Addresses in order, with a group's members in its place. */
-function addressList(entries: readonly v.InferOutput<typeof mailbox>[]): string[] {
+export function addressList(entries: readonly v.InferOutput<typeof mailbox>[]): string[] {
   return entries.flatMap((entry) =>
     entry.address !== undefined
       ? [entry.address]
@@ -213,7 +237,7 @@ function addressList(entries: readonly v.InferOutput<typeof mailbox>[]): string[
 const encoder = new TextEncoder();
 /** The first recipients whose comma-joined list fits the router's field bound; an
  * address over the bound on its own is left out. */
-function boundedRecipients(addresses: readonly string[]): string {
+export function boundedRecipients(addresses: readonly string[]): string {
   const kept: string[] = [];
   let bytes = 0;
   for (const address of addresses) {
@@ -226,7 +250,7 @@ function boundedRecipients(addresses: readonly string[]): string {
   }
   return kept.join(",");
 }
-function boundedAddress(address: string | undefined): string {
+export function boundedAddress(address: string | undefined): string {
   return address !== undefined && encoder.encode(address).byteLength <= ROUTING_LIMITS.fieldBytes
     ? address
     : "";
@@ -683,7 +707,9 @@ async function saveReceipt(
       failure,
       state === "uncertain"
         ? Math.max(row.attempt_expires_at + 1, now + Math.min(3_600_000, 1000 * 2 ** row.attempts))
-        : now + Math.min(3_600_000, 1000 * 2 ** row.attempts),
+        : state === "retry" && row.lane !== "action"
+          ? now + ownerRetryDelay(row.attempts)
+          : now + Math.min(3_600_000, 1000 * 2 ** row.attempts),
       now,
       row.operation_id,
       row.request_sha256,
@@ -883,7 +909,12 @@ async function projectedInput(
       input[field] = { ...item.envelope, receivedAt: item.receivedAt };
     } else if (field !== "text") input[field] = item.metadata[field];
   }
-  if (fields.includes("text")) {
+  if (fields.includes("text") && item.basis === "ingress") {
+    // Decoded from the original bytes whose SHA-256 the source fence checks; bounded to
+    // the 16 KiB a granted text may have.
+    if (typeof item.ingressText !== "string") throw new Error("Granted text unavailable");
+    input["text"] = item.ingressText;
+  } else if (fields.includes("text")) {
     if (!item.bodyTextKey) throw new Error("Granted text unavailable");
     const manifestObject = await env.MAIL_ARCHIVE.get(item.manifestKey);
     if (!manifestObject || manifestObject.size > 128 * 1024) {
@@ -943,8 +974,9 @@ async function currentFence(
 
 /** The condition, for job `j`, that the source routed is still the current one. A
  * complete extraction must still be the one read; a failure must still be the failed
- * job read, with no complete extraction since; a frozen failure notification needs only
- * the same original bytes; an SMS row must still hold the same original bytes. */
+ * job read, with no complete extraction since; a frozen failure notification and an owner
+ * offer built at ingress need only the same original bytes; an SMS row must still hold the
+ * same original bytes. */
 function sourceFence(item: RoutingDispatchSource): { sql: string; binds: (string | number)[] } {
   if (item.basis === "sms")
     return {
@@ -994,6 +1026,23 @@ async function attempt(
   if (row && ["handled", "accepted", "not_applicable", "rejected", "dead"].includes(row.state))
     return row.state;
   if (row?.state === "uncertain" || row?.state === "sending") return row.state;
+  // An owner offer built at ingress (ADR 0012) that has left fumi keeps its frozen body
+  // and identity: a later pass retries it against the same original bytes, not against
+  // the extraction that completed since.
+  if (
+    row &&
+    lane !== "action" &&
+    row.manifest_key === INGRESS_MANIFEST &&
+    row.attempts > 0 &&
+    row.source_sha256 === item.rawSha256 &&
+    item.basis !== "ingress"
+  )
+    item = {
+      ...item,
+      basis: "ingress",
+      extractionUpdatedAt: row.extraction_updated_at,
+      manifestKey: INGRESS_MANIFEST,
+    };
   const sourceChanged = (existing: Outbox) =>
     existing.source_sha256 !== item.rawSha256 ||
     existing.extraction_updated_at !== item.extractionUpdatedAt ||
@@ -1225,6 +1274,33 @@ async function attempt(
         : receipt.result;
 }
 
+/** Owner offers built at ingress that were sent and may still be retried, as router
+ * candidates taken from their frozen bodies. */
+async function ingressOwnerCandidates(db: Session, rawKey: string): Promise<ShadowCandidate[]> {
+  const rows = await db
+    .prepare(`SELECT payload_json FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+    AND manifest_key=? AND attempts>0 AND state IN ('retry','revoked') ORDER BY created_at,operation_id`)
+    .bind(rawKey, INGRESS_MANIFEST)
+    .all<{ payload_json: string }>();
+  return rows.results.flatMap((row) => {
+    const payload = JSON.parse(row.payload_json) as Partial<
+      Record<"pluginId" | "manifestVersion" | "manifestSha256", unknown>
+    >;
+    return typeof payload.pluginId === "string" &&
+      typeof payload.manifestVersion === "string" &&
+      typeof payload.manifestSha256 === "string"
+      ? [
+          {
+            pluginId: payload.pluginId,
+            manifestVersion: payload.manifestVersion,
+            manifestSha256: payload.manifestSha256,
+            mode: "exclusive" as const,
+          },
+        ]
+      : [];
+  });
+}
+
 async function routeOne(
   env: RoutingDispatchEnvironment,
   db: Session,
@@ -1285,7 +1361,15 @@ async function routeOne(
   // Owners are offered mail only: their manifests and offer fields describe mail, and
   // the offer protocol has no channel field yet (ADR 0010). An SMS goes straight to
   // ordinary notification.
-  for (const candidate of fixed || item.basis === "sms" ? [] : (decision?.candidates ?? [])) {
+  // A failed source has no metadata to match, but an owner offer that already left fumi
+  // at ingress (ADR 0012) keeps retrying its frozen body before the failure is notified.
+  const candidates =
+    item.basis === "failed" && !frozen
+      ? await ingressOwnerCandidates(db, item.rawKey)
+      : fixed || item.basis === "sms"
+        ? []
+        : (decision?.candidates ?? []);
+  for (const candidate of candidates) {
     if (candidate.mode !== "exclusive") continue;
     const adoption = config.adoptions.find(
       (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
@@ -1734,29 +1818,285 @@ export async function repairRoutingDispatch(
   return { status: "complete", processed };
 }
 
-/** Immediate MIME-completion hook. Short, bounded retries run independently of the
- * five-minute repair cadence; status reconciliation still precedes uncertain work. */
+/** The longest a hook waits in place for one retry to come due: an owner's quick retries
+ * and a strict adapter's first backoffs, not a webhook's minutes. */
+const RETRY_WAIT_LIMIT = 4000;
+/** The earliest due time of a retryable offer of this source (or of one operation), or
+ * null. */
+async function dueRetry(db: Session, rawKey: string, operationId?: string): Promise<number | null> {
+  const row = await db
+    .prepare(`SELECT MIN(next_attempt_at) AS due FROM routing_dispatch_outbox WHERE raw_key=?
+    AND state='retry' AND attempts<? AND (? IS NULL OR operation_id=?)`)
+    .bind(rawKey, MAX_ATTEMPTS, operationId ?? null, operationId ?? null)
+    .first<{ due: number | null }>();
+  return row?.due ?? null;
+}
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Immediate MIME-completion hook. An offer that got a guaranteed no-effect answer is
+ * retried in place while it comes due within four seconds (an owner's 1, 2 and 4 second
+ * retries, a strict adapter's first backoffs), independently of the five-minute repair
+ * cadence; status reconciliation still precedes uncertain work. While another pass, such
+ * as the email handler's offer at ingress, holds the source's lease, it waits up to four
+ * seconds and looks again. */
 export async function dispatchRoutingSource(
   env: RoutingDispatchEnvironment,
   rawKey: string,
   runtime: RoutingDispatchRuntime = {},
 ) {
   let result = await repairRoutingDispatch(env, runtime, rawKey);
-  for (const delay of [2000, 4000]) {
+  for (let retries = 0; retries < MAX_ATTEMPTS - 1; retries++) {
     if (result.status !== "complete") break;
     const db = env.MAIL_CATALOG.withSession("first-primary");
-    // oxlint-disable-next-line no-await-in-loop -- At most two brief retries for transient owner-request creation races.
-    const retry = await db
-      .prepare(
-        `SELECT 1 FROM routing_dispatch_outbox WHERE raw_key=? AND state='retry' AND attempts<?`,
-      )
-      .bind(rawKey, MAX_ATTEMPTS)
-      .first();
-    if (!retry) break;
-    // oxlint-disable-next-line no-await-in-loop -- The total retry delay is six seconds, with no detached work.
-    await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    let wait: number | null;
+    if (result.processed === 0) {
+      // This pass routed nothing. Only a source held by a short lease, such as the email
+      // handler's offer at ingress, is worth waiting for; a Cron classification's lease
+      // is not, and neither is a retry row no current pass picks up.
+      // oxlint-disable-next-line no-await-in-loop -- Only when this pass routed nothing.
+      const lease = await db
+        .prepare("SELECT lease_until FROM routing_dispatch_jobs WHERE raw_key=? AND lease_until>?")
+        .bind(rawKey, Date.now())
+        .first<{ lease_until: number }>();
+      const left = lease ? lease.lease_until - Date.now() : null;
+      wait = left !== null && left <= INGRESS_LEASE ? Math.min(left, RETRY_WAIT_LIMIT) : null;
+    } else {
+      // oxlint-disable-next-line no-await-in-loop -- At most four brief waits after guaranteed no-effect answers.
+      const due = await dueRetry(db, rawKey);
+      wait = due === null ? null : due - (runtime.now?.() ?? Date.now());
+    }
+    if (wait === null || wait > RETRY_WAIT_LIMIT) break;
+    // oxlint-disable-next-line no-await-in-loop -- Each wait is at most four seconds, with no detached work.
+    await (runtime.sleep ?? sleep)(Math.max(0, wait));
     // oxlint-disable-next-line no-await-in-loop -- Retry the same durable operation/body, never blind replay of uncertainty.
     result = await repairRoutingDispatch(env, runtime, rawKey);
   }
   return result;
+}
+
+/** The exclusive owners this live metadata would be offered to, in CEL priority order:
+ * candidates with an enabled adoption and a provisioned adapter, as routeOne offers them.
+ * Empty when none matches. */
+export function ingressOwnerMatches(config: DispatchConfiguration, metadata: RoutingMetadata) {
+  const decision = config.router.evaluate(metadata, "live");
+  if (decision.status !== "shadow") return [];
+  return decision.candidates.flatMap((candidate) => {
+    if (candidate.mode !== "exclusive") return [];
+    const adoption = config.adoptions.find(
+      (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
+    );
+    const owner = config.artifact.owners.find((entry) => entry.handlerRef === adoption?.handlerRef);
+    return owner ? [{ candidate, owner }] : [];
+  });
+}
+type IngressMatch = ReturnType<typeof ingressOwnerMatches>[number];
+
+export interface IngressOwnerOffer {
+  config: DispatchConfiguration;
+  rawKey: string;
+  /** SHA-256 of the original bytes the metadata and text were read from. */
+  rawSha256: string;
+  metadata: RoutingMetadata;
+  text: string | null;
+  /** No offer starts after this instant (epoch milliseconds). */
+  deadline: number;
+}
+export type IngressOwnerResult =
+  | { status: "inactive" | "not_live" | "no_owner" | "busy" | "input_unavailable" | "late" }
+  | {
+      status: "offered";
+      result: Outbox["state"] | "held";
+      /** Offers this call sent, and when the round that sent the first one started (epoch
+       * milliseconds, 0 when none was sent). */
+      sends: number;
+      firstSentAt: number;
+    };
+
+/** One owner offer of a source at ingress, under the source's job lease: the lane state
+ * and whether an offer left fumi, or `busy` while another pass holds the lease. */
+async function ingressRound(
+  env: RoutingDispatchEnvironment,
+  db: Session,
+  config: DispatchConfiguration,
+  item: RoutingDispatchSource,
+  match: IngressMatch,
+  runtime: RoutingDispatchRuntime,
+): Promise<{ state: Outbox["state"] | "held"; sent: boolean } | "busy"> {
+  const now = runtime.now?.() ?? Date.now();
+  const token = crypto.randomUUID();
+  await db
+    .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
+      VALUES(?,?,?,?,'waiting',?)`)
+    .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now)
+    .run();
+  // One offer of at most the adapter timeout, not a classification: a shorter lease than
+  // Cron's, so an interrupted round does not keep the Workflow hook out for long.
+  const lease = await db
+    .prepare(
+      `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
+    )
+    .bind(token, Date.now() + INGRESS_LEASE, item.rawKey, Date.now())
+    .run();
+  if (lease.meta.changes !== 1) return "busy";
+  try {
+    // An outcome another pass already recorded for this source stands, as in routeOne.
+    const prior = await db
+      .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
+      AND (state IN ('handled','accepted','sending','uncertain') OR (lane!='action' AND state IN ('rejected','dead')))
+      LIMIT 1`)
+      .bind(item.rawKey)
+      .first<{ state: Outbox["state"] }>();
+    if (prior) return { state: prior.state, sent: false };
+    const { candidate, owner } = match;
+    const lane = `owner:${candidate.pluginId}`;
+    const operationId = await routingOperationId(item.rawKey, lane);
+    const attempts = async () =>
+      (
+        await db
+          .prepare("SELECT attempts FROM routing_dispatch_outbox WHERE operation_id=?")
+          .bind(operationId)
+          .first<{ attempts: number }>()
+      )?.attempts ?? 0;
+    const before = await attempts();
+    const result = await attempt(
+      env,
+      db,
+      config,
+      token,
+      item,
+      lane,
+      candidate.pluginId,
+      owner.adapter,
+      owner.offerFields,
+      {
+        pluginId: candidate.pluginId,
+        manifestVersion: candidate.manifestVersion,
+        manifestSha256: candidate.manifestSha256,
+      },
+      runtime,
+      { remaining: 1 },
+    );
+    const state = typeof result === "string" ? result : "held";
+    // The MIME Workflow routes the source again once it is extracted: this job's
+    // extraction time (0) never matches an extraction's, so the hook and the full pass
+    // select it. Only the owner lane's state is recorded here.
+    await job(
+      db,
+      item,
+      config.artifact.revision,
+      state === "handled" ? "complete" : ["dead", "rejected"].includes(state) ? "dead" : "waiting",
+      state === "handled"
+        ? null
+        : state === "uncertain"
+          ? "owner_uncertain"
+          : state === "not_applicable"
+            ? "owner_declined"
+            : state === "held"
+              ? "ingress_held"
+              : "owner_pending",
+      now,
+      token,
+    );
+    return { state, sent: (await attempts()) > before };
+  } finally {
+    await db
+      .prepare(
+        "UPDATE routing_dispatch_jobs SET lease_token=NULL,lease_until=0 WHERE raw_key=? AND lease_token=?",
+      )
+      .bind(item.rawKey, token)
+      .run();
+  }
+}
+
+/**
+ * Offers live mail to its exclusive owners from the email handler, without waiting for
+ * the MIME Workflow (ADR 0012). The caller has catalogued the source and decoded its
+ * metadata and text from the original bytes, whose SHA-256 must be the catalogued one.
+ * It uses the same outbox, operation ID, leases, attempt expiry and claim fences as the
+ * Workflow hook, so a later pass of the hook or Cron returns or retries the same frozen
+ * offer. Owners are offered in priority order, moving on only after a durable decline;
+ * guaranteed no-effect answers are retried as soon as they are due, and no round starts
+ * after `deadline`. Ordinary rules, the classifier and notifications are left to the
+ * Workflow.
+ */
+export async function offerOwnerAtIngress(
+  env: RoutingDispatchEnvironment,
+  input: IngressOwnerOffer,
+  runtime: RoutingDispatchRuntime = {},
+): Promise<IngressOwnerResult> {
+  runtime = snapshotRuntime(env, runtime);
+  const { config } = input;
+  const matches = ingressOwnerMatches(config, input.metadata);
+  if (!matches.length) return { status: "no_owner" };
+  await bindDestinationIdentity(config, transportFor(env, runtime));
+  const db = env.MAIL_CATALOG.withSession("first-primary");
+  if ((await observe(db, config)) !== "active") return { status: "inactive" };
+  const row = await db
+    .prepare(`SELECT s.raw_key,s.raw_sha256,s.received_at,s.receipt_snapshot,s.external_id
+    FROM archive_sources s WHERE s.raw_key=? AND ${LIVE_SOURCE_SQL}`)
+    .bind(input.rawKey)
+    .first<FailedSourceRow>();
+  if (!row || row.raw_sha256 !== input.rawSha256) return { status: "not_live" };
+  const item: RoutingDispatchSource = {
+    basis: "ingress",
+    rawKey: row.raw_key,
+    messageId: inboundMessageId(row.external_id),
+    rawSha256: row.raw_sha256,
+    extractionUpdatedAt: 0,
+    receivedAt: row.received_at,
+    metadata: input.metadata,
+    metadataJson: "{}",
+    bodyJsonKey: "",
+    bodyTextKey: null,
+    bodyHtmlKey: null,
+    manifestKey: INGRESS_MANIFEST,
+    envelope: trustedEnvelope(row),
+    ingressText: input.text,
+  };
+  let rounds = 0;
+  let sends = 0;
+  let firstSentAt = 0;
+  let state: Outbox["state"] | "held" = "not_applicable";
+  const done = (result: Outbox["state"] | "held"): IngressOwnerResult => ({
+    status: "offered",
+    result,
+    sends,
+    firstSentAt,
+  });
+  // Owners in priority order, as routeOne offers them: only a durable `not_applicable`
+  // moves on to the next one.
+  for (const match of matches) {
+    const fields = match.owner.offerFields;
+    // An offer missing a granted field would be refused for good under the operation ID
+    // the Workflow uses too: such an owner, and every one after it, waits for the Workflow.
+    if (
+      (fields.includes("text") && input.text === null) ||
+      (fields.includes("envelope") && (!item.envelope || !item.receivedAt))
+    )
+      return rounds ? done(state) : { status: "input_unavailable" };
+    // oxlint-disable-next-line no-await-in-loop -- Owners are offered one at a time, in priority order.
+    const operationId = await routingOperationId(item.rawKey, `owner:${match.candidate.pluginId}`);
+    for (;;) {
+      const now = runtime.now?.() ?? Date.now();
+      if (now > input.deadline) return rounds ? done(state) : { status: "late" };
+      // oxlint-disable-next-line no-await-in-loop -- One offer per round; a retry waits for its due time.
+      const round = await ingressRound(env, db, config, item, match, runtime);
+      // Another pass holds the source: it carries on from the recorded state.
+      if (round === "busy") return rounds ? done(state) : { status: "busy" };
+      rounds++;
+      state = round.state;
+      if (round.sent) {
+        sends++;
+        firstSentAt ||= now;
+      }
+      if (state !== "retry") break;
+      // oxlint-disable-next-line no-await-in-loop -- The due time this owner's retry recorded.
+      const due = await dueRetry(db, item.rawKey, operationId);
+      if (due === null || due > input.deadline) return done(state);
+      // oxlint-disable-next-line no-await-in-loop -- Bounded by the deadline and the attempt budget.
+      await (runtime.sleep ?? sleep)(Math.max(0, due - (runtime.now?.() ?? Date.now())));
+    }
+    if (state !== "not_applicable") break;
+  }
+  return done(state);
 }

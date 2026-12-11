@@ -206,6 +206,10 @@ establish production delivery.
       durable decline of a controlled no-code message are verified. Repeat-receipt
       verification and real end-to-end OTP acceptance remain unverified. See
       [owner status](plugins.md#kogane-implementation-and-adoption-status).
+- [ ] Route V Point code mail through fumi instead of Kogane's direct route (owner,
+      2026-12-11 03:33 UTC). Owner offers at ingress
+      ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)) come first; then the
+      Email Routing cutover, after the owner's OK, and the first handled offer.
 - [x] Deterministic rules first, optional bounded Claude structured classification
       for unresolved cases, then one administrator-configured generic webhook.
       Actual classifier credentials and webhook receiver are deferred. A webhook

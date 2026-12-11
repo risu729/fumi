@@ -55,6 +55,7 @@ code or evidence shows a better option.
 - [0009: Upload attachment bytes to a single-use PUT target](adr/0009-attachment-upload-target.md)
 - [0010: Receive SMS from the owner's phone as its own record type](adr/0010-sms-from-the-owners-phone.md)
 - [0011: Verification codes and previews for the web client](adr/0011-verification-codes-in-the-web-client.md)
+- [0012: Offer exclusive owners from the email handler](adr/0012-offer-exclusive-owners-at-ingress.md)
 - [0013: Web client rendered on the Worker with TanStack Start, and its libraries](adr/0013-web-client-server-rendering-and-libraries.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
