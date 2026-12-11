@@ -27,6 +27,7 @@ import {
   routingOperationId,
 } from "../src/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
+import type { ResolveTxt } from "../src/dkim.ts";
 import { resolveRoutingPolicy, ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
 import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
 
@@ -70,6 +71,7 @@ async function withOwner<T extends Artifact>(
   fields: OfferField[] = ["subject"],
   version = "1.0.0",
   match = 'subject.contains("確認")',
+  inputFields = ["subject"],
 ) {
   const manifest = {
     schemaVersion: 1,
@@ -77,7 +79,7 @@ async function withOwner<T extends Artifact>(
     version,
     protocol: "fumi-offer-v1",
     mode: "exclusive",
-    inputFields: ["subject"],
+    inputFields,
     offerInputFields: fields,
     capabilities: ["offer"],
     match,
@@ -92,7 +94,7 @@ async function withOwner<T extends Artifact>(
       manifestSha256: await dispatchDigest(json),
       enabled: true,
       priority: 1,
-      inputFields: ["subject"],
+      inputFields,
       offerInputFields: fields,
       capabilities: ["offer"],
       handlerRef: "synthetic-owner",
@@ -119,13 +121,19 @@ async function source(
     receivedAt?: string;
     /** Store this HTML part and no text part. */
     html?: string;
+    /** The text part, a synthetic code mail by default. */
+    text?: string;
+    /** Store this original at the raw key, with its SHA-256 as the source's. */
+    raw?: string;
   } = {},
 ) {
   const id = `synthetic-${String(index).padStart(4, "0")}`;
   const rawKey = `ingest/2026-11-12/${id}/raw.eml`;
   const textKey = `derived/${id}/text`;
   const manifestKey = `derived/${id}/manifest`;
-  const text = "合成の確認コード: 123456";
+  const text = options.text ?? "合成の確認コード: 123456";
+  const sha = options.raw === undefined ? rawSha : await dispatchDigest(options.raw);
+  if (options.raw !== undefined) await env.MAIL_ARCHIVE.put(rawKey, options.raw, { sha256: sha });
   const textSha = await dispatchDigest(text);
   await env.MAIL_ARCHIVE.put(textKey, text);
   const htmlKey =
@@ -136,7 +144,7 @@ async function source(
   await env.MAIL_ARCHIVE.put(
     manifestKey,
     JSON.stringify({
-      rawSha256: rawSha,
+      rawSha256: sha,
       body: {
         text: { key: textKey, sha256: textSha, size: new TextEncoder().encode(text).byteLength },
       },
@@ -149,7 +157,7 @@ async function source(
     receivedAt,
     envelope: { from: "smtp@example.invalid", to: "otp@example.invalid" },
     reportedRawSize: 100,
-    archive: { status: "stored", key: rawKey, size: 100, sha256: rawSha },
+    archive: { status: "stored", key: rawKey, size: 100, sha256: sha },
     forward: { status: "forwarded" },
   });
   await env.MAIL_CATALOG.batch([
@@ -161,14 +169,14 @@ async function source(
       `${rawKey}.receipt`,
       receivedAt,
       receipt,
-      rawSha,
+      sha,
       options.historical ? 0 : 1,
     ),
     env.MAIL_CATALOG.prepare(`INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,
       metadata_json,attachments_json,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
       VALUES(?,'mime-v1',?,100,?,'complete',?,'[]',?,?,?,?,1)`).bind(
       rawKey,
-      rawSha,
+      sha,
       id,
       options.invalidMetadata
         ? "{"
@@ -183,7 +191,7 @@ async function source(
       manifestKey,
     ),
   ]);
-  return { rawKey, textKey, htmlKey, manifestKey, text };
+  return { rawKey, textKey, htmlKey, manifestKey, text, sha };
 }
 function service(result: OfferResult = "handled") {
   const requests: Request[] = [];
@@ -3819,4 +3827,450 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       if (notified) failureNotification(destination.requests[0]!);
     },
   );
+});
+
+describe("sign-in offers to an exclusive owner (ADR 0014)", () => {
+  // RFC 8463 Appendix A: a synthetic message whose Ed25519 signature verifies with this
+  // synthetic key. Its other, RSA signature is left out.
+  const signed = `DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed;
+ d=football.example.com; i=@football.example.com;
+ q=dns/txt; s=brisbane; t=1528637909; h=from : to :
+ subject : date : message-id : from : subject : date;
+ bh=2jUSOH9NhtVGCQWNr9BrIAPreKQjO6Sn7XIkfJVOzv8=;
+ b=/gCrinpcQOoIfuHNQIbq4pgh9kyIK3AQUdt9OdqQehSwhEIug4D11Bus
+ Fa3bT3FY5OsU7ZbnKELq+eXdp1Q1Dw==
+From: Joe SixPack <joe@football.example.com>
+To: Suzie Q <suzie@shopping.example.net>
+Subject: Is dinner ready?
+Date: Fri, 11 Jul 2003 21:00:37 -0700 (PDT)
+Message-ID: <20030712040037.46341.5F8J@football.example.com>
+
+Hi.
+
+We lost the game.  Are you hungry yet?
+
+Joe.
+
+`.replace(/\r?\n/g, "\r\n");
+  const resolveTxt: ResolveTxt = async (name) =>
+    name === "brisbane._domainkey.football.example.com"
+      ? { txt: ["v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="], ttl: 300 }
+      : null;
+  const signInHtml =
+    '<p>Use the button below to finish signing in.</p><p><a href="https://football.example.com/login?token=a1b2a1b2a1b2a1b2">Sign in</a></p>';
+  const link = {
+    url: "https://football.example.com/login?token=a1b2a1b2a1b2a1b2",
+    host: "football.example.com",
+  };
+  const code = { value: "123456", display: "123456" };
+  function signInRuntime(bindings: Record<string, RoutingOfferService>) {
+    const run = runtime(bindings);
+    run.resolveTxt = resolveTxt;
+    return run;
+  }
+  async function ownerRow() {
+    return env.MAIL_CATALOG.prepare(
+      "SELECT state,failure_code,payload_json,request_sha256 FROM routing_dispatch_outbox WHERE lane!='action'",
+    ).first<{
+      state: string;
+      failure_code: string | null;
+      payload_json: string;
+      request_sha256: string;
+    }>();
+  }
+
+  it("offers the code of code mail to an owner granted signIn, and other mail goes on to the rules", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const codeMail = await source(41, atClock());
+    const otherMail = await source(42, { ...atClock(), text: "合成のお知らせです。" });
+    const oldCodeMail = await source(53, {
+      receivedAt: new Date(clock - 15 * 60_000).toISOString(),
+    });
+    const owner = service("handled"),
+      destination = service("handled");
+    const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+    await dispatchRoutingSource(env, codeMail.rawKey, run);
+    await dispatchRoutingSource(env, otherMail.rawKey, run);
+    await dispatchRoutingSource(env, oldCodeMail.rawKey, run);
+    expect(owner.requests).toHaveLength(1);
+    expect(owner.requests[0]!.input).toEqual({
+      subject: "合成の確認",
+      signIn: { codes: [code], links: [] },
+    });
+    // The mail without a code, and the code received 15 minutes ago, are notified, and
+    // the owner's lane records the decline without a payload.
+    expect(destination.requests).toHaveLength(2);
+    expect(
+      (await rows()).map((row) => [row.lane, row.state, row.failure_code, row.payload_json]),
+    ).toEqual(
+      expect.arrayContaining([
+        // Handled: the code left the frozen payload with the receipt.
+        ["owner:synthetic-owner", "handled", null, expect.not.stringContaining("123456")],
+        ["owner:synthetic-owner", "not_applicable", "no_sign_in", "{}"],
+        ["owner:synthetic-owner", "not_applicable", "no_sign_in", "{}"],
+      ]),
+    );
+  });
+
+  it("does not hold other mail while an owner granted signIn cannot be reached", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const otherMail = await source(43, { ...atClock(), text: "合成のお知らせです。" });
+    const destination = service("handled");
+    await dispatchRoutingSource(
+      env,
+      otherMail.rawKey,
+      signInRuntime({ "active-a": destination.binding }),
+    );
+    expect(destination.requests).toHaveLength(1);
+    expect(await ownerRow()).toMatchObject({ state: "not_applicable", failure_code: "no_sign_in" });
+  });
+
+  it("offers sign-in links only with a verified sender domain", async () => {
+    await configure(
+      await withOwner(
+        artifact(),
+        ["signIn", "authenticatedDomain"],
+        "1.0.0",
+        'subject.contains("Sign in")',
+      ),
+    );
+    const verified = await source(44, {
+      ...atClock(),
+      subject: "Sign in to Football",
+      html: signInHtml,
+      raw: signed,
+    });
+    const forged = await source(45, {
+      ...atClock(),
+      subject: "Sign in to Football",
+      html: signInHtml,
+      raw: signed.replace("hungry", "Hungry"),
+    });
+    const owner = service("handled"),
+      destination = service("handled");
+    const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+    await dispatchRoutingSource(env, verified.rawKey, run);
+    expect(owner.requests).toHaveLength(1);
+    expect(owner.requests[0]!.input).toEqual({
+      authenticatedDomain: "football.example.com",
+      signIn: { codes: [], links: [link] },
+    });
+    // The body hash fails: no domain, so no link, and a mail with neither a code nor a
+    // link is not offered.
+    await dispatchRoutingSource(env, forged.rawKey, run);
+    expect(owner.requests).toHaveLength(1);
+    expect(destination.requests).toHaveLength(1);
+  });
+
+  it("offers no link to an owner granted signIn without authenticatedDomain", async () => {
+    await configure(
+      await withOwner(artifact(), ["signIn"], "1.0.0", 'subject.contains("Sign in")'),
+    );
+    const item = await source(46, {
+      ...atClock(),
+      subject: "Sign in to Football",
+      html: `<p>Your verification code is 482913.</p>${signInHtml}`,
+      raw: signed,
+    });
+    const owner = service("handled");
+    await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
+    expect(owner.requests[0]!.input).toEqual({
+      signIn: { codes: [{ value: "482913", display: "482913" }], links: [] },
+    });
+  });
+
+  it("gives authenticatedDomain null when the stored original is not the one routed", async () => {
+    await configure(await withOwner(artifact(), ["subject", "authenticatedDomain"]));
+    const item = await source(47, { raw: signed });
+    // Another object under the same key, with its own SHA-256, which is not the source's.
+    const other = signed.replace("Hi.", "Hi!");
+    await env.MAIL_ARCHIVE.put(item.rawKey, other, { sha256: await dispatchDigest(other) });
+    const owner = service("handled");
+    await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
+    expect(owner.requests[0]!.input).toEqual({ subject: "合成の確認", authenticatedDomain: null });
+  });
+
+  it("removes codes, links and text from the frozen payload with a terminal receipt", async () => {
+    await configure(await withOwner(artifact(), ["subject", "text", "signIn"]));
+    const item = await source(48, atClock());
+    const owner = service("not_applicable"),
+      destination = service("handled");
+    await dispatchRoutingSource(
+      env,
+      item.rawKey,
+      signInRuntime({ owner: owner.binding, "active-a": destination.binding }),
+    );
+    expect(owner.requests[0]!.input).toMatchObject({ text: item.text });
+    const row = await ownerRow();
+    expect(row).toMatchObject({
+      state: "not_applicable",
+      request_sha256: owner.requests[0]!.requestSha256,
+    });
+    expect((JSON.parse(row!.payload_json) as { input: unknown }).input).toEqual({
+      subject: "合成の確認",
+    });
+    expect(row!.payload_json).not.toContain("123456");
+  });
+
+  it("never sends a sign-in offer again 15 minutes after it was created, and notifies the failure", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(49, atClock());
+    const owner = service("retryable_error"),
+      destination = service("handled");
+    const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect(owner.requests).toHaveLength(1);
+    expect((await ownerRow())?.state).toBe("retry");
+    clock += 15 * 60_000;
+    owner.setOffer("handled");
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(1);
+    const row = await ownerRow();
+    expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
+    expect(row!.payload_json).not.toContain("123456");
+    expect(destination.requests).toHaveLength(1);
+    expect(destination.requests[0]!.classification).toMatchObject({ category: "owner_failed" });
+  });
+
+  it("scrubs an unknown sign-in offer after 15 minutes and still looks up its receipt", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(50, atClock());
+    const owner = service("uncertain");
+    const run = signInRuntime({ owner: owner.binding });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect((await ownerRow())?.state).toBe("uncertain");
+    expect((await ownerRow())?.payload_json).toContain("123456");
+    clock += 15 * 60_000;
+    owner.setStatus("handled");
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(1);
+    expect(owner.lookups).toHaveLength(1);
+    const row = await ownerRow();
+    expect(row).toMatchObject({
+      state: "handled",
+      request_sha256: owner.requests[0]!.requestSha256,
+    });
+    expect(row!.payload_json).not.toContain("123456");
+  });
+
+  it("refuses a configuration that grants a notification destination signIn", async () => {
+    const config = artifact();
+    config.destination.offerFields = ["subject", "signIn"];
+    await configure(config);
+    await source(51);
+    const destination = service("handled");
+    expect(
+      await repairRoutingDispatch(env, signInRuntime({ "active-a": destination.binding })),
+    ).toEqual({ status: "invalid_config", processed: 0 });
+    expect(destination.requests).toHaveLength(0);
+  });
+
+  it("offers an SMS code, never a link or a domain, and no SMS without a code", async () => {
+    await configure(
+      await withOwner(
+        artifact(),
+        ["channel", "signIn", "authenticatedDomain"],
+        "1.0.0",
+        'channel == "sms"',
+        ["subject", "channel"],
+      ),
+    );
+    const codeSms = await sms("Your verification code is 482913. https://example.com/login");
+    const otherSms = await sms("Synthetic hello");
+    const owner = service("handled");
+    const run = signInRuntime({ owner: owner.binding });
+    expect(await offerSmsOwners(env, codeSms.rawKey, run)).toMatchObject({
+      status: "offered",
+      result: "handled",
+    });
+    expect(owner.requests[0]!.input).toEqual({
+      channel: "sms",
+      authenticatedDomain: null,
+      signIn: { codes: [{ value: "482913", display: "482913" }], links: [] },
+    });
+    expect(await offerSmsOwners(env, otherSms.rawKey, run)).toMatchObject({
+      status: "offered",
+      result: "not_applicable",
+      sends: 0,
+    });
+    expect(owner.requests).toHaveLength(1);
+  });
+
+  it("offers the code decoded at ingress, and leaves an owner granted signIn to the Workflow without the decoded mail", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(52, atClock());
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?")
+      .bind(item.rawKey)
+      .run();
+    const config = (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+    const owner = service("handled");
+    const run = signInRuntime({ owner: owner.binding });
+    const offer = {
+      config,
+      rawKey: item.rawKey,
+      rawSha256: rawSha,
+      text: null,
+      deadline: clock + 20_000,
+    };
+    const metadata = { subject: "合成の確認", from: "", to: "", hasAttachments: false };
+    expect(await offerOwnerAtIngress(env, { ...offer, metadata }, run)).toEqual({
+      status: "input_unavailable",
+    });
+    expect(
+      await offerOwnerAtIngress(
+        env,
+        {
+          ...offer,
+          metadata,
+          mail: {
+            text: "合成の確認コード: 654321",
+            html: null,
+            raw: new TextEncoder().encode("Subject: synthetic\r\n\r\n"),
+          },
+        },
+        run,
+      ),
+    ).toMatchObject({ status: "offered", result: "handled", sends: 1 });
+    expect(owner.requests[0]!.input).toEqual({
+      subject: "合成の確認",
+      signIn: { codes: [{ value: "654321", display: "654321" }], links: [] },
+    });
+  });
+
+  it("keeps a decline even when the sender's domain verifies on a later pass", async () => {
+    await configure(
+      await withOwner(
+        artifact(),
+        ["signIn", "authenticatedDomain"],
+        "1.0.0",
+        'subject.contains("Sign in")',
+      ),
+    );
+    const item = await source(54, {
+      ...atClock(),
+      subject: "Sign in to Football",
+      html: signInHtml,
+      raw: signed,
+    });
+    const owner = service("handled");
+    // The key lookup fails on the first pass: no domain, so no link and no offer.
+    const failing = runtime({ owner: owner.binding });
+    failing.resolveTxt = async () => {
+      throw new Error("synthetic DNS failure");
+    };
+    await dispatchRoutingSource(env, item.rawKey, failing);
+    await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
+    expect(owner.requests).toHaveLength(0);
+    expect(await ownerRow()).toMatchObject({ state: "not_applicable", failure_code: "no_sign_in" });
+  });
+
+  it("verifies the original decoded at ingress from memory", async () => {
+    await configure(
+      await withOwner(
+        artifact(),
+        ["signIn", "authenticatedDomain"],
+        "1.0.0",
+        'subject.contains("Sign in")',
+      ),
+    );
+    const item = await source(55, { ...atClock(), raw: signed });
+    await env.MAIL_ARCHIVE.delete(item.rawKey);
+    const owner = service("handled");
+    const config = (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+    expect(
+      await offerOwnerAtIngress(
+        env,
+        {
+          config,
+          rawKey: item.rawKey,
+          rawSha256: item.sha,
+          metadata: { subject: "Sign in to Football", from: "", to: "", hasAttachments: false },
+          text: null,
+          mail: { text: null, html: signInHtml, raw: new TextEncoder().encode(signed) },
+          deadline: clock + 20_000,
+        },
+        signInRuntime({ owner: owner.binding }),
+      ),
+    ).toMatchObject({ status: "offered", result: "handled" });
+    expect(owner.requests[0]!.input).toEqual({
+      authenticatedDomain: "football.example.com",
+      signIn: { codes: [], links: [link] },
+    });
+  });
+
+  it("refuses to resend a sign-in offer 15 minutes old even before the sweep runs", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(56, atClock());
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?")
+      .bind(item.rawKey)
+      .run();
+    const config = (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+    const owner = service("retryable_error");
+    const run = signInRuntime({ owner: owner.binding });
+    const offer = {
+      config,
+      rawKey: item.rawKey,
+      rawSha256: rawSha,
+      metadata: { subject: "合成の確認", from: "", to: "", hasAttachments: false },
+      text: null,
+      mail: { text: "合成の確認コード: 654321", html: null, raw: new Uint8Array() },
+    };
+    expect(await offerOwnerAtIngress(env, { ...offer, deadline: clock }, run)).toMatchObject({
+      result: "retry",
+      sends: 1,
+    });
+    clock += 15 * 60_000;
+    owner.setOffer("handled");
+    // An ingress round runs no reconciliation sweep: the attempt itself ends the row.
+    expect(
+      await offerOwnerAtIngress(env, { ...offer, deadline: clock + 20_000 }, run),
+    ).toMatchObject({ result: "dead", sends: 0 });
+    expect(owner.requests).toHaveLength(1);
+    const row = await ownerRow();
+    expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
+    expect(row!.payload_json).not.toContain("654321");
+  });
+
+  it("ends a reconciled sign-in offer that the owner never received 15 minutes later", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(57, atClock());
+    const owner = service("uncertain");
+    const run = signInRuntime({ owner: owner.binding });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    clock += 15 * 60_000;
+    owner.setStatus("not_found");
+    owner.setOffer("handled");
+    await repairRoutingDispatch(env, run);
+    expect(owner.lookups).toHaveLength(1);
+    expect(owner.requests).toHaveLength(1);
+    const row = await ownerRow();
+    expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
+    expect(row!.payload_json).not.toContain("123456");
+  });
+
+  it("removes the code with a rejection", async () => {
+    await configure(await withOwner(artifact(), ["subject", "signIn"]));
+    const item = await source(58, atClock());
+    const owner = service("rejected");
+    await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
+    const row = await ownerRow();
+    expect(row?.state).toBe("rejected");
+    expect(row!.payload_json).not.toContain("123456");
+  });
+
+  it("scrubs sign-in offers 15 minutes old while dispatch is switched off", async () => {
+    const config = await withOwner(artifact(), ["subject", "signIn"]);
+    await configure(config);
+    const item = await source(59, atClock());
+    const owner = service("retryable_error");
+    const run = signInRuntime({ owner: owner.binding });
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect((await ownerRow())?.payload_json).toContain("123456");
+    await configure({ ...config, enabled: false });
+    clock += 15 * 60_000;
+    expect(await repairRoutingDispatch(env, run)).toMatchObject({ status: "disabled" });
+    const row = await ownerRow();
+    expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
+    expect(row!.payload_json).not.toContain("123456");
+  });
 });

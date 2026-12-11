@@ -1,6 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "import", "promise"],
+  "plugins": ["typescript", "import", "promise", "react", "jsx-a11y"],
+  "rules": {
+    // web/tsconfig.json uses the automatic JSX runtime ("jsx": "react-jsx").
+    "react/react-in-jsx-scope": "off"
+  },
   "categories": {
     "correctness": "error",
     "suspicious": "error",

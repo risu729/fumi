@@ -11,11 +11,15 @@ options") at 04:38 UTC for what counts as a sign-in link, how the sender's domai
 authenticated and how long offered codes are stored. For owner failures the owner
 decided at 04:38 UTC: "失敗したときは常に通知でいい。kogane含む。ただ失敗したことが
 わかるように通知。基本無視していいので" ("always notify when it fails, Kogane included,
-but so that it is clear it failed; I can usually ignore those"). Not implemented. Amends
+but so that it is clear it failed; I can usually ignore those"). Implemented except
+decision 11's SMS latency record; Pateat's adoption waits for its manifest (see the
+[roadmap](../roadmap.md)). Amends
 [ADR 0011](0011-verification-codes-in-the-web-client.md): codes are now offered to
 owners granted the new field, and fumi now records an authenticated sender domain.
 Amends [ADR 0012](0012-offer-exclusive-owners-at-ingress.md): an owner that exhausts
-its retries no longer holds the mail silently; it is a failure and is notified.
+its retries no longer holds the mail silently; it is a failure and is notified. Amended
+on 2026-12-11 by agents (not confirmed by the owner): a stricter sign-in link rule, and
+sign-in offers only for fresh mail with a recorded decline.
 
 Date: 2026-12-11
 
@@ -162,3 +166,58 @@ code), and the 15-minute limits.
   the owner's decision to always notify a failure.
 - **Run the whole routing for an SMS at once.** The classifier and the notification
   gain little from it and would duplicate the scheduled pass.
+
+## Amendment 2026-12-11: a stricter sign-in link rule (agent)
+
+Not confirmed by the owner. Six independent reviews of the implementation found that
+decision 6 as written offers destructive links, and that every rule that trusted a
+neutral label ("Click here", "Continue", `こちら`) together with a sign-in path segment
+could be fooled by ordinary layouts such as "Not you? Click here", an "approve this
+sign-in" mail or spacer markup that pushes the warning away from the button. The
+implementation is stricter, always on the side of offering fewer links:
+
+- A link is offered only when one of its labels is a sign-in phrase ("Sign in", "Log
+  in", `ログイン`, "Sign in to <name>" where the subject names `<name>`) and every other
+  label is one too or neutral. The path no longer makes a link a sign-in link, and a
+  link labelled only "Click here" is never offered.
+- The exclusion words (action and identity words, now also "was this you", protect,
+  fraud, `ご自身`, `不正`, ...) refuse a link when they appear in its path and query
+  (tokens included), any label or image file name, or the text around it: 200 characters
+  of visible text before a hyperlink and up to 200 after it within its block, or the two
+  lines before a text URL and the one after. This refuses a "Sign in" button under "If
+  you didn't request this, ignore this mail." too.
+- A mail whose subject or text mentions a device, another browser, approving a
+  sign-in or "was this you" offers no link at all: a link that approves another
+  device's sign-in looks exactly like a magic link.
+- An owner granted `signIn` must open a link only for a sign-in it started itself on
+  that service a few minutes earlier. Wording rules lower the risk of an approval link
+  but cannot remove it.
+- A URL is offered only when no occurrence is excluded, under any spelling of its host,
+  path and query. A URL that is also an HTML hyperlink qualifies by its hyperlinks only,
+  but its text occurrences can still exclude it. A mail with a part over 512 KiB or
+  more than 128 URL occurrences offers none.
+
+Over the same 521 live mails the rule offers 6 genuine sign-in links and no other link.
+All genuine links found by any version were labelled with a sign-in phrase. It refuses
+one genuine link because of its surrounding text, and one sender's links (3 mails)
+labelled "Confirm Login": `confirm` is a link-policy action word, and the same wording
+is used to approve another device's sign-in. Details are in
+[sign-in links](../sign-in-links.md).
+
+## Amendment 2026-12-11: sign-in offers only for fresh mail, and a recorded decline (agent)
+
+Not confirmed by the owner. An independent review of the `signIn` wiring found two
+gaps, closed on the side of offering less:
+
+- Decision 8 offered a source whenever it has a code or a link, so adopting Pateat would
+  offer it the codes and links of every older mail whose routing is redone after the
+  configuration revision changes. An owner granted `signIn` is now offered only mail
+  received less than 15 minutes earlier, the same time a frozen offer is kept
+  (decision 9).
+- A source without a code or link was passed over afresh on every pass, so a DKIM
+  lookup that failed once and succeeded later could offer a sign-in link to Pateat after
+  a lower-priority owner had already been offered the mail. The decline is now recorded
+  as the owner's row (`not_applicable`, `no_sign_in`, no payload) and decides later
+  passes, like any row.
+
+See [sign-in offers](../routing-dispatch.md#sign-in-offers).

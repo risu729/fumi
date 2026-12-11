@@ -431,15 +431,51 @@ is Android and verification codes arrive by Web Push.
 - [x] Hono: route `src/http.ts` through a Hono 5 app with the same paths, checks, status
       codes and error bodies. No client code. One difference: a HEAD answer no longer
       carries the JSON error as a body object (HTTP never sent it).
-- [ ] First client PR: TanStack Start in the build, loaded by a dynamic import; pages
+- [x] First client PR: TanStack Start in the build, loaded by a dynamic import; pages
       and files behind the Access JWT check; one server-rendered page with the nonce
       Content Security Policy; the build, Vitest and `test/artifact.mjs` changes ADR
-      0013 lists; lint; the screenshot task; the manifest, the service worker and one
-      test push to the phone.
+      0013 lists; lint; the screenshot task; the manifest and the service worker
+      ([web client](web-client.md)).
+- [x] Open the deployed page with a real Access sign-in on the laptop (2026-12-11
+      06:23 UTC, the owner's Chrome): the page renders and takes over, the Refresh
+      button's server function call answers 200, the service worker registers, the
+      manifest and icons load with the Access cookie, and the headers were the ones
+      [web client](web-client.md) listed then (`Cache-Control: no-store` on the page).
+      Found there: Cloudflare's edge added its Web Analytics script to the page.
+- [x] Turn off the Web Analytics script that Cloudflare's edge adds, for the owner's
+      personal-use sites, in the Cloudflare configuration (risu729/infra) and not in
+      the Worker (owner, 2026-12-11 06:35 UTC: "計測スクリプトはそう止めるのやめて、
+      自分用のは止めるよう設定すべき", after a proposal to send `Cache-Control:
+      no-transform` on pages). Done 2026-12-11 06:38 UTC by a configuration rule on the
+      zone ([infra#270](https://github.com/risu729/infra/issues/270),
+      [infra#271](https://github.com/risu729/infra/pull/271)); the deployed page then
+      had no `cloudflareinsights` script.
+- [x] Test push to the phone, before A (owner, 2026-12-11 06:35 UTC, on the proposal
+      to leave it to D: "いや、今やる。ロードマップ更新して"): VAPID keys as secrets, a
+      D1 table of subscriptions with endpoints only on `fcm.googleapis.com`, a control
+      on the page that asks for notification permission and stores the subscription,
+      and a control that sends one test push to the owner's devices. ADR 0013 placed
+      this test in the first client PR. Implemented as
+      [web client: notifications](web-client.md#notifications); a subscription the push
+      service reports as gone is dropped there too.
+- [x] Set the VAPID key pair as the production secret `WEB_PUSH_VAPID` and check on the
+      deployed page that the notification controls appear. Done 2026-12-11 07:39 UTC:
+      the pair was generated inside the Cloudflare API call that stored it, so the
+      private key exists only in the secret. Checked 07:39 UTC in the owner's Chrome:
+      the page shows "0 devices registered." and both buttons, the test button
+      disabled.
+- [x] Open the page on the phone, install it, allow notifications and receive the test
+      push (the owner). Done by the owner on 2026-12-11: the three steps (open the page
+      in Chrome on Android, "Allow notifications on this device", "Send a test
+      notification") at 07:57 UTC ("1-3 done"), and the app installed at 07:58 UTC
+      ("installed"). The catalog then held one subscription, stored at 07:57 UTC, on
+      `fcm.googleapis.com`. This is the first delivery through Chrome's push service.
 - [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
-      attachment download. Server functions require the headers ADR 0013 lists.
+      attachment download. Server functions require the headers ADR 0013 lists. One PR
+      per part; done so far: the live mail list
+      ([web client: mail list](web-client.md#mail-list)).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy
@@ -447,8 +483,8 @@ is Android and verification codes arrive by Web Push.
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.
-- [ ] D, phone: Web Push subscriptions and sending (VAPID keys as secrets, a D1 table of
-      subscriptions, endpoints only on `fcm.googleapis.com`).
+- [ ] D, phone: what the test push above leaves of Web Push: a control to remove a
+      device, and the pushes other items send.
 - [ ] Verification codes ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md),
       [status](verification-codes.md#status)): store each live mail's code and preview
       in D1 from a Workflow step after routing, fill and backfill since 2026-11-11, show

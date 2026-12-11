@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { createServer } from "node:net";
+import { readD1Migrations } from "@cloudflare/vitest-plugin";
+import { Miniflare } from "miniflare";
+import { chromium } from "playwright";
+import {
+  readBuiltWorker,
+  syntheticAccess,
+  syntheticAccessFront,
+  syntheticVapid,
+} from "./built-worker.mjs";
+
+// Opens the built web client in Chromium at phone and laptop size, light and dark, with a
+// synthetic Access identity. Chromium resolves the synthetic host name to Miniflare over
+// local HTTPS, where a stand-in for Access adds the identity header in front of the built
+// Worker. The browser sends its real Sec-Fetch-* and Origin headers, also for the service
+// worker's script, and no other host is reachable. Fails on a script error, a Content
+// Security Policy violation, a failed request or sideways scrolling, and writes the
+// screenshots for a person to look at.
+const screens = ".cloudflare/screens";
+const sizes = {
+  phone: { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true },
+  laptop: { viewport: { width: 1440, height: 900 } },
+};
+
+const port = await new Promise((resolve) => {
+  const probe = createServer().listen(0, "127.0.0.1", () => {
+    const { port: free } = probe.address();
+    probe.close(() => resolve(free));
+  });
+});
+const config = await readBuiltWorker();
+const access = await syntheticAccess(
+  config,
+  { "user:synthetic": { scopes: ["mail:read", "mail:draft", "mail:send"], fromAddresses: [] } },
+  `https://mail.example.invalid:${port}`,
+);
+// With the key pair the page shows its notification controls, which read D1.
+config.env["WEB_PUSH_VAPID"] = { type: "text", value: await syntheticVapid() };
+const worker = new Miniflare({
+  host: "127.0.0.1",
+  port,
+  https: true,
+  workers: [
+    syntheticAccessFront(config, await access.token("synthetic")),
+    { config, dev: { outboundService: access.outboundService } },
+  ],
+});
+await worker.ready;
+const catalog = await worker.getD1Database("MAIL_CATALOG", config.name);
+for (const migration of await readD1Migrations("migrations"))
+  // oxlint-disable-next-line no-await-in-loop -- Migrations must run in order.
+  await catalog.batch(migration.queries.map((query) => catalog.prepare(query)));
+// PLAYWRIGHT_CHROMIUM_EXECUTABLE names a Chromium that Playwright did not install itself.
+const executablePath = process.env["PLAYWRIGHT_CHROMIUM_EXECUTABLE"];
+const browser = await chromium.launch({
+  ...(executablePath ? { executablePath } : {}),
+  args: [
+    // Every host name resolves to this machine: the synthetic one reaches Miniflare, and
+    // nothing else answers.
+    "--host-resolver-rules=MAP * 127.0.0.1",
+    "--no-proxy-server",
+    // Miniflare's certificate is self-signed.
+    "--ignore-certificate-errors",
+  ],
+});
+// Synthetic live mail for the list: more than one page, the newest few written out.
+const written = [
+  [
+    "Example Code Host",
+    "codehost@example.invalid",
+    "[Example] Please verify your device",
+    "Verification code: 482913. This code is valid for 15 minutes.",
+  ],
+  [
+    "サンプル証券",
+    "sample-sec@example.invalid",
+    "【約定のお知らせ】国内株式",
+    "ご注文が約定しました。銘柄、数量、約定単価は取引報告書をご確認ください。",
+  ],
+  [
+    "Example Events",
+    "events@example.invalid",
+    "あなたにおすすめの新着イベント 5 件",
+    "今週公開されたイベントから、参加グループに近いものをお届けします。",
+  ],
+  [
+    "サンプル書店",
+    "sample-books@example.invalid",
+    "ご注文の確認（注文番号 K-20481）",
+    "このたびはご注文ありがとうございます。発送準備が整いましたら改めてご連絡いたします。",
+  ],
+  [
+    "Example Cloud",
+    "cloud@example.invalid",
+    "Your invoice for November is available",
+    "Your invoice is ready to view in the billing console. No action is needed if automatic payment is on.",
+  ],
+  [
+    "",
+    "a-very-long-address-that-does-not-fit-on-a-phone-screen@subdomain.example.invalid",
+    "A-subject-without-any-space-that-is-far-too-long-to-fit-on-one-line-of-a-phone-screen-and-must-be-cut",
+    "",
+  ],
+];
+async function insertMail(id, receivedAt, [name, to, subject, preview]) {
+  const rawKey = `ingest/2026-12-11/${id}/raw.eml`;
+  await catalog.batch([
+    catalog
+      .prepare(
+        `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision)
+         VALUES('email_routing','ingress-v1',?1,?2,?2||'.receipt',?3,'present','missing',?4,0,0)`,
+      )
+      .bind(id, rawKey, new Date(receivedAt).toISOString(), "a".repeat(64)),
+    catalog
+      .prepare(
+        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at)
+         VALUES(?1,'mime-v1',?2,1,?3,'complete',?4,'[]',0,'synthetic/body-json',?5,0)`,
+      )
+      .bind(
+        rawKey,
+        "a".repeat(64),
+        id,
+        JSON.stringify({
+          subject,
+          from: { name, address: "sender@example.invalid" },
+          to: [{ name: "", address: to }],
+        }),
+        `synthetic/manifest/${id}`,
+      ),
+    ...(preview
+      ? [
+          catalog
+            .prepare(
+              "INSERT INTO mail_previews(raw_key,manifest_key,extractor_version,preview,updated_at) VALUES(?,?,1,?,0)",
+            )
+            .bind(rawKey, `synthetic/manifest/${id}`, preview),
+        ]
+      : []),
+  ]);
+  return rawKey;
+}
+const rows = 57;
+// Recent, so the newest rows show a time of day and older ones a day.
+const start = Date.now() - 4 * 60_000;
+for (let index = 0; index < rows; index += 1)
+  // oxlint-disable-next-line no-await-in-loop -- A fixed handful of rows, in order.
+  await insertMail(
+    `synthetic-${index}`,
+    start - index * 47 * 60_000,
+    written[index] ?? [
+      "Synthetic Sender",
+      "service@example.invalid",
+      `Synthetic subject ${index}`,
+      "Synthetic preview text.",
+    ],
+  );
+
+async function visit(size, colorScheme) {
+  const name = `${size}-${colorScheme}`;
+  const context = await browser.newContext({ ...sizes[size], colorScheme, deviceScaleFactor: 2 });
+  const problems = [];
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(`console: ${message.text()}`);
+  });
+  page.on("requestfailed", (request) => problems.push(`failed: ${request.url()}`));
+  page.on("response", (response) => {
+    if (response.status() >= 400) problems.push(`${response.status()} ${response.url()}`);
+  });
+  const called = () => page.waitForResponse((response) => response.url().includes("/api/web/fn/"));
+  const sideways = () =>
+    page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  const shot = async (screen) => {
+    assert.equal(await sideways(), false, `${screen}-${name} scrolls sideways`);
+    // Move the pointer away so the screenshot shows no hover state.
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: `${screens}/${screen}-${name}.png` });
+    console.log(`${screens}/${screen}-${name}.png`);
+  };
+
+  // The mail list, rendered on the Worker.
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 50, name);
+  // The button works only after React has taken over the server's HTML, and its click
+  // calls a server function from the browser.
+  const [refreshed] = await Promise.all([
+    called(),
+    page.getByRole("button", { name: "Refresh" }).click(),
+  ]);
+  assert.equal(refreshed.status(), 200, name);
+  const registered = await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    return new URL(registration.active.scriptURL).pathname;
+  });
+  assert.equal(registered, "/sw.js", name);
+  // The worker opens only pages of this origin, whatever path a push names.
+  const [serviceWorker] = context.serviceWorkers();
+  const pages = await serviceWorker.evaluate(() =>
+    [
+      "/m/1",
+      "//evil.example/x",
+      "/\\evil.example",
+      "https://evil.example/",
+      "javascript:alert(1)",
+      `blob:${self.location.origin}/synthetic`,
+      undefined,
+    ].map((path) => new URL(pageOnThisOrigin(path)).pathname),
+  );
+  assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
+  await shot("mail");
+  // Coming back to the window reads the list again: mail that arrived meanwhile shows
+  // without a reload, and mail that is gone leaves.
+  const shown = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const arrived = await insertMail(`synthetic-arrived-${name}`, Date.now(), [
+    "Synthetic Sender",
+    "service@example.invalid",
+    "Arrived while the list was open",
+    "",
+  ]);
+  await shown();
+  await page.getByText("Arrived while the list was open").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 50, name);
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(arrived),
+    catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(arrived),
+  ]);
+  await shown();
+  await page.getByText("Arrived while the list was open").waitFor({ state: "detached" });
+  assert.deepEqual(problems, [], name);
+  // When that read fails, the rows stay, and the next one works again.
+  await page.route("**/api/web/fn/**", (route) => route.abort());
+  await Promise.all([page.waitForEvent("requestfailed"), shown()]);
+  await page.unroute("**/api/web/fn/**");
+  await Promise.all([called(), shown()]);
+  assert.equal(await page.getByRole("listitem").count(), 50, name);
+  assert.equal(await page.getByText("The page could not be loaded.").count(), 0, name);
+  problems.length = 0;
+  // Older mail is a link to the next page of the list, and back.
+  await page.getByRole("link", { name: "Older mail" }).click();
+  await page.getByText("Synthetic subject 56").waitFor();
+  assert.equal(await page.getByRole("listitem").count(), rows - 50, name);
+  assert.ok(new URL(page.url()).searchParams.get("before"), name);
+  assert.equal(await page.getByRole("link", { name: "Older mail" }).count(), 0, name);
+  // Of the links, only the place in the navigation is marked as the current one.
+  assert.deepEqual(
+    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
+    ["Mail"],
+    name,
+  );
+  await page.reload();
+  await page.getByText("Synthetic subject 56").waitFor();
+  await page.getByRole("link", { name: "Newest mail" }).click();
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.deepEqual(
+    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
+    ["Mail"],
+    name,
+  );
+  // A `before` that is not text is no position: the newest page, named as such.
+  await page.goto(`${access.origin}/?before=123`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  await page.getByText("Newest first").waitFor();
+  assert.equal(await page.getByRole("link", { name: "Newest mail" }).count(), 0, name);
+  assert.deepEqual(problems, [], name);
+  // When the Refresh button cannot read the list, the page says so, keeps the places
+  // of the app, and "Try again" loads the page anew.
+  await page.route("**/api/web/fn/**", (route) => route.abort());
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByText("The page could not be loaded.").waitFor();
+  assert.equal(await page.getByRole("link", { name: "Settings" }).count(), 1, name);
+  await page.unroute("**/api/web/fn/**");
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.getByRole("button", { name: "Try again" }).click(),
+  ]);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("before"), "123", name);
+  problems.length = 0;
+
+  // Settings: who is signed in, and notifications.
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByText("user:synthetic").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/settings", name);
+  await shot("settings");
+  // No device is registered, so there is nothing to test yet; this Chromium refuses the
+  // permission, and the page says so instead of failing.
+  assert.equal(
+    await page.getByRole("button", { name: "Send a test notification" }).isDisabled(),
+    true,
+    name,
+  );
+  await page.getByRole("button", { name: "Allow notifications on this device" }).click();
+  await page.getByText("Notifications are blocked for this site").waitFor();
+  // A device registered elsewhere shows when the screen is opened again, and the test
+  // then reaches the push service, which is the stand-in here and refuses.
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+    "deriveBits",
+  ]);
+  await catalog
+    .prepare(
+      "INSERT INTO web_push_subscriptions (endpoint, principal_id, p256dh, auth, created_at) VALUES (?, 'user:synthetic', ?, ?, 1)",
+    )
+    .bind(
+      "https://fcm.googleapis.com/fcm/send/synthetic",
+      Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url"),
+      Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url"),
+    )
+    .run();
+  await page.getByRole("link", { name: "Mail" }).click();
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByText("1 device registered.").waitFor();
+  await page.getByRole("button", { name: "Send a test notification" }).click();
+  await page.getByText("Sent to 0 of 1 devices.").waitFor();
+  // An action reads the count again by itself.
+  await catalog.prepare("DELETE FROM web_push_subscriptions").run();
+  await page.getByRole("button", { name: "Send a test notification" }).click();
+  await page.getByText("Sent to 0 of 0 devices.").waitFor();
+  await page.getByText("0 devices registered.").waitFor();
+  await context.close();
+  assert.deepEqual(problems, [], name);
+}
+
+try {
+  await mkdir(screens, { recursive: true });
+  for (const size of Object.keys(sizes))
+    for (const colorScheme of ["light", "dark"])
+      // oxlint-disable-next-line no-await-in-loop -- One browser context at a time.
+      await visit(size, colorScheme);
+} finally {
+  await browser.close();
+  await worker.dispose();
+}

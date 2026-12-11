@@ -1,0 +1,94 @@
+import { describe, expect, it, vi } from "vitest";
+import { signInFields } from "../src/sign-in-offer.ts";
+import type { SignInBody, SignInSource } from "../src/sign-in-offer.ts";
+
+// Synthetic values only. The DKIM check itself is tested in dkim.test.ts and through
+// the owner offer in routing-dispatch.test.ts; here `original` returns nothing.
+
+const signInHtml =
+  '<p>Use the button below to finish signing in.</p><p><a href="https://example.com/login?token=a1b2a1b2a1b2a1b2">Sign in</a></p>';
+
+function mail(body: SignInBody | null, subject = "Sign in to Example") {
+  const original = vi.fn(async () => null);
+  const read = vi.fn(async () => body);
+  const source: SignInSource = { channel: "mail", subject, body: read, original };
+  return { source, original, read };
+}
+
+describe("signInFields", () => {
+  it("offers a code without reading the original when authenticatedDomain is not granted", async () => {
+    const { source, original } = mail({
+      text: "Your verification code is 482913.",
+      html: null,
+      complete: true,
+    });
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: false }),
+    ).resolves.toEqual({ signIn: { codes: [{ value: "482913", display: "482913" }], links: [] } });
+    expect(original).not.toHaveBeenCalled();
+  });
+
+  it("checks no signature for a mail with neither a code nor a sign-in link", async () => {
+    const { source, original } = mail(
+      { text: "Synthetic newsletter.", html: null, complete: true },
+      "Synthetic news",
+    );
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: true }),
+    ).resolves.toBeNull();
+    expect(original).not.toHaveBeenCalled();
+  });
+
+  it("drops links when the domain is not verified, and offers nothing without a code", async () => {
+    const { source, original } = mail({ text: null, html: signInHtml, complete: true });
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: true }),
+    ).resolves.toBeNull();
+    expect(original).toHaveBeenCalledOnce();
+  });
+
+  it("reads no link from a part that was cut", async () => {
+    const { source, original } = mail({ text: null, html: signInHtml, complete: false });
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: true }),
+    ).resolves.toBeNull();
+    expect(original).not.toHaveBeenCalled();
+  });
+
+  it("offers no code when the body cannot be read", async () => {
+    const { source } = mail(null);
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: false }),
+    ).resolves.toBeNull();
+  });
+
+  it("gives an owner granted authenticatedDomain alone the domain, without reading the body", async () => {
+    const { source, read, original } = mail({ text: "x", html: null, complete: true });
+    await expect(
+      signInFields(source, { signIn: false, authenticatedDomain: true }),
+    ).resolves.toEqual({ authenticatedDomain: null });
+    expect(read).not.toHaveBeenCalled();
+    expect(original).toHaveBeenCalledOnce();
+  });
+
+  it("gives an SMS a code and a null domain, and never reads a link from it", async () => {
+    const original = vi.fn(async () => null);
+    const source: SignInSource = {
+      channel: "sms",
+      subject: "",
+      body: async () => ({
+        text: "Your verification code is 482913. https://example.com/login?token=a1b2a1b2a1b2a1b2",
+        html: null,
+        complete: true,
+      }),
+      original,
+    };
+    await expect(
+      signInFields(source, { signIn: true, authenticatedDomain: true }),
+    ).resolves.toEqual({
+      authenticatedDomain: null,
+      signIn: { codes: [{ value: "482913", display: "482913" }], links: [] },
+    });
+    expect(original).not.toHaveBeenCalled();
+  });
+});

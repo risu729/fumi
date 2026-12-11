@@ -16,13 +16,17 @@ export const offerFieldSchema = v.picklist([
   "channel",
   "envelope",
   "text",
+  "signIn",
+  "authenticatedDomain",
 ]);
 export type OfferField = v.InferOutput<typeof offerFieldSchema>;
+/** Offer fields that only an exclusive owner may be granted (ADR 0014). */
+export const OWNER_ONLY_FIELDS = ["signIn", "authenticatedDomain"] as const;
 const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const grant = v.pipe(
   v.array(offerFieldSchema),
-  v.maxLength(7),
+  v.maxLength(9),
   v.check((fields) => new Set(fields).size === fields.length),
 );
 /** A UTC instant in `Date.prototype.toISOString` form, the form of `received_at`. */
@@ -109,6 +113,14 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
   if (
     artifact.destination?.adapter.kind === "webhook" &&
     artifact.destination.offerFields.length > 0
+  )
+    throw new Error("Invalid dispatch configuration");
+  // Codes, sign-in links and the authenticated domain go only to an exclusive owner,
+  // never into a notification (ADR 0014).
+  if (
+    artifact.destination?.offerFields.some((field) =>
+      (OWNER_ONLY_FIELDS as readonly string[]).includes(field),
+    )
   )
     throw new Error("Invalid dispatch configuration");
   const enabledRefs = adoptions

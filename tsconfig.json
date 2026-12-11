@@ -5,6 +5,7 @@
     "incremental": false,
     "types": ["@cloudflare/vitest-plugin/types"]
   },
+  // The browser code in web/ has its own program with the DOM library: web/tsconfig.json.
   "include": [
     "src/**/*.ts",
     "test/**/*.ts",

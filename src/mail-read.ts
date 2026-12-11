@@ -922,6 +922,38 @@ function newerFirst(a: { time: string; id: string }, b: { time: string; id: stri
   if (a.time !== b.time) return a.time < b.time ? 1 : -1;
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
 }
+/**
+ * Live mail (`email_routing` originals) newest first, one row per original, for the web
+ * client's list. `before` is the time and ID of the last row of the page before.
+ *
+ * `searchMail` returns the same rows for `archive_source: "email_routing"` with
+ * `expand_copies: true`, but looks up every row's copy group first, which reads about
+ * a hundred catalog rows for each one returned. This list is read again once a minute
+ * and shows no copies, so it walks the index of the page order and nothing else.
+ */
+export async function listLiveMail(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  args: { limit: number; before: { time: string; id: string } | null },
+) {
+  requireRead(principal);
+  const { before } = args;
+  const { results } = await env.MAIL_CATALOG.prepare(
+    // The first bound on the time lets the walk start in the index; the second places
+    // it among rows of the same time.
+    `SELECT ${MAIL_COLUMNS} FROM archive_sources s INDEXED BY archive_sources_search_kind_order ${MAIL_JOINS}
+     WHERE s.source_kind='email_routing'${
+       before
+         ? " AND COALESCE(s.received_at,'')<=? AND (COALESCE(s.received_at,'')<? OR s.external_id<?)"
+         : ""
+     }
+     ORDER BY ${NEWEST_FIRST} LIMIT ?`,
+  )
+    .bind(...(before ? [before.time, before.time, externalId(before.id)] : []), args.limit)
+    .all<MailRow>();
+  return results.map(summary);
+}
+
 export async function searchMail(
   env: MailReadEnvironment,
   principal: MailPrincipal,
