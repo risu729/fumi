@@ -7,9 +7,10 @@ Fumi finds such links so that an owner granted the `signIn` offer field can use 
 come from the [verification code](verification-codes.md) extractor instead.
 
 Status: the extractor (`extractSignInLinks` in `src/sign-in-link.ts`) is implemented and
-tested. No owner is offered its links yet: the `signIn` field, the DKIM
-`authenticatedDomain` check it depends on, and the payload scrub come in later PRs (see
-the [roadmap](roadmap.md)).
+tested, and its links are offered in the `signIn` field to an owner granted both
+`signIn` and `authenticatedDomain`, only when the sender's domain is verified
+([sign-in offers](routing-dispatch.md#sign-in-offers)). No adoption grants the field in
+production yet.
 
 ## Rule
 

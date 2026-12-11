@@ -23,6 +23,9 @@ import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
 import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./scan-schedule.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
+import type { ResolveTxt } from "./dkim.ts";
+import { SIGN_IN_PART_BYTES, signInFields } from "./sign-in-offer.ts";
+import type { SignInSource } from "./sign-in-offer.ts";
 
 export interface RoutingDispatchSource {
   /** What the source is routed on. `mime`: a complete current extraction. `failed`: its
@@ -60,6 +63,9 @@ export interface RoutingDispatchSource {
   /** An `ingress` source's body text, decoded from the original bytes in memory, or null
    * when there is none within the owner text bound. */
   ingressText?: string | null;
+  /** An `ingress` source's decoded text and HTML parts and its original bytes, for the
+   * `signIn` and `authenticatedDomain` fields. */
+  ingressMail?: { text: string | null; html: string | null; raw: Uint8Array };
 }
 export interface RoutingFallback {
   outcome: "review" | "ignore" | "hold";
@@ -81,6 +87,8 @@ export interface RoutingDispatchRuntime {
   now?: () => number;
   /** Waits before an owner retry; tests advance their clock instead. */
   sleep?: (ms: number) => Promise<void>;
+  /** DKIM key lookups for `authenticatedDomain`; DNS over HTTPS by default. */
+  resolveTxt?: ResolveTxt;
 }
 export interface RoutingDispatchEnvironment {
   MAIL_ARCHIVE: R2Bucket;
@@ -140,6 +148,7 @@ interface Outbox {
   lease_until: number;
   receipt_json: string | null;
   failure_code: string | null;
+  created_at: number;
 }
 interface SourceRow {
   raw_key: string;
@@ -219,6 +228,17 @@ const OWNER_FAILURE_RESOLUTION: RoutingFallback = {
 };
 /** An exclusive owner lane not settled this long after receipt has failed (ADR 0014). */
 const OWNER_SETTLE_MS = 15 * 60_000;
+/** An outbox row granted `signIn` keeps its codes, links and text at most this long
+ * after it was created; then it is never sent again (ADR 0014 decision 9). */
+const SIGN_IN_KEEP_MS = 15 * 60_000;
+/** The outbox row was built for an owner granted `signIn`. Its grant never changes. */
+const SIGN_IN_ROW_SQL = `EXISTS(SELECT 1 FROM json_each(grant_fields_json) WHERE value='signIn')`;
+/** The frozen payload without its codes, links and text. The request hash stays, so a
+ * receipt lookup still works; the body is never sent again. */
+const SCRUBBED_PAYLOAD_SQL = `json_remove(payload_json,'$.input.signIn','$.input.text')`;
+function grantsSignIn(row: Pick<Outbox, "grant_fields_json">) {
+  return (JSON.parse(row.grant_fields_json) as string[]).includes("signIn");
+}
 const LEASE = 180_000;
 /** The job lease of one owner offer at ingress: above the claim's 30-second outbox lease
  * and the five-second adapter bound, below Cron's. */
@@ -725,8 +745,17 @@ async function saveReceipt(
   if (httpAcceptance && state === "handled") state = "accepted";
   if (row.lane === "action" && receipt.result === "not_applicable") state = "rejected";
   if (state === "retry" && row.attempts >= MAX_ATTEMPTS) state = "dead";
-  const failure =
-    state === "dead"
+  // A row granted `signIn` is not sent again once 15 minutes old (ADR 0014 decision 9).
+  const signIn = grantsSignIn(row);
+  const expired = signIn && state === "retry" && now >= row.created_at + SIGN_IN_KEEP_MS;
+  if (expired) state = "dead";
+  // Its codes, links and text leave the frozen payload with a terminal receipt, and with
+  // any receipt once it is 15 minutes old.
+  const scrub =
+    signIn && (!["retry", "uncertain"].includes(state) || now >= row.created_at + SIGN_IN_KEEP_MS);
+  const failure = expired
+    ? "sign_in_expired"
+    : state === "dead"
       ? "retry_exhausted"
       : state === "rejected"
         ? "adapter_rejected"
@@ -737,8 +766,9 @@ async function saveReceipt(
             : null;
   const result = await db
     .prepare(`UPDATE routing_dispatch_outbox SET state=?,receipt_json=?,failure_code=?,
-    next_attempt_at=?,lease_token=NULL,lease_until=0,updated_at=? WHERE operation_id=? AND request_sha256=?
-    ${token ? "AND lease_token=?" : "AND state='uncertain'"}`)
+    next_attempt_at=?,lease_token=NULL,lease_until=0,updated_at=?,
+    payload_json=CASE WHEN ?=1 THEN ${SCRUBBED_PAYLOAD_SQL} ELSE payload_json END
+    WHERE operation_id=? AND request_sha256=? ${token ? "AND lease_token=?" : "AND state='uncertain'"}`)
     .bind(
       state,
       JSON.stringify(receipt),
@@ -749,12 +779,38 @@ async function saveReceipt(
           ? now + ownerRetryDelay(row.attempts)
           : now + Math.min(3_600_000, 1000 * 2 ** row.attempts),
       now,
+      scrub ? 1 : 0,
       row.operation_id,
       row.request_sha256,
       ...(token ? [token] : []),
     )
     .run();
   return result.meta.changes === 1;
+}
+
+/**
+ * Ends the rows granted `signIn` that are 15 minutes old (ADR 0014 decision 9): one that
+ * may still be sent ends `dead`, with its codes, links and text removed from the frozen
+ * payload, and an `uncertain` one loses them too while its receipt is still looked up by
+ * its request hash. A row being sent is left to its attempt, which scrubs it with the
+ * receipt. Only `operationId`'s row when given.
+ */
+async function expireSignInRows(db: Session, now: number, operationId?: string) {
+  const one = operationId ?? null;
+  await db.batch([
+    db
+      .prepare(`UPDATE routing_dispatch_outbox SET state='dead',failure_code='sign_in_expired',
+      payload_json=${SCRUBBED_PAYLOAD_SQL},next_attempt_at=?,updated_at=?
+      WHERE state IN ('ready','retry','revoked') AND created_at<=? AND ${SIGN_IN_ROW_SQL}
+      AND (? IS NULL OR operation_id=?)`)
+      .bind(now, now, now - SIGN_IN_KEEP_MS, one, one),
+    db
+      .prepare(`UPDATE routing_dispatch_outbox SET payload_json=${SCRUBBED_PAYLOAD_SQL}
+      WHERE state='uncertain' AND created_at<=? AND ${SIGN_IN_ROW_SQL}
+      AND (json_type(payload_json,'$.input.signIn') IS NOT NULL OR json_type(payload_json,'$.input.text') IS NOT NULL)
+      AND (? IS NULL OR operation_id=?)`)
+      .bind(now - SIGN_IN_KEEP_MS, one, one),
+  ]);
 }
 
 /** Administrative receipt recording requires authenticated operator wiring plus
@@ -845,6 +901,7 @@ export async function reconcileRoutingDispatch(
   const now = runtime.now?.() ?? Date.now();
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const transport = transportFor(env, runtime);
+  await expireSignInRows(db, now);
   // A signed webhook resend reuses its `webhook-id`, so an interrupted attempt is
   // retried rather than held for manual reconciliation.
   await db
@@ -935,18 +992,40 @@ export async function reconcileRoutingDispatch(
   return { checked };
 }
 
+/** The granted input of an owner or notification offer, or `null` when an owner
+ * granted `signIn` must not be offered the source: it has no code and no sign-in link
+ * (ADR 0014 decision 8). */
 async function projectedInput(
   env: RoutingDispatchEnvironment,
   item: RoutingDispatchSource,
   fields: readonly OfferField[],
-) {
+  runtime: RoutingDispatchRuntime,
+): Promise<Record<string, unknown> | null> {
   const input: Record<string, unknown> = {};
   for (const field of fields) {
     if (field === "envelope") {
       if (!item.envelope || !item.receivedAt) throw new Error("Trusted envelope unavailable");
       input[field] = { ...item.envelope, receivedAt: item.receivedAt };
     } else if (field === "channel") input[field] = item.metadata.channel ?? "mail";
-    else if (field !== "text") input[field] = item.metadata[field];
+    else if (field !== "text" && field !== "signIn" && field !== "authenticatedDomain")
+      input[field] = item.metadata[field];
+  }
+  if (fields.includes("signIn") || fields.includes("authenticatedDomain")) {
+    const material = signInSource(env, item);
+    const granted = {
+      signIn: fields.includes("signIn"),
+      authenticatedDomain: fields.includes("authenticatedDomain"),
+    };
+    const signIn = material
+      ? await signInFields(material, granted, {
+          ...(runtime.resolveTxt ? { resolveTxt: runtime.resolveTxt } : {}),
+          now: runtime.now?.() ?? Date.now(),
+        })
+      : granted.signIn
+        ? null
+        : { authenticatedDomain: null };
+    if (!signIn) return null;
+    Object.assign(input, signIn);
   }
   if (fields.includes("text") && item.basis === "sms") {
     // Bounded like a mail text part; the ingest endpoint takes at most 16 KiB anyway.
@@ -996,6 +1075,88 @@ async function projectedInput(
     input["text"] = text;
   }
   return input;
+}
+
+/** What the `signIn` and `authenticatedDomain` fields read: the stored text and HTML
+ * parts and the original of a complete extraction, the parts and bytes decoded at
+ * ingress, or an SMS's text. A failed source has none. */
+function signInSource(
+  env: RoutingDispatchEnvironment,
+  item: RoutingDispatchSource,
+): SignInSource | null {
+  if (item.basis === "sms") {
+    const text = item.sms?.text ?? null;
+    return {
+      channel: "sms",
+      subject: "",
+      body: async () => (text === null ? null : { text, html: null, complete: true }),
+      original: async () => null,
+    };
+  }
+  if (item.basis === "ingress") {
+    const mail = item.ingressMail;
+    if (!mail) return null;
+    return {
+      channel: "mail",
+      subject: item.metadata.subject,
+      // Decoded whole from at most 256 KiB of original bytes.
+      body: async () => ({ text: mail.text, html: mail.html, complete: true }),
+      original: async () => mail.raw,
+    };
+  }
+  if (item.basis !== "mime") return null;
+  return {
+    channel: "mail",
+    subject: item.metadata.subject,
+    body: async () => {
+      const [text, html] = await Promise.all([
+        storedPart(env.MAIL_ARCHIVE, item.bodyTextKey),
+        storedPart(env.MAIL_ARCHIVE, item.bodyHtmlKey),
+      ]);
+      if (text === undefined || html === undefined) return null;
+      return {
+        text: text?.value ?? null,
+        html: html?.value ?? null,
+        complete: (text?.whole ?? true) && (html?.whole ?? true),
+      };
+    },
+    original: async () => {
+      const object = await env.MAIL_ARCHIVE.get(item.rawKey);
+      if (!object) return null;
+      const stored = object.checksums.sha256
+        ? Array.from(new Uint8Array(object.checksums.sha256), (byte) =>
+            byte.toString(16).padStart(2, "0"),
+          ).join("")
+        : null;
+      // Only the original whose SHA-256 the source fence checks is verified.
+      if (stored !== item.rawSha256) {
+        await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
+        return null;
+      }
+      return object.body;
+    },
+  };
+}
+
+/** A stored body part, at most SIGN_IN_PART_BYTES of it; `null` when the mail has no
+ * such part and `undefined` when the stored object is missing. */
+async function storedPart(
+  bucket: R2Bucket,
+  key: string | null,
+): Promise<{ value: string; whole: boolean } | null | undefined> {
+  if (!key) return null;
+  let object: R2ObjectBody | null;
+  try {
+    object = await bucket.get(key, { range: { offset: 0, length: SIGN_IN_PART_BYTES } });
+  } catch (error) {
+    // A range on an empty object can be refused as unsatisfiable: an empty part is "".
+    if ((await bucket.head(key))?.size === 0) return { value: "", whole: true };
+    throw error;
+  }
+  if (!object) return undefined;
+  const whole = object.size <= SIGN_IN_PART_BYTES;
+  const value = new TextDecoder().decode(await object.arrayBuffer());
+  return { value: whole ? value : value.replace(/\uFFFD+$/u, ""), whole };
 }
 
 async function currentFence(
@@ -1129,6 +1290,14 @@ async function attempt(
     if (row) return "held";
   }
   if (row && sourceChanged(row)) return "held";
+  // An owner granted `signIn` is offered only code and sign-in mail (ADR 0014 decision
+  // 8): any other source goes on to the next owner and the ordinary rules, and leaves no
+  // row, even while that owner cannot be reached.
+  const signInInput =
+    !row && fields.includes("signIn")
+      ? await projectedInput(env, item, fields, runtime)
+      : undefined;
+  if (signInInput === null) return "not_applicable";
   const now = runtime.now?.() ?? Date.now();
   if (row && row.next_attempt_at > now && row.state !== "revoked") return row.state;
   const transport = transportFor(env, runtime);
@@ -1149,7 +1318,8 @@ async function attempt(
   }
   if (row && (grantChanged(row) || classificationChanged(row))) return "held";
   if (!row) {
-    const input = await projectedInput(env, item, fields);
+    const input = signInInput ?? (await projectedInput(env, item, fields, runtime));
+    if (!input) return "not_applicable";
     const body = canonicalOfferJson({
       schemaVersion: 1,
       kind: lane === "action" ? "notification" : "owner",
@@ -1198,6 +1368,12 @@ async function attempt(
     if (row?.request_sha256 !== hash) return "held";
   }
   if (!row) return "held";
+  // Codes and links are kept briefly: a row granted `signIn` that is not finished 15
+  // minutes after it was created is never sent again (ADR 0014 decision 9).
+  if (grantsSignIn(row) && now >= row.created_at + SIGN_IN_KEEP_MS) {
+    await expireSignInRows(db, now, operationId);
+    return "dead";
+  }
   const ignore = async (evidenceCode: string) => {
     await db
       .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code=?,updated_at=?
@@ -1237,7 +1413,8 @@ async function attempt(
     .prepare(`UPDATE routing_dispatch_outbox SET state='sending',lease_token=?,lease_until=?,attempts=attempts+1,attempt_expires_at=?,
     revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND request_sha256=?
     AND source_sha256=? AND extraction_updated_at=? AND manifest_key=? AND grant_fields_json=?
-    AND state IN ('ready','retry','revoked') AND attempts<? AND NOT (${ATTEMPTED_WEBHOOK} AND generation<>?) AND EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
+    AND state IN ('ready','retry','revoked') AND attempts<? AND NOT (${ATTEMPTED_WEBHOOK} AND generation<>?)
+    AND NOT (${SIGN_IN_ROW_SQL} AND created_at<=?) AND EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
       WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
     .bind(
       token,
@@ -1257,6 +1434,7 @@ async function attempt(
       JSON.stringify(fields),
       MAX_ATTEMPTS,
       config.artifact.generation,
+      now - SIGN_IN_KEEP_MS,
       item.rawKey,
       ...fence.binds,
       globalToken,
@@ -2004,6 +2182,10 @@ export interface IngressOwnerOffer {
   rawSha256: string;
   metadata: RoutingMetadata;
   text: string | null;
+  /** The decoded text and HTML parts and the original bytes, for an owner granted
+   * `signIn` or `authenticatedDomain`. Without them such an owner is not offered the
+   * mail here. */
+  mail?: { text: string | null; html: string | null; raw: Uint8Array };
   /** No offer starts after this instant (epoch milliseconds). */
   deadline: number;
 }
@@ -2162,9 +2344,19 @@ export async function offerOwnerAtIngress(
     manifestKey: INGRESS_MANIFEST,
     envelope: trustedEnvelope(row),
     ingressText: input.text,
+    ...(input.mail ? { ingressMail: input.mail } : {}),
   };
-  return offerOwnersInOrder(env, db, config, item, matches, input.deadline, runtime, (fields) =>
-    fields.includes("text") ? input.text !== null : true,
+  return offerOwnersInOrder(
+    env,
+    db,
+    config,
+    item,
+    matches,
+    input.deadline,
+    runtime,
+    (fields) =>
+      (!fields.includes("text") || input.text !== null) &&
+      (!(fields.includes("signIn") || fields.includes("authenticatedDomain")) || !!input.mail),
   );
 }
 

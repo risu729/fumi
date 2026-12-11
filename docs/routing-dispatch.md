@@ -575,10 +575,12 @@ Match `inputFields` are the four bounded metadata fields and `channel` (`"mail"`
 `"sms"`, ADR 0014); ordinary rules read only the four. The owner manifest and adoption
 can separately declare `offerInputFields`, defaulting to their existing metadata input
 grants for compatibility. Allowed offer fields are `subject`, `from`, `to`,
-`hasAttachments`, `channel`, `envelope` and `text`. The dispatch adapter's `offerFields`
+`hasAttachments`, `channel`, `envelope`, `text`, `signIn` and `authenticatedDomain`
+([sign-in offers](#sign-in-offers)); at most nine. The dispatch adapter's `offerFields`
 must be a subset of both the owner's requested fields and the explicit administrator
-adoption grant. No arbitrary JavaScript or private archive credential is supplied to an
-owner.
+adoption grant. A notification destination is never granted `signIn` or
+`authenticatedDomain`: a configuration that grants either is refused. No arbitrary
+JavaScript or private archive credential is supplied to an owner.
 
 For mail, envelope fields come from a validated SMTP receipt tied to the exact raw
 object key, SHA and received time; for an SMS they are the phone's report and the
@@ -589,6 +591,55 @@ path, length and content SHA against the MIME manifest, and never grants a handl
 archive access. Missing, unsupported, oversized or altered text is held. External
 payloads contain an opaque event ID and source SHA, not an R2 object key, raw MIME or
 archive URL.
+
+### Sign-in offers
+
+[ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) decisions 5, 7, 8 and
+9, in `src/sign-in-offer.ts` and `src/routing-dispatch.ts`. Two offer fields only an
+exclusive owner may be granted:
+
+```json
+{
+  "signIn": {
+    "codes": [{ "value": "482913", "display": "482913" }],
+    "links": [{ "url": "https://example.com/login?token=...", "host": "example.com" }]
+  },
+  "authenticatedDomain": "example.com"
+}
+```
+
+- `codes` holds at most one code, read by the
+  [verification code](verification-codes.md) extractor from the same text the web
+  client reads: the subject and the text part, or the text of the HTML part when there
+  is none; for an SMS, its text. At ingress the parts are the ones decoded from the
+  original in memory.
+- `links` holds at most three [sign-in links](sign-in-links.md), mail only, read from
+  the whole text and HTML parts (at most 1.5 MiB of each is read; a larger part offers
+  no link). Links are offered only to an owner granted `authenticatedDomain` too, and
+  only when it is not `null`.
+- `authenticatedDomain` is the From domain when [DKIM verification](dkim.md) of the
+  original succeeds, otherwise `null`; always `null` for an SMS. The original is read
+  from R2 only when its stored SHA-256 is the source's, or taken from memory at
+  ingress. The check, key lookups included, gives up after 5 seconds. Key lookups use
+  DNS over HTTPS.
+- **Only code and sign-in mail.** An owner granted `signIn` is offered a source only
+  when `signIn` has a code or a link. Otherwise the owner is passed over as if it had
+  answered `not_applicable`, without a row and without a request, even while it cannot
+  be reached, and the source goes on to the next owner and the ordinary rules. The DKIM
+  check runs only when the owner is granted `authenticatedDomain` and will be offered
+  the source. A source that already has a row for the owner is decided by that row.
+- **Kept briefly.** The frozen payload of a row granted `signIn` loses
+  `input.signIn` and `input.text` in the write that saves a terminal receipt
+  (`handled`, `not_applicable`, `rejected`, `dead`). Fifteen minutes after the row was
+  created it is never sent again: a row that could still be sent (`ready`, `retry`,
+  `revoked`) becomes `dead` with failure code `sign_in_expired`, so the source is
+  notified as an [owner failure](#owner-failures), and an `uncertain` row loses the
+  same fields while its receipt is still looked up by its unchanged request hash. Each
+  scheduled reconciliation sweeps such rows, and the sending claim refuses them. A row
+  being sent is scrubbed with its receipt.
+- An owner offer at ingress carries these fields only when the email handler passes
+  the decoded parts and the original; without them an owner granted either field is
+  left to the Workflow.
 
 ## Idempotency, receipts and attempt expiry
 

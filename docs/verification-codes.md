@@ -13,6 +13,7 @@ and pushes code mail to the owner's devices
 | Scheduled fill and backfill since 2026-11-11 | implemented; the backfill runs through the scheduled fill (owner approved it, 2026-12-11 03:34 UTC) |
 | `code` on web client list rows, mail page and SMS rows | not yet (phase 4) |
 | Push for code mail | not yet (needs Web Push, phase 4 D) |
+| `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); no adoption grants it in production yet |
 
 ## Extractor
 

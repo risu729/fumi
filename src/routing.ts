@@ -19,8 +19,20 @@ const idSchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const versionSchema = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/));
 const fieldsSchema = v.pipe(v.array(fieldSchema), v.maxLength(5));
 const offerFieldsSchema = v.pipe(
-  v.array(v.picklist(["subject", "from", "to", "hasAttachments", "channel", "envelope", "text"])),
-  v.maxLength(7),
+  v.array(
+    v.picklist([
+      "subject",
+      "from",
+      "to",
+      "hasAttachments",
+      "channel",
+      "envelope",
+      "text",
+      "signIn",
+      "authenticatedDomain",
+    ]),
+  ),
+  v.maxLength(9),
 );
 const prioritySchema = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 const matchSchema = v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.expressionBytes));
