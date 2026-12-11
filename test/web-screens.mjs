@@ -1003,6 +1003,18 @@ async function visit(size, colorScheme) {
   await page.getByRole("status").getByText("Copied 482913").waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "482913", name);
   await page.getByText("Copied 482913").waitFor({ state: "detached" });
+  // The mail's ID, as fumi's MCP tools take it, copies from the foot of the page.
+  const mailId = new URL(page.url()).pathname.slice("/m/".length);
+  assert.match(mailId, /^mail_synthetic-/, name);
+  const idLine = page.locator("main footer");
+  assert.equal(await idLine.locator("code").textContent(), mailId, name);
+  await idLine.getByRole("button", { name: "Copy mail ID" }).click();
+  // The status names what was copied, not the ID again, which would push the line wider
+  // than a phone.
+  await idLine.getByRole("status").getByText("Copied mail ID").waitFor();
+  assert.equal(await sideways(), false, name);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), mailId, name);
+  await idLine.getByText("Copied mail ID").waitFor({ state: "detached" });
   // The place of the app stays marked while a mail is open.
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
@@ -1456,8 +1468,6 @@ async function visit(size, colorScheme) {
   // The address alone renders the results on the Worker, and the mail opens from them.
   await page.goto(`${access.origin}/search?q=${encodeURIComponent("billing console")}`);
   await page.locator("main li mark", { hasText: "billing console" }).waitFor();
-  // The page's icon is read after the page itself; a navigation before then cancels it.
-  await page.waitForLoadState("networkidle");
   await page.getByText("Your invoice for November is available").click();
   await page.getByRole("heading", { name: "Your invoice for November is available" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-4", name);

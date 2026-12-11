@@ -7,7 +7,7 @@ import FileText from "lucide-react/icons/file-text";
 import X from "lucide-react/icons/x";
 import { useEffect, useId, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
-import { Code, Glyph, Outcome } from "../mail-parts.tsx";
+import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
@@ -167,6 +167,16 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
         // A new mail starts with its own tiles and frees the PDFs of the one before.
         <Attachments key={mail.id} files={mail.attachments} />
       ) : null}
+      {/* The ID that fumi's MCP tools take, to name this mail to Claude or a bot (owner,
+          2026-12-11 16:06 UTC). */}
+      <footer className="border-t border-line px-5 py-2 text-[13px] text-muted">
+        <Copyable value={mail.id} name="Copy mail ID" copied="Copied mail ID">
+          <span className="min-w-0 wrap-anywhere">
+            <span className="sr-only">Mail ID </span>
+            <code className="font-mono">{mail.id}</code>
+          </span>
+        </Copyable>
+      </footer>
     </main>
   );
 }
