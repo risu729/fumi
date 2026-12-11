@@ -90,6 +90,9 @@ async function open(body: Uint8Array, to: Awaited<ReturnType<typeof device>>): P
   return new TextDecoder().decode(plain.slice(0, plain.lastIndexOf(2)));
 }
 
+const byStatus = (a: { status?: number }, b: { status?: number }) =>
+  (a.status ?? Infinity) - (b.status ?? Infinity);
+
 let vapid: { publicKey: string; privateKey: string };
 let configured: WebPushEnvironment;
 const unconfigured: WebPushEnvironment = { MAIL_CATALOG: env.MAIL_CATALOG, API_ORIGIN: origin };
@@ -120,7 +123,7 @@ describe("web push", () => {
         },
       },
     } as unknown as WebPushEnvironment;
-    expect(await webPush(broken, owner).state()).toEqual({ publicKey: null, devices: 0 });
+    expect(await webPush(broken, owner).state()).toEqual({ status: "not_configured" });
     expect(await webPush(broken, owner).sendTest()).toEqual({ devices: 0, accepted: 0 });
     expect(await webPush(broken, owner).save((await device("a")).subscription)).toEqual({
       saved: false,
@@ -133,7 +136,40 @@ describe("web push", () => {
         webPush({ ...broken, WEB_PUSH_VAPID: value }, owner).state(),
       ),
     );
-    expect(malformed).toEqual(Array.from({ length: 3 }, () => ({ publicKey: null, devices: 0 })));
+    expect(malformed).toEqual(Array.from({ length: 3 }, () => ({ status: "not_configured" })));
+  });
+
+  it("needs the scope that reads mail", async () => {
+    const limited: MailPrincipal = { id: owner.id, scopes: ["mail:events"], fromAddresses: [] };
+    const { subscription } = await device("synthetic-a");
+    await webPush(configured, owner).save(subscription);
+    const fetched = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null));
+    const push = webPush(configured, limited);
+    // Not even the public key or the count of the same principal's stored devices.
+    expect(await push.state()).toEqual({ status: "not_allowed" });
+    expect(await push.save((await device("synthetic-b")).subscription)).toEqual({
+      saved: false,
+      reason: "not_allowed",
+    });
+    expect(await push.sendTest()).toEqual({ devices: 0, accepted: 0 });
+    expect(fetched).not.toHaveBeenCalled();
+    expect(await webPush(configured, owner).state()).toMatchObject({ devices: 1 });
+  });
+
+  it("reports the section as unavailable when the device count cannot be read", async () => {
+    const failing = {
+      ...configured,
+      MAIL_CATALOG: {
+        prepare() {
+          throw new Error("Synthetic D1 failure");
+        },
+      },
+    } as unknown as WebPushEnvironment;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await webPush(failing, owner).state()).toEqual({ status: "unavailable" });
+    expect(logged.mock.calls).toEqual([
+      [JSON.stringify({ event: "web_push_state_failed", error: "Error" })],
+    ]);
   });
 
   it("stores only a subscription of Chrome's push service", async () => {
@@ -145,7 +181,10 @@ describe("web push", () => {
         { ...subscription, endpoint: "http://fcm.googleapis.com/fcm/send/x" },
         { ...subscription, endpoint: "https://fcm.googleapis.com.evil.example/fcm/send/x" },
         { ...subscription, endpoint: "https://evil.example/fcm.googleapis.com" },
+        { ...subscription, endpoint: "https://evilfcm.googleapis.com/fcm/send/x" },
+        { ...subscription, endpoint: "https://storage.googleapis.com/fcm/send/x" },
         { ...subscription, endpoint: "https://user@fcm.googleapis.com/fcm/send/x" },
+        { ...subscription, endpoint: "https://:synthetic@fcm.googleapis.com/fcm/send/x" },
         { ...subscription, endpoint: "https://fcm.googleapis.com:8443/fcm/send/x" },
         { ...subscription, endpoint: "https://FCM.googleapis.com/fcm/send/x" },
         { ...subscription, endpoint: "https://fcm.googleapis.com/fcm/send/x#y" },
@@ -158,25 +197,27 @@ describe("web push", () => {
       ].map(async (value) => push.save(value as never)),
     );
     expect(refused).toEqual(
-      Array.from({ length: 14 }, () => ({ saved: false, reason: "invalid_subscription" })),
+      Array.from({ length: 17 }, () => ({ saved: false, reason: "invalid_subscription" })),
     );
-    expect(await push.state()).toEqual({ publicKey: vapid.publicKey, devices: 0 });
+    const ready = (devices: number) => ({ status: "ready", publicKey: vapid.publicKey, devices });
+    expect(await push.state()).toEqual(ready(0));
 
     expect(await push.save(subscription)).toEqual({ saved: true, devices: 1 });
-    // The same browser subscribing again replaces its row.
-    expect(await push.save(subscription)).toEqual({ saved: true, devices: 1 });
-    expect(await push.state()).toEqual({ publicKey: vapid.publicKey, devices: 1 });
+    // The same browser subscribing again replaces its row, keys included.
+    const again = { ...subscription, keys: (await device("synthetic-a")).subscription.keys };
+    expect(await push.save(again)).toEqual({ saved: true, devices: 1 });
+    expect(await push.state()).toEqual(ready(1));
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT p256dh, auth FROM web_push_subscriptions").all(),
+    ).toMatchObject({ results: [again.keys] });
     // Another principal sees none of it, and takes the row over if that browser signs in
     // as them.
-    expect(await webPush(configured, other).state()).toEqual({
-      publicKey: vapid.publicKey,
-      devices: 0,
-    });
+    expect(await webPush(configured, other).state()).toEqual(ready(0));
     expect(await webPush(configured, other).save(subscription)).toEqual({
       saved: true,
       devices: 1,
     });
-    expect((await push.state()).devices).toBe(0);
+    expect(await push.state()).toEqual(ready(0));
   });
 
   it("stops at the device limit", async () => {
@@ -200,29 +241,49 @@ describe("web push", () => {
   });
 
   it("sends a test notification each device can open, signed with the VAPID key", async () => {
-    const [first, second, gone, theirs] = await Promise.all(
-      ["synthetic-1", "synthetic-2", "synthetic-gone", "synthetic-theirs"].map(device),
+    const [first, second, gone, missing, theirs] = await Promise.all(
+      ["synthetic-1", "synthetic-2", "synthetic-gone", "synthetic-missing", "synthetic-theirs"].map(
+        device,
+      ),
     );
     let time = 1000;
     const push = webPush(configured, owner, () => (time += 1));
-    for (const { subscription } of [first!, second!, gone!])
+    for (const { subscription } of [first!, second!, gone!, missing!])
       // oxlint-disable-next-line no-await-in-loop -- Rows get increasing times.
       await push.save(subscription);
     await webPush(configured, other).save(theirs!.subscription);
 
     const requests: { url: string; init: RequestInit }[] = [];
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       requests.push({ url: String(url), init: init! });
       if (String(url).endsWith("synthetic-gone")) return new Response(null, { status: 410 });
+      if (String(url).endsWith("synthetic-missing")) return new Response(null, { status: 404 });
       if (String(url).endsWith("synthetic-2")) throw new Error("Synthetic network failure");
       return new Response(null, { status: 201 });
     });
-    expect(await push.sendTest()).toEqual({ devices: 3, accepted: 1 });
+    expect(await push.sendTest()).toEqual({ devices: 4, accepted: 1 });
 
     // Only this principal's devices, each at its own endpoint.
     expect(requests.map(({ url }) => url).toSorted()).toEqual(
-      [first!, second!, gone!].map(({ subscription }) => subscription.endpoint).toSorted(),
+      [first!, second!, gone!, missing!]
+        .map(({ subscription }) => subscription.endpoint)
+        .toSorted(),
+    );
+    // The logs say what happened and name no device: an endpoint is a push address.
+    expect(warned.mock.calls.map(([line]) => JSON.parse(String(line))).toSorted(byStatus)).toEqual([
+      { event: "web_push_refused", status: 404 },
+      { event: "web_push_refused", status: 410 },
+      { event: "web_push_failed", error: "Error" },
+    ]);
+    expect(JSON.stringify(warned.mock.calls)).not.toContain("synthetic-");
+    // The two devices the push service no longer knows are forgotten; a device that only
+    // failed stays, and so does the other principal's.
+    const kept = await env.MAIL_CATALOG.prepare(
+      "SELECT endpoint FROM web_push_subscriptions ORDER BY endpoint",
+    ).all();
+    expect(kept.results.map((row) => row["endpoint"])).toEqual(
+      [first!, second!, theirs!].map(({ subscription }) => subscription.endpoint).toSorted(),
     );
     const sent = requests.find(({ url }) => url === first!.subscription.endpoint)!;
     expect(sent.init.method).toBe("post");
@@ -253,6 +314,8 @@ describe("web push", () => {
 
     // The device opens the body with its own keys; another device cannot.
     const body = new Uint8Array(sent.init.body as ArrayBuffer);
+    // Every message has the same length, whatever it says.
+    expect(body.length).toBe(4096);
     expect(JSON.parse(await open(body, first!))).toEqual({
       title: "fumi",
       body: "Test notification",

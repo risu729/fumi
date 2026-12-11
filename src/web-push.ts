@@ -3,8 +3,8 @@
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 import * as v from "valibot";
 import { apiOrigin } from "./auth.ts";
-import type { MailPrincipal } from "./principal.ts";
-import type { PushSaveResult, WebPush } from "./web-context.ts";
+import { hasScope, type MailPrincipal } from "./principal.ts";
+import type { PushSaveResult, PushState, WebPush } from "./web-context.ts";
 
 declare global {
   namespace Cloudflare {
@@ -167,12 +167,25 @@ export async function pushToPrincipal(
           signal: AbortSignal.timeout(WEB_PUSH_LIMITS.requestMs),
         });
         await response.body?.cancel();
+        if (response.ok) return 1;
         // The log names no endpoint: its path is the device's push address.
-        if (!response.ok)
-          console.warn(JSON.stringify({ event: "web_push_refused", status: response.status }));
-        return response.ok ? 1 : 0;
-      } catch {
-        console.warn(JSON.stringify({ event: "web_push_failed" }));
+        console.warn(JSON.stringify({ event: "web_push_refused", status: response.status }));
+        // The push service says the subscription is gone (unsubscribed, expired, or made
+        // with another key pair): the row would only fill the device limit.
+        if (response.status === 404 || response.status === 410)
+          await env.MAIL_CATALOG.prepare(
+            "DELETE FROM web_push_subscriptions WHERE endpoint = ? AND principal_id = ?",
+          )
+            .bind(row.endpoint, principal.id)
+            .run();
+        return 0;
+      } catch (error) {
+        console.warn(
+          JSON.stringify({
+            event: "web_push_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
         return 0;
       }
     }),
@@ -186,21 +199,42 @@ export function webPush(
   principal: MailPrincipal,
   now: () => number = Date.now,
 ): WebPush {
+  // Notifications will carry mail content, so they need the scope that reads mail.
+  const allowed = hasScope(principal, "mail:read");
   return {
-    state: async () => {
+    state: async (): Promise<PushState> => {
+      if (!allowed) return { status: "not_allowed" };
       const vapid = vapidKeys(env);
       // Without the keys nothing reads D1, so the page works before notifications are set up.
-      return vapid
-        ? { publicKey: vapid.publicKey, devices: await deviceCount(env, principal) }
-        : { publicKey: null, devices: 0 };
+      if (!vapid) return { status: "not_configured" };
+      try {
+        return {
+          status: "ready",
+          publicKey: vapid.publicKey,
+          devices: await deviceCount(env, principal),
+        };
+      } catch (error) {
+        // The page loads this with everything else it shows; a failed count costs this
+        // section, not the page.
+        console.error(
+          JSON.stringify({
+            event: "web_push_state_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
     },
-    save: (subscription) => save(env, principal, subscription, now),
-    sendTest: () =>
-      pushToPrincipal(
-        env,
-        principal,
-        { title: "fumi", body: "Test notification", path: "/" },
-        WEB_PUSH_LIMITS.testTtlSeconds,
-      ),
+    save: async (subscription) =>
+      allowed ? save(env, principal, subscription, now) : { saved: false, reason: "not_allowed" },
+    sendTest: async () =>
+      allowed
+        ? pushToPrincipal(
+            env,
+            principal,
+            { title: "fumi", body: "Test notification", path: "/" },
+            WEB_PUSH_LIMITS.testTtlSeconds,
+          )
+        : { devices: 0, accepted: 0 },
   };
 }

@@ -629,6 +629,30 @@ try {
   );
   assert.equal(sessions.length, 1, JSON.stringify(answers.map(({ status }) => status)));
   const [{ id }] = sessions;
+  // A POST also has to name this origin: no function runs for one that does not, and a
+  // function that only answers GET refuses the method.
+  const posted = await Promise.all(
+    [...new Set(ids)].flatMap((candidate) =>
+      [{}, { origin: "null" }, { origin: "https://evil.example" }, { origin: access.origin }].map(
+        async (from) => {
+          const answer = await webRuntime.dispatchFetch(
+            `${access.origin}/api/web/fn/${candidate}`,
+            {
+              method: "POST",
+              headers: { "cf-access-jwt-assertion": jwt, ...scriptCall, ...from },
+            },
+          );
+          await answer.arrayBuffer();
+          return { own: from.origin === access.origin, status: answer.status };
+        },
+      ),
+    ),
+  );
+  assert.ok(
+    posted.every(({ own, status }) => (own ? status === 200 || status === 405 : status === 403)),
+    JSON.stringify(posted),
+  );
+  assert.ok(posted.some(({ own, status }) => own && status === 200));
   await Promise.all(
     [`/api/web/fn/${id}`, `/%61pi/web/fn/${id}`, `/a%70i/web/fn/${id}`].flatMap((path) =>
       ["iframe", "document", "image", "empty"].map(async (dest) => {

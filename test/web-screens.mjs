@@ -123,6 +123,26 @@ async function visit(size, colorScheme) {
   );
   await page.getByRole("button", { name: "Allow notifications on this device" }).click();
   await page.getByText("Notifications are blocked for this site").waitFor();
+  // A device registered elsewhere shows after "Refresh", and the test then reaches the
+  // push service, which is the stand-in here and refuses.
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+    "deriveBits",
+  ]);
+  await catalog
+    .prepare(
+      "INSERT INTO web_push_subscriptions (endpoint, principal_id, p256dh, auth, created_at) VALUES (?, 'user:synthetic', ?, ?, 1)",
+    )
+    .bind(
+      "https://fcm.googleapis.com/fcm/send/synthetic",
+      Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url"),
+      Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url"),
+    )
+    .run();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByText("1 device registered.").waitFor();
+  await page.getByRole("button", { name: "Send a test notification" }).click();
+  await page.getByText("Sent to 0 of 1 devices.").waitFor();
+  await catalog.prepare("DELETE FROM web_push_subscriptions").run();
   await context.close();
   assert.deepEqual(problems, [], name);
   console.log(`${screens}/${name}.png`);

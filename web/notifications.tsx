@@ -1,4 +1,6 @@
+import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
+import type { PushState } from "../src/web-context.ts";
 import { savePushSubscription, sendTestPush } from "./push.ts";
 
 /** A VAPID public key as the bytes `pushManager.subscribe` takes. */
@@ -8,6 +10,9 @@ function keyBytes(publicKey: string): Uint8Array<ArrayBuffer> {
 }
 
 async function subscribe(publicKey: string): Promise<PushSubscription> {
+  // Registering again is a no-op when the worker is there, and rejects when it cannot be
+  // installed; `ready` alone would then wait forever.
+  await navigator.serviceWorker.register("/sw.js");
   const registration = await navigator.serviceWorker.ready;
   const options = { userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) };
   try {
@@ -20,26 +25,36 @@ async function subscribe(publicKey: string): Promise<PushSubscription> {
   }
 }
 
-const refusals = {
+const unavailable = {
   not_configured: "Notifications are not set up on the server.",
+  not_allowed: "This sign-in may not use notifications.",
+  unavailable: "Notifications could not be loaded. Refresh to try again.",
+} as const;
+
+const refusals = {
+  not_configured: unavailable.not_configured,
+  not_allowed: unavailable.not_allowed,
   invalid_subscription: "This browser's push service is not supported.",
   too_many_devices: "Too many devices are registered.",
 } as const;
 
-export function Notifications(props: { publicKey: string | null; devices: number }) {
-  const { publicKey } = props;
-  const [devices, setDevices] = useState(props.devices);
+export function Notifications({ push }: { push: PushState }) {
+  const router = useRouter();
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
-  if (publicKey === null)
-    return <p className="text-sm text-muted">Notifications are not set up on the server.</p>;
+  if (push.status !== "ready")
+    return <p className="text-sm text-muted">{unavailable[push.status]}</p>;
+  // The count is the loader's, so "Refresh" and another device's change reach it.
+  const { publicKey, devices } = push;
 
   const run = async (action: () => Promise<string>) => {
     setBusy(true);
     setStatus("");
     try {
-      setStatus(await action());
+      const message = await action();
+      await router.invalidate();
+      setStatus(message);
     } catch {
       setStatus("Something went wrong. Try again.");
     } finally {
@@ -51,8 +66,10 @@ export function Notifications(props: { publicKey: string | null; devices: number
     run(async () => {
       if (!("serviceWorker" in navigator) || !("PushManager" in window))
         return "This browser cannot receive notifications.";
-      if ((await Notification.requestPermission()) !== "granted")
+      const permission = await Notification.requestPermission();
+      if (permission === "denied")
         return "Notifications are blocked for this site in the browser's settings.";
+      if (permission !== "granted") return "Notifications were not allowed.";
       const { endpoint, keys } = (await subscribe(publicKey)).toJSON();
       const result = await savePushSubscription({
         data: {
@@ -60,15 +77,12 @@ export function Notifications(props: { publicKey: string | null; devices: number
           keys: { p256dh: keys?.["p256dh"] ?? "", auth: keys?.["auth"] ?? "" },
         },
       });
-      if (!result.saved) return refusals[result.reason];
-      setDevices(result.devices);
-      return "This device will receive notifications.";
+      return result.saved ? "This device will receive notifications." : refusals[result.reason];
     });
 
   const test = () =>
     run(async () => {
       const result = await sendTestPush();
-      setDevices(result.devices);
       return `Sent to ${result.accepted} of ${result.devices} devices.`;
     });
 

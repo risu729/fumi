@@ -36,7 +36,7 @@ function Home() {
           ))}
         </ul>
         <h2 className="mt-6 text-sm text-muted">Notifications</h2>
-        <Notifications publicKey={push.publicKey} devices={push.devices} />
+        <Notifications push={push} />
         <p className="mt-6 text-sm text-muted">The mail list comes with a later change.</p>
       </main>
     </div>

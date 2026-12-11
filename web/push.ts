@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { PushSubscriptionInput } from "../src/web-context.ts";
 import { requestContext } from "./request-context.ts";
 
-/** The key to subscribe with (null: notifications are not set up) and the device count. */
+/** Whether notifications can be used, and if so the key to subscribe with and the device count. */
 export const getPushState = createServerFn({ method: "GET" }).handler(() =>
   requestContext().push.state(),
 );

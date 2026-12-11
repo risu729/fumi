@@ -90,30 +90,53 @@ adds `X-Requested-With` to the browser's calls.
 Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser and
 sending one test notification. Nothing about mail is pushed yet.
 
+- **Scope.** The three server functions (state, store a subscription, send the test)
+  need `mail:read`, because notifications will carry mail content. A principal without
+  it sees "This sign-in may not use notifications." and gets neither the public key nor
+  a device count; storing and sending do nothing for it.
 - **Keys.** The optional secret `WEB_PUSH_VAPID` holds one VAPID key pair as JSON:
   `{"publicKey":"B…","privateKey":"…"}`, the public key as an uncompressed P-256 point
   (87 base64url characters) and the private scalar (43). The page gives the public key
   to the browser; the Worker signs each push request with the private key, with the API
   origin as the VAPID subject. Without the secret, or with one that is not such a pair,
   the page says "Notifications are not set up on the server." and reads no table.
+  To make a pair, generate an ECDSA P-256 key with Web Crypto, export the public key as
+  `raw` and take `d` from the private key's JWK, both base64url without padding; set
+  the JSON as a Worker secret and keep the private key nowhere else. A browser's
+  subscription is bound to the public key it was made with, so replacing the pair
+  invalidates every stored subscription: the push service refuses them, and each
+  browser has to allow notifications again (the page replaces its old subscription).
 - **Subscriptions.** "Allow notifications on this device" asks the browser for
   permission, subscribes through the service worker and stores what the browser
   returns in D1 `web_push_subscriptions` (migration 0034): the push service's endpoint
   URL and the browser's two keys, under the signed-in principal. Only an endpoint on
-  `https://fcm.googleapis.com/` is stored (Chrome on Android and on desktop), and the
-  host is checked again before each request, so a row cannot make the Worker call
-  another host. A principal has at most 10 subscriptions; the same browser subscribing
-  again replaces its row.
+  `https://fcm.googleapis.com/` is stored (Chrome on Android and on desktop; any path
+  on that host), and the host is checked again before each request, so a row cannot
+  make the Worker call another host. The keys are checked for their shape only. A
+  principal has at most 10 subscriptions; the same browser subscribing again replaces
+  its row. An endpoint belongs to one principal: if the same browser subscribes while
+  signed in as another principal, the row moves to that principal. The endpoint URL is
+  the secret that allows this, and fumi shows it to no one.
 - **Test notification.** "Send a test notification" pushes
   `{"title":"fumi","body":"Test notification","path":"/"}` to each of the principal's
   subscriptions, encrypted to that browser's keys (`aes128gcm`, RFC 8291), with a
   lifetime of 300 seconds at the push service, and shows how many the push service
   accepted. The service worker shows it; a tap opens `/`.
-- **Logs** name no endpoint: its path is the device's push address.
+- **Gone devices.** When the push service answers 404 or 410 for a subscription (the
+  browser unsubscribed, the subscription expired, or it was made with another key
+  pair), its row is deleted, so stale rows do not fill the limit. Any other failure
+  keeps the row.
+- **Failures.** If the device count cannot be read, the page still renders and this
+  section says "Notifications could not be loaded. Refresh to try again."
+  (`web_push_state_failed` in the logs). The count comes from the page's loader, so
+  "Refresh" and every action on the page update it.
+- **Logs** (`web_push_refused` with the status, `web_push_failed` with the error's
+  name) name no endpoint: its path is the device's push address.
 
-Not implemented: removing a device, dropping a subscription the push service reports as
-gone, and pushes for mail (roadmap step D and
-[verification codes](verification-codes.md)).
+Not implemented: a control to remove a device, and pushes for mail (roadmap step D and
+[verification codes](verification-codes.md)). Not checked from the cloud: a real
+subscription and delivery through Chrome's push service (the roadmap has the owner's
+phone check).
 
 ## Files
 
@@ -141,16 +164,21 @@ The text is English. Colours follow the system's light or dark setting
   escaping of the identity text, cache headers, the server function's header checks,
   also under encoded spellings of its path, and no redirect to another host.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
-  see each other's, and a sent test notification: the VAPID signature verifies with the
-  public key, and the body opens with the subscribing browser's keys and no other.
+  see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
+  signature verifies with the public key, the body opens with the subscribing browser's
+  keys and no other, the logs name no endpoint, and rows the push service reports as
+  gone are deleted.
 - `test/artifact.mjs` (in `mise run test:artifact`) runs the production build: the
   page and files need the JWT, every file the page names is in the build, the built
-  server function answers only a script's call under each spelling of its path, and
-  redirects stay on the origin.
+  server function answers only a script's call under each spelling of its path, a POST
+  to any server function is refused unless it names this origin, and redirects stay on
+  the origin.
 - `mise run test:screens` opens the production build in Chromium at 412 × 915 and
   1440 × 900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
-  `Sec-Fetch-*` headers and registers the service worker. The task fails on a script
+  `Sec-Fetch-*` headers and registers the service worker. It also checks that a device
+  stored meanwhile shows after "Refresh" and that the test button then reaches the push
+  service's stand-in. The task fails on a script
   error, a policy violation, a failed request or sideways scrolling. It is not part of
   `mise run ci`: it needs a Chromium (`playwright install chromium`, or
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).

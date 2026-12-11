@@ -23,6 +23,7 @@ const settings = {
   ACCESS_AUDIENCE: "synthetic-app",
   MAIL_GRANTS: JSON.stringify({
     "user:reader": { scopes: ["mail:read"], fromAddresses: [] },
+    "user:events": { scopes: ["mail:events"], fromAddresses: [] },
     [`user:${hostile}`]: { scopes: ["mail:read"], fromAddresses: [] },
   }),
   ASSETS: {
@@ -48,7 +49,7 @@ beforeAll(async () => {
     return Response.json({ keys: [jwk] });
   });
   await Promise.all(
-    ["reader", hostile].map(async (sub) => {
+    ["reader", "events", hostile].map(async (sub) => {
       tokens[sub] = await new SignJWT({ type: "app", sub })
         .setProtectedHeader({ alg: "RS256", kid: "synthetic-key" })
         .setIssuer(issuer)
@@ -250,7 +251,6 @@ describe("web client", () => {
     expect((await send("/", { as: "reader" })).text).toContain(
       "Notifications are not set up on the server.",
     );
-    await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
     const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
       "sign",
     ])) as CryptoKeyPair;
@@ -265,6 +265,22 @@ describe("web client", () => {
         privateKey: ((await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey).d,
       }),
     };
+    // A sign-in that cannot read mail gets no notification controls and no key.
+    const limited = await send("/", { as: "events", with: keys });
+    expect(limited.text).toContain("This sign-in may not use notifications.");
+    expect(limited.text).not.toContain(JSON.parse(keys.WEB_PUSH_VAPID).publicKey);
+    // A failed read of the devices costs that section, not the page.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failed = await send("/", { as: "reader", with: keys });
+    expect(failed.response.status).toBe(200);
+    expect(failed.text).toContain("user:reader");
+    expect(failed.text).toContain("Notifications could not be loaded.");
+    expect(logged.mock.calls).toContainEqual([
+      JSON.stringify({ event: "web_push_state_failed", error: "Error" }),
+    ]);
+    logged.mockRestore();
+
+    await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
     const page = await send("/", { as: "reader", with: keys });
     expect(page.response.status).toBe(200);
     expect(page.text).toContain("0 devices registered.");
