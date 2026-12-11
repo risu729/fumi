@@ -141,6 +141,13 @@ function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailLis
     subject: metadata.subject,
     preview: mail.preview,
     code: mail.code,
+    signInLink: mail.sign_in_link && {
+      url: mail.sign_in_link.url,
+      host: mail.sign_in_link.host,
+      domain: mail.sign_in_link.domain,
+      expiresAt: mail.sign_in_link.expires_at,
+      expired: mail.sign_in_link.expired,
+    },
     outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
     files: mail.files,
   };
@@ -277,6 +284,19 @@ async function read(
       cc: addresses(metadata.cc),
       subject: metadata.subject,
       code: mail.code,
+      signIn: mail.sign_in && {
+        candidates: mail.sign_in.candidates.map(({ url, host, label, words, offered }) => ({
+          url,
+          host,
+          label,
+          words,
+          offered,
+        })),
+        crossDevice: mail.sign_in.cross_device,
+        domain: mail.sign_in.domain,
+        expiresAt: mail.sign_in.expires_at,
+        expired: mail.sign_in.expired,
+      },
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
       body: mail.body,
       html: mail.html,

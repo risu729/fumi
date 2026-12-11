@@ -569,14 +569,19 @@ export function extractSignInLinks(
   return readSignInLinks(subject, body).links;
 }
 
+/** Whether a subject passes rule 1, the subject gate: a mail that fails it has no link. */
+export function signInSubject(subject: string): boolean {
+  if (subject.length > SIGN_IN_LINK_LIMITS.subjectCharacters) return false;
+  return SUBJECT.test(subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " "));
+}
+
 /** `extractSignInLinks`, with the looser candidates the mail page shows. */
 export function readSignInLinks(
   subject: string,
   body: { text: string | null; html: string | null },
 ): SignInLinkReading {
-  if (subject.length > SIGN_IN_LINK_LIMITS.subjectCharacters) return NOTHING;
+  if (!signInSubject(subject)) return NOTHING;
   const subjectForm = subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
-  if (!SUBJECT.test(subjectForm)) return NOTHING;
   if (
     (body.html?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters ||
     (body.text?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters

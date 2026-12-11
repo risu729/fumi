@@ -1,0 +1,104 @@
+/**
+ * What the web client shows of a `mail_sign_in_links` row (src/mail-sign-in-link.ts
+ * writes them) at a given time. Readers apply the expiry themselves, so nothing waits
+ * for the scheduled pass that clears and deletes the rows.
+ */
+import type { SignInCandidate } from "./sign-in-link.ts";
+
+/** Minutes a link is shown when the mail states no lifetime (owner, 16:20 UTC). */
+export const SIGN_IN_LINK_DEFAULT_MINUTES = 30;
+/** How long an expired link stays as an "Expired" line (owner, 16:20 UTC). */
+export const SIGN_IN_LINK_EXPIRED_MS = 15 * 60_000;
+
+/** The columns of a row the list reads. */
+export const SIGN_IN_LINK_COLUMNS = `sl.link_url AS sign_in_url,sl.link_host AS sign_in_host,
+       sl.domain AS sign_in_domain,sl.expires_at AS sign_in_expires_at,
+       sl.lifetime_stated AS sign_in_lifetime_stated`;
+/** Joined on the source, only while the row was read from the bytes held now. */
+export const SIGN_IN_LINK_JOIN = `LEFT JOIN mail_sign_in_links sl ON sl.raw_key=s.raw_key
+       AND sl.raw_sha256=s.raw_sha256`;
+export interface SignInLinkRow {
+  sign_in_url: string | null;
+  sign_in_host: string | null;
+  sign_in_domain: string | null;
+  sign_in_expires_at: number | null;
+  sign_in_lifetime_stated: number | null;
+}
+
+/** What a reader shows of a row at `now`, or `null` when it shows nothing. */
+export interface SignInLinkView {
+  /** The list's link: its URL while it is valid, `null` once expired. */
+  url: string | null;
+  host: string;
+  domain: string;
+  expires_at: string;
+  expired: boolean;
+}
+
+/** The list's link of a row, as of `now`. */
+export function signInLinkView(row: SignInLinkRow, now = Date.now()): SignInLinkView | null {
+  const host = row.sign_in_host;
+  const domain = row.sign_in_domain;
+  const expiresAt = row.sign_in_expires_at;
+  if (host === null || domain === null || expiresAt === null) return null;
+  const expired = now >= expiresAt;
+  if (expired && (row.sign_in_lifetime_stated !== 1 || now >= expiresAt + SIGN_IN_LINK_EXPIRED_MS))
+    return null;
+  // Re-checked before a page renders it as a link.
+  const url = !expired && row.sign_in_url?.startsWith("https://") ? row.sign_in_url : null;
+  if (!expired && url === null) return null;
+  return { url, host, domain, expires_at: new Date(expiresAt).toISOString(), expired };
+}
+
+/** The mail page's sign-in links of a mail, as of `now`. */
+export interface SignInCandidatesView {
+  /** `url` is `null` once expired. */
+  candidates: (Omit<SignInCandidate, "url"> & { url: string | null })[];
+  cross_device: string | null;
+  /** The From domain fumi's own DKIM check verified, `null` when it verified none. */
+  domain: string | null;
+  expires_at: string;
+  expired: boolean;
+}
+
+/** The mail page's sign-in links of a live mail, as of `now`, or `null`. */
+export async function readMailSignInCandidates(
+  env: { MAIL_CATALOG: D1Database },
+  rawKey: string,
+  now = Date.now(),
+): Promise<SignInCandidatesView | null> {
+  const row = await env.MAIL_CATALOG.prepare(`SELECT l.domain,l.candidates_json,l.hosts_json,
+      l.cross_device,l.expires_at,l.lifetime_stated FROM mail_sign_in_links l
+    JOIN archive_sources s ON s.raw_key=l.raw_key AND s.raw_sha256=l.raw_sha256
+    WHERE l.raw_key=?`)
+    .bind(rawKey)
+    .first<{
+      domain: string | null;
+      candidates_json: string | null;
+      hosts_json: string;
+      cross_device: string | null;
+      expires_at: number;
+      lifetime_stated: number;
+    }>();
+  if (!row) return null;
+  const expired = now >= row.expires_at;
+  if (expired && (row.lifetime_stated !== 1 || now >= row.expires_at + SIGN_IN_LINK_EXPIRED_MS))
+    return null;
+  let candidates: SignInCandidatesView["candidates"];
+  if (expired || row.candidates_json === null) {
+    if (!expired) return null;
+    const hosts = JSON.parse(row.hosts_json) as Omit<SignInCandidate, "url" | "offered">[];
+    candidates = hosts.map((entry) => ({ ...entry, url: null, offered: false }));
+  } else {
+    candidates = (JSON.parse(row.candidates_json) as SignInCandidate[]).filter((entry) =>
+      entry.url.startsWith("https://"),
+    );
+  }
+  return {
+    candidates,
+    cross_device: row.cross_device,
+    domain: row.domain,
+    expires_at: new Date(row.expires_at).toISOString(),
+    expired,
+  };
+}

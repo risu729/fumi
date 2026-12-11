@@ -85,6 +85,19 @@ export interface MailListRow {
    * copies it. From a phishing mail as from any other.
    */
   code: { value: string; display: string } | null;
+  /**
+   * The one sign-in link the mail offers (docs/sign-in-links.md#in-the-web-client): only
+   * when fumi's own DKIM check verified `domain` as the From domain and the signed To
+   * holds the address it was delivered to. `url` is null once `expired`; the row is
+   * null when nothing is shown any more.
+   */
+  signInLink: {
+    url: string | null;
+    host: string;
+    domain: string;
+    expiresAt: string;
+    expired: boolean;
+  } | null;
   /** Null when the mail has no routing job, or one about other bytes than it holds now. */
   outcome: MailOutcome | null;
   /** How many attachments the mail has as files, not counting images its HTML shows. */
@@ -246,6 +259,26 @@ export interface MailPage {
   cc: string[];
   subject: string | null;
   code: MailListRow["code"];
+  /**
+   * The sign-in links the page shows, at most three, with their warnings: `words`
+   * (exclusion words around the link), `crossDevice` (a word about another device in the
+   * mail), a `neutral` label (not labelled as a sign-in), and `domain` null (fumi
+   * verified no sender). `offered` marks the list's link. `url` is null once `expired`.
+   * Null when there is none, or nothing is shown any more.
+   */
+  signIn: {
+    candidates: {
+      url: string | null;
+      host: string;
+      label: "sign_in" | "neutral";
+      words: string[];
+      offered: boolean;
+    }[];
+    crossDevice: string | null;
+    domain: string | null;
+    expiresAt: string;
+    expired: boolean;
+  } | null;
   outcome: MailOutcome | null;
   /**
    * The body as text: the mail's text part, or its HTML part read as text (`from:
