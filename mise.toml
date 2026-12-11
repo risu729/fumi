@@ -97,7 +97,8 @@ run = "cf deploy --prebuilt --mode production --no-provision"
 
 [tasks.check]
 description = "Run all linters, security checks, and type checking."
-run = "hk check --all --no-progress --no-fail-fast"
+# In GitHub Actions, hk also reports findings as annotations and in the job summary.
+run = "hk check --all --no-progress --no-fail-fast{% if env.GITHUB_ACTIONS is defined %} --github-annotations{% endif %}"
 
 [tasks.ci]
 description = "Run the same checks as GitHub Actions."
