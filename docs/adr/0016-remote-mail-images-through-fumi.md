@@ -1,4 +1,4 @@
-# ADR 0015: Remote images in mail load through fumi, tracking images do not load
+# ADR 0016: Remote images in mail load through fumi, tracking images do not load
 
 Status: accepted by the owner on 2026-12-11. At 11:30 UTC the owner asked to loosen the
 first mail HTML cleaner within what is safe, since many mails would break

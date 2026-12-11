@@ -1,0 +1,109 @@
+# ADR 0015: Name each owner once and trust its manifest
+
+Status: accepted by the owner on 2026-12-11. Seeing that an owner's offer fields are
+written three times, the owner said at 09:48 UTC:
+"3つ重複してるの困る。ownerを指定して、 そのmanifestは信頼していい" ("the three copies
+are a problem; name the owner, and its manifest may be trusted"). The owner kept Service
+Bindings rather than an external API (11:33 to 11:34 UTC) and asked that fumi learn of a
+manifest update ("更新したらfumiに更新を知らせる"). After two independent reviews of the
+proposal against the code, the owner chose "fumi が 5 分ごとに確認して自動反映" ("fumi
+checks every 5 minutes and applies it automatically") at 12:29 UTC. Not implemented.
+Replaces the adoption record of [owner plugins](../plugins.md#ownership-and-adoption)
+and the owner grants of [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md)
+("manifest, adoption and owner entry grant them").
+
+Date: 2026-12-11
+
+## Context
+
+- An exclusive owner is another Worker of the same account, deployed from its own
+  repository (Kogane's `kogane-vpoint-collector-poc`, later Pateat's `pateat-api`). fumi
+  reaches it only through a Service Binding declared at deploy time
+  (`ROUTING_DISPATCH_RPC`, `FUMI_ROUTING_RPC_OWNERS`), and calls its `manifest()`,
+  `offer()` and `receipt()`.
+- The manifest is the owner's declaration: `pluginId`, `mode`, the CEL `match`, the
+  fields it matches on (`inputFields`) and the fields it is offered
+  (`offerInputFields`).
+- Today the private dispatch artifact holds a pinned copy of the manifest, an adoption
+  record (`origin`, `version`, `manifestSha256`, `enabled`, `priority`, `inputFields`,
+  `offerInputFields`, `capabilities`, `handlerRef`, `timeoutMs`, `onFailure`) and an
+  owner entry (`handlerRef`, `adapter`, `offerFields`). A field is offered only when the
+  manifest, the adoption and the owner entry all list it. The shadow candidate artifact
+  holds the same adoptions and manifests. In production (revision 5) Kogane's three
+  lists are identical: `inputFields ["subject"]`, offer fields
+  `["subject","envelope","text"]`.
+- Every manifest change needs a new pinned copy, a new hash, the same lists edited by
+  hand and a new revision. A new revision drains: the next repair closes acceptance and
+  waits until no outbox row is `sending` or `uncertain`, then routes past sources again
+  under it.
+
+## Decision
+
+1. **An owner is named once.** The dispatch artifact lists each owner as
+   `{"ref": "default", "pluginId": "kogane-vpoint-otp", "priority": 1, "enabled": true}`
+   with the manifest bytes exactly as its `manifest()` returned them. `ref` picks the
+   deploy-time binding; the Worker and entrypoint never come from a manifest. The shadow
+   candidate artifact takes the same shape.
+2. **The manifest is the only grant.** `mode`, `match`, `inputFields` and
+   `offerInputFields` are used as published. The adoption lists, version and hash pins
+   and the owner entry's `offerFields` and `adapter` are removed (an RPC owner's timeout
+   is 5,000 ms). fumi still enforces what is not the owner's to decide: the fixed field
+   list and limits, `signIn` and `authenticatedDomain` never to a notification
+   destination, `channel` for an owner that reads SMS, the binding as the only way to
+   reach an owner, and the frozen-payload rules.
+3. **`pluginId` is pinned.** It names the owner's lane (`owner:<pluginId>`) and
+   therefore its operation IDs. A manifest with another `pluginId`, or with `mode` other
+   than `exclusive`, is refused and logged; the pinned copy stays.
+4. **fumi applies a manifest update by itself.** The 5-minute scheduled pass reads each
+   enabled owner's `manifest()` before routing. When a valid manifest differs from the
+   pinned copy, fumi writes the next revision of the dispatch artifact (and of the
+   shadow candidate, with a revision record), same generation and destination, and the
+   next repair moves to it as for any revision. An admin endpoint runs the same check at
+   once.
+5. **Guards on the automatic update** (all found by the reviews, not chosen by the
+   owner):
+   - it writes only while dispatch is active and not paused, the stored revision is the
+     activated one, and no outbox row is `sending` or `uncertain`; otherwise it waits
+     for a later pass, because a drain waits for every unknown result;
+   - it never activates (that would clear a deliberate pause);
+   - it takes a new manifest only after two consecutive reads return the same bytes, and
+     never a lower `version`, so a gradual deployment cannot flap;
+   - it checks the whole candidate artifact with the configuration loader before
+     writing, and writes with an R2 etag condition;
+   - an unreadable owner keeps its pinned copy.
+6. **Human edits read-modify-write the latest artifact**, so two writers never put
+   different bytes under one revision.
+
+Added by agents and not confirmed by the owner: the guards in 5 and 6, the refusal of a
+changed `pluginId` or `mode`, and the 5,000 ms timeout.
+
+## Consequences
+
+- One list per owner, in the owner's own repository. Kogane's offers do not change: its
+  manifest already equals today's grants.
+- An owner can widen what it matches (up to all mail, or SMS by reading `channel`) and
+  what it receives (`text`, `signIn`, ...) by deploying a new manifest, with no fumi
+  change. The owner accepted this for its own Workers. Turning an owner off stays
+  `enabled: false` in a new revision.
+- The pinned copy keeps routing independent of the owner being up; an update takes
+  effect within about 5 minutes, later while unknown results are outstanding.
+- Each update is a revision: past sources are routed again gradually, and an offer
+  already sent whose fields changed is held and then notified as an owner failure after
+  15 minutes ([ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md) decision 10).
+- The Worker now writes its own configuration objects; operators edit them only by
+  reading the latest first.
+
+## Alternatives
+
+- **Pinned copy, re-pinned by an agent.** No automatic writer, but every owner deploy
+  needs a manual step.
+- **The owner's deploy CI notifies fumi.** Needs an Access service token and a step in
+  each owner repository; a missed step leaves fumi on the old manifest.
+- **A live manifest snapshot outside the revision.** Collides with the configuration
+  hash and fences (a changed hash under one revision stops dispatch; a hash without it
+  lets an offer decided on an old manifest be sent), so it needs a new versioning scheme
+  and a D1 migration.
+- **No manifest: match rules and fields in fumi's configuration.** One place too, but
+  fumi would hold each owner's domain rules, which change with the owner's code.
+- **An external HTTPS API instead of bindings.** Adds a public endpoint, credentials and
+  network failure modes for Workers of the same account.

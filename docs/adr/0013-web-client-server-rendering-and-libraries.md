@@ -10,7 +10,7 @@ v5", "キャッシュはその通りでいい" ("the cache plan is fine as propo
 "画面は英語だけでいい" ("English only for the screens"). Implemented in part:
 [web client](../web-client.md) says what exists. Builds on
 [ADR 0008](0008-owner-web-client-and-gmail-as-backup.md) and does not change it.
-Amended on 2026-12-11 by [ADR 0015](0015-remote-mail-images-through-fumi.md): remote
+Amended on 2026-12-11 by [ADR 0016](0016-remote-mail-images-through-fumi.md): remote
 images in mail load through fumi instead of being removed.
 
 Date: 2026-12-11

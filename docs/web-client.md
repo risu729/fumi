@@ -368,9 +368,9 @@ the page's own HTML.
   show them automatically through fumi, as Gmail does, and to block the ones that are
   plainly for tracking, such as 1 px images
   ("1pxとかそういう明らかに追跡目的のはブロックしましょう。他はこれで"), recorded in
-  [ADR 0015](adr/0015-remote-mail-images-through-fumi.md).
+  [ADR 0016](adr/0016-remote-mail-images-through-fumi.md).
 
-- **Images.** As decided in ADR 0015 (`src/mail-image.ts`). The cleaner points an
+- **Images.** As decided in ADR 0016 (`src/mail-image.ts`). The cleaner points an
   image's `src`, the `background` attribute of `body`, `table`, `tr`, `td` and `th`, and
   each `url(…)` in an inline `style` at `/api/web/mail/<id>/image/<key>`, where `<key>`
   is the first 128 bits of the address's SHA-256 in hex, for an absolute `http(s)`
@@ -412,7 +412,7 @@ the page's own HTML.
   style sheet can name one of the mail's own image paths relative to the frame
   (`url(image/<key>)`, a sender can compute the key) and so load an image the mail
   already shows on a condition such as `:hover`
-  ([ADR 0015](adr/0015-remote-mail-images-through-fumi.md)).
+  ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
 
 - **Failures.** When `HTMLRewriter` cannot parse the document, the frame shows the
   mail's text (the text part, or the HTML read as text) as escaped text, and the log has

@@ -4,7 +4,7 @@ Status: part A (extraction, URL policy and safe fetcher) and part B (model
 selection) are implemented as library code with synthetic Workers tests. For link
 downloads nothing in production calls them: there is no migration, scheduled job or
 MCP tool for them. The URL policy and the fetcher also serve the web client's remote
-images in mail ([ADR 0015](adr/0015-remote-mail-images-through-fumi.md)).
+images in mail ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
 Part B adds one optional private configuration field, off by default, and no new
 binding. Parts C and D below are proposed and not implemented. No production behavior of
 link downloads has changed.

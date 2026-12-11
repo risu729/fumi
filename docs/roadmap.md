@@ -217,6 +217,13 @@ establish production delivery.
       notified; the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the
       15-minute payload scrub; then the SMS latency record and Pateat's adoption once
       Pateat publishes its manifest.
+- [ ] Name each owner once and trust its manifest
+      ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), owner
+      2026-12-11 12:29 UTC), in this order: the artifact and shadow candidate read the
+      new owner shape (`{ref, pluginId, priority, enabled}` plus the pinned manifest) as
+      well as the old one; the production artifacts move to it and the old shape is
+      removed; then the 5-minute pass applies manifest updates by itself, with its
+      guards. Pateat's adoption uses the new shape.
 - [x] Deterministic rules first, optional bounded Claude structured classification
       for unresolved cases, then one administrator-configured generic webhook.
       Actual classifier credentials and webhook receiver are deferred. A webhook
@@ -481,7 +488,7 @@ is Android and verification codes arrive by Web Push.
       Worker in a script-free sandboxed frame, with the hostile-corpus test
       ([web client: mail HTML](web-client.md#mail-html)), and its remote images loaded
       through fumi with tracking images removed (owner, 2026-12-11 11:44 UTC,
-      [ADR 0015](adr/0015-remote-mail-images-through-fumi.md)).
+      [ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy

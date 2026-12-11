@@ -1,4 +1,4 @@
-// Remote images in a mail's HTML (ADR 0015): the cleaner points each one at fumi's own
+// Remote images in a mail's HTML (ADR 0016): the cleaner points each one at fumi's own
 // route for that mail, `/api/web/mail/<id>/image/<key>`, whose key names the image's
 // address without spelling it. The Worker cleans the mail again to find the address and
 // fetches it, so the sender sees Cloudflare instead of the owner's browser, and no
@@ -181,7 +181,7 @@ export interface MailImageOptions {
 }
 
 /**
- * One of a mail's remote images, fetched by its address (ADR 0015), which the caller
+ * One of a mail's remote images, fetched by its address (ADR 0016), which the caller
  * found by cleaning the mail: the image itself, typed by its first bytes, or a 502.
  * Addresses can carry a recipient's token, so nothing here logs one.
  */

@@ -56,7 +56,7 @@ async function mailHtml(
 }
 
 /**
- * One remote image of a mail (ADR 0015). Only an image request from fumi's own pages
+ * One remote image of a mail (ADR 0016). Only an image request from fumi's own pages
  * gets it, under `mail:read`, and only for an address the cleaned mail names: the
  * Worker cleans the mail again to find it. The path holds a key, never the address.
  */

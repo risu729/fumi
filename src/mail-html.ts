@@ -219,11 +219,11 @@ const withoutRootDot = (host: string) => host.toLowerCase().replace(/\.(?=:\d+$|
 /** Where the cleaner writes a mail's remote images, and the addresses it found. */
 interface Images {
   mailId: string;
-  /** Address by key, for the image route (ADR 0015). */
+  /** Address by key, for the image route (ADR 0016). */
   found: Map<string, string>;
 }
 
-/** fumi's path for a remote image, or null when the address stays out (ADR 0015). */
+/** fumi's path for a remote image, or null when the address stays out (ADR 0016). */
 async function imagePath(value: string, ownHost: string, images: Images): Promise<string | null> {
   const address = remoteImage(value, ownHost);
   if (address === null) return null;
@@ -251,7 +251,7 @@ const PREFACE = `<!DOCTYPE html><meta charset="utf-8"><style>:root{color-scheme:
 
 export interface CleanMail {
   document: string;
-  /** The remote images the document names, address by key (ADR 0015). */
+  /** The remote images the document names, address by key (ADR 0016). */
   images: Map<string, string>;
 }
 
@@ -285,7 +285,7 @@ export async function cleanMailHtml(
       );
     if (attribute === "style" && /url\s*\(/i.test(decodeHTMLAttribute(value)))
       // Images in inline CSS go through fumi too; the frame's policy refuses any that
-      // this misses, unless it names one of this mail's image paths (ADR 0015).
+      // this misses, unless it names one of this mail's image paths (ADR 0016).
       return (
         await imagesInStyle(decodeHTMLAttribute(value), async (address) =>
           imagePath(address, ownHost, images),
@@ -331,7 +331,7 @@ export async function cleanMailHtml(
           if (!first.has(attribute.toLowerCase())) first.set(attribute.toLowerCase(), value);
         if (name === "img") {
           // An image plainly there to report the opening goes, before anything asks
-          // for it (ADR 0015).
+          // for it (ADR 0016).
           const decoded = new Map(
             [...first].map(([attribute, value]) => [attribute, decodeHTMLAttribute(value)]),
           );
@@ -409,7 +409,7 @@ export function textDocument(text: string): string {
 
 /**
  * The mail document's headers (ADR 0013). Images come only from the mail itself and
- * from fumi's route for this mail's remote images on `origin` (ADR 0015).
+ * from fumi's route for this mail's remote images on `origin` (ADR 0016).
  */
 export function mailDocumentHeaders(origin: string, mailId: string): Record<string, string> {
   return {
