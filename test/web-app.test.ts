@@ -199,6 +199,29 @@ describe("web client", () => {
     const limited = await send("/", { as: "events" });
     expect(limited.text).toContain("This sign-in may not read mail.");
     expect(limited.text).not.toContain("Synthetic subject");
+
+    // When the catalog cannot be read, the screen says so and the page still renders.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failed = await send("/", {
+      as: "reader",
+      with: {
+        MAIL_CATALOG: {
+          prepare() {
+            throw new Error("Synthetic D1 failure");
+          },
+        } as unknown as D1Database,
+      },
+    });
+    expect(logged.mock.calls).toContainEqual([
+      JSON.stringify({ event: "web_mail_list_failed", error: "Error" }),
+    ]);
+    logged.mockRestore();
+    expect(failed.response.status).toBe(200);
+    expect(failed.text).toContain("Mail could not be loaded. Refresh to try again.");
+    expect(failed.text).toContain('href="/settings"');
+    // The error's message can quote what the catalog held: none of it is sent.
+    expect(failed.text).not.toContain("Synthetic D1 failure");
+    expect(failed.text).not.toContain("Synthetic subject");
     await clearMail(env.MAIL_CATALOG);
   });
 

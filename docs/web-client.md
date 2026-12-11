@@ -134,17 +134,23 @@ A row, as the server function returns it:
   "This part of the list is no longer available." with a link to the newest page; a
   `before` that is not text (`?before=123`) is ignored. A position written by hand
   lists the mail older than it, which the same sign-in can read anyway.
+- **Failures.** When the Worker cannot read the list, the screen says "Mail could not be
+  loaded. Refresh to try again." and the log has `web_mail_list_failed` with the error's
+  name. The error itself is not thrown to the screen: its message would be sent to the
+  browser, and a catalog or parsing error can quote what it read.
 - **Refreshing.** The newest page reads the list again once a minute while it is on
   screen and when the window comes back to the front. When that read fails (offline, or
   the sign-in ended), the rows stay as they are, "updated" keeps the time of the last
-  read, and the next turn tries again. "Refresh" runs the loader: when it fails, the
-  page shows "The page could not be loaded." with "Try again", which loads the address
-  anew, so an ended sign-in goes through Access again.
+  read, and the next turn tries again. "Refresh" runs the loader: when its call fails,
+  the page shows "The page could not be loaded." with "Try again", which loads the
+  address anew, so an ended sign-in goes through Access again.
 - **Times.** A row shows the time of day for today, the day for this year and the day
   with its year before that, in the time zone Cloudflare derives from the request's IP
   address (`request.cf.timezone`, UTC without it). The Worker sends that zone and its
   clock with the rows and the browser formats with the same two values, so the server's
-  HTML and the browser's agree. A browser that does not know the zone writes UTC.
+  HTML and the browser's agree. A browser that does not know the zone writes UTC: its
+  text then differs from the server's, and React renders the screen again in the
+  browser.
 - **Not yet.** A row is not a link: the mail page does not exist. The dispatch outcome,
   the filters and the verification code with its copy button are later roadmap items.
 
@@ -236,8 +242,9 @@ The text is English. Colours follow the system's light or dark setting
   out, that a preview comes only from the current extraction of the live original, the
   header fields of a mail without an extraction, one row per original, metadata of
   unexpected shapes, paging (also across mail of equal or missing times), refused
-  positions, that the catalog rows read for a page do not grow with the catalog, the
-  `mail:read` check, the request's time zone and the text of times.
+  positions, that the catalog rows read for a page do not grow with the catalog or with
+  the page's depth, the `mail:read` check, a failed catalog read, the request's time
+  zone and the text of times.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals do not
   see each other's, that `mail:read` is needed, and a sent test notification: the VAPID
   signature verifies with the public key, the body opens with the subscribing browser's

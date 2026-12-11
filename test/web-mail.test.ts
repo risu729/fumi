@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDENTITY_VERSION } from "../src/mail-identity.ts";
-import { searchMail } from "../src/mail-read.ts";
+import { listLiveMail, MailReadError, searchMail } from "../src/mail-read.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { MailListResult } from "../src/web-context.ts";
 import { requestTimeZone, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
@@ -234,6 +234,8 @@ describe("web mail list", () => {
       ready(await mail().list(positionOf([minutesBefore(newest, 2), "mail_synthetic-0002"]))).older,
     ).toBeNull();
 
+    const standard = btoa(JSON.stringify([newest, "mail_synthetic-0002"]));
+    expect(standard).toMatch(/=$/);
     for (const page of [
       "",
       "not a position",
@@ -248,6 +250,9 @@ describe("web mail list", () => {
       positionOf([newest, "mail_' OR 1=1 --"]),
       positionOf(["9".repeat(65), "mail_synthetic-0002"]),
       positionOf(null),
+      // A position in base64 that is not base64url, and one longer than the limit.
+      standard,
+      positionOf(JSON.stringify([newest, "mail_synthetic-0002"]).padEnd(360)),
       // Bytes that are not UTF-8, and text that is not JSON.
       "_w",
       positionOf("text").slice(0, -2),
@@ -318,6 +323,12 @@ describe("web mail list", () => {
       "gmail",
       numbered("synthetic-more", 400, "2026-12-02T00:00:00.000Z"),
     );
+    // Newer live mail pushes the second page down the list.
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      numbered("synthetic-newer", 400, "2026-12-03T00:00:00.000Z"),
+    );
     expect((await cost(null)).rowsRead).toBe(first.rowsRead);
     expect((await cost(first.older)).rowsRead).toBe(second.rowsRead);
     // About 400: 51 rows walked with their extraction and identity rows, and the
@@ -336,7 +347,16 @@ describe("web mail list", () => {
     } as unknown as typeof env;
     const limited: MailPrincipal = { id: reader.id, scopes: ["mail:events"], fromAddresses: [] };
     expect(await webMail(failing, limited, "UTC").list(null)).toEqual({ status: "not_allowed" });
-    await expect(webMail(failing, reader, "UTC").list(null)).rejects.toThrow("D1 must not be read");
+    await expect(listLiveMail(failing, limited, { limit: 1, before: null })).rejects.toEqual(
+      new MailReadError("forbidden"),
+    );
+    // With the scope the catalog is read, and its failure is a state of the list.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await webMail(failing, reader, "UTC").list(null)).toEqual({ status: "unavailable" });
+    expect(logged.mock.calls).toEqual([
+      [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
+    ]);
+    logged.mockRestore();
   });
 });
 
@@ -360,6 +380,8 @@ describe("web mail times", () => {
     expect(at("2025-12-31T15:00:00.000Z")?.short).toBe("1 Jan");
     expect(at("2025-12-31T14:59:00.000Z")?.short).toBe("31 Dec 2025");
     expect(receivedTime("2026-12-11T06:30:00.000Z", now, "UTC")?.short).toBe("06:30");
+    // A zone this engine does not know is written as UTC.
+    expect(receivedTime("2026-12-11T06:30:00.000Z", now, "Not/AZone")?.short).toBe("06:30");
     expect(at(null)).toBeNull();
     expect(at("not a time")).toBeNull();
   });

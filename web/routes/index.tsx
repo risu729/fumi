@@ -49,7 +49,15 @@ function Mail() {
       const mine = turn;
       try {
         const next = await getMailList({ data: { page: null } });
-        if (live && mine === turn) setFresh({ base: loaded, list: next });
+        // A read the Worker could not do, or anything that is not the function's own
+        // answer (another server's page under this address), counts as a failed read.
+        if (
+          live &&
+          mine === turn &&
+          typeof next?.status === "string" &&
+          next.status !== "unavailable"
+        )
+          setFresh({ base: loaded, list: next });
       } catch {
         // Offline, or the sign-in ended: "updated" keeps the time of the last read.
       }
@@ -113,6 +121,10 @@ function Mail() {
             </>
           ) : list.status === "not_allowed" ? (
             <p className="px-5 py-6 text-sm text-muted">This sign-in may not read mail.</p>
+          ) : list.status === "unavailable" ? (
+            <p className="px-5 py-6 text-sm text-muted">
+              Mail could not be loaded. Refresh to try again.
+            </p>
           ) : (
             <p className="px-5 py-6 text-sm text-muted">
               This part of the list is no longer available.{" "}

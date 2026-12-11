@@ -57,7 +57,7 @@ export interface MailListRow {
  */
 export type MailListResult =
   | { status: "ready"; rows: MailListRow[]; older: string | null; now: number; timeZone: string }
-  | { status: "not_allowed" | "page_gone" };
+  | { status: "not_allowed" | "page_gone" | "unavailable" };
 
 /** Mail for the signed-in principal (src/web-mail.ts). */
 export interface WebMail {

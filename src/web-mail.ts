@@ -135,5 +135,21 @@ export function webMail(
   timeZone: string,
   now: () => number = Date.now,
 ): WebMail {
-  return { list: (page) => list(env, principal, page, timeZone, now) };
+  return {
+    async list(page) {
+      try {
+        return await list(env, principal, page, timeZone, now);
+      } catch (error) {
+        // A thrown error would reach the browser with its message, which can quote the
+        // catalog's rows or SQL. The screen gets a state instead, and the log the name.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_list_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+  };
 }
