@@ -25,26 +25,12 @@ assert.deepEqual(config.exports.MailProcessing, {
   concurrency: { limit: 25 },
   defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
 });
-const rpcWorker = process.env["FUMI_ROUTING_RPC_WORKER"];
-const rpcEntrypoint = process.env["FUMI_ROUTING_RPC_ENTRYPOINT"];
-const workers = [{ config }];
-if (rpcWorker && rpcEntrypoint) {
-  assert.deepEqual(config.env.ROUTING_DISPATCH_RPC, {
-    type: "worker",
-    worker: rpcWorker,
-    exportName: rpcEntrypoint,
-  });
-  assert.deepEqual(config.env.ROUTING_DISPATCH_RPC_IDENTITY, {
-    type: "text",
-    value: JSON.stringify([rpcWorker, rpcEntrypoint]),
-  });
-  // Prove the native built binding reaches a named RPC export without contacting
-  // the configured production service. This target exists only in local workerd.
-  workers.push({
+function syntheticOwnerWorker(name, entrypoint) {
+  return {
     config: {
-      name: rpcWorker,
+      name,
       compatibilityDate: config.compatibilityDate,
-      exports: { [rpcEntrypoint]: { type: "worker" } },
+      exports: { [entrypoint]: { type: "worker" } },
       manifest: {
         mainModule: "synthetic-owner.js",
         modules: {
@@ -63,14 +49,61 @@ if (rpcWorker && rpcEntrypoint) {
           }
           async receipt(request) { return {...request,result:"not_found"}; }
         }
-        export {SyntheticOwner as ${JSON.stringify(rpcEntrypoint)}};`,
+        export {SyntheticOwner as ${JSON.stringify(entrypoint)}};`,
           },
         },
       },
     },
+  };
+}
+const rpcWorker = process.env["FUMI_ROUTING_RPC_WORKER"];
+const rpcEntrypoint = process.env["FUMI_ROUTING_RPC_ENTRYPOINT"];
+const workers = [{ config }];
+if (rpcWorker && rpcEntrypoint) {
+  assert.deepEqual(config.env.ROUTING_DISPATCH_RPC, {
+    type: "worker",
+    worker: rpcWorker,
+    exportName: rpcEntrypoint,
   });
+  assert.deepEqual(config.env.ROUTING_DISPATCH_RPC_IDENTITY, {
+    type: "text",
+    value: JSON.stringify([rpcWorker, rpcEntrypoint]),
+  });
+  // Prove the native built binding reaches a named RPC export without contacting
+  // the configured production service. This target exists only in local workerd.
+  workers.push(syntheticOwnerWorker(rpcWorker, rpcEntrypoint));
 } else {
   assert.equal(config.env.ROUTING_DISPATCH_RPC, undefined);
+}
+// Named RPC owners (ADR 0014): each is bound by index, and one text binding maps refs.
+const rpcOwners = JSON.parse(process.env["FUMI_ROUTING_RPC_OWNERS"] || "[]");
+if (rpcOwners.length > 0) {
+  assert.deepEqual(config.env.ROUTING_RPC_OWNERS, {
+    type: "text",
+    value: JSON.stringify(
+      rpcOwners.map(({ ref, worker, entrypoint }) => ({
+        ref,
+        identity: JSON.stringify([worker, entrypoint]),
+      })),
+    ),
+  });
+  for (const [index, { worker, entrypoint }] of rpcOwners.entries()) {
+    assert.deepEqual(config.env[`ROUTING_OWNER_RPC_${index}`], {
+      type: "worker",
+      worker,
+      exportName: entrypoint,
+    });
+    const existing = workers.find((entry) => entry.config.name === worker);
+    if (!existing) workers.push(syntheticOwnerWorker(worker, entrypoint));
+    else if (!existing.config.exports[entrypoint]) {
+      existing.config.exports[entrypoint] = { type: "worker" };
+      existing.config.manifest.modules["synthetic-owner.js"].contents +=
+        `\nexport {SyntheticOwner as ${JSON.stringify(entrypoint)}};`;
+    }
+  }
+} else {
+  assert.equal(config.env.ROUTING_RPC_OWNERS, undefined);
+  assert.equal(config.env.ROUTING_OWNER_RPC_0, undefined);
 }
 config.env.FORWARD_TO = { type: "text", value: "synthetic-forward@gmail.com" };
 config.env.PDF_LOADER = { type: "worker-loader" };
@@ -214,6 +247,12 @@ try {
       (n) => n.toString(16).padStart(2, "0"),
     ).join("");
     assert.equal(await publication.sha256, actualSha256);
+  }
+  for (const index of rpcOwners.keys()) {
+    // oxlint-disable-next-line no-await-in-loop -- Each named binding is checked on its own.
+    const publication = await bindings[`ROUTING_OWNER_RPC_${index}`].manifest();
+    // oxlint-disable-next-line no-await-in-loop -- Read the proxied field.
+    assert.match(await publication.json, /"pluginId":"synthetic-owner"/);
   }
   async function waitForProcessing(rawKey) {
     const deadline = Date.now() + 15_000;

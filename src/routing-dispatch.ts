@@ -20,6 +20,7 @@ import type {
   RoutingOfferService,
 } from "./plugin-offer.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
+import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
 import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./scan-schedule.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
 
@@ -85,6 +86,8 @@ export interface RoutingDispatchEnvironment {
   ROUTING_DISPATCH_SERVICE?: Fetcher;
   ROUTING_DISPATCH_RPC?: Pick<Fetcher, "fetch"> | RoutingOfferService;
   ROUTING_DISPATCH_RPC_IDENTITY?: string;
+  /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>`. */
+  ROUTING_RPC_OWNERS?: string;
 }
 declare global {
   interface Env {
@@ -279,37 +282,48 @@ function transportFor(
   } catch {
     /* Missing or malformed credentials fail closed. */
   }
-  // Native external Worker bindings cannot infer the remote entrypoint type.
-  // Read dynamic RPC methods without claiming that a Fetcher implements them.
-  const binding = env.ROUTING_DISPATCH_RPC;
-  let rpc: RoutingOfferService | undefined;
-  if (binding) {
-    try {
-      const offer: unknown = Reflect.get(binding, "offer");
-      const receipt: unknown = Reflect.get(binding, "receipt");
-      if (typeof offer === "function" && typeof receipt === "function")
-        rpc = {
-          async offer(request) {
-            const result: unknown = Reflect.apply(offer, binding, [request]);
-            return await result;
-          },
-          async receipt(request) {
-            const result: unknown = Reflect.apply(receipt, binding, [request]);
-            return await result;
-          },
-        };
-    } catch {
-      /* An unavailable optional capability fails closed in the offer protocol. */
-    }
+  const rpcServices: Record<string, RoutingOfferService> = {};
+  const rpcIdentities: Record<string, string> = {};
+  const rpc = rpcService(env.ROUTING_DISPATCH_RPC);
+  if (rpc) rpcServices["default"] = rpc;
+  if (env.ROUTING_DISPATCH_RPC_IDENTITY)
+    rpcIdentities["default"] = env.ROUTING_DISPATCH_RPC_IDENTITY;
+  for (const owner of routingRpcOwnerBindings(env)) {
+    const service = rpcService(owner.binding);
+    if (!service) continue;
+    rpcServices[owner.ref] = service;
+    rpcIdentities[owner.ref] = owner.identity;
   }
   return {
     auth,
     services: env.ROUTING_DISPATCH_SERVICE ? { default: env.ROUTING_DISPATCH_SERVICE } : {},
-    rpcServices: rpc ? { default: rpc } : {},
-    rpcIdentities: env.ROUTING_DISPATCH_RPC_IDENTITY
-      ? { default: env.ROUTING_DISPATCH_RPC_IDENTITY }
-      : {},
+    rpcServices,
+    rpcIdentities,
   };
+}
+/** Native external Worker bindings cannot infer the remote entrypoint type.
+ * Read dynamic RPC methods without claiming that a Fetcher implements them. */
+function rpcService(binding: unknown): RoutingOfferService | undefined {
+  if ((typeof binding !== "object" && typeof binding !== "function") || binding === null)
+    return undefined;
+  try {
+    const offer: unknown = Reflect.get(binding, "offer");
+    const receipt: unknown = Reflect.get(binding, "receipt");
+    if (typeof offer === "function" && typeof receipt === "function")
+      return {
+        async offer(request) {
+          const result: unknown = Reflect.apply(offer, binding, [request]);
+          return await result;
+        },
+        async receipt(request) {
+          const result: unknown = Reflect.apply(receipt, binding, [request]);
+          return await result;
+        },
+      };
+  } catch {
+    /* An unavailable optional capability fails closed in the offer protocol. */
+  }
+  return undefined;
 }
 function snapshotRuntime(
   env: RoutingDispatchEnvironment,

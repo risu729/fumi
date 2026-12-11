@@ -3,7 +3,7 @@ import { loadEnv } from "vite";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 import { compatibilityDate } from "./worker-runtime.ts";
 import { workerDomain } from "./worker-domain.ts";
-import { routingRpcOptions } from "./routing-rpc-options.ts";
+import { routingRpcOptions, routingRpcOwners } from "./routing-rpc-options.ts";
 import { ingressMode } from "./ingress-options.ts";
 
 const catalogId = loadEnv("production", ".", "FUMI_CATALOG_DATABASE_ID")[
@@ -16,6 +16,7 @@ const documents = optional["FUMI_DOCUMENT_CONVERSION_ENABLED"] === "1";
 const ocrInstance = optional["FUMI_ATTACHMENT_OCR_INSTANCE"];
 const searchInstance = optional["FUMI_MANAGED_SEARCH_INSTANCE"];
 const routingRpc = routingRpcOptions(optional);
+const routingRpcOwnerList = routingRpcOwners(optional["FUMI_ROUTING_RPC_OWNERS"]);
 for (const name of [ocrInstance, searchInstance]) {
   if (name && !/^[a-z0-9_]+(?:-[a-z0-9_]+)*$/.test(name))
     throw new Error("Invalid managed search instance name");
@@ -53,6 +54,26 @@ export default defineConfig({
             ),
           }
         : {}),
+      // Named RPC owners (ADR 0014): the owner at index i is ROUTING_OWNER_RPC_<i>, and
+      // ROUTING_RPC_OWNERS maps each adoption serviceRef to its index and identity.
+      ...(routingRpcOwnerList.length > 0
+        ? {
+            ROUTING_RPC_OWNERS: bindings.text(
+              JSON.stringify(
+                routingRpcOwnerList.map(({ ref, worker, exportName }) => ({
+                  ref,
+                  identity: JSON.stringify([worker, exportName]),
+                })),
+              ),
+            ),
+          }
+        : {}),
+      ...Object.fromEntries(
+        routingRpcOwnerList.map(({ worker, exportName }, index) => [
+          `ROUTING_OWNER_RPC_${index}`,
+          bindings.worker({ worker, exportName }),
+        ]),
+      ),
       ...(pdfParser ? { PDF_LOADER: bindings.workerLoader() } : {}),
       ...(documents ? { AI: bindings.ai() } : {}),
       ...(ocrInstance ? { ATTACHMENT_OCR: bindings.aiSearch({ name: ocrInstance }) } : {}),

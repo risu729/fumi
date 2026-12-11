@@ -7,9 +7,15 @@ const publicationSchema = v.strictObject({
   sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
 });
 
-/** Only the administrator-configured default capability is eligible; no URL lookup. */
-export async function readRoutingOwnerManifest(binding: object | undefined): Promise<Response> {
-  if (!binding)
+/** Only an administrator-configured RPC capability is eligible; no URL lookup. */
+export async function readRoutingOwnerManifest(
+  binding: unknown,
+  reference: { serviceRef: string; name: string } = {
+    serviceRef: "default",
+    name: "ROUTING_DISPATCH_RPC",
+  },
+): Promise<Response> {
+  if ((typeof binding !== "object" && typeof binding !== "function") || binding === null)
     return Response.json({ error: { code: "owner_binding_unavailable" } }, { status: 503 });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -30,7 +36,7 @@ export async function readRoutingOwnerManifest(binding: object | undefined): Pro
     const publication = await Promise.race([read(), deadline]);
     return Response.json({
       ...publication,
-      binding: { kind: "rpc", serviceRef: "default", name: "ROUTING_DISPATCH_RPC" },
+      binding: { kind: "rpc", ...reference },
     });
   } catch {
     return Response.json({ error: { code: "owner_manifest_unavailable" } }, { status: 502 });

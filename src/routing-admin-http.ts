@@ -12,6 +12,7 @@ import {
 } from "./routing-dispatch.ts";
 import { readDispatchBytes } from "./plugin-offer.ts";
 import { readRoutingOwnerManifest } from "./routing-owner-manifest.ts";
+import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
 
 const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const receiptSchema = v.strictObject({
@@ -37,10 +38,16 @@ export async function handleRoutingAdmin(
   )
     return handleRoutingPolicy(request, env.MAIL_CATALOG, principal);
   const action = url.pathname.slice("/api/admin/routing/".length);
-  if (action === "owner-manifest") {
+  const ownerManifest = /^owner-manifest(?:\/([a-z][a-z0-9-]{0,31}))?$/.exec(action);
+  if (ownerManifest) {
     if (request.method !== "GET") return error("method_not_allowed", 405);
     if (request.body) return error("invalid_request", 400);
-    return readRoutingOwnerManifest(env.ROUTING_DISPATCH_RPC);
+    const ref = ownerManifest[1];
+    if (ref === undefined || ref === "default")
+      return readRoutingOwnerManifest(env.ROUTING_DISPATCH_RPC);
+    const owner = routingRpcOwnerBindings(env).find((entry) => entry.ref === ref);
+    if (!owner) return error("not_found", 404);
+    return readRoutingOwnerManifest(owner.binding, { serviceRef: owner.ref, name: owner.name });
   }
   if (action === "status") {
     if (request.method !== "GET") return error("method_not_allowed", 405);
