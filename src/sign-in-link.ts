@@ -24,8 +24,10 @@ export const SIGN_IN_LINK_LIMITS = {
   links: 3,
   /** Longest URL, in UTF-16 code units, after normalization. */
   urlLength: 2048,
-  /** Shortest path segment or query value that counts as a token. */
+  /** Shortest run of letters, digits, `-` and `_` that counts as a token. */
   tokenLength: 16,
+  /** Characters of the HTML part and of the text part examined. */
+  bodyCharacters: 512 * 1024,
 } as const;
 
 /** The subject must have sign-in or code wording. */
@@ -38,10 +40,10 @@ const SIGN_IN_LABEL =
 const SIGN_IN_SEGMENT =
   /^(?:login|log-in|signin|sign-in|sign_in|magic|magic_links?|magic-links?|magiclink|callback|otp|passwordless)$/iu;
 /**
- * Exclusion stems, matched against the compacted label and the compacted path and query
- * without token values: every stem of the link policy's action list, and words of
+ * Exclusion stems, matched against the compacted labels and the compacted path and
+ * query: every stem of the link policy's action list, and words of
  * resetting, freezing, reporting, cancelling, approving, signing out, inviting,
- * settings and help, in English and Japanese.
+ * settings, help, trusting a device and "it was (not) me", in English and Japanese.
  */
 export const SIGN_IN_EXCLUSION_STEMS = [
   ...ACTION_STEMS,
@@ -77,6 +79,11 @@ export const SIGN_IN_EXCLUSION_STEMS = [
   "legal",
   "support",
   "secure",
+  "trust",
+  "itwasme",
+  "itsme",
+  "didnt",
+  "didnot",
   "キャンセル",
   "解約",
   "退会",
@@ -94,6 +101,18 @@ export const SIGN_IN_EXCLUSION_STEMS = [
   "ログアウト",
   "身に覚え",
   "心当たり",
+  "本人",
+  "確認",
+  "承諾",
+  "招待",
+  "参加",
+  "設定",
+  "ヘルプ",
+  "通報",
+  "報告",
+  "サポート",
+  "規約",
+  "プライバシー",
 ] as const;
 
 /** NFKC, lowercase, and only `a-z`, `0-9`, kana and CJK ideographs kept, so separators
@@ -110,26 +129,39 @@ function excluded(value: string): boolean {
   return SIGN_IN_EXCLUSION_STEMS.some((stem) => compacted.includes(stem));
 }
 
-/** NFKC, lowercase, whitespace collapsed, and arrows, dashes, colons and closing
- * punctuation trimmed from both ends: "Sign in →" becomes `sign in`. */
+const TRIMMED = new Set([..." >»→▶►-–—:：!.。"]);
+
+/** NFKC, lowercase, whitespace collapsed, and spaces, arrows, dashes, colons, `!`, `.`
+ * and `。` trimmed from both ends: "Sign in →" becomes `sign in`. */
 function labelForm(value: string): string {
-  return value
+  const form = value
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\s​-‏]+/gu, " ")
-    .replace(/^[\s>»→▶►\-–—:：]+|[\s>»→▶►\-–—:：!.。]+$/gu, "")
-    .trim();
+    .replace(/[\s\u200b-\u200f]+/gu, " ");
+  // Loops, not `[...]+$`, which backtracks quadratically on a long run inside the text.
+  let start = 0;
+  let end = form.length;
+  while (start < end && TRIMMED.has(form[start]!)) start++;
+  while (end > start && TRIMMED.has(form[end - 1]!)) end--;
+  return form.slice(start, end);
 }
 
-function isToken(value: string): boolean {
-  return (
-    value.length >= SIGN_IN_LINK_LIMITS.tokenLength && /[0-9]/u.test(value) && /[a-z]/iu.test(value)
-  );
+/** A run of 16 or more letters, digits, `-` and `_` with both letters and digits, in a
+ * percent-decoded path segment or query value. */
+function hasToken(value: string): boolean {
+  for (const run of value.matchAll(/[A-Za-z0-9_-]+/gu))
+    if (
+      run[0].length >= SIGN_IN_LINK_LIMITS.tokenLength &&
+      /[0-9]/u.test(run[0]) &&
+      /[a-z]/iu.test(run[0])
+    )
+      return true;
+  return false;
 }
 
-/** The sign-in link a candidate is, or null. `labels` are the texts a reader sees for
- * it: an anchor's text, or a text URL's line and the line before. */
-function signInLink(href: string, labels: string[]): SignInLink | null {
+/** The sign-in link a candidate is, or null. `labels` reads the texts a reader sees for
+ * it, only once the URL itself qualifies; `null` labels refuse it. */
+function signInLink(href: string, labels: () => string[] | null): SignInLink | null {
   if (href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return null;
   const url = normalizeLinkUrl(href.trim());
   if (
@@ -140,30 +172,36 @@ function signInLink(href: string, labels: string[]): SignInLink | null {
     isBlockedHostname(url.hostname)
   )
     return null;
-  const segments = url.pathname.split("/").filter(Boolean);
+  const segments = url.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => percentDecodeRepeatedly(segment));
   const query = [...url.searchParams.entries()];
-  if (!segments.some(isToken) && !query.some(([, value]) => isToken(value))) return null;
-  // The path and query with token values removed: a long random token can spell any
-  // stem by chance, and a stem in it says nothing about the link.
-  const plain = [
-    ...segments.filter((segment) => !isToken(segment)),
-    ...query.map(([key, value]) => (isToken(value) ? key : `${key}=${value}`)),
-  ].join("/");
-  if (excluded(percentDecodeRepeatedly(plain.replaceAll("+", " ")))) return null;
-  const forms = labels.map(labelForm);
+  if (!segments.some(hasToken) && !query.some(([, value]) => hasToken(value))) return null;
+  // The whole path and query, tokens included: a word glued to a token
+  // (`deny-<token>`) or written beside one must not hide. A random token spells a stem
+  // only rarely, and then the link is not offered, which is the safe side.
+  if (excluded(percentDecodeRepeatedly(`${url.pathname}${url.search}`.replaceAll("+", " "))))
+    return null;
+  const read = labels();
+  if (read === null) return null;
+  const forms = read.map(labelForm);
   if (forms.some(excluded)) return null;
   if (
     !forms.some((form) => SIGN_IN_LABEL.test(form)) &&
     !segments.some((segment) => SIGN_IN_SEGMENT.test(segment))
   )
     return null;
-  return { url: url.href, host: url.hostname };
+  // Without the trailing dot, so that a later same-site check compares plain names.
+  let host = url.hostname;
+  while (host.endsWith(".")) host = host.slice(0, -1);
+  return { url: url.href, host };
 }
 
 /**
  * The sign-in links of a mail, at most three distinct ones: HTML hyperlinks first, then
  * URLs written in the text part, each in document order. None unless the subject has
- * sign-in or code wording. The caller bounds `html` and `text`.
+ * sign-in or code wording. Only the first 512 KiB of each part is examined.
  */
 export function extractSignInLinks(
   subject: string,
@@ -172,15 +210,17 @@ export function extractSignInLinks(
   if (!SUBJECT.test(subject.normalize("NFKC"))) return [];
   const links: SignInLink[] = [];
   const seen = new Set<string>();
-  const add = (href: string, labels: string[]) => {
-    if (links.length >= SIGN_IN_LINK_LIMITS.links) return;
-    const link = signInLink(href, labels);
-    if (!link || seen.has(link.url)) return;
-    seen.add(link.url);
-    links.push(link);
-  };
-  if (body.html) for (const anchor of htmlAnchors(body.html)) add(anchor.href, [anchor.label]);
-  if (body.text)
-    for (const link of textLinks(body.text)) add(link.href, [link.line, link.previous]);
+  const sources = [
+    body.html ? htmlAnchors(body.html.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters)) : [],
+    body.text ? textLinks(body.text.slice(0, SIGN_IN_LINK_LIMITS.bodyCharacters)) : [],
+  ];
+  for (const source of sources)
+    for (const candidate of source) {
+      if (links.length >= SIGN_IN_LINK_LIMITS.links) return links;
+      const link = signInLink(candidate.href, candidate.labels);
+      if (!link || seen.has(link.url)) continue;
+      seen.add(link.url);
+      links.push(link);
+    }
   return links;
 }

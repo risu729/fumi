@@ -185,6 +185,8 @@ const rawTextElements = new Set([
   "title",
   "plaintext",
 ]);
+// Attributes that give a hyperlink text a reader sees or hears.
+const labelAttributes = new Set(["alt", "aria-label", "title"]);
 // Only hyperlinks. Forms, buttons, `<base>`, `<link>` and resource URLs are ignored.
 const linkElements = new Set(["a", "area"]);
 
@@ -192,8 +194,8 @@ interface LinkTag {
   name: string;
   /** The decoded `href`. */
   href: string;
-  /** The decoded `alt`, or null. */
-  alt: string | null;
+  /** The raw values of the label attributes `alt`, `aria-label` and `title`. */
+  labels: string[];
   /** The index just after the start tag's `>`. */
   end: number;
 }
@@ -241,7 +243,7 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
       cursor++;
     const name = html.slice(open + 1, cursor).toLowerCase();
     let href: string | undefined;
-    let alt: string | null = null;
+    const labels: string[] = [];
     const seen = new Set<string>();
     // Attributes, until `>` or the end of input.
     while (cursor < length && html[cursor] !== ">") {
@@ -280,18 +282,13 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
       if (seen.has(attribute)) continue;
       seen.add(attribute);
       if (attribute === "href") href = rawValue;
-      if (attribute === "alt") alt = rawValue;
+      if (labelAttributes.has(attribute)) labels.push(rawValue);
     }
     // A tag cut off by the end of input is dropped, as in HTML.
     if (cursor >= length) return;
     position = cursor + 1;
     if (href !== undefined && linkElements.has(name))
-      yield {
-        name,
-        href: decodeAttributeValue(href),
-        alt: alt === null ? null : decodeAttributeValue(alt),
-        end: position,
-      };
+      yield { name, href: decodeAttributeValue(href), labels, end: position };
     if (rawTextElements.has(name)) {
       if (name === "plaintext") return;
       const close = lower.indexOf(`</${name}`, position);
@@ -305,49 +302,86 @@ function* htmlHrefs(html: string): Generator<string> {
   for (const tag of htmlLinkTags(html)) yield tag.href;
 }
 
-/** Characters after an `<a>` start tag searched for its end tag and its text. */
-const ANCHOR_TEXT_WINDOW = 4096;
+/** Characters after an `<a>` start tag searched for its end tag and its text, and the
+ * longest label attribute or text line read. */
+const LABEL_WINDOW = 4096;
 
-/** A hyperlink and the text a reader sees for it. */
+/** Decode character references in text a reader sees, and drop the named references
+ * that `decodeAttributeValue` leaves literal (`&rsquo;`, `&shy;`, ...): their
+ * characters are punctuation or invisible, and left literal they would split a word. */
+function decodeLabel(value: string): string {
+  return decodeAttributeValue(value)
+    .replace(/&[A-Za-z][A-Za-z0-9]{0,31};?/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+const imageTag = /<img\b[^<>]*>/giu;
+const altAttribute = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/iu;
+
+/** A hyperlink and the texts a reader sees or hears for it. */
 export interface HtmlAnchor {
   /** The decoded `href`, not yet parsed or normalized. */
   href: string;
-  /** The text between `<a>` and `</a>` without tags, character references decoded and
-   * whitespace collapsed, or an `<area>`'s `alt`. Empty when there is none within
-   * 4,096 characters. */
-  label: string;
+  /**
+   * Its labels, read only when called: the text between `<a>` and `</a>` without tags
+   * and comments, the `alt` of each image inside, and the link's own `alt`, `aria-label`
+   * and `title`, each with character references decoded and whitespace collapsed. Empty
+   * strings are left out. `null` when they cannot be read: no `</a>` within 4,096
+   * characters, a `<` left over from a broken tag, or a label over 4,096 characters.
+   */
+  labels: () => string[] | null;
 }
 
-/** Each `<a>` and `<area>` hyperlink of an HTML part with its visible text, in
- * document order. */
-export function* htmlAnchors(html: string): Generator<HtmlAnchor> {
-  for (const tag of htmlLinkTags(html)) {
-    let label = tag.alt ?? "";
-    if (tag.name === "a") {
-      const window = html.slice(tag.end, tag.end + ANCHOR_TEXT_WINDOW);
-      const close = /<\/a[\s/>]/iu.exec(window);
-      label = close
-        ? decodeAttributeValue(
-            window
-              .slice(0, close.index)
-              .replace(/<!--[\s\S]*?-->/gu, " ")
-              .replace(/<[^>]*>/gu, " "),
-          )
-        : "";
+function anchorLabels(html: string, tag: LinkTag): string[] | null {
+  const labels = [...tag.labels];
+  if (tag.name === "a") {
+    const window = html
+      .slice(tag.end, tag.end + LABEL_WINDOW)
+      .replace(/<!--[\s\S]*?(?:-->|$)/gu, " ");
+    const close = /<\/a[\s/>]/iu.exec(window);
+    if (!close) return null;
+    const inner = window.slice(0, close.index);
+    for (const image of inner.matchAll(imageTag)) {
+      const alt = altAttribute.exec(image[0]);
+      if (alt) labels.push(alt[1] ?? alt[2] ?? alt[3] ?? "");
     }
-    yield { href: tag.href, label: label.replace(/\s+/gu, " ").trim() };
+    const text = inner.replace(/<[^<>]*>/gu, " ");
+    if (text.includes("<")) return null;
+    labels.unshift(text);
   }
+  if (labels.some((label) => label.length > LABEL_WINDOW)) return null;
+  return labels.map(decodeLabel).filter(Boolean);
 }
 
-/** Each URL written in plain text, with the rest of its line and the nearest non-empty
- * line before it: the text a reader sees for it. */
-export function* textLinks(
-  text: string,
-): Generator<{ href: string; line: string; previous: string }> {
-  let previous = "";
+/** Each `<a>` and `<area>` hyperlink of an HTML part, in document order. */
+export function* htmlAnchors(html: string): Generator<HtmlAnchor> {
+  for (const tag of htmlLinkTags(html))
+    yield { href: tag.href, labels: () => anchorLabels(html, tag) };
+}
+
+/** A URL written in plain text and the texts a reader sees for it. */
+export interface TextLink {
+  href: string;
+  /** Read only when called: the rest of its line and the two nearest non-empty lines
+   * before it. `null` when one of them is over 4,096 characters. */
+  labels: () => string[] | null;
+}
+
+/** Each URL written in plain text, in document order. */
+export function* textLinks(text: string): Generator<TextLink> {
+  let previous: string[] = [];
   for (const line of text.split(/\r?\n/u)) {
-    for (const href of textUrls(line)) yield { href, line: line.replace(href, " "), previous };
-    if (line.trim()) previous = line;
+    const before = previous;
+    for (const href of textUrls(line))
+      yield {
+        href,
+        labels: () =>
+          line.length > LABEL_WINDOW || before.some((item) => item.length > LABEL_WINDOW)
+            ? null
+            : [line.replace(href, " "), ...before],
+      };
+    if (line.trim()) previous = [line, ...previous].slice(0, 2);
   }
 }
 
