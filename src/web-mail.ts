@@ -219,6 +219,7 @@ async function read(
       code: mail.code,
       outcome: mail.routing ? mailOutcome(mail.routing) : null,
       body: mail.body,
+      html: mail.html,
       attachments: mail.attachments.map((entry) => {
         const { filename, mime_type: type, size } = v.parse(attachmentSchema, entry);
         return { name: filename, type, size };

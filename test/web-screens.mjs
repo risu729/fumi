@@ -10,6 +10,7 @@ import {
   syntheticAccessFront,
   syntheticVapid,
 } from "./built-worker.mjs";
+import { allowedAttributes, allowedElements, allowedOn, hostileMailHtml } from "./hostile-mail.mjs";
 
 // Opens the built web client in Chromium at phone and laptop size, light and dark, with a
 // synthetic Access identity. Chromium resolves the synthetic host name to Miniflare over
@@ -97,8 +98,15 @@ const written = [
     "ご注文が約定しました。銘柄、数量、約定単価は取引報告書をご確認ください。",
     undefined,
     {
-      // No text part: the page shows the HTML part read as text.
-      html: "<html><body><p>サンプル 太郎 様</p><p>ご注文が約定しました。銘柄、数量、約定単価は添付の取引報告書をご確認ください。</p><table><tr><td>銘柄</td><td>サンプル工業</td></tr><tr><td>数量</td><td>100 株</td></tr></table><p>サンプル証券<br>カスタマーサポート</p><script>document.title='script ran'</script></body></html>",
+      // No text part: the page shows the HTML in its frame, or read as text.
+      html: `<!DOCTYPE html><html><head><style>.box{border:1px solid #d0d7de;border-radius:6px;padding:12px 16px}td{padding:4px 12px 4px 0}</style></head><body style="font-family:sans-serif;font-size:15px;line-height:1.6;color:#1f2328;padding:16px 20px">
+<div style="background:#0b3d91;color:#fff;padding:10px 16px;font-weight:bold">サンプル証券</div>
+<p>サンプル 太郎 様</p><p>ご注文が約定しました。銘柄、数量、約定単価は添付の取引報告書をご確認ください。</p>
+<div class="box"><table><tr><td>銘柄</td><td><b>サンプル工業</b></td></tr><tr><td>数量</td><td>100 株</td></tr><tr><td>約定単価</td><td>1,234 円</td></tr></table></div>
+<p><a href="https://sample-sec.example.invalid/reports" style="display:inline-block;background:#0b3d91;color:#fff;padding:8px 16px;border-radius:4px;text-decoration:none">取引報告書を見る</a></p>
+<p style="color:#59636e;font-size:13px">サンプル証券 カスタマーサポート<br>このメールは送信専用です。</p>
+<img src="https://tracker.example.invalid/open.gif" width="1" height="1" alt="">
+<script>parent.pwnedBy = "fixture"; document.title = "script ran";</script></body></html>`,
       cc: ["family@example.invalid"],
       attachments: [
         { filename: "取引報告書_20261211.pdf", mimeType: "application/pdf", size: 48_213 },
@@ -501,10 +509,24 @@ async function visit(size, colorScheme) {
   await page.getByText("Synthetic subject 20").waitFor();
   await page.getByRole("link", { name: /【約定のお知らせ】国内株式/ }).click();
   await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
-  await page.getByText("Shown as text; the mail is written in HTML.").waitFor();
-  await page.getByText("数量 100 株").waitFor();
+  // Its HTML is in a frame that runs no scripts, as tall as the mail; the link opens
+  // outside it, and the tracking image is gone.
+  const mailFrame = page.frameLocator("iframe");
+  await mailFrame.getByRole("cell", { name: "約定単価" }).waitFor();
+  assert.equal(
+    await mailFrame.getByRole("link", { name: "取引報告書を見る" }).getAttribute("target"),
+    "_blank",
+    name,
+  );
+  assert.equal(await mailFrame.locator("img").getAttribute("src"), null, name);
+  const fitted = await page.locator("iframe").evaluate((frame) => ({
+    frame: frame.getBoundingClientRect().height,
+    mail: frame.contentDocument.documentElement.getBoundingClientRect().height,
+  }));
+  assert.ok(Math.abs(fitted.frame - fitted.mail) <= 1, `${name} ${JSON.stringify(fitted)}`);
   // The script of that HTML would have renamed the window.
   assert.equal(await page.title(), "【約定のお知らせ】国内株式 · fumi", name);
+  assert.equal(await page.evaluate(() => window.pwnedBy), undefined, name);
   await page.getByText("sample-sec@example.invalid and 1 more").waitFor();
   assert.deepEqual(
     await page.locator("main li").evaluateAll((files) => files.map((file) => file.textContent)),
@@ -516,6 +538,19 @@ async function visit(size, colorScheme) {
     name,
   );
   await shot("mail-page-html");
+  // "Text only" shows the mail's text instead of its HTML, and back.
+  await page.getByRole("button", { name: "Text only" }).click();
+  await page.getByText("Shown as text; the mail is written in HTML.").waitFor();
+  await page.getByText("数量 100 株").waitFor();
+  assert.equal(await page.locator("iframe").count(), 0, name);
+  assert.equal(
+    await page.getByRole("button", { name: "Text only" }).getAttribute("aria-pressed"),
+    "true",
+    name,
+  );
+  await shot("mail-page-text");
+  await page.getByRole("button", { name: "Text only" }).click();
+  await mailFrame.getByRole("cell", { name: "約定単価" }).waitFor();
   // A mail's address works by itself, rendered on the Worker, and an ID that names no
   // mail says so.
   await page.reload();
@@ -525,6 +560,89 @@ async function visit(size, colorScheme) {
   await page.getByRole("link", { name: "Back to the mail list" }).click();
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.deepEqual(problems, [], name);
+
+  // A hostile mail: what reaches the frame is only what the allow-list holds, nothing in
+  // it runs, and its only remote loads (in its CSS) are refused by the frame's policy.
+  const hostileId = `synthetic-hostile-${name}`;
+  const hostileKey = await insertMail(hostileId, start - 400 * 86_400_000, [
+    "Synthetic Sender",
+    "service@example.invalid",
+    "Hostile HTML",
+    "",
+    undefined,
+    { html: hostileMailHtml(new URL(access.origin).host) },
+  ]);
+  await page.goto(`${access.origin}/m/mail_${hostileId}`);
+  await page.frameLocator("iframe").getByText("Kept paragraph").waitFor();
+  // The frame's own script-free document, read from this page (`allow-same-origin`).
+  const found = await page.locator("iframe").evaluate(
+    (frame, allowed) => {
+      const document = frame.contentDocument;
+      const wrong = [];
+      for (const element of document.querySelectorAll("*")) {
+        const tag = element.localName;
+        if (
+          element.namespaceURI !== "http://www.w3.org/1999/xhtml" ||
+          !allowed.elements.includes(tag)
+        )
+          wrong.push(`element ${tag}`);
+        for (const { name: attribute, value } of element.attributes) {
+          if (
+            !allowed.attributes.includes(attribute) &&
+            !/^(?:aria|data)-/.test(attribute) &&
+            !(allowed.on[tag] ?? []).includes(attribute)
+          )
+            wrong.push(`${tag}[${attribute}]`);
+          if (attribute === "href" && !value.startsWith("#")) {
+            const url = new URL(value);
+            if (
+              !["mailto:", "tel:", "https:", "http:"].includes(url.protocol) ||
+              url.host === location.host
+            )
+              wrong.push(`href ${value}`);
+          }
+          if (attribute === "src" && !value.startsWith("data:image/png;base64,"))
+            wrong.push(`src ${value}`);
+        }
+      }
+      return {
+        wrong,
+        links: [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href")),
+        pwned: window.pwnedBy ?? null,
+      };
+    },
+    {
+      elements: [...allowedElements],
+      attributes: [...allowedAttributes],
+      on: allowedOn,
+    },
+  );
+  assert.deepEqual(
+    found,
+    {
+      wrong: [],
+      links: [
+        "https://shop.example.invalid/item?id=1",
+        "mailto:someone@example.invalid",
+        "tel:+81-3-0000-0000",
+        "#kept",
+        "https://shop.example.invalid/",
+      ],
+      pwned: null,
+    },
+    name,
+  );
+  // Only the frame policy's refusals of the CSS's remote image are reported.
+  assert.ok(problems.length > 0, name);
+  for (const problem of problems)
+    assert.match(problem, /evil\.example\/inline\.png/, `${name} ${problem}`);
+  problems.length = 0;
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(hostileKey),
+    catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(hostileKey),
+  ]);
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
   // Settings: who is signed in, and notifications.
   await page.getByRole("link", { name: "Settings" }).click();

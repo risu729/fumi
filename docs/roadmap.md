@@ -477,7 +477,9 @@ is Android and verification codes arrive by Web Push.
       per part; done so far: the live mail list with the verification code and its
       copy button on each row ([web client: mail list](web-client.md#mail-list)), and
       the mail page with the body as text and the attachments' names
-      ([web client: mail page](web-client.md#mail-page)).
+      ([web client: mail page](web-client.md#mail-page)), and mail HTML cleaned on the
+      Worker in a script-free sandboxed frame with remote content blocked, with the
+      hostile-corpus test ([web client: mail HTML](web-client.md#mail-html)).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy

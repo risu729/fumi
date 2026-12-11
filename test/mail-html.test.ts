@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import { cleanMailHtml, mailDocumentHeaders, textDocument } from "../src/mail-html.ts";
+import { hostileMailHtml } from "./hostile-mail.mjs";
+
+const own = "mail.example.invalid";
+
+/** The cleaned document's elements and attributes, as HTMLRewriter reads them back. */
+async function parts(html: string) {
+  const found: { name: string; attributes: Record<string, string> }[] = [];
+  const texts: string[] = [];
+  await new HTMLRewriter()
+    .on("*", {
+      element(element) {
+        found.push({
+          name: element.tagName,
+          attributes: Object.fromEntries([...element.attributes].map(([n = "", v = ""]) => [n, v])),
+        });
+      },
+      text(text) {
+        texts.push(text.text);
+      },
+    })
+    .transform(new Response(html))
+    .text();
+  return { found, text: texts.join("") };
+}
+
+describe("mail HTML cleaner", () => {
+  it("keeps the allowed elements and attributes of a hostile mail, and nothing else", async () => {
+    const cleaned = await cleanMailHtml(hostileMailHtml(own), own);
+    const { found, text } = await parts(cleaned);
+    const names = new Set(found.map((element) => element.name));
+    for (const removed of [
+      "script",
+      "base",
+      "link",
+      "title",
+      "svg",
+      "math",
+      "noscript",
+      "template",
+      "xmp",
+      "iframe",
+      "object",
+      "embed",
+      "video",
+      "audio",
+      "form",
+      "input",
+      "button",
+      "marquee",
+      "custom-element",
+      "o:p",
+      "textarea",
+    ])
+      expect(names.has(removed), removed).toBe(false);
+    // One meta: the preface's charset; the mail's refresh and charset are gone.
+    expect(found.filter((element) => element.name === "meta")).toEqual([
+      { name: "meta", attributes: { charset: "utf-8" } },
+    ]);
+    for (const element of found)
+      for (const attribute of Object.keys(element.attributes)) {
+        expect(attribute.startsWith("on"), `${element.name} ${attribute}`).toBe(false);
+        expect(["background", "srcset", "ping", "download", "formaction", "action"]).not.toContain(
+          attribute,
+        );
+      }
+    // Links: other hosts and mail stay and open outside the frame; the rest lose href.
+    const links = found.filter((element) => element.name === "a").map((a) => a.attributes);
+    expect(links.map((a) => a["href"] ?? null)).toEqual([
+      "https://shop.example.invalid/item?id=1",
+      "mailto:someone@example.invalid",
+      "tel:+81-3-0000-0000",
+      "#kept",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      "https://shop.example.invalid/",
+    ]);
+    // A place in the mail moves within the frame; nothing else is opened in it.
+    expect(links[3]).toEqual({ href: "#kept" });
+    for (const link of links.filter((a) => a["href"] !== "#kept")) {
+      expect(link["target"]).toBe("_blank");
+      expect(link["rel"]).toBe("noopener noreferrer");
+    }
+    // Images: only one written into the mail as PNG keeps its source. The last is the
+    // noscript trick's: HTMLRewriter ends `noscript` inside the attribute, as a parser
+    // with scripting does, and the image it then reads loses its handler and source. The
+    // last is inside an unwrapped element, cleaned like any other.
+    expect(
+      found.filter((element) => element.name === "img").map((img) => img.attributes["src"] ?? null),
+    ).toEqual([null, expect.stringMatching(/^data:image\/png;base64,/), null, null, null, null]);
+    // The only remote addresses left are in the mail's CSS, which the frame's policy
+    // refuses to load (`img-src data:`).
+    expect(cleaned.match(/[^\s"'(]*evil\.example[^\s"')]*/g)).toEqual([
+      "https://evil.example/style.png",
+      "https://evil.example/inline.png",
+    ]);
+    expect(cleaned).toContain("url(https://evil.example/style.png)");
+    expect(cleaned).toContain('style="background: url(https://evil.example/inline.png)"');
+    expect(cleaned).not.toContain("pwnedBy");
+    // What a reader sees stays.
+    for (const kept of [
+      "Kept paragraph",
+      "External link",
+      "Kept cell",
+      "Styled division",
+      "Kept summary",
+      // Unwrapped: the tags go, the text stays.
+      "Moving text",
+      "Custom element text",
+      "Outlook paragraph",
+      "Listing text",
+      "Sign in",
+    ])
+      expect(text).toContain(kept);
+    expect(found.find((element) => element.name === "p")?.attributes).toEqual({
+      id: "kept",
+      class: "kept",
+      style: "color: #333",
+    });
+    expect(found.find((element) => element.attributes["role"] === "note")?.attributes).toEqual({
+      "data-row": "1",
+      "aria-label": "Labelled",
+      role: "note",
+    });
+    // The password field and the textarea's markup-looking text are gone.
+    expect(cleaned).not.toContain("password");
+    expect(text).not.toContain("onerror");
+    // The mail's CSS stays (its remote image is the frame policy's to refuse).
+    expect(cleaned).toContain("p.kept { font-family: serif; }");
+  });
+
+  it("starts the document with its own doctype, charset and white page", async () => {
+    const cleaned = await cleanMailHtml("<p>Hello</p>", own);
+    expect(cleaned.startsWith('<!DOCTYPE html><meta charset="utf-8"><style>')).toBe(true);
+    expect(cleaned.endsWith("<p>Hello</p>")).toBe(true);
+    expect(cleaned).toContain("color-scheme:light");
+  });
+
+  it("writes text as text when the HTML cannot be cleaned", () => {
+    const document = textDocument("a < b & c > d\n<script>x</script>");
+    expect(document).toContain("a &lt; b &amp; c &gt; d\n&lt;script&gt;x&lt;/script&gt;");
+    expect(document).not.toContain("<script>");
+  });
+
+  it("gives the document a policy without scripts, forms or remote loads", () => {
+    const headers = mailDocumentHeaders();
+    expect(headers["Content-Security-Policy"]).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+    );
+    expect(headers["Cache-Control"]).toBe("no-store");
+    expect(headers["X-Content-Type-Options"]).toBe("nosniff");
+    expect(headers["Referrer-Policy"]).toBe("no-referrer");
+  });
+});

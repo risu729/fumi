@@ -6,6 +6,7 @@ import {
   listLiveMail,
   MAIL_PAGE_LIMITS,
   MailReadError,
+  readMailHtml,
   readMailPage,
   searchMail,
 } from "../src/mail-read.ts";
@@ -742,6 +743,8 @@ describe("web mail list", () => {
           truncated: false,
           omitted: 0,
         },
+        // The page shows the HTML part in its frame (src/mail-html.ts), not here.
+        html: true,
         attachments: [
           { name: "statement.pdf", type: "application/pdf", size: 48_213 },
           // Stored values of another type read as unknown.
@@ -831,14 +834,58 @@ describe("web mail list", () => {
       // oxlint-disable-next-line no-await-in-loop -- Two reads in a fixed order.
       expect(await mail().read(id)).toMatchObject({
         status: "ready",
-        mail: { body: { text: "", from: "text", truncated: false, omitted: 0 } },
+        mail: { body: { text: "", from: "text", truncated: false, omitted: 0 }, html: false },
       });
+  });
+
+  it("reads a mail's HTML for its frame, and the text for when it cannot be cleaned", async () => {
+    await env.MAIL_ARCHIVE.put("synthetic/frame/html", "<p>Your <b>order</b> shipped.</p>");
+    await env.MAIL_ARCHIVE.put("synthetic/frame/text", "Your order shipped, as text.");
+    await insertMail(env.MAIL_CATALOG, "synthetic-both", {
+      bodyHtmlKey: "synthetic/frame/html",
+      bodyTextKey: "synthetic/frame/text",
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-html-only", {
+      bodyHtmlKey: "synthetic/frame/html",
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-text-only", {
+      bodyTextKey: "synthetic/frame/text",
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-html-lost", {
+      bodyHtmlKey: "synthetic/frame/lost",
+    });
+    const both = await readMailHtml(env, reader, "mail_synthetic-both");
+    expect(both?.html).toBe("<p>Your <b>order</b> shipped.</p>");
+    expect(await both?.text()).toBe("Your order shipped, as text.");
+    const htmlOnly = await readMailHtml(env, reader, "mail_synthetic-html-only");
+    expect(await htmlOnly?.text()).toBe("Your order shipped.");
+    expect(await readMailHtml(env, reader, "mail_synthetic-text-only")).toBeNull();
+    expect(await readMailHtml(env, reader, "mail_synthetic-html-lost")).toBeNull();
+    // No more than the extractor keeps of a body part.
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/frame/long",
+      `${"d".repeat(MAIL_PAGE_LIMITS.frameBytes)}never read`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-html-long", {
+      bodyHtmlKey: "synthetic/frame/long",
+    });
+    const long = await readMailHtml(env, reader, "mail_synthetic-html-long");
+    expect(long?.html).toBe("d".repeat(MAIL_PAGE_LIMITS.frameBytes));
+    await expect(readMailHtml(env, reader, "mail_synthetic-absent")).rejects.toMatchObject({
+      code: "message_not_found",
+    });
+    const events: MailPrincipal = { ...reader, scopes: ["mail:events"] };
+    await expect(readMailHtml(env, events, "mail_synthetic-both")).rejects.toMatchObject({
+      code: "forbidden",
+    });
   });
 
   it("shows no body that is not the current extraction's, and says when a mail does not exist", async () => {
     await env.MAIL_ARCHIVE.put("synthetic/page/replaced", "Text of an original that is gone.");
+    await env.MAIL_ARCHIVE.put("synthetic/page/replaced-html", "<p>An original that is gone.</p>");
     const gone = await insertMail(env.MAIL_CATALOG, "synthetic-gone", {
       bodyTextKey: "synthetic/page/replaced",
+      bodyHtmlKey: "synthetic/page/replaced-html",
       preview: "Text of an original that is gone.",
       code: { value: "482913", display: "482913" },
     });
@@ -851,8 +898,10 @@ describe("web mail list", () => {
       // oxlint-disable-next-line no-await-in-loop -- Two reads in a fixed order.
       expect(await mail().read(id)).toMatchObject({
         status: "ready",
-        mail: { body: null, code: null },
+        mail: { body: null, code: null, html: false },
       });
+    // Nor is the HTML of an original that is gone shown in a frame.
+    expect(await readMailHtml(env, reader, "mail_synthetic-gone")).toBeNull();
     // Imported mail has a page too, without a routing outcome.
     await env.MAIL_ARCHIVE.put("synthetic/page/import", "An imported mail.");
     await insertMail(env.MAIL_CATALOG, "synthetic-import", {

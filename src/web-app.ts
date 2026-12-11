@@ -3,7 +3,9 @@
 // never load the UI code.
 import start from "@tanstack/react-start/server-entry";
 import { HttpError } from "./auth.ts";
-import type { MailPrincipal } from "./principal.ts";
+import { cleanMailHtml, mailDocumentHeaders, textDocument } from "./mail-html.ts";
+import { readMailHtml } from "./mail-read.ts";
+import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
 import type { MailReadEnvironment } from "./mail-read.ts";
 import type { WebContext } from "./web-context.ts";
@@ -11,6 +13,46 @@ import { requestTimeZone, webMail } from "./web-mail.ts";
 import { webPush, type WebPushEnvironment } from "./web-push.ts";
 
 export const SERVER_FUNCTION_PREFIX = "/api/web/fn/";
+/** `/api/web/mail/mail_<id>/html`: a mail's cleaned HTML, for the mail page's frame. */
+const MAIL_HTML_PATH = /^\/api\/web\/mail\/(mail_[A-Za-z0-9-]{1,128})\/html$/;
+
+/**
+ * A mail's HTML as its own document (ADR 0013). Only the mail page's frame loads it: a
+ * navigation, a script or another site's page cannot send these headers. When the
+ * cleaner cannot parse the HTML, the frame shows the mail's text instead.
+ */
+async function mailHtml(
+  request: Request,
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD")
+    throw new HttpError(405, "method_not_allowed");
+  if (
+    request.headers.get("sec-fetch-dest") !== "iframe" ||
+    request.headers.get("sec-fetch-site") !== "same-origin"
+  )
+    throw new HttpError(403, "cross_site_request");
+  if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
+  const mail = await readMailHtml(env, principal, id);
+  if (mail === null) throw new HttpError(404, "not_found");
+  let document: string;
+  try {
+    document = await cleanMailHtml(mail.html, new URL(request.url).host);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "web_mail_html_unclean",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    document = textDocument(await mail.text());
+  }
+  return new Response(request.method === "HEAD" ? null : document, {
+    headers: mailDocumentHeaders(),
+  });
+}
 
 // Scripts run only with the nonce of this response; everything else comes from this
 // origin. Mail HTML is never part of a page: it gets its own document and policy.
@@ -58,6 +100,8 @@ export async function handleWeb(
     if (refusal) throw new HttpError(refusal.status, refusal.code);
     return withHeaders(await start.fetch(request, { context }), { "Cache-Control": "no-store" });
   }
+  const html = MAIL_HTML_PATH.exec(pathname);
+  if (html) return mailHtml(request, env, principal, html[1]!);
   // No other web route exists under /api/ yet.
   if (pathname.startsWith("/api/")) throw new HttpError(404, "not_found");
   if (request.method !== "GET" && request.method !== "HEAD")

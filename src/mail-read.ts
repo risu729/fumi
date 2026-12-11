@@ -1042,7 +1042,12 @@ export async function listLiveMail(
 }
 
 /** Bytes of a body the web client's mail page reads: the text part, or else the HTML. */
-export const MAIL_PAGE_LIMITS = { textBytes: 256 * 1024, htmlBytes: 512 * 1024 } as const;
+export const MAIL_PAGE_LIMITS = {
+  textBytes: 256 * 1024,
+  htmlBytes: 512 * 1024,
+  /** The HTML shown in the mail page's frame: what the extractor keeps of a body part. */
+  frameBytes: 4 * 1024 * 1024,
+} as const;
 /**
  * One mail for the web client's mail page: the list's fields, the attachments' names
  * and the body as text. `body.from` says where the text came from: the mail's text
@@ -1088,7 +1093,30 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
       };
     } else body = { text: "", from: "text", truncated: false, omitted };
   }
-  return { ...summary(row), ...webFields(row), attachments, body };
+  const html = extractionCurrent(row) && row.body_html_key !== null;
+  return { ...summary(row), ...webFields(row), attachments, body, html };
+}
+
+/**
+ * The HTML part of one mail for the mail page's frame, and its text for when the HTML
+ * cannot be cleaned: the text part, or else the HTML read as text. Null while no
+ * current extraction exists, the mail has no HTML part or its stored part is missing.
+ */
+export async function readMailHtml(env: MailReadEnvironment, principal: MailPrincipal, id: string) {
+  requireRead(principal);
+  const row = await mailRow(env, id);
+  if (!extractionCurrent(row) || !row.body_html_key) return null;
+  const html = await objectPrefix(env.MAIL_ARCHIVE, row.body_html_key, MAIL_PAGE_LIMITS.frameBytes);
+  if (html === null) return null;
+  return {
+    html: html.text,
+    text: async () => {
+      const part = row.body_text_key
+        ? await objectPrefix(env.MAIL_ARCHIVE, row.body_text_key, MAIL_PAGE_LIMITS.textBytes)
+        : null;
+      return part?.text ?? htmlToText(html.text);
+    },
+  };
 }
 
 export async function searchMail(
