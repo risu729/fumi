@@ -102,6 +102,7 @@ Agent API and outbound mail:
 
 Web client:
 
+- [Web client](web-client.md)
 - [Verification codes](verification-codes.md)
 
 Routing:
@@ -109,7 +110,9 @@ Routing:
 - [Routing shadow](routing-shadow.md)
 - [Routing policy and notification context](routing-policy.md)
 - [Routing dispatch](routing-dispatch.md)
+- [DKIM verification](dkim.md)
 - [Owner-maintained plugins](plugins.md)
+- [Sign-in links](sign-in-links.md)
 
 Evaluations and research snapshots:
 

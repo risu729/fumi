@@ -40,6 +40,7 @@ Server secrets:
 | `WEBHOOK_ORIGINS` | JSON array of administrator-trusted exact HTTPS origins |
 | `GMAIL_IMPORT_CONFIG` | Optional private operator run/account/cutoff configuration |
 | `GMAIL_IMPORT_ACCESS_TOKEN` | Optional manually provisioned Gmail read-only access token |
+| `WEB_PUSH_VAPID` | Optional VAPID key pair for the web client's [notifications](web-client.md#notifications) |
 
 Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An unlisted
 principal has no access. Grants contain `scopes`, `fromAddresses` and optional
@@ -63,7 +64,9 @@ This is a single-owner inbound archive: `mail:read` permits all inbound records.
 Drafts, staged attachments, outgoing records and outbound notifications remain
 principal-owned. Scope checks run on the server even if a caller bypasses tool
 discovery. Missing or malformed grants fail closed. Requests and downloads are
-uncacheable; HTML is downloaded as opaque content and never rendered. A
+uncacheable; HTML is downloaded as opaque content and never rendered. Both hold
+for `/mcp` and `/api/mail/*`; the [web client](web-client.md) has its own pages
+and caches its own script and style files. A
 `/api/mail/*` download the caller cannot read, such as a missing message, a
 `sent_` record of another principal or any message without `mail:read`, answers
 HTTP 404 with `{"error":{"code":"mail_unavailable"}}`.

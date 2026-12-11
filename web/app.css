@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+/* Light and dark follow the system setting; the app has no switch (ADR 0013). */
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#ffffff, #111315);
+  --text: light-dark(#1b1d1f, #e8eaed);
+  --muted: light-dark(#5c6268, #9aa1a9);
+  --line: light-dark(#e3e5e8, #2a2e33);
+  --hover: light-dark(#f2f4f6, #1c1f23);
+  --accent: light-dark(#1d5fd0, #8ab4f8);
+}
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-hover: var(--hover);
+  --color-accent: var(--accent);
+  --font-sans: system-ui, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
+}
+
+body {
+  background: var(--surface);
+  color: var(--text);
+}

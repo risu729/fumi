@@ -37,9 +37,11 @@ and monorepo-specific checks are not copied.
 ## Web client
 
 Selected by the owner on 2026-12-11
-([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)); only `hono` is
-installed so far. Versions are npm `latest` on 2026-12-11; the installing PR pins what
-is current then.
+([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)). Installed so far:
+`hono`, React, TanStack Start and Router, Tailwind CSS, `@block65/webcrypto-web-push`
+and Playwright, at the versions below; [web client](web-client.md) says what they do
+today. The other rows are npm `latest` on 2026-12-11, and the installing PR pins what is
+current then.
 
 | Area | Selected | Version | Role |
 | --- | --- | --- | --- |
@@ -52,7 +54,7 @@ is current then.
 | Mail HTML | `HTMLRewriter` | built into Workers | Allow-list cleaning on the Worker; shown in a sandboxed frame with its own policy |
 | Web Push sending | `@block65/webcrypto-web-push` | 2.0.0 | Web Crypto only; `web-push` depends on Node-only packages |
 | Installable app | hand-written manifest and service worker | no library | `push` and `notificationclick` only; no `vite-plugin-pwa` |
-| UI checks | Playwright | `@playwright/test` | Screenshots at 412 × 915 and 1440 × 900, light and dark, with synthetic fixtures |
+| UI checks | Playwright | `playwright` 1.66.0 | Screenshots at 412 × 915 and 1440 × 900, light and dark, with synthetic fixtures (`mise run test:screens`); the library without the `@playwright/test` runner, because the check is one Node script |
 | Lint | Oxlint `react` and `jsx-a11y` plugins | installed Oxlint | |
 
 Added only if a screen needs it: TanStack Query (`@tanstack/react-query` 5.108.7 with

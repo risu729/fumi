@@ -6,3 +6,5 @@ risu = "risu"
 THRID = "THRID"
 # Gmail's forwarding envelope sender, `<user>+caf_=<destination>@gmail.com`.
 caf = "caf"
+# The HTML character reference `&curren` (¤).
+curren = "curren"

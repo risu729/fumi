@@ -3,14 +3,14 @@ import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { setTimeout } from "node:timers/promises";
+import { readBuiltWorker, syntheticAccess } from "./built-worker.mjs";
 
 // Execute the built production bundle with native workerd Email/Cron events and local R2/D1.
 // Miniflare simulates forwarding; this never sends SMTP or uses provisioned storage.
-const output = ".cloudflare/output/v1/workers/default";
 const { encryptedPdf, password: syntheticPdfPassword } = JSON.parse(
   await readFile(".cloudflare/attachment-fixture.json", "utf8"),
 );
-const config = JSON.parse(await readFile(`${output}/worker.config.json`, "utf8"));
+const config = await readBuiltWorker();
 assert.ok(["forward", "archive-only"].includes(config.env.INGRESS_MODE.value));
 if (config.env.INGRESS_MODE.value === "archive-only") {
   assert.equal(config.env.FORWARD_TO, undefined);
@@ -128,12 +128,12 @@ config.env.ATTACHMENT_PASSWORDS = {
   type: "text",
   value: JSON.stringify({ [pdfHash]: [syntheticPdfPassword] }),
 };
-config.manifest = {
-  mainModule: "index.js",
-  modules: {
-    "index.js": { type: "esm", contents: await readFile(`${output}/bundle/index.js`, "utf8") },
-  },
-};
+// The web client is a chunk of its own that only an HTTP request to it imports, so the
+// email, queue, cron and Workflow handlers do not evaluate React or Start (ADR 0013).
+const entry = config.manifest.modules["index.js"].contents;
+assert.match(entry, /import\(["']\.\/assets\/web-app-[\w-]+\.js["']\)/);
+assert.doesNotMatch(entry, /^import [^;]*web-app-/m);
+assert.doesNotMatch(entry, /react-dom|@tanstack\/react-start/);
 const runtime = new Miniflare({ workers, unsafeTriggerHandlers: true });
 try {
   const raw = [
@@ -525,4 +525,169 @@ try {
   console.log("Native standalone Email capture, catalog recovery and rejection: passed");
 } finally {
   await standaloneRuntime.dispose();
+}
+
+// The web client from the same production bundle (ADR 0013): the page and its files only
+// with a valid Access JWT, the files the page names present in the build, and a server
+// function only for a script's same-origin call.
+const webConfig = structuredClone(config);
+const access = await syntheticAccess(webConfig, {
+  "user:synthetic": { scopes: ["mail:read"], fromAddresses: [] },
+});
+const webRuntime = new Miniflare({
+  workers: [{ config: webConfig, dev: { outboundService: access.outboundService } }],
+});
+try {
+  const jwt = await access.token("synthetic");
+  const get = (path, headers = {}) =>
+    webRuntime.dispatchFetch(access.origin + path, { headers, redirect: "manual" });
+  const signedIn = (path, headers = {}) =>
+    get(path, { "cf-access-jwt-assertion": jwt, ...headers });
+  await Promise.all(
+    ["/", "/sw.js", "/manifest.webmanifest", "/assets/missing.js"].map(async (path) => {
+      const anonymous = await get(path);
+      assert.equal(anonymous.status, 401, path);
+      assert.deepEqual(await anonymous.json(), { error: { code: "authentication_required" } });
+    }),
+  );
+  const page = await signedIn("/");
+  const html = await page.text();
+  assert.equal(page.status, 200, html);
+  assert.equal(page.headers.get("cache-control"), "no-store");
+  const nonce = /script-src 'nonce-([A-Za-z0-9+/=]{24})' 'strict-dynamic'/.exec(
+    page.headers.get("content-security-policy"),
+  )?.[1];
+  assert.ok(nonce);
+  assert.ok(html.includes("user:synthetic"));
+  // No WEB_PUSH_VAPID here: the page renders without reading D1, which has no tables.
+  assert.ok(html.includes("Notifications are not set up on the server."));
+  const scripts = [...html.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
+  assert.ok(scripts.length > 0);
+  assert.ok(scripts.every((script) => script.includes(`nonce="${nonce}"`)));
+  // Every file the page names is in the build and is served with a long cache lifetime.
+  const named = [...html.matchAll(/["'](\/assets\/[\w.-]+\.(?:js|css))["']/g)].map(
+    (match) => match[1],
+  );
+  assert.ok(named.some((path) => path.endsWith(".css")));
+  assert.ok(named.some((path) => path.endsWith(".js")));
+  await Promise.all(
+    [...new Set(named)].map(async (path) => {
+      const file = await signedIn(path);
+      assert.equal(file.status, 200, path);
+      assert.equal(file.headers.get("cache-control"), "private, max-age=31536000, immutable");
+      assert.equal(file.headers.get("x-content-type-options"), "nosniff");
+      await file.arrayBuffer();
+    }),
+  );
+  await Promise.all(
+    [
+      ["/sw.js", "text/javascript"],
+      ["/manifest.webmanifest", "application/manifest+json"],
+      ["/icon-192.png", "image/png"],
+      ["/icon-512.png", "image/png"],
+      ["/icon-maskable-512.png", "image/png"],
+      ["/icon.svg", "image/svg+xml"],
+    ].map(async ([path, type]) => {
+      const file = await signedIn(path);
+      assert.equal(file.status, 200, path);
+      assert.ok(file.headers.get("content-type").startsWith(type), path);
+      assert.equal(file.headers.get("cache-control"), "no-cache");
+      await file.arrayBuffer();
+    }),
+  );
+  const missing = await signedIn("/assets/missing.js");
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("cache-control"), "no-store");
+  await missing.arrayBuffer();
+  const navigation = await signedIn("/api/web/fn/synthetic");
+  assert.equal(navigation.status, 403);
+  assert.deepEqual(await navigation.json(), { error: { code: "cross_site_request" } });
+  // The built server function answers a script's call, and nothing else under any
+  // spelling of its path: Start decodes the path before it looks the function up.
+  const sources = await Promise.all(
+    named.filter((path) => path.endsWith(".js")).map(async (path) => (await signedIn(path)).text()),
+  );
+  // The client bundle names each server function by a 64-digit id. The one that answers
+  // a GET with the signed-in identity is the session function.
+  const ids = [...sources.join("\n").matchAll(/["'`]([0-9a-f]{64})["'`]/g)].map(
+    (match) => match[1],
+  );
+  const scriptCall = {
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-dest": "empty",
+    "x-requested-with": "XMLHttpRequest",
+  };
+  const answers = await Promise.all(
+    [...new Set(ids)].map(async (candidate) => {
+      const called = await signedIn(`/api/web/fn/${candidate}`, scriptCall);
+      assert.equal(called.headers.get("cache-control"), "no-store", candidate);
+      return { id: candidate, status: called.status, text: await called.text() };
+    }),
+  );
+  const sessions = answers.filter(
+    ({ status, text }) => status === 200 && text.includes("user:synthetic"),
+  );
+  assert.equal(sessions.length, 1, JSON.stringify(answers.map(({ status }) => status)));
+  const [{ id }] = sessions;
+  // A POST also has to name this origin: no function runs for one that does not, and a
+  // function that only answers GET refuses the method.
+  const posted = await Promise.all(
+    [...new Set(ids)].flatMap((candidate) =>
+      [{}, { origin: "null" }, { origin: "https://evil.example" }, { origin: access.origin }].map(
+        async (from) => {
+          const answer = await webRuntime.dispatchFetch(
+            `${access.origin}/api/web/fn/${candidate}`,
+            {
+              method: "POST",
+              headers: { "cf-access-jwt-assertion": jwt, ...scriptCall, ...from },
+            },
+          );
+          await answer.arrayBuffer();
+          return { own: from.origin === access.origin, status: answer.status };
+        },
+      ),
+    ),
+  );
+  assert.ok(
+    posted.every(({ own, status }) => (own ? status === 200 || status === 405 : status === 403)),
+    JSON.stringify(posted),
+  );
+  assert.ok(posted.some(({ own, status }) => own && status === 200));
+  await Promise.all(
+    [`/api/web/fn/${id}`, `/%61pi/web/fn/${id}`, `/a%70i/web/fn/${id}`].flatMap((path) =>
+      ["iframe", "document", "image", "empty"].map(async (dest) => {
+        const answer = await signedIn(path, {
+          "sec-fetch-site": "same-origin",
+          "sec-fetch-dest": dest,
+        });
+        assert.equal(answer.status, 403, `${path} as ${dest}`);
+        assert.ok(!(await answer.text()).includes("user:synthetic"), `${path} as ${dest}`);
+      }),
+    ),
+  );
+  // The assets binding and Start redirect some spellings; never to another origin.
+  await Promise.all(
+    ["//evil.example/", "/\\evil.example", "/%2F%2Fevil.example", "/sw.js/", "//sw.js"].map(
+      async (path) => {
+        const answer = await signedIn(path);
+        const location = answer.headers.get("location");
+        assert.ok(
+          location === null || new URL(location, access.origin).origin === access.origin,
+          `${path} redirects to ${location}`,
+        );
+        assert.notEqual(answer.headers.get("cache-control"), null, path);
+        await answer.arrayBuffer();
+      },
+    ),
+  );
+  // Another spelling of a hashed file is a redirect to it, without the file's lifetime.
+  const script = named.find((path) => path.endsWith(".js"));
+  const respelled = await signedIn(script.replace("/assets/", "/assets//"));
+  assert.equal(respelled.status, 307);
+  assert.equal(respelled.headers.get("location"), script);
+  assert.equal(respelled.headers.get("cache-control"), "no-cache");
+  await respelled.arrayBuffer();
+  console.log("Web client pages, files and server function checks on the built artifact: passed");
+} finally {
+  await webRuntime.dispose();
 }
