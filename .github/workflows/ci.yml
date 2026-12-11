@@ -37,7 +37,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Validate the checked Worker with the shared deploy action
-        uses: risu729/wrangler-deploy-action@377b1ef6f89a76f11ef536d7d3333d913be14860 # v4.0.2
+        uses: risu729/wrangler-deploy-action@c7fc8adbdc5246493dbdecf1983dc88de9aefeae # v4.2.0
         with:
           mode: dry-run
           worker: fumi
@@ -192,7 +192,7 @@ jobs:
       # the new version live and fails the job.
       - name: Deploy the checked Worker
         if: ${{ steps.current.outputs.release == 'true' }}
-        uses: risu729/wrangler-deploy-action@377b1ef6f89a76f11ef536d7d3333d913be14860 # v4.0.2
+        uses: risu729/wrangler-deploy-action@c7fc8adbdc5246493dbdecf1983dc88de9aefeae # v4.2.0
         with:
           mode: production
           worker: fumi
