@@ -920,25 +920,43 @@ async function visit(size, colorScheme) {
   await handling.getByRole("heading", { name: "Notified", exact: true }).waitFor();
   await handling.getByText("Loading").waitFor({ state: "detached" });
   assert.equal(await handling.getByText(/could not be loaded/).count(), 0, name);
+  // The handling lines: the notification and the routing job.
+  await handling.getByText("Notification", { exact: true }).waitFor();
+  await handling.getByText("Routing", { exact: true }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/", name);
   await shot("handling-sheet");
   await page.keyboard.press("Escape");
   await handling.waitFor({ state: "hidden" });
-  const sender = second.getByRole("button", { name: /^About the sender / });
+  const sender = second.getByRole("button", { name: /, about the sender$/ });
   const from = await sender.textContent();
   await sender.click();
   const aboutSheet = rowSheet("About the sender");
   await aboutSheet.getByRole("heading", { name: from, exact: true }).waitFor();
   await aboutSheet.getByText("Loading").waitFor({ state: "detached" });
   assert.equal(await aboutSheet.getByText(/could not be loaded/).count(), 0, name);
+  // How it arrived, starting with the header's sender.
+  await aboutSheet.getByText("From", { exact: true }).waitFor();
+  await aboutSheet.getByText(new RegExp(`^${from} <[^>]+>$`)).waitFor();
   assert.equal(new URL(page.url()).pathname, "/", name);
   await shot("sender-sheet");
   await aboutSheet.getByRole("button", { name: "Close" }).click();
   await aboutSheet.waitFor({ state: "hidden" });
+  // The one sheet then shows another row's mail, not the last one's.
+  await page
+    .getByRole("listitem")
+    .nth(2)
+    .getByRole("button", { name: /^How fumi handled it: Not notified/ })
+    .click();
+  await handling.getByRole("heading", { name: "Not notified", exact: true }).waitFor();
+  await handling.getByText("policy exclusion", { exact: true }).waitFor();
+  await handling.getByText("Loading").waitFor({ state: "detached" });
+  assert.equal(await handling.getByText(/could not be loaded/).count(), 0, name);
+  await page.keyboard.press("Escape");
+  await handling.waitFor({ state: "hidden" });
   // A tap anywhere else on a row but its copy button opens the mail: here between the
   // sender and the time, which is the row's link.
   const first = page.getByRole("listitem").first();
-  const name0 = await first.getByRole("button", { name: /^About the sender / }).boundingBox();
+  const name0 = await first.getByRole("button", { name: /, about the sender$/ }).boundingBox();
   const time0 = await first.locator("time").boundingBox();
   await page.mouse.click((name0.x + name0.width + time0.x) / 2, name0.y + name0.height / 2);
   await page.getByRole("heading", { name: "[Example] Please verify your device" }).waitFor();
@@ -1540,7 +1558,7 @@ async function visit(size, colorScheme) {
   await page.getByText("Invoice for September").waitFor();
   assert.equal(new URL(page.url()).search, "?q=invoice", name);
   assert.deepEqual(
-    await page.getByRole("button", { name: /^About the sender / }).allTextContents(),
+    await page.getByRole("button", { name: /, about the sender$/ }).allTextContents(),
     ["Example Cloud", "Example Cloud"],
     name,
   );
@@ -1556,6 +1574,14 @@ async function visit(size, colorScheme) {
     name,
   );
   await shot("search");
+  // A click on the "Imported" icon opens the mail too, like the rest of the row: with a
+  // mouse the icon takes it (for its tooltip), with a finger the row's link below it.
+  const imported = await page.locator("main li span[title='Imported']").boundingBox();
+  await page.mouse.click(imported.x + imported.width / 2, imported.y + imported.height / 2);
+  await page.waitForURL((url) => url.pathname.startsWith("/m/"));
+  await page.waitForLoadState("networkidle");
+  await page.goBack();
+  await page.getByText("Invoice for September").waitFor();
   // Japanese words, and a search of headers alone, which shows the preview.
   await box.fill("発送準備");
   await Promise.all([called(), box.press("Enter")]);
@@ -1610,7 +1636,7 @@ async function visit(size, colorScheme) {
   );
   assert.equal(await box.inputValue(), "invoice", name);
   assert.deepEqual(
-    await page.getByRole("button", { name: /^About the sender / }).allTextContents(),
+    await page.getByRole("button", { name: /, about the sender$/ }).allTextContents(),
     ["Example Cloud"],
     name,
   );

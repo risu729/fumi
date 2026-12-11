@@ -291,7 +291,7 @@ describe("web client", () => {
     expect(await spoken(row("plain"))).toContain("security · Your sign-in code is L-236213.");
     // The sender is a button of its own, which opens who sent the mail.
     expect(row("plain")).toContain(
-      '<button type="button" aria-haspopup="dialog" aria-label="About the sender plain@example.invalid"',
+      '<button type="button" aria-haspopup="dialog" aria-label="plain@example.invalid, about the sender"',
     );
     // The recipient is on the mail's page, not on the row.
     expect(await spoken(row("plain"))).not.toContain("service@example.invalid");
@@ -319,7 +319,11 @@ describe("web client", () => {
     // One button for each mail with a code, none for the others.
     expect(text.match(/<button type="button" aria-label="Copy code /g)).toHaveLength(2);
     // The request carries no time zone here, so times are UTC.
-    expect(text).toContain('<time dateTime="2026-12-11T06:00:00.000Z"');
+    expect(text).toContain('<time aria-hidden="true" dateTime="2026-12-11T06:00:00.000Z"');
+    // The link says whose mail it is and when it came, as the line above it shows them.
+    expect(row("plain")).toContain(
+      '<span class="sr-only">plain@example.invalid, 11 Dec 2026, 06:00: </span>',
+    );
 
     // The list narrowed to what was not notified shows a chip that takes the narrowing
     // off; the whole list shows none.
@@ -329,8 +333,8 @@ describe("web client", () => {
     expect(narrowed.response.status).toBe(200);
     expect(narrowed.text).toContain(chip);
     expect(await spoken(narrowed.text)).toContain("body not supported");
-    expect(narrowed.text).not.toContain('<span title="Notified"');
-    expect(narrowed.text).not.toContain('<span title="Handled by"');
+    expect(narrowed.text).not.toContain('aria-label="How fumi handled it: Notified');
+    expect(narrowed.text).not.toContain('aria-label="How fumi handled it: Handled by');
     // Any other value shows all of it.
     expect((await send("/?show=synthetic", { as: "reader" })).text).not.toContain(chip);
 

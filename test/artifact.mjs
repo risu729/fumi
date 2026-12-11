@@ -611,7 +611,7 @@ try {
     // A tap on the icon opens how fumi handled the mail; so its word is the button's.
     'aria-label="How fumi handled it: Not notified · policy exclusion" title="Not notified"',
     // The sender opens its own sheet too.
-    'aria-label="About the sender Synthetic Sender"',
+    'aria-label="Synthetic Sender, about the sender"',
     '<span class="font-medium text-muted">policy exclusion</span> · <!-- -->Synthetic preview text.',
   ])
     assert.ok(html.includes(shown), shown);
