@@ -7,7 +7,9 @@ import {
   listLiveMail,
   MAIL_PAGE_LIMITS,
   MailReadError,
+  readMail,
   readMailDownload,
+  ruleLabelReader,
   readMailHtml,
   readMailInline,
   readMailPage,
@@ -18,13 +20,8 @@ import {
 import { indexMailContent } from "../src/content-search.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { MailListResult, MailSearchResult } from "../src/web-context.ts";
-import {
-  mailOutcome,
-  requestTimeZone,
-  splitSearch,
-  WEB_MAIL_LIMITS,
-  webMail,
-} from "../src/web-mail.ts";
+import { mailOutcome } from "../src/mail-outcome.ts";
+import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
 import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { receivedTime } from "../web/time.ts";
 import { clearMail, insertMail, insertManyMail, insertOutcome } from "./synthetic-live-mail.ts";
@@ -478,6 +475,54 @@ describe("web mail list", () => {
       const searched = await mail().search("subject:synthetic-labelled", null);
       if (searched.status !== "ready") throw new Error(searched.status);
       expect(searched.rows.map((row) => row.outcome?.label)).toEqual(["Sign-in code"]);
+      // The MCP read says the same in full and metadata, to `mail:read` alone.
+      const outcome = {
+        result: "not_notified",
+        by: "rule",
+        rule: "synthetic-sign-in",
+        label: "Sign-in code",
+        category: null,
+        owner: null,
+        reason: null,
+      };
+      await env.MAIL_ARCHIVE.put(
+        "synthetic/body-json",
+        JSON.stringify({ text: "Body.", html: null }),
+      );
+      for (const format of ["full", "metadata"] as const)
+        // oxlint-disable-next-line no-await-in-loop -- Two formats of one mail.
+        expect(await readMail(env, reader, "mail_synthetic-labelled", format)).toMatchObject({
+          routing_outcome: outcome,
+        });
+      for (const format of ["minimal", "raw"] as const)
+        expect(
+          // oxlint-disable-next-line no-await-in-loop -- Two formats of one mail.
+          await readMail(env, reader, "mail_synthetic-labelled", format),
+        ).not.toHaveProperty("routing_outcome");
+      // One request reads the rules' labels once, whatever number of mail it reads.
+      const reads = vi.spyOn(env.MAIL_ARCHIVE, "get");
+      const labels = ruleLabelReader(env.MAIL_ARCHIVE);
+      for (const id of ["mail_synthetic-labelled", "mail_synthetic-removed"])
+        // oxlint-disable-next-line no-await-in-loop -- Two mail of one request.
+        await readMail(env, reader, id, "metadata", undefined, labels);
+      expect(reads.mock.calls.filter(([key]) => key === DISPATCH_CONFIG_KEY)).toHaveLength(1);
+      reads.mockRestore();
+      // Imported mail has none, whatever its key's records say.
+      const imported = await insertMail(env.MAIL_CATALOG, "synthetic-imported", {
+        sourceKind: "gmail",
+        receivedAt: new Date(now - 3_600_000).toISOString(),
+      });
+      await insertOutcome(env.MAIL_CATALOG, imported, {
+        state: "ignored",
+        failureCode: "static_rule",
+        ruleId: "synthetic-sign-in",
+      });
+      expect(await readMail(env, reader, "mail_synthetic-imported", "metadata")).toMatchObject({
+        routing_outcome: null,
+      });
+      expect(await readMail(env, reader, "mail_synthetic-removed", "metadata")).toMatchObject({
+        routing_outcome: { rule: "synthetic-removed", label: null },
+      });
       // Rules that cannot be read name nothing; the list still shows.
       const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
       await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, artifact("{"));
@@ -490,8 +535,15 @@ describe("web mail list", () => {
         JSON.stringify({ event: "rule_labels_read_failed", error: "Error" }),
       );
       logged.mockRestore();
+      // Mail the routing has not decided on yet has none.
+      await insertMail(env.MAIL_CATALOG, "synthetic-undecided", {
+        receivedAt: new Date(now).toISOString(),
+      });
+      expect(await readMail(env, reader, "mail_synthetic-undecided", "metadata")).toMatchObject({
+        routing_outcome: null,
+      });
     } finally {
-      await env.MAIL_ARCHIVE.delete(DISPATCH_CONFIG_KEY);
+      await env.MAIL_ARCHIVE.delete([DISPATCH_CONFIG_KEY, "synthetic/body-json"]);
     }
   });
 

@@ -286,7 +286,13 @@ category is the line's one word in the text colour.
 It is read with the row from the [routing dispatch](routing-dispatch.md)'s own records
 (`listLiveMail`): the mail's row in `routing_dispatch_jobs`, the `action` lane of
 `routing_dispatch_outbox` (the notification) and an `owner:<plugin>` lane in state
-`handled`. `mailOutcome` in `src/web-mail.ts` turns them into `outcome`:
+`handled`. `mailOutcome` in `src/mail-outcome.ts` turns them into `outcome`, which the
+MCP `read_email`, `batch_read_email` and `read_email_thread` tools also return as
+`routing_outcome` in full and metadata. The owner asked, on seeing how the mail page
+shows how fumi handled a mail and its DKIM results, for the MCP read to show them too
+(2026-12-11 15:33 UTC:
+"mcpでも関連メールとして？返信とかレスポンスに出るようにしてね。dikmとかも"); the read
+carries the list's summary, not the `mail:routing` details:
 
 | What is recorded | `result` | Shown as |
 | --- | --- | --- |
