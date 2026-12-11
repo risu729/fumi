@@ -228,8 +228,10 @@ failed mail, and mail without an outcome.
   from one list is valid in the other.
 - **Cost.** The walk of the page order skips the left-out mail, so a page reads about
   six catalog rows for each mail it passes, kept or not: about 900 for a page with two
-  notified mails between every two rows. It ends at the page's last row, so older and
-  imported mail adds nothing. A long run of notified mail is read through in one query.
+  notified mails between every two rows. A page that fills ends at its last row, so
+  older and imported mail adds nothing. A page with fewer than 51 rows left, which is
+  the last one, reads on to the oldest live mail, in one query and without a cap: the
+  notified mail older than the oldest mail that was not notified.
 
 ## Notifications
 
