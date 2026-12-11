@@ -1,4 +1,5 @@
-import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
+import { TrieRouter } from "hono/router/trie-router";
 import { apiOrigin, authenticate, HttpError } from "./auth.ts";
 import { eventRuntime } from "./event-runtime.ts";
 import { handleMailResource, handleMcp } from "./mcp.ts";
@@ -12,7 +13,10 @@ import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import type { MailPrincipal } from "./principal.ts";
 
-type App = { Bindings: Env; Variables: { principal: MailPrincipal } };
+type App = { Bindings: Env };
+// Only a route that lists accessJwt can read c.var.principal: without it the route does
+// not compile.
+type Authenticated = App & { Variables: { principal: MailPrincipal } };
 
 function secured(response: Response): Response {
   const result = new Response(response.body, response);
@@ -44,24 +48,29 @@ const sameOrigin: MiddlewareHandler<App> = async (c, next) => {
   await next();
 };
 
-const accessJwt: MiddlewareHandler<App> = async (c, next) => {
+const accessJwt: MiddlewareHandler<Authenticated> = async (c, next) => {
   c.set("principal", await authenticate(c.req.raw, c.env));
   await next();
 };
 
-function allowMethods(c: Context<App>, methods: readonly string[]): void {
-  if (!methods.includes(c.req.raw.method)) throw new HttpError(405, "method_not_allowed");
+function allowMethods(request: Request, methods: readonly string[]): void {
+  if (!methods.includes(request.method)) throw new HttpError(405, "method_not_allowed");
 }
 
-// Routes match the URL's path as the URL parser gives it, without percent-decoding,
-// as the hand-written router this replaced did. A path that matches no route is a 404
-// before the origin and JWT checks.
-const app = new Hono<App>({ getPath: (request) => new URL(request.url).pathname });
+// Routes match the URL's path as the URL parser gives it, without percent-decoding.
+// A path that matches no route is a 404 before the origin and JWT checks.
+// TrieRouter is named because Hono's default tries RegExpRouter first, which refuses
+// the REST pattern below and falls back to TrieRouter on the first request.
+const app = new Hono<App>({
+  router: new TrieRouter(),
+  getPath: (request) => new URL(request.url).pathname,
+});
 
 app.notFound(() => errorResponse(new HttpError(404, "not_found")));
 app.onError((error) => errorResponse(error));
 
-// Everything under a prefix: "/x/" and longer, not "/x" (Hono's "/x/*" also matches "/x").
+// Everything under a prefix: "/x/" and longer, slashes included, but not "/x"
+// (Hono's "/x/*" also matches "/x").
 const REST = ":rest{.*}";
 
 // The two routes without an Access JWT. Access bypasses these paths (and their
@@ -91,12 +100,12 @@ app.all(`/api/admin/gmail-import/${REST}`, sameOrigin, accessJwt, (c) => {
 });
 
 app.all("/mcp", sameOrigin, accessJwt, (c) => {
-  allowMethods(c, ["POST", "GET", "DELETE"]);
+  allowMethods(c.req.raw, ["POST", "GET", "DELETE"]);
   return handleMcp(c.req.raw, { ...c.env, eventRuntime: eventRuntime(c.env) }, c.var.principal);
 });
 
 app.all(`/api/mail/${REST}`, sameOrigin, accessJwt, (c) => {
-  allowMethods(c, ["GET"]);
+  allowMethods(c.req.raw, ["GET"]);
   const pathname = new URL(c.req.url).pathname;
   const conversion =
     /^\/api\/mail\/([^/]+)\/conversions\/(part_\d+)\/([a-f0-9]{64})(?:\/members\/([0-7])\/([a-f0-9]{64}))?$/.exec(
@@ -126,10 +135,7 @@ app.all(`/api/mail/${REST}`, sameOrigin, accessJwt, (c) => {
   );
 });
 
+// Hono passes whatever a middleware or handler throws to onError above.
 export async function handleHttp(request: Request, env: Env): Promise<Response> {
-  try {
-    return secured(await app.fetch(request, env));
-  } catch (error) {
-    return secured(errorResponse(error));
-  }
+  return secured(await app.fetch(request, env));
 }

@@ -99,6 +99,7 @@ async function send(path: string, sent: Sent = {}, environment: Env = settings) 
   return {
     status: response.status,
     text,
+    allow: response.headers.get("allow"),
     type: response.headers.get("content-type"),
     // The three headers every answer of the HTTP layer carries.
     headers: [
@@ -116,6 +117,7 @@ async function expectError(
   variants: readonly Sent[],
   status: number,
   code: string,
+  allow: string | null = null,
 ) {
   const cases = paths.flatMap((path) => variants.map((sent) => ({ path, sent })));
   const answers = await Promise.all(
@@ -127,6 +129,7 @@ async function expectError(
       sent,
       status,
       text: sent.method === "HEAD" ? "" : JSON.stringify({ error: { code } }),
+      allow,
       type: "application/json",
       headers: "no-store, nosniff, no-referrer",
     })),
@@ -183,10 +186,13 @@ describe("HTTP routing", () => {
   });
 
   it("reaches the upload and SMS handlers without a JWT", async () => {
-    // An upload token that does not exist is a 404 from the handler, not a 401.
-    await expectError(["/api/uploads/token"], [{ method: "PUT" }], 404, "not_found");
+    // Each handler's own 405 names the method it accepts; the Allow header reaches the caller.
+    const upload = "/api/uploads/att_00000000-0000-4000-8000-000000000000";
+    await expectError([upload], [{}, { method: "HEAD" }], 405, "method_not_allowed", "PUT");
+    // A PUT without a body gets the handler's answer, not a 401.
+    await expectError([upload], [{ method: "PUT" }], 411, "length_required");
     await expectError(["/api/sms/ingest"], [{ method: "POST" }], 503, "sms_not_configured");
-    await expectError(["/api/sms/ingest"], [{}], 405, "method_not_allowed");
+    await expectError(["/api/sms/ingest"], [{}], 405, "method_not_allowed", "POST");
   });
 
   it("applies each route's method and scope checks after authentication", async () => {
@@ -283,6 +289,7 @@ describe("HTTP routing", () => {
     expect(await send("/api/mail/x/raw", { as: "reader" }, broken)).toEqual({
       status: 500,
       text: '{"error":{"code":"internal_error"}}',
+      allow: null,
       type: "application/json",
       headers: "no-store, nosniff, no-referrer",
     });
