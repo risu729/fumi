@@ -956,8 +956,9 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("listitem").count(), 1, name);
   await box.fill("subject:注文");
   await Promise.all([called(), box.press("Enter")]);
+  // The mail found before is found again, so the marks going away tell the new answer.
+  await page.locator("main li mark").first().waitFor({ state: "detached" });
   await page.getByText("ご注文の確認（注文番号 K-20481）").waitFor();
-  assert.equal(await page.locator("main li mark").count(), 0, name);
   await box.fill("ab");
   await Promise.all([called(), box.press("Enter")]);
   await page.getByText("Search for at least 3 characters.").waitFor();

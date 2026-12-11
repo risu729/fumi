@@ -129,7 +129,27 @@ const heldOnScreen = () =>
 /** Scrolls so that the anchor's row is as far from the top as it was. */
 function placeAt(anchor: Anchor) {
   const row = rowsOnScreen().find((element) => element.dataset["mail"] === anchor.id);
-  if (row) window.scrollBy(0, row.getBoundingClientRect().top - anchor.top);
+  const by = row ? row.getBoundingClientRect().top - anchor.top : 0;
+  if (by !== 0) window.scrollBy(0, by);
+}
+/**
+ * The row to hold for a new view of the list: the one given, else one that an earlier
+ * view had yet to hold when this answer came.
+ */
+function held<View extends { anchor: Anchor | null }>(
+  placed: { current: View | null },
+  current: View,
+  anchor: Anchor | null,
+): Anchor | null {
+  return anchor ?? (placed.current === current ? null : current.anchor);
+}
+/** Which end of the list, if either, is within reach of the screen. */
+function nearEnd(top: HTMLElement | null, bottom: HTMLElement | null): "older" | "newer" | null {
+  const above = top?.getBoundingClientRect();
+  const below = bottom?.getBoundingClientRect();
+  if (above && above.bottom > -AHEAD) return "newer";
+  if (below && below.top < window.innerHeight + AHEAD) return "older";
+  return null;
 }
 
 function List({ listKey }: { listKey: string }) {
@@ -152,12 +172,16 @@ function List({ listKey }: { listKey: string }) {
     };
   });
   const shown = view.shown;
+  // The view whose row was last held in place. Two answers can come before one render:
+  // a row still to be held stays held when the next answer holds none.
+  const placed = useRef<typeof view | null>(null);
+  const hold = (current: typeof view, anchor: Anchor | null) => held(placed, current, anchor);
   // Rows added below the screen leave it where it is, with no scroll at all: a scroll
   // set by script can stop a phone's momentum.
   const change = (next: (current: Shown) => Shown, above = true) =>
     setView((current) =>
       current.shown
-        ? { shown: next(current.shown), anchor: above ? firstOnScreen() : null }
+        ? { shown: next(current.shown), anchor: hold(current, above ? firstOnScreen() : null) }
         : current,
     );
   // The loader's answer once more (the Refresh button, or the read after a return): the
@@ -170,7 +194,10 @@ function List({ listKey }: { listKey: string }) {
         !current.shown
           ? { shown: shownOf(loaded), anchor: null }
           : loaded.now >= current.shown.now
-            ? { shown: merged(current.shown, shownOf(loaded)), anchor: heldOnScreen() }
+            ? {
+                shown: merged(current.shown, shownOf(loaded)),
+                anchor: hold(current, heldOnScreen()),
+              }
             : current,
       );
   }
@@ -178,7 +205,8 @@ function List({ listKey }: { listKey: string }) {
   // The rows, and the row at the top of the screen, kept for a return to this list.
   const latest = useRef(shown);
   // Before the browser draws, so that a read started by the next frame takes the new
-  // positions.
+  // positions. Declared before the effect that places the rows, which runs after it and
+  // may start a read.
   useLayoutEffect(() => {
     latest.current = shown;
   }, [shown]);
@@ -199,12 +227,21 @@ function List({ listKey }: { listKey: string }) {
     };
   }, [listKey]);
   // Rows put above the screen move it down by their height: the screen moves back so
-  // the row it showed stays where it was.
-  const placed = useRef<typeof view | null>(null);
+  // the row it showed stays where it was. After a read, the ends are measured once the
+  // rows are in place: an end that came near while the read ran is not reported again
+  // while it stays near.
+  const measure = useRef(false);
+  const top = useRef<HTMLParagraphElement>(null);
+  const bottom = useRef<HTMLParagraphElement>(null);
+  const loadRef = useRef<(direction: "older" | "newer") => Promise<void>>(async () => {});
   useLayoutEffect(() => {
     if (placed.current === view) return;
     placed.current = view;
     if (view.anchor) placeAt(view.anchor);
+    if (!measure.current) return;
+    measure.current = false;
+    const end = nearEnd(top.current, bottom.current);
+    if (end) void loadRef.current(end);
   }, [view]);
   // On a return, once more after the router has placed the page itself.
   useLayoutEffect(() => {
@@ -219,14 +256,12 @@ function List({ listKey }: { listKey: string }) {
   const [busy, setBusy] = useState<"older" | "newer" | null>(null);
   const [failed, setFailed] = useState<"older" | "newer" | null>(null);
   const reading = useRef(false);
-  const loadRef = useRef<(direction: "older" | "newer") => Promise<void>>(async () => {});
   const load = async (direction: "older" | "newer") => {
     const page = direction === "older" ? latest.current?.older : latest.current?.newer;
     if (!page || reading.current) return;
     reading.current = true;
     setBusy(direction);
     setFailed(null);
-    let done = false;
     try {
       const next = await getMailList({
         data: { page, notNotified: narrowed, newer: direction === "newer" },
@@ -239,27 +274,16 @@ function List({ listKey }: { listKey: string }) {
           ? { ...current, rows: [...current.rows, ...rows], older: next.older }
           : { ...current, rows: [...rows, ...current.rows], newer: next.newer };
       }, direction === "newer");
-      done = true;
+      measure.current = true;
     } catch {
       setFailed(direction);
     } finally {
       reading.current = false;
       setBusy(null);
     }
-    // An end that came near while this read ran is not reported again while it stays
-    // near, so the ends are measured once the rows are on screen.
-    if (done) requestAnimationFrame(() => nearEnd());
   };
-  const top = useRef<HTMLParagraphElement>(null);
-  const bottom = useRef<HTMLParagraphElement>(null);
   const hasOlder = shown?.older != null;
   const hasNewer = shown?.newer != null;
-  const nearEnd = () => {
-    const above = top.current?.getBoundingClientRect();
-    const below = bottom.current?.getBoundingClientRect();
-    if (above && above.bottom > -AHEAD) void loadRef.current("newer");
-    else if (below && below.top < window.innerHeight + AHEAD) void loadRef.current("older");
-  };
   useEffect(() => {
     loadRef.current = load;
   });
@@ -294,7 +318,10 @@ function List({ listKey }: { listKey: string }) {
         if (live && next?.status === "ready")
           setView((current) =>
             current.shown
-              ? { shown: merged(current.shown, shownOf(next)), anchor: heldOnScreen() }
+              ? {
+                  shown: merged(current.shown, shownOf(next)),
+                  anchor: held(placed, current, heldOnScreen()),
+                }
               : current,
           );
       } catch {
