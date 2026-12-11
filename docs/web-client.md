@@ -370,7 +370,8 @@ The rows' fields are read in one catalog query for the page's mails (`readMailRo
 `/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`, `web/routes/m.$id.tsx`):
 its subject, the sender's name and address, the full time, the verification code with
 its copy button, the outcome line of its row with the first To address and how many
-further To and Cc addresses there are, the body (its [HTML](#mail-html) in a frame, or
+further To and Cc addresses there are, [how fumi handled it](#handling), the body (its
+[HTML](#mail-html) in a frame, or
 its text), and the attachments' names and sizes, each a link that downloads it. The
 window's title is the subject. The
 page reads any mail ID the MCP tools read, imported mail too; that mail has no code or
@@ -429,6 +430,31 @@ outcome.
   the MCP tools refuse too): "There is no such mail." When the Worker cannot read it:
   "The mail could not be loaded. Reload to try again.", and the log has
   `web_mail_read_failed` with the error's name only.
+
+### Handling
+
+Under the mail's header, "How fumi handled it" lists what the routing recorded about
+the mail, one fact per line: the owner asked for the reason, the rule or classifier
+policy and the owners' results in detail on the mail page (2026-12-11 15:03 UTC:
+"UIでもっと詳しく理由とかポリシー、あとownerの結果とかわかるようにして"). It is read by
+`readMailHandling` (`src/mail-handling.ts`, `web/mail-handling.tsx`) from the same
+evidence as the `explain_routing` tool (`routingEvidence` in `src/routing-rules.ts`),
+only under `mail:routing`, because it shows the private rule expressions. Without that
+scope, and for mail no routing looked at, the section is not shown. Each line starts
+with an icon and its word, both on screen:
+
+| Line | Icon (lucide) | What it says |
+| --- | --- | --- |
+| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
+| "Classifier" | `sparkles` | One line per policy it ran under: the answer (`review`, `ignore`, "held", "pending"), its category, urgency and evidence code as words, the hold code, and "policy" with the first eight hex digits of the policy's SHA-256, "current" or "earlier policy", and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
+| "Notification" | `bell` | The `action` lane: its state ("accepted", "declined", "withdrawn", "gave up", …), the classification it carried, its failure code (such as "http acceptance only"), its attempts and when it last changed. |
+| "Owner" | `user-check` | One line per owner lane: the plugin ID, the manifest version its offer was built under, its state, failure code, attempts and time. fumi's own decline (`no_sign_in`, nothing sent) reads "not offered". The mail fields an offer granted are never read. |
+| "Routing" | `route` | The dispatch job: its state ("done", "not notified", "held", "waiting", "gave up"), its reason code as words, the dispatch revision and when it last changed. |
+| "Candidate rules" | `flask-conical` | While the candidate (shadow) configuration differs from the active one: what its current decision would do. |
+
+Times are in the request's time zone like the rest of the page. When the evidence
+cannot be read, the page shows without the section and the log has
+`web_mail_handling_failed` with the error's name only.
 
 ### Mail HTML
 
@@ -657,9 +683,9 @@ on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share). `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-handling.tsx` (the mail page's [handling](#handling)). `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-push.ts` | The Worker's side. |
+| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
 `body` and `path`) and `notificationclick` (opens that path if the URL parser places it

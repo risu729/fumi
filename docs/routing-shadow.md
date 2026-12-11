@@ -270,30 +270,34 @@ more range scan of the `raw_key` index of `archive_sources` over the window, wit
 primary-key lookup of the decision per source, stopped after 1,000 sources without one.
 A test checks `EXPLAIN QUERY PLAN` for every scan. No migration is needed.
 
-Explanation. Live dispatch does not store which rule matched. `explain_routing` reports
-a dispatch decision as `rule` or `default` only when a current shadow decision exists
-under the active configuration's SHA-256, was evaluated on the same extraction as the
-dispatch job, and the job's revision is the active revision; otherwise a static-rule
-decision is `rule_or_default` with a `null` rule ID. A handled owner lane reports
-`plugin`, a `model_*` evidence code reports `classifier`, and other held states report
-`unresolved` with their fixed reason. Without a dispatch job, the current shadow
-decision is reported (`rule`, `default`, `plugin_offer`, `suppressed` or `blocked`).
-From an outbox payload only the symbolic classification is read, never granted mail
-input. The decisions under the candidate's and the active configuration's SHA-256 are
-always returned, whatever number of later configurations a message was evaluated under,
-so attribution does not depend on how many configurations followed. At most 16 decisions
-of other configurations are added, newest first, and `shadow_truncated` is `true` when
-more exist. The message lookup by ID is the same as `read_email`'s. A shadow decision is
-`current` when the raw object is present, its `mime-v1` extraction is complete, and the
-row has that extraction's SHA-256 and update time and the source's catalog SHA-256,
-source kind and `notify_events`: the shadow repair re-evaluates a row of a present,
-completely extracted source exactly when it is not current. A missing or invalid raw
-object, or one without a complete extraction, has no current decision; the repair does
-not re-evaluate it either, so its old decisions stay and are reported as not current. A
-complete decision is only written when the extraction's SHA-256 matches the catalog's,
-so a current complete decision meets `read_email`'s current-extraction rule. A replaced
-raw object is current only as the `blocked` decision with `source_changed` that the
-repair records for it.
+Explanation. Since migration 0035 (2026-12-11) dispatch stores the rule that decided a
+source: on the job for an outcome without a notification, on the `action` lane for one
+with it. `explain_routing` reports such a decision as `rule` with that ID, and lists
+each lane's `rule_id`, `attempts` and, for an owner lane, the `manifest_version` of its
+offer. A rule is edited in place, so a decision under an older revision than the active
+one may have used another version of it. For a decision without a stored rule, it
+reports it as `rule` or `default` only when a current shadow decision exists under the
+active configuration's SHA-256, was evaluated on the same extraction as the dispatch
+job, and the job's revision is the active revision; otherwise a static-rule decision is
+`rule_or_default` with a `null` rule ID. A handled owner lane reports `plugin`, a
+`model_*` evidence code reports `classifier`, and other held states report `unresolved`
+with their fixed reason. Without a dispatch job, the current shadow decision is reported
+(`rule`, `default`, `plugin_offer`, `suppressed` or `blocked`). From an outbox payload
+only the symbolic classification is read, never granted mail input. The decisions under
+the candidate's and the active configuration's SHA-256 are always returned, whatever
+number of later configurations a message was evaluated under, so attribution does not
+depend on how many configurations followed. At most 16 decisions of other configurations
+are added, newest first, and `shadow_truncated` is `true` when more exist. The message
+lookup by ID is the same as `read_email`'s. A shadow decision is `current` when the raw
+object is present, its `mime-v1` extraction is complete, and the row has that
+extraction's SHA-256 and update time and the source's catalog SHA-256, source kind and
+`notify_events`: the shadow repair re-evaluates a row of a present, completely extracted
+source exactly when it is not current. A missing or invalid raw object, or one without a
+complete extraction, has no current decision; the repair does not re-evaluate it either,
+so its old decisions stay and are reported as not current. A complete decision is only
+written when the extraction's SHA-256 matches the catalog's, so a current complete
+decision meets `read_email`'s current-extraction rule. A replaced raw object is current
+only as the `blocked` decision with `source_changed` that the repair records for it.
 
 Trust boundary. Inputs are a closed configuration choice, bounded integers and a
 `mail_` ID. Mail content and model output cannot widen what is returned: stored

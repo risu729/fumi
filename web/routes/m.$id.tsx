@@ -6,6 +6,7 @@ import Paperclip from "lucide-react/icons/paperclip";
 import { useEffect, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
 import { Code, Glyph, Outcome, To } from "../mail-parts.tsx";
+import { Handling } from "../mail-handling.tsx";
 import { getMail } from "../mail.ts";
 import { Shell } from "../shell.tsx";
 import { receivedTime } from "../time.ts";
@@ -134,6 +135,7 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           </button>
         ) : null}
       </div>
+      {mail.handling ? <Handling handling={mail.handling} now={now} timeZone={timeZone} /> : null}
       {mail.html && !asText ? <MailFrame id={mail.id} /> : <Body body={mail.body} />}
       {mail.attachments.length > 0 ? (
         <ul className="border-t border-line px-5 py-3 text-sm">

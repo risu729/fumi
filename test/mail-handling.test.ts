@@ -1,0 +1,392 @@
+import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readMailHandling } from "../src/mail-handling.ts";
+import { sha256Hex } from "../src/model-request.ts";
+import type { MailPrincipal } from "../src/principal.ts";
+import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
+import { ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
+import { compileShadowRouter } from "../src/routing.ts";
+import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
+import { webMail } from "../src/web-mail.ts";
+import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
+
+// Synthetic rules only. The marker stands in for a private address in a rule body.
+const SECRET = "rule-secret-marker@example.invalid";
+const rules = {
+  schemaVersion: 1,
+  adoptions: [],
+  rules: [
+    {
+      id: "synthetic-sign-in",
+      priority: 10,
+      match: `from == "${SECRET}"`,
+      outcome: "review",
+      category: "security",
+      urgent: true,
+    },
+  ],
+  fallback: "unresolved",
+};
+const owner: MailPrincipal = {
+  id: "user:synthetic",
+  scopes: ["mail:read", "mail:routing"],
+  fromAddresses: [],
+};
+const reader: MailPrincipal = { ...owner, scopes: ["mail:read"] };
+const now = Date.parse("2026-12-11T07:00:00.000Z");
+const policy = (model: string) =>
+  JSON.stringify({
+    schemaVersion: 1,
+    enabled: true,
+    provider: "anthropic",
+    model,
+    instructions: "Synthetic policy.",
+    maxCallsPerDay: 10,
+    minimumConfidence: 0.7,
+    allowModelIgnore: true,
+  });
+
+/** The active dispatch configuration at `revision`. */
+async function activate(revision: number, config: unknown = rules) {
+  await env.MAIL_ARCHIVE.put(
+    DISPATCH_CONFIG_KEY,
+    JSON.stringify({
+      schemaVersion: 1,
+      revision,
+      generation: 1,
+      enabled: true,
+      routing: { configJson: JSON.stringify(config), manifests: [] },
+      destination: null,
+    }),
+  );
+}
+
+function lane(
+  rawKey: string,
+  name: string,
+  state: string,
+  payload: unknown,
+  extra: { failure?: string; attempts?: number; updatedAt?: number } = {},
+) {
+  return env.MAIL_CATALOG.prepare(
+    `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
+    extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,
+    state,failure_code,attempts,created_at,updated_at)
+    VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic-target','{}',?,?,'[]',?,?,?,0,?)`,
+  ).bind(
+    `${rawKey}#${name}`,
+    rawKey,
+    name,
+    "a".repeat(64),
+    JSON.stringify(payload),
+    "a".repeat(64),
+    state,
+    extra.failure ?? null,
+    extra.attempts ?? 0,
+    extra.updatedAt ?? Date.parse("2026-12-11T06:31:00.000Z"),
+  );
+}
+
+function classification(rawKey: string, policySha256: string, result: unknown, state = "complete") {
+  return env.MAIL_CATALOG.prepare(
+    `INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,
+    result_json,failure_code,updated_at) VALUES (?,?,?,'synthetic/manifest',?,?,?,?)`,
+  ).bind(
+    rawKey,
+    policySha256,
+    "a".repeat(64),
+    state,
+    JSON.stringify(result),
+    state === "held" ? (result as { evidenceCode: string }).evidenceCode : null,
+    Date.parse("2026-12-11T06:30:30.000Z"),
+  );
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+});
+beforeEach(async () => {
+  await clearMail(env.MAIL_CATALOG);
+  await env.MAIL_CATALOG.exec(
+    "DELETE FROM routing_classifications; DELETE FROM routing_shadow_decisions; DELETE FROM routing_dispatch_control;",
+  );
+  await env.MAIL_ARCHIVE.delete([DISPATCH_CONFIG_KEY, ROUTING_POLICY_KEY, ROUTING_CONFIG_KEY]);
+});
+
+describe("mail handling", () => {
+  it("shows the deciding rule as configured, the notification and every owner's lane", async () => {
+    await activate(1);
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-handled");
+    await insertOutcome(env.MAIL_CATALOG, key, {
+      state: "complete",
+      action: { state: "accepted", ruleId: "synthetic-sign-in", category: "security" },
+    });
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_outbox SET failure_code='http_acceptance_only',attempts=1,updated_at=? WHERE lane='action'",
+      ).bind(Date.parse("2026-12-11T06:31:00.000Z")),
+      // An owner that took no part (fumi's own decline) and one that declined.
+      lane(key, "owner:synthetic-codes", "not_applicable", {}, { failure: "no_sign_in" }),
+      lane(
+        key,
+        "owner:synthetic-owner",
+        "not_applicable",
+        { pluginId: "synthetic-owner", manifestVersion: "2.1.0", input: { subject: SECRET } },
+        { attempts: 2 },
+      ),
+    ]);
+    const handling = await readMailHandling(env, owner, "mail_synthetic-handled");
+    expect(handling).toEqual({
+      job: { state: "complete", reason: null, revision: 1, at: "1970-01-01T00:00:00.000Z" },
+      rule: {
+        id: "synthetic-sign-in",
+        match: `from == "${SECRET}"`,
+        outcome: "review",
+        category: "security",
+        urgent: true,
+        found: "configured",
+        changed: false,
+      },
+      notification: {
+        state: "accepted",
+        failure: "http_acceptance_only",
+        attempts: 1,
+        at: "2026-12-11T06:31:00.000Z",
+        category: "security",
+        urgent: true,
+        reason: "static_rule",
+      },
+      owners: [
+        {
+          id: "synthetic-codes",
+          version: null,
+          state: "not_applicable",
+          failure: "no_sign_in",
+          attempts: 0,
+          at: "2026-12-11T06:31:00.000Z",
+          category: null,
+          urgent: null,
+          reason: null,
+        },
+        {
+          id: "synthetic-owner",
+          version: "2.1.0",
+          state: "not_applicable",
+          failure: null,
+          attempts: 2,
+          at: "2026-12-11T06:31:00.000Z",
+          category: null,
+          urgent: null,
+          reason: null,
+        },
+      ],
+      classifications: [],
+      candidate: null,
+    });
+    // The mail fields an owner was offered are never read.
+    expect(JSON.stringify(handling)).not.toContain("subject");
+
+    // A newer dispatch revision may hold another version of the rule; a rule gone from
+    // the configuration has no expression.
+    await activate(2);
+    expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toMatchObject({
+      changed: true,
+      match: `from == "${SECRET}"`,
+    });
+    await activate(1, { ...rules, rules: [] });
+    expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toEqual({
+      id: "synthetic-sign-in",
+      match: null,
+      outcome: null,
+      category: null,
+      urgent: false,
+      found: "removed",
+      changed: false,
+    });
+    // Rules that cannot be read are not said to be gone.
+    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, "{");
+    expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toMatchObject({
+      id: "synthetic-sign-in",
+      match: null,
+      found: "unreadable",
+    });
+  });
+
+  it("names a rule from a shadow decision only when it was made under the active rules", async () => {
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-shadow");
+    const shadow = (configuration: string, ruleId: string) =>
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO routing_shadow_decisions(raw_key,configuration_sha256,source_sha256,catalog_sha256,
+        extraction_updated_at,source_kind,notify_events,state,failure_code,decision_json,updated_at)
+        VALUES (?,?,?,?,0,'email_routing',0,'complete',NULL,?,0)`,
+      ).bind(
+        key,
+        configuration,
+        "a".repeat(64),
+        "a".repeat(64),
+        JSON.stringify({
+          status: "shadow",
+          candidates: [],
+          fallback: { ruleId, outcome: "review", category: "security", urgent: true },
+        }),
+      );
+    // A candidate that is not the active configuration: its rule is not an active rule.
+    await activate(1);
+    const candidate = {
+      ...rules,
+      rules: [{ id: "synthetic-other", priority: 1, match: "true", outcome: "review" }],
+    };
+    await env.MAIL_ARCHIVE.put(
+      ROUTING_CONFIG_KEY,
+      JSON.stringify({ schemaVersion: 1, configJson: JSON.stringify(candidate), manifests: [] }),
+    );
+    const hash = async (config: unknown) =>
+      (await compileShadowRouter(JSON.stringify(config), [])).configurationSha256;
+    await shadow(await hash(candidate), "synthetic-other").run();
+    expect(await readMailHandling(env, owner, "mail_synthetic-shadow")).toMatchObject({
+      rule: null,
+      candidate: { rule: "synthetic-other", outcome: "review" },
+    });
+    // Under the active configuration's SHA-256 it names the active rule as it is.
+    await env.MAIL_ARCHIVE.delete(ROUTING_CONFIG_KEY);
+    await shadow(await hash(rules), "synthetic-sign-in").run();
+    expect(await readMailHandling(env, owner, "mail_synthetic-shadow")).toMatchObject({
+      job: null,
+      rule: { id: "synthetic-sign-in", found: "configured", changed: false },
+      candidate: null,
+    });
+  });
+
+  it("shows a rule kept on the job of a mail it decided against notifying", async () => {
+    await activate(1, {
+      ...rules,
+      rules: [{ id: "synthetic-quiet", priority: 1, match: "true", outcome: "ignore" }],
+    });
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-quiet");
+    await insertOutcome(env.MAIL_CATALOG, key, {
+      state: "ignored",
+      failureCode: "static_rule",
+      ruleId: "synthetic-quiet",
+    });
+    expect(await readMailHandling(env, owner, "mail_synthetic-quiet")).toMatchObject({
+      job: { state: "ignored", reason: "static_rule", revision: 1 },
+      rule: { id: "synthetic-quiet", match: "true", outcome: "ignore", changed: false },
+      notification: null,
+      owners: [],
+    });
+  });
+
+  it("shows the classifier's answers with their policy, and the model of the current one only", async () => {
+    const current = policy("claude-synthetic-current");
+    await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, current);
+    const currentSha = await sha256Hex(new TextEncoder().encode(current));
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-classified");
+    await insertOutcome(env.MAIL_CATALOG, key, {
+      state: "ignored",
+      failureCode: "model_policy_exclusion",
+    });
+    await env.MAIL_CATALOG.batch([
+      classification(key, currentSha, {
+        outcome: "ignore",
+        category: null,
+        urgent: false,
+        evidenceCode: "model_policy_exclusion",
+      }),
+      classification(
+        key,
+        "b".repeat(64),
+        { outcome: "hold", category: null, urgent: false, evidenceCode: "model_uncertain" },
+        "held",
+      ),
+    ]);
+    const handling = await readMailHandling(env, owner, "mail_synthetic-classified");
+    expect(handling?.rule).toBeNull();
+    expect(handling?.classifications).toEqual([
+      {
+        policy: currentSha.slice(0, 8),
+        current: true,
+        model: "claude-synthetic-current",
+        state: "complete",
+        outcome: "ignore",
+        category: null,
+        urgent: false,
+        reason: "model_policy_exclusion",
+        hold: null,
+        at: "2026-12-11T06:30:30.000Z",
+      },
+      {
+        policy: "bbbbbbbb",
+        current: false,
+        model: null,
+        state: "held",
+        outcome: "hold",
+        category: null,
+        urgent: false,
+        reason: "model_uncertain",
+        hold: "model_uncertain",
+        at: "2026-12-11T06:30:30.000Z",
+      },
+    ]);
+    // Without a readable policy, whether an answer's policy is current is unknown.
+    await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, "{");
+    expect(
+      (await readMailHandling(env, owner, "mail_synthetic-classified"))?.classifications.map(
+        (row) => [row.current, row.model],
+      ),
+    ).toEqual([
+      [false, null],
+      [false, null],
+    ]);
+    await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
+    expect(
+      (await readMailHandling(env, owner, "mail_synthetic-classified"))?.classifications.map(
+        (row) => row.current,
+      ),
+    ).toEqual([null, null]);
+  });
+
+  it("needs mail:routing, and is null for mail no routing looked at", async () => {
+    await activate(1);
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-scoped");
+    await insertMail(env.MAIL_CATALOG, "synthetic-unrouted");
+    await insertOutcome(env.MAIL_CATALOG, key, {
+      state: "complete",
+      action: { state: "accepted", ruleId: "synthetic-sign-in", category: "security" },
+    });
+    expect(await readMailHandling(env, reader, "mail_synthetic-scoped")).toBeNull();
+    expect(await readMailHandling(env, owner, "mail_synthetic-unrouted")).toBeNull();
+    expect(await readMailHandling(env, owner, "mail_synthetic-missing")).toBeNull();
+    // The page carries it only for a principal with the scope; the rule body stays
+    // behind it.
+    const page = async (principal: MailPrincipal) => {
+      const result = await webMail(env, principal, "UTC", () => now).read("mail_synthetic-scoped");
+      if (result.status !== "ready") throw new Error(result.status);
+      return result.mail.handling;
+    };
+    expect(await page(reader)).toBeNull();
+    expect(JSON.stringify(await page(reader))).not.toContain(SECRET);
+    expect((await page(owner))?.rule?.match).toContain(SECRET);
+  });
+
+  it("leaves the page whole when the evidence cannot be read", async () => {
+    await insertMail(env.MAIL_CATALOG, "synthetic-outage");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = {
+      MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+      MAIL_CATALOG: {
+        prepare: (sql: string) => {
+          if (sql.includes("routing_shadow_decisions")) throw new Error("synthetic D1 outage");
+          return env.MAIL_CATALOG.prepare(sql);
+        },
+      },
+    } as unknown as typeof env;
+    expect(await readMailHandling(broken, owner, "mail_synthetic-outage")).toBeNull();
+    const result = await webMail(broken, owner, "UTC", () => now).read("mail_synthetic-outage");
+    expect(result).toMatchObject({ status: "ready", mail: { handling: null } });
+    expect(error).toHaveBeenCalledWith(
+      JSON.stringify({ event: "web_mail_handling_failed", error: "Error" }),
+    );
+    error.mockRestore();
+  });
+});

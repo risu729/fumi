@@ -851,6 +851,8 @@ describe("web mail list", () => {
           owner: null,
           reason: null,
         },
+        // The details need mail:routing (test/mail-handling.test.ts).
+        handling: null,
         body: {
           text: "Hello.\n\nYour sign-in code is L-236213.\n",
           from: "text",

@@ -105,6 +105,77 @@ export type MailListResult =
     }
   | { status: "not_allowed" | "page_gone" | "unavailable" };
 
+/** A lane of the routing dispatch: the notification's, or an owner plugin's offer. */
+export interface MailHandlingLane {
+  /** `accepted`, `handled`, `not_applicable`, `rejected`, `revoked`, `dead`, `retry`, … */
+  state: string;
+  /** Its failure code, such as `http_acceptance_only` or `no_sign_in`. */
+  failure: string | null;
+  attempts: number;
+  /** When the lane last changed (ISO 8601). */
+  at: string;
+  /** The classification its payload carries: category, urgency and evidence code. */
+  category: string | null;
+  urgent: boolean | null;
+  reason: string | null;
+}
+
+/**
+ * How fumi handled a mail, in detail (docs/web-client.md, "Handling"): the evidence
+ * `explain_routing` reads, under `mail:routing`. Codes and IDs are fumi's symbols; a
+ * rule's `match` is the private configuration's expression.
+ */
+export interface MailHandling {
+  /** The dispatch job: `complete`, `ignored`, `held`, `waiting` or `dead`, and why. */
+  job: { state: string; reason: string | null; revision: number; at: string } | null;
+  /**
+   * The static rule that decided, as the active configuration has it now. `found`:
+   * `configured`, `removed` (no rule of this ID any more) or `unreadable` (the active
+   * configuration could not be read); `match` and `outcome` are null unless configured.
+   * `changed`: a configured rule whose dispatch decision has another revision than the
+   * active one, which may hold another version of it; never for a shadow decision, made
+   * under the active configuration itself. The revision is the latest pass's, so a lane
+   * retried under a newer revision reads as decided under it.
+   */
+  rule: {
+    id: string;
+    match: string | null;
+    outcome: string | null;
+    category: string | null;
+    urgent: boolean;
+    found: "configured" | "removed" | "unreadable";
+    changed: boolean;
+  } | null;
+  notification: MailHandlingLane | null;
+  /** Every owner plugin's lane, with the manifest version its offer was built under. */
+  owners: (MailHandlingLane & { id: string; version: string | null })[];
+  /**
+   * The classifier's answers, one per policy it ran under: `policy` is the first eight
+   * hex digits of the policy's SHA-256, `current` whether it is the policy in force now
+   * (null when that cannot be read) and `model` that policy's model. `reason` is the
+   * evidence code, `hold` the code of a held answer.
+   */
+  classifications: {
+    policy: string;
+    current: boolean | null;
+    model: string | null;
+    state: string;
+    outcome: string | null;
+    category: string | null;
+    urgent: boolean | null;
+    reason: string | null;
+    hold: string | null;
+    at: string;
+  }[];
+  /** What the candidate rules would do, while they differ from the active ones. */
+  candidate: {
+    rule: string | null;
+    outcome: string | null;
+    category: string | null;
+    owner: string | null;
+  } | null;
+}
+
 /** One mail as its page shows it. Every text field is the sender's, untrusted. */
 export interface MailPage {
   id: string;
@@ -117,6 +188,8 @@ export interface MailPage {
   subject: string | null;
   code: MailListRow["code"];
   outcome: MailOutcome | null;
+  /** Null without `mail:routing` and for mail no routing looked at. */
+  handling: MailHandling | null;
   /**
    * The body as text: the mail's text part, or its HTML part read as text (`from:
    * "html"`) when it has none. `truncated` when the part is longer than what was read.
