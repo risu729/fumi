@@ -8,10 +8,12 @@
  * So a link is offered only when its label is a sign-in phrase ("Sign in", "ログイン"),
  * any other label of it is one too or neutral ("Click here", the URL itself), and no
  * exclusion word appears in its labels, its path and query, or the text around it: a
- * link that says only "Click here" is never offered, whatever its path. Mail only: an SMS sender is unauthenticated, so there is no domain to check a link
- * against.
+ * link that says only "Click here" is never offered, whatever its path. A mail that
+ * mentions a device, another browser or approving a sign-in offers no link at all: a
+ * link that approves another device's sign-in looks exactly like a magic link. Mail
+ * only: an SMS sender is unauthenticated, so there is no domain to check a link against.
  */
-import { htmlAnchors, normalizeLinkUrl, textLinks } from "./link-extraction.ts";
+import { htmlAnchors, htmlText, normalizeLinkUrl, textLinks } from "./link-extraction.ts";
 import { ACTION_STEMS, isBlockedHostname, percentDecodeRepeatedly } from "./link-policy.ts";
 
 export interface SignInLink {
@@ -32,6 +34,8 @@ export const SIGN_IN_LINK_LIMITS = {
   urlLength: 2048,
   /** Shortest run of letters, digits, `-` and `_` that counts as a token. */
   tokenLength: 16,
+  /** Longest subject, in characters. A mail with a longer one offers no link. */
+  subjectCharacters: 1024,
   /** Longest HTML part and text part, in characters. A mail with a longer one offers no
    * link. */
   bodyCharacters: 512 * 1024,
@@ -138,6 +142,7 @@ export const SIGN_IN_ACTION_STEMS = [
   "解除",
   "取り消",
   "取消",
+  "連携",
 ] as const;
 /**
  * Identity stems: "this (was / wasn't / isn't) me", "not you", "was this you", "didn't",
@@ -171,6 +176,37 @@ export const SIGN_IN_IDENTITY_STEMS = [
   "ご自身",
   "あなたですか",
   "あなたでしょうか",
+  "thisisyou",
+  "itwasyou",
+  "wasthatyou",
+  "isthatyou",
+  "areyoutrying",
+  "あなたによる",
+  "お客様による",
+] as const;
+/**
+ * Cross-device stems: a link that approves a sign-in started on another device or
+ * browser can look exactly like a magic link, so these words anywhere in the subject or
+ * the mail's text refuse every link of the mail.
+ */
+export const SIGN_IN_CROSS_DEVICE_STEMS = [
+  "device",
+  "anotherbrowser",
+  "otherbrowser",
+  "newbrowser",
+  "approv",
+  "wasthisyou",
+  "isthisyou",
+  "thisisyou",
+  "itwasyou",
+  "wasthatyou",
+  "isthatyou",
+  "areyoutrying",
+  "デバイス",
+  "端末",
+  "承認",
+  "あなたによる",
+  "お客様による",
 ] as const;
 const ALL_STEMS = [...SIGN_IN_ACTION_STEMS, ...SIGN_IN_IDENTITY_STEMS];
 
@@ -230,7 +266,7 @@ const LEGACY_REFERENCE = new RegExp(
   "gu",
 );
 
-function excluded(value: string): boolean {
+function excluded(value: string, stems: readonly string[] = ALL_STEMS): boolean {
   if (BIDI_CONTROL.test(value)) return true;
   const forms = value.includes("&")
     ? [
@@ -242,7 +278,7 @@ function excluded(value: string): boolean {
     : [value];
   for (const form of forms) {
     const compacted = compact(form);
-    if (ALL_STEMS.some((stem) => compacted.includes(stem))) return true;
+    if (stems.some((stem) => compacted.includes(stem))) return true;
   }
   return false;
 }
@@ -294,9 +330,23 @@ interface Labels {
 type Verdict = SignInLink | "no" | "excluded";
 
 /** A label form of `pattern` whose `<name>` appears in the subject. */
+/** Words that make "Sign in to <word>" an action rather than a service name. */
+const NAME_VERBS = new Set(
+  "pay link connect transfer switch continue view approve confirm add accept manage change update verify finish complete authorize allow join send buy".split(
+    " ",
+  ),
+);
+
+/** A label form of `pattern` whose `<name>` appears in the subject as whole words and
+ * does not start with a verb ("Log in to pay"). */
 function named(form: string, pattern: RegExp, subject: string): boolean {
   const name = pattern.exec(form)?.[1];
-  return name !== undefined && name.length <= NAME_LENGTH && subject.includes(name);
+  if (name === undefined || name.length > NAME_LENGTH) return false;
+  if (NAME_VERBS.has(name.split(" ")[0]!)) return false;
+  const at = subject.indexOf(name);
+  if (at === -1) return false;
+  const edge = /[\p{L}\p{N}]/u;
+  return !edge.test(subject[at - 1] ?? "") && !edge.test(subject[at + name.length] ?? "");
 }
 
 function judge(url: URL, subject: string, labels: () => Labels | null): Verdict {
@@ -308,8 +358,8 @@ function judge(url: URL, subject: string, labels: () => Labels | null): Verdict 
   // Without a token the URL cannot be offered, nor share its key with one that can.
   const segments = url.pathname.split("/").map((segment) => percentDecodeRepeatedly(segment));
   if (!segments.some(hasToken) && ![...url.searchParams.values()].some(hasToken)) return "no";
-  // Labels and context are read for every spelling, offerable or not, so that an http
-  // or overlong spelling labelled "This wasn't me" refuses the URL too.
+  // Labels and context are read for every spelling with a token, offerable or not, so
+  // that an http or percent-encoded spelling labelled "This wasn't me" refuses the URL.
   const read = labels();
   if (read === null) return "excluded";
   const images = read.images.map((name) => percentDecodeRepeatedly(name));
@@ -356,11 +406,19 @@ export function extractSignInLinks(
   subject: string,
   body: { text: string | null; html: string | null },
 ): SignInLink[] {
+  if (subject.length > SIGN_IN_LINK_LIMITS.subjectCharacters) return [];
   const subjectForm = subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
   if (!SUBJECT.test(subjectForm)) return [];
   if (
     (body.html?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters ||
     (body.text?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters
+  )
+    return [];
+  // A mail about another device's sign-in offers no link.
+  if (
+    [subject, body.html === null ? "" : htmlText(body.html), body.text ?? ""].some((value) =>
+      excluded(value, SIGN_IN_CROSS_DEVICE_STEMS),
+    )
   )
     return [];
   const verdicts = new Map<string, { link: SignInLink | null; excluded: boolean }>();
@@ -369,7 +427,8 @@ export function extractSignInLinks(
   /** False once the mail has too many URL occurrences. */
   const consider = (href: string, labels: () => Labels | null): boolean => {
     const url = normalizeLinkUrl(href.trim());
-    if (!url) return true;
+    // Even fully percent-encoded, an offerable URL is under four times the length limit.
+    if (!url || url.href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return true;
     if (++examined > SIGN_IN_LINK_LIMITS.candidates) return false;
     const key = urlKey(url);
     const verdict = judge(url, subjectForm, labels);

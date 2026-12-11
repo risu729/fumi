@@ -68,7 +68,7 @@ describe("anchor text and text-line labels", () => {
       { href: "https://a.example.com/", labels: ["Sign in"] },
     ]);
   });
-  it("gives an anchor the text around it, its sentence and its image names", () => {
+  it("gives an anchor the text around it and its image names", () => {
     expect(
       [
         ...htmlAnchors(
@@ -156,7 +156,7 @@ describe("sign-in links (ADR 0014)", () => {
   ])("refuses %s", (_label, url) => {
     expect(html(`<a href="${url}">Sign in</a>`)).toEqual([]);
   });
-  it("needs a sign-in label or path segment besides the token", () => {
+  it("needs a sign-in label besides the token", () => {
     expect(html(`<a href="https://app.example.com/view/${token}">Open the app</a>`)).toEqual([]);
     // "Sign in" inside a longer label is not the whole phrase.
     expect(
@@ -249,7 +249,7 @@ describe("sign-in links (ADR 0014)", () => {
     "Open the app",
     "私ではありません",
     "はい、私です",
-  ])("refuses a sign-in path whose label is neither a sign-in phrase nor neutral: %j", (label) => {
+  ])("refuses a link whose label is neither a sign-in phrase nor neutral: %j", (label) => {
     expect(html(`<a href="https://app.example.com/login/${token}">${label}</a>`)).toEqual([]);
   });
   it.each([
@@ -464,6 +464,58 @@ describe("sign-in links (ADR 0014)", () => {
     const started = performance.now();
     extractSignInLinks("Sign in", { text: `${line}\n`.repeat(100), html: null });
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+  it.each([
+    "<p>Someone is trying to sign in to your Example account from a new device.</p><p>If this is you, tap the button to finish signing in on that device.</p><p><a href=L>Sign in</a></p>",
+    "<p>If it was you, continue below.</p><a href=L>Sign in</a>",
+    "<p>Was that you? <a href=L>Sign in</a></p>",
+    "<p>Are you trying to log in on another browser?</p><p><a href=L>Log in</a></p>",
+    "<p>別の端末でログインを完了するには、以下のボタンを押してください。</p><a href=L>ログイン</a>",
+    "<p>このログインがあなたによるものであれば、続けてください。</p><a href=L>ログイン</a>",
+    "<a href=L>Sign in</a><br><small>Clicking this approves the sign-in on that device.</small>",
+    `<p>Not you?</p><p>${"Location: Somewhere, Some Country. ".repeat(10)}</p><p>Device: Chrome</p><a href=L>Sign in</a>`,
+  ])("refuses every link of a mail about another device's sign-in: %s", (body) => {
+    expect(html(body.replaceAll("href=L", `href="https://app.example.com/l/${token}"`))).toEqual(
+      [],
+    );
+  });
+  it.each(["Approve sign-in request from a new device", "New sign-in to Example - was this you?"])(
+    "refuses every link of a mail whose subject is about another device's sign-in: %j",
+    (subject) => {
+      expect(
+        extractSignInLinks(subject, {
+          text: null,
+          html: `<a href="https://app.example.com/l/${token}">Sign in</a>`,
+        }),
+      ).toEqual([]);
+    },
+  );
+  it("refuses a text URL in a mail that names a device anywhere", () => {
+    const url = `https://app.example.com/l/${token}`;
+    expect(text(`Hello,\n\nSign in: ${url}\n\nThanks`)).toHaveLength(1);
+    expect(
+      text(
+        `If this wasn't you, tell us.\nDevice: Chrome on Windows\nLocation: Somewhere\nSign in: ${url}`,
+      ),
+    ).toEqual([]);
+  });
+  it.each([
+    ["Log in to pay", "Payment verification code"],
+    ["Log in to link", "Your login link"],
+    ["Sign in to Exam", "Sign in to Example"],
+    ["Log in to transfer funds", "Log in to transfer funds code"],
+  ])("does not read %j as a service name under the subject %j", (label, subject) => {
+    expect(
+      extractSignInLinks(subject, {
+        text: null,
+        html: `<a href="https://app.example.com/l/${token}">${label}</a>`,
+      }),
+    ).toEqual([]);
+  });
+  it("offers nothing in a mail with a subject over 1,024 characters", () => {
+    const body = { text: null, html: `<a href="https://app.example.com/l/${token}">Sign in</a>` };
+    expect(extractSignInLinks(`Sign in ${"x".repeat(1020)}`, body)).toEqual([]);
+    expect(extractSignInLinks(`Sign in ${"x".repeat(1000)}`, body)).toHaveLength(1);
   });
   it("refuses every stem of the link policy's action list in a path", () => {
     for (const stem of ACTION_STEMS)

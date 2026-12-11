@@ -166,7 +166,7 @@ code), and the 15-minute limits.
 
 ## Amendment 2026-12-11: a stricter sign-in link rule (agent)
 
-Not confirmed by the owner. Five independent reviews of the implementation found that
+Not confirmed by the owner. Six independent reviews of the implementation found that
 decision 6 as written offers destructive links, and that every rule that trusted a
 neutral label ("Click here", "Continue", `こちら`) together with a sign-in path segment
 could be fooled by ordinary layouts such as "Not you? Click here", an "approve this
@@ -179,10 +179,16 @@ implementation is stricter, always on the side of offering fewer links:
   link labelled only "Click here" is never offered.
 - The exclusion words (action and identity words, now also "was this you", protect,
   fraud, `ご自身`, `不正`, ...) refuse a link when they appear in its path and query
-  (tokens included), any label or image file name, or the text around it: 200
-  characters of visible text before a hyperlink and the rest of its block after it, or
-  the two lines before a text URL and the one after. This refuses a "Sign in" button
-  under "If you didn't request this, ignore this mail." too.
+  (tokens included), any label or image file name, or the text around it: 200 characters
+  of visible text before a hyperlink and up to 200 after it within its block, or the two
+  lines before a text URL and the one after. This refuses a "Sign in" button under "If
+  you didn't request this, ignore this mail." too.
+- A mail whose subject or text mentions a device, another browser, approving a
+  sign-in or "was this you" offers no link at all: a link that approves another
+  device's sign-in looks exactly like a magic link.
+- An owner granted `signIn` must open a link only for a sign-in it started itself on
+  that service a few minutes earlier. Wording rules lower the risk of an approval link
+  but cannot remove it.
 - A URL is offered only when no occurrence is excluded, under any spelling of its host,
   path and query. A URL that is also an HTML hyperlink qualifies by its hyperlinks only,
   but its text occurrences can still exclude it. A mail with a part over 512 KiB or

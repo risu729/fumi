@@ -23,23 +23,31 @@ stricter than decision 6 of the ADR as accepted; see its
 1. **Subject.** The subject (NFKC) has `sign in`, `sign-in`, `signin`, `log in`,
    `log-in`, `login`, `ログイン`, `サインイン`, `magic link`, `verification`, `認証`,
    `code` or `コード`. Otherwise the mail has no sign-in links.
-2. **Destination.** After normalization (userinfo and fragment dropped, as in
+2. **Not another device's sign-in.** A link that approves a sign-in started on another
+   device or browser looks exactly like a magic link: same label, same kind of path. So
+   no cross-device stem may appear in the subject, the visible text of the HTML part or
+   the text part (`SIGN_IN_CROSS_DEVICE_STEMS`: device, another, other or new browser,
+   approve, "was this you", "is this you", "this is you", "it was you", "was that you",
+   "is that you", "are you trying", `デバイス`, `端末`, `承認`, `あなたによる`,
+   `お客様による`), compared as in rule 6. Otherwise the mail has no sign-in links.
+3. **Destination.** After normalization (userinfo and fragment dropped, as in
    [link downloads](link-downloads.md)): `https:`, no port other than 443, a host that
    the link policy's `isBlockedHostname` accepts, and at most 2,048 characters.
-3. **Token.** A percent-decoded path segment or query value has a run of 16 or more
+4. **Token.** A percent-decoded path segment or query value has a run of 16 or more
    letters, digits, `-` and `_` with both letters and digits. A token only in the
    fragment is dropped with the fragment.
-4. **Sign-in label.** Each label is trimmed (NFKC, lowercase, and spaces, arrows,
+5. **Sign-in label.** Each label is trimmed (NFKC, lowercase, and spaces, arrows,
    dashes, colons, `!`, `.` and `。` removed from both ends). One label is exactly a
    sign-in phrase: `sign in`, `log in`, `sign in now`, `log in now`, `use this link`,
    `ログイン`, `サインイン`, `ログインする`, `サインインする`, `ログインはこちら`,
    `こちらからログイン`, or `sign in to <name>` and `log in to <name>` where the name is
-   one to four words of at most 41 characters that appear in the subject. Every other
-   label is a sign-in phrase too or neutral (`click here`, `here`, `continue`, `open`,
-   `link`, `こちら`, `ここをクリック`, a URL, `continue to <name>` with the name in the
-   subject, ...). A link labelled only "Click here", or an image without `alt`, is not
-   offered, whatever its path says.
-5. **No exclusion.** No exclusion stem appears in the whole path and query (tokens
+   one to four words of at most 41 characters that appear in the subject as whole words
+   and do not start with a verb such as `pay`, `link` or `transfer` ("Log in to pay").
+   Every other label is a sign-in phrase too or neutral (`click here`, `here`,
+   `continue`, `open`, `link`, `こちら`, `ここをクリック`, a URL, `continue to <name>`
+   with the name in the subject, ...). A link labelled only "Click here", or an image
+   without `alt`, is not offered, whatever its path says.
+6. **No exclusion.** No exclusion stem appears in the whole path and query (tokens
    included, percent-decoded up to four times), in any label or image file name inside
    the link, or in the text around it: for an HTML hyperlink the last 200 characters of
    visible text before it and up to 200 characters after it, to the next block element
@@ -68,16 +76,18 @@ stricter than decision 6 of the ADR as accepted; see its
      refuses it. That is a false refusal, on the safe side.
    - A random token spells a stem only rarely (about 0.1% of 32-character tokens); such
      a link is then not offered.
-6. **Occurrences.** A URL is offered when one of its occurrences passes rules 2 to 5
-   and none is excluded by rule 5. Rule 5 is applied to every occurrence with a token,
+7. **Occurrences.** A URL is offered when one of its occurrences passes rules 3 to 6
+   and none is excluded by rule 6. Rule 6 is applied to every occurrence with a token,
    offerable or not, and occurrences are matched by hostname without a trailing dot and
    percent-decoded, lowercased path (without trailing slashes) and query, whatever the
    scheme and port, so another spelling of an excluded URL is excluded too. A URL that
    appears as an HTML hyperlink qualifies by its hyperlinks only; its occurrences in the
    text part can still exclude it.
-7. **Limits.** At most three links, in the order they first appear (HTML hyperlinks
-   first, then the text part). A mail with a part over 512 KiB or more than 128 URL
-   occurrences has no sign-in links: what is left unread could exclude a URL.
+8. **Limits.** At most three links, in the order they first appear (HTML hyperlinks
+   first, then the text part). A mail with a subject over 1,024 characters, a part over
+   512 KiB or more than 128 URL occurrences has no sign-in links: what is left unread
+   could exclude a URL. A URL over 8,192 characters after normalization is skipped; even
+   fully percent-encoded, an offerable URL is shorter.
 
 The labels of an HTML hyperlink are the text of its `<a>` element (comments and the
 content of `script` and `style` left out), the `alt`, `aria-label`, `title` and `value`
@@ -96,6 +106,11 @@ rest of its own line ("Sign in: <URL>"); a label or context line over 4,096 char
 excludes it.
 
 The result is `{url, host}`, with `host` the URL's hostname without a trailing dot.
+
+These rules lower the risk; they cannot remove it. A service can word an approval mail
+in a way no list covers. So an owner granted `signIn` must open a link only for a
+sign-in that it started itself, on that service, a few minutes before the mail
+arrived, and must never open one for a mail it did not expect.
 
 Links come from mail only. An SMS sender is unauthenticated, so there is no domain to
 check a link against.

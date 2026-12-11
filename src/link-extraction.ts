@@ -325,7 +325,7 @@ function labelValues(attributes: Map<string, string>): string[] {
 }
 
 /** Each `<a>` and `<area>` start tag that has an `href`, in document order. */
-function* htmlLinkTags(html: string): Generator<LinkTag> {
+function* htmlLinkTags(html: string, withText = false): Generator<LinkTag> {
   // The text read so far, cut back now and then so that keeping it stays linear.
   let recent = "";
   for (const token of htmlTokens(html)) {
@@ -340,6 +340,7 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
           end: token.end,
         };
     }
+    if (!withText) continue;
     // Visible text only: references decoded and whitespace collapsed, so indentation and
     // `&nbsp;` spacers do not push words out of reach.
     let piece =
@@ -348,6 +349,15 @@ function* htmlLinkTags(html: string): Generator<LinkTag> {
     recent += piece;
     if (recent.length > RECENT_TEXT * 4) recent = recent.slice(-RECENT_TEXT);
   }
+}
+
+/** The visible text of an HTML part: tags read as spaces, comments and raw-text element
+ * content left out, character references decoded and whitespace collapsed. */
+export function htmlText(html: string): string {
+  let text = "";
+  for (const token of htmlTokens(html))
+    text += token.kind === "text" ? decodeAttributeValue(token.value) : " ";
+  return text.replace(/\s+/gu, " ");
 }
 
 function* htmlHrefs(html: string): Generator<string> {
@@ -361,7 +371,7 @@ const LABEL_WINDOW = 4096;
 const RECENT_TEXT = 1024;
 /** Characters of text kept before and after a hyperlink. */
 const CONTEXT_CHARACTERS = 200;
-// Elements that end a run of text a reader takes as one sentence.
+// Elements that end the run of text read after a hyperlink.
 const blockElements = new Set([
   "address",
   "article",
@@ -493,7 +503,7 @@ function anchorLabels(html: string, tag: LinkTag): HtmlAnchorLabels | null {
 
 /** Each `<a>` and `<area>` hyperlink of an HTML part, in document order. */
 export function* htmlAnchors(html: string): Generator<HtmlAnchor> {
-  for (const tag of htmlLinkTags(html))
+  for (const tag of htmlLinkTags(html, true))
     yield { href: tag.href, labels: () => anchorLabels(html, tag) };
 }
 
