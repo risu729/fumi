@@ -7,8 +7,9 @@ separately if needed (03:16 UTC: "verification codeはコピーできるよう�
 needs the server, examine that separately"). The design below was reviewed by an
 independent subagent against the code before it went to the owner, and the owner chose
 "推奨案で全部進める" ("go ahead with all the recommended options") on its four choices.
-The extractor is implemented; storage, the Workflow step, the backfill and the push are
-not yet. See [verification codes](../verification-codes.md).
+The extractor, the `mail_previews` storage, the Workflow step and the backfill are
+implemented; the push and the web client readers are not yet. See
+[verification codes](../verification-codes.md).
 
 Date: 2026-12-11
 

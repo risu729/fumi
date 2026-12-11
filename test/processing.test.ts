@@ -170,6 +170,7 @@ beforeEach(async () => {
   const objects = (await env.MAIL_ARCHIVE.list()).objects;
   if (objects.length) await env.MAIL_ARCHIVE.delete(objects.map((object) => object.key));
   await env.MAIL_CATALOG.batch([
+    env.MAIL_CATALOG.prepare("DELETE FROM mail_previews"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions"),
     env.MAIL_CATALOG.prepare("DELETE FROM processing_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM archive_sources"),
@@ -315,6 +316,15 @@ describe("mail processing Workflows in workerd", () => {
     await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
     await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
     await instance.waitForStatus("complete");
+    // The preview step keeps only its status in Workflow state; the text goes to D1.
+    expect(await instance.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
+      status: "built",
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT preview,code_value FROM mail_previews WHERE raw_key=?")
+        .bind(source.key)
+        .first(),
+    ).toEqual({ preview: "Body", code_value: null });
     expect(await instance.getOutput()).toEqual({
       status: "extracted",
       attachmentCount: 0,
@@ -741,8 +751,9 @@ describe("mail processing Workflows in workerd", () => {
     await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
     await instance.waitForStatus("complete");
     expect(await instance.getOutput()).toMatchObject({ status: "extracted" });
-    // The body text is the only derivative read; five retries would read it five more times.
-    expect(derived).toHaveLength(1);
+    // The body text is the only derivative read, once by the preview step and once by
+    // lexical indexing; retries would read it again.
+    expect(derived).toHaveLength(2);
     expect(await job(source.key)).toMatchObject({ state: "complete", failure_code: null });
     expect(
       await env.MAIL_CATALOG.prepare("SELECT status FROM mail_search_documents WHERE raw_key=?")

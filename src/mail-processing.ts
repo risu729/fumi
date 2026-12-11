@@ -13,11 +13,18 @@ import { extractArchiveMail } from "./mime-extraction.ts";
 import { dispatchRoutingSource } from "./routing-dispatch.ts";
 import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
+import { buildMailPreview } from "./mail-preview.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { ProcessingParams } from "./processing-jobs.ts";
 
 const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },
+  timeout: "1 minute",
+};
+// The preview step runs before a code push, so it retries briefly; the scheduled fill
+// builds what it leaves.
+const previewRetry: WorkflowStepConfig = {
+  retries: { limit: 2, delay: "5 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
 
@@ -128,6 +135,15 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       );
     } catch {
       console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
+    }
+    // The list preview and verification code (ADR 0011) come after routing, so a failure
+    // here cannot delay a notification. The step returns only its status.
+    try {
+      await step.do("extract-preview-v1", previewRetry, () =>
+        redacted(() => buildMailPreview(this.env, params.rawKey)),
+      );
+    } catch {
+      console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
     }
     // Lexical indexing owns a separate retry checkpoint and cannot fail MIME completion.
     // Conversion/semantic provider calls remain in their independently bounded repair paths.

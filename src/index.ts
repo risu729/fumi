@@ -12,6 +12,7 @@ import { reconcileSms } from "./sms-ingest.ts";
 import { deliverEvents } from "./event-delivery.ts";
 import { eventRuntime } from "./event-runtime.ts";
 import { repairContentSearch } from "./content-search.ts";
+import { repairMailPreviews } from "./mail-preview.ts";
 import { repairAttachmentConversions } from "./attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
 import { repairRoutingShadow } from "./routing-shadow-runtime.ts";
@@ -280,6 +281,13 @@ export default {
       console.log(JSON.stringify({ event: "attachment_conversion_repair", ...conversions }));
     } catch {
       console.error(JSON.stringify({ event: "attachment_conversion_repair", status: "deferred" }));
+      failed = true;
+    }
+    try {
+      const previews = await repairMailPreviews(env, Date.now(), true);
+      console.log(JSON.stringify({ event: "mail_preview_repair", ...previews }));
+    } catch {
+      console.error(JSON.stringify({ event: "mail_preview_repair", status: "deferred" }));
       failed = true;
     }
     try {
