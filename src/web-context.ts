@@ -179,19 +179,54 @@ export interface MailHandling {
 /**
  * Cloudflare's verdict on a live mail at receipt (docs/web-client.md, "Authentication"):
  * its `Authentication-Results` field, read fail-closed from the original. `found` is
- * false when the original holds none that passes the checks. `relayed`: Gmail forwarded
- * the mail to fumi, so the verdict is on that delivery. `properties` hold domains and
- * the DMARC policy only, lowercased.
+ * false when the original holds none that passes the checks. `properties` hold domains
+ * and the DMARC policy only, lowercased.
  */
 export interface MailAuth {
   found: boolean;
-  relayed: boolean;
   results: {
     method: "dkim" | "spf" | "dmarc" | "arc";
     result: string;
     properties: Record<string, string>;
   }[];
+  /**
+   * The server that handed the mail to Cloudflare: the address it connected from, its
+   * reverse DNS name and the name it gave itself (HELO, its own claim). Null when not
+   * found.
+   */
+  server: { ip: string; host: string | null; helo: string | null } | null;
 }
+
+/**
+ * Who sent a mail (docs/web-client.md, "Details"): the header fields, the SMTP envelope
+ * sender (`""` for a null one, as bounces have) and Cloudflare's record at receipt.
+ * `live`: fumi received the mail itself; the envelope and `auth` are null for imports,
+ * and `auth` also when the original cannot be read.
+ * `relayed`: Gmail forwarded the mail to fumi, so the envelope, the server and the
+ * verdict are of that delivery. Every text field but the verdict's codes is the sender's.
+ */
+export interface MailSender {
+  from: { name: string | null; address: string | null } | null;
+  replyTo: string[];
+  live: boolean;
+  envelopeFrom: string | null;
+  relayed: boolean;
+  auth: MailAuth | null;
+}
+
+/**
+ * The details a tap opens on a mail: its sender, and how fumi handled it (null without
+ * `mail:routing` and for mail no routing looked at). Read apart from the mail's page.
+ */
+export type MailDetailsResult =
+  | {
+      status: "ready";
+      sender: MailSender;
+      handling: MailHandling | null;
+      now: number;
+      timeZone: string;
+    }
+  | { status: "not_allowed" | "not_found" | "unavailable" };
 
 /** One mail as its page shows it. Every text field is the sender's, untrusted. */
 export interface MailPage {
@@ -205,10 +240,6 @@ export interface MailPage {
   subject: string | null;
   code: MailListRow["code"];
   outcome: MailOutcome | null;
-  /** Null without `mail:routing` and for mail no routing looked at. */
-  handling: MailHandling | null;
-  /** Null for mail that is not live (Gmail imports, mailbox exports) and a missing original. */
-  auth: MailAuth | null;
   /**
    * The body as text: the mail's text part, or its HTML part read as text (`from:
    * "html"`) when it has none. `truncated` when the part is longer than what was read.
@@ -350,6 +381,8 @@ export interface WebMail {
   ): Promise<MailListResult>;
   /** One mail by its `mail_<id>`, live or imported. */
   read(id: string): Promise<MailPageResult>;
+  /** The sender and handling details of one mail, read when a tap opens them. */
+  details(id: string): Promise<MailDetailsResult>;
   /** Live and imported mail that `query` finds (docs/web-client.md, "Search"). */
   search(query: string, page: string | null): Promise<MailSearchResult>;
   /** Sent mail, newest first: the `in:sent` search (docs/web-client.md, "Sent"). */

@@ -7,7 +7,7 @@ import X from "lucide-react/icons/x";
 import { useEffect, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
 import { Code, Glyph, Outcome, To } from "../mail-parts.tsx";
-import { Handling } from "../mail-handling.tsx";
+import { MailDetails, useMailDetails } from "../mail-details.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
 import { getMail } from "../mail.ts";
 import { Shell } from "../shell.tsx";
@@ -60,7 +60,13 @@ function MailPage() {
           </Link>
         </header>
         {loaded.status === "ready" ? (
-          <Mail mail={loaded.mail} now={loaded.now} timeZone={loaded.timeZone} />
+          // A new mail is a new page: no details of the one before stay open or loading.
+          <Mail
+            key={loaded.mail.id}
+            mail={loaded.mail}
+            now={loaded.now}
+            timeZone={loaded.timeZone}
+          />
         ) : (
           <main className="px-5 py-6 text-sm text-muted">
             {loaded.status === "not_allowed"
@@ -83,19 +89,29 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
   const first = mail.to[0];
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
+  // The details a tap on the sender or on the outcome opens over the page.
+  const details = useMailDetails(mail.id);
+  const sender = mail.from?.name ?? mail.from?.address ?? "Unknown sender";
   return (
     <main>
       <div className="border-b border-line px-5 py-4">
         <h1 className="text-xl font-semibold wrap-anywhere">{mail.subject || "(no subject)"}</h1>
-        <p className="mt-3 flex items-baseline justify-between gap-3">
-          <span className="min-w-0 wrap-anywhere">
-            <span className="text-[15px] font-semibold">
-              {mail.from?.name ?? mail.from?.address ?? "Unknown sender"}
+        <p className="mt-2 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            title="About the sender"
+            onClick={() => details.show("sender")}
+            className="-ml-2 flex min-h-11 min-w-11 items-center rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
+          >
+            <span>
+              <span className="sr-only">About the sender </span>
+              <span className="text-[15px] font-semibold">{sender}</span>
+              {mail.from?.name && mail.from.address ? (
+                <span className="text-sm text-muted">{` ${mail.from.address}`}</span>
+              ) : null}
             </span>
-            {mail.from?.name && mail.from.address ? (
-              <span className="text-sm text-muted">{` ${mail.from.address}`}</span>
-            ) : null}
-          </span>
+          </button>
           {received && mail.receivedAt ? (
             <time
               dateTime={mail.receivedAt}
@@ -107,8 +123,19 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
         </p>
         {mail.code ? <Code code={mail.code} /> : null}
         {mail.outcome || first !== undefined ? (
-          <p className="mt-1 flex gap-3 text-[13px] text-muted">
-            {mail.outcome ? <Outcome outcome={mail.outcome} /> : null}
+          <p className="flex items-center gap-3 text-[13px] text-muted">
+            {mail.outcome ? (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                title="How fumi handled it"
+                onClick={() => details.show("handling")}
+                className="-ml-2 flex min-h-11 min-w-11 items-center rounded-lg px-2 text-left hover:bg-hover"
+              >
+                <span className="sr-only">How fumi handled it: </span>
+                <Outcome outcome={mail.outcome} />
+              </button>
+            ) : null}
             {first === undefined ? null : (
               <To address={first} others={mail.to.length - 1 + mail.cc.length} />
             )}
@@ -125,14 +152,26 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           </button>
         ) : null}
       </div>
-      {mail.handling || mail.auth ? (
-        <Handling handling={mail.handling} auth={mail.auth} now={now} timeZone={timeZone} />
-      ) : null}
       {mail.html && !asText ? <MailFrame id={mail.id} /> : <Body body={mail.body} />}
       {mail.attachments.length > 0 ? (
         // A new mail starts with its own tiles and frees the PDFs of the one before.
         <Attachments key={mail.id} files={mail.attachments} />
       ) : null}
+      <MailDetails
+        state={details}
+        heading={{
+          sender: {
+            title: sender,
+            label: "About the sender",
+            sub: mail.from?.name ? mail.from.address : null,
+          },
+          handling: {
+            title: "How fumi handled it",
+            label: "How fumi handled it",
+            sub: mail.outcome ? <Outcome outcome={mail.outcome} /> : null,
+          },
+        }}
+      />
     </main>
   );
 }

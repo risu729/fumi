@@ -357,19 +357,21 @@ describe("mail handling", () => {
     expect(await readMailHandling(env, reader, "mail_synthetic-scoped")).toBeNull();
     expect(await readMailHandling(env, owner, "mail_synthetic-unrouted")).toBeNull();
     expect(await readMailHandling(env, owner, "mail_synthetic-missing")).toBeNull();
-    // The page carries it only for a principal with the scope; the rule body stays
+    // The details carry it only for a principal with the scope; the rule body stays
     // behind it.
     const page = async (principal: MailPrincipal) => {
-      const result = await webMail(env, principal, "UTC", () => now).read("mail_synthetic-scoped");
+      const result = await webMail(env, principal, "UTC", () => now).details(
+        "mail_synthetic-scoped",
+      );
       if (result.status !== "ready") throw new Error(result.status);
-      return result.mail.handling;
+      return result.handling;
     };
     expect(await page(reader)).toBeNull();
     expect(JSON.stringify(await page(reader))).not.toContain(SECRET);
     expect((await page(owner))?.rule?.match).toContain(SECRET);
   });
 
-  it("leaves the page whole when the evidence cannot be read", async () => {
+  it("leaves the details whole when the evidence cannot be read", async () => {
     await insertMail(env.MAIL_CATALOG, "synthetic-outage");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const broken = {
@@ -382,8 +384,12 @@ describe("mail handling", () => {
       },
     } as unknown as typeof env;
     expect(await readMailHandling(broken, owner, "mail_synthetic-outage")).toBeNull();
-    const result = await webMail(broken, owner, "UTC", () => now).read("mail_synthetic-outage");
-    expect(result).toMatchObject({ status: "ready", mail: { handling: null } });
+    const result = await webMail(broken, owner, "UTC", () => now).details("mail_synthetic-outage");
+    expect(result).toMatchObject({
+      status: "ready",
+      sender: { from: { address: "sender@example.invalid" } },
+      handling: null,
+    });
     expect(error).toHaveBeenCalledWith(
       JSON.stringify({ event: "web_mail_handling_failed", error: "Error" }),
     );
