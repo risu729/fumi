@@ -14,7 +14,7 @@ import { readMailSignInCandidates, signInLinkView } from "../src/sign-in-link-vi
 // Synthetic live mail only.
 const RECEIVED = Date.UTC(2026, 11, 11, 3);
 const MINUTE = 60_000;
-const token = "a1b2c3d4e5f6a7b8c9d0e1f2";
+const token = "a1".repeat(10);
 const url = `https://app.example.com/login/${token}`;
 const recipient = "owner@example.test";
 const verified = async (): Promise<DomainCheck> => ({ domain: "example.com", temporary: false });
