@@ -11,6 +11,9 @@
   --accent: light-dark(#1d5fd0, #8ab4f8);
   --good: light-dark(#0f766e, #5eead4);
   --bad: light-dark(#c62828, #f28b82);
+  /* The ground behind framed lists, and the colour of held mail. */
+  --page: light-dark(#f1f3f5, #0b0d0f);
+  --warn: light-dark(#a15c07, #f0b65a);
 }
 
 @theme inline {
@@ -22,6 +25,8 @@
   --color-accent: var(--accent);
   --color-good: var(--good);
   --color-bad: var(--bad);
+  --color-page: var(--page);
+  --color-warn: var(--warn);
   --font-sans: system-ui, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
 }
 
@@ -34,4 +39,10 @@ html {
 body {
   background: var(--surface);
   color: var(--text);
+}
+
+/* Pull to update (web/routes/index.tsx): the page's own gesture in place of the
+   browser's pull-to-reload. */
+html:has([data-pull]) {
+  overscroll-behavior-y: contain;
 }

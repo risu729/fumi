@@ -48,7 +48,7 @@ function Search() {
   return (
     <Shell>
       <div className="mx-auto max-w-3xl">
-        <header className="sticky top-0 flex items-center gap-2 border-b border-line bg-surface px-3 py-3">
+        <header className="sticky top-0 z-[2] flex items-center gap-2 border-b border-line bg-surface px-3 py-3">
           <Link
             to="/"
             className="rounded p-2 text-muted hover:bg-hover"

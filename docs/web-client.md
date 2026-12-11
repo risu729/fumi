@@ -183,18 +183,52 @@ A row, as the server function returns it:
   "This part of the list is no longer available." with a link to the newest page; a
   `before` that is not text (`?before=123`) is ignored. A position written by hand
   lists the mail older than it, which the same sign-in can read anyway.
+- **Layout.** The owner chose a dense, framed list on 2026-12-11 at 16:23 UTC (design D
+  on the design canvas: "いいと思う、これで", after "カードすぎて密度が下がっている" at
+  16:16 UTC) and its top on 2026-12-11 at 16:25 UTC (design E: no "Mail" heading, a
+  search box across the full width, "Not notified" not shown by default, filters shared
+  with the search, From and To suggestions while typing, an SMS filter). The rows lie in
+  one bordered panel on a grey ground with hairlines between them. The top of the screen
+  is the app's icon (the mizuhiki knot, at the left, as the owner asked on 2026-12-11 at
+  17:34 UTC: "アイコンを左上か右上に入れよう") and the search box, a `GET` form to
+  `/search`, and under it "Updated 12 s ago" with a
+  refresh icon that turns while a read runs; it counts in the browser ("12 s", then "4
+  min", then the clock time after an hour), and the Worker writes the clock time of its
+  read ("Updated 16:32"). The icon is also a 44 px button, "Update now", for a keyboard
+  and a screen reader, which have no pull; after a failed read it is "Reload the page",
+  which loads the page anew so that an ended sign-in goes through Access again. Only
+  "Could not update" is read out, not the count nor each read. The owner asked on
+  2026-12-11 at 16:02 UTC for no "Search" and "Refresh" words and icons in place of
+  "Loading…": an end of the list that is being read shows a turning icon, with its words
+  kept for a screen reader. Sent is a place of the app beside Mail and Settings. The
+  filters, the From and To suggestions and SMS rows are later changes.
 - **Failures.** When the Worker cannot read the list, the screen says "Mail could not be
-  loaded. Refresh to try again." and the log has `web_mail_list_failed` with the error's
-  name. The error itself is not thrown to the screen: its message would be sent to the
-  browser, and a catalog or parsing error can quote what it read.
+  loaded." with a "Try again" link that loads the page anew, and the log has
+  `web_mail_list_failed` with the error's name. The error itself is not thrown to the
+  screen: its message would be sent to the browser, and a catalog or parsing error can
+  quote what it read.
 - **Refreshing.** Once the rows reach the newest mail, the list reads its newest page
-  again once a minute while it is on screen and when the window comes back to the front.
-  That page is the truth for the rows it spans: new mail comes on top, mail that left
-  the list (deleted, or notified in "Not notified") leaves, and rows below it stay. When
-  that read fails (offline, or the sign-in ended), the rows stay as they are, "updated"
-  keeps the time of the last read, and the next turn tries again. "Refresh" runs the
-  loader: when its call fails, the page shows "The page could not be loaded." with "Try
-  again", which loads the address anew, so an ended sign-in goes through Access again.
+  again while it is on screen and when the window comes back to the front: 5 s after the
+  end of the last read while the newest row arrived less than a minute ago, else a
+  minute after it, and a minute while reads fail. A new mail's preview, code and outcome
+  follow it by about 20 s (median 21 s, measured on live mail), and the owner chose the
+  faster turn on 2026-12-11 at 16:38 UTC ("Dは実装していいよ", proposal D of the
+  pipeline latency thread). It is decided by the newest row's time, not by empty fields,
+  which are empty for other reasons too. That page is the truth for the rows it spans:
+  new mail comes on top, mail that left the list (deleted, or notified in "Not
+  notified") leaves, and rows below it stay. When that read fails (offline, or the
+  sign-in ended), the rows stay as they are, the line under the search box says "Could
+  not update · Updated 3 min ago", and the next turn tries again.
+- **Pull to update.** The list pulled down at its top reads the newest page again, as
+  the owner asked on 2026-12-11 at 16:02 UTC (no Refresh button, and not the browser's
+  reload); the small icon button beside "Updated" is there for a keyboard and a screen
+  reader. A finger pulls it at half its own way, and letting go past
+  72 px reads, and a cancelled touch reads nothing; a wheel or touchpad turned up at the
+  top reads once it has gone the same way, only when the turn started at the top (a
+  fling that reaches the top reads nothing) and not with Ctrl (a pinch).
+  `overscroll-behavior-y: contain` on the page (`web/app.css`) keeps the browser's own
+  pull-to-reload from running. A list opened at an older position reads its newer rows
+  instead.
 - **Times.** A row shows the time of day for today, the day for this year and the day
   with its year before that, in the time zone Cloudflare derives from the request's IP
   address (`request.cf.timezone`, UTC without it). The Worker sends that zone and its
@@ -206,21 +240,28 @@ A row, as the server function returns it:
   [mail page](#mail-page), and its `::after` covers the whole row, so a click anywhere
   on the row opens the mail, except on the copy button. With a mouse the icons lie above
   the link for their tooltips, and a click on one follows the link (`Glyph` in
-  `web/mail-parts.tsx`), so no spot of a row is dead. The header's Search and Refresh
-  and the "All" and "Not notified" pills are each a target of at least 44 px: the pills
-  are drawn 32 px tall and their `::after` reaches 8 px above and below the inside of
-  their border, a target of 46 px.
+  `web/mail-parts.tsx`), so no spot of a row is dead. The search box is 44 px tall. A
+  code's copy chip is drawn 28 px tall and its `::after` reaches 8 px above and below,
+  a target of 44 px; the "Not notified" chip, drawn 32 px tall, is a target of 48 px.
 - **Not yet.** The date range and To address filters are later roadmap items.
 
 ### Outcome
 
-The last line of a row says what fumi did with the mail's notification, before the To
-address: "Notified security · rule Device sign-in", "Not notified model policy
-exclusion", "Handled by synthetic-owner", "Held body not supported". The owner asked
-for it on seeing the first list without it (2026-12-11 08:49 UTC: "え、どう対応されたか
-わかんないじゃん").
+A row says what fumi did with the mail's notification: an icon of the result at its
+left, in the result's colour (accent for notified and handled, amber for held, red for
+failed, grey otherwise), and why at the start of the last line in the same colour,
+before the preview: "security · Verification code: …", "policy exclusion · …",
+"synthetic-owner", "body not supported · …". Why is the owner plugin, else the category,
+else the deciding rule's label or its ID in words ("synthetic shop receipts"; "Rule"
+when the ID was not kept), else the classifier's reason ("Classifier" without one) or
+the job's code in words. The owner asked for the outcome on seeing the first list
+without it (2026-12-11 08:49 UTC: "え、 どう対応されたかわかんないじゃん"), and on
+2026-12-11 at 16:05 UTC for no policy IDs on the list and the details behind a tap; a
+rule's readable label (owner, 2026-12-11 16:15 UTC) takes the place of its ID when it
+has one. The recipient is on the mail page, not on the row. The mail page keeps the full
+line described below.
 
-Some of its words are icons (`Glyph` in `web/mail-list.tsx`). The owner asked for that
+Some of its words are icons (`Glyph` in `web/mail-parts.tsx`). The owner asked for that
 on seeing the line in words (2026-12-11 09:54 UTC: "アイコンとかちゃんと使って、見やすい
 デザインにして。アイコンが中心ではなく、文字の代わりに一部アイコンを使うような", icons
 in place of some of the words, not a screen built of icons). Each icon keeps its word
@@ -233,7 +274,7 @@ category is the line's one word in the text colour.
 | Word | Icon (lucide) |
 | --- | --- |
 | "Notified" | `bell`, in the accent colour |
-| "Not notified" | `bell-off`; also on the "Not notified" link above the rows |
+| "Not notified" | `bell-off`; also on the "Not notified" chip above the rows |
 | "Handled by" | `user-check`, in the accent colour |
 | "Held" | `circle-pause` |
 | "Pending" | `clock` |
@@ -295,12 +336,14 @@ is restated only on the next routing pass.
 
 ### Not notified
 
-Two links above the rows choose what is listed: "All" (`/`) and "Not notified"
-(`/?show=not-notified`). "Not notified" leaves out the mail whose `action` lane is
-`accepted` or `handled` and the mail an owner lane `handled`: the first two rows of the
-table above, read by the same query (`notNotified` of `listLiveMail`), so no row it
-lists says "Notified" or "Handled by". Everything else stays: ignored, held, pending and
-failed mail, and mail without an outcome.
+`/?show=not-notified` lists the mail nobody was told about; a chip above its rows, "Not
+notified" with a cross, leads back to `/`. The full list shows no such chip: the owner
+asked for "Not notified" not to be shown by default (2026-12-11 16:25 UTC), and the
+filters that will choose it are a later change. It leaves out the mail whose `action`
+lane is `accepted` or `handled` and the mail an owner lane `handled`: the first two rows
+of the table above, read by the same query (`notNotified` of `listLiveMail`), so no row
+it lists says "Notified" or "Handled by". Everything else stays: ignored, held, pending
+and failed mail, and mail without an outcome.
 
 - **Address.** `show` is kept by "Older mail", "Newest mail" and the once-a-minute read.
   Any other value of `show` lists all mail. The server function takes it as
@@ -318,12 +361,12 @@ failed mail, and mail without an outcome.
 
 `/search?q=<text>` (`web/routes/search.tsx`, `search` in `src/web-mail.ts`) finds live
 and imported mail. The owner chose it to be the MCP tools' search, words in bodies and
-the `from:`, `subject:` and other operators alike (2026-12-11 15:02 UTC). The list's
-header links to it. The box is a `GET` form to the same address, so a search also works
-before the page's script runs; the script then moves within the app. The router reads
-the other values of an address as JSON where it can; `q` is read and written as the text
-it is (`web/search-params.ts`), so `?q=12345678901234567890` and `?q="subject:x y"` stay
-as typed.
+the `from:`, `subject:` and other operators alike (2026-12-11 15:02 UTC). The search box
+at the top of the list sends its words to it. The box is a `GET` form to the same
+address, so a search also works before the page's script runs; the script then moves
+within the app. The router reads the other values of an address as JSON where it can;
+`q` is read and written as the text it is (`web/search-params.ts`), so
+`?q=12345678901234567890` and `?q="subject:x y"` stay as typed.
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
   with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:` or `in:` and has a value
@@ -1016,29 +1059,29 @@ those sizes; nothing in the build generates them.
 - `test/web-app.test.ts` (in `mise run test`) renders the screens inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
   escaping of the identity text and of a mail's sender, subject, recipient, preview and
-  code, one copy button for each mail with a code, the outcome line's words, which icon
-  stands for each word and which words stay on screen, which of "All" and "Not notified"
-  is marked as shown, the link of each row to its mail page, the copy button lying above
-  the row's link, the mail page's escaping, time, its sender's folded details button and
-  that the outcome line and the addresses are not on the page until it is tapped,
-  attachments and their download links, frame for HTML and "Text only" button, and
-  marked place, and its answers for no such mail, no scope and a failed read, the mail
-  HTML route (its headers, the cleaned body, `HEAD`, the refused `Sec-Fetch-*`
-  combinations, methods, scope and sign-in, IDs that name no mail or no HTML, encoded
-  spellings, and the text it sends when the cleaner fails), cache headers, the server
-  function's header checks, also under encoded spellings of its path, and no redirect to
-  another host; the image route (the frame naming an image by its key only, the image
-  fetched by the Worker, `HEAD`, refused `Sec-Fetch-*` combinations, method, scope,
-  sign-in, and 404 for a tracker's key, an address the mail does not name, another mail,
-  an encoded path and the address in a query); and the attached-image route (the frame
-  naming the part by its index, its headers, `HEAD`, a part declared as another image
-  type served as its own, refused `Sec-Fetch-*` combinations, method, scope, sign-in,
-  and 404 for bytes that are no image, a part without `Content-ID`, an unknown part, a
-  mail that does not exist and an encoded path); and the download route (the page's
-  links, the bytes and headers, a file without a name, `HEAD`, refused `Sec-Fetch-*`
-  combinations, the `303` for a link followed from elsewhere, method, scope, sign-in,
-  and 404 for a body text part, an unknown part, `00`, a mail that does not exist and an
-  encoded path).
+  code, one copy button for each mail with a code, each row's result icon, colour and
+  reason, which icon stands for each word, the search box and "Updated" line at the top,
+  the "Not notified" chip only on the narrowed list, the link of each row to its mail
+  page, the copy button lying above the row's link, the mail page's escaping, time, its
+  sender's folded details button and that the outcome line and the addresses are not on
+  the page until it is tapped, attachments and their download links, frame for HTML and
+  "Text only" button, and marked place, and its answers for no such mail, no scope and a
+  failed read, the mail HTML route (its headers, the cleaned body, `HEAD`, the refused
+  `Sec-Fetch-*` combinations, methods, scope and sign-in, IDs that name no mail or no
+  HTML, encoded spellings, and the text it sends when the cleaner fails), cache headers,
+  the server function's header checks, also under encoded spellings of its path, and no
+  redirect to another host; the image route (the frame naming an image by its key only,
+  the image fetched by the Worker, `HEAD`, refused `Sec-Fetch-*` combinations, method,
+  scope, sign-in, and 404 for a tracker's key, an address the mail does not name,
+  another mail, an encoded path and the address in a query); and the attached-image
+  route (the frame naming the part by its index, its headers, `HEAD`, a part declared as
+  another image type served as its own, refused `Sec-Fetch-*` combinations, method,
+  scope, sign-in, and 404 for bytes that are no image, a part without `Content-ID`, an
+  unknown part, a mail that does not exist and an encoded path); and the download route
+  (the page's links, the bytes and headers, a file without a name, `HEAD`, refused
+  `Sec-Fetch-*` combinations, the `303` for a link followed from elsewhere, method,
+  scope, sign-in, and 404 for a body text part, an unknown part, `00`, a mail that does
+  not exist and an encoded path).
 - `test/mail-download.test.ts` checks the saved file's name (separators, controls,
   direction marks, lone surrogates, joiners, leading dots, empty names, the length in
   bytes, the extension, and the longest name the extractor keeps), its
@@ -1111,41 +1154,43 @@ those sizes; nothing in the build generates them.
   900, light and dark, and writes screenshots to `.cloudflare/screens/`. Chromium
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50 rows
-  of 57, the outcome line of nine rows and the words that stay on screen, that the copy
-  button puts the code on the clipboard and says so, that each header control is a 44 px
+  of 57, the result and reason of nine rows and that the icons' words are for a screen
+  reader, a pull at the top by a wheel and by a finger reading the list again, that the
+  copy button puts the code on the clipboard and says so, that the search box is a 44 px
   target, the "Not notified" list (its first rows, its older rows read by scrolling,
-  still narrowed, and back to "All"), older rows read by scrolling to the end of all 57,
-  a mail opened far down and the return by the back arrow and by the browser's Back to
-  the same rows at the same place, a list opened at an older position reading newer rows
-  above without moving the rows on screen, a `before` that is not text, that mail
-  arriving while the list is open shows on top when the window comes back to the front
-  and leaves again, that the rows stay when that read fails, and the message and "Try
-  again" when "Refresh" fails. On search it checks the list's link to it, the hint of an
-  empty search, a search typed in the box (its address, two rows of live and imported
-  mail, the marked words, the "Imported" icon, the marked place), Japanese words, a
-  search of headers alone, a search that is too short, and results rendered from the
-  address alone opening their mail. On the mail page it checks that a click on a row's
-  last line opens it, that only the subject, the sender's name, the time and the code
-  show until the sender is tapped, the details it opens in place (To, sender,
-  Cloudflare's verdict, the rule's label, classifier, notification and job, no policy
-  hash) and folds again without a second read, the body, the copy button, the marked
-  place, the back arrow, a mail in HTML only (its frame, fitted to the mail's height,
-  its link opening outside the frame, its logo loaded through fumi from a stand-in image
-  host, its attached stamp image (`cid:`) drawn from the mail, its tracking image gone
-  and never asked for, the title and the page variable its script would have changed,
-  "Text only" and back, its Cc address in the details, its attachments, and a tap on one
-  saving it under its Japanese name with its bytes while the page stays), a reload, an
-  ID that names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
-  attribute the browser parses in the frame is on the allow-list, its only links are the
-  allowed ones, its images come only from `data:`, fumi's image route or its attached
-  raster part (not its SVG part), nothing in it runs, the Worker asked for exactly its
-  ten public remote images and none of its tracking ones, and its only reported problems
-  are the policy's refusals of its style sheet's remote image. On the settings screen it
-  checks that a device stored meanwhile shows when the screen is opened again, that the
-  test button then reaches the push service's stand-in, and that an action updates the
-  count. Nothing in `mise run ci` covers the checks of this paragraph. The task fails on
-  a script error, a policy violation, a failed request or sideways scrolling. It is not
-  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
+  still narrowed, and back to all mail by its chip), older rows read by scrolling to the
+  end of all 57, a mail opened far down and the return by the back arrow and by the
+  browser's Back to the same rows at the same place, a list opened at an older position
+  reading newer rows above without moving the rows on screen, a `before` that is not
+  text, that mail arriving while the list is open shows on top when the window comes
+  back to the front and leaves again, that the rows stay when that read fails, and
+  "Could not update" when a pull fails and its end at the next pull. On search it checks
+  the list's search box leading to it, the hint of an empty search, a search typed in
+  the box (its address, two rows of live and imported mail, the marked words, the
+  "Imported" icon, the marked place), Japanese words, a search of headers alone, a
+  search that is too short, and results rendered from the address alone opening their
+  mail. On the mail page it checks that a click below a row's icon opens it, that only
+  the subject, the sender's name, the time and the code show until the sender is tapped,
+  the details it opens in place (To, sender, Cloudflare's verdict, the rule's label,
+  classifier, notification and job, no policy hash) and folds again without a second
+  read, the body, the copy button, the marked place, the back arrow, a mail in HTML only
+  (its frame, fitted to the mail's height, its link opening outside the frame, its logo
+  loaded through fumi from a stand-in image host, its attached stamp image (`cid:`)
+  drawn from the mail, its tracking image gone and never asked for, the title and the
+  page variable its script would have changed, "Text only" and back, its Cc address in
+  the details, its attachments, and a tap on one saving it under its Japanese name with
+  its bytes while the page stays), a reload, an ID that names no mail, and a hostile
+  mail (`test/hostile-mail.mjs`): every element and attribute the browser parses in the
+  frame is on the allow-list, its only links are the allowed ones, its images come only
+  from `data:`, fumi's image route or its attached raster part (not its SVG part),
+  nothing in it runs, the Worker asked for exactly its ten public remote images and none
+  of its tracking ones, and its only reported problems are the policy's refusals of its
+  style sheet's remote image. On the settings screen it checks that a device stored
+  meanwhile shows when the screen is opened again, that the test button then reaches the
+  push service's stand-in, and that an action updates the count. Nothing in
+  `mise run ci` covers the checks of this paragraph. The task fails on a script error, a
+  policy violation, a failed request or sideways scrolling. It is not part of
+  `mise run ci`: it needs a Chromium (`playwright install chromium`, or
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and

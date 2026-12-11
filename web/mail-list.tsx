@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
-import { Code, Glyph, Outcome, To } from "./mail-parts.tsx";
+import { Code, Glyph, RESULTS, TONES, reasonOf } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
 
 /** A row of the list, or of search results with what the search found in it. */
@@ -41,23 +41,47 @@ export function Marked({ text, words }: { text: string; words: string | null }) 
 }
 
 /**
- * One mail. Every text here is the sender's: React writes it as text only. The
- * sender, subject and preview are the link to the mail's page, and the link covers the
- * whole row (its `::after`), so a click on the row opens the mail, except on the copy
- * button. With a mouse the icons lie above it for their tooltips, and a click on one
- * follows the link (`Glyph`).
+ * One mail, as a line of the framed list the owner chose (design D, 2026-12-11 16:23
+ * UTC): the icon of how fumi handled it on the left, then the sender, the time, the
+ * subject with the code's copy chip, and a line that starts with why in the result's
+ * colour and goes on with the preview. Every text here is the sender's: React writes it
+ * as text only. The link covers the whole row (its `::after`), so a click on the row
+ * opens the mail, except on the copy chip. With a mouse the icons lie above it for
+ * their tooltips, and a click on one follows the link (`Glyph`).
  */
 function Row(props: { mail: Row; words: string | null; now: number; timeZone: string }) {
   const { mail } = props;
   const received = receivedTime(mail.receivedAt, props.now, props.timeZone);
+  const outcome = mail.outcome;
+  const result = outcome ? RESULTS[outcome.result] : null;
+  const reason = outcome ? reasonOf(outcome) : null;
+  const tone = outcome ? TONES[outcome.result] : "text-muted";
   return (
-    <li data-mail={mail.id} className="relative border-b border-line px-5 py-3.5 hover:bg-hover">
+    <li
+      data-mail={mail.id}
+      className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 border-b border-line py-2 pr-3 pl-2 last:border-b-0 hover:bg-hover"
+    >
+      <span className={`flex justify-center pt-0.5 ${tone}`}>
+        {result ? (
+          <Glyph
+            // Above the link's cover, so a mouse reaches it for its tooltip.
+            className="pointer-fine:z-[1]"
+            icon={result.icon}
+            // Why, in words, when the line below shows where a search found its words
+            // in place of the reason.
+            word={reason && mail.excerpt ? `${result.word} · ${reason}` : result.word}
+            size={17}
+          />
+        ) : mail.imported ? (
+          <Glyph icon={Archive} word="Imported" size={17} className="pointer-fine:z-[1]" />
+        ) : null}
+      </span>
       <Link
         to="/m/$id"
         params={{ id: mail.id }}
-        className="block after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent"
+        className="block min-w-0 after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent"
       >
-        <span className="flex items-baseline justify-between gap-3">
+        <span className="flex items-center gap-1.5">
           <span className="truncate text-[15px] font-semibold">
             {mail.from ?? "Unknown sender"}
           </span>
@@ -65,9 +89,10 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
             // Beside the time, as mail apps show it; the number is for a screen reader.
             <span
               title={mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
-              className="ml-auto shrink-0 self-center text-muted"
+              className="ml-auto flex shrink-0 items-center gap-px text-xs text-muted"
             >
               <Paperclip aria-hidden="true" size={14} strokeWidth={1.8} />
+              <span aria-hidden="true">{mail.files > 1 ? mail.files : ""}</span>
               <span className="sr-only">
                 {mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
               </span>
@@ -77,29 +102,33 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
             <time
               dateTime={mail.receivedAt}
               title={received.full}
-              className="shrink-0 text-[13px] text-muted tabular-nums"
+              className={`${mail.files > 0 ? "" : "ml-auto "}shrink-0 text-[13px] text-muted tabular-nums`}
             >
               {received.short}
             </time>
           ) : null}
         </span>
-        <span className="block truncate">{mail.subject || "(no subject)"}</span>
+        {/* Room on the right for the code's chip, which lies over the row's link. */}
+        <span className={`block truncate ${mail.code ? "pr-36" : ""}`}>
+          {mail.subject || "(no subject)"}
+        </span>
         {mail.excerpt ? (
           // Where the words were found, in place of the first characters of the body.
           <span className="line-clamp-2 text-sm text-muted">
             <Marked text={mail.excerpt.replace(/\s+/g, " ")} words={props.words} />
           </span>
-        ) : mail.preview ? (
-          <span className="block truncate text-sm text-muted">{mail.preview}</span>
+        ) : reason || mail.preview ? (
+          <span className="block truncate text-sm text-muted">
+            {reason ? <span className={`font-medium ${tone}`}>{reason}</span> : null}
+            {reason && mail.preview ? " · " : null}
+            {mail.preview}
+          </span>
         ) : null}
       </Link>
-      {mail.code ? <Code code={mail.code} /> : null}
-      {mail.outcome || mail.to || mail.imported ? (
-        <p className="mt-1 flex gap-3 text-[13px] text-muted">
-          {mail.imported ? <Glyph icon={Archive} word="Imported" alone /> : null}
-          {mail.outcome ? <Outcome outcome={mail.outcome} /> : null}
-          {mail.to ? <To address={mail.to.address} others={mail.to.others} /> : null}
-        </p>
+      {mail.code ? (
+        <span className="absolute top-[30px] right-3">
+          <Code code={mail.code} small />
+        </span>
       ) : null}
     </li>
   );
@@ -116,7 +145,9 @@ export function MailList(props: {
   if (props.rows.length === 0)
     return <p className="px-5 py-6 text-sm text-muted">{props.empty ?? "No mail."}</p>;
   return (
-    <ul>
+    // One framed panel of lines: denser than a card for each mail (owner, 16:16 UTC).
+    // `isolate`: the icons lifted above the rows' links stay below a sticky header.
+    <ul className="isolate mx-2 overflow-hidden rounded-xl border border-line bg-surface">
       {props.rows.map((mail) => (
         <Row
           key={mail.id}

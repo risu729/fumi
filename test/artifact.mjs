@@ -604,11 +604,10 @@ try {
   for (const shown of [
     "Synthetic Sender",
     "Synthetic &lt;b&gt;subject&lt;/b&gt;",
-    // The outcome: the result and "model" as icons, each with its word.
-    '<span class="sr-only">Not notified</span></span> <span title="model" class="pointer-fine:relative pointer-fine:in-[li]:cursor-pointer">',
-    '<span class="sr-only">model</span></span> policy exclusion</span>',
-    "Synthetic preview text.",
-    "service@example.invalid",
+    // The outcome: the result as an icon with its word, and why before the preview.
+    '<span title="Not notified" class="pointer-fine:relative pointer-fine:in-[li]:cursor-pointer pointer-fine:z-[1]">',
+    '<span class="sr-only">Not notified</span>',
+    '<span class="font-medium text-muted">policy exclusion</span> · <!-- -->Synthetic preview text.',
   ])
     assert.ok(html.includes(shown), shown);
   assert.ok(!html.includes("<b>subject"));
