@@ -289,10 +289,10 @@ function transportFor(
   if (env.ROUTING_DISPATCH_RPC_IDENTITY)
     rpcIdentities["default"] = env.ROUTING_DISPATCH_RPC_IDENTITY;
   for (const owner of routingRpcOwnerBindings(env)) {
-    const service = rpcService(owner.binding);
-    if (!service) continue;
-    rpcServices[owner.ref] = service;
+    if (owner.ref === "default") continue;
     rpcIdentities[owner.ref] = owner.identity;
+    const service = rpcService(owner.binding);
+    if (service) rpcServices[owner.ref] = service;
   }
   return {
     auth,

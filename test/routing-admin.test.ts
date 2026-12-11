@@ -127,7 +127,13 @@ describe("authenticated routing controls", () => {
       binding: { kind: "rpc", serviceRef: "synthetic-b", name: "ROUTING_OWNER_RPC_1" },
     });
     expect(unused.manifest).not.toHaveBeenCalled();
-    for (const action of ["owner-manifest/synthetic-c", "owner-manifest/Synthetic-b"]) {
+    for (const action of [
+      "owner-manifest/synthetic-c",
+      "owner-manifest/Synthetic-b",
+      "owner-manifest/default",
+      "owner-manifest/",
+      "owner-manifest/synthetic-b/",
+    ]) {
       // oxlint-disable-next-line no-await-in-loop -- Each unknown selector is checked on its own.
       expect((await handleRoutingAdmin(request(action, "GET"), withOwners, operator)).status).toBe(
         404,
@@ -137,6 +143,20 @@ describe("authenticated routing controls", () => {
       (await handleRoutingAdmin(request("owner-manifest/synthetic-b"), withOwners, operator))
         .status,
     ).toBe(405);
+    expect(
+      (
+        await handleRoutingAdmin(
+          request("owner-manifest/synthetic-b?ref=synthetic-a", "GET"),
+          withOwners,
+          operator,
+        )
+      ).status,
+    ).toBe(400);
+    const unbound = { ...withOwners, ROUTING_OWNER_RPC_1: undefined } as Env;
+    expect(
+      (await handleRoutingAdmin(request("owner-manifest/synthetic-b", "GET"), unbound, operator))
+        .status,
+    ).toBe(503);
     expect(unused.manifest).not.toHaveBeenCalled();
   });
   it("connects unresolved classification to a disabled-by-default policy", async () => {

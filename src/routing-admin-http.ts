@@ -38,13 +38,12 @@ export async function handleRoutingAdmin(
   )
     return handleRoutingPolicy(request, env.MAIL_CATALOG, principal);
   const action = url.pathname.slice("/api/admin/routing/".length);
-  const ownerManifest = /^owner-manifest(?:\/([a-z][a-z0-9-]{0,31}))?$/.exec(action);
+  const ownerManifest = /^owner-manifest(?:\/(.*))?$/s.exec(action);
   if (ownerManifest) {
     if (request.method !== "GET") return error("method_not_allowed", 405);
     if (request.body) return error("invalid_request", 400);
     const ref = ownerManifest[1];
-    if (ref === undefined || ref === "default")
-      return readRoutingOwnerManifest(env.ROUTING_DISPATCH_RPC);
+    if (ref === undefined) return readRoutingOwnerManifest(env.ROUTING_DISPATCH_RPC);
     const owner = routingRpcOwnerBindings(env).find((entry) => entry.ref === ref);
     if (!owner) return error("not_found", 404);
     return readRoutingOwnerManifest(owner.binding, { serviceRef: owner.ref, name: owner.name });

@@ -1,3 +1,5 @@
+import { ROUTING_RPC_OWNER_LIMIT, ROUTING_RPC_OWNER_REF } from "./src/routing-rpc-owners.ts";
+
 /** Trusted deployment metadata only; absent pairs add no service capability. */
 export function routingRpcOptions(values: Record<string, string | undefined>) {
   const worker = values["FUMI_ROUTING_RPC_WORKER"] ?? "";
@@ -11,7 +13,6 @@ export function routingRpcOptions(values: Record<string, string | undefined>) {
   return { worker, exportName };
 }
 
-const ownerRef = /^[a-z][a-z0-9-]{0,31}$/;
 const workerName = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const exportName = /^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/;
 
@@ -28,7 +29,7 @@ export function routingRpcOwners(value: string | undefined) {
   } catch {
     throw new Error("Invalid routing RPC owner configuration");
   }
-  if (!Array.isArray(parsed) || parsed.length > 16)
+  if (!Array.isArray(parsed) || parsed.length > ROUTING_RPC_OWNER_LIMIT)
     throw new Error("Invalid routing RPC owner configuration");
   const refs = new Set<string>();
   return parsed.map((entry: unknown) => {
@@ -40,7 +41,7 @@ export function routingRpcOwners(value: string | undefined) {
       typeof ref !== "string" ||
       typeof worker !== "string" ||
       typeof entrypoint !== "string" ||
-      !ownerRef.test(ref) ||
+      !ROUTING_RPC_OWNER_REF.test(ref) ||
       ref === "default" ||
       refs.has(ref) ||
       !workerName.test(worker) ||
