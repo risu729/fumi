@@ -14,6 +14,7 @@ import {
 } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type {
+  MailListDirection,
   MailListResult,
   MailListRow,
   MailListShow,
@@ -171,6 +172,7 @@ function listRow(mail: Listed): MailListRow {
     preview: mail.preview,
     code: mail.code,
     outcome: mail.routing ? mailOutcome(mail.routing) : null,
+    files: mail.files,
   };
 }
 
@@ -179,28 +181,39 @@ async function list(
   principal: MailPrincipal,
   page: string | null,
   show: MailListShow,
+  direction: MailListDirection,
   timeZone: string,
   now: () => number,
 ): Promise<MailListResult> {
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
-  const before = page === null ? null : position(page);
-  if (page !== null && !before) return { status: "page_gone" };
-  // One more than a page shows, to know whether older mail exists.
+  const at = page === null ? null : position(page);
+  if (page !== null && !at) return { status: "page_gone" };
+  const upwards = direction === "newer" && at !== null;
+  // One more than a page shows, to know whether the list goes on that way.
   const found = await listLiveMail(env, principal, {
     limit: WEB_MAIL_LIMITS.rows + 1,
-    before,
+    before: upwards ? null : at,
+    after: upwards ? at : null,
     notNotified: show === "not_notified",
   });
-  const mails = found.slice(0, WEB_MAIL_LIMITS.rows);
-  const rows = mails.map(listRow);
+  const more = found.length > WEB_MAIL_LIMITS.rows;
+  // Upwards the extra row is the newest, so the page keeps the rows nearest the position.
+  const mails = upwards
+    ? found.slice(found.length - Math.min(found.length, WEB_MAIL_LIMITS.rows))
+    : found.slice(0, WEB_MAIL_LIMITS.rows);
+  const first = mails[0];
   const last = mails.at(-1);
+  const of = (mail: typeof first) =>
+    mail ? base64url.encode(JSON.stringify([mail.received_at ?? "", mail.id])) : null;
   return {
     status: "ready",
-    rows,
-    older:
-      found.length > mails.length && last
-        ? base64url.encode(JSON.stringify([last.received_at ?? "", last.id]))
-        : null,
+    rows: mails.map(listRow),
+    // Downwards from a newer page, older mail always follows its last row; upwards, only
+    // while rows remained beyond the page. A page that found nothing keeps the position.
+    older: upwards ? (of(last) ?? page) : more ? of(last) : null,
+    // A position came from a row, so mail is above it even when nothing is below; an
+    // upward read stops once it has reached the newest mail.
+    newer: upwards ? (more ? of(first) : null) : at ? (of(first) ?? page) : null,
     now: now(),
     timeZone,
   };
@@ -416,9 +429,9 @@ export function webMail(
   now: () => number = Date.now,
 ): WebMail {
   return {
-    async list(page, show = "all") {
+    async list(page, show = "all", direction = "older") {
       try {
-        return await list(env, principal, page, show, timeZone, now);
+        return await list(env, principal, page, show, direction, timeZone, now);
       } catch (error) {
         // A thrown error would reach the browser with its message, which can quote the
         // catalog's rows or SQL. The screen gets a state instead, and the log the name.

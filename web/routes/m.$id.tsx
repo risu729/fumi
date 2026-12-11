@@ -1,4 +1,4 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
 import Download from "lucide-react/icons/download";
 import FileText from "lucide-react/icons/file-text";
@@ -38,6 +38,7 @@ function size(bytes: number): string {
 
 function MailPage() {
   const loaded = Route.useLoaderData();
+  const router = useRouter();
   return (
     <Shell>
       <div className="mx-auto max-w-3xl">
@@ -46,7 +47,23 @@ function MailPage() {
             to="/"
             aria-label="Back to the mail list"
             title="Back to the mail list"
-            className="flex size-10 items-center justify-center rounded-full text-muted hover:bg-hover"
+            // Back in the app's history where there is one, so the list (or the search)
+            // comes back as it was, at its place; else to the newest mail.
+            onClick={(event) => {
+              // A click that opens a new tab or window keeps the link's own address.
+              if (
+                !router.history.canGoBack() ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              router.history.back();
+            }}
+            className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
           >
             <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
           </Link>

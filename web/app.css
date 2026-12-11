@@ -21,6 +21,12 @@
   --font-sans: system-ui, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
 }
 
+/* The mail list holds its rows in place itself when rows come above them
+   (web/routes/index.tsx); the browser's own scroll anchoring would move them twice. */
+html {
+  overflow-anchor: none;
+}
+
 body {
   background: var(--surface);
   color: var(--text);

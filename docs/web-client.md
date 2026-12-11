@@ -123,7 +123,8 @@ A row, as the server function returns it:
     "category": "security",
     "owner": null,
     "reason": null
-  }
+  },
+  "files": 1
 }
 ```
 
@@ -133,8 +134,11 @@ A row, as the server function returns it:
   identity row while there is no extraction (ADR 0007); each is checked for its type,
   and anything else reads as missing. `preview` is the `mail_previews` row of the
   current extraction ([verification codes](verification-codes.md#storage)), so mail
-  from before 2026-11-11 and mail whose row is not built yet have none. Every text is
-  the sender's: the page writes it as text, never as markup.
+  from before 2026-11-11 and mail whose row is not built yet have none. `files` counts
+  the extraction's attachments a reader sees as files: not the body's own text parts,
+  and not a nameless image with a `Content-ID`, which the HTML shows. A row with files
+  shows a paperclip beside its time, read as "2 attachments". Every text is the
+  sender's: the page writes it as text, never as markup.
 - **Code.** `code` is the verification code of the same `mail_previews` row, or `null`.
   The row shows `display`, the code as the mail wrote it (`L-236213`), with a copy
   button: the copy icon alone, named "Copy code 236213" after `value`, which is what it
@@ -147,11 +151,32 @@ A row, as the server function returns it:
   and reads no table. The outcome needs no `mail:routing` (owner, 2026-12-09 16:44 UTC):
   it names a rule by its ID and gives the classifier's reason code, never a rule's
   expression or the policy text, which stay behind `mail:routing`.
-- **Pages.** "Older mail" links to `/?before=<position>`. A position is the time and
-  ID of the last row of the page before, as base64url JSON
-  (`["2026-12-11T06:30:00.000Z","mail_<id>"]`), and the next page is the mail that sorts
-  after it. Pages are not a snapshot: mail that arrives meanwhile shows on the newest
-  page and moves no older page. A `before` that is text but no such position shows
+- **Scrolling.** The list reads more rows by itself as the screen nears either end (800
+  px ahead), one page of 50 at a time, so it scrolls through all live mail without a
+  page change. The server function's answer carries `older`, the position below its last
+  row, and `newer`, the position above its first row (null when the answer starts at the
+  newest mail or an upward read reached it; a page with nothing below keeps its own
+  position, since the mail above it is still there); `newer: true` reads the 50 rows
+  nearest above a position, from the same index walked upwards. Rows put above the
+  screen move it back by their height, so what was on screen stays there. New mail from
+  a refresh does the same, except at the very top of the list, where it comes into view.
+  A read that fails turns its end into "Older mail could not be loaded. Try again". The
+  owner asked for scrolling both ways on 2026-12-11 at 15:07 UTC
+  ("一覧は上下無限スクロールにして").
+- **Coming back.** The rows the list has read and its place stay in the browser's memory
+  while the app is open, one list (its starting position and "Not notified") at a time.
+  A return to it, by the mail page's back arrow, the browser's Back, or the Mail link,
+  shows those rows at that place and brings them up to date with a fresh read. The mail
+  page's back arrow goes back in the app's history when there is one, else to `/`. The
+  owner asked for the place to be kept on 2026-12-11 at 15:07 UTC. Nothing is kept
+  across a reload, and the Worker keeps nothing.
+- **Pages.** At the bottom of the rows read so far is a link to `/?before=<position>`,
+  which works before the page's script runs; the script reads the rows instead. At the
+  top of a list opened at an older position is "Newer mail", which leads to `/` without
+  the script. A position is the time and ID of a row, as base64url JSON
+  (`["2026-12-11T06:30:00.000Z","mail_<id>"]`), and `before` lists the mail that sorts
+  after it. Pages are not a snapshot: mail that arrives meanwhile shows on top and
+  moves no row below it. A `before` that is text but no such position shows
   "This part of the list is no longer available." with a link to the newest page; a
   `before` that is not text (`?before=123`) is ignored. A position written by hand
   lists the mail older than it, which the same sign-in can read anyway.
@@ -159,12 +184,14 @@ A row, as the server function returns it:
   loaded. Refresh to try again." and the log has `web_mail_list_failed` with the error's
   name. The error itself is not thrown to the screen: its message would be sent to the
   browser, and a catalog or parsing error can quote what it read.
-- **Refreshing.** The newest page reads the list again once a minute while it is on
-  screen and when the window comes back to the front. When that read fails (offline, or
-  the sign-in ended), the rows stay as they are, "updated" keeps the time of the last
-  read, and the next turn tries again. "Refresh" runs the loader: when its call fails,
-  the page shows "The page could not be loaded." with "Try again", which loads the
-  address anew, so an ended sign-in goes through Access again.
+- **Refreshing.** Once the rows reach the newest mail, the list reads its newest page
+  again once a minute while it is on screen and when the window comes back to the front.
+  That page is the truth for the rows it spans: new mail comes on top, mail that left
+  the list (deleted, or notified in "Not notified") leaves, and rows below it stay. When
+  that read fails (offline, or the sign-in ended), the rows stay as they are, "updated"
+  keeps the time of the last read, and the next turn tries again. "Refresh" runs the
+  loader: when its call fails, the page shows "The page could not be loaded." with "Try
+  again", which loads the address anew, so an ended sign-in goes through Access again.
 - **Times.** A row shows the time of day for today, the day for this year and the day
   with its year before that, in the time zone Cloudflare derives from the request's IP
   address (`request.cf.timezone`, UTC without it). The Worker sends that zone and its
@@ -175,7 +202,10 @@ A row, as the server function returns it:
 - **Link.** The sender, subject and preview of a row are a link to the
   [mail page](#mail-page), and its `::after` covers the whole row, so a click anywhere
   on the row opens the mail, except on the copy button and, with a mouse, on the icons,
-  which lie above the link for their tooltips.
+  which lie above the link for their tooltips. The header's Search and Refresh and the
+  "All" and "Not notified" pills are each a target of at least 44 px: the pills are
+  drawn 32 px tall and their `::after` reaches 8 px above and below the inside of
+  their border, a target of 46 px.
 - **Not yet.** The date range and To address filters are later roadmap items.
 
 ### Outcome
@@ -717,6 +747,9 @@ The text is English. Colours follow the system's light or dark setting
   positions, that the catalog rows read for a page do not grow with the catalog or with
   the page's depth, the `mail:read` check, a failed catalog read, the request's time
   zone and the text of times.
+- `test/web-mail.test.ts` also checks reading upwards from the last page to the newest
+  (equal times across a page boundary, mail without a time, the narrowed list, a
+  position above the newest row, a refused position) and the files a row counts.
 - `test/web-mail.test.ts` also checks search: the split into words and operators,
   words found in a body and a text attachment of live and imported mail with one row
   per mail and its excerpt, operators narrowing words, a search of headers alone and
@@ -741,10 +774,14 @@ The text is English. Colours follow the system's light or dark setting
   reaches the build over local HTTPS through a stand-in for Access, so it sends its real
   `Sec-Fetch-*` headers and registers the service worker. On the list it checks 50 rows
   of 57, the outcome line of nine rows and the words that stay on screen, that the copy
-  button puts the code on the clipboard and says so, the "Not notified" list (its first
-  rows, its second page and back to "All"), "Older mail" and back, a reload of an older
-  page, a `before` that is not text, that mail arriving while the list is open shows
-  when the window comes back to the front, that the rows stay when that read fails, and
+  button puts the code on the clipboard and says so, that each header control is a
+  44 px target, the "Not notified" list (its first rows, its older rows read by
+  scrolling, still narrowed, and back to "All"), older rows read by scrolling to the end
+  of all 57, a mail opened far down and the return by the back arrow and by the
+  browser's Back to the same rows at the same place, a list opened at an older position
+  reading newer rows above without moving the rows on screen, a `before` that is not
+  text, that mail arriving while the list is open shows on top when the window comes
+  back to the front and leaves again, that the rows stay when that read fails, and
   the message and "Try again" when "Refresh" fails. On search it checks the list's link
   to it, the hint of an empty search, a search typed in the box (its address, two rows
   of live and imported mail, the marked words, the "Imported" icon, the marked place),
