@@ -13,6 +13,9 @@ import {
   type RoutingRecord,
   searchMail,
 } from "./mail-read.ts";
+import { htmlToText } from "./html-text.ts";
+import { previewText } from "./mail-preview.ts";
+import { getSentMail, OutboundError } from "./outbound.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type {
   MailListDirection,
@@ -25,6 +28,10 @@ import type {
   MailSearchInvalid,
   MailSearchResult,
   MailSearchRow,
+  SentDelivery,
+  SentListResult,
+  SentListRow,
+  SentPageResult,
   WebMail,
 } from "./web-context.ts";
 
@@ -39,6 +46,8 @@ export const WEB_MAIL_LIMITS = {
   searchCharacters: 1000,
   /** Characters of a search's page position; the search tools' tokens are shorter. */
   searchPageCharacters: 8192,
+  /** Rows of one page of the Sent list. */
+  sentRows: 30,
 } as const;
 
 // Extraction metadata is JSON built from the mail's headers: every field is checked
@@ -424,6 +433,226 @@ async function search(
   };
 }
 
+const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
+const FAILED_STATES = new Set(["bounced", "rejected", "suppressed", "failed"]);
+/** A complaint comes after delivery: the mail arrived, and was marked as spam. */
+const DELIVERED_STATES = new Set(["delivered", "complained"]);
+
+/** How a send stands, from its operation state and its recipients' states. */
+function delivery(state: string, recipients: string[]): SentDelivery {
+  // A recipient's delivery event shows the provider took the mail, also while the
+  // submission's own answer is unknown.
+  if (recipients.some((recipient) => FAILED_STATES.has(recipient))) return "failed";
+  if (recipients.length && recipients.every((recipient) => DELIVERED_STATES.has(recipient)))
+    return "delivered";
+  if (state === "unknown" || state === "submitting") return "unknown";
+  return "pending";
+}
+
+/**
+ * Delivery states and first body characters of this principal's sends, by operation ID.
+ * The preview is the first chunk of the sent body index (docs/sent-body-search.md).
+ */
+async function sentDetails(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  operations: string[],
+) {
+  const details = new Map<string, { preview: string | null; delivery: SentDelivery | null }>();
+  if (!operations.length) return details;
+  const ids = JSON.stringify(operations);
+  const statements = [
+    env.MAIL_CATALOG.prepare(
+      `SELECT c.operation_id,c.text FROM sent_search_chunks c
+       JOIN outbound_operations o ON o.operation_id=c.operation_id AND o.principal_id=?
+       WHERE c.part='body' AND c.ordinal=0 AND c.operation_id IN (SELECT value FROM json_each(?))`,
+    ).bind(principal.id, ids),
+  ];
+  // Delivery is read only under the scope that shows it.
+  if (hasScope(principal, "mail:send"))
+    statements.push(
+      env.MAIL_CATALOG.prepare(
+        `SELECT o.operation_id,o.state,json_group_array(r.state) AS recipients FROM outbound_operations o
+         LEFT JOIN outbound_recipients r ON r.operation_id=o.operation_id
+         WHERE o.principal_id=? AND o.operation_id IN (SELECT value FROM json_each(?))
+         GROUP BY o.operation_id`,
+      ).bind(principal.id, ids),
+    );
+  const [chunks, states] = await env.MAIL_CATALOG.batch(statements);
+  const previews = new Map(
+    (chunks!.results as { operation_id: string; text: string }[]).map((row) => [
+      row.operation_id,
+      previewText(row.text),
+    ]),
+  );
+  const deliveries = new Map(
+    ((states?.results ?? []) as { operation_id: string; state: string; recipients: string }[]).map(
+      (row) => [
+        row.operation_id,
+        delivery(
+          row.state,
+          (JSON.parse(row.recipients) as (string | null)[]).flatMap((state) =>
+            state === null ? [] : [state],
+          ),
+        ),
+      ],
+    ),
+  );
+  for (const operation of operations)
+    details.set(operation, {
+      preview: previews.get(operation) ?? null,
+      delivery: deliveries.get(operation) ?? null,
+    });
+  return details;
+}
+
+async function sent(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  page: string | null,
+  timeZone: string,
+  now: () => number,
+): Promise<SentListResult> {
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+  if (page !== null && page.length > WEB_MAIL_LIMITS.searchPageCharacters)
+    return { status: "page_gone" };
+  let result: Awaited<ReturnType<typeof searchMail>>;
+  try {
+    // The MCP tools' in:sent: this principal's sends and imported sent mail, one row per
+    // copy group, newest first.
+    result = await searchMail(env, principal, {
+      query: "in:sent",
+      max_results: WEB_MAIL_LIMITS.sentRows,
+      next_page_token: page ?? undefined,
+    });
+  } catch (error) {
+    if (
+      error instanceof MailReadError &&
+      ["invalid_page_token", "page_query_mismatch"].includes(error.code)
+    )
+      return { status: "page_gone" };
+    throw error;
+  }
+  const imported = await readMailRows(
+    env,
+    principal,
+    result.emails.flatMap((mail) => (MAIL_ID.test(mail.id) ? [mail.id] : [])),
+  );
+  const details = await sentDetails(
+    env,
+    principal,
+    result.emails.flatMap((mail) => (SENT_ID.test(mail.id) ? [mail.id.slice(5)] : [])),
+  );
+  const rows = result.emails.flatMap((mail): SentListRow[] => {
+    if (SENT_ID.test(mail.id)) {
+      const record = mail as unknown as {
+        created_at: number;
+        metadata: { subject: string | null; to: string[] };
+      };
+      const detail = details.get(mail.id.slice(5));
+      const to = record.metadata.to;
+      return [
+        {
+          id: mail.id,
+          sentAt: new Date(record.created_at).toISOString(),
+          to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
+          subject: record.metadata.subject,
+          preview: detail?.preview ?? null,
+          imported: false,
+          delivery: detail?.delivery ?? null,
+        },
+      ];
+    }
+    const row = imported.get(mail.id);
+    if (!row) return [];
+    const listed = listRow(row);
+    return [
+      {
+        id: listed.id,
+        sentAt: listed.receivedAt,
+        to: listed.to,
+        subject: listed.subject,
+        preview: listed.preview,
+        imported: true,
+        delivery: null,
+      },
+    ];
+  });
+  return { status: "ready", rows, older: result.next_page_token, now: now(), timeZone };
+}
+
+async function readSent(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  timeZone: string,
+  now: () => number,
+): Promise<SentPageResult> {
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+  if (!SENT_ID.test(id)) return { status: "not_found" };
+  const operation = id.slice(5);
+  let mail: Awaited<ReturnType<typeof getSentMail>>;
+  try {
+    // Only this principal's own operations; its input.json is checked by its digest.
+    mail = await getSentMail({ ...env, EMAIL: undefined as never }, principal, operation);
+  } catch (error) {
+    if (error instanceof OutboundError && error.code === "send_not_found")
+      return { status: "not_found" };
+    // Its input.json is missing or not what was sent: a reload cannot bring it back.
+    if (error instanceof OutboundError && error.code === "send_content_unavailable")
+      return { status: "content_unavailable" };
+    throw error;
+  }
+  // As the list: only what was handed to the provider. A rejected submission, or one that
+  // never started, sent nothing.
+  if (mail.state !== "accepted" && mail.state !== "unknown") return { status: "not_found" };
+  const input = mail.input;
+  const source =
+    input.payload.text ??
+    (input.payload.html === undefined ? undefined : htmlToText(input.payload.html));
+  const recipients = hasScope(principal, "mail:send")
+    ? (
+        await env.MAIL_CATALOG.prepare(
+          `SELECT r.address,r.kind,r.state FROM outbound_recipients r
+           JOIN outbound_operations o ON o.operation_id=r.operation_id AND o.principal_id=?
+           WHERE r.operation_id=? ORDER BY CASE r.kind WHEN 'to' THEN 0 WHEN 'cc' THEN 1 ELSE 2 END,r.address`,
+        )
+          .bind(principal.id, operation)
+          .all<{ address: string; kind: "to" | "cc" | "bcc"; state: string }>()
+      ).results
+    : null;
+  return {
+    status: "ready",
+    mail: {
+      id,
+      sentAt: new Date(mail.created_at).toISOString(),
+      from: input.from_address,
+      to: input.to,
+      cc: input.cc,
+      bcc: input.bcc,
+      subject: input.subject,
+      body:
+        source === undefined
+          ? null
+          : { text: source, from: input.payload.text === undefined ? "html" : "text" },
+      attachments: input.payload.attachments.map((attachment) => ({
+        name: attachment.filename,
+        type: attachment.content_type,
+        size: attachment.size,
+      })),
+      recipients,
+      delivery: recipients
+        ? delivery(
+            mail.state,
+            recipients.map((recipient) => recipient.state),
+          )
+        : null,
+    },
+    now: now(),
+    timeZone,
+  };
+}
+
 /** The time zone to show times in: the one Cloudflare derives for the request, or UTC. */
 export function requestTimeZone(request: Request): string {
   const zone = (request.cf as { timezone?: unknown } | undefined)?.timezone;
@@ -466,6 +695,34 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_read_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async sent(page) {
+      try {
+        return await sent(env, principal, page, timeZone, now);
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_sent_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async readSent(id) {
+      try {
+        return await readSent(env, principal, id, timeZone, now);
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_read_sent_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );
