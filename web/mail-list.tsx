@@ -3,6 +3,7 @@ import Archive from "lucide-react/icons/archive";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
 import { Code, Glyph, RESULTS, TONES, reasonOf } from "./mail-parts.tsx";
+import { SignInLinkChip } from "./sign-in-link.tsx";
 import { receivedTime } from "./time.ts";
 
 /** A row of the list, or of search results with what the search found in it. */
@@ -108,8 +109,8 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
             </time>
           ) : null}
         </span>
-        {/* Room on the right for the code's chip, which lies over the row's link. */}
-        <span className={`block truncate ${mail.code ? "pr-36" : ""}`}>
+        {/* Room on the right for the code's or link's chip, which lies over the row's link. */}
+        <span className={`block truncate ${mail.code || mail.signInLink ? "pr-36" : ""}`}>
           {mail.subject || "(no subject)"}
         </span>
         {mail.excerpt ? (
@@ -128,6 +129,11 @@ function Row(props: { mail: Row; words: string | null; now: number; timeZone: st
       {mail.code ? (
         <span className="absolute top-[30px] right-3">
           <Code code={mail.code} small />
+        </span>
+      ) : mail.signInLink ? (
+        // The code first: a mail rarely has both, and the link is on its page too.
+        <span className="absolute top-[30px] right-3">
+          <SignInLinkChip link={mail.signInLink} receivedAt={mail.receivedAt} now={props.now} />
         </span>
       ) : null}
     </li>

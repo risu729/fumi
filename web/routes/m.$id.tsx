@@ -10,6 +10,7 @@ import { LoadFailed } from "../load-failed.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
+import { SignInLinks } from "../sign-in-link.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
 import { getConversation, getMail } from "../mail.ts";
 import { Shell } from "../shell.tsx";
@@ -151,6 +152,9 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           />
         )}
         {mail.code ? <Code code={mail.code} /> : null}
+        {mail.signIn ? (
+          <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
+        ) : null}
         {mail.html ? (
           <button
             type="button"

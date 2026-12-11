@@ -1,0 +1,248 @@
+import Check from "lucide-react/icons/check";
+import Copy from "lucide-react/icons/copy";
+import ExternalLink from "lucide-react/icons/external-link";
+import LinkIcon from "lucide-react/icons/link";
+import ShieldCheck from "lucide-react/icons/shield-check";
+import TriangleAlert from "lucide-react/icons/triangle-alert";
+import { useEffect, useState } from "react";
+import type { MailListRow, MailPage } from "../src/web-context.ts";
+import { Copyable, useCopy } from "./mail-parts.tsx";
+
+/**
+ * Sign-in links (docs/sign-in-links.md#in-the-web-client): the list row's one link and
+ * the mail page's candidates, each with Open and Copy until the link expires, then for
+ * 15 minutes as expired without either when the mail stated the lifetime, then nothing
+ * (the owner, 2026-12-11 16:20 UTC). fumi never opens a link itself: a GET can use up a
+ * one-time token. Every host and word here is the sender's text, written as text only.
+ */
+
+/** How long after expiry an expired link stays as an "Expired" line. */
+const EXPIRED_MS = 15 * 60_000;
+
+/** The time now, from `initial` (the server's, so the first render matches it), moved on
+ * every 15 seconds while the page is open. */
+function useNow(initial: number) {
+  const [now, setNow] = useState(initial);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+type Phase = "live" | "expired" | "gone";
+function phase(link: { expiresAt: string; stated: boolean }, now: number): Phase {
+  const expiresAt = Date.parse(link.expiresAt);
+  if (!Number.isFinite(expiresAt)) return "gone";
+  if (now < expiresAt) return "live";
+  return link.stated && now < expiresAt + EXPIRED_MS ? "expired" : "gone";
+}
+
+/** "just now", "4 min", "1 h 5 min". */
+function span(ms: number) {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000);
+  if (minutes < 1) return null;
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
+}
+const ago = (from: string | null, now: number) => {
+  const at = from === null ? Number.NaN : Date.parse(from);
+  if (!Number.isFinite(at)) return null;
+  const length = span(now - at);
+  return length ? `${length} ago` : "just now";
+};
+
+/**
+ * A list row's sign-in link: Open (a plain link to a new tab, its host in the name) and
+ * Copy, or a red "Link expired" once expired. Drawn 28 px tall in the row's chip slot,
+ * above the row's link; each target reaches 44 px with its `::after`.
+ */
+export function SignInLinkChip({
+  link,
+  receivedAt,
+  now: initial,
+}: {
+  link: NonNullable<MailListRow["signInLink"]>;
+  receivedAt: string | null;
+  now: number;
+}) {
+  const now = useNow(initial);
+  const { result, copy } = useCopy(link.url ?? "");
+  const state = phase(link, now);
+  if (state === "gone") return null;
+  if (state === "expired" || link.url === null)
+    return (
+      <span
+        title={`Sign-in link on ${link.host} expired`}
+        className="flex h-7 items-center gap-1 text-[13px] font-medium text-bad"
+      >
+        <LinkIcon aria-hidden="true" size={14} strokeWidth={1.8} />
+        Link expired
+      </span>
+    );
+  const received = ago(receivedAt, now);
+  const left = span(Date.parse(link.expiresAt) - now);
+  const about = [
+    `From ${link.domain} (verified)`,
+    received && `received ${received}`,
+    left ? `${link.stated ? "expires" : "hidden"} in ${left}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <span className="flex items-center gap-1">
+      <a
+        href={link.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`Open sign-in link on ${link.host}`}
+        title={`Open sign-in link on ${link.host}. ${about}`}
+        className="relative flex h-7 max-w-36 items-center gap-1 rounded-md border border-line bg-hover px-2 text-[13px] font-medium text-accent after:absolute after:inset-x-0 after:-inset-y-2"
+      >
+        <ExternalLink aria-hidden="true" size={14} strokeWidth={1.8} className="shrink-0" />
+        <span className="truncate">{link.host}</span>
+      </a>
+      <button
+        type="button"
+        aria-label="Copy sign-in link"
+        title="Copy sign-in link"
+        onClick={() => void copy()}
+        className="relative flex h-7 w-8 items-center justify-center rounded-md border border-line bg-hover text-accent after:absolute after:-inset-x-1.5 after:-inset-y-2"
+      >
+        {result?.copied ? (
+          <Check aria-hidden="true" size={14} strokeWidth={1.8} />
+        ) : (
+          <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
+        )}
+      </button>
+      {/* Outside the button, whose name stays the action. Never the URL itself. */}
+      <output className="sr-only">
+        {result === null ? "" : result.copied ? "Copied sign-in link" : "Not copied"}
+      </output>
+    </span>
+  );
+}
+
+/** One warning line. */
+function Warning({ children }: { children: string }) {
+  return (
+    <li className="flex gap-1.5 text-[13px] text-warn">
+      <TriangleAlert aria-hidden="true" size={14} strokeWidth={1.8} className="mt-0.5 shrink-0" />
+      <span>{children}</span>
+    </li>
+  );
+}
+
+/**
+ * The mail page's sign-in links: up to three, each with Open and Copy, under what fumi
+ * found about the mail (who verifiably sent it, whom it was addressed to, wording about
+ * another device) and each link's own warnings (owner, 2026-12-11 17:36 and 17:37 UTC:
+ * shown with warnings rather than refused).
+ */
+export function SignInLinks({
+  signIn,
+  receivedAt,
+  now: initial,
+}: {
+  signIn: NonNullable<MailPage["signIn"]>;
+  receivedAt: string | null;
+  now: number;
+}) {
+  const now = useNow(initial);
+  const state = phase(signIn, now);
+  if (state === "gone" || signIn.candidates.length === 0) return null;
+  const expired = state === "expired";
+  const received = ago(receivedAt, now);
+  const left = span(Date.parse(signIn.expiresAt) - now);
+  // Expired links have no URL any more: one line for each host.
+  const shown = expired
+    ? signIn.candidates.filter(
+        (candidate, index) =>
+          signIn.candidates.findIndex((other) => other.host === candidate.host) === index,
+      )
+    : signIn.candidates;
+  const warnings: string[] = [];
+  if (signIn.domain === null)
+    warnings.push(
+      signIn.checked
+        ? "fumi could not verify who sent this mail."
+        : "fumi could not finish checking who sent this mail.",
+    );
+  if (!signIn.addressed)
+    warnings.push("Not addressed to you: it may be a sign-in for another account.");
+  if (signIn.crossDevice !== null)
+    warnings.push(
+      `This mail may be about a sign-in on another device ("${signIn.crossDevice}"). Open a link only for a sign-in you just started yourself.`,
+    );
+  return (
+    <section
+      aria-label="Sign-in links"
+      className={`mt-3 rounded-lg border px-3 py-2 ${expired ? "border-bad" : "border-line"}`}
+    >
+      <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
+        {signIn.domain === null ? null : (
+          <span className="flex items-center gap-1 text-text">
+            <ShieldCheck aria-hidden="true" size={14} strokeWidth={1.8} className="text-good" />
+            From {signIn.domain} (verified)
+          </span>
+        )}
+        {received ? <span>Received {received}</span> : null}
+        {expired ? (
+          <span className="font-medium text-bad">Expired</span>
+        ) : left ? (
+          <span>
+            {signIn.stated ? "Expires" : "Hidden"} in {left}
+          </span>
+        ) : null}
+      </p>
+      {warnings.length ? (
+        <ul className="mt-1 space-y-0.5">
+          {warnings.map((text) => (
+            <Warning key={text}>{text}</Warning>
+          ))}
+        </ul>
+      ) : null}
+      <ul className="mt-1">
+        {shown.map((candidate) => (
+          <li key={expired ? candidate.host : (candidate.url ?? candidate.host)} className="py-1">
+            {expired || candidate.url === null ? (
+              <p className="flex min-h-11 items-center gap-2 text-sm text-muted">
+                <LinkIcon aria-hidden="true" size={16} strokeWidth={1.8} />
+                <span className="line-through">{candidate.host}</span>
+              </p>
+            ) : (
+              <Copyable value={candidate.url} name="Copy sign-in link" copied="Copied">
+                <a
+                  href={candidate.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open sign-in link on ${candidate.host}`}
+                  className="flex min-h-11 min-w-0 items-center gap-2 rounded-full px-3 -ml-3 font-medium text-accent hover:bg-hover"
+                >
+                  <ExternalLink
+                    aria-hidden="true"
+                    size={16}
+                    strokeWidth={1.8}
+                    className="shrink-0"
+                  />
+                  <span className="truncate">Open {candidate.host}</span>
+                </a>
+              </Copyable>
+            )}
+            {candidate.label === "neutral" || candidate.words.length ? (
+              <ul className="space-y-0.5">
+                {candidate.label === "neutral" ? (
+                  <Warning>The mail does not label this link as a sign-in.</Warning>
+                ) : null}
+                {candidate.words.map((word) => (
+                  <Warning key={word}>{`The mail says "${word}" near this link.`}</Warning>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

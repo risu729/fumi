@@ -1661,6 +1661,70 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
+  // A sign-in link (docs/sign-in-links.md#in-the-web-client): the list row's Open and
+  // Copy, and the mail page's links with their warnings. Synthetic, as stored.
+  const signInUrl = `https://app.example.invalid/login/${"a1".repeat(10)}`;
+  const otherUrl = `https://links.example.invalid/c/${"b2".repeat(10)}`;
+  const signInKey = await insertMail("synthetic-sign-in", Date.now() - 2 * 60_000, [
+    "Example App",
+    "owner@example.invalid",
+    "Sign in to Example App",
+    "Click the button below to sign in. This link expires in 15 minutes.",
+    undefined,
+    { text: "Click the button below to sign in. This link expires in 15 minutes." },
+  ]);
+  await catalog
+    .prepare(
+      `INSERT INTO mail_sign_in_links (raw_key,raw_sha256,link_url,link_host,domain,addressed,candidates_json,hosts_json,cross_device,expires_at,lifetime_stated,dkim_pending,updated_at)
+       VALUES (?,?,?,'app.example.invalid','example.invalid',1,?,'[]',NULL,?,1,0,0)`,
+    )
+    .bind(
+      signInKey,
+      "a".repeat(64),
+      signInUrl,
+      JSON.stringify([
+        { url: signInUrl, host: "app.example.invalid", label: "sign_in", words: [], offered: true },
+        {
+          url: otherUrl,
+          host: "links.example.invalid",
+          label: "neutral",
+          words: [],
+          offered: false,
+        },
+      ]),
+      Date.now() + 13 * 60_000,
+    )
+    .run();
+  await page.reload();
+  const open = page.getByRole("link", { name: "Open sign-in link on app.example.invalid" });
+  await open.waitFor();
+  assert.equal(await open.getAttribute("href"), signInUrl, name);
+  assert.equal(await open.getAttribute("target"), "_blank", name);
+  assert.equal(await open.getAttribute("rel"), "noopener noreferrer", name);
+  await page.getByRole("button", { name: "Copy sign-in link" }).waitFor();
+  await shot("sign-in-list");
+  // The sender's line: the chip lies over the right end of the subject line.
+  await page.getByText("Example App", { exact: true }).click();
+  await page.getByRole("heading", { name: "Sign in to Example App" }).waitFor();
+  const links = page.getByRole("region", { name: "Sign-in links" });
+  await links.getByText("From example.invalid (verified)").waitFor();
+  await links.getByText("The mail does not label this link as a sign-in.").waitFor();
+  const pageOpen = links.getByRole("link", { name: "Open sign-in link on app.example.invalid" });
+  assert.equal(await pageOpen.getAttribute("rel"), "noopener noreferrer", name);
+  for (const height of await links
+    .locator("a, button")
+    .evaluateAll((targets) => targets.map((target) => target.getBoundingClientRect().height)))
+    assert.ok(height >= 44, `${name} sign-in target ${height}`);
+  await shot("sign-in-page");
+  assert.deepEqual(problems, [], name);
+  await catalog.batch(
+    ["mail_sign_in_links", "mail_previews", "mail_extractions", "archive_sources"].map((table) =>
+      catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(signInKey),
+    ),
+  );
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+
   // Settings: who is signed in, and notifications.
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByText("user:synthetic").waitFor();
