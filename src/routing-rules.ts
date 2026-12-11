@@ -228,7 +228,7 @@ function candidateHistory(record: RuleRevision | null) {
         rule_id: record.ruleId,
         changed_by: record.principalId,
         changed_at: record.createdAt,
-        note: "The candidate was last written by the MCP rule tools. Per-rule added_at and changed_at come from its revision record; a time is null when the rule was last changed outside these tools. The active configuration keeps no per-rule history.",
+        note: "The candidate was last written by the MCP rule tools, or by fumi pinning an owner's new manifest (operation manifest, rule_id = the plugin ID). Per-rule added_at and changed_at come from its revision record; a time is null when the rule was last changed outside these tools. The active configuration keeps no per-rule history.",
       }
     : {
         available: false,

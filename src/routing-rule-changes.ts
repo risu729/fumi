@@ -32,7 +32,7 @@ const uuid = v.pipe(
 const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const ruleId = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const time = v.pipe(v.string(), v.isoTimestamp());
-const operationSchema = v.picklist(["propose", "update", "retire"]);
+const operationSchema = v.picklist(["propose", "update", "retire", "manifest"]);
 const revisionSchema = v.strictObject({
   schemaVersion: v.literal(1),
   revisionId: uuid,
@@ -208,56 +208,29 @@ export async function changeRoutingRule(
   }
   const nextSha256 = next.router.configurationSha256;
 
-  const previous = await readRuleRevision(bucket, loaded.customMetadata, previousSha256);
-  const times = new Map((previous?.ruleTimes ?? []).map((entry) => [entry.id, entry]));
   const at = now.toISOString();
-  const ruleTimes = rules.map((rule) => {
-    const known = times.get(rule.id);
-    if (rule.id !== id)
-      return { id: rule.id, addedAt: known?.addedAt ?? null, changedAt: known?.changedAt ?? null };
-    return change.operation === "propose"
-      ? { id, addedAt: at, changedAt: at }
-      : { id, addedAt: known?.addedAt ?? null, changedAt: at };
-  });
-  const revisionId = crypto.randomUUID();
-  const record: RuleRevision = {
-    schemaVersion: 1,
-    revisionId,
-    previousRevisionId: previous?.revisionId ?? null,
-    previousConfigurationSha256: previousSha256,
-    configurationSha256: nextSha256,
-    operation: change.operation,
-    ruleId: id,
-    principalId: principal.id,
-    createdAt: at,
-    ruleTimes,
+  const { revisionId, record } = await commitCandidate(bucket, loaded, {
+    previousSha256,
+    nextSha256,
     artifactJson,
-  };
-  const recordKey = `${RULE_REVISION_PREFIX}${revisionId}.json`;
-  try {
-    // A record is committed only once the candidate names it; a record left by
-    // a lost race is never referenced.
-    await bucket.put(recordKey, JSON.stringify(record), {
-      httpMetadata: { contentType: "application/json" },
-    });
-  } catch {
-    throw new RuleChangeError("configuration_unavailable");
-  }
-  let written;
-  try {
-    written = await bucket.put(ROUTING_CONFIG_KEY, artifactJson, {
-      onlyIf: { etagMatches: loaded.etag },
-      httpMetadata: { contentType: "application/json" },
-      customMetadata: { revision_id: revisionId, configuration_sha256: nextSha256 },
-    });
-  } catch {
-    // The outcome is unknown; the record stays so a committed candidate keeps it.
-    throw new RuleChangeError("configuration_unavailable");
-  }
-  if (!written) {
-    await bucket.delete(recordKey).catch(() => undefined);
-    throw new RuleChangeError("configuration_conflict", "expected_configuration_sha256");
-  }
+    operation: change.operation,
+    id,
+    principalId: principal.id,
+    at,
+    ruleTimes: (times) =>
+      rules.map((rule) => {
+        const known = times.get(rule.id);
+        if (rule.id !== id)
+          return {
+            id: rule.id,
+            addedAt: known?.addedAt ?? null,
+            changedAt: known?.changedAt ?? null,
+          };
+        return change.operation === "propose"
+          ? { id, addedAt: at, changedAt: at }
+          : { id, addedAt: known?.addedAt ?? null, changedAt: at };
+      }),
+  });
   // Who changed which revision and when; never the rule, its ID or its expression.
   console.log(
     JSON.stringify({
@@ -282,4 +255,120 @@ export async function changeRoutingRule(
     rule_count: rules.length,
     activated: false as const,
   };
+}
+
+type LoadedCandidate = NonNullable<Awaited<ReturnType<typeof loadShadowConfiguration>>>;
+
+/** Write the revision record, then the candidate on the etag that was read. */
+async function commitCandidate(
+  bucket: R2Bucket,
+  loaded: LoadedCandidate,
+  change: {
+    previousSha256: string;
+    nextSha256: string;
+    artifactJson: string;
+    operation: RuleChangeOperation;
+    id: string;
+    principalId: string;
+    at: string;
+    ruleTimes: (times: Map<string, RuleRevision["ruleTimes"][number]>) => RuleRevision["ruleTimes"];
+  },
+) {
+  const previous = await readRuleRevision(bucket, loaded.customMetadata, change.previousSha256);
+  const times = new Map((previous?.ruleTimes ?? []).map((entry) => [entry.id, entry]));
+  const revisionId = crypto.randomUUID();
+  const record: RuleRevision = {
+    schemaVersion: 1,
+    revisionId,
+    previousRevisionId: previous?.revisionId ?? null,
+    previousConfigurationSha256: change.previousSha256,
+    configurationSha256: change.nextSha256,
+    operation: change.operation,
+    ruleId: change.id,
+    principalId: change.principalId,
+    createdAt: change.at,
+    ruleTimes: change.ruleTimes(times),
+    artifactJson: change.artifactJson,
+  };
+  const recordKey = `${RULE_REVISION_PREFIX}${revisionId}.json`;
+  try {
+    // A record is committed only once the candidate names it; a record left by
+    // a lost race is never referenced.
+    await bucket.put(recordKey, JSON.stringify(record), {
+      httpMetadata: { contentType: "application/json" },
+    });
+  } catch {
+    throw new RuleChangeError("configuration_unavailable");
+  }
+  let written;
+  try {
+    written = await bucket.put(ROUTING_CONFIG_KEY, change.artifactJson, {
+      onlyIf: { etagMatches: loaded.etag },
+      httpMetadata: { contentType: "application/json" },
+      customMetadata: { revision_id: revisionId, configuration_sha256: change.nextSha256 },
+    });
+  } catch {
+    // The outcome is unknown; the record stays so a committed candidate keeps it.
+    throw new RuleChangeError("configuration_unavailable");
+  }
+  if (!written) {
+    await bucket.delete(recordKey).catch(() => undefined);
+    throw new RuleChangeError("configuration_conflict", "expected_configuration_sha256");
+  }
+  return { revisionId, record };
+}
+
+/** The principal of a candidate change fumi makes itself (ADR 0015). */
+export const OWNER_MANIFEST_PRINCIPAL = "system:owner-manifest";
+
+/**
+ * Pin an owner's manifest bytes in the candidate, as fumi does for the dispatch
+ * artifact (ADR 0015): only the snapshot of that adopted owner changes, with a
+ * revision record whose operation is `manifest` and whose `ruleId` is the plugin ID.
+ * Returns false when the candidate is absent, does not adopt the owner, already pins
+ * these bytes, or would be invalid with them.
+ */
+export async function pinCandidateManifest(
+  bucket: R2Bucket,
+  pluginId: string,
+  json: string,
+  now: Date,
+): Promise<boolean> {
+  let loaded;
+  try {
+    loaded = await loadShadowConfiguration(bucket);
+  } catch {
+    throw new RuleChangeError("configuration_unavailable");
+  }
+  if (!loaded) return false;
+  if (!loaded.router.adoptions.some((adoption) => adoption.pluginId === pluginId)) return false;
+  const index = loaded.artifact.manifests.findIndex(
+    (entry) => (JSON.parse(entry.json) as { pluginId?: unknown }).pluginId === pluginId,
+  );
+  if (index < 0 || loaded.artifact.manifests[index]!.json === json) return false;
+  const manifests = loaded.artifact.manifests.map((entry, at) => (at === index ? { json } : entry));
+  const artifactJson = JSON.stringify({ ...loaded.artifact, manifests });
+  let next;
+  try {
+    next = await parseShadowArtifact(artifactJson);
+  } catch {
+    return false;
+  }
+  await commitCandidate(bucket, loaded, {
+    previousSha256: loaded.router.configurationSha256,
+    nextSha256: next.router.configurationSha256,
+    artifactJson,
+    operation: "manifest",
+    id: pluginId,
+    principalId: OWNER_MANIFEST_PRINCIPAL,
+    at: now.toISOString(),
+    // The rules did not change: their times carry forward as they were.
+    ruleTimes: (known) =>
+      (JSON.parse(loaded.artifact.configJson) as { rules: { id: string }[] }).rules.map((rule) => ({
+        id: rule.id,
+        addedAt: known.get(rule.id)?.addedAt ?? null,
+        changedAt: known.get(rule.id)?.changedAt ?? null,
+      })),
+  });
+  return true;
 }

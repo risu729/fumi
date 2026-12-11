@@ -7,9 +7,10 @@ are a problem; name the owner, and its manifest may be trusted"). The owner kept
 Bindings rather than an external API (11:33 to 11:34 UTC) and asked that fumi learn of a
 manifest update ("更新したらfumiに更新を知らせる"). After two independent reviews of the
 proposal against the code, the owner chose "fumi が 5 分ごとに確認して自動反映" ("fumi
-checks every 5 minutes and applies it automatically") at 12:29 UTC. Partly
-implemented: production uses the new shape (revision 6), the original shape is
-removed, and the automatic re-pin follows.
+checks every 5 minutes and applies it automatically") at 12:29 UTC. Implemented:
+production uses the new shape (revision 7), the original shape is removed, and the
+scheduled pass pins manifest updates
+([owner manifest updates](../routing-dispatch.md#owner-manifest-updates)).
 Replaces the adoption record of [owner plugins](../plugins.md#ownership-and-adoption)
 and the owner grants of [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md)
 ("manifest, adoption and owner entry grant them").
@@ -77,7 +78,10 @@ Date: 2026-12-11
    different bytes under one revision.
 
 Added by agents and not confirmed by the owner: the guards in 5 and 6, the refusal of a
-changed `pluginId` or `mode`, and the 5,000 ms timeout.
+changed `pluginId` or `mode`, and the 5,000 ms timeout. Added while implementing
+(2026-12-11): new bytes also need a `version` above the pinned one (so two deployments
+cannot take turns), the two reads must be at most 15 minutes apart, and each owner's new
+manifest is checked alone, so one owner's refused bytes never hold another's update.
 
 ## Consequences
 
