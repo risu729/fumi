@@ -13,11 +13,11 @@ v5", "キャッシュはその通りでいい" ("the cache plan is fine as propo
 on 2026-12-11 by [ADR 0016](0016-remote-mail-images-through-fumi.md): remote images in
 mail load through fumi instead of being removed. Changed on 2026-12-11 by the agent that
 built the inline image route, not decided by the owner: its path names the part by its
-index in the extraction,
-`/api/web/mail/<id>/inline/<index>`, instead of by its `Content-ID`. A `Content-ID` is
-text the sender chooses, often with an address in it, and Workers Logs keep request
-URLs; an index is a small number the route can check without decoding. The cleaner still
-matches `cid:` addresses by `Content-ID`.
+index in the extraction, `/api/web/mail/<id>/inline/<index>`, instead of by its
+`Content-ID`. A `Content-ID` is text the sender chooses, often with an address in it,
+and Workers Logs keep request URLs; an index is a small number the route can check
+without decoding. The cleaner still matches `cid:` addresses by `Content-ID`. The owner
+approved the index path on 2026-12-11 at 15:02 UTC (card answer "番号で指定").
 
 Date: 2026-12-11
 
