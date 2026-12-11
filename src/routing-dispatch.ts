@@ -24,7 +24,7 @@ import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
 import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./scan-schedule.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
 import type { ResolveTxt } from "./dkim.ts";
-import { SIGN_IN_PART_BYTES, signInFields } from "./sign-in-offer.ts";
+import { readSignInPart, routedOriginal, signInFields } from "./sign-in-offer.ts";
 import type { SignInSource } from "./sign-in-offer.ts";
 
 export interface RoutingDispatchSource {
@@ -1125,8 +1125,8 @@ function signInSource(
     subject: item.metadata.subject,
     body: async () => {
       const [text, html] = await Promise.all([
-        storedPart(env.MAIL_ARCHIVE, item.bodyTextKey),
-        storedPart(env.MAIL_ARCHIVE, item.bodyHtmlKey),
+        readSignInPart(env.MAIL_ARCHIVE, item.bodyTextKey),
+        readSignInPart(env.MAIL_ARCHIVE, item.bodyHtmlKey),
       ]);
       if (text === undefined || html === undefined) return null;
       return {
@@ -1135,43 +1135,9 @@ function signInSource(
         complete: (text?.whole ?? true) && (html?.whole ?? true),
       };
     },
-    original: async () => {
-      const object = await env.MAIL_ARCHIVE.get(item.rawKey);
-      if (!object) return null;
-      const stored = object.checksums.sha256
-        ? Array.from(new Uint8Array(object.checksums.sha256), (byte) =>
-            byte.toString(16).padStart(2, "0"),
-          ).join("")
-        : null;
-      // Only the original whose SHA-256 the source fence checks is verified.
-      if (stored !== item.rawSha256) {
-        await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
-        return null;
-      }
-      return object.body;
-    },
+    // Only the original whose SHA-256 the source fence checks is verified.
+    original: () => routedOriginal(env.MAIL_ARCHIVE, item.rawKey, item.rawSha256),
   };
-}
-
-/** A stored body part, at most SIGN_IN_PART_BYTES of it; `null` when the mail has no
- * such part and `undefined` when the stored object is missing. */
-async function storedPart(
-  bucket: R2Bucket,
-  key: string | null,
-): Promise<{ value: string; whole: boolean } | null | undefined> {
-  if (!key) return null;
-  let object: R2ObjectBody | null;
-  try {
-    object = await bucket.get(key, { range: { offset: 0, length: SIGN_IN_PART_BYTES } });
-  } catch (error) {
-    // A range on an empty object can be refused as unsatisfiable: an empty part is "".
-    if ((await bucket.head(key))?.size === 0) return { value: "", whole: true };
-    throw error;
-  }
-  if (!object) return undefined;
-  const whole = object.size <= SIGN_IN_PART_BYTES;
-  const value = new TextDecoder().decode(await object.arrayBuffer());
-  return { value: whole ? value : value.replace(/\uFFFD+$/u, ""), whole };
 }
 
 async function currentFence(

@@ -6,11 +6,13 @@ import { readCorrespondents } from "./mail-correspondents.ts";
 import { readRuleLabels } from "./routing-dispatch-config.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { cleanFileName } from "./mail-download.ts";
+import { partsShownInFrame } from "./mail-html.ts";
 import { readMailHandling } from "./mail-handling.ts";
 import {
   listLiveMail,
   MailReadError,
   type MailReadEnvironment,
+  readMailHtml,
   readMailPage,
   readMailRows,
   readMailSender,
@@ -142,6 +144,14 @@ function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailLis
     subject: metadata.subject,
     preview: mail.preview,
     code: mail.code,
+    signInLink: mail.sign_in_link && {
+      url: mail.sign_in_link.url,
+      host: mail.sign_in_link.host,
+      domain: mail.sign_in_link.domain,
+      expiresAt: mail.sign_in_link.expires_at,
+      stated: mail.sign_in_link.stated,
+      expired: mail.sign_in_link.expired,
+    },
     outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
     files: mail.files,
   };
@@ -258,15 +268,23 @@ async function read(
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let mail: Awaited<ReturnType<typeof readMailPage>>;
   let labels: Map<string, string>;
+  let html: Awaited<ReturnType<typeof readMailHtml>>;
   try {
-    [mail, labels] = await Promise.all([
+    [mail, labels, html] = await Promise.all([
       readMailPage(env, principal, id),
       readRuleLabels(env.MAIL_ARCHIVE),
+      readMailHtml(env, principal, id, { withImagePartsOnly: true }),
     ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };
     throw error;
   }
+  // The images the frame shows from the mail's own parts are not listed again (owner,
+  // 2026-12-11 17:05 UTC). HTML the cleaner cannot read shows as text, without them.
+  const inFrame =
+    html && MAIL_ID.test(mail.id)
+      ? await partsShownInFrame(html.html, mail.id, html.inline).catch(() => new Set<number>())
+      : new Set<number>();
   const metadata = v.parse(metadataSchema, mail.metadata);
   return {
     status: "ready",
@@ -278,10 +296,26 @@ async function read(
       cc: addresses(metadata.cc),
       subject: metadata.subject,
       code: mail.code,
+      signIn: mail.sign_in && {
+        candidates: mail.sign_in.candidates.map(({ url, host, label, words, offered }) => ({
+          url,
+          host,
+          label,
+          words,
+          offered,
+        })),
+        crossDevice: mail.sign_in.cross_device,
+        domain: mail.sign_in.domain,
+        addressed: mail.sign_in.addressed,
+        checked: mail.sign_in.checked,
+        expiresAt: mail.sign_in.expires_at,
+        stated: mail.sign_in.stated,
+        expired: mail.sign_in.expired,
+      },
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
       body: mail.body,
       html: mail.html,
-      attachments: mail.attachments.map((entry) => {
+      attachments: mail.attachments.flatMap((entry) => {
         const {
           index,
           image,
@@ -290,6 +324,7 @@ async function read(
           mime_type: type,
           size,
         } = v.parse(attachmentSchema, entry);
+        if (index !== null && inFrame.has(index)) return [];
         const path = index === null || !MAIL_ID.test(mail.id) ? null : `/api/web/mail/${mail.id}`;
         return {
           // As it is saved: no direction marks that would show another extension.

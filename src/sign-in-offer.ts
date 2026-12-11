@@ -120,3 +120,45 @@ async function verifiedDomain(source: SignInSource, options: SignInFieldOptions)
     timeoutMs: SIGN_IN_DKIM_TIMEOUT_MS,
   });
 }
+
+/** A stored body part, at most SIGN_IN_PART_BYTES of it; `null` when the mail has no
+ * such part and `undefined` when the stored object is missing. */
+export async function readSignInPart(
+  bucket: R2Bucket,
+  key: string | null,
+): Promise<{ value: string; whole: boolean } | null | undefined> {
+  if (!key) return null;
+  let object: R2ObjectBody | null;
+  try {
+    object = await bucket.get(key, { range: { offset: 0, length: SIGN_IN_PART_BYTES } });
+  } catch (error) {
+    // A range on an empty object can be refused as unsatisfiable: an empty part is "".
+    if ((await bucket.head(key))?.size === 0) return { value: "", whole: true };
+    throw error;
+  }
+  if (!object) return undefined;
+  const whole = object.size <= SIGN_IN_PART_BYTES;
+  const value = new TextDecoder().decode(await object.arrayBuffer());
+  return { value: whole ? value : value.replace(/\uFFFD+$/u, ""), whole };
+}
+
+/** The original's bytes when the stored object's SHA-256 is `sha256`, the one routed;
+ * `null` when it is missing or another. */
+export async function routedOriginal(
+  bucket: R2Bucket,
+  rawKey: string,
+  sha256: string,
+): Promise<ReadableStream<Uint8Array> | null> {
+  const object = await bucket.get(rawKey);
+  if (!object) return null;
+  const stored = object.checksums.sha256
+    ? Array.from(new Uint8Array(object.checksums.sha256), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("")
+    : null;
+  if (stored !== sha256) {
+    await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
+    return null;
+  }
+  return object.body;
+}

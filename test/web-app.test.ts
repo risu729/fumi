@@ -10,7 +10,7 @@ import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
 import { NO_FILTERS, daysBefore, readQuery, withTyped, writeQuery } from "../web/search-query.ts";
 import { getSession } from "../web/session.ts";
-import { suggestionsFor } from "../web/suggest-input.tsx";
+import { suggestionsFor } from "../web/suggestions.ts";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
 
 const origin = "https://mail.example.invalid";

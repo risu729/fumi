@@ -194,8 +194,49 @@ its markup. The page shows a link until then,
 then for 15 minutes as expired without Open or Copy, then not at all; with no lifetime,
 for 30 minutes after receipt and then not at all (owner, 16:20 UTC).
 
-Status: both functions are implemented and tested; the storage and the pages that use
-them follow.
+### Storage
+
+Migration 0038 adds `mail_sign_in_links`, one row per live mail with a link the mail
+page can show. The Workflow step `sign-in-link-v1` (`src/mail-sign-in-link.ts`) builds
+it at the same time as `extract-preview-v1`:
+
+1. Only mail whose subject passes rule 1 is read, and only until its longest possible
+   display has passed. Both body parts are read whole, up to 512 Ki characters each; a
+   larger part means no row, since what was left unread could hold a warning word.
+2. `readSignInLinks` gives the candidates; without one there is no row.
+3. fumi's own DKIM check (`authenticatedDomain`) reads the original whose SHA-256 is the
+   one routed. A key lookup that fails or a check that times out throws, and the step is
+   tried again (4 retries from 10 s, about two and a half minutes); Cron does not build
+   rows later.
+4. The list's link (`link_url`, `link_host`) is stored only when `links` has exactly one
+   entry, the From domain is verified, and the parsed `To` holds the address the mail
+   was delivered to: the envelope recipient, or for mail Gmail relayed back, the Gmail
+   address fumi forwards to. With a verified signature, `h=` signs every `To` field, so
+   that `To` is signed. A genuine sign-in mail for another account, forwarded to the
+   owner with its signature intact, therefore gets no list button.
+5. `expires_at` is receipt plus the stated lifetime, or plus 30 minutes, and
+   `lifetime_stated` records which. A mail already past it keeps only what the expired
+   line shows.
+6. `offered` marks only the list's link; `addressed` records the `To` check for the
+   page's warning. When a key lookup fails or times out, the row is written unverified
+   (`dkim_pending` 1) so the page shows the candidates meanwhile, and the step throws.
+   Readers return `checked: false` while it is 1; it stays 1 when every attempt fails.
+
+The row also keeps the verified `domain` (or `NULL`), the candidates with their URLs,
+the same without URLs for the expired line, and the cross-device word. The scheduled
+pass (`scrubMailSignInLinks`, every five minutes) clears the URLs at `expires_at` and
+deletes the row 15 minutes later, or at `expires_at` when no lifetime was stated.
+Readers (`src/sign-in-link-view.ts`) apply the same times and use a row only while its
+`raw_sha256` is the source's, so nothing waits for the pass. They also show a URL only
+when it starts with `https://`.
+
+The web client's server functions return `signInLink` on list rows and `signIn` on the
+mail page ([web client](web-client.md#mail-list)). MCP tools never return these
+fields (they return the body, which holds the URL, as for any mail), and logs, Workflow
+step state and pushes never carry a link.
+
+Status: extraction, lifetime and storage are implemented and tested; the list and mail
+page UI follow.
 
 ## Evaluation
 

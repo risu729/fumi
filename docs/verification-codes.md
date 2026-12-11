@@ -89,7 +89,8 @@ call stays far below a second even on long text.
   The preview step retries twice (5 s, then 10 s), returns only `{status}`, and a
   failure only logs `{"event":"mail_preview","status":"deferred"}`. The reply-link step
   `link-replies-v1` ([web client: conversation](web-client.md#conversation)) follows
-  both, then lexical indexing.
+  both, then lexical indexing. The sign-in link step `sign-in-link-v1`
+  ([sign-in links](sign-in-links.md#storage)) runs beside these two.
 - **Scheduled fill.** `repairMailPreviews` runs every five minutes on the
   [scan cadence](processing-workflows.md#scheduled-scan-cadence) under the name
   `mail_previews`, newest mail first, 50 rows a run. It builds rows that are missing for

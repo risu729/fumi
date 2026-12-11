@@ -127,6 +127,7 @@ describe("web mail list", () => {
           subject: "Newer",
           preview: null,
           code: null,
+          signInLink: null,
           outcome: null,
           files: 0,
         },
@@ -138,6 +139,7 @@ describe("web mail list", () => {
           subject: "Older",
           preview: "Your sign-in code is L-236213.",
           code: { value: "236213", display: "L-236213" },
+          signInLink: null,
           outcome: null,
           files: 0,
         },
@@ -202,6 +204,7 @@ describe("web mail list", () => {
         subject: "Header subject",
         preview: null,
         code: null,
+        signInLink: null,
         outcome: null,
         files: 0,
       },
@@ -985,6 +988,7 @@ describe("web mail list", () => {
         cc: ["copy@example.invalid"],
         subject: "Your sign-in code",
         code: { value: "236213", display: "L-236213" },
+        signIn: null,
         outcome: {
           result: "notified",
           by: "rule",
@@ -1303,7 +1307,10 @@ describe("web mail list", () => {
 
   it("reads the image parts a mail's HTML can show (cid:)", async () => {
     const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    await env.MAIL_ARCHIVE.put("synthetic/inline/html", '<img src="cid:logo@example.invalid">');
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/inline/html",
+      `<img src="c&#105;d:logo@example.invalid"><table><tr><td background=cid:PART-9@example.invalid>Cell</td></tr></table><a href="cid:part-7@example.invalid">Link</a><img src="cid:part-2@example.invalid"><!-- <img src="cid:part-5@example.invalid"> --><div data-src="cid:part-6@example.invalid"></div>`,
+    );
     await env.MAIL_ARCHIVE.put("synthetic/inline/logo", png);
     await env.MAIL_ARCHIVE.put(
       "synthetic/inline/large",
@@ -1357,6 +1364,14 @@ describe("web mail list", () => {
         ["part-9@example.invalid", 9],
       ]),
     );
+    // The images the frame shows (an image, a cell's background) are not listed again as
+    // attachments; a link to a part, an image fumi does not serve, one in a comment and
+    // an attribute the frame drops leave it listed.
+    const page = await mail().read("mail_synthetic-inline");
+    expect(
+      page.status === "ready" &&
+        page.mail.attachments.map((entry) => Number(entry.download?.split("/").at(-1))),
+    ).toEqual([1, 2, 4, 5, 6, 7, 8, 10, 12, 13]);
     expect(await readMailInline(env, reader, "mail_synthetic-inline", 0)).toEqual({ bytes: png });
     expect(await readMailInline(env, reader, "mail_synthetic-inline", 9)).toEqual({ bytes: png });
     // An attachment's picture needs no Content-ID, and a file of no type named as an image
@@ -1613,6 +1628,7 @@ describe("web mail search", () => {
         subject: "Records",
         preview: null,
         code: null,
+        signInLink: null,
         outcome: null,
         files: 0,
         excerpt: "Copy of INVOICE 4821 for your records.",
@@ -1626,6 +1642,7 @@ describe("web mail search", () => {
         subject: "Invoice",
         preview: "Thank you.",
         code: { value: "4821", display: "4821" },
+        signInLink: null,
         outcome: expect.objectContaining({ result: "notified", by: "rule" }),
         files: 1,
         excerpt: "Invoice 4821, details.",

@@ -1,4 +1,11 @@
 import { hasScope, type MailPrincipal } from "./principal.ts";
+import {
+  readMailSignInCandidates,
+  SIGN_IN_LINK_COLUMNS,
+  SIGN_IN_LINK_JOIN,
+  signInLinkView,
+} from "./sign-in-link-view.ts";
+import type { SignInLinkRow } from "./sign-in-link-view.ts";
 import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
@@ -1032,16 +1039,17 @@ const ROUTING_COLUMNS = `j.state AS job_state,
 const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
      LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
-       pv.code_display AS list_code_display,${ROUTING_COLUMNS}`;
+       pv.code_display AS list_code_display,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS}`;
 const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
        AND ${CURRENT_EXTRACTION_SQL}
-     ${ROUTING_JOINS}`;
+     ${ROUTING_JOINS}
+     ${SIGN_IN_LINK_JOIN}`;
 type RoutingRow = MailRow & { job_state: string | null } & Omit<RoutingRecord, "state">;
 type WebRow = RoutingRow & {
   list_preview: string | null;
   list_code_value: string | null;
   list_code_display: string | null;
-};
+} & SignInLinkRow;
 /**
  * The attachments a reader sees as files: the extraction's parts but the body's own
  * text parts and the images the HTML shows from a `Content-ID` without a file name.
@@ -1078,6 +1086,8 @@ function webFields(row: WebRow) {
       row.list_code_value === null || row.list_code_display === null
         ? null
         : { value: row.list_code_value, display: row.list_code_display },
+    // The one sign-in link the list shows (docs/sign-in-links.md#in-the-web-client).
+    sign_in_link: signInLinkView(row),
     routing: routingRecord(row),
   };
 }
@@ -1304,7 +1314,9 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
     } else body = { text: "", from: "text", truncated: false, omitted };
   }
   const html = extractionCurrent(row) && row.body_html_key !== null;
-  return { ...summary(row), ...webFields(row), attachments, body, html };
+  // The looser sign-in links of the mail page, with their warnings.
+  const signIn = await readMailSignInCandidates(env, row.raw_key);
+  return { ...summary(row), ...webFields(row), attachments, body, html, sign_in: signIn };
 }
 
 /**
@@ -1335,31 +1347,39 @@ export async function readMailSender(
  * cannot be cleaned: the text part, or else the HTML read as text. Null while no
  * current extraction exists, the mail has no HTML part or its stored part is missing.
  */
-export async function readMailHtml(env: MailReadEnvironment, principal: MailPrincipal, id: string) {
+export async function readMailHtml(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  { withImagePartsOnly = false } = {},
+) {
   requireRead(principal);
   const row = await mailRow(env, id);
   if (!extractionCurrent(row) || !row.body_html_key) return null;
+  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
+  /** Image parts by Content-ID without its angle brackets, for `cid:` images. */
+  // A Content-ID names the first part that has it, as mail clients resolve it; that
+  // part is shown only when it is one fumi serves.
+  const inline = new Map(
+    [
+      ...entries
+        .filter((entry) => typeof entry.contentId === "string" && entry.contentId !== "")
+        .reduce((parts, entry) => {
+          const contentId = entry.contentId!.replace(/^<(.*)>$/s, "$1");
+          if (!parts.has(contentId)) parts.set(contentId, entry);
+          return parts;
+        }, new Map<string, Attachment>()),
+    ]
+      .filter(([, entry]) => servableInlinePart(entry))
+      .map(([contentId, entry]) => [contentId, entry.index] as const),
+  );
+  // For the parts the frame shows: none to show, nothing to read.
+  if (withImagePartsOnly && inline.size === 0) return null;
   const html = await objectPrefix(env.MAIL_ARCHIVE, row.body_html_key, MAIL_PAGE_LIMITS.frameBytes);
   if (html === null) return null;
-  const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   return {
     html: html.text,
-    /** Image parts by Content-ID without its angle brackets, for `cid:` images. */
-    // A Content-ID names the first part that has it, as mail clients resolve it; that
-    // part is shown only when it is one fumi serves.
-    inline: new Map(
-      [
-        ...entries
-          .filter((entry) => typeof entry.contentId === "string" && entry.contentId !== "")
-          .reduce((parts, entry) => {
-            const contentId = entry.contentId!.replace(/^<(.*)>$/s, "$1");
-            if (!parts.has(contentId)) parts.set(contentId, entry);
-            return parts;
-          }, new Map<string, Attachment>()),
-      ]
-        .filter(([, entry]) => servableInlinePart(entry))
-        .map(([contentId, entry]) => [contentId, entry.index] as const),
-    ),
+    inline,
     text: async () => {
       const part = row.body_text_key
         ? await objectPrefix(env.MAIL_ARCHIVE, row.body_text_key, MAIL_PAGE_LIMITS.textBytes)
