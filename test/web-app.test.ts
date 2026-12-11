@@ -86,12 +86,30 @@ const scriptCall = {
   "x-requested-with": "XMLHttpRequest",
 };
 
-/** A page's text as a screen reader gets it: no markup, and icons left out. */
-const spoken = (html: string) =>
-  html
-    .replaceAll(/<!--.*?-->/gs, "")
-    .replaceAll(/<svg\b.*?<\/svg>/gs, "")
-    .replaceAll(/<[^>]+>/g, "");
+/**
+ * A page's text as a screen reader gets it: the text nodes, without icons, scripts and
+ * styles. Read with the runtime's HTML parser; character references stay as written.
+ */
+async function spoken(html: string): Promise<string> {
+  const shown = await new HTMLRewriter()
+    .on("svg, script, style", {
+      element(element) {
+        element.remove();
+      },
+    })
+    .transform(new Response(html))
+    .text();
+  let text = "";
+  await new HTMLRewriter()
+    .onDocument({
+      text(chunk) {
+        text += chunk.text;
+      },
+    })
+    .transform(new Response(shown))
+    .arrayBuffer();
+  return text;
+}
 
 describe("web client", () => {
   it("requires the Access JWT for pages and files, and asks ASSETS only after it", async () => {
@@ -234,11 +252,10 @@ describe("web client", () => {
       expect(text).toContain(shown);
     // What fumi did with the mail, as one line of the row. The result, "rule", "model"
     // and "To" are icons; each has its word for a screen reader and as a tooltip.
-    expect(spoken(text)).toContain(
-      "Notified security · rule synthetic-alertsTo service@example.invalid",
-    );
+    const said = await spoken(text);
+    expect(said).toContain("Notified security · rule synthetic-alertsTo service@example.invalid");
     // Each of the other wordings, between its mail's subject and the next row.
-    for (const [index, said] of [
+    for (const [index, line] of [
       "Handled by synthetic-owner",
       "Held body not supported",
       "Not notified rule",
@@ -246,8 +263,8 @@ describe("web client", () => {
       "Pending notification pending",
       "Failed",
     ].entries())
-      expect(spoken(text)).toContain(
-        `Subject synthetic-outcome-${index}${said}${index === 0 ? "" : "sender@example.invalid"}`,
+      expect(said).toContain(
+        `Subject synthetic-outcome-${index}${line}${index === 0 ? "" : "sender@example.invalid"}`,
       );
     // Which icon stands for which word, and the words that stay on screen because
     // nothing follows them: a phone shows no tooltip.
@@ -288,18 +305,20 @@ describe("web client", () => {
 
     // The list narrowed to what was not notified, and which of the two is shown.
     const current = (html: string) =>
-      [...html.matchAll(/<a\b[^>]*aria-current="page"[^>]*>(.*?)<\/a>/gs)].map((match) =>
-        spoken(match[1]!),
+      Promise.all(
+        [...html.matchAll(/<a\b[^>]*aria-current="page"[^>]*>(.*?)<\/a>/gs)].map((match) =>
+          spoken(match[1]!),
+        ),
       );
-    expect(current(text)).toEqual(["Mail", "All"]);
+    expect(await current(text)).toEqual(["Mail", "All"]);
     const narrowed = await send("/?show=not-notified", { as: "reader" });
     expect(narrowed.response.status).toBe(200);
-    expect(current(narrowed.text)).toEqual(["Mail", "Not notified"]);
-    expect(spoken(narrowed.text)).toContain("Held body not supported");
+    expect(await current(narrowed.text)).toEqual(["Mail", "Not notified"]);
+    expect(await spoken(narrowed.text)).toContain("Held body not supported");
     expect(narrowed.text).not.toContain('<span title="Notified"');
     expect(narrowed.text).not.toContain("Handled by");
     // Any other value shows all of it.
-    expect(current((await send("/?show=synthetic", { as: "reader" })).text)).toEqual([
+    expect(await current((await send("/?show=synthetic", { as: "reader" })).text)).toEqual([
       "Mail",
       "All",
     ]);
