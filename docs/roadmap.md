@@ -513,6 +513,12 @@ is Android and verification codes arrive by Web Push.
       on the mail page, as Cloudflare's own `Authentication-Results` at receipt read
       from the original (owner, 2026-12-11 15:19 UTC:
       "cloudflare信じたらいいんじゃないの").
+- [ ] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
+      page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
+      mail of its thread and its replies, linked by Message-IDs in In-Reply-To and
+      References, fumi-sent mail included, without subject matching (owner, 15:27 UTC,
+      [web client: conversation](web-client.md#conversation)). One PR per part; done so
+      far: the reply links in D1.
 - [ ] C, send: compose in plain text, reply, forward, drafts, address suggestions, the
       sent list and delivery status through the existing outbound path. The browser
       principal needs `mail:read`, `mail:draft` and `mail:send` grants.

@@ -56,9 +56,10 @@ Workflow slot.
 The scheduled repairs look for catalog rows that lack a derived row: sources without
 a processing job, present originals without a current `mail_identity` row, extracted
 messages without a current search projection, live sources without a current
-routing dispatch job, and live sources without a current `mail_previews` row. When such
-a query finds nothing, SQLite reads its whole driving table, so at 6,210 sources the
-first four queries read about 3.4 million D1 rows every
+routing dispatch job, live sources without a current `mail_previews` row, and
+extracted sources whose reply links were not parsed from their current extraction.
+When such a query finds nothing, SQLite reads its whole driving table, so at 6,210
+sources the first four queries read about 3.4 million D1 rows every
 five hours while the archive was idle (D1 query insights, 2026-11-23 08:00 to 13:00
 UTC), and the Gmail Takeout backfill multiplies the table size.
 
@@ -81,6 +82,7 @@ passes a run reads only the cheap part:
 | `repairContentSearch` | messages in `mail_search_pending` and `mail_search_documents` retries that are due, through the `mail_search_documents_retry` index |
 | `repairRoutingDispatch` | `routing_dispatch_jobs` rows in `waiting` or `held` that are due, through `routing_dispatch_jobs_due` |
 | `repairMailPreviews` | sources with `rowid` above `scanned_rowid` ([verification codes](verification-codes.md#storage)) |
+| `repairMailReplyLinks` | sources with `rowid` above `scanned_rowid` ([web client: conversation](web-client.md#conversation)) |
 
 A full content-search or routing pass looks only for rows without a current derived row
 (no projection or another manifest; no job or a stale one) and fills its remaining

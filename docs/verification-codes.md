@@ -85,7 +85,8 @@ call stays far below a second even on long text.
 - **Workflow step.** `extract-preview-v1` runs after `dispatch-routing-v1` and before
   lexical indexing, so it cannot delay a notification. It retries twice (5 s, then
   10 s), returns only `{status}`, and a failure only logs
-  `{"event":"mail_preview","status":"deferred"}`.
+  `{"event":"mail_preview","status":"deferred"}`. The reply-link step `link-replies-v1`
+  ([web client: conversation](web-client.md#conversation)) follows it.
 - **Scheduled fill.** `repairMailPreviews` runs every five minutes on the
   [scan cadence](processing-workflows.md#scheduled-scan-cadence) under the name
   `mail_previews`, newest mail first, 50 rows a run. It builds rows that are missing for

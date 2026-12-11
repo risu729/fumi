@@ -2,6 +2,7 @@ import type { MailPrincipal } from "./principal.ts";
 import { eventStatement } from "./event-store.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
+import { messageIds } from "./mail-reply-links.ts";
 import {
   ComposeError,
   composeForward,
@@ -240,11 +241,6 @@ function lifecycle(
       bindings: [operation, status],
     },
   );
-}
-
-/** Message IDs in a stored, untrusted header value; no whitespace or other controls. */
-function messageIds(value: unknown): string[] {
-  return typeof value === "string" ? (value.match(/<[^\s<>\p{Cc}]+@[^\s<>\p{Cc}]+>/gu) ?? []) : [];
 }
 
 /**
@@ -1204,7 +1200,7 @@ async function submit(
     await session.batch([
       session
         .prepare(
-          `INSERT OR IGNORE INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,request_hash,from_address,input_key,receipt_key,state,draft_id,draft_revision,created_at,updated_at,subject,attachment_count) SELECT ?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,? WHERE 1=1${draftFence}`,
+          `INSERT OR IGNORE INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,request_hash,from_address,input_key,receipt_key,state,draft_id,draft_revision,created_at,updated_at,subject,attachment_count,reply_parent_message_id) SELECT ?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?,? WHERE 1=1${draftFence}`,
         )
         .bind(
           operationId,
@@ -1222,6 +1218,7 @@ async function submit(
           // Search fields of the composed message, as archived in input.json.
           input.subject,
           input.payload.attachments.length,
+          replyParent(input),
           ...(draft ? [draft.id, principal.id, draft.revision] : []),
         ),
       ...(["to", "cc", "bcc"] as const).flatMap((kind) =>
@@ -1440,7 +1437,53 @@ export async function projectSentSearch(
   return { projected, unavailable };
 }
 
-async function sentSearchFields(archive: R2Bucket, key: string, hash: string) {
+/** The Message-ID a composed mail answers: its In-Reply-To, or '' when it is not a reply. */
+function replyParent(input: Partial<NormalizedMail> | undefined): string {
+  const value = input?.headers?.["In-Reply-To"];
+  const id = messageIds(value)[0];
+  return id !== undefined && id === value ? id : "";
+}
+
+/**
+ * Copy the reply parent of operations stored without it (before migration 0037, or by a
+ * Worker without the column) from their verified input.json. An input that is missing or
+ * fails its digest gets '' (no known parent) and is not read again.
+ */
+export async function projectSentReplyParents(
+  ctx: Pick<OutboundContext, "MAIL_CATALOG" | "MAIL_ARCHIVE">,
+) {
+  const session = ctx.MAIL_CATALOG.withSession("first-primary");
+  const rows = await session
+    .prepare(
+      "SELECT operation_id,input_key,input_hash FROM outbound_operations WHERE reply_parent_message_id IS NULL ORDER BY created_at LIMIT ?",
+    )
+    .bind(SENT_PROJECTION_BATCH)
+    .all<{ operation_id: string; input_key: string; input_hash: string }>();
+  let replies = 0;
+  let unavailable = 0;
+  for (const row of rows.results) {
+    // oxlint-disable-next-line no-await-in-loop -- Hold at most one bounded input in memory.
+    const input = await verifiedInput(ctx.MAIL_ARCHIVE, row.input_key, row.input_hash);
+    if (input === null) unavailable++;
+    const parent = replyParent(input ?? undefined);
+    if (parent) replies++;
+    // oxlint-disable-next-line no-await-in-loop -- One small update per projected operation.
+    await session
+      .prepare(
+        "UPDATE outbound_operations SET reply_parent_message_id=? WHERE operation_id=? AND reply_parent_message_id IS NULL",
+      )
+      .bind(parent, row.operation_id)
+      .run();
+  }
+  return { projected: rows.results.length, replies, unavailable };
+}
+
+/** The composed mail of an operation's input.json, or null when it is missing or altered. */
+async function verifiedInput(
+  archive: R2Bucket,
+  key: string,
+  hash: string,
+): Promise<Partial<NormalizedMail> | null> {
   const object = await archive.get(key);
   if (!object) return null;
   if (object.size > 6 * 1024 * 1024) {
@@ -1450,13 +1493,18 @@ async function sentSearchFields(archive: R2Bucket, key: string, hash: string) {
   const json = await object.text();
   if ((await digest(json)) !== hash) return null;
   try {
-    const input = (JSON.parse(json) as { input?: Partial<NormalizedMail> }).input;
-    const attachments = input?.payload?.attachments;
-    if (typeof input?.subject !== "string" || !Array.isArray(attachments)) return null;
-    return { subject: input.subject, attachments: attachments.length };
+    const input = (JSON.parse(json) as { input?: unknown }).input;
+    return input && typeof input === "object" ? (input as Partial<NormalizedMail>) : null;
   } catch {
     return null;
   }
+}
+
+async function sentSearchFields(archive: R2Bucket, key: string, hash: string) {
+  const input = await verifiedInput(archive, key, hash);
+  const attachments = input?.payload?.attachments;
+  if (typeof input?.subject !== "string" || !Array.isArray(attachments)) return null;
+  return { subject: input.subject, attachments: attachments.length };
 }
 
 export const previewMail = withOutboundErrors(previewMailImpl);

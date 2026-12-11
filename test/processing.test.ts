@@ -325,6 +325,18 @@ describe("mail processing Workflows in workerd", () => {
         .bind(source.key)
         .first(),
     ).toEqual({ preview: "Body", code_value: null });
+    // The reply-link step records the extraction it parsed, also for mail naming no ID.
+    expect(await instance.waitForStepResult({ name: "link-replies-v1" })).toEqual({
+      status: "linked",
+      links: 0,
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM mail_reply_link_sources WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first(),
+    ).toEqual({ n: 1 });
     expect(await instance.getOutput()).toEqual({
       status: "extracted",
       attachmentCount: 0,

@@ -621,6 +621,50 @@ A mail, as the server function returns it:
 }
 ```
 
+### Conversation
+
+The owner asked on 2026-12-11 at 15:11 UTC to see sent mail in the client and, on the
+mail page, the earlier mail of a thread and its replies. After a subagent-reviewed
+measurement of production mail, the owner decided at 15:27 UTC
+("返信についてはそれで進めていいよ", go ahead with replies as proposed): related
+mail is found by the Message-IDs in the In-Reply-To and References headers, fumi-sent
+mail included, plus the Gmail thread ID of imported mail. Subjects are not matched.
+
+Why not subjects (production, 2026-12-11): of 362 live mails with In-Reply-To, 267 (74%)
+name an earlier mail that fumi has, 194 of them a fumi-sent mail; the 95 others name IDs
+of support desks and notification senders that never reached the mailbox. Only 16 live
+mails have a `Re:` subject without reply headers, while subjects such as a sign-in
+notice repeat on more than a hundred unrelated mails.
+
+Implemented so far, the links (migration `0037_mail_reply_links.sql`,
+`src/mail-reply-links.ts`):
+
+- `mail_reply_links`: one row per Message-ID a mail names, parsed ID by ID from its
+  current `mime-v1` extraction: every In-Reply-To ID, then the References root and the
+  newest IDs, at most 21, without the mail's own ID. 46 of the 362 live replies name two
+  IDs in In-Reply-To (a support desk's reply to a fumi-sent mail names the sent mail and
+  its own ticket), so the expression index of migration 0020, which holds the header as
+  one string, cannot find them from either parent. `mail_reply_link_sources` keeps the
+  extraction each mail was parsed from, also for mail that names nothing.
+- The mail processing Workflow parses each new mail in a step after its preview
+  (`link-replies-v1`). A scheduled pass parses at most 500 mails, oldest source first;
+  between full passes (hourly) it reads only sources added since the last clean pass,
+  and a new extraction is parsed again. A write is kept only while its extraction is
+  still current. Rows stay when a source goes missing or is extracted again: a reader
+  uses a mail's links only while `mail_reply_link_sources.manifest_key` names its
+  current extraction.
+- `outbound_operations.reply_parent_message_id`: the In-Reply-To of a fumi-sent reply,
+  `''` for any other send, written with each new send; a scheduled step projects rows
+  stored without it (20 a run) from the verified `input.json`, and gives `''` to one
+  whose input is missing or altered. `reply_message_id` in `input.json` is the parent's
+  archive key, not its Message-ID, so it would miss the parent's other copies.
+
+Header values are claims by the sender: a link never grants access or proves who wrote
+a mail. `mail_reply_links` has no principal: a reader shows linked mail only under
+`mail:read`, and fumi-sent mail only of the reader's own `principal_id` and sent states.
+Not implemented: reading the conversation and showing it on the mail page and in MCP
+reads.
+
 ## Notifications
 
 Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser and
