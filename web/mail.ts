@@ -36,6 +36,12 @@ export const searchMail = createServerFn({ method: "GET" })
   }))
   .handler(({ data }) => requestContext().mail.search(data.query, data.page));
 
+/** The sender and handling details of one mail, read when a tap opens them. */
+export const getMailDetails = createServerFn({ method: "GET" })
+  // The Worker checks the ID (src/mail-read.ts); this only keeps its type honest.
+  .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
+  .handler(({ data }) => requestContext().mail.details(data.id));
+
 /** One page of sent mail, newest first; `page` is the `older` value of the page before. */
 export const getSentList = createServerFn({ method: "GET" })
   // The Worker checks the position (src/web-mail.ts); this only keeps its type honest.

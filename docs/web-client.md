@@ -409,7 +409,7 @@ downloaded there yet. Sending and replying are part C.
 `/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`, `web/routes/m.$id.tsx`):
 its subject, the sender's name and address, the full time, the verification code with
 its copy button, the outcome line of its row with the first To address and how many
-further To and Cc addresses there are, [how fumi handled it](#handling), the body (its
+further To and Cc addresses there are, the body (its
 [HTML](#mail-html) in a frame, or
 its text), and the attachments' names and sizes, each a link that downloads it. The
 window's title is the subject. The
@@ -498,47 +498,82 @@ outcome.
   "The mail could not be loaded. Reload to try again.", and the log has
   `web_mail_read_failed` with the error's name only.
 
+### Details
+
+The sender's name and the outcome line in the mail's header are buttons (at least 44 px
+each way) that open details over the page. The owner asked for such details behind a
+tap rather than on the page, a tap on the sender showing the signatures, the envelope
+sender and the real sending server, and for no policy IDs (2026-12-11 16:05 UTC:
+"policyはIDじゃなくていい。あとこういう詳細情報はアイコンを押せば出るようにしたらいい",
+"送信元とか押したら署名とかが表示されるように、あとenvelope fromとか実際の送信元とか").
+They open as a sheet from the bottom on a phone and
+a box in the middle of a wider window (`web/mail-details.tsx`, a `<dialog>` that
+Escape, the back gesture, its close button and, where the browser knows `closedby`, a
+tap beside it close). They are read
+only when first opened, by the server function `getMailDetails` (`mailDetails` in
+`src/web-mail.ts`), not with the page: the page itself reads no routing evidence and no
+original. The answer is `{ status: "ready", sender, handling, now, timeZone }`, or
+`not_allowed` (no `mail:read`), `not_found` or `unavailable` (the log has
+`web_mail_details_failed` with the error's name only); a failed read is tried again on
+the next opening; a second opening reads nothing.
+
+- **"About the sender"** (`readMailSender` in `src/mail-read.ts`): the sheet's title is
+  the sender's name, then one line each, with its icon and word: "From"
+  (`Name <address>`), "Reply-To" when the mail has one, "Envelope from" (the SMTP
+  `MAIL FROM` Cloudflare was given, from the receipt's `envelope.from`; "none, as a
+  bounce has" for an empty one or `<>`), "Sent by" (the server that handed the mail to
+  Cloudflare: its address, then its reverse DNS name or "no reverse DNS name", and the
+  name it called itself in HELO when that differs; see
+  [Authentication](#authentication)),
+  then one line per DKIM, SPF, DMARC and ARC result: its result word with an icon (a
+  check for `pass`, a mark of alarm for `fail`, `softfail` and `permerror`), its domain,
+  and the DMARC policy. A last line says whose record it is: "Cloudflare's record at
+  receipt.", or, for mail Gmail forwarded, that it is of the delivery Gmail forwarded
+  (the envelope sender and the server are then Gmail's). Imported mail has neither
+  envelope nor record: "fumi did not receive this mail itself, so it holds no record of
+  its delivery." A live mail whose original cannot be read says so instead. At most 10
+  Reply-To addresses show.
+- **"How fumi handled it"**: the outcome line again under the title, then the
+  [handling](#handling) lines. Without `mail:routing`, and for mail no routing looked
+  at, it says that fumi recorded nothing more, or that the sign-in may not see it.
+
 ### Handling
 
-Under the mail's header, "How fumi handled it" lists what the routing recorded about
-the mail, one fact per line: the owner asked for the reason, the rule or classifier
-policy and the owners' results in detail on the mail page (2026-12-11 15:03 UTC:
-"UIでもっと詳しく理由とかポリシー、あとownerの結果とかわかるようにして"). It is read by
-`readMailHandling` (`src/mail-handling.ts`, `web/mail-handling.tsx`) from the same
+The handling details list what the routing recorded about the mail, one fact per line:
+the owner asked for the reason, the rule or classifier policy and the owners' results in
+detail on the mail page (2026-12-11 15:03 UTC:
+"UIでもっと詳しく理由とかポリシー、あとownerの結果とかわかるようにして"). They are read
+by `readMailHandling` (`src/mail-handling.ts`, `web/mail-handling.tsx`) from the same
 evidence as the `explain_routing` tool (`routingEvidence` in `src/routing-rules.ts`),
-only under `mail:routing`, because it shows the private rule expressions. Without that
-scope, and for mail no routing looked at, the section shows only the
-[authentication](#authentication) line, or is not shown without one. Each line starts
-with an icon and its word, both on screen:
+only under `mail:routing`, because they show the private rule expressions. Each line
+starts with an icon and its word, both on screen:
 
 | Line | Icon (lucide) | What it says |
 | --- | --- | --- |
-| "Authentication" | `shield-check` | Cloudflare's verdict at receipt, under `mail:read`: see [Authentication](#authentication). |
 | "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
-| "Classifier" | `sparkles` | One line per policy it ran under: the answer (`review`, `ignore`, "held", "pending"), its category, urgency and evidence code as words, the hold code, and "policy" with the first eight hex digits of the policy's SHA-256, "current" or "earlier policy", and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
+| "Classifier" | `sparkles` | One line per policy it ran under: the answer (`review`, `ignore`, "held", "pending"), its category, urgency and evidence code as words, the hold code, "current policy" or "earlier policy" (told apart by the policy's SHA-256, which is not shown: owner, 2026-12-11 16:05 UTC), and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
 | "Notification" | `bell` | The `action` lane: its state ("accepted", "declined", "withdrawn", "gave up", …), the classification it carried, its failure code (such as "http acceptance only"), its attempts and when it last changed. |
 | "Owner" | `user-check` | One line per owner lane: the plugin ID, the manifest version its offer was built under, its state, failure code, attempts and time. fumi's own decline (`no_sign_in`, nothing sent) reads "not offered". The mail fields an offer granted are never read. |
 | "Routing" | `route` | The dispatch job: its state ("done", "not notified", "held", "waiting", "gave up"), its reason code as words, the dispatch revision and when it last changed. |
 | "Candidate rules" | `flask-conical` | While the candidate (shadow) configuration differs from the active one: what its current decision would do. |
 
 Times are in the request's time zone like the rest of the page. When the evidence
-cannot be read, the page shows without the section and the log has
-`web_mail_handling_failed` with the error's name only.
+cannot be read, the details show without it and the log has `web_mail_handling_failed`
+with the error's name only.
 
 ### Authentication
 
-The section's first line shows the DKIM, SPF, DMARC and ARC results that Cloudflare's
-MX recorded when it received a live mail: "DKIM pass updates.example.com · DKIM pass
-amazonses.example · DMARC pass updates.example.com (policy reject) · SPF softfail
-example.net · ARC pass", then "Cloudflare at receipt". The owner asked for the DKIM
-results with the rest (2026-12-11 15:03 UTC: "dkimとかの結果もね"), and chose
-Cloudflare's verdict over a check of fumi's own when offered both (15:19 UTC:
-"cloudflare信じたらいいんじゃないの"), and asked for the same in the MCP read results
-(15:33 UTC). No field is stored: `readMailAuth` (`src/mail-auth.ts`) reads the first
-64 KiB of the original when the page or `read_email` (`full` and `metadata`, as
-`authentication`) is read. It is shown, never trusted: no routing or owner decision
-reads it ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) rejected it
-as a gate, and [fumi's own DKIM check](dkim.md) serves owners).
+The sender details show the DKIM, SPF, DMARC and ARC results that Cloudflare's MX
+recorded when it received a live mail, with the server it received the mail from. The
+owner asked for the DKIM results with the rest (2026-12-11 15:03 UTC:
+"dkimとかの結果もね"), and chose Cloudflare's verdict over a check of fumi's own when
+offered both (15:19 UTC: "cloudflare信じたらいいんじゃないの"), and asked for the same
+in the MCP read results (15:33 UTC). No field is stored: `readMailAuth`
+(`src/mail-auth.ts`) reads the first 64 KiB of the original when the sender details or
+`read_email` (`full` and `metadata`, as `authentication`, beside the receipt's
+`envelope_from`) are read. It is shown, never trusted: no routing or owner decision
+reads it ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) rejected it as
+a gate, and [fumi's own DKIM check](dkim.md) serves owners).
 
 - **Which field.** Cloudflare does not remove an `Authentication-Results` field a sender
   wrote, so the field is taken by position and fails closed: the original's first field
@@ -560,12 +595,22 @@ as a gate, and [fumi's own DKIM check](dkim.md) serves owners).
   `spf`, `dmarc` and `arc` results are kept, at most 16, each with its result word and
   only these properties as lowercased domains: `header.d` (DKIM), the domain of
   `smtp.mailfrom` and `smtp.helo` (SPF), `header.from` and `policy.dmarc` (DMARC). No
-  signature, selector or address is kept. The page leaves out an SPF result of the
+  signature, selector or address is kept. The details leave out an SPF result of the
   HELO name beside one of the envelope sender.
+- **The sending server.** Once the field is found, Cloudflare's own `Received` (the
+  first field) gives `server`: `from <helo> (<reverse DNS name> [<address>]) by
+  cloudflare-email.net`. The address is the connection's, as Cloudflare saw it. The
+  reverse DNS name is the address's PTR record, which whoever holds the address sets,
+  so the details show it below the address as "reverse DNS"; a name of one label
+  (`unknown`) is none. The HELO name is the server's own claim, kept only as a domain of
+  more than one label or an address literal. Since the HELO name is the sender's text,
+  the parenthesis must end right before Cloudflare's `by cloudflare-email.net`, which
+  must occur once, and no name may hold a parenthesis or bracket: otherwise no
+  `server`. No address: no `server`.
 - **Gmail forwarding.** For mail Gmail forwarded to fumi (`provenance.via:
   gmail_forwarding`, the receipt's `gmail_relay`), Cloudflare judged Gmail's delivery:
-  SPF is Gmail's, and DMARC can rest on Google's ARC result. The page says "Cloudflare
-  at receipt, of the delivery Gmail forwarded".
+  SPF is Gmail's, DMARC can rest on Google's ARC result, and the envelope sender and
+  the server are Gmail's. The details say so.
 - **Other mail.** Gmail imports and mailbox exports carry headers other hosts wrote:
   no line (`auth: null`, `authentication: null`), as for a missing original.
 
@@ -843,7 +888,7 @@ on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-handling.tsx` (the mail page's [handling](#handling)), `sent-parts.tsx` (a send's delivery), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `sent-parts.tsx` (a send's delivery), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 

@@ -10,6 +10,7 @@ import {
   type MailReadEnvironment,
   readMailPage,
   readMailRows,
+  readMailSender,
   type RoutingRecord,
   searchMail,
 } from "./mail-read.ts";
@@ -21,6 +22,7 @@ import type {
   MailListDirection,
   MailListResult,
   MailListRow,
+  MailDetailsResult,
   MailHandling,
   MailListShow,
   MailOutcome,
@@ -70,6 +72,15 @@ const metadataSchema = v.fallback(
 type Addresses = v.InferOutput<typeof metadataSchema>["to"];
 const addresses = (entries: Addresses) =>
   entries.flatMap((entry) => (entry?.address ? [entry.address] : []));
+/** The sender's display name and address, each when known. */
+const fromField = (from: v.InferOutput<typeof address>) =>
+  from && (from.name || from.address)
+    ? { name: from.name || null, address: from.address || null }
+    : null;
+const senderSchema = v.fallback(
+  v.object({ from: address, replyTo: v.fallback(v.array(address), []) }),
+  { from: null, replyTo: [] },
+);
 /** A mail ID the web routes take; others name no route. */
 const MAIL_ID = /^mail_[A-Za-z0-9-]{1,128}$/;
 // What the extraction stored for an attachment; the name is the sender's.
@@ -231,6 +242,60 @@ async function list(
   };
 }
 
+/** No such mail, no mail ID at all, or two sources sharing the ID. */
+const noSuchMail = (error: unknown) =>
+  error instanceof MailReadError &&
+  ["message_not_found", "invalid_message_id", "message_conflict"].includes(error.code);
+
+/** The longest envelope sender shown; SMTP allows 256 octets of path. */
+const ENVELOPE_CHARACTERS = 320;
+/** The most Reply-To addresses shown; a mail names one or two. */
+const REPLY_TO_ADDRESSES = 10;
+
+async function mailDetails(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  timeZone: string,
+  now: () => number,
+): Promise<MailDetailsResult> {
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+  let sender: Awaited<ReturnType<typeof readMailSender>>;
+  let handling: MailHandling | null;
+  try {
+    // The handling never fails the details: it reads as null instead.
+    [sender, handling] = await Promise.all([
+      readMailSender(env, principal, id),
+      readMailHandling(env, principal, id),
+    ]);
+  } catch (error) {
+    if (noSuchMail(error)) return { status: "not_found" };
+    throw error;
+  }
+  const metadata = v.parse(senderSchema, sender.metadata);
+  const auth = sender.authentication;
+  return {
+    status: "ready",
+    sender: {
+      from: fromField(metadata.from),
+      replyTo: addresses(metadata.replyTo).slice(0, REPLY_TO_ADDRESSES),
+      live: sender.live,
+      envelopeFrom:
+        sender.envelope_from === null
+          ? null
+          : // A null reverse path, however it was written.
+            sender.envelope_from === "<>"
+            ? ""
+            : [...sender.envelope_from].slice(0, ENVELOPE_CHARACTERS).join(""),
+      relayed: sender.relayed,
+      auth: auth && { found: auth.found, results: auth.results, server: auth.server },
+    },
+    handling,
+    now: now(),
+    timeZone,
+  };
+}
+
 async function read(
   env: MailReadEnvironment,
   principal: MailPrincipal,
@@ -240,20 +305,10 @@ async function read(
 ): Promise<MailPageResult> {
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let mail: Awaited<ReturnType<typeof readMailPage>>;
-  let handling: MailHandling | null;
   try {
-    // The handling never fails the page: it reads as null instead.
-    [mail, handling] = await Promise.all([
-      readMailPage(env, principal, id),
-      readMailHandling(env, principal, id),
-    ]);
+    mail = await readMailPage(env, principal, id);
   } catch (error) {
-    // No such mail, no mail ID at all, or two sources sharing the ID.
-    if (
-      error instanceof MailReadError &&
-      ["message_not_found", "invalid_message_id", "message_conflict"].includes(error.code)
-    )
-      return { status: "not_found" };
+    if (noSuchMail(error)) return { status: "not_found" };
     throw error;
   }
   const metadata = v.parse(metadataSchema, mail.metadata);
@@ -262,21 +317,12 @@ async function read(
     mail: {
       id: mail.id,
       receivedAt: mail.received_at,
-      from:
-        metadata.from && (metadata.from.name || metadata.from.address)
-          ? { name: metadata.from.name || null, address: metadata.from.address || null }
-          : null,
+      from: fromField(metadata.from),
       to: addresses(metadata.to),
       cc: addresses(metadata.cc),
       subject: metadata.subject,
       code: mail.code,
       outcome: mail.routing ? mailOutcome(mail.routing) : null,
-      handling,
-      auth: mail.auth && {
-        found: mail.auth.found,
-        relayed: mail.auth.relayed,
-        results: mail.auth.results,
-      },
       body: mail.body,
       html: mail.html,
       attachments: mail.attachments.map((entry) => {
@@ -695,6 +741,20 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_read_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async details(id) {
+      try {
+        return await mailDetails(env, principal, id, timeZone, now);
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_details_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );

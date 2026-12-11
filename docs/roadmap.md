@@ -521,7 +521,10 @@ is Android and verification codes arrive by Web Push.
       [web client: handling](web-client.md#handling)). Then the authentication
       results on the mail page and in `read_email`, as Cloudflare's own
       `Authentication-Results` at receipt (owner, 2026-12-11 15:19 UTC;
-      [web client: authentication](web-client.md#authentication)).
+      [web client: authentication](web-client.md#authentication)). Then these details
+      behind a tap on the sender (with the envelope sender and the sending server) and
+      on the outcome, with no policy IDs (owner, 2026-12-11 16:05 UTC;
+      [web client: details](web-client.md#details)).
 - [ ] Sent mail and conversations (owner, 2026-12-11 15:11 UTC): a "Sent" list and a
       page for fumi-sent mail, read-only, ahead of C; and on the mail page the earlier
       mail of its thread and its replies, linked by Message-IDs in In-Reply-To and
