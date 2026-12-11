@@ -115,7 +115,7 @@ async function build(env: PreviewEnvironment, source: PreviewSource, now: number
   return text === null ? "missing" : "built";
 }
 
-/** The Workflow step after routing: builds the row of one live mail. */
+/** The Workflow step beside routing: builds the row of one live mail. */
 export async function buildMailPreview(env: PreviewEnvironment, rawKey: string, now = Date.now()) {
   const source = await env.MAIL_CATALOG.prepare(`SELECT ${SOURCE_COLUMNS},
       p.manifest_key AS preview_manifest,p.extractor_version AS preview_version

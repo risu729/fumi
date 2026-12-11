@@ -14,7 +14,13 @@ page reads the code; the SMS rows and the push are not yet. See
 Amended on 2026-12-11 by
 [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md): the extracted code is also
 offered, as `signIn.codes`, to an exclusive owner granted that field (Pateat), and fumi
-records the sender's DKIM-verified domain for such offers.
+records the sender's DKIM-verified domain for such offers. Changed on 2026-12-11 at the
+owner's request (16:37 UTC, "Bはやって", "do B"), on a subagent-reviewed proposal with
+production timings: the step of decision 2 runs at the same time as routing instead of
+after it. Routing (rules, owners, the classifier and the notification webhook) took a
+median of 8 s, and the code waited for all of it: live mail reached its code at a
+median of 20.9 s after receipt. Neither step reads what the other writes, and the push
+of decision 4, which reads the routing outcome, will run after both.
 
 Date: 2026-12-11
 
@@ -42,7 +48,7 @@ Date: 2026-12-11
    expiry cue), and a token next to that word is the code. Disagreeing candidates give
    no code. On the sample above it found 170 codes from 61 senders with no wrong code
    found by hand; it missed 7 mails whose "code" is pictures named in words.
-2. **Stored per live mail, computed per SMS.** A Workflow step after routing writes the
+2. **Stored per live mail, computed per SMS.** A Workflow step beside routing writes the
    code and the list preview of each live (`email_routing`) mail into a new D1 table; a
    scheduled pass fills rows that are missing or built from an older extraction. SMS
    compute the code when read, from `sms_messages.body`.

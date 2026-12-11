@@ -466,6 +466,67 @@ describe("mail processing Workflows in workerd", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it("builds the preview while routing waits for a retry", async () => {
+    const source = await putSource();
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    // One routing failure: its retry waits the real 10 s delay.
+    await instance.modify(async (modifier) => {
+      await modifier.mockStepError({ name: "dispatch-routing-v1" }, new Error("Synthetic"), 1);
+    });
+    const started = Date.now();
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    expect(await instance.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
+      status: "built",
+    });
+    // Run after routing, the preview could not be built before that delay ended.
+    expect(Date.now() - started).toBeLessThan(8000);
+    await instance.waitForStatus("complete");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(10_000);
+  }, 60_000);
+
+  it("keeps the preview built when the routing step exhausts its retries", async () => {
+    const source = await putSource();
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await instance.modify(async (modifier) => {
+      await modifier.disableRetryDelays();
+      await modifier.mockStepError({ name: "dispatch-routing-v1" }, new Error("Synthetic outage"));
+    });
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await instance.waitForStatus("complete");
+    expect(await instance.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
+      status: "built",
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT preview FROM mail_previews WHERE raw_key=?")
+        .bind(source.key)
+        .first("preview"),
+    ).toBe("Body");
+    expect(await job(source.key)).toMatchObject({ state: "complete", failure_code: null });
+  });
+
+  it("keeps routing when the preview step exhausts its retries", async () => {
+    const source = await putSource();
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await instance.modify(async (modifier) => {
+      await modifier.disableRetryDelays();
+      await modifier.mockStepError({ name: "extract-preview-v1" }, new Error("Synthetic outage"));
+    });
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await instance.waitForStatus("complete");
+    expect(await instance.waitForStepResult({ name: "dispatch-routing-v1" })).toMatchObject({
+      status: expect.any(String),
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) FROM mail_previews WHERE raw_key=?")
+        .bind(source.key)
+        .first("COUNT(*)"),
+    ).toBe(0);
+    // Lexical indexing still follows both.
+    expect(await instance.waitForStepResult({ name: "index-content-search-v1" })).toMatchObject({
+      status: "ready",
+    });
+  });
+
   it("keeps MIME completion and its single ready event after exhausted lexical indexing retries", async () => {
     const source = await putSource(true);
     await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
