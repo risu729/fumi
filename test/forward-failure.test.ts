@@ -195,8 +195,32 @@ describe("receipt v3 forward failure reasons", () => {
     expect(canonicalReceipt(noStatus)).not.toContain("smtpStatus");
   });
 
+  it("parses a v5 receipt written before the forward settled", () => {
+    const v5 = {
+      schemaVersion: 5,
+      ...base,
+      forward: { status: "skipped", reason: "not_awaited" },
+    } as const;
+    expect(parseReceipt(v5)).toEqual(v5);
+    expect(JSON.parse(canonicalReceipt(v5))).toEqual(v5);
+  });
+
   it.each([
     ["v3 success", { schemaVersion: 3, forward: { status: "forwarded" } }],
+    ["v5 success", { schemaVersion: 5, forward: { status: "forwarded" } }],
+    ["v5 failure", { schemaVersion: 5, forward: { status: "failed", code: "forward_failed" } }],
+    [
+      "v5 archive-only",
+      { schemaVersion: 5, forward: { status: "skipped", reason: "archive_only" } },
+    ],
+    ["v5 relay", { schemaVersion: 5, forward: { status: "skipped", reason: "gmail_relay" } }],
+    [
+      "v5 extra field",
+      { schemaVersion: 5, forward: { status: "skipped", reason: "not_awaited", code: "timeout" } },
+    ],
+    ["v1 not awaited", { schemaVersion: 1, forward: { status: "skipped", reason: "not_awaited" } }],
+    ["v2 not awaited", { schemaVersion: 2, forward: { status: "skipped", reason: "not_awaited" } }],
+    ["v4 not awaited", { schemaVersion: 4, forward: { status: "skipped", reason: "not_awaited" } }],
     ["v3 skipped", { schemaVersion: 3, forward: { status: "skipped", reason: "archive_only" } }],
     [
       "v3 legacy target code",
