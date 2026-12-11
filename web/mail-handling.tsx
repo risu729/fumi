@@ -7,7 +7,7 @@ import Sparkles from "lucide-react/icons/sparkles";
 import UserCheck from "lucide-react/icons/user-check";
 import type { ReactNode } from "react";
 import type { MailHandling, MailHandlingLane } from "../src/web-context.ts";
-import { Glyph } from "./mail-parts.tsx";
+import { Glyph, ruleWords } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
 
 /** `policy_exclusion` as words; the line's icon or word says where a `model_` code came from. */
@@ -109,7 +109,7 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
     <dl className={ROWS}>
       {handling.rule ? (
         <Row icon={Funnel} word="Rule">
-          <span className="font-medium">{handling.rule.id}</span>
+          <span className="font-medium">{handling.rule.label ?? ruleWords(handling.rule.id)}</span>
           {after([handling.rule.outcome, handling.rule.category, handling.rule.urgent && "urgent"])}
           {handling.rule.match === null ? (
             <span className="block text-muted">

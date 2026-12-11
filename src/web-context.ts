@@ -53,6 +53,11 @@ export interface MailOutcome {
   by: "rule" | "model" | null;
   /** The ID of the deciding rule; null for the default and for rows from before it was kept. */
   rule: string | null;
+  /**
+   * The rule's readable name, as the active rules label it now; null for a rule without
+   * one, or no longer among them, which the screens name by its ID in words.
+   */
+  label: string | null;
   /** The category a notification carries, such as `security`. */
   category: string | null;
   /** The owner plugin that took the mail. */
@@ -139,6 +144,8 @@ export interface MailHandling {
    */
   rule: {
     id: string;
+    /** Its readable name, as the active configuration has it; null for none. */
+    label: string | null;
     match: string | null;
     outcome: string | null;
     category: string | null;

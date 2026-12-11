@@ -52,17 +52,16 @@ does not authorize a caller to select credentials or import scope. See
 `/api/admin/routing/*` routes, including activation, and the routing rule read tools
 below; it grants no mail read or send. Without it, `mail:read` still shows the
 [outcome of each live mail](web-client.md#outcome) in the web client's list: whether it
-was notified, the deciding rule's ID or the classifier's reason code, the category and
-the owner plugin's ID, but no rule's expression and no policy text (owner, 2026-12-09
-16:44 UTC). The candidate rule change tools need
-`mail:routing:write` in addition to `mail:routing`; `mail:routing:write` alone grants
-nothing. `sms:read` grants only the [SMS](sms.md) tools and the last SMS time in
-`get_profile`; no mail scope grants SMS, and `sms:read` grants no mail. Deploy a release
-that knows a new scope before adding it to `MAIL_GRANTS`: the whole secret is validated
-at once, so a scope the running code does not know makes every principal's grant fail. A
-domain grant permits any local part at that exact domain, without permitting its
-subdomains or unrelated addresses. The provider must also have verified the sending
-domain.
+was notified, the deciding rule's label or ID or the classifier's reason code, the
+category and the owner plugin's ID, but no rule's expression and no policy text (owner,
+2026-12-09 16:44 UTC). The candidate rule change tools need `mail:routing:write` in
+addition to `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants
+only the [SMS](sms.md) tools and the last SMS time in `get_profile`; no mail scope
+grants SMS, and `sms:read` grants no mail. Deploy a release that knows a new scope
+before adding it to `MAIL_GRANTS`: the whole secret is validated at once, so a scope the
+running code does not know makes every principal's grant fail. A domain grant permits
+any local part at that exact domain, without permitting its subdomains or unrelated
+addresses. The provider must also have verified the sending domain.
 
 This is a single-owner inbound archive: `mail:read` permits all inbound records.
 Drafts, staged attachments, outgoing records and outbound notifications remain

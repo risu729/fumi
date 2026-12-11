@@ -257,7 +257,7 @@ describe("web client", () => {
     // What fumi did with the mail, as one line of the row. The result, "rule", "model"
     // and "To" are icons; each has its word for a screen reader and as a tooltip.
     const said = await spoken(text);
-    expect(said).toContain("Notified security · rule synthetic-alertsTo service@example.invalid");
+    expect(said).toContain("Notified security · rule synthetic alertsTo service@example.invalid");
     // Each of the other wordings, between its mail's subject and the next row.
     for (const [index, line] of [
       "Handled by synthetic-owner",

@@ -318,6 +318,7 @@ await archive.put(
             outcome: "review",
             category: "security",
             urgent: true,
+            label: "Device sign-in",
           },
         ],
         fallback: "unresolved",
@@ -634,10 +635,10 @@ async function visit(size, colorScheme) {
   assert.deepEqual(
     outcomeLines.slice(0, 9),
     [
-      "Notified security · rule synthetic-sign-in",
+      "Notified security · rule Device sign-in",
       "Notified schedule · model action required",
       "Not notified model policy exclusion",
-      "Not notified rule synthetic-shop-receipts",
+      "Not notified rule synthetic shop receipts",
       "Held body not supported",
       "Handled by synthetic-owner",
       "Failed",
@@ -745,13 +746,13 @@ async function visit(size, colorScheme) {
   problems.length = 0;
   // "Not notified" narrows the list to mail nobody was told about, and "All" undoes it.
   await page.getByRole("link", { name: "Not notified", exact: true }).click();
-  await page.getByText("synthetic-sign-in").waitFor({ state: "detached" });
+  await page.getByText("Device sign-in").waitFor({ state: "detached" });
   assert.equal(new URL(page.url()).searchParams.get("show"), "not-notified", name);
   assert.deepEqual(
     (await page.locator("li p:last-child > span:first-child").allTextContents()).slice(0, 3),
     [
       "Not notified model policy exclusion",
-      "Not notified rule synthetic-shop-receipts",
+      "Not notified rule synthetic shop receipts",
       "Held body not supported",
     ],
     name,
@@ -766,7 +767,7 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("listitem").count(), rows - 3, name);
   assert.equal(new URL(page.url()).search, "?show=not-notified", name);
   await page.getByRole("link", { name: "All", exact: true }).click();
-  await page.getByText("synthetic-sign-in").waitFor();
+  await page.getByText("Device sign-in").waitFor();
   assert.equal(new URL(page.url()).search, "", name);
   assert.deepEqual(problems, [], name);
   // The link to older mail is a real address before the script runs; the script reads
@@ -859,7 +860,7 @@ async function visit(size, colorScheme) {
   await page.getByText("codehost@example.invalid").waitFor();
   assert.equal(
     await page.locator("main p:has(span[title='Notified'])").textContent(),
-    "How fumi handled it: Notified security · rule synthetic-sign-inTo codehost@example.invalid",
+    "How fumi handled it: Notified security · rule Device sign-inTo codehost@example.invalid",
     name,
   );
   // A tap on the sender shows who sent it: the envelope, the server that handed the mail
@@ -915,7 +916,7 @@ async function visit(size, colorScheme) {
     await facts(handlingSheet),
     [
       "Rule",
-      'synthetic-sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
+      'Device sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
       "Classifier",
       "review · security · urgent · action requiredcurrent policy · claude-synthetic-model · <time>",
       "Notification",

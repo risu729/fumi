@@ -86,9 +86,12 @@ const RESULTS = {
 } as const;
 /** `body_not_supported` as words. The codes are symbols the Worker checked. */
 const words = (code: string) => code.replaceAll("_", " ");
+/** `security-alert-a` as words, for a rule with no label. */
+export const ruleWords = (id: string) => id.replaceAll("-", " ");
 
 /**
- * What fumi did with the mail, read aloud as "Notified security · rule synthetic-id",
+ * What fumi did with the mail, read aloud as "Notified security · rule Payment failed"
+ * (the rule's label, else its ID in words),
  * "Not notified model policy exclusion" or "Handled by synthetic-owner". On screen the
  * result, "rule" and "model" are icons: a bell, a funnel and sparkles.
  */
@@ -99,7 +102,8 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
     outcome.by === "rule" ? (
       <>
         <Glyph icon={Funnel} word="rule" alone={outcome.rule === null} />
-        {outcome.rule ? ` ${outcome.rule}` : ""}
+        {/* Its readable name, else its ID in words (the owner, 2026-12-11 16:15 UTC). */}
+        {outcome.rule ? ` ${outcome.label ?? ruleWords(outcome.rule)}` : ""}
       </>
     ) : outcome.by === "model" ? (
       <>

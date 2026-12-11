@@ -8,7 +8,7 @@ import { toolOutputSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import { ROUTING_CONFIG_KEY, repairRoutingShadow } from "../src/routing-shadow-runtime.ts";
 import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
-import { compileShadowRouter } from "../src/routing.ts";
+import { compileShadowRouter, routingLabelSchema } from "../src/routing.ts";
 import { listRoutingRules } from "../src/routing-rules.ts";
 import { changeRoutingRule, RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
 
@@ -473,6 +473,69 @@ describe("routing rule change validation", () => {
       "rule.outcome",
     ],
     [
+      "a label with a control character",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: "Payment\u0007failed" },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
+      "a label with a direction mark",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: "Payment \u202efailed" },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
+      "a label with space at an end",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: " Payment failed" },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
+      "a label with an invisible character",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: "Payment\u200bfailed" },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
+      "a label with a line separator",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: "Payment\u2028failed" },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
+      "a label over 80 characters",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: "あ".repeat(81) },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
+      "an empty label",
+      (expected) => ({
+        expected_configuration_sha256: expected,
+        rule: { ...secretRule, label: "" },
+      }),
+      "invalid_arguments",
+      "rule.label",
+    ],
+    [
       "an expression over the byte bound",
       (expected) => ({
         expected_configuration_sha256: expected,
@@ -614,6 +677,51 @@ describe("routing rule change validation", () => {
       expect(JSON.stringify(error)).not.toContain("synthetic_secret_marker");
     }
     expect(await revisionKeys()).toEqual([]);
+  });
+
+  it("names a rule with a label, changes only its label, and removes it when omitted", async () => {
+    await configure();
+    const labelled = { ...secretRule, label: "Sign-in code · 認証コード" };
+    const proposed = await changeRoutingRule(env, operator, {
+      operation: "propose",
+      expectedSha256: await hash(baseConfig),
+      rule: labelled as never,
+    });
+    expect((await candidate())?.config.rules.at(-1)).toEqual(labelled);
+    const { id: _id, ...fields } = labelled;
+    // A new label alone is a change, and a new configuration.
+    const renamed = await changeRoutingRule(env, operator, {
+      operation: "update",
+      expectedSha256: proposed.configuration_sha256,
+      ruleId: "synthetic-secret",
+      rule: { ...fields, label: "Sign-in code" } as never,
+    });
+    expect(renamed.configuration_sha256).not.toBe(proposed.configuration_sha256);
+    // The same label again is no change.
+    await expect(
+      changeRoutingRule(env, operator, {
+        operation: "update",
+        expectedSha256: renamed.configuration_sha256,
+        ruleId: "synthetic-secret",
+        rule: { ...fields, label: "Sign-in code" } as never,
+      }),
+    ).rejects.toMatchObject({ code: "rule_unchanged" });
+    // 80 characters is the most a label holds.
+    expect(v.is(routingLabelSchema, "あ".repeat(80))).toBe(true);
+    expect((await listRoutingRules(env)).candidate.rules.at(-1)).toMatchObject({
+      id: "synthetic-secret",
+      label: "Sign-in code",
+    });
+    // Omitted, it is removed, like the category and urgency.
+    const { label: _label, ...unlabelled } = fields;
+    await changeRoutingRule(env, operator, {
+      operation: "update",
+      expectedSha256: renamed.configuration_sha256,
+      ruleId: "synthetic-secret",
+      rule: unlabelled as never,
+    });
+    expect((await candidate())?.config.rules.at(-1)).toEqual(secretRule);
+    expect((await listRoutingRules(env)).candidate.rules.at(-1)).toMatchObject({ label: null });
   });
 
   it("rejects unknown and unchanged rules on update and retire", async () => {
