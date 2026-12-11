@@ -29,12 +29,12 @@ stricter than decision 6 of the ADR as accepted; see its
    no cross-device stem may appear in the subject, the text of the HTML part (with the
    `alt`, `aria-label`, `title` and `value` of its elements) or the text part
    (`SIGN_IN_CROSS_DEVICE_STEMS`: device, browser, computer, new, another or other
-   phone, new location, smart TV, your TV, your tablet, approve, "was this you", "is
-   this you", "this is you", "this was you", "it was you", "was it you", "is it you",
-   "was that you", "is that you", "are you trying", "someone is trying", `デバイス`,
-   `端末`, `ブラウザ`, `スマートフォン`, `パソコン`, `テレビ`, `タブレット`, `承認`,
-   `あなたによる`, `お客様による`), compared as in rule 6. Otherwise the mail has no
-   sign-in links. This is checked last, only for a mail that would offer a link.
+   phone, new location, smart TV, your TV, the TV, your tablet, approve, "was this you",
+   "is this you", "this is you", "this was you", "it was you", "was it you", "is it
+   you", "was that you", "is that you", "are you trying", "someone is trying",
+   `デバイス`, `端末`, `ブラウザ`, `スマートフォン`, `パソコン`, `テレビ`, `タブレット`,
+   `承認`, `あなたによる`, `お客様による`), compared as in rule 6. Otherwise the mail
+   has no sign-in links. This is checked last, only for a mail that would offer a link.
 3. **Destination.** After normalization (userinfo and fragment dropped, as in
    [link downloads](link-downloads.md)): `https:`, no port other than 443, a host that
    the link policy's `isBlockedHostname` accepts, and at most 2,048 characters.
@@ -135,6 +135,67 @@ arrived, and must never open one for a mail it did not expect.
 
 Links come from mail only. An SMS sender is unauthenticated, so there is no domain to
 check a link against.
+
+## In the web client
+
+The owner asked (2026-12-11 16:03 UTC) that the web client let them open or copy a
+sign-in link, and approved the design at 17:38 UTC (see the
+[ADR 0014 amendment](adr/0014-offer-sign-in-codes-and-links-to-pateat.md#amendment-2026-12-11-sign-in-links-in-the-owners-web-client)).
+`readSignInLinks` returns the strict `links` above and, for the mail page,
+`candidates`:
+
+```json
+{
+  "links": [],
+  "candidates": [
+    {
+      "url": "https://app.example.com/login/a1a1a1a1a1a1a1a1a1a1",
+      "host": "app.example.com",
+      "label": "sign_in",
+      "words": ["freeze"],
+      "offered": false
+    }
+  ],
+  "crossDevice": null
+}
+```
+
+- A candidate is a URL that passes rules 1, 3, 4 and 8 and whose labels are a sign-in
+  phrase or neutral (`label` `sign_in` or `neutral`: "Click here", `こちら`, the URL
+  itself, a text URL alone on its line). Exclusion words in its URL or the text around
+  it, and the mail-wide cross-device words, do not remove it: they are reported in
+  `words` and `crossDevice` for the page to show as a warning (owner, 17:37 UTC: "除外
+  後も同様"). A URL that any occurrence labels with an exclusion word ("This wasn't
+  me", "Reset your password"), with any other phrase ("Review activity", "Open in
+  app"), or whose labels cannot be read (an image without alt text), is never a
+  candidate, unless the strict rule offers it: every link in `links` is a candidate. A
+  neutral label is itself a warning: the page says the link is not labelled as a
+  sign-in.
+- At most three, ranked: links the strict rule offers, then sign-in labels without
+  warnings, then sign-in labels with warnings, then neutral labels. `offered` marks each
+  candidate that is also in `links` (so up to three); it is `false` everywhere when the
+  mail has cross-device wording.
+- The strict `links` are what owners are offered. The mail list shows a link only when
+  `links` has exactly one entry; that check is the caller's.
+
+`linkLifetimeMinutes` (`src/link-expiry.ts`) reads how long the link is valid from the
+first 8,000 characters of the text, with fixed patterns: "This link expires in 10
+minutes", "valid for 1 hour", `有効期限は30分`, `60分以内`. Only a sentence that names
+the link (link, URL, button, `リンク`) counts, so "Offer valid for 24 hours" or
+`24時間以内に発送` are not read, and a time of day such as `18時30分` is not a lifetime.
+The expiry word and the amount must be in one clause, and a clause about another period
+(the session after sign-in, a new link, `場合`, `再発行`) is skipped: "If the link
+expires, request a new one within 24 hours" states none. A mail that says "Click the
+link below. It expires in 10 minutes." also states none, since the second sentence does
+not name the link, and the link is then shown for 30 minutes.
+The shortest stated wins, capped at 24 hours; `null` when the mail states none. It reads
+plain text: for a mail with only an HTML part, the caller passes the HTML's text, not
+its markup. The page shows a link until then,
+then for 15 minutes as expired without Open or Copy, then not at all; with no lifetime,
+for 30 minutes after receipt and then not at all (owner, 16:20 UTC).
+
+Status: both functions are implemented and tested; the storage and the pages that use
+them follow.
 
 ## Evaluation
 

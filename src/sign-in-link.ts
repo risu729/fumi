@@ -201,6 +201,7 @@ export const SIGN_IN_CROSS_DEVICE_STEMS = [
   "newlocation",
   "smarttv",
   "yourtv",
+  "thetv",
   "yourtablet",
   "approv",
   "wasthisyou",
@@ -324,8 +325,10 @@ const LEGACY_REFERENCE = new RegExp(
   "gu",
 );
 
-function excluded(value: string, stems: readonly string[] = ALL_STEMS): boolean {
-  if (BIDI_CONTROL.test(value)) return true;
+/** The stem of `stems` that `value` holds, `bidi` for a bidirectional control, or
+ * `null`. */
+function excludedWord(value: string, stems: readonly string[] = ALL_STEMS): string | null {
+  if (BIDI_CONTROL.test(value)) return "bidi";
   const forms = value.includes("&")
     ? [
         value,
@@ -336,9 +339,14 @@ function excluded(value: string, stems: readonly string[] = ALL_STEMS): boolean 
     : [value];
   for (const form of forms) {
     const compacted = compact(form);
-    if (stems.some((stem) => compacted.includes(stem))) return true;
+    const stem = stems.find((candidate) => compacted.includes(candidate));
+    if (stem !== undefined) return stem;
   }
-  return false;
+  return null;
+}
+
+function excluded(value: string, stems: readonly string[] = ALL_STEMS): boolean {
+  return excludedWord(value, stems) !== null;
 }
 
 const TRIMMED = new Set([..." >»→▶►-–—:：!.。"]);
@@ -383,9 +391,23 @@ interface Labels {
   context: string[];
 }
 
-/** How one occurrence of a URL reads: offered, not a sign-in link, or excluded (an
- * exclusion word or unreadable labels), which refuses the URL wherever it appears. */
-type Verdict = SignInLink | "no" | "excluded";
+/** How one occurrence of a URL reads. */
+interface Reading {
+  /** The URL as it would be offered (its fragment kept when the fragment holds the only
+   * token), or `null`: no token, not https, a port, a blocked host, too long, or a
+   * fragment that does not read back as written. */
+  url: URL | null;
+  /** `sign_in`: a label is a sign-in phrase and every other one is too or neutral;
+   * `neutral`: every label is neutral ("Click here", `こちら`, the URL itself);
+   * `other`: any other label. */
+  label: "sign_in" | "neutral" | "other";
+  /** The exclusion word in a label or an image file name inside the link, or
+   * `unreadable` when the labels cannot be read. */
+  labelWord: string | null;
+  /** The exclusion word in the path, query or kept fragment, or in the text around the
+   * link. */
+  word: string | null;
+}
 
 /** Words that make "Sign in to <word>" an action rather than a service name. */
 const NAME_VERBS = new Set(
@@ -421,52 +443,62 @@ function named(form: string, pattern: RegExp, subject: string): boolean {
  * `https://claude.ai/magic-link#<token>`: the page reads it in the browser, so the link
  * does not work without it.
  */
-function judge(url: URL, fragment: string, subject: string, labels: () => Labels | null): Verdict {
+function readOccurrence(
+  url: URL,
+  fragment: string,
+  subject: string,
+  labels: () => Labels | null,
+): Reading {
   const segments = url.pathname.split("/").map((segment) => percentDecodeRepeatedly(segment));
   const inPathOrQuery = segments.some(hasToken) || [...url.searchParams.values()].some(hasToken);
   const kept = inPathOrQuery ? "" : fragment;
   // The whole path and query, tokens included, and a kept fragment: a word glued to a
   // token (`deny-<token>`) or written beside one must not hide. A random token spells a
   // stem only rarely, and then the link is not offered, which is the safe side.
-  if (
-    excluded(percentDecodeRepeatedly(`${url.pathname}${url.search}#${kept}`.replaceAll("+", " ")))
-  )
-    return "excluded";
+  let word = excludedWord(
+    percentDecodeRepeatedly(`${url.pathname}${url.search}#${kept}`.replaceAll("+", " ")),
+  );
   // Labels and context are read for every occurrence, offerable or not, so that an http
   // or percent-encoded spelling labelled "This wasn't me" refuses the URL, and so does
   // an occurrence without the token: `/magic-link#<token>` shares its key with
   // `/magic-link` and `/magic-link#x`.
-  const read = labels();
-  if (read === null) return "excluded";
-  const images = read.images.map((name) => percentDecodeRepeatedly(name));
-  if (
-    [...read.own, ...images, ...read.context.map(withoutIgnoreNotices)].some((value) =>
-      excluded(value),
-    )
-  )
-    return "excluded";
+  const labelled = labels();
+  if (labelled === null) return { url: null, label: "other", labelWord: "unreadable", word };
+  const images = labelled.images.map((name) => percentDecodeRepeatedly(name));
+  let labelWord: string | null = null;
+  for (const value of [...labelled.own, ...images]) labelWord ??= excludedWord(value);
+  for (const value of labelled.context) word ??= excludedWord(withoutIgnoreNotices(value));
+  // A label is a sign-in phrase, and every other label is one too or neutral: "View
+  // details" beside "Sign in" is not offered.
+  const own = labelled.own.map(labelForm);
+  const isSignIn = (form: string) => SIGN_IN_LABEL.test(form) || named(form, SIGN_IN_TO, subject);
+  const isNeutral = (form: string) => NEUTRAL_LABEL.test(form) || named(form, CONTINUE_TO, subject);
+  // An anchor with no label (an image without alt) is not neutral: what it says is unknown.
+  const label =
+    !own.every((form) => isSignIn(form) || isNeutral(form)) || own.length === 0
+      ? "other"
+      : own.some(isSignIn)
+        ? "sign_in"
+        : "neutral";
   // Without a token the URL cannot be offered.
-  if (!inPathOrQuery && !hasToken(percentDecodeRepeatedly(kept))) return "no";
+  if (!inPathOrQuery && !hasToken(percentDecodeRepeatedly(kept)))
+    return { url: null, label, labelWord, word };
   const offered = new URL(url.href);
   offered.hash = kept;
   // The hash setter drops one leading `#` (`##<token>`): offer only the URL as written.
-  if (offered.hash.slice(1) !== kept) return "no";
-  if (
-    url.protocol !== "https:" ||
-    url.port !== "" ||
-    offered.href.length > SIGN_IN_LINK_LIMITS.urlLength ||
-    isBlockedHostname(url.hostname)
-  )
-    return "no";
-  // A label is a sign-in phrase, and every other label is one too or neutral: "View
-  // details" beside "Sign in" is not offered.
-  const own = read.own.map(labelForm);
-  const isSignIn = (form: string) => SIGN_IN_LABEL.test(form) || named(form, SIGN_IN_TO, subject);
-  const isNeutral = (form: string) => NEUTRAL_LABEL.test(form) || named(form, CONTINUE_TO, subject);
-  if (!own.some(isSignIn) || !own.every((form) => isSignIn(form) || isNeutral(form))) return "no";
+  const usable =
+    offered.hash.slice(1) === kept &&
+    url.protocol === "https:" &&
+    url.port === "" &&
+    offered.href.length <= SIGN_IN_LINK_LIMITS.urlLength &&
+    !isBlockedHostname(url.hostname);
+  return { url: usable ? offered : null, label, labelWord, word };
+}
+
+function signInLink(url: URL): SignInLink {
   let host = url.hostname;
   while (host.endsWith(".")) host = host.slice(0, -1);
-  return { url: offered.href, host };
+  return { url: url.href, host };
 }
 
 /** The fragment of `href` without `#`, as the URL parser serializes it, or "". */
@@ -490,6 +522,38 @@ function urlKey(url: URL): string {
 }
 
 /**
+ * A link the mail page shows: a URL with a token whose every label is a sign-in phrase
+ * or neutral, even when an exclusion word is in its URL or the text around it or the
+ * mail is about another device's sign-in (owner, 2026-12-11 17:37 UTC). Only an
+ * `offered` one is shown without a warning: a neutral label, a word in `words` or the
+ * reading's `crossDevice` is each a warning. A URL that any occurrence labels with an
+ * exclusion word ("This wasn't me") or with any other label ("Review activity") is
+ * never one.
+ */
+export interface SignInCandidate extends SignInLink {
+  /** `sign_in` when a label is a sign-in phrase, `neutral` when every label only points
+   * at the link ("Click here", the URL itself). */
+  label: "sign_in" | "neutral";
+  /** The exclusion words found in its URL or the text around it, in the order found. */
+  words: string[];
+  /** It is one of the strict rule's `links`. */
+  offered: boolean;
+}
+
+export interface SignInLinkReading {
+  /** The strict rule's links, which owners and the mail list get. */
+  links: SignInLink[];
+  /** At most three, for the mail page: the offered ones first, then sign-in labels
+   * without and with warning words, then neutral labels. */
+  candidates: SignInCandidate[];
+  /** The cross-device stem the subject or text holds, which refuses every link, or
+   * `null`. Read only when there is a link or a candidate. */
+  crossDevice: string | null;
+}
+
+const NOTHING: SignInLinkReading = { links: [], candidates: [], crossDevice: null };
+
+/**
  * The sign-in links of a mail, at most three distinct ones, in the order they first
  * appear: HTML hyperlinks first, then URLs written in the text part. A URL is offered
  * when one occurrence qualifies and none is excluded. A URL that appears as an HTML
@@ -502,15 +566,36 @@ export function extractSignInLinks(
   subject: string,
   body: { text: string | null; html: string | null },
 ): SignInLink[] {
-  if (subject.length > SIGN_IN_LINK_LIMITS.subjectCharacters) return [];
+  return readSignInLinks(subject, body).links;
+}
+
+/** `extractSignInLinks`, with the looser candidates the mail page shows. */
+export function readSignInLinks(
+  subject: string,
+  body: { text: string | null; html: string | null },
+): SignInLinkReading {
+  if (subject.length > SIGN_IN_LINK_LIMITS.subjectCharacters) return NOTHING;
   const subjectForm = subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
-  if (!SUBJECT.test(subjectForm)) return [];
+  if (!SUBJECT.test(subjectForm)) return NOTHING;
   if (
     (body.html?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters ||
     (body.text?.length ?? 0) > SIGN_IN_LINK_LIMITS.bodyCharacters
   )
-    return [];
-  const verdicts = new Map<string, { link: SignInLink | null; excluded: boolean }>();
+    return NOTHING;
+  interface Entry {
+    /** The first occurrence the strict rule offers. */
+    link: SignInLink | null;
+    /** An occurrence has an exclusion word in its labels, URL or context. */
+    excluded: boolean;
+    /** The first occurrence with a token and a sign-in or neutral label, preferring a
+     * sign-in label. */
+    candidate: { link: SignInLink; label: "sign_in" | "neutral" } | null;
+    /** An occurrence has an exclusion word in its labels, or unreadable labels, or a
+     * label that is neither a sign-in phrase nor neutral ("Review activity"). */
+    labelExcluded: boolean;
+    words: Set<string>;
+  }
+  const entries = new Map<string, Entry>();
   let examined = 0;
   let hyperlinks: Set<string> | null = null;
   /** False once the mail has too many URL occurrences. */
@@ -523,50 +608,93 @@ export function extractSignInLinks(
     if (url.href.length > SIGN_IN_LINK_LIMITS.urlLength * 4) return false;
     if (++examined > SIGN_IN_LINK_LIMITS.candidates) return false;
     const key = urlKey(url);
-    const verdict = judge(url, fragment, subjectForm, labels);
-    let entry = verdicts.get(key);
-    if (!entry) verdicts.set(key, (entry = { link: null, excluded: false }));
-    if (verdict === "excluded") entry.excluded = true;
-    else if (verdict !== "no" && !hyperlinks?.has(key)) entry.link ??= verdict;
+    const reading = readOccurrence(url, fragment, subjectForm, labels);
+    let entry = entries.get(key);
+    if (!entry)
+      entries.set(
+        key,
+        (entry = {
+          link: null,
+          excluded: false,
+          candidate: null,
+          labelExcluded: false,
+          words: new Set(),
+        }),
+      );
+    if (reading.labelWord !== null || reading.label === "other") entry.labelExcluded = true;
+    if (reading.word !== null) entry.words.add(reading.word);
+    if (reading.labelWord !== null || reading.word !== null) entry.excluded = true;
+    // A URL that is also a hyperlink qualifies by its hyperlinks only.
+    if (reading.url === null || reading.label === "other" || hyperlinks?.has(key)) return true;
+    const link = signInLink(reading.url);
+    if (reading.label === "sign_in") entry.link ??= link;
+    if (
+      entry.candidate === null ||
+      (entry.candidate.label === "neutral" && reading.label === "sign_in")
+    )
+      entry.candidate = { link, label: reading.label };
     return true;
   };
   if (body.html)
     for (const anchor of htmlAnchors(body.html)) {
       const kept = consider(anchor.href, () => {
-        const read = anchor.labels();
-        return read && { own: read.own, images: read.images, context: [read.before, read.after] };
-      });
-      if (!kept) return [];
-    }
-  hyperlinks = new Set(verdicts.keys());
-  if (body.text)
-    for (const link of textLinks(body.text)) {
-      const kept = consider(link.href, () => {
-        const read = link.labels();
-        // The lines before it in reading order, and the one after, each joined, so that a
-        // notice wrapped over two lines is read whole.
+        const labelled = anchor.labels();
         return (
-          read && {
-            own: [read.own],
-            images: [],
-            context: [read.before.toReversed().join("\n"), read.after.join("\n")],
+          labelled && {
+            own: labelled.own,
+            images: labelled.images,
+            context: [labelled.before, labelled.after],
           }
         );
       });
-      if (!kept) return [];
+      if (!kept) return NOTHING;
     }
-  const links: SignInLink[] = [];
-  for (const entry of verdicts.values())
-    if (entry.link && !entry.excluded && links.length < SIGN_IN_LINK_LIMITS.links)
-      links.push(entry.link);
+  hyperlinks = new Set(entries.keys());
+  if (body.text)
+    for (const link of textLinks(body.text)) {
+      const kept = consider(link.href, () => {
+        const labelled = link.labels();
+        // The lines before it in reading order, and the one after, each joined, so that a
+        // notice wrapped over two lines is read whole.
+        return (
+          labelled && {
+            own: [labelled.own],
+            images: [],
+            context: [labelled.before.toReversed().join("\n"), labelled.after.join("\n")],
+          }
+        );
+      });
+      if (!kept) return NOTHING;
+    }
+  const offered: SignInLink[] = [];
+  const found: SignInCandidate[] = [];
+  for (const entry of entries.values()) {
+    const strict = entry.link !== null && !entry.excluded;
+    if (strict && offered.length < SIGN_IN_LINK_LIMITS.links) offered.push(entry.link!);
+    // A strict link is always a candidate: the strict rule reads only sign-in and neutral
+    // labels, so "Log in here: <URL>" in the text part does not drop it.
+    if (entry.candidate !== null && (strict || !entry.labelExcluded))
+      found.push({
+        ...entry.candidate.link,
+        label: entry.candidate.label,
+        words: [...entry.words],
+        offered: strict && offered.includes(entry.link!),
+      });
+  }
+  if (offered.length === 0 && found.length === 0) return NOTHING;
   // A mail about another device's sign-in offers no link. Read last, and only when a link
-  // would be offered: it reads the whole mail.
-  if (
-    links.length > 0 &&
-    [subject, body.html === null ? "" : htmlText(body.html), body.text ?? ""].some((value) =>
-      excluded(value, SIGN_IN_CROSS_DEVICE_STEMS),
-    )
-  )
-    return [];
-  return links;
+  // could be shown: it reads the whole mail.
+  let crossDevice: string | null = null;
+  for (const value of [subject, body.html === null ? "" : htmlText(body.html), body.text ?? ""])
+    crossDevice ??= excludedWord(value, SIGN_IN_CROSS_DEVICE_STEMS);
+  const links = crossDevice === null ? offered : [];
+  // The offered links first, then sign-in labels without and with warning words, then
+  // neutral labels: the list's link is always on the mail page too.
+  const rank = (candidate: SignInCandidate) =>
+    candidate.offered ? 0 : candidate.label === "neutral" ? 3 : candidate.words.length ? 2 : 1;
+  const candidates = found
+    .map((candidate) => ({ ...candidate, offered: candidate.offered && crossDevice === null }))
+    .toSorted((a, b) => rank(a) - rank(b))
+    .slice(0, SIGN_IN_LINK_LIMITS.links);
+  return { links, candidates, crossDevice };
 }
