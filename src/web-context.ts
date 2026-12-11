@@ -96,6 +96,9 @@ export interface MailListRow {
     host: string;
     domain: string;
     expiresAt: string;
+    /** The mail states the lifetime: an expired link is then shown as expired for 15
+     * minutes; otherwise it disappears at `expiresAt`. */
+    stated: boolean;
     expired: boolean;
   } | null;
   /** Null when the mail has no routing job, or one about other bytes than it holds now. */
@@ -281,6 +284,9 @@ export interface MailPage {
     /** False when fumi could not finish checking the sender (`domain` is then null). */
     checked: boolean;
     expiresAt: string;
+    /** The mail states the lifetime: an expired link is then shown as expired for 15
+     * minutes; otherwise it disappears at `expiresAt`. */
+    stated: boolean;
     expired: boolean;
   } | null;
   outcome: MailOutcome | null;

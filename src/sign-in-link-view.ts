@@ -32,6 +32,9 @@ export interface SignInLinkView {
   host: string;
   domain: string;
   expires_at: string;
+  /** The mail states the lifetime: only then is the link shown as expired, for 15
+   * minutes after `expires_at`; otherwise it disappears at `expires_at`. */
+  stated: boolean;
   expired: boolean;
 }
 
@@ -47,7 +50,14 @@ export function signInLinkView(row: SignInLinkRow, now = Date.now()): SignInLink
   // Re-checked before a page renders it as a link.
   const url = !expired && row.sign_in_url?.startsWith("https://") ? row.sign_in_url : null;
   if (!expired && url === null) return null;
-  return { url, host, domain, expires_at: new Date(expiresAt).toISOString(), expired };
+  return {
+    url,
+    host,
+    domain,
+    expires_at: new Date(expiresAt).toISOString(),
+    stated: row.sign_in_lifetime_stated === 1,
+    expired,
+  };
 }
 
 /** The mail page's sign-in links of a mail, as of `now`. */
@@ -64,6 +74,9 @@ export interface SignInCandidatesView {
    * `domain` is then null without fumi having found the signature wrong. */
   checked: boolean;
   expires_at: string;
+  /** The mail states the lifetime: only then is the link shown as expired, for 15
+   * minutes after `expires_at`; otherwise it disappears at `expires_at`. */
+  stated: boolean;
   expired: boolean;
 }
 
@@ -110,6 +123,7 @@ export async function readMailSignInCandidates(
     addressed: row.addressed === 1,
     checked: row.dkim_pending !== 1,
     expires_at: new Date(row.expires_at).toISOString(),
+    stated: row.lifetime_stated === 1,
     expired,
   };
 }

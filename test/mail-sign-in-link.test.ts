@@ -328,6 +328,7 @@ describe("sign-in links of live mail", () => {
       host: "app.example.com",
       domain: "example.com",
       expires_at: new Date(RECEIVED + 10 * MINUTE).toISOString(),
+      stated: true,
       expired: false,
     });
     expect(signInLinkView(stored, RECEIVED + 10 * MINUTE)).toMatchObject({
@@ -360,6 +361,7 @@ describe("sign-in links of live mail", () => {
       addressed: true,
       checked: true,
       expires_at: new Date(RECEIVED + 20 * MINUTE).toISOString(),
+      stated: true,
       expired: false,
     });
     // Moved to the real time, the list and the page show it.
@@ -373,6 +375,7 @@ describe("sign-in links of live mail", () => {
       host: "app.example.com",
       domain: "example.com",
       expires_at: new Date(expiresAt).toISOString(),
+      stated: true,
       expired: false,
     });
     expect((await readMailPage(env, principal, "mail_served")).sign_in?.candidates).toHaveLength(1);
@@ -394,6 +397,7 @@ describe("sign-in links of live mail", () => {
       addressed: true,
       checked: true,
       expires_at: new Date(RECEIVED + 20 * MINUTE).toISOString(),
+      stated: true,
       expired: true,
     });
     expect(await scrubMailSignInLinks(env, RECEIVED + 35 * MINUTE)).toEqual({
