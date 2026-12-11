@@ -3,6 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
+import { imageKey } from "../src/mail-image.ts";
 import { sendTestPush } from "../web/push.ts";
 import { getSession } from "../web/session.ts";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
@@ -531,7 +532,7 @@ describe("web client", () => {
     expect(Object.fromEntries(response.headers)).toMatchObject({
       "content-type": "text/html; charset=utf-8",
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data: https://mail.example.invalid/api/web/mail/mail_synthetic-frame/image/; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
@@ -614,6 +615,84 @@ describe("web client", () => {
     } finally {
       vi.unstubAllGlobals();
       logged.mockRestore();
+    }
+  });
+
+  it("serves a mail's remote images only to its frame, fetched by the Worker", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const image = "https://img.example.com/logo.png";
+    const other = "https://img.example.com/other.png";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/image-html",
+      `<p>Logo <img src="${image}" alt="Logo"><img src="https://img.example.com/t.png" width="1" height="1"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-image", {
+      bodyHtmlKey: "synthetic/web-app/image-html",
+    });
+    const frame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+    const document = await send("/api/web/mail/mail_synthetic-image/html", {
+      as: "reader",
+      headers: frame,
+    });
+    const key = await imageKey(image);
+    const path = `/api/web/mail/mail_synthetic-image/image/${key}`;
+    // The frame names the image by its key, never by its address; the tracker is gone.
+    expect(document.text).toContain(`<img src="${path}" alt="Logo" loading="lazy">`);
+    expect(document.text).not.toContain("img.example.com");
+
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    const asked: string[] = [];
+    fetched.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
+      asked.push(String(url));
+      return new Response(png, { headers: { "Content-Type": "image/png" } });
+    });
+    try {
+      const { response } = await send(path, { as: "reader", headers: asImage });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/png");
+      expect(response.headers.get("cache-control")).toBe("private, max-age=86400");
+      expect(asked).toEqual([image]);
+      const head = await send(path, { method: "HEAD", as: "reader", headers: asImage });
+      expect([head.response.status, head.text]).toEqual([200, ""]);
+      asked.length = 0;
+      // Only an image of this origin's pages, under mail:read, after sign-in.
+      for (const headers of [
+        {},
+        { "sec-fetch-dest": "document", "sec-fetch-site": "same-origin" },
+        frame,
+        scriptCall,
+        { "sec-fetch-dest": "image", "sec-fetch-site": "cross-site" },
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+        const refused = await send(path, { as: "reader", headers });
+        expect([headers, refused.response.status]).toEqual([headers, 403]);
+      }
+      expect(
+        (await send(path, { as: "reader", method: "POST", headers: asImage })).response.status,
+      ).toBe(405);
+      expect((await send(path, { as: "events", headers: asImage })).response.status).toBe(403);
+      expect((await send(path, { headers: asImage })).response.status).toBe(401);
+      // Only an image this mail names: not the tracker, another address, another mail,
+      // or an encoded spelling.
+      for (const absent of [
+        `/api/web/mail/mail_synthetic-image/image/${await imageKey("https://img.example.com/t.png")}`,
+        `/api/web/mail/mail_synthetic-image/image/${await imageKey(other)}`,
+        `/api/web/mail/mail_synthetic-absent/image/${key}`,
+        `/api/web/mail/mail_synthetic-image/image/${key.toUpperCase()}`,
+        `/api/web/mail/mail_synthetic-image/%69mage/${key}`,
+        `/api/web/image?url=${encodeURIComponent(image)}`,
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+        const refused = await send(absent, { as: "reader", headers: asImage });
+        expect([absent, refused.response.status]).toEqual([absent, 404]);
+      }
+      expect(asked).toEqual([]);
+    } finally {
+      fetched.mockImplementation(certs);
     }
   });
 

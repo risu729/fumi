@@ -10,13 +10,13 @@ is implemented. The order of the remaining work is in the
 
 Implemented: the build, the [mail list](#mail-list) at `/`, the
 [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a frame that runs no
-scripts, or its text, the settings screen at
+scripts (its remote images loaded through fumi), or its text, the settings screen at
 `/settings` (the signed-in identity, its scopes and
 [notifications](#notifications) up to a test notification), the web app manifest, the
 icons and the service worker.
 
-Not implemented: inline images of mail HTML, search, attachment download, the date range
-and To address filters of the list, sending, and any notification about mail.
+Not implemented: images attached to mail HTML (`cid:`), search, attachment download, the
+date range and To address filters of the list, sending, and any notification about mail.
 
 ## Requests
 
@@ -329,7 +329,8 @@ the page's own HTML.
   `Referrer-Policy: no-referrer`, and this policy:
 
   ```text
-  default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none';
+  default-src 'none'; style-src 'unsafe-inline';
+  img-src data: https://<fumi's origin>/api/web/mail/<id>/image/; form-action 'none';
   base-uri 'none'; frame-ancestors 'self';
   sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox
   ```
@@ -342,23 +343,22 @@ the page's own HTML.
   turn their text into markup past the cleaner. Elements on the allow-list (text,
   tables, lists, `style` and the like) are kept. Any other element, also one fumi does
   not know (`o:p`, `form`, `button`, `marquee`, `custom-element`), is unwrapped: its
-  tags go and its content stays, cleaned the same way; `meta`, `link` and `base` have
-  no content and so disappear. Kept elements keep only attributes that name no URL and
-  run nothing (`class`, `style`, `align`, `width`, `name`, `role`, `aria-*`, `data-*`
-  and the like), plus a link's `href` when it is `mailto:`, `tel:`, a place in the mail
+  tags go and its content stays, cleaned the same way; `meta`, `link` and `base` have no
+  content and so disappear. Kept elements keep only attributes that name no URL and run
+  nothing (`class`, `style`, `align`, `width`, `name`, `role`, `aria-*`, `data-*` and
+  the like), plus a link's `href` when it is `mailto:`, `tel:`, a place in the mail
   (`#top`) or absolute `http(s)` on another host than fumi's own, and an image's `src`
-  when it is a PNG, JPEG, GIF or WebP `data:` URL. Every link but one to a place in the
-  mail gets `target="_blank" rel="noopener noreferrer"`. A link's `href` is checked
-  after its character references are decoded, as a browser reads it
-  (`https://fumi.example&sol;x` names fumi's own host), and written back with `&`
-  escaped; a host with a root dot (`fumi.example.`) is the same host. Comments are
+  when it is a PNG, JPEG, GIF or WebP `data:` URL or a remote image (see Images). Every
+  link but one to a place in the mail gets `target="_blank" rel="noopener noreferrer"`.
+  A link's `href` is checked after its character references are decoded, as a browser
+  reads it (`https://fumi.example&sol;x` names fumi's own host), and written back with
+  `&` escaped; a host with a root dot (`fumi.example.`) is the same host. Comments are
   removed. Every `<` that HTMLRewriter reads as text is written as `&lt;`: it passes
   such text through as it is, so in `<<!---->img …>` removing the comment would
   otherwise join the two into a tag no handler saw (found in review, 2026-12-11). The
-  mail's CSS is kept, so remote images it names are refused by the policy
-  (`img-src data:`), as are remote images in general; images attached to the mail
-  (`cid:`) are not shown yet. The document starts with fumi's own doctype,
-  `<meta charset="utf-8">` and a white page.
+  mail's CSS is kept, so remote images its style sheet names are refused by the policy;
+  images attached to the mail (`cid:`) are not shown yet. The document starts with
+  fumi's own doctype, `<meta charset="utf-8">` and a white page.
 
 - **Strictness.** The owner asked on 2026-12-11 at 11:30 UTC to loosen the first version
   within what is safe, since many mails would break
@@ -367,8 +367,52 @@ the page's own HTML.
   and phone and in-mail links stay. On remote images the owner chose at 11:44 UTC to
   show them automatically through fumi, as Gmail does, and to block the ones that are
   plainly for tracking, such as 1 px images
-  ("1pxとかそういう明らかに追跡目的のはブロックしましょう。他はこれで"). Not implemented
-  yet: until then remote images stay blocked.
+  ("1pxとかそういう明らかに追跡目的のはブロックしましょう。他はこれで"), recorded in
+  [ADR 0016](adr/0016-remote-mail-images-through-fumi.md).
+
+- **Images.** As decided in ADR 0016 (`src/mail-image.ts`). The cleaner points an
+  image's `src`, the `background` attribute of `body`, `table`, `tr`, `td` and `th`, and
+  each `url(…)` in an inline `style` at `/api/web/mail/<id>/image/<key>`, where `<key>`
+  is the first 128 bits of the address's SHA-256 in hex, for an absolute `http(s)`
+  address (`//host/x` is read as https) that has no user name, is not fumi's own host
+  and passes the [link policy](link-downloads.md) (no private or reserved host, fumi's
+  zone, `workers.dev`, port, or action or login word in the path, such as
+  `confirm.png`). Other addresses go (`none` in CSS). A remote image gets
+  `loading="lazy"`. Of two attributes with one name, the first is read and kept, as a
+  browser does. The route serves the first 100 remote addresses the cleaned document
+  names (`MAIL_IMAGE_LIMITS.perMail`); later ones are not served. Before that the
+  cleaner removes an image that is plainly there to report the opening: every size its
+  `width` and `height` attributes state is at most 2 px; it has `hidden`; or it has no
+  `class` or `id` (by which a style sheet could show or size it, as mails do with images
+  for phones only) and its sizes with its inline style winning are all at most 2 px or
+  one is 0, or its inline style hides it (`display:none`, `visibility:hidden` or
+  `collapse`, `opacity` of 0 or less, `max-width` or `max-height` at most 2 px); or its
+  path is `/wf/open`, `/track/open`, `/tracking/open`, `/trk/open`, `open.gif`, or a
+  file named `pixel` or `beacon` `.gif` or `.png`. Images written into the mail
+  (`data:`) stay whatever their size; a `width="600" height="1"` divider loads.
+
+  The route answers `GET` and `HEAD` only with `Sec-Fetch-Dest: image` and
+  `Sec-Fetch-Site: same-origin` (403), under `mail:read` (403). It reads the mail's HTML
+  as the frame route does, cleans it again and takes the address of the matching key
+  (404 when there is none, also for a mail shown as text and for an image inside a
+  removed element such as `object`), so the address is never in a request path, where
+  Workers Logs would keep it, and only addresses a readable mail names can be fetched.
+  The Worker fetches it with `src/link-fetch.ts`: `Accept` for the image types below and
+  no cookie, referrer or other request header, at most 5 redirects, each checked by the
+  policy, 10 s and 4 MiB (`MAIL_IMAGE_LIMITS`). It serves the image only when its first
+  bytes are PNG, JPEG, GIF, WebP or AVIF (never SVG), typed by them, with
+  `Content-Disposition: attachment`, `nosniff`,
+  `Content-Security-Policy: default-src 'none'; sandbox`,
+  `Cross-Origin-Resource-Policy: same-origin` and
+  `Cache-Control: private, max-age=86400`, so opening the mail again on the same device
+  does not ask the sender. Anything else is 502, and the log has
+  `web_mail_image_unavailable` with the outcome (`http_404`, `not_an_image`,
+  `too_large`…), never the address. Image hosts see Cloudflare's address and the
+  `CF-Worker` header Cloudflare adds, which names fumi's zone. Known limit: the mail's
+  style sheet can name one of the mail's own image paths relative to the frame
+  (`url(image/<key>)`, a sender can compute the key) and so load an image the mail
+  already shows on a condition such as `:hover`
+  ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
 
 - **Failures.** When `HTMLRewriter` cannot parse the document, the frame shows the
   mail's text (the text part, or the HTML read as text) as escaped text, and the log has
@@ -486,10 +530,24 @@ The text is English. Colours follow the system's light or dark setting
   methods, scope and sign-in, IDs that name no mail or no HTML, encoded spellings, and
   the text it sends when the cleaner fails),
   cache headers, the server function's header checks, also under encoded spellings of
-  its path, and no redirect to another host.
+  its path, and no redirect to another host; the image route (the frame naming an image
+  by its key only, the image fetched by the Worker, `HEAD`, refused `Sec-Fetch-*`
+  combinations, method, scope, sign-in, and 404 for a tracker's key, an address the
+  mail does not name, another mail, an encoded path and the address in a query).
+- `test/mail-image.test.ts` checks which addresses fumi may fetch (also fumi's own host
+  where the link policy would allow it), keys, the tracking rules (also images that
+  stay: dividers, images with a class, paths that only start like one), CSS `url(…)`
+  rewriting, and the fetch: headers, types by first bytes (also AVIF with a generic
+  major brand), the only request header it sends, and its 502s (HTML, SVG, a video, 404,
+  redirects to a private host or fumi's zone, size, network) with logs that name no
+  address.
 - `test/mail-html.test.ts` cleans the hostile mail of `test/hostile-mail.mjs` and reads
   the result back with `HTMLRewriter`: removed elements, the one `meta`, no handler or
-  URL attribute, which links and images keep their target, what text stays, and the
+  URL attribute, which links keep their target, which images go through fumi under
+  which key (and that the cleaner reports exactly those addresses), which tracking
+  images are gone, that images in removed elements get no key, the cap of 100,
+  `loading="lazy"`, inline CSS images, the first of two attributes,
+  what text stays, and the
   preface, the text document and the policy. That is not a browser's parser: the
   browser check is in `mise run test:screens` below.
 - `test/web-mail.test.ts` checks the list's rows and order, that imported mail is left
@@ -529,12 +587,15 @@ The text is English. Colours follow the system's light or dark setting
   the message and "Try again" when "Refresh" fails. On the mail page it checks that a
   click on a row's last line opens it, the outcome line, the body, the copy button, the
   marked place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
-  height, its link opening outside the frame, its tracking image gone, the title and the
+  height, its link opening outside the frame, its logo loaded through fumi from a
+  stand-in image host, its tracking image gone and never asked for, the title and the
   page variable its script would have changed, "Text only" and back, its Cc count, its
   attachments), a reload, an ID that names no mail, and a hostile mail
   (`test/hostile-mail.mjs`): every element and attribute the browser parses in the frame
-  is on the allow-list, its only links are the allowed ones, nothing in it runs, and its
-  only reported problems are the policy's refusals of its CSS's remote image. On the
+  is on the allow-list, its only links are the allowed ones, its images come only from
+  `data:` or fumi's image route, nothing in it runs, the Worker asked for exactly its
+  ten public remote images and none of its tracking ones, and its only reported
+  problems are the policy's refusals of its style sheet's remote image. On the
   settings screen it checks that a device stored meanwhile shows when the screen is
   opened again, that the test button then reaches the push service's stand-in, and that
   an action updates the count. Nothing in `mise run ci` covers the checks of this

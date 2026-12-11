@@ -4,6 +4,15 @@
 // the cleaner misses something; the cleaner alone decides which links stay and how they
 // open, and keeps no link to fumi's own host. docs/web-client.md has the rules.
 import { decodeHTMLAttribute } from "entities/decode";
+import {
+  DATA_IMAGE,
+  imageKey,
+  MAIL_IMAGE_LIMITS,
+  imagesInStyle,
+  mailImagePrefix,
+  remoteImage,
+  trackingImage,
+} from "./mail-image.ts";
 
 /**
  * Elements removed with their content. The content of each is not markup to a parser
@@ -207,11 +216,30 @@ function keptHref(value: string, ownHost: string): string | null {
 }
 const withoutRootDot = (host: string) => host.toLowerCase().replace(/\.(?=:\d+$|$)/, "");
 
-/** `src` of an image that stays: one written into the mail itself. */
-function keptSrc(value: string): string | null {
-  const src = value.trim();
-  return /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$/i.test(src) ? src : null;
+/** Where the cleaner writes a mail's remote images, and the addresses it found. */
+interface Images {
+  mailId: string;
+  /** Address by key, for the image route (ADR 0016). */
+  found: Map<string, string>;
 }
+
+/** fumi's path for a remote image, or null when the address stays out (ADR 0016). */
+async function imagePath(value: string, ownHost: string, images: Images): Promise<string | null> {
+  const address = remoteImage(value, ownHost);
+  if (address === null) return null;
+  const key = await imageKey(address);
+  images.found.set(key, address);
+  return mailImagePrefix(images.mailId) + key;
+}
+
+/** `src` of an image that stays: one written into the mail itself, or a remote one. */
+async function keptSrc(value: string, ownHost: string, images: Images): Promise<string | null> {
+  const src = value.trim();
+  return DATA_IMAGE.test(src) ? src : imagePath(src, ownHost, images);
+}
+
+/** Elements whose `background` attribute names an image, as old mail layouts use it. */
+const BACKGROUND = new Set(["body", "table", "tr", "td", "th"]);
 
 /**
  * Shown before the mail: a white page in the frame whatever the app's colour scheme,
@@ -219,12 +247,51 @@ function keptSrc(value: string): string | null {
  */
 const PREFACE = `<!DOCTYPE html><meta charset="utf-8"><style>:root{color-scheme:light;background:#fff;color:#000}body{margin:0;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>`;
 
+export interface CleanMail {
+  document: string;
+  /** The remote images the document names, address by key (ADR 0016). */
+  images: Map<string, string>;
+}
+
 /**
- * The mail's HTML with only allowed elements and attributes. `ownHost` is the host of
- * fumi's own origin, whose links are removed: a navigation from the frame counts as
- * same-origin. Throws when HTMLRewriter cannot parse the document.
+ * The mail's HTML with only allowed elements and attributes, and the remote images it
+ * names. `ownHost` is the host of fumi's own origin, whose links are removed: a
+ * navigation from the frame counts as same-origin. `mailId` names the mail in its image
+ * paths. Throws when HTMLRewriter cannot parse the document.
  */
-export async function cleanMailHtml(html: string, ownHost: string): Promise<string> {
+export async function cleanMailHtml(
+  html: string,
+  ownHost: string,
+  mailId: string,
+): Promise<CleanMail> {
+  const images: Images = { mailId, found: new Map() };
+  /**
+   * What an allowed element keeps of one attribute, as setAttribute writes it (it
+   * escapes quotes but not `&`), or null to drop it. A URL is checked as a browser
+   * reads it: decoded from its character references (`&sol;`, `&commat;`).
+   */
+  async function kept(name: string, attribute: string, value: string): Promise<string | null> {
+    if (name === "a" && attribute === "href")
+      return keptHref(decodeHTMLAttribute(value), ownHost)?.replaceAll("&", "&amp;") ?? null;
+    if (
+      (name === "img" && attribute === "src") ||
+      (BACKGROUND.has(name) && attribute === "background")
+    )
+      return (
+        (await keptSrc(decodeHTMLAttribute(value), ownHost, images))?.replaceAll("&", "&amp;") ??
+        null
+      );
+    if (attribute === "style" && /url\s*\(/i.test(decodeHTMLAttribute(value)))
+      // Images in inline CSS go through fumi too; the frame's policy refuses any that
+      // this misses, unless it names one of this mail's image paths (ADR 0016).
+      return (
+        await imagesInStyle(decodeHTMLAttribute(value), async (address) =>
+          imagePath(address, ownHost, images),
+        )
+      ).replaceAll("&", "&amp;");
+    return keptAttribute(attribute) ? value : null;
+  }
+
   const rewriter = new HTMLRewriter()
     // The mail's own doctype stays: after the preface's, a parser ignores it.
     .onDocument({
@@ -241,7 +308,7 @@ export async function cleanMailHtml(html: string, ownHost: string): Promise<stri
       },
     })
     .on("*", {
-      element(element) {
+      async element(element) {
         const name = element.tagName.toLowerCase();
         // `svg` and `math` with all they hold: their parsing rules differ from HTML's.
         if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" || REMOVED.has(name)) {
@@ -252,21 +319,51 @@ export async function cleanMailHtml(html: string, ownHost: string): Promise<stri
           element.removeAndKeepContent();
           return;
         }
-        // Copied first: removing while iterating would skip attributes.
-        for (const [attribute = "", value = ""] of [...element.attributes]) {
-          const lower = attribute.toLowerCase();
-          if (name === "a" && lower === "href") {
-            // HTMLRewriter gives the value as written; a browser decodes its character
-            // references (`&sol;`, `&commat;`) before it reads the URL. setAttribute
-            // escapes quotes but not `&`.
-            const href = keptHref(decodeHTMLAttribute(value), ownHost);
-            if (href === null) element.removeAttribute(attribute);
-            else element.setAttribute(attribute, href.replaceAll("&", "&amp;"));
-          } else if (name === "img" && lower === "src") {
-            const src = keptSrc(value);
-            if (src === null) element.removeAttribute(attribute);
-          } else if (!keptAttribute(lower)) element.removeAttribute(attribute);
+        // Copied first: removing while iterating would skip attributes. A browser keeps
+        // the first of two attributes with one name, so the cleaner reads that one.
+        const attributes = [...element.attributes].map(
+          ([attribute = "", value = ""]) => [attribute, value] as const,
+        );
+        const first = new Map<string, string>();
+        for (const [attribute, value] of attributes)
+          if (!first.has(attribute.toLowerCase())) first.set(attribute.toLowerCase(), value);
+        if (name === "img") {
+          // An image plainly there to report the opening goes, before anything asks
+          // for it (ADR 0016).
+          const decoded = new Map(
+            [...first].map(([attribute, value]) => [attribute, decodeHTMLAttribute(value)]),
+          );
+          const src = decoded.get("src");
+          if (src !== undefined && !src.trim().startsWith("data:") && trackingImage(decoded, src)) {
+            element.remove();
+            return;
+          }
         }
+        const decided = new Map(
+          await Promise.all(
+            [...first].map(
+              async ([attribute, value]) =>
+                [attribute, await kept(name, attribute, value)] as const,
+            ),
+          ),
+        );
+        if (first.size === attributes.length) {
+          for (const [attribute, value] of attributes) {
+            const result = decided.get(attribute.toLowerCase()) ?? null;
+            if (result === null) element.removeAttribute(attribute);
+            else if (result !== value) element.setAttribute(attribute, result);
+          }
+        } else {
+          // Every copy goes, then the first one's value is written once.
+          for (const [attribute] of attributes)
+            for (let left = attributes.length; left > 0 && element.hasAttribute(attribute); left--)
+              element.removeAttribute(attribute);
+          for (const [attribute, result] of decided)
+            if (result !== null) element.setAttribute(attribute, result);
+        }
+        if (name === "img" && element.getAttribute("src")?.startsWith("/"))
+          // A remote image is asked for when it is about to be seen.
+          element.setAttribute("loading", "lazy");
         if (name === "a" && !element.getAttribute("href")?.startsWith("#")) {
           // Every other link opens outside the frame, and tells the site nothing of fumi.
           element.setAttribute("target", "_blank");
@@ -274,7 +371,33 @@ export async function cleanMailHtml(html: string, ownHost: string): Promise<stri
         }
       },
     });
-  return PREFACE + (await rewriter.transform(new Response(html)).text());
+  const document = PREFACE + (await rewriter.transform(new Response(html)).text());
+  // HTMLRewriter runs handlers inside an element it removes too, so an image in a
+  // removed `object` or `svg` was given a key: only the keys the document names stay.
+  const named = new Set<string>();
+  const prefix = mailImagePrefix(mailId);
+  const collect = (value: string | null) => {
+    if (value === null) return;
+    for (let at = value.indexOf(prefix); at >= 0; at = value.indexOf(prefix, at + 1)) {
+      const key = value.slice(at + prefix.length, at + prefix.length + 32);
+      // Only so many are served for one mail: each request for one cleans it again.
+      if (named.size < MAIL_IMAGE_LIMITS.perMail) named.add(key);
+    }
+  };
+
+  await new HTMLRewriter()
+    .on("[src], [background], [style]", {
+      element(element) {
+        for (const attribute of ["src", "background", "style"])
+          collect(element.getAttribute(attribute));
+      },
+    })
+    .transform(new Response(document))
+    .text();
+  return {
+    document,
+    images: new Map([...images.found].filter(([key]) => named.has(key))),
+  };
 }
 
 const escapeText = (text: string) =>
@@ -285,14 +408,17 @@ export function textDocument(text: string): string {
   return `${PREFACE}<pre style="white-space:pre-wrap;font:15px/1.6 system-ui,sans-serif;margin:0">${escapeText(text)}</pre>`;
 }
 
-/** The mail document's headers (ADR 0013). Images come only from the mail itself. */
-export function mailDocumentHeaders(): Record<string, string> {
+/**
+ * The mail document's headers (ADR 0013). Images come only from the mail itself and
+ * from fumi's route for this mail's remote images on `origin` (ADR 0016).
+ */
+export function mailDocumentHeaders(origin: string, mailId: string): Record<string, string> {
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": [
       "default-src 'none'",
       "style-src 'unsafe-inline'",
-      "img-src data:",
+      `img-src data: ${origin}${mailImagePrefix(mailId)}`,
       "form-action 'none'",
       "base-uri 'none'",
       "frame-ancestors 'self'",

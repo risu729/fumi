@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:net";
+import { deflateSync } from "node:zlib";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { Miniflare } from "miniflare";
 import { chromium } from "playwright";
@@ -16,7 +17,8 @@ import { allowedAttributes, allowedElements, allowedOn, hostileMailHtml } from "
 // synthetic Access identity. Chromium resolves the synthetic host name to Miniflare over
 // local HTTPS, where a stand-in for Access adds the identity header in front of the built
 // Worker. The browser sends its real Sec-Fetch-* and Origin headers, also for the service
-// worker's script, and no other host is reachable. Fails on a script error, a Content
+// worker's script, and no other host is reachable. The Worker reaches only the synthetic
+// Access keys and the synthetic image hosts below, which answer with a plain PNG. Fails on a script error, a Content
 // Security Policy violation, a failed request or sideways scrolling, and writes the
 // screenshots for a person to look at.
 const screens = ".cloudflare/screens";
@@ -37,6 +39,51 @@ const access = await syntheticAccess(
   { "user:synthetic": { scopes: ["mail:read", "mail:draft", "mail:send"], fromAddresses: [] } },
   `https://mail.example.invalid:${port}`,
 );
+/** A PNG of one colour, as a synthetic remote image. */
+function solidPng(width, height, [red, green, blue]) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    let crc = 0xffffffff;
+    for (const byte of body) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const check = Buffer.alloc(4);
+    check.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+    return Buffer.concat([length, body, check]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.concat([
+    Buffer.from([0]),
+    Buffer.from(Array(width).fill([red, green, blue]).flat()),
+  ]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(Array(height).fill(row)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+// What the Worker asked for besides the Access keys, in order: the remote images of mail.
+const imagesFetched = [];
+const imageHosts = new Set(["img.sample-sec.example.com", "evil.example"]);
+const logo = solidPng(120, 28, [255, 255, 255]);
+const outboundService = {
+  type: "fetcher",
+  handler: (request) => {
+    if (!imageHosts.has(new URL(request.url).host)) {
+      if (!request.url.endsWith("/cdn-cgi/access/certs")) imagesFetched.push(request.url);
+      return access.outboundService.handler(request);
+    }
+    imagesFetched.push(request.url);
+    return new Response(logo, { headers: { "Content-Type": "image/png" } });
+  },
+};
 // With the key pair the page shows its notification controls, which read D1.
 config.env["WEB_PUSH_VAPID"] = { type: "text", value: await syntheticVapid() };
 const worker = new Miniflare({
@@ -45,7 +92,7 @@ const worker = new Miniflare({
   https: true,
   workers: [
     syntheticAccessFront(config, await access.token("synthetic")),
-    { config, dev: { outboundService: access.outboundService } },
+    { config, dev: { outboundService } },
   ],
 });
 await worker.ready;
@@ -100,7 +147,7 @@ const written = [
     {
       // No text part: the page shows the HTML in its frame, or read as text.
       html: `<!DOCTYPE html><html><head><style>.box{border:1px solid #d0d7de;border-radius:6px;padding:12px 16px}td{padding:4px 12px 4px 0}</style></head><body style="font-family:sans-serif;font-size:15px;line-height:1.6;color:#1f2328;padding:16px 20px">
-<div style="background:#0b3d91;color:#fff;padding:10px 16px;font-weight:bold">サンプル証券</div>
+<div style="background:#0b3d91;color:#fff;padding:10px 16px;font-weight:bold"><img src="https://img.sample-sec.example.com/logo.png" width="120" height="28" alt="サンプル証券" style="display:block"></div>
 <p>サンプル 太郎 様</p><p>ご注文が約定しました。銘柄、数量、約定単価は添付の取引報告書をご確認ください。</p>
 <div class="box"><table><tr><td>銘柄</td><td><b>サンプル工業</b></td></tr><tr><td>数量</td><td>100 株</td></tr><tr><td>約定単価</td><td>1,234 円</td></tr></table></div>
 <p><a href="https://sample-sec.example.invalid/reports" style="display:inline-block;background:#0b3d91;color:#fff;padding:8px 16px;border-radius:4px;text-decoration:none">取引報告書を見る</a></p>
@@ -510,7 +557,7 @@ async function visit(size, colorScheme) {
   await page.getByRole("link", { name: /【約定のお知らせ】国内株式/ }).click();
   await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
   // Its HTML is in a frame that runs no scripts, as tall as the mail; the link opens
-  // outside it, and the tracking image is gone.
+  // outside it. Its logo loads through fumi; the 1 px tracking image is gone.
   const mailFrame = page.frameLocator("iframe");
   await mailFrame.getByRole("cell", { name: "約定単価" }).waitFor();
   assert.equal(
@@ -518,7 +565,20 @@ async function visit(size, colorScheme) {
     "_blank",
     name,
   );
-  assert.equal(await mailFrame.locator("img").getAttribute("src"), null, name);
+  assert.equal(await mailFrame.locator("img").count(), 1, name);
+  assert.match(
+    await mailFrame.locator("img").getAttribute("src"),
+    /^\/api\/web\/mail\/mail_[A-Za-z0-9-]+\/image\/[0-9a-f]{32}$/,
+    name,
+  );
+  await mailFrame
+    .locator("img")
+    .evaluate((image) =>
+      image.complete ? undefined : new Promise((done) => (image.onload = done)),
+    );
+  assert.equal(await mailFrame.locator("img").evaluate((image) => image.naturalWidth), 120, name);
+  assert.ok(imagesFetched.includes("https://img.sample-sec.example.com/logo.png"), name);
+  assert.ok(!imagesFetched.some((url) => url.includes("tracker")), name);
   const fitted = await page.locator("iframe").evaluate((frame) => ({
     frame: frame.getBoundingClientRect().height,
     mail: frame.contentDocument.documentElement.getBoundingClientRect().height,
@@ -562,7 +622,8 @@ async function visit(size, colorScheme) {
   assert.deepEqual(problems, [], name);
 
   // A hostile mail: what reaches the frame is only what the allow-list holds, nothing in
-  // it runs, and its only remote loads (in its CSS) are refused by the frame's policy.
+  // it runs, its remote images load only through fumi, and the one in its style sheet is
+  // refused by the frame's policy.
   const hostileId = `synthetic-hostile-${name}`;
   const hostileKey = await insertMail(hostileId, start - 400 * 86_400_000, [
     "Synthetic Sender",
@@ -574,6 +635,23 @@ async function visit(size, colorScheme) {
   ]);
   await page.goto(`${access.origin}/m/mail_${hostileId}`);
   await page.frameLocator("iframe").getByText("Kept paragraph").waitFor();
+  // Remote images load when they are about to be seen: scroll to the end and wait for
+  // every shown one.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.locator("iframe").evaluate((frame) =>
+    Promise.all(
+      [...frame.contentDocument.images]
+        .filter((image) => image.getAttribute("src") && image.checkVisibility())
+        .map((image) =>
+          image.complete
+            ? undefined
+            : new Promise((done) => {
+                image.addEventListener("load", done);
+                image.addEventListener("error", done);
+              }),
+        ),
+    ),
+  );
   // The frame's own script-free document, read from this page (`allow-same-origin`).
   const found = await page.locator("iframe").evaluate(
     (frame, allowed) => {
@@ -601,8 +679,12 @@ async function visit(size, colorScheme) {
             )
               wrong.push(`href ${value}`);
           }
-          if (attribute === "src" && !value.startsWith("data:image/png;base64,"))
-            wrong.push(`src ${value}`);
+          if (
+            ["src", "background"].includes(attribute) &&
+            !value.startsWith("data:image/png;base64,") &&
+            !value.startsWith(allowed.images)
+          )
+            wrong.push(`${attribute} ${value}`);
         }
       }
       return {
@@ -615,6 +697,7 @@ async function visit(size, colorScheme) {
       elements: [...allowedElements],
       attributes: [...allowedAttributes],
       on: allowedOn,
+      images: `/api/web/mail/mail_${hostileId}/image/`,
     },
   );
   assert.deepEqual(
@@ -633,10 +716,30 @@ async function visit(size, colorScheme) {
     },
     name,
   );
-  // Only the frame policy's refusals of the CSS's remote image are reported.
+  // Remote images on a public host came through fumi; none for tracking, none from a
+  // private host, a port or fumi itself. The style sheet's image is refused by the
+  // frame's policy, and is the only problem reported.
+  const evil = (path) => `https://evil.example/${path}`;
+  assert.deepEqual(
+    [...new Set(imagesFetched.filter((url) => url.startsWith(evil(""))))].toSorted(),
+    [
+      "a.png?x=1&y=2",
+      "body.png",
+      "divider.png",
+      "dup-first.png",
+      "inline.png",
+      // Hidden by its inline style, for a style sheet to show on phones.
+      "mobile.png",
+      "photo.png",
+      "protocol-relative.png",
+      "quoted.png",
+      "table.png",
+    ].map(evil),
+    name,
+  );
   assert.ok(problems.length > 0, name);
   for (const problem of problems)
-    assert.match(problem, /evil\.example\/inline\.png/, `${name} ${problem}`);
+    assert.match(problem, /evil\.example\/style\.png/, `${name} ${problem}`);
   problems.length = 0;
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(hostileKey),

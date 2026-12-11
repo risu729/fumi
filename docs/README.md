@@ -59,6 +59,7 @@ code or evidence shows a better option.
 - [0013: Web client rendered on the Worker with TanStack Start, and its libraries](adr/0013-web-client-server-rendering-and-libraries.md)
 - [0014: Offer sign-in codes and links to Pateat, a second exclusive owner](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)
 - [0015: Name each owner once and trust its manifest](adr/0015-name-owners-once-and-trust-their-manifests.md)
+- [0016: Remote images in mail load through fumi, tracking images do not load](adr/0016-remote-mail-images-through-fumi.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR
