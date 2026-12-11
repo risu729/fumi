@@ -256,17 +256,7 @@ function Sender({ sender, withFrom = true }: { sender: MailSender; withFrom?: bo
         {auth?.server ? (
           <Row icon={Server} word="Sent by">
             {auth.server.ip}
-            <span className="block text-[13px] text-muted">
-              {[
-                // The PTR record: whoever holds the address names it.
-                auth.server.host ? `reverse DNS ${auth.server.host}` : "no reverse DNS name",
-                auth.server.helo && auth.server.helo !== auth.server.host
-                  ? `called itself ${auth.server.helo}`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
+            <ServerNames server={auth.server} />
             <span className="block text-[13px] text-muted">
               {sender.relayed
                 ? "The Gmail server that forwarded it to fumi"
@@ -287,6 +277,19 @@ function Sender({ sender, withFrom = true }: { sender: MailSender; withFrom?: bo
       </p>
     </>
   );
+}
+
+/** The names the server goes by, under its address, when it has any. */
+function ServerNames({ server }: { server: NonNullable<MailAuth["server"]> }) {
+  const names = [
+    // The PTR record: whoever holds the address names it. Cloudflare's own field
+    // usually records none, so its absence says nothing.
+    server.host ? `reverse DNS ${server.host}` : null,
+    server.helo && server.helo !== server.host ? `called itself ${server.helo}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return names ? <span className="block text-[13px] text-muted">{names}</span> : null;
 }
 
 const METHOD_WORDS = { dkim: "DKIM", spf: "SPF", dmarc: "DMARC", arc: "ARC" } as const;

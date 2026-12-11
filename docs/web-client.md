@@ -621,8 +621,8 @@ screen now; the mail list's details are planned to open in it.
   icon and word ("From" too, in the sheet): "Reply-To" when the mail has one, "Envelope
   from" (the SMTP `MAIL FROM` Cloudflare was given, from the receipt's `envelope.from`;
   "none, as a bounce has" for an empty one or `<>`), "Sent by" (the server that handed
-  the mail to Cloudflare: its address, then its reverse DNS name or "no reverse DNS
-  name", and the name it called itself in HELO when that differs; see
+  the mail to Cloudflare: its address, then its reverse DNS name when the field has
+  one, and the name it called itself in HELO when that differs; see
   [Authentication](#authentication)), then one line per DKIM, SPF, DMARC and ARC result:
   its result word with an icon (a check for `pass`, a mark of alarm for `fail`,
   `softfail` and `permerror`), its domain, and the DMARC policy. A last line says whose
@@ -697,15 +697,18 @@ a gate, and [fumi's own DKIM check](dkim.md) serves owners).
   signature, selector or address is kept. The details leave out an SPF result of the
   HELO name beside one of the envelope sender.
 - **The sending server.** Once the field is found, Cloudflare's own `Received` (the
-  first field) gives `server`: `from <helo> (<reverse DNS name> [<address>]) by
-  cloudflare-email.net`. The address is the connection's, as Cloudflare saw it. The
-  reverse DNS name is the address's PTR record, which whoever holds the address sets,
-  so the details show it below the address as "reverse DNS"; a name of one label
-  (`unknown`) is none. The HELO name is the server's own claim, kept only as a domain of
-  more than one label or an address literal. Since the HELO name is the sender's text,
-  the parenthesis must end right before Cloudflare's `by cloudflare-email.net`, which
-  must occur once, and no name may hold a parenthesis or bracket: otherwise no
-  `server`. No address: no `server`.
+  first field) gives `server`. Live mail has it as
+  `from <helo> (<address>) by cloudflare-email.net (cloudflare) id …` (seen on six live
+  mails, 2026-12-11 17:35 UTC), so `host` is null; the common
+  `from <helo> (<reverse DNS name> [<address>]) by cloudflare-email.net` form is read
+  too. The address is the connection's, as Cloudflare saw it. A reverse DNS name is the
+  address's PTR record, which whoever holds the address sets, so the details show it
+  below the address as "reverse DNS"; a name of one label (`unknown`) is none, and
+  without one the details say nothing of it. The HELO name is the server's own claim,
+  kept only as a domain of more than one label or an address literal. Since the HELO
+  name is the sender's text, the parenthesis must end right before Cloudflare's
+  `by cloudflare-email.net`, which must occur once, and no name may hold a parenthesis
+  or bracket: otherwise no `server`. No address: no `server`.
 - **Gmail forwarding.** For mail Gmail forwarded to fumi (`provenance.via:
   gmail_forwarding`, the receipt's `gmail_relay`), Cloudflare judged Gmail's delivery:
   SPF is Gmail's, DMARC can rest on Google's ARC result, and the envelope sender and

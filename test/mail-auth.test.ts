@@ -19,7 +19,7 @@ beforeAll(async () => {
 
 // The shape Cloudflare's MX writes at the top of a mail (2026-12-11, synthetic values).
 const received =
-  "Received: from mail-synthetic.example.net (mail-synthetic.example.net [192.0.2.1])\r\n\tby cloudflare-email.net (unknown) id synthetic\r\n\tfor <me@example.invalid>; Fri, 11 Dec 2026 11:10:40 +0000\r\n";
+  "Received: from mail-synthetic.example.net (192.0.2.1)\r\n        by cloudflare-email.net (cloudflare) id synthetic\r\n\tfor <me@example.invalid>; Fri, 11 Dec 2026 11:10:40 +0000\r\n";
 const cloudflare = [
   "ARC-Seal: i=1; a=rsa-sha256; s=synthetic; d=example.invalid; cv=none; b=c3ludGhldGlj\r\n",
   "ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=example.invalid; b=c3ludA==\r\n",
@@ -53,7 +53,7 @@ const expected = {
   ],
   server: {
     ip: "192.0.2.1",
-    host: "mail-synthetic.example.net",
+    host: null,
     helo: "mail-synthetic.example.net",
   },
 };
@@ -182,6 +182,26 @@ describe("Cloudflare authentication results", () => {
     expect(
       server("from out.example.com (out-1.example.com [198.51.100.7]) by cloudflare-email.net"),
     ).toEqual({ ip: "198.51.100.7", host: "out-1.example.com", helo: "out.example.com" });
+    // Cloudflare's own form: the address alone, without a reverse DNS name.
+    expect(
+      server(
+        "from mta.example.com (198.51.100.7)\r\n        by cloudflare-email.net (cloudflare) id synthetic\r\n        for <me@example.invalid>; Fri, 11 Dec 2026 17:22:30 +0000",
+      ),
+    ).toEqual({ ip: "198.51.100.7", host: null, helo: "mta.example.com" });
+    expect(
+      server(
+        "from mail-x.example.com (2001:DB8:4864:20::62b)\r\n        by cloudflare-email.net (cloudflare) id synthetic\r\n        for <me@example.invalid>; Fri, 11 Dec 2026 16:43:30 +0000",
+      ),
+    ).toEqual({ ip: "2001:db8:4864:20::62b", host: null, helo: "mail-x.example.com" });
+    expect(
+      server("from mail-x.example.com (IPv6:2001:db8::25) by cloudflare-email.net"),
+    ).toMatchObject({ ip: "2001:db8::25", host: null });
+    // A name and an address without brackets, or a name alone, is not that form: the
+    // regular expression rejects a name of letters past f, the address check one of hex
+    // letters only.
+    expect(server("from x.example (mx.example) by cloudflare-email.net")).toBeNull();
+    expect(server("from x.example (cafe.de) by cloudflare-email.net")).toBeNull();
+    expect(server("from x.example (a.example 198.51.100.7) by cloudflare-email.net")).toBeNull();
     // No reverse DNS name, or a name of one label: none. An address literal as HELO.
     expect(server("from [198.51.100.7] ([198.51.100.7]) by cloudflare-email.net")).toEqual({
       ip: "198.51.100.7",
@@ -219,6 +239,12 @@ describe("Cloudflare authentication results", () => {
       server(
         "from x(mail.bank.example [198.51.100.1]) (a.example [203.0.113.9]) by cloudflare-email.net",
       ),
+    ).toBeNull();
+    // The same for the form without brackets.
+    expect(server("from x (203.0.113.9) (198.51.100.1) by cloudflare-email.net")).toBeNull();
+    expect(server("from x(203.0.113.9) (198.51.100.1) by cloudflare-email.net")).toBeNull();
+    expect(
+      server("from x (198.51.100.1) by cloudflare-email.net (203.0.113.9) by cloudflare-email.net"),
     ).toBeNull();
     expect(
       server("from [x] (mail.bank.example [198.51.100.1]) by cloudflare-email.net"),
