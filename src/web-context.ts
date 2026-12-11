@@ -198,8 +198,8 @@ export interface MailAuth {
   }[];
   /**
    * The server that handed the mail to Cloudflare: the address it connected from, its
-   * reverse DNS name and the name it gave itself (HELO, its own claim). Null when not
-   * found.
+   * reverse DNS name (null when Cloudflare's field records none, as it usually does) and
+   * the name it gave itself (HELO, its own claim). Null when not found.
    */
   server: { ip: string; host: string | null; helo: string | null } | null;
 }

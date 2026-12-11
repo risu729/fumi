@@ -190,10 +190,16 @@ describe("Cloudflare authentication results", () => {
     ).toEqual({ ip: "198.51.100.7", host: null, helo: "mta.example.com" });
     expect(
       server(
-        "from mail-x.example.com (2001:DB8:4864:20::62b) by cloudflare-email.net (cloudflare)",
+        "from mail-x.example.com (2001:DB8:4864:20::62b)\r\n        by cloudflare-email.net (cloudflare) id synthetic\r\n        for <me@example.invalid>; Fri, 11 Dec 2026 16:43:30 +0000",
       ),
     ).toEqual({ ip: "2001:db8:4864:20::62b", host: null, helo: "mail-x.example.com" });
-    // A name and an address without brackets, or a name alone, is not that form.
+    expect(
+      server("from mail-x.example.com (IPv6:2001:db8::25) by cloudflare-email.net"),
+    ).toMatchObject({ ip: "2001:db8::25", host: null });
+    // A name and an address without brackets, or a name alone, is not that form: the
+    // regular expression rejects a name of letters past f, the address check one of hex
+    // letters only.
+    expect(server("from x.example (mx.example) by cloudflare-email.net")).toBeNull();
     expect(server("from x.example (cafe.de) by cloudflare-email.net")).toBeNull();
     expect(server("from x.example (a.example 198.51.100.7) by cloudflare-email.net")).toBeNull();
     // No reverse DNS name, or a name of one label: none. An address literal as HELO.
@@ -233,6 +239,12 @@ describe("Cloudflare authentication results", () => {
       server(
         "from x(mail.bank.example [198.51.100.1]) (a.example [203.0.113.9]) by cloudflare-email.net",
       ),
+    ).toBeNull();
+    // The same for the form without brackets.
+    expect(server("from x (203.0.113.9) (198.51.100.1) by cloudflare-email.net")).toBeNull();
+    expect(server("from x(203.0.113.9) (198.51.100.1) by cloudflare-email.net")).toBeNull();
+    expect(
+      server("from x (198.51.100.1) by cloudflare-email.net (203.0.113.9) by cloudflare-email.net"),
     ).toBeNull();
     expect(
       server("from [x] (mail.bank.example [198.51.100.1]) by cloudflare-email.net"),

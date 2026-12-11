@@ -44,7 +44,8 @@ export interface MailAuthResult {
 /**
  * The server that handed the mail to Cloudflare, as Cloudflare's own `Received` field
  * records it: the address it connected from, the name its reverse DNS gave (the PTR
- * record, which whoever holds the address sets; null for none) and the name the server
+ * record, which whoever holds the address sets; null for none, and when Cloudflare's
+ * field records none, as it usually does) and the name the server
  * gave itself in HELO (its own claim; null when it is no domain of more than one label
  * or address literal).
  */
@@ -172,7 +173,9 @@ const dotted = (value: string | null) => (value?.includes(".") ? value : null);
  * 2026-12-11), or in the common `(<reverse DNS name> [<address>])` form, which gives a
  * reverse DNS name too. The HELO name is the sending server's own word, so nothing it
  * could write may stand for Cloudflare's part: the parenthesis must end right before
- * Cloudflare's one `by`.
+ * Cloudflare's one `by`. A lone
+ * token in the parenthesis is taken as the address only when it reads as one: Cloudflare
+ * writes the connection's address there, as six live mails showed.
  */
 export function receivedServer(value: string): MailServer | null {
   if (value.match(/by\s+cloudflare-email\.net/gi)?.length !== 1) return null;
