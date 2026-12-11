@@ -92,6 +92,20 @@ export const routingCategorySchema = v.pipe(
   // A pattern, not a check, so that the MCP tool schemas can carry it.
   v.regex(/^(?!owner_failed$)[a-z][a-z0-9_-]{0,63}$/),
 );
+/**
+ * A rule's name as a person reads it, such as "Payment failed or overdue" (the owner,
+ * 2026-12-11 16:15 UTC): up to 80 characters, no control or direction characters, no
+ * space at either end. Shown only; no decision reads it.
+ */
+export const routingLabelSchema = v.pipe(
+  v.string(),
+  // A pattern, not a check, so that the MCP tool schemas can carry it. Control
+  // characters are what it refuses.
+  v.regex(
+    // oxlint-disable-next-line no-control-regex
+    /^[^\s\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069](?:[^\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]{0,78}[^\s\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069])?$/,
+  ),
+);
 /** One ordinary rule, as the configuration validator reads it. */
 export const routingRuleSchema = v.strictObject({
   id: idSchema,
@@ -100,6 +114,7 @@ export const routingRuleSchema = v.strictObject({
   outcome: outcomeSchema,
   category: v.optional(routingCategorySchema),
   urgent: v.optional(v.boolean()),
+  label: v.optional(routingLabelSchema),
 });
 const configSchema = v.strictObject({
   schemaVersion: v.literal(1),
@@ -424,6 +439,8 @@ export async function compileShadowRouter(
     // pinned manifest digests include owner rule bytes; whitespace in config is immaterial.
     // The configuration names owners only, so their manifests' digests are added.
     const manifests = adoptions.map((adoption) => [adoption.pluginId, adoption.manifestSha256]);
+    // The digest names these exact rules, labels too: the rule tools' conflict check and
+    // revision records rest on it changing with every edit.
     const configurationSha256 = await digest(
       JSON.stringify(
         manifests.length

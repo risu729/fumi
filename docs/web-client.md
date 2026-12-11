@@ -122,6 +122,7 @@ A row, as the server function returns it:
     "result": "notified",
     "by": "rule",
     "rule": "synthetic-sign-in",
+    "label": "Device sign-in",
     "category": "security",
     "owner": null,
     "reason": null
@@ -151,8 +152,8 @@ A row, as the server function returns it:
   copies it.
 - **Scope.** `mail:read`. Without it the page says "This sign-in may not read mail."
   and reads no table. The outcome needs no `mail:routing` (owner, 2026-12-09 16:44 UTC):
-  it names a rule by its ID and gives the classifier's reason code, never a rule's
-  expression or the policy text, which stay behind `mail:routing`.
+  it names a rule by its label or ID and gives the classifier's reason code, never a
+  rule's expression or the policy text, which stay behind `mail:routing`.
 - **Scrolling.** The list reads more rows by itself as the screen nears either end (800
   px ahead), one page of 50 at a time, so it scrolls through all live mail without a
   page change. The server function's answer carries `older`, the position below its last
@@ -221,13 +222,13 @@ for it on seeing the first list without it (2026-12-11 08:49 UTC: "え、どう�
 
 Some of its words are icons (`Glyph` in `web/mail-list.tsx`). The owner asked for that
 on seeing the line in words (2026-12-11 09:54 UTC: "アイコンとかちゃんと使って、見やすい
-デザインにして。アイコンが中心ではなく、文字の代わりに一部アイコンを使うような",
-icons in place of some of the words, not a screen built of icons). Each icon keeps its
-word for a screen reader, so the line reads as above, and as a tooltip, which a phone
-does not show. So a word with nothing after it stays on screen beside its icon:
-"Failed", "Notified" without a category, "rule" without an ID and "model" without a
-reason. The category, a rule's ID, a reason and an address stay text; a notification's
-category is the line's one word in the text colour.
+デザインにして。アイコンが中心ではなく、文字の代わりに一部アイコンを使うような", icons
+in place of some of the words, not a screen built of icons). Each icon keeps its word
+for a screen reader, so the line reads as above, and as a tooltip, which a phone does
+not show. So a word with nothing after it stays on screen beside its icon: "Failed",
+"Notified" without a category, "rule" without an ID and "model" without a reason. The
+category, a rule's label, a reason and an address stay text; a notification's category
+is the line's one word in the text colour.
 
 | Word | Icon (lucide) |
 | --- | --- |
@@ -271,6 +272,16 @@ is restated only on the next routing pass.
   "rule" without an ID means the configuration's default decided, or the row was
   written before the ID was kept. A job that is decided again forgets its rule unless
   a rule decides again; a lane keeps its rule as long as its payload.
+- **The rule's name.** The line names the rule by its `label`, a readable name the
+  rule may carry in the private configuration ("Payment failed or overdue"), else by
+  its ID in words ("security alert a"): the owner chose readable names over IDs, drafted
+  by an agent for the owner to approve, with the ID in words for a rule without one
+  (2026-12-11 16:15 UTC). The answer carries both (`rule` and `label`). The label is
+  the active configuration's at the time of reading (`readRuleLabels` in
+  `src/routing-dispatch-config.ts`, one read of the dispatch artifact per list page,
+  search page or mail page, without compiling the rules); a rule no longer among the
+  active ones, or rules that cannot be read (the log has `rule_labels_read_failed`),
+  name it by its ID. The [handling details](#handling) name the rule the same way.
 - **No outcome** (`outcome: null`, nothing shown): mail without a job (received before
   the dispatch existed, or not routed yet), a job decided for other bytes than the
   catalog holds now, and a `complete` job with neither lane.
@@ -550,7 +561,7 @@ starts with an icon and its word, both on screen:
 
 | Line | Icon (lucide) | What it says |
 | --- | --- | --- |
-| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
+| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), named by its label, else its ID in words, with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
 | "Classifier" | `sparkles` | One line per policy it ran under: the answer (`review`, `ignore`, "held", "pending"), its category, urgency and evidence code as words, the hold code, "current policy" or "earlier policy" (told apart by the policy's SHA-256, which is not shown: owner, 2026-12-11 16:05 UTC), and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
 | "Notification" | `bell` | The `action` lane: its state ("accepted", "declined", "withdrawn", "gave up", …), the classification it carried, its failure code (such as "http acceptance only"), its attempts and when it last changed. |
 | "Owner" | `user-check` | One line per owner lane: the plugin ID, the manifest version its offer was built under, its state, failure code, attempts and time. fumi's own decline (`no_sign_in`, nothing sent) reads "not offered". The mail fields an offer granted are never read. |
@@ -773,7 +784,7 @@ A mail, as the server function returns it:
   "subject": "[Example] Please verify your device",
   "code": { "value": "482913", "display": "G-482913" },
   "outcome": { "result": "notified", "by": "rule", "rule": "synthetic-sign-in",
-    "category": "security", "owner": null, "reason": null },
+    "label": "Device sign-in", "category": "security", "owner": null, "reason": null },
   "body": { "text": "Hey synthetic-user! …", "from": "text", "truncated": false,
     "omitted": 0 },
   "html": false,

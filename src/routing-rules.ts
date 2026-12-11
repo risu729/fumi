@@ -160,6 +160,7 @@ function ruleKey(rule: RoutingConfig["rules"][number]) {
     rule.outcome,
     rule.category ?? null,
     rule.urgent ?? null,
+    rule.label ?? null,
   ]);
 }
 
@@ -178,6 +179,7 @@ function publicRuleSet(set: RuleSet, other: RuleSet) {
       outcome: rule.outcome,
       category: rule.category ?? null,
       urgent: rule.urgent ?? null,
+      label: rule.label ?? null,
       // Known only from a committed revision record; null when the rule was last
       // changed outside the MCP rule tools.
       added_at: times.get(rule.id)?.addedAt ?? null,

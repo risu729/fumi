@@ -195,7 +195,7 @@ model or webhook.
 
 | Tool | Returns |
 | --- | --- |
-| `list_routing_rules` | Candidate and active rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`; each configuration's SHA-256 and R2 upload time; the active revision, generation, `enabled` and `activated` |
+| `list_routing_rules` | Candidate and active rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`, `label`; each configuration's SHA-256 and R2 upload time; the active revision, generation, `enabled` and `activated` |
 | `routing_rule_usage` | Per-rule match count, first and last matched receipt time, sample `mail_` IDs and unmatched rules over a window; plugin candidates, classifier outcomes by category and dispatch states |
 | `explain_routing` | For one `mail_` ID: the deciding rule, plugin or classifier outcome with the configuration SHA-256 or dispatch revision, and the stored decision rows behind it |
 
@@ -315,9 +315,16 @@ knows the scope was deployed.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome`, optional `category` and `urgent` |
-| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category` and `urgent` of `rule_id`; omitted `category` and `urgent` are removed |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome`, optional `category`, `urgent` and `label` |
+| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent` and `label` of `rule_id`; omitted `category`, `urgent` and `label` are removed |
 | `retire_routing_rule` | Remove `rule_id`; the earlier configuration is kept only in the previous revision record, if the tools wrote it |
+
+A rule's optional `label` is its readable name, which the web client shows in place of
+the ID ([web client: outcome](web-client.md#outcome)); the owner chose to name rules
+this way on 2026-12-11 16:15 UTC. It is 1 to 80 characters with no control or
+direction characters and no space at either end, and no decision reads it. It is part
+of the configuration like any field, so its SHA-256 and the rule tools' conflict check
+change with a label too, and shadow decisions are made again under the new SHA-256.
 
 Candidate only. The tools write only the shadow artifact
 `config/routing-shadow-v1.json`, which produces shadow decisions and never dispatches.

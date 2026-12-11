@@ -134,6 +134,7 @@ function normalized(rule: RoutingRule): RoutingRule {
     outcome: rule.outcome,
     ...(rule.category !== undefined ? { category: rule.category } : {}),
     ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
+    ...(rule.label !== undefined ? { label: rule.label } : {}),
   };
 }
 
