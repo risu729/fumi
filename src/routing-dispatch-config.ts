@@ -117,6 +117,7 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
         : [],
     ),
   ];
+  // This also refuses a listed entry for an owner named once: its owner is derived.
   if (new Set(owners.map((owner) => owner.handlerRef)).size !== owners.length)
     throw new Error("Invalid dispatch configuration");
   // Without a cutoff, configuring a destination would notify every held backlog source.
@@ -158,8 +159,6 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
       : undefined;
     if (
       !adoption ||
-      // A named adoption's owner is derived, never listed.
-      adoption.ref !== undefined ||
       !manifest ||
       owner.offerFields.some(
         (field) =>

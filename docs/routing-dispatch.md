@@ -180,7 +180,8 @@ Its strict v1 fields are:
 - `schemaVersion: 1`, positive integer `revision` and `generation`, and `enabled`.
 - `routing: {configJson, manifests}`: the existing strict adopted CEL configuration
   and authenticated owner snapshots. A manifest-origin string is an administrator
-  attestation after authenticating the owner channel, not self-authentication.
+  attestation after authenticating the owner channel, not self-authentication. The
+  snapshot of an owner named once has no origin: its binding authenticates it.
 - `destination: {id, adapter, offerFields}` or explicit `null`: one configured
   generic endpoint, or owner-only dispatch without ordinary notifications. The
   field remains required; omission is invalid.

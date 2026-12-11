@@ -111,7 +111,7 @@ async function withOwner<T extends Artifact>(
 }
 /** Rewrite withOwner's adoption in the shape of ADR 0015: the owner named once by its
  * binding reference, its version and fields read from its pinned manifest. */
-function named<T extends Artifact>(config: T, ref = "owner") {
+function named(config: Artifact, ref = "owner"): Artifact {
   const rules = JSON.parse(config.routing.configJson) as {
     adoptions: { pluginId: string; priority: number; enabled: boolean }[];
   };
@@ -566,6 +566,55 @@ describe("durable routing dispatch in workerd", () => {
     const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
     expect(loaded?.owners).toEqual([]);
     expect(loaded?.adoptions[0]?.enabled).toBe(false);
+    // A legacy adoption served by an entry under the named owner's plugin ID would
+    // share its lane name.
+    const mixed = named(await withOwner(artifact()));
+    mixed.destination = null;
+    const second = JSON.stringify({
+      ...(JSON.parse(mixed.routing.manifests[0]!.json) as object),
+      pluginId: "second-owner",
+    });
+    const rules = JSON.parse(mixed.routing.configJson) as { adoptions: unknown[] };
+    rules.adoptions.push({
+      pluginId: "second-owner",
+      origin: "https://owner.example.com",
+      version: "1.0.0",
+      manifestSha256: await dispatchDigest(second),
+      enabled: true,
+      priority: 2,
+      inputFields: ["subject"],
+      offerInputFields: ["subject"],
+      capabilities: ["offer"],
+      handlerRef: "synthetic-owner",
+      timeoutMs: 5000,
+      onFailure: "hold",
+    });
+    mixed.routing.configJson = JSON.stringify(rules);
+    mixed.routing.manifests.push({
+      json: second,
+      authenticatedOrigin: "https://owner.example.com",
+    });
+    mixed.owners = [
+      { handlerRef: "synthetic-owner", adapter: rpcAdapter("other"), offerFields: ["subject"] },
+    ];
+    await configure(mixed);
+    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    // With its own handler reference the legacy adoption sits beside the named owner.
+    rules.adoptions[1] = { ...(rules.adoptions[1] as object), handlerRef: "second-owner" };
+    mixed.routing.configJson = JSON.stringify(rules);
+    mixed.owners = [
+      { handlerRef: "second-owner", adapter: rpcAdapter("other"), offerFields: ["subject"] },
+    ];
+    await configure(mixed);
+    expect(
+      (await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners.map((owner) => [
+        owner.handlerRef,
+        owner.adapter.serviceRef,
+      ]),
+    ).toEqual([
+      ["second-owner", "other"],
+      ["synthetic-owner", "owner"],
+    ]);
     // A disabled owner named once still needs its manifest.
     disabled.routing.manifests = [];
     await configure(disabled);
@@ -626,7 +675,7 @@ describe("durable routing dispatch in workerd", () => {
       await configure(config);
       await source(1, atClock());
       const legacy = service("retryable_error"),
-        named = service("handled");
+        bound = service("handled");
       const base = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
       const run: RoutingDispatchRuntime = { now: () => clock };
       await repairRoutingDispatch(
@@ -648,14 +697,14 @@ describe("durable routing dispatch in workerd", () => {
         ROUTING_RPC_OWNERS: JSON.stringify([
           { ref: "synthetic-a", identity: JSON.stringify([worker, "Offer"]) },
         ]),
-        ROUTING_OWNER_RPC_0: named.binding,
+        ROUTING_OWNER_RPC_0: bound.binding,
       } as Parameters<typeof repairRoutingDispatch>[0];
       expect(await activateRoutingDispatch(moved, run)).toBe("active");
       await repairRoutingDispatch(moved, run);
-      expect(named.requests).toHaveLength(offers);
+      expect(bound.requests).toHaveLength(offers);
       expect(legacy.requests).toHaveLength(1);
       if (offers === 1) {
-        expect(named.requests[0]!.operationId).toBe(legacy.requests[0]!.operationId);
+        expect(bound.requests[0]!.operationId).toBe(legacy.requests[0]!.operationId);
         expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
       }
     },

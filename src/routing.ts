@@ -438,6 +438,8 @@ export async function compileShadowRouter(
       // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
       if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
         throw new RoutingConfigError();
+      // An owner named once is an exclusive owner: it gets an RPC adapter and offers.
+      if (named && manifest.mode !== "exclusive") throw new RoutingConfigError();
       const version = named ? manifest.version : adoption.version;
       const manifestSha256 = named ? bundle.sha256 : adoption.manifestSha256;
       adoptions.push({

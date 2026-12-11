@@ -405,6 +405,12 @@ describe("bounded shadow CEL routing in workerd", () => {
       await expect(
         compileShadowRouter(JSON.stringify(config), [{ json: JSON.stringify(owner) }]),
       ).rejects.toThrow(RoutingConfigError);
+    // An owner named once is exclusive: an observer manifest is refused.
+    await expect(
+      compileShadowRouter(JSON.stringify(config), [
+        { json: JSON.stringify({ ...JSON.parse(json), mode: "observer" }) },
+      ]),
+    ).rejects.toThrow(RoutingConfigError);
     // A reference names a binding: no other spelling, and no extra adoption keys.
     for (const adoption of [
       { ...named, ref: "Default" },
