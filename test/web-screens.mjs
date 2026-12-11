@@ -1713,9 +1713,33 @@ async function visit(size, colorScheme) {
   assert.equal(await pageOpen.getAttribute("rel"), "noopener noreferrer", name);
   for (const height of await links
     .locator("a, button")
-    .evaluateAll((targets) => targets.map((target) => target.getBoundingClientRect().height)))
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height)))
     assert.ok(height >= 44, `${name} sign-in target ${height}`);
   await shot("sign-in-page");
+  // Expired: a red line with the host, and nothing to open or copy.
+  await catalog
+    .prepare(
+      `UPDATE mail_sign_in_links SET link_url=NULL,candidates_json=NULL,hosts_json=?,expires_at=?
+       WHERE raw_key=?`,
+    )
+    .bind(
+      JSON.stringify([
+        { host: "app.example.invalid", label: "sign_in", words: [] },
+        { host: "links.example.invalid", label: "neutral", words: [] },
+      ]),
+      Date.now() - 60_000,
+      signInKey,
+    )
+    .run();
+  await page.goto(`${access.origin}/`);
+  await page.getByText("Link expired").waitFor();
+  assert.equal(await page.getByRole("link", { name: /Open sign-in link/ }).count(), 0, name);
+  assert.equal(await page.getByRole("button", { name: /Copy sign-in link/ }).count(), 0, name);
+  await page.goto(`${access.origin}/m/mail_synthetic-sign-in`);
+  await links.getByText("Expired").waitFor();
+  assert.equal(await links.getByRole("link").count(), 0, name);
+  assert.equal(await links.getByRole("button").count(), 0, name);
+  await shot("sign-in-expired");
   assert.deepEqual(problems, [], name);
   await catalog.batch(
     ["mail_sign_in_links", "mail_previews", "mail_extractions", "archive_sources"].map((table) =>

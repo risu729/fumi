@@ -4,7 +4,7 @@ import ExternalLink from "lucide-react/icons/external-link";
 import LinkIcon from "lucide-react/icons/link";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import type { MailListRow, MailPage } from "../src/web-context.ts";
 import { Copyable, useCopy } from "./mail-parts.tsx";
 
@@ -19,16 +19,20 @@ import { Copyable, useCopy } from "./mail-parts.tsx";
 /** How long after expiry an expired link stays as an "Expired" line. */
 const EXPIRED_MS = 15 * 60_000;
 
-/** The time now, from `initial` (the server's, so the first render matches it), moved on
- * every 15 seconds while the page is open. */
+/**
+ * The time now, in whole seconds: `initial` (the server's) while the page hydrates, so
+ * the first render matches the server's HTML, then the browser's clock, read again every
+ * second. A list or page restored from an earlier read is judged by the clock, not by
+ * the time it was read.
+ */
 function useNow(initial: number) {
-  const [now, setNow] = useState(initial);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
+  return useSyncExternalStore(everySecond, nowInSeconds, () => Math.floor(initial / 1000) * 1000);
 }
+const everySecond = (changed: () => void) => {
+  const timer = setInterval(changed, 1000);
+  return () => clearInterval(timer);
+};
+const nowInSeconds = () => Math.floor(Date.now() / 1000) * 1000;
 
 type Phase = "live" | "expired" | "gone";
 function phase(link: { expiresAt: string; stated: boolean }, now: number): Phase {
@@ -38,10 +42,10 @@ function phase(link: { expiresAt: string; stated: boolean }, now: number): Phase
   return link.stated && now < expiresAt + EXPIRED_MS ? "expired" : "gone";
 }
 
-/** "just now", "4 min", "1 h 5 min". */
+/** "4 min", "1 h 5 min", or "less than 1 min". */
 function span(ms: number) {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
-  if (minutes < 1) return null;
+  if (minutes < 1) return "less than 1 min";
   if (minutes < 60) return `${minutes} min`;
   const rest = minutes % 60;
   return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
@@ -49,9 +53,13 @@ function span(ms: number) {
 const ago = (from: string | null, now: number) => {
   const at = from === null ? Number.NaN : Date.parse(from);
   if (!Number.isFinite(at)) return null;
-  const length = span(now - at);
-  return length ? `${length} ago` : "just now";
+  return now - at < 60_000 ? "just now" : `${span(now - at)} ago`;
 };
+/** The host as the chip shows it: its end, where its registrable domain is, kept whole,
+ * so `accounts.example.com.evil.example` cannot pass for `accounts.example.com`. */
+const hostEnd = (host: string, length: number) =>
+  host.length > length ? `…${host.slice(-(length - 1))}` : host;
+const https = (url: string | null) => (url?.startsWith("https://") ? url : null);
 
 /**
  * A list row's sign-in link: Open (a plain link to a new tab, its host in the name) and
@@ -68,14 +76,16 @@ export function SignInLinkChip({
   now: number;
 }) {
   const now = useNow(initial);
-  const { result, copy } = useCopy(link.url ?? "");
+  const url = https(link.url);
+  const { result, copy } = useCopy(url ?? "");
   const state = phase(link, now);
   if (state === "gone") return null;
-  if (state === "expired" || link.url === null)
+  if (state === "expired" || url === null)
     return (
+      // No target: a tap here reaches the row's link beneath.
       <span
         title={`Sign-in link on ${link.host} expired`}
-        className="flex h-7 items-center gap-1 text-[13px] font-medium text-bad"
+        className="pointer-events-none flex h-7 items-center gap-1 text-[13px] font-medium text-bad"
       >
         <LinkIcon aria-hidden="true" size={14} strokeWidth={1.8} />
         Link expired
@@ -86,14 +96,14 @@ export function SignInLinkChip({
   const about = [
     `From ${link.domain} (verified)`,
     received && `received ${received}`,
-    left ? `${link.stated ? "expires" : "hidden"} in ${left}` : null,
+    `${link.stated ? "expires" : "hidden"} in ${left}`,
   ]
     .filter(Boolean)
     .join(" · ");
   return (
     <span className="flex items-center gap-1">
       <a
-        href={link.url}
+        href={url}
         target="_blank"
         rel="noopener noreferrer"
         aria-label={`Open sign-in link on ${link.host}`}
@@ -101,12 +111,12 @@ export function SignInLinkChip({
         className="relative flex h-7 max-w-36 items-center gap-1 rounded-md border border-line bg-hover px-2 text-[13px] font-medium text-accent after:absolute after:inset-x-0 after:-inset-y-2"
       >
         <ExternalLink aria-hidden="true" size={14} strokeWidth={1.8} className="shrink-0" />
-        <span className="truncate">{link.host}</span>
+        <span className="overflow-hidden whitespace-nowrap">{hostEnd(link.host, 16)}</span>
       </a>
       <button
         type="button"
-        aria-label="Copy sign-in link"
-        title="Copy sign-in link"
+        aria-label={`Copy sign-in link on ${link.host}`}
+        title={`Copy sign-in link on ${link.host}`}
         onClick={() => void copy()}
         className="relative flex h-7 w-8 items-center justify-center rounded-md border border-line bg-hover text-accent after:absolute after:-inset-x-1.5 after:-inset-y-2"
       >
@@ -152,7 +162,8 @@ export function SignInLinks({
   const now = useNow(initial);
   const state = phase(signIn, now);
   if (state === "gone" || signIn.candidates.length === 0) return null;
-  const expired = state === "expired";
+  // The server's word counts too: its URLs are gone once it read the link as expired.
+  const expired = state === "expired" || signIn.expired;
   const received = ago(receivedAt, now);
   const left = span(Date.parse(signIn.expiresAt) - now);
   // Expired links have no URL any more: one line for each host.
@@ -173,7 +184,7 @@ export function SignInLinks({
     warnings.push("Not addressed to you: it may be a sign-in for another account.");
   if (signIn.crossDevice !== null)
     warnings.push(
-      `This mail may be about a sign-in on another device ("${signIn.crossDevice}"). Open a link only for a sign-in you just started yourself.`,
+      `This mail may be about a sign-in on another device (warning word "${signIn.crossDevice}"). Open a link only for a sign-in you just started yourself.`,
     );
   return (
     <section
@@ -190,11 +201,11 @@ export function SignInLinks({
         {received ? <span>Received {received}</span> : null}
         {expired ? (
           <span className="font-medium text-bad">Expired</span>
-        ) : left ? (
+        ) : (
           <span>
             {signIn.stated ? "Expires" : "Hidden"} in {left}
           </span>
-        ) : null}
+        )}
       </p>
       {warnings.length ? (
         <ul className="mt-1 space-y-0.5">
@@ -206,15 +217,19 @@ export function SignInLinks({
       <ul className="mt-1">
         {shown.map((candidate) => (
           <li key={expired ? candidate.host : (candidate.url ?? candidate.host)} className="py-1">
-            {expired || candidate.url === null ? (
+            {expired || https(candidate.url) === null ? (
               <p className="flex min-h-11 items-center gap-2 text-sm text-muted">
                 <LinkIcon aria-hidden="true" size={16} strokeWidth={1.8} />
                 <span className="line-through">{candidate.host}</span>
               </p>
             ) : (
-              <Copyable value={candidate.url} name="Copy sign-in link" copied="Copied">
+              <Copyable
+                value={candidate.url ?? ""}
+                name={`Copy sign-in link on ${candidate.host}`}
+                copied="Copied"
+              >
                 <a
-                  href={candidate.url}
+                  href={https(candidate.url) ?? undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`Open sign-in link on ${candidate.host}`}
@@ -236,7 +251,11 @@ export function SignInLinks({
                   <Warning>The mail does not label this link as a sign-in.</Warning>
                 ) : null}
                 {candidate.words.map((word) => (
-                  <Warning key={word}>{`The mail says "${word}" near this link.`}</Warning>
+                  <Warning key={word}>
+                    {word === "bidi"
+                      ? "The text near this link has characters that change its direction."
+                      : `Warning word near this link: "${word}".`}
+                  </Warning>
                 ))}
               </ul>
             ) : null}

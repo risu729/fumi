@@ -235,8 +235,8 @@ mail page ([web client](web-client.md#mail-list)). MCP tools never return these
 fields (they return the body, which holds the URL, as for any mail), and logs, Workflow
 step state and pushes never carry a link.
 
-Status: extraction, lifetime and storage are implemented and tested; the list and mail
-page UI follow.
+Status: extraction, lifetime, storage and the list and mail page UI
+([web client](web-client.md#mail-list)) are implemented and tested.
 
 ## Evaluation
 
