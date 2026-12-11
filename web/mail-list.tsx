@@ -205,7 +205,8 @@ export function MailList(props: {
               timeZone={props.timeZone}
               onDetails={(kind) => {
                 setTapped(mail);
-                details.show(kind, mail.id);
+                // Read again once the row shows the mail as handled otherwise.
+                details.show(kind, mail.id, JSON.stringify(mail.outcome));
               }}
             />
           ))}

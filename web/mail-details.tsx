@@ -24,8 +24,10 @@ export type DetailsKind = "sender" | "handling";
  * What a mail's details show, and `show`, which opens them on what was tapped (the mail
  * page opens all of them in place, so its kind is always "sender"). Where one sheet
  * serves many mails (the list), the hook is given no ID and `show` takes the tapped
- * mail's. The details are read when first opened, once for each mail; a failed read is
- * tried again on the next opening, or on `show` while open.
+ * mail's, with what the row showed of it (`seen`): the details are read again once that
+ * changed, as a row that was pending when first opened may be notified now. The details
+ * are read when first opened, once for each mail and `seen`; a failed read is tried
+ * again on the next opening, or on `show` while open.
  */
 export function useMailDetails(id?: string) {
   const [open, setOpen] = useState<{ kind: DetailsKind; id: string } | null>(null);
@@ -33,8 +35,10 @@ export function useMailDetails(id?: string) {
   // late is kept under its own mail, never shown for another.
   const [loaded, setLoaded] = useState<Readonly<Record<string, MailDetailsResult>>>({});
   const reading = useRef(new Set<string>());
-  const show = (kind: DetailsKind, of: string | undefined = id) => {
-    if (of === undefined) return;
+  const show = (kind: DetailsKind, mail: string | undefined = id, seen = "") => {
+    if (mail === undefined) return;
+    // The key of the answer: the mail, and what its row showed when it was read.
+    const of = `${mail}\n${seen}`;
     setOpen({ kind, id: of });
     if (reading.current.has(of)) return;
     const known = Object.hasOwn(loaded, of) ? loaded[of] : undefined;
@@ -45,7 +49,7 @@ export function useMailDetails(id?: string) {
       setLoaded((before) =>
         Object.fromEntries(Object.entries(before).filter(([key]) => key !== of)),
       );
-    void getMailDetails({ data: { id: of } })
+    void getMailDetails({ data: { id: mail } })
       .catch((): MailDetailsResult => ({ status: "unavailable" }))
       .then((details) => {
         setLoaded((before) => ({ ...before, [of]: details }));
@@ -53,7 +57,7 @@ export function useMailDetails(id?: string) {
         return undefined;
       });
   };
-  const shown = open?.id ?? id;
+  const shown = open?.id ?? (id === undefined ? undefined : `${id}\n`);
   return {
     open: open?.kind ?? null,
     show,

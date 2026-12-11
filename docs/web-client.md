@@ -271,7 +271,8 @@ A row, as the server function returns it:
   and its `::after` covers the whole row, so a click anywhere on the row opens the mail,
   except on the outcome icon, the sender, the copy button and a sign-in link's Open and
   Copy. The outcome icon is a button over the row's whole left edge (48 px wide, out
-  into the gap beside it, the row's height) that opens "How fumi handled it", and the
+  into the gap beside it, the row's height; 42 px beside the sender's button, which
+  reaches 6 px into the same gap) that opens "How fumi handled it", and the
   sender's name a button that opens "About the sender", each in a sheet
   ([details](#details)), as design D drew them and the owner asked (2026-12-11 16:05
   UTC: details behind the icons, the sender's signatures behind a tap on the sender).
@@ -768,9 +769,10 @@ mail list and the search open from a row: "About the sender" (the sender's name 
 title, the subject below it, then "How it arrived" with "From") from a tap on the
 sender, and "How fumi handled it" (the result as its title, the reason below it, then
 the [handling](#handling) lines) from a tap on the outcome icon. One sheet serves the
-list (`useMailDetails` is given the tapped mail's ID); each mail is read once, when its
-sheet first opens, and its answer is kept under its own ID, so a slow answer for a mail
-tapped earlier never stands for another.
+list (its `show` is given the tapped mail's ID and the row's outcome); each mail is read
+once, when its sheet first opens, and again when its row shows another outcome, as a
+list that updates itself can (pending, then notified). Its answer is kept under its
+own ID, so a slow answer for a mail tapped earlier never stands for another.
 
 - **"How it arrived"** (`readMailSender` in `src/mail-read.ts`): one line each, with its
   icon and word ("From" too, in the sheet): "Reply-To" when the mail has one, "Envelope
