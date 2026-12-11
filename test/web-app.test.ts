@@ -531,7 +531,7 @@ describe("web client", () => {
     expect(Object.fromEntries(response.headers)).toMatchObject({
       "content-type": "text/html; charset=utf-8",
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data: https://mail.example.invalid/api/web/image; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "referrer-policy": "no-referrer",
@@ -614,6 +614,55 @@ describe("web client", () => {
     } finally {
       vi.unstubAllGlobals();
       logged.mockRestore();
+    }
+  });
+
+  it("serves a mail's remote images only to its frame, fetched by the Worker", async () => {
+    const image = "https://img.example.com/logo.png";
+    const path = `/api/web/image?url=${encodeURIComponent(image)}`;
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    const asked: string[] = [];
+    fetched.mockImplementation(async (url, init) => {
+      if (String(url) !== image) return certs(url, init);
+      asked.push(String(url));
+      return new Response(png, { headers: { "Content-Type": "image/png" } });
+    });
+    try {
+      const { response } = await send(path, { as: "reader", headers: asImage });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/png");
+      expect(response.headers.get("cache-control")).toBe("private, max-age=86400");
+      expect(asked).toEqual([image]);
+      // Only an image of this origin's pages, under mail:read, after sign-in.
+      for (const headers of [
+        {},
+        { "sec-fetch-dest": "document", "sec-fetch-site": "same-origin" },
+        { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" },
+        scriptCall,
+        { "sec-fetch-dest": "image", "sec-fetch-site": "cross-site" },
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+        const refused = await send(path, { as: "reader", headers });
+        expect([headers, refused.response.status]).toEqual([headers, 403]);
+      }
+      expect((await send(path, { as: "events", headers: asImage })).response.status).toBe(403);
+      expect((await send(path, { headers: asImage })).response.status).toBe(401);
+      expect(
+        (
+          await send(`/api/web/%69mage?url=${encodeURIComponent(image)}`, {
+            as: "reader",
+            headers: asImage,
+          })
+        ).response.status,
+      ).toBe(404);
+      const own = `/api/web/image?url=${encodeURIComponent("https://mail.example.invalid/api/web/fn/x")}`;
+      expect((await send(own, { as: "reader", headers: asImage })).response.status).toBe(400);
+      expect(asked).toEqual([image]);
+    } finally {
+      fetched.mockImplementation(certs);
     }
   });
 

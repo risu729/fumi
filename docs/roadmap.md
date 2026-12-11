@@ -478,8 +478,10 @@ is Android and verification codes arrive by Web Push.
       copy button on each row ([web client: mail list](web-client.md#mail-list)), and
       the mail page with the body as text and the attachments' names
       ([web client: mail page](web-client.md#mail-page)), and mail HTML cleaned on the
-      Worker in a script-free sandboxed frame with remote content blocked, with the
-      hostile-corpus test ([web client: mail HTML](web-client.md#mail-html)).
+      Worker in a script-free sandboxed frame, with the hostile-corpus test
+      ([web client: mail HTML](web-client.md#mail-html)), and its remote images loaded
+      through fumi with tracking images removed (owner, 2026-12-11 11:44 UTC,
+      [ADR 0015](adr/0015-remote-mail-images-through-fumi.md)).
 - [ ] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy

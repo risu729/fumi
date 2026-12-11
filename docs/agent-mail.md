@@ -71,7 +71,8 @@ discovery. Missing or malformed grants fail closed. Requests and downloads are
 uncacheable; HTML is downloaded as opaque content and never rendered. Both hold
 for `/mcp` and `/api/mail/*`; the [web client](web-client.md) has its own pages,
 caches its own script and style files, and renders a mail's HTML after cleaning it,
-in a frame that runs no scripts ([mail HTML](web-client.md#mail-html)). A
+in a frame that runs no scripts, with its remote images fetched by the Worker and
+cached on the device for a day ([mail HTML](web-client.md#mail-html)). A
 `/api/mail/*` download the caller cannot read, such as a missing message, a
 `sent_` record of another principal or any message without `mail:read`, answers
 HTTP 404 with `{"error":{"code":"mail_unavailable"}}`.

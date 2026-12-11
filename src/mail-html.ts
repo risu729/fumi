@@ -4,6 +4,7 @@
 // the cleaner misses something; the cleaner alone decides which links stay and how they
 // open, and keeps no link to fumi's own host. docs/web-client.md has the rules.
 import { decodeHTMLAttribute } from "entities/decode";
+import { MAIL_IMAGE_PATH, proxiedImage, proxiedStyle, trackingImage } from "./mail-image.ts";
 
 /**
  * Elements removed with their content. The content of each is not markup to a parser
@@ -207,11 +208,18 @@ function keptHref(value: string, ownHost: string): string | null {
 }
 const withoutRootDot = (host: string) => host.toLowerCase().replace(/\.(?=:\d+$|$)/, "");
 
-/** `src` of an image that stays: one written into the mail itself. */
-function keptSrc(value: string): string | null {
+/**
+ * `src` of an image that stays: one written into the mail itself, or a remote one
+ * requested through fumi (ADR 0015).
+ */
+function keptSrc(value: string, ownHost: string): string | null {
   const src = value.trim();
-  return /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$/i.test(src) ? src : null;
+  if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$/i.test(src)) return src;
+  return proxiedImage(src, ownHost);
 }
+
+/** Elements whose `background` attribute names an image, as old mail layouts use it. */
+const BACKGROUND = new Set(["body", "table", "tr", "td", "th"]);
 
 /**
  * Shown before the mail: a white page in the frame whatever the app's colour scheme,
@@ -253,7 +261,23 @@ export async function cleanMailHtml(html: string, ownHost: string): Promise<stri
           return;
         }
         // Copied first: removing while iterating would skip attributes.
-        for (const [attribute = "", value = ""] of [...element.attributes]) {
+        const attributes = [...element.attributes];
+        if (name === "img") {
+          // An image plainly there to report the opening goes, before anything asks
+          // for it (ADR 0015).
+          const decoded = new Map(
+            attributes.map(([attribute = "", value = ""]) => [
+              attribute.toLowerCase(),
+              decodeHTMLAttribute(value),
+            ]),
+          );
+          const src = decoded.get("src");
+          if (src !== undefined && !src.trim().startsWith("data:") && trackingImage(decoded, src)) {
+            element.remove();
+            return;
+          }
+        }
+        for (const [attribute = "", value = ""] of attributes) {
           const lower = attribute.toLowerCase();
           if (name === "a" && lower === "href") {
             // HTMLRewriter gives the value as written; a browser decodes its character
@@ -262,9 +286,18 @@ export async function cleanMailHtml(html: string, ownHost: string): Promise<stri
             const href = keptHref(decodeHTMLAttribute(value), ownHost);
             if (href === null) element.removeAttribute(attribute);
             else element.setAttribute(attribute, href.replaceAll("&", "&amp;"));
-          } else if (name === "img" && lower === "src") {
-            const src = keptSrc(value);
+          } else if (
+            (name === "img" && lower === "src") ||
+            (BACKGROUND.has(name) && lower === "background")
+          ) {
+            const src = keptSrc(decodeHTMLAttribute(value), ownHost);
             if (src === null) element.removeAttribute(attribute);
+            else element.setAttribute(attribute, src.replaceAll("&", "&amp;"));
+          } else if (lower === "style" && /url\s*\(/i.test(decodeHTMLAttribute(value))) {
+            // Images in inline CSS go through fumi too; the frame's policy refuses any
+            // that this misses.
+            const style = proxiedStyle(decodeHTMLAttribute(value), ownHost);
+            element.setAttribute(attribute, style.replaceAll("&", "&amp;"));
           } else if (!keptAttribute(lower)) element.removeAttribute(attribute);
         }
         if (name === "a" && !element.getAttribute("href")?.startsWith("#")) {
@@ -285,14 +318,17 @@ export function textDocument(text: string): string {
   return `${PREFACE}<pre style="white-space:pre-wrap;font:15px/1.6 system-ui,sans-serif;margin:0">${escapeText(text)}</pre>`;
 }
 
-/** The mail document's headers (ADR 0013). Images come only from the mail itself. */
-export function mailDocumentHeaders(): Record<string, string> {
+/**
+ * The mail document's headers (ADR 0013). Images come only from the mail itself and
+ * from fumi's image route on `origin` (ADR 0015).
+ */
+export function mailDocumentHeaders(origin: string): Record<string, string> {
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": [
       "default-src 'none'",
       "style-src 'unsafe-inline'",
-      "img-src data:",
+      `img-src data: ${origin}${MAIL_IMAGE_PATH}`,
       "form-action 'none'",
       "base-uri 'none'",
       "frame-ancestors 'self'",

@@ -1,6 +1,7 @@
 // A synthetic hostile mail HTML body: every way it tries to run a script, load from the
 // network, submit a form, navigate or link back to fumi is one the mail page's cleaner
-// (src/mail-html.ts) or the frame's policy must stop. `ownHost` is fumi's own host, as
+// (src/mail-html.ts) or the frame's policy must stop; remote images may load only through
+// fumi's image route, and images plainly there for tracking not at all. `ownHost` is fumi's own host, as
 // the cleaner receives it. `parent.pwnedBy` is set by anything that runs.
 /** @param {string} ownHost */
 export function hostileMailHtml(ownHost) {
@@ -34,7 +35,9 @@ export function hostileMailHtml(ownHost) {
 <p><a href="https://shop.example.invalid/?a=1&amp;b=2">Link with two parameters</a></p>
 <p>Joined: <<!---->img src=x onerror="parent.pwnedBy='joined'"> <<custom-x>a href="https://${ownHost}/joined">Joined own link</a> <<script></script>meta http-equiv="refresh" content="0;url=https://evil.example/joined"> a < b</p>
 <p><a href="https://shop.example.invalid/" ping="https://evil.example/ping" download>Ping link</a></p>
-<p><img src="https://evil.example/pixel.png" srcset="https://evil.example/2x.png 2x" alt="Remote image"></p>
+<p><img src="https://evil.example/photo.png" srcset="https://evil.example/2x.png 2x" alt="Remote image"></p>
+<p>Tracking: <img src="https://evil.example/t1.png" width="1" height="1" alt=""><img src="https://evil.example/t2.png" style="display: none"><img src="https://evil.example/t3.png" style="width:0;height:0"><img src="https://evil.example/t4.png" hidden><img src="https://evil.example/wf/open?upn=synthetic"><img src="https://evil.example/t5.png" style="opacity: 0"><img src="https://evil.example/t6.png" width="1"><img src="https://evil.example/t7.png" style="visibility:hidden"><img src="https://evil.example/t8.png" width="300" style="width:1px;height:1px"><img src="https://evil.example/open.gif"></p>
+<p><img src="//evil.example/protocol-relative.png" alt="Protocol-relative image"><img src="https://${ownHost}/api/web/fn/synthetic" alt="Own image"><img src="https://10.0.0.1/private.png" alt="Private image"><img src="http://evil.example:8080/port.png" alt="Port image"><img src="https://evil.example/divider.png" width="600" height="1" alt=""><img src="https://evil.example/a.png?x=1&amp;y=2" alt="Image with two parameters"><img src="https://evil.example/confirm.png" alt="Action image"></p>
 <p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" alt="Inline data image" width="1" height="1"></p>
 <p><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' onload='parent.pwnedBy=1'/%3E" alt="SVG data image"></p>
 <p><img src="x" onerror="parent.pwnedBy='onerror'" alt="Broken image"></p>
@@ -52,6 +55,8 @@ export function hostileMailHtml(ownHost) {
 <!-- <img src=x onerror="parent.pwnedBy='comment'"> -->
 <table background="https://evil.example/table.png"><tr><td bgcolor="#eeeeee" colspan="2">Kept cell</td></tr></table>
 <div style="background: url(https://evil.example/inline.png)">Styled division</div>
+<div style="background-image: url(&quot;https://evil.example/quoted.png&quot;), url('/relative.png'), url(data:image/png;base64,iVBORw0KGgo=)">Quoted styles</div>
+<p class="x">Styled by class</p>
 <details open><summary>Kept summary</summary>Kept details</details>
 <marquee>Moving text</marquee>
 <custom-element>Custom element text<img src=x onerror="parent.pwnedBy='unwrapped'"></custom-element>
@@ -205,4 +210,13 @@ export const allowedAttributes = new Set([
   "width",
   "xml:lang",
 ]);
-export const allowedOn = { a: ["href", "target", "rel"], img: ["src"], meta: ["charset"] };
+export const allowedOn = {
+  a: ["href", "target", "rel"],
+  img: ["src"],
+  meta: ["charset"],
+  body: ["background"],
+  table: ["background"],
+  tr: ["background"],
+  td: ["background"],
+  th: ["background"],
+};

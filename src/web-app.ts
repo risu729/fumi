@@ -4,6 +4,7 @@
 import start from "@tanstack/react-start/server-entry";
 import { HttpError } from "./auth.ts";
 import { cleanMailHtml, mailDocumentHeaders, textDocument } from "./mail-html.ts";
+import { MAIL_IMAGE_PATH, mailImage } from "./mail-image.ts";
 import { readMailHtml } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
@@ -50,7 +51,7 @@ async function mailHtml(
     document = textDocument(await mail.text());
   }
   return new Response(request.method === "HEAD" ? null : document, {
-    headers: mailDocumentHeaders(),
+    headers: mailDocumentHeaders(new URL(request.url).origin),
   });
 }
 
@@ -102,6 +103,7 @@ export async function handleWeb(
   }
   const html = MAIL_HTML_PATH.exec(pathname);
   if (html) return mailHtml(request, env, principal, html[1]!);
+  if (pathname === MAIL_IMAGE_PATH) return mailImage(request, principal);
   // No other web route exists under /api/ yet.
   if (pathname.startsWith("/api/")) throw new HttpError(404, "not_found");
   if (request.method !== "GET" && request.method !== "HEAD")

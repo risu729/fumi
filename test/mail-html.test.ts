@@ -61,9 +61,9 @@ describe("mail HTML cleaner", () => {
     for (const element of found)
       for (const attribute of Object.keys(element.attributes)) {
         expect(attribute.startsWith("on"), `${element.name} ${attribute}`).toBe(false);
-        expect(["background", "srcset", "ping", "download", "formaction", "action"]).not.toContain(
-          attribute,
-        );
+        expect(["srcset", "ping", "download", "formaction", "action"]).not.toContain(attribute);
+        if (attribute === "background")
+          expect(element.attributes[attribute]).toMatch(/^\/api\/web\/image\?url=https%3A/);
       }
     // Links: other hosts and mail stay and open outside the frame; the rest lose href.
     const links = found.filter((element) => element.name === "a").map((a) => a.attributes);
@@ -102,22 +102,48 @@ describe("mail HTML cleaner", () => {
       expect(link["target"]).toBe("_blank");
       expect(link["rel"]).toBe("noopener noreferrer");
     }
-    // Images: only one written into the mail as PNG keeps its source. The last is the
-    // noscript trick's: HTMLRewriter ends `noscript` inside the attribute, as a parser
-    // with scripting does, and the image it then reads loses its handler and source. The
-    // last is inside an unwrapped element, cleaned like any other.
+    // Images: remote ones on another public host load through fumi's image route, one
+    // written into the mail as PNG stays, and the rest lose their source. Those plainly
+    // there to report the opening (1 px, hidden, an open-tracking path) are gone. The
+    // noscript trick's image: HTMLRewriter ends `noscript` inside the attribute, as a
+    // parser with scripting does, and the image it then reads loses its handler and
+    // source. The last is inside an unwrapped element, cleaned like any other.
+    const proxied = (url: string) => `/api/web/image?url=${encodeURIComponent(url)}`;
     expect(
       found.filter((element) => element.name === "img").map((img) => img.attributes["src"] ?? null),
-    ).toEqual([null, expect.stringMatching(/^data:image\/png;base64,/), null, null, null, null]);
-    // The only remote addresses left are in the mail's CSS, which the frame's policy
-    // refuses to load (`img-src data:`), and in text.
-    expect(cleaned.match(/[^\s"'(]*evil\.example[^\s"')]*/g)).toEqual([
+    ).toEqual([
+      proxied("https://evil.example/photo.png"),
+      proxied("https://evil.example/protocol-relative.png"),
+      // fumi's own host, a private address, a port, an action word in the path.
+      null,
+      null,
+      null,
+      proxied("https://evil.example/divider.png"),
+      proxied("https://evil.example/a.png?x=1&y=2"),
+      null,
+      expect.stringMatching(/^data:image\/png;base64,/),
+      null,
+      null,
+      null,
+      null,
+    ]);
+    for (const tracker of ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "wf%2Fopen", "open.gif"])
+      expect(cleaned).not.toContain(tracker);
+    expect(cleaned).toContain(`<body background="${proxied("https://evil.example/body.png")}">`);
+    expect(cleaned).toContain(`<table background="${proxied("https://evil.example/table.png")}">`);
+    // Inline CSS images go through fumi too; the mail's style sheet keeps its address,
+    // which the frame's policy refuses, as it does any other remote address.
+    expect(cleaned).toContain(
+      `style="background: url(&quot;${proxied("https://evil.example/inline.png")}&quot;)"`,
+    );
+    expect(cleaned).toContain(
+      `style="background-image: url(&quot;${proxied("https://evil.example/quoted.png")}&quot;), none, url(&quot;data:image/png;base64,iVBORw0KGgo=&quot;)"`,
+    );
+    expect(cleaned.match(/https?:\/\/evil\.example[^\s"')]*/g)).toEqual([
       "https://evil.example/style.png",
-      "0;url=https://evil.example/joined",
-      "https://evil.example/inline.png",
+      "https://evil.example/joined",
     ]);
     expect(cleaned).toContain("url(https://evil.example/style.png)");
-    expect(cleaned).toContain('style="background: url(https://evil.example/inline.png)"');
     // Only once, as the text of the joined trick below.
     expect(cleaned.split("pwnedBy")).toHaveLength(2);
     // What a reader sees stays.
@@ -165,10 +191,10 @@ describe("mail HTML cleaner", () => {
     expect(document).not.toContain("<script>");
   });
 
-  it("gives the document a policy without scripts, forms or remote loads", () => {
-    const headers = mailDocumentHeaders();
+  it("gives the document a policy without scripts, forms or remote loads but fumi's images", () => {
+    const headers = mailDocumentHeaders(`https://${own}`);
     expect(headers["Content-Security-Policy"]).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data: https://mail.example.invalid/api/web/image; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
     );
     expect(headers["Cache-Control"]).toBe("no-store");
     expect(headers["X-Content-Type-Options"]).toBe("nosniff");
