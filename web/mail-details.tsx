@@ -1,12 +1,14 @@
 // The details a tap opens on a mail (docs/web-client.md, "Details"): who sent it, and how
 // fumi handled it. The owner asked for these behind icons and the sender, not on the page
-// itself, and for no policy IDs (2026-12-11 16:05 UTC).
+// itself, and for no policy IDs (2026-12-11 16:05 UTC), then for all of a mail's metadata
+// folded behind one tap on its page (2026-12-11 17:13 UTC).
 import AtSign from "lucide-react/icons/at-sign";
 import CircleAlert from "lucide-react/icons/circle-alert";
 import CircleCheck from "lucide-react/icons/circle-check";
 import CircleMinus from "lucide-react/icons/circle-minus";
 import LoaderCircle from "lucide-react/icons/loader-circle";
 import Mail from "lucide-react/icons/mail";
+import Users from "lucide-react/icons/users";
 import Reply from "lucide-react/icons/reply";
 import Server from "lucide-react/icons/server";
 import ShieldCheck from "lucide-react/icons/shield-check";
@@ -104,6 +106,60 @@ export function MailDetails(props: {
         </div>
       ) : null}
     </dialog>
+  );
+}
+
+/**
+ * A mail's metadata, opened in place below its sender by a tap on the sender: whom it was
+ * sent to, who sent it and how it arrived, and how fumi handled it. The addresses and the
+ * outcome come with the page; the rest is read when first opened.
+ */
+export function MailInfo(props: {
+  id: string;
+  state: ReturnType<typeof useMailDetails>;
+  to: string[];
+  cc: string[];
+  /** The outcome as the list shows it, or null when fumi recorded none. */
+  outcome: ReactNode;
+}) {
+  const { details } = props.state;
+  return (
+    <section
+      id={props.id}
+      aria-label="About this mail"
+      className="mt-2 flex flex-col gap-5 rounded-xl border border-line px-4 py-4"
+    >
+      {props.to.length > 0 || props.cc.length > 0 ? (
+        <dl className={ROWS}>
+          {props.to.length > 0 ? (
+            <Row icon={Mail} word="To">
+              {props.to.join(", ")}
+            </Row>
+          ) : null}
+          {props.cc.length > 0 ? (
+            <Row icon={Users} word="Cc">
+              {props.cc.join(", ")}
+            </Row>
+          ) : null}
+        </dl>
+      ) : null}
+      {details?.status === "ready" ? (
+        <>
+          <div>
+            <h2 className="mb-3 text-[13px] font-semibold text-muted">Sender</h2>
+            <Sender sender={details.sender} />
+          </div>
+          <div>
+            <h2 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h2>
+            {props.outcome ? <p className="mb-3 text-[14px]">{props.outcome}</p> : null}
+            <Content kind="handling" details={details} />
+          </div>
+        </>
+      ) : (
+        // Loading, or why the rest could not be shown.
+        <Content kind="sender" details={details} />
+      )}
+    </section>
   );
 }
 
