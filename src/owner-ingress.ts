@@ -28,6 +28,8 @@ export const INGRESS_OWNER_LIMITS = {
   windowMs: 20_000,
   /** Catalog commits that lose a revision race are tried again this many times. */
   catalogTries: 3,
+  /** The MIME Workflow is requested at the latest this long after preparation starts. */
+  prepareMs: 5_000,
 } as const;
 
 export type PreparedOwnerOffer =
@@ -67,6 +69,13 @@ export async function prepareOwnerOffer(
   const config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
   if (!config?.artifact.enabled || config.artifact.owners.length === 0)
     return { status: "skipped", reason: "no_owner" };
+  // postal-mime tolerates broken mail. Like MIME extraction, refuse input that does not
+  // start with a header line, so the owner is not offered mail the Workflow will fail.
+  const start = new TextDecoder("latin1").decode(
+    bytes.subarray(0, INGRESS_OWNER_LIMITS.headersBytes + 4),
+  );
+  if (!/^[!-9;-~]+:[^\r\n]*(?:\r?\n|$)/.test(start) || !/\r?\n\r?\n/.test(start))
+    return { status: "skipped", reason: "invalid_mime" };
   let mail: Awaited<ReturnType<typeof PostalMime.parse>>;
   try {
     mail = await PostalMime.parse(bytes, {

@@ -101,7 +101,7 @@ shared archive Workflow: on seven quiet mornings (2026-12-03 to 12-10) fumi's re
 to offer took 16.1 to 20.6 seconds, and a historical backlog could push it past the
 owner's sixty-second window. Since
 [ADR 0011](adr/0011-offer-exclusive-owners-at-ingress.md) the email handler offers a
-matching exclusive owner from the original bytes before the Workflow
+matching exclusive owner from the original bytes without waiting for the Workflow
 ([owner offers at ingress](routing-dispatch.md#owner-offers-at-ingress)). Acceptance
 proposed by the owner: receipt to offer within 5 seconds when idle, and send to offer
 within 30 seconds while a historical import runs. The direct Kogane route stays

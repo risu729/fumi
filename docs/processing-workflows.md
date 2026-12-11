@@ -147,7 +147,7 @@ Live ingress and historical import share `MAIL_PROCESSING`, and the declared lim
 live mail. Exclusive owners therefore do not wait for this Workflow: since
 [ADR 0011](adr/0011-offer-exclusive-owners-at-ingress.md) the email handler catalogues
 a message that an adopted owner rule matches and offers it from the original bytes
-before the Workflow starts ([owner offers at
+without waiting for the Workflow ([owner offers at
 ingress](routing-dispatch.md#owner-offers-at-ingress)). The Workflow still runs for
 that message and returns or retries the same frozen offer. A message the handler could
 not offer (no text within 16 KiB, a missing catalog row, an original over 256 KiB) is

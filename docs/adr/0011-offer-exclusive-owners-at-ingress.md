@@ -14,12 +14,11 @@ Date: 2026-12-11
 
 ## Context
 
-- The Email Routing rule for the V Point code address points at Kogane's
-  `kogane-vpoint-collector-poc` Worker. Kogane reads the code in its own `email()`
-  handler, logs in, then forwards the mail to Gmail, which forwards it to fumi
-  (`via: gmail_forwarding`). fumi's owner adoption `kogane-vpoint-otp` offered all 19
-  such mails of the 30 days before 2026-12-11 and got `not_applicable` each time,
-  because Kogane had already used the code.
+- The Email Routing rule for the V Point code address points at a Kogane Worker.
+  Kogane reads the code in its own `email()` handler, logs in, then forwards the mail
+  to Gmail, which forwards it to fumi (`via: gmail_forwarding`). fumi's Kogane owner
+  adoption was offered each such mail of the 30 days before 2026-12-11 and got
+  `not_applicable` every time, because Kogane had already used the code.
 - fumi offered an owner only after the MIME Workflow had catalogued and extracted the
   message, on the `MAIL_PROCESSING` Workflow that live mail shares with historical
   imports, with no priority for live mail
@@ -40,8 +39,9 @@ Date: 2026-12-11
 - **Offer at ingress.** Once the email handler has stored the original and its
   receipt, it decodes the original bytes it holds in memory, evaluates the adopted CEL
   match rules over subject, from, to and attachments, and offers a matching exclusive
-  owner from `ctx.waitUntil`, before the MIME Workflow starts. The Workflow still runs
-  for every message as before.
+  owner from `ctx.waitUntil`, without waiting for the MIME Workflow. A matching message
+  is catalogued first; then its Workflow is requested and runs alongside the offer, as
+  it runs for every message.
 - **Same operation.** The offer uses the existing `routing_dispatch_outbox` row,
   operation ID `['fumi-routing-v1', rawKey, 'owner:<pluginId>']`, source job lease,
   attempt expiry stamped before the D1 claim, and claim fences. The first payload is
@@ -55,9 +55,13 @@ Date: 2026-12-11
   `receipt_snapshot` exist, and the offer is fenced on that live row holding the
   SHA-256 of the bytes it decoded. When the text, the envelope or the catalog row is
   not available, it makes no offer and leaves the message to the Workflow.
-- **Faster owner retries.** A guaranteed no-effect owner answer is retried 1, 2, 4 and
-  8 seconds apart (the fifth offer about 15 seconds after the first), both at ingress
-  and in the Workflow hook, instead of 2 and 4 seconds and then the repair cadence.
+- **Faster owner retries.** A guaranteed no-effect owner answer is retried after 1, 2
+  and 4 seconds (offers at 0, 1, 3 and 7 seconds), at ingress and in the Workflow hook,
+  instead of 2 and 4 seconds and then the repair cadence. The fifth and last offer of
+  the attempt budget waits 60 seconds, past the owner's window, so an owner that stays
+  busy ends with a durable `not_applicable` and ordinary routing rather than an
+  exhausted budget, which holds the source. A sent ingress offer is also retried before
+  a MIME failure of the same message is notified.
 - **The email result never depends on it.** The work runs in `ctx.waitUntil` after
   delivery and archival; messages over 256 KiB are not decoded for it; every failure
   leaves the message to the Workflow.
@@ -70,9 +74,10 @@ Date: 2026-12-11
   in the Kogane repository (removing its direct `email()` path) are Kogane's.
 
 Not confirmed by the owner (agent choices within the decision): the 256 KiB decode
-bound, the retry delays above, offering at ingress no later than 20 seconds after
-receipt so that the work fits the event's `waitUntil` lifetime, offering relayed copies
-received from Gmail too, and cataloguing before the Workflow starts so the two catalog
+bound, the retry delays above, starting no offer at ingress later than 20 seconds after
+receipt so that the work fits the event's `waitUntil` lifetime, a 5-second bound on the
+preparation before the Workflow is requested anyway, offering relayed copies received
+from Gmail too, and cataloguing before the Workflow is requested so the two catalog
 commits do not race.
 
 ## Consequences

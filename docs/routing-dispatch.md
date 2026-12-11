@@ -28,11 +28,15 @@ bounded Cron repair path. Between full passes at the
 [scan cadence](processing-workflows.md#scheduled-scan-cadence), which a new
 configuration revision also starts, Cron reads only the `waiting` and `held` jobs that
 are due. A guaranteed-no-effect owner answer (`retryable_error`, or `not_found` from a
-status query) is retried 1, 2, 4 and 8 seconds apart, so the five offers of the attempt
-budget fit in about 15 seconds; the hook waits for each in place while it is due within
-8 seconds. Other lanes keep their backoff. Neither helper starts a detached promise;
-the only background work is the email handler's offer at ingress, below, which runs in
-the email event's `ctx.waitUntil`.
+status query) is retried after 1, 2 and 4 seconds, inside an OTP owner's sixty-second
+window, and the fifth and last offer of the budget after 60 more seconds, past it: an
+owner that stays busy then declines durably and ordinary routing goes ahead, instead of
+the budget running out inside the window and holding the source as `dead`. Other lanes
+keep their backoff. The hook waits in place for a retry that is due within four
+seconds, and for up to four seconds when another pass holds the source's lease, at
+most four times. Neither helper starts a detached promise; the only background work is
+the email handler's offer at ingress, below, which runs in the email event's
+`ctx.waitUntil`.
 
 ### Owner offers at ingress
 
@@ -49,30 +53,37 @@ the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it
   Without a matching exclusive owner it only starts the Workflow.
 - **Catalog first.** A matching message is catalogued with `indexArchiveSource` (up to
   three tries when another commit changed the catalog revision) before the Workflow is
-  requested, so the two catalog commits do not race. The offer then needs the live
-  `archive_sources` row (`email_routing`, `notify_events=1`, original present) holding
-  the SHA-256 of the decoded bytes; its `receipt_snapshot` supplies the trusted
-  envelope.
+  requested, so the two catalog commits do not race; the Workflow is requested at the
+  latest 5 seconds after this preparation starts, and then runs alongside the offer.
+  Like the extraction, input that does not start with a header line is not decoded. The
+  offer then needs the live `archive_sources` row (`email_routing`, `notify_events=1`,
+  original present) holding the SHA-256 of the decoded bytes; its `receipt_snapshot`
+  supplies the trusted envelope.
 - **Payload.** `text` is the decoded text part when it fits 16 KiB. When an owner's
   grant needs text or an envelope that is not available, neither it nor a later owner
   is offered at ingress: an incomplete body under the shared operation ID could be
   refused for good. The outbox row records `manifest_key` `ingress-owner-v1` and
   `extraction_updated_at` 0; the source fence for it is the live source with the same
   bytes.
-- **Lanes.** Owners are offered in priority order under the source's job lease, one
-  offer per lease, with the attempt expiry stamped before the D1 claim; a durable
-  `not_applicable` moves on to the next owner. A `retryable_error` is retried when due,
-  until 20 seconds after receipt. The job row then records the owner lane's state
-  (`complete`, `dead`, or `waiting` with `owner_declined`, `owner_pending` or
-  `owner_uncertain`) and extraction time 0.
+- **Lanes.** Owners are offered in priority order under the source's job lease (45
+  seconds, one offer per lease), with the attempt expiry stamped before the D1 claim; a
+  durable `not_applicable` moves on to the next owner. A `retryable_error` is retried
+  when due. No round starts later than 20 seconds after receipt. The job row then
+  records the owner lane's state (`complete`, `dead`, or `waiting` with
+  `owner_declined`, `owner_pending`, `owner_uncertain` or `ingress_held`) and
+  extraction time 0.
 - **Afterwards.** The extraction's time never matches 0, so the Workflow hook (and a
   full Cron pass) routes the source again. It returns an owner's recorded outcome, and
   resends a retryable ingress offer with its frozen body and request hash against the
   same original bytes. An ingress row that was never claimed is rebuilt from the
-  extraction. Rules, the classifier and notifications run only there.
-- **Logs.** One `owner_ingress` line per offered message with the fixed status, the
-  owner lane result, the number of offers and `elapsedMs` since receipt; no mail
-  content.
+  extraction. Rules, the classifier and notifications run only there. When the
+  message's MIME processing fails instead, a sent ingress offer that may still be
+  retried is retried from its frozen body before the failure notification, and only a
+  durable decline lets that notification go.
+- **Logs.** One `owner_ingress` line for each message an owner rule matched: a fixed
+  status (`offered`, `busy`, `inactive`, `not_live`, `input_unavailable`, `late`, or
+  `deferred` on an error), the owner lane result, the offers sent (`sends`), and
+  `firstOfferMs` and `elapsedMs` since receipt; no mail content.
 
 Live sources (`source_kind=email_routing`, `notify_events=1`, a present original) enter
 the path at their MIME outcome: a complete current extraction with a matching

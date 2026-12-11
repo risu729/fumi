@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { ROUTING_LIMITS } from "./routing.ts";
-import type { RoutingMetadata, ShadowDecision } from "./routing.ts";
+import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { inboundMessageId } from "./mail-read.ts";
 import { validSigningSecret } from "./webhook-signature.ts";
@@ -181,10 +181,12 @@ const FAILED_MANIFEST = "mime-v1:failed";
  * manifest yet. Its `extraction_updated_at` is 0. */
 const INGRESS_MANIFEST = "ingress-owner-v1";
 /** Delays before the second to fifth offer of an owner after a guaranteed no-effect
- * answer such as Kogane's `retryable_error` while its code request is in flight. They fit
- * the owner's sixty-second challenge window: the fifth offer goes out about 15 seconds
- * after the first. */
-const OWNER_RETRY_DELAYS = [1000, 2000, 4000, 8000] as const;
+ * answer such as Kogane's `retryable_error` while its code request is in flight. The
+ * second to fourth offers go out within 7 seconds, inside the owner's sixty-second code
+ * window. The last one waits a minute, past that window, so an owner that stays busy
+ * answers it with a durable decline (ordinary routing then goes ahead) rather than the
+ * budget running out inside the window, which holds the source as `dead`. */
+const OWNER_RETRY_DELAYS = [1000, 2000, 4000, 60_000] as const;
 function ownerRetryDelay(attempts: number) {
   return OWNER_RETRY_DELAYS[Math.min(Math.max(attempts, 1), OWNER_RETRY_DELAYS.length) - 1]!;
 }
@@ -196,6 +198,9 @@ const FAILURE_RESOLUTION: RoutingFallback = {
   evidenceCode: "extraction_failed",
 };
 const LEASE = 180_000;
+/** The job lease of one owner offer at ingress: above the claim's 30-second outbox lease
+ * and the five-second adapter bound, below Cron's. */
+const INGRESS_LEASE = 45_000;
 const MAX_ATTEMPTS = 5;
 const MAX_RECONCILIATIONS = 5;
 /** A generic webhook row that has been sent at least once stays with the
@@ -1269,6 +1274,33 @@ async function attempt(
         : receipt.result;
 }
 
+/** Owner offers built at ingress that were sent and may still be retried, as router
+ * candidates taken from their frozen bodies. */
+async function ingressOwnerCandidates(db: Session, rawKey: string): Promise<ShadowCandidate[]> {
+  const rows = await db
+    .prepare(`SELECT payload_json FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+    AND manifest_key=? AND attempts>0 AND state IN ('retry','revoked') ORDER BY created_at,operation_id`)
+    .bind(rawKey, INGRESS_MANIFEST)
+    .all<{ payload_json: string }>();
+  return rows.results.flatMap((row) => {
+    const payload = JSON.parse(row.payload_json) as Partial<
+      Record<"pluginId" | "manifestVersion" | "manifestSha256", unknown>
+    >;
+    return typeof payload.pluginId === "string" &&
+      typeof payload.manifestVersion === "string" &&
+      typeof payload.manifestSha256 === "string"
+      ? [
+          {
+            pluginId: payload.pluginId,
+            manifestVersion: payload.manifestVersion,
+            manifestSha256: payload.manifestSha256,
+            mode: "exclusive" as const,
+          },
+        ]
+      : [];
+  });
+}
+
 async function routeOne(
   env: RoutingDispatchEnvironment,
   db: Session,
@@ -1329,7 +1361,15 @@ async function routeOne(
   // Owners are offered mail only: their manifests and offer fields describe mail, and
   // the offer protocol has no channel field yet (ADR 0010). An SMS goes straight to
   // ordinary notification.
-  for (const candidate of fixed || item.basis === "sms" ? [] : (decision?.candidates ?? [])) {
+  // A failed source has no metadata to match, but an owner offer that already left fumi
+  // at ingress (ADR 0011) keeps retrying its frozen body before the failure is notified.
+  const candidates =
+    item.basis === "failed" && !frozen
+      ? await ingressOwnerCandidates(db, item.rawKey)
+      : fixed || item.basis === "sms"
+        ? []
+        : (decision?.candidates ?? []);
+  for (const candidate of candidates) {
     if (candidate.mode !== "exclusive") continue;
     const adoption = config.adoptions.find(
       (entry) => entry.pluginId === candidate.pluginId && entry.enabled,
@@ -1778,23 +1818,26 @@ export async function repairRoutingDispatch(
   return { status: "complete", processed };
 }
 
-/** The longest a hook waits for one owner retry to come due. */
-const RETRY_WAIT_LIMIT = Math.max(...OWNER_RETRY_DELAYS);
-/** The earliest due time of a retryable owner offer of this source, or null. */
-async function dueOwnerRetry(db: Session, rawKey: string): Promise<number | null> {
+/** The longest a hook waits in place for one retry to come due: an owner's quick retries
+ * and a strict adapter's first backoffs, not a webhook's minutes. */
+const RETRY_WAIT_LIMIT = 4000;
+/** The earliest due time of a retryable offer of this source, or null. */
+async function dueRetry(db: Session, rawKey: string): Promise<number | null> {
   const row = await db
     .prepare(`SELECT MIN(next_attempt_at) AS due FROM routing_dispatch_outbox WHERE raw_key=?
-    AND lane!='action' AND state='retry' AND attempts<?`)
+    AND state='retry' AND attempts<?`)
     .bind(rawKey, MAX_ATTEMPTS)
     .first<{ due: number | null }>();
   return row?.due ?? null;
 }
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Immediate MIME-completion hook. An owner offer that got a guaranteed no-effect answer
- * is retried in place as soon as it is due (1, 2, 4 and 8 seconds apart), independently
- * of the five-minute repair cadence; status reconciliation still precedes uncertain
- * work. */
+/** Immediate MIME-completion hook. An offer that got a guaranteed no-effect answer is
+ * retried in place while it comes due within four seconds (an owner's 1, 2 and 4 second
+ * retries, a strict adapter's first backoffs), independently of the five-minute repair
+ * cadence; status reconciliation still precedes uncertain work. While another pass, such
+ * as the email handler's offer at ingress, holds the source's lease, it waits up to four
+ * seconds and looks again. */
 export async function dispatchRoutingSource(
   env: RoutingDispatchEnvironment,
   rawKey: string,
@@ -1803,11 +1846,21 @@ export async function dispatchRoutingSource(
   let result = await repairRoutingDispatch(env, runtime, rawKey);
   for (let retries = 0; retries < MAX_ATTEMPTS - 1; retries++) {
     if (result.status !== "complete") break;
-    // oxlint-disable-next-line no-await-in-loop -- At most four brief retries while an owner answers retryable_error.
-    const due = await dueOwnerRetry(env.MAIL_CATALOG.withSession("first-primary"), rawKey);
-    const wait = due === null ? null : due - (runtime.now?.() ?? Date.now());
+    const db = env.MAIL_CATALOG.withSession("first-primary");
+    const now = runtime.now?.() ?? Date.now();
+    // oxlint-disable-next-line no-await-in-loop -- At most four brief waits after guaranteed no-effect answers or a held lease.
+    const due = await dueRetry(db, rawKey);
+    let wait = due === null ? null : due - now;
+    if (wait === null && result.processed === 0) {
+      // oxlint-disable-next-line no-await-in-loop -- Only when this pass found the source leased.
+      const leased = await db
+        .prepare("SELECT 1 FROM routing_dispatch_jobs WHERE raw_key=? AND lease_until>?")
+        .bind(rawKey, Date.now())
+        .first();
+      if (leased) wait = RETRY_WAIT_LIMIT;
+    }
     if (wait === null || wait > RETRY_WAIT_LIMIT) break;
-    // oxlint-disable-next-line no-await-in-loop -- The total retry delay is at most fifteen seconds, with no detached work.
+    // oxlint-disable-next-line no-await-in-loop -- Each wait is at most four seconds, with no detached work.
     await (runtime.sleep ?? sleep)(Math.max(0, wait));
     // oxlint-disable-next-line no-await-in-loop -- Retry the same durable operation/body, never blind replay of uncertainty.
     result = await repairRoutingDispatch(env, runtime, rawKey);
@@ -1843,11 +1896,17 @@ export interface IngressOwnerOffer {
   deadline: number;
 }
 export type IngressOwnerResult =
-  | { status: "inactive" | "not_live" | "no_owner" | "busy" | "input_unavailable" }
-  | { status: "offered"; result: Outbox["state"] | "held"; rounds: number };
+  | { status: "inactive" | "not_live" | "no_owner" | "busy" | "input_unavailable" | "late" }
+  | {
+      status: "offered";
+      result: Outbox["state"] | "held";
+      /** Offers this call sent, and when its first round started (epoch milliseconds). */
+      sends: number;
+      firstRoundAt: number;
+    };
 
-/** One owner offer of a source at ingress, under the source's job lease. Returns the lane
- * state, or `busy` while another pass holds the lease. */
+/** One owner offer of a source at ingress, under the source's job lease: the lane state
+ * and whether an offer left fumi, or `busy` while another pass holds the lease. */
 async function ingressRound(
   env: RoutingDispatchEnvironment,
   db: Session,
@@ -1855,7 +1914,7 @@ async function ingressRound(
   item: RoutingDispatchSource,
   match: IngressMatch,
   runtime: RoutingDispatchRuntime,
-): Promise<Outbox["state"] | "held" | "busy"> {
+): Promise<{ state: Outbox["state"] | "held"; sent: boolean } | "busy"> {
   const now = runtime.now?.() ?? Date.now();
   const token = crypto.randomUUID();
   await db
@@ -1863,11 +1922,13 @@ async function ingressRound(
       VALUES(?,?,?,?,'waiting',?)`)
     .bind(item.rawKey, item.rawSha256, item.extractionUpdatedAt, config.artifact.revision, now)
     .run();
+  // One offer of at most the adapter timeout, not a classification: a shorter lease than
+  // Cron's, so an interrupted round does not keep the Workflow hook out for long.
   const lease = await db
     .prepare(
       `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
     )
-    .bind(token, Date.now() + LEASE, item.rawKey, Date.now())
+    .bind(token, Date.now() + INGRESS_LEASE, item.rawKey, Date.now())
     .run();
   if (lease.meta.changes !== 1) return "busy";
   try {
@@ -1878,15 +1939,25 @@ async function ingressRound(
       LIMIT 1`)
       .bind(item.rawKey)
       .first<{ state: Outbox["state"] }>();
-    if (prior) return prior.state;
+    if (prior) return { state: prior.state, sent: false };
     const { candidate, owner } = match;
-    const state = await attempt(
+    const lane = `owner:${candidate.pluginId}`;
+    const operationId = await routingOperationId(item.rawKey, lane);
+    const attempts = async () =>
+      (
+        await db
+          .prepare("SELECT attempts FROM routing_dispatch_outbox WHERE operation_id=?")
+          .bind(operationId)
+          .first<{ attempts: number }>()
+      )?.attempts ?? 0;
+    const before = await attempts();
+    const result = await attempt(
       env,
       db,
       config,
       token,
       item,
-      `owner:${candidate.pluginId}`,
+      lane,
       candidate.pluginId,
       owner.adapter,
       owner.offerFields,
@@ -1898,7 +1969,7 @@ async function ingressRound(
       runtime,
       { remaining: 1 },
     );
-    if (typeof state !== "string") return "held";
+    const state = typeof result === "string" ? result : "held";
     // The MIME Workflow routes the source again once it is extracted: this job's
     // extraction time (0) never matches an extraction's, so the hook and the full pass
     // select it. Only the owner lane's state is recorded here.
@@ -1913,11 +1984,13 @@ async function ingressRound(
           ? "owner_uncertain"
           : state === "not_applicable"
             ? "owner_declined"
-            : "owner_pending",
+            : state === "held"
+              ? "ingress_held"
+              : "owner_pending",
       now,
       token,
     );
-    return state;
+    return { state, sent: (await attempts()) > before };
   } finally {
     await db
       .prepare(
@@ -1929,13 +2002,14 @@ async function ingressRound(
 }
 
 /**
- * Offers live mail to its exclusive owner from the email handler, before catalog
- * processing in the Workflow (ADR 0011). The caller has catalogued the source and
- * decoded its metadata and text from the original bytes, whose SHA-256 must be the
- * catalogued one. It uses the same outbox, operation ID, leases, attempt expiry and claim
- * fences as the Workflow hook, so a later pass of the hook or Cron returns or retries the
- * same frozen offer. Guaranteed no-effect answers are retried as soon as they are due
- * until `deadline`. Ordinary rules, the classifier and notifications are left to the
+ * Offers live mail to its exclusive owners from the email handler, without waiting for
+ * the MIME Workflow (ADR 0011). The caller has catalogued the source and decoded its
+ * metadata and text from the original bytes, whose SHA-256 must be the catalogued one.
+ * It uses the same outbox, operation ID, leases, attempt expiry and claim fences as the
+ * Workflow hook, so a later pass of the hook or Cron returns or retries the same frozen
+ * offer. Owners are offered in priority order, moving on only after a durable decline;
+ * guaranteed no-effect answers are retried as soon as they are due, and no round starts
+ * after `deadline`. Ordinary rules, the classifier and notifications are left to the
  * Workflow.
  */
 export async function offerOwnerAtIngress(
@@ -1972,8 +2046,15 @@ export async function offerOwnerAtIngress(
     envelope: trustedEnvelope(row),
     ingressText: input.text,
   };
-  let rounds = 0;
-  let state: Outbox["state"] | "held" | "busy" = "not_applicable";
+  let sends = 0;
+  let firstRoundAt = 0;
+  let state: Outbox["state"] | "held" = "not_applicable";
+  const done = (result: Outbox["state"] | "held"): IngressOwnerResult => ({
+    status: "offered",
+    result,
+    sends,
+    firstRoundAt,
+  });
   // Owners in priority order, as routeOne offers them: only a durable `not_applicable`
   // moves on to the next one.
   for (const match of matches) {
@@ -1984,23 +2065,24 @@ export async function offerOwnerAtIngress(
       (fields.includes("text") && input.text === null) ||
       (fields.includes("envelope") && (!item.envelope || !item.receivedAt))
     )
-      return rounds
-        ? { status: "offered", result: state, rounds }
-        : { status: "input_unavailable" };
+      return firstRoundAt ? done(state) : { status: "input_unavailable" };
     for (;;) {
+      const now = runtime.now?.() ?? Date.now();
+      if (now > input.deadline) return firstRoundAt ? done(state) : { status: "late" };
+      firstRoundAt ||= now;
       // oxlint-disable-next-line no-await-in-loop -- One offer per round; a retry waits for its due time.
-      state = await ingressRound(env, db, config, item, match, runtime);
-      if (state === "busy")
-        return rounds ? { status: "offered", result: "retry", rounds } : { status: "busy" };
-      rounds++;
+      const round = await ingressRound(env, db, config, item, match, runtime);
+      if (round === "busy") return firstRoundAt === now ? { status: "busy" } : done(state);
+      state = round.state;
+      if (round.sent) sends++;
       if (state !== "retry") break;
       // oxlint-disable-next-line no-await-in-loop -- The due time the retry recorded.
-      const due = await dueOwnerRetry(db, item.rawKey);
-      if (due === null || due > input.deadline) return { status: "offered", result: state, rounds };
+      const due = await dueRetry(db, item.rawKey);
+      if (due === null || due > input.deadline) return done(state);
       // oxlint-disable-next-line no-await-in-loop -- Bounded by the deadline and the attempt budget.
       await (runtime.sleep ?? sleep)(Math.max(0, due - (runtime.now?.() ?? Date.now())));
     }
     if (state !== "not_applicable") break;
   }
-  return { status: "offered", result: state, rounds };
+  return done(state);
 }

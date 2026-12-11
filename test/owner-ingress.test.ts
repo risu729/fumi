@@ -142,7 +142,7 @@ async function run(bytes: Uint8Array, service: RoutingOfferService) {
   const createBatch = vi.fn().mockResolvedValue({ created: [], errors: [] });
   const bindings = {
     ...env,
-    ROUTING_DISPATCH_RPC: service as unknown as Env["ROUTING_DISPATCH_RPC"],
+    ROUTING_DISPATCH_RPC: service as unknown as NonNullable<Env["ROUTING_DISPATCH_RPC"]>,
     MAIL_PROCESSING: { createBatch, get: vi.fn() } as unknown as Env["MAIL_PROCESSING"],
   };
   const incoming = message(bytes);
@@ -211,7 +211,8 @@ describe("exclusive owner offer from the email handler (ADR 0011)", () => {
     const entry = log.mock.calls
       .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
       .find((line) => line["event"] === "owner_ingress");
-    expect(entry).toMatchObject({ status: "offered", result: "handled", rounds: 1 });
+    expect(entry).toMatchObject({ status: "offered", result: "handled", sends: 1 });
+    expect(entry?.["firstOfferMs"]).toEqual(expect.any(Number));
     expect(entry?.["elapsedMs"]).toEqual(expect.any(Number));
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/482913|example\.invalid|確認/);
   });

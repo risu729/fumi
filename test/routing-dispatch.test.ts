@@ -2773,7 +2773,8 @@ describe("exclusive owner offers at ingress (ADR 0011)", () => {
     expect(await offer(item.rawKey, run)).toEqual({
       status: "offered",
       result: "handled",
-      rounds: 1,
+      sends: 1,
+      firstRoundAt: clock,
     });
     expect(owner.requests).toHaveLength(1);
     const request = owner.requests[0]!;
@@ -2818,7 +2819,8 @@ describe("exclusive owner offers at ingress (ADR 0011)", () => {
     expect(await offer(item.rawKey, run, { deadline: start + 5000 })).toEqual({
       status: "offered",
       result: "retry",
-      rounds: 3,
+      sends: 3,
+      firstRoundAt: start,
     });
     expect(waits).toEqual([1000, 2000]);
     expect(owner.requests).toHaveLength(3);
@@ -2940,17 +2942,17 @@ describe("exclusive owner offers at ingress (ADR 0011)", () => {
     const first = service("not_applicable"),
       next = service();
     const run = runtime({ owner: first.binding, second: next.binding });
-    expect(await offer(item.rawKey, run)).toEqual({
+    expect(await offer(item.rawKey, run)).toMatchObject({
       status: "offered",
       result: "handled",
-      rounds: 2,
+      sends: 2,
     });
     expect(first.requests).toHaveLength(1);
     expect(next.requests).toHaveLength(1);
     expect(next.requests[0]!.pluginId).toBe("second-owner");
   });
 
-  it("retries an owner from the Workflow hook within fifteen seconds instead of waiting for Cron", async () => {
+  it("retries an owner from the Workflow hook within seconds instead of waiting for Cron", async () => {
     await configure(await withOwner(artifact(), fields));
     const item = await source();
     const owner = service("retryable_error");
@@ -2966,5 +2968,85 @@ describe("exclusive owner offers at ingress (ADR 0011)", () => {
     expect(owner.requests).toHaveLength(3);
     expect(waits).toEqual([1000, 2000]);
     expect((await rows())[0]).toMatchObject({ state: "handled", attempts: 3 });
+  });
+  it("keeps the last attempt past the owner's window, so a busy owner ends in a decline and ordinary routing", async () => {
+    await configure(await withOwner(artifact(), fields));
+    const item = await unextracted();
+    const owner = service("retryable_error"),
+      destination = service();
+    const run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    const waits = sleeping(run);
+    // Offers at 0, 1, 3 and 7 seconds; the fifth is due a minute later, after the deadline.
+    expect(await offer(item.rawKey, run)).toMatchObject({ result: "retry", sends: 4 });
+    expect(waits).toEqual([1000, 2000, 4000]);
+    await item.extract();
+    // The hook does not wait a minute in place; the fifth offer comes from a later pass.
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect(owner.requests).toHaveLength(4);
+    owner.setOffer("not_applicable");
+    clock += 60_000;
+    await repairRoutingDispatch(env, run);
+    expect(owner.requests).toHaveLength(5);
+    expect(new Set(owner.requests.map((request) => request.requestSha256)).size).toBe(1);
+    expect(destination.requests).toHaveLength(1);
+  });
+
+  it("retries a sent ingress offer before notifying a MIME failure", async () => {
+    const config = await withOwner(artifact(), fields);
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    const item = await unextracted();
+    const owner = service("retryable_error");
+    const sent: string[] = [];
+    const run: RoutingDispatchRuntime = {
+      ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+        sent.push(await request.text());
+        return new Response(null, { status: 200 });
+      }),
+    };
+    run.transport = { ...run.transport!, rpcServices: { owner: owner.binding } };
+    sleeping(run);
+    expect(await offer(item.rawKey, run, { deadline: clock })).toMatchObject({
+      result: "retry",
+      sends: 1,
+    });
+    await processing(item.rawKey, "failed");
+    owner.setOffer("handled");
+    clock += 1000;
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect(owner.requests).toHaveLength(2);
+    expect(owner.requests[1]!.requestSha256).toBe(owner.requests[0]!.requestSha256);
+    expect(sent).toHaveLength(0);
+    expect(await jobRow(item.rawKey)).toMatchObject({ state: "complete" });
+  });
+
+  it("starts no offer after the deadline", async () => {
+    await configure(await withOwner(artifact(), fields));
+    const item = await unextracted();
+    const owner = service();
+    const run = runtime({ owner: owner.binding });
+    expect(await offer(item.rawKey, run, { deadline: clock - 1 })).toEqual({ status: "late" });
+    expect(owner.requests).toHaveLength(0);
+  });
+
+  it("lets the Workflow hook wait for an ingress round that holds the lease", async () => {
+    await configure(await withOwner(artifact(), fields));
+    const item = await source();
+    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
+      revision,state,updated_at,lease_token,lease_until) VALUES(?,?,0,1,'waiting',0,'ingress',?)`)
+      .bind(item.rawKey, rawSha, Date.now() + 45_000)
+      .run();
+    const owner = service();
+    const run = runtime({ owner: owner.binding });
+    run.sleep = async () => {
+      await env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_jobs SET lease_token=NULL,lease_until=0 WHERE raw_key=?",
+      )
+        .bind(item.rawKey)
+        .run();
+    };
+    await dispatchRoutingSource(env, item.rawKey, run);
+    expect(owner.requests).toHaveLength(1);
   });
 });

@@ -132,9 +132,10 @@ async function archiveRaw(
 
 /**
  * Background work for a stored message: an exclusive owner offer straight from the
- * original bytes (ADR 0011), then the MIME Workflow. A matching message is catalogued
- * before its Workflow starts, so the two catalog commits do not race; anything else
- * starts the Workflow at once. No failure here changes the email event's result.
+ * original bytes (ADR 0011), alongside the MIME Workflow. A message that an owner rule
+ * matches is catalogued before its Workflow is requested, so the two catalog commits do
+ * not race; that preparation is bounded, and the Workflow is requested once it ends or
+ * times out. No failure here changes the email event's result.
  */
 async function afterStore(
   env: Env,
@@ -143,26 +144,37 @@ async function afterStore(
   receivedAt: string,
   owner: { bytes: Uint8Array; rawSha256: string } | null,
 ): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const prepared = owner
-    ? await prepareOwnerOffer(env, rawKey, owner.bytes).catch(() => null)
+    ? await Promise.race([
+        prepareOwnerOffer(env, rawKey, owner.bytes).catch(() => null),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), INGRESS_OWNER_LIMITS.prepareMs);
+        }),
+      ])
     : null;
+  if (timer !== undefined) clearTimeout(timer);
   const processing = requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey).catch(() => {
     console.error(JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }));
   });
   if (owner && prepared?.status === "ready") {
+    const received = Date.parse(receivedAt);
     try {
       const offered = await offerPreparedOwner(env, prepared, {
         rawKey,
         rawSha256: owner.rawSha256,
         receivedAt,
       });
-      // Latency evidence: only fixed states and milliseconds since receipt.
+      // Latency evidence: fixed states and milliseconds since receipt, no mail content.
+      const { firstRoundAt, ...outcome } =
+        offered.status === "offered" ? offered : { ...offered, firstRoundAt: 0 };
       console.log(
         JSON.stringify({
           event: "owner_ingress",
           ingestId,
-          ...offered,
-          elapsedMs: Date.now() - Date.parse(receivedAt),
+          ...outcome,
+          ...(firstRoundAt ? { firstOfferMs: firstRoundAt - received } : {}),
+          elapsedMs: Date.now() - received,
         }),
       );
     } catch {
