@@ -1029,14 +1029,15 @@ export interface RoutingRecord {
  * it was decided for the bytes held now. Mail that is not live has none of these rows.
  */
 /** The routing dispatch's record of a mail, as `mail:read` may see it (`mailOutcome`). */
-const ROUTING_COLUMNS = `j.state AS job_state,
+export const ROUTING_COLUMNS = `j.state AS job_state,
        j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,a.state AS action_state,
        a.rule_id AS action_rule_id,
        json_extract(a.payload_json,'$.classification.category') AS action_category,
        json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
        (SELECT substr(o.lane,7) FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
          AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled' ORDER BY o.lane LIMIT 1) AS owner`;
-const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
+/** Joins the routing records of the original `s` (a mail's source or an SMS row). */
+export const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
      LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
        pv.code_display AS list_code_display,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS}`;
@@ -1062,8 +1063,10 @@ function fileCount(row: WebRow) {
       !(entry.filename === null && entry.contentId && entry.mimeType.startsWith("image/")),
   ).length;
 }
-/** The routing dispatch's record of a mail, or null while it has no job. */
-function routingRecord(row: RoutingRow): RoutingRecord | null {
+/** The routing dispatch's record of a mail or an SMS, or null while it has no job. */
+export function routingRecord(
+  row: { job_state: string | null } & Omit<RoutingRecord, "state">,
+): RoutingRecord | null {
   return row.job_state === null
     ? null
     : {
@@ -1095,6 +1098,24 @@ function webFields(row: WebRow) {
 const webRow = (row: WebRow) => ({ ...summary(row), ...webFields(row) });
 
 /**
+ * Neither notified nor taken by an owner plugin, from the same two facts the list's
+ * outcome line reads first (`ROUTING_JOINS`), so the filter and the line agree.
+ */
+export const NOT_NOTIFIED_SQL = `NOT COALESCE(a.state IN ('accepted','handled'),0)
+       AND NOT EXISTS (SELECT 1 FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
+         AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled')`;
+
+/**
+ * A place in the list: the time and ID of a row. The list holds SMS too, and where a
+ * mail and an SMS share a time the mail comes first (newest first), so a place at an SMS
+ * has no mail ID (`null`): it lies below every mail of its time.
+ */
+export interface ListPosition {
+  time: string;
+  id: string | null;
+}
+
+/**
  * Live mail (`email_routing` originals) newest first, one row per original, for the web
  * client's list. `before` is the time and ID of the last row of the page before.
  *
@@ -1110,12 +1131,12 @@ export async function listLiveMail(
   principal: MailPrincipal,
   args: {
     limit: number;
-    before: { time: string; id: string } | null;
+    before: ListPosition | null;
     /**
      * Rows newer than this position instead, the nearest first, read upwards from it;
      * returned newest first as every page is.
      */
-    after?: { time: string; id: string } | null;
+    after?: ListPosition | null;
     /** Only mail whose notification was not accepted and that no owner plugin took. */
     notNotified?: boolean;
   },
@@ -1136,21 +1157,18 @@ export async function listLiveMail(
            ? " AND COALESCE(s.received_at,'')>=? AND (COALESCE(s.received_at,'')>? OR s.external_id>?)"
            : ""
      }${
-       // The same two facts the list's outcome line reads first, so the filter and the
-       // line agree; the walk skips the other rows.
-       args.notNotified
-         ? ` AND NOT COALESCE(a.state IN ('accepted','handled'),0)
-       AND NOT EXISTS (SELECT 1 FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
-         AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled')`
-         : ""
+       // Only mail nobody was told about; the walk skips the other rows.
+       args.notNotified ? ` AND ${NOT_NOTIFIED_SQL}` : ""
      }
      ORDER BY ${after ? OLDEST_FIRST : NEWEST_FIRST} LIMIT ?`,
   )
     .bind(
+      // No external ID is below '', so a place at an SMS (no mail ID) leaves out the mail
+      // of its time going down and takes all of it going up.
       ...(before
-        ? [before.time, before.time, externalId(before.id)]
+        ? [before.time, before.time, before.id === null ? "" : externalId(before.id)]
         : after
-          ? [after.time, after.time, externalId(after.id)]
+          ? [after.time, after.time, after.id === null ? "" : externalId(after.id)]
           : []),
       args.limit,
     )

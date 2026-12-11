@@ -217,5 +217,45 @@ export async function insertOutcome(
 
 export const clearMail = (catalog: D1Database) =>
   catalog.exec(
-    "DELETE FROM routing_dispatch_outbox; DELETE FROM routing_dispatch_jobs; DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM archive_sources;",
+    "DELETE FROM routing_dispatch_outbox; DELETE FROM routing_dispatch_jobs; DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM sms_messages;",
   );
+
+/**
+ * Synthetic SMS from the owner's phone, as the ingest stores them; returns each one's
+ * `sms_<uuid>` and R2 key (for `insertOutcome`). The original's hash is the one
+ * `insertOutcome` records.
+ */
+export async function insertSms(
+  catalog: D1Database,
+  rows: { at: string; sender?: string; body?: string; line?: string | null }[],
+) {
+  const made = rows.map(() => {
+    const uuid = crypto.randomUUID();
+    return { uuid, id: `sms_${uuid}` };
+  });
+  await catalog.batch(
+    rows.map((row, index) => {
+      const { uuid, id } = made[index]!;
+      return catalog
+        .prepare(
+          `INSERT INTO sms_messages (sms_id, device_id, envelope_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_key, raw_sha256)
+           VALUES (?, 'synthetic-device', ?, 'synthetic-message', ?, NULL, 1, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          id,
+          `env-${uuid}`,
+          row.sender ?? "+81000000009",
+          row.line === undefined ? null : row.line,
+          row.body ?? "Synthetic SMS text.",
+          row.at,
+          row.at,
+          `sms/${row.at.slice(0, 10)}/${uuid}/raw.json`,
+          "a".repeat(64),
+        );
+    }),
+  );
+  return made.map(({ uuid, id }, index) => ({
+    id,
+    rawKey: `sms/${rows[index]!.at.slice(0, 10)}/${uuid}/raw.json`,
+  }));
+}

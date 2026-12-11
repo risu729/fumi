@@ -24,7 +24,13 @@ import { mailOutcome } from "../src/mail-outcome.ts";
 import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
 import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { receivedTime } from "../web/time.ts";
-import { clearMail, insertMail, insertManyMail, insertOutcome } from "./synthetic-live-mail.ts";
+import {
+  clearMail,
+  insertMail,
+  insertManyMail,
+  insertOutcome,
+  insertSms,
+} from "./synthetic-live-mail.ts";
 
 const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
 const now = Date.parse("2026-12-11T07:00:00.000Z");
@@ -130,6 +136,7 @@ describe("web mail list", () => {
           signInLink: null,
           outcome: null,
           files: 0,
+          sms: null,
         },
         {
           id: "mail_synthetic-older",
@@ -142,6 +149,7 @@ describe("web mail list", () => {
           signInLink: null,
           outcome: null,
           files: 0,
+          sms: null,
         },
       ],
     });
@@ -207,6 +215,7 @@ describe("web mail list", () => {
         signInLink: null,
         outcome: null,
         files: 0,
+        sms: null,
       },
     ]);
   });
@@ -1520,6 +1529,171 @@ describe("web mail list", () => {
   });
 });
 
+describe("web mail list with SMS", () => {
+  const both: MailPrincipal = { ...reader, scopes: ["mail:read", "sms:read"] };
+  /** Every page from the newest down, then from the bottom up, for this sign-in. */
+  async function bothWays(principal: MailPrincipal, show: "all" | "not_notified" = "all") {
+    const down: string[] = [];
+    let page: string | null = null;
+    let last: MailListResult & { status: "ready" };
+    do {
+      // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
+      last = ready(await mail(principal).list(page, show));
+      down.push(...last.rows.map((row) => row.id));
+      page = last.older;
+    } while (page !== null);
+    const up = last.rows.map((row) => row.id);
+    let newer = last.newer;
+    while (newer !== null) {
+      // oxlint-disable-next-line no-await-in-loop -- As above.
+      const above = ready(await mail(principal).list(newer, show, "newer"));
+      up.unshift(...above.rows.map((row) => row.id));
+      newer = above.newer;
+    }
+    return { down, up };
+  }
+
+  it("shows SMS among the mail by time, only to a sign-in that may read SMS", async () => {
+    const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+    await insertMail(env.MAIL_CATALOG, "synthetic-newest", { receivedAt: at(0) });
+    await insertMail(env.MAIL_CATALOG, "synthetic-same", { receivedAt: at(2) });
+    await insertMail(env.MAIL_CATALOG, "synthetic-oldest", { receivedAt: at(4) });
+    const [code, same, plain] = await insertSms(env.MAIL_CATALOG, [
+      {
+        at: at(1),
+        sender: "SyntheticBank",
+        body: "Your verification code is 482913.\nDo not share it.",
+        line: "+817000000000",
+      },
+      // A mail and an SMS of one time: the mail first.
+      { at: at(2), body: "Synthetic   same\ttime" },
+      { at: at(3) },
+    ]);
+    await insertOutcome(env.MAIL_CATALOG, code!.rawKey, {
+      state: "complete",
+      action: { state: "accepted", evidence: "model_security", category: "security" },
+    });
+    const rows = ready(await mail(both).list(null)).rows;
+    expect(rows.map((row) => row.id)).toEqual([
+      "mail_synthetic-newest",
+      code!.id,
+      "mail_synthetic-same",
+      same!.id,
+      plain!.id,
+      "mail_synthetic-oldest",
+    ]);
+    expect(rows[1]).toEqual({
+      id: code!.id,
+      receivedAt: at(1),
+      from: "SyntheticBank",
+      to: null,
+      subject: null,
+      preview: "Your verification code is 482913. Do not share it.",
+      code: { value: "482913", display: "482913" },
+      signInLink: null,
+      outcome: expect.objectContaining({ result: "notified", by: "model", reason: "security" }),
+      files: 0,
+      sms: { line: "+817000000000" },
+    });
+    expect(rows[3]).toMatchObject({ preview: "Synthetic same time", code: null, outcome: null });
+    expect(rows[3]!.sms).toEqual({ line: null });
+    expect(rows[0]!.sms).toBeNull();
+    // Without `sms:read` the list is mail alone.
+    expect(ready(await mail().list(null)).rows.map((row) => row.id)).toEqual([
+      "mail_synthetic-newest",
+      "mail_synthetic-same",
+      "mail_synthetic-oldest",
+    ]);
+    // The narrowed list leaves out the notified SMS as it does notified mail.
+    expect(ready(await mail(both).list(null, "not_notified")).rows.map((row) => row.id)).toEqual([
+      "mail_synthetic-newest",
+      "mail_synthetic-same",
+      same!.id,
+      plain!.id,
+      "mail_synthetic-oldest",
+    ]);
+  });
+
+  it("pages both ways through mail and SMS without skipping or repeating either", async () => {
+    const newest = "2026-12-01T01:00:00.000Z";
+    // Mail every minute and SMS every 3 minutes, so that some share a time, across the
+    // pages' edges, and mail without a time at the bottom.
+    await insertManyMail(env.MAIL_CATALOG, "email_routing", [
+      ...numbered("synthetic", 90, newest),
+      { id: "synthetic-none", receivedAt: null },
+    ]);
+    const sms = await insertSms(
+      env.MAIL_CATALOG,
+      Array.from({ length: 40 }, (_, index) => ({ at: minutesBefore(newest, index * 3) })),
+    );
+    // And ten SMS that share their time with another SMS (and a mail).
+    await insertSms(
+      env.MAIL_CATALOG,
+      Array.from({ length: 10 }, (_, index) => ({ at: minutesBefore(newest, index * 3) })),
+    );
+    const { down, up } = await bothWays(both);
+    expect(down).toHaveLength(90 + 1 + 50);
+    expect(new Set(down).size).toBe(down.length);
+    expect(up).toEqual(down);
+    // Where a mail and an SMS share a time, the mail comes first.
+    const order = (id: string) => down.indexOf(id);
+    expect(order("mail_synthetic-0003")).toBeLessThan(order(sms[1]!.id));
+    expect(order(sms[1]!.id)).toBeLessThan(order("mail_synthetic-0004"));
+    expect(down.at(-1)).toBe("mail_synthetic-none");
+    // A position at an SMS reads on from it, and an SMS ID is checked like a mail's.
+    const fromSms = ready(
+      await mail(both).list(positionOf([minutesBefore(newest, 3), sms[1]!.id])),
+    );
+    expect(fromSms.rows[0]!.id).toBe(down[down.indexOf(sms[1]!.id) + 1]);
+    expect(await mail(both).list(positionOf([newest, "sms_not-a-uuid"]))).toEqual({
+      status: "page_gone",
+    });
+    // Every mail here was notified, so the narrowed list is the SMS alone, in that order.
+    const narrowed = await bothWays(both, "not_notified");
+    expect(narrowed.down).toEqual(down.filter((id) => id.startsWith("sms_")));
+    expect(narrowed.up).toEqual(narrowed.down);
+    // A sign-in without `sms:read` given a position at an SMS reads on in the mail.
+    expect(
+      ready(await mail().list(positionOf([minutesBefore(newest, 3), sms[1]!.id]))).rows[0]!.id,
+    ).toBe("mail_synthetic-0004");
+  });
+
+  it("reads one SMS for its page, only with sms:read", async () => {
+    const [sms] = await insertSms(env.MAIL_CATALOG, [
+      {
+        at: "2026-12-11T06:30:00.000Z",
+        sender: "SyntheticBank",
+        body: "Your verification code is 482913.\n\nDo not share it.",
+        line: "+817000000000",
+      },
+    ]);
+    await insertOutcome(env.MAIL_CATALOG, sms!.rawKey, {
+      state: "ignored",
+      failureCode: "model_policy_exclusion",
+    });
+    expect(await mail(both).readSms(sms!.id)).toEqual({
+      status: "ready",
+      sms: {
+        id: sms!.id,
+        sender: "SyntheticBank",
+        line: "+817000000000",
+        receivedAt: "2026-12-11T06:30:00.000Z",
+        // The whole text, as it came.
+        text: "Your verification code is 482913.\n\nDo not share it.",
+        code: { value: "482913", display: "482913" },
+        outcome: expect.objectContaining({ result: "not_notified", reason: "policy_exclusion" }),
+      },
+      now,
+      timeZone: "Asia/Tokyo",
+    });
+    expect(await mail().readSms(sms!.id)).toEqual({ status: "not_allowed" });
+    expect(await mail(both).readSms(`sms_${crypto.randomUUID()}`)).toEqual({
+      status: "not_found",
+    });
+    expect(await mail(both).readSms("mail_synthetic")).toEqual({ status: "not_found" });
+  });
+});
+
 describe("web mail search", () => {
   const found = (result: MailSearchResult) => {
     if (result.status !== "ready") throw new Error(JSON.stringify(result));
@@ -1631,6 +1805,7 @@ describe("web mail search", () => {
         signInLink: null,
         outcome: null,
         files: 0,
+        sms: null,
         excerpt: "Copy of INVOICE 4821 for your records.",
         imported: true,
       },
@@ -1645,6 +1820,7 @@ describe("web mail search", () => {
         signInLink: null,
         outcome: expect.objectContaining({ result: "notified", by: "rule" }),
         files: 1,
+        sms: null,
         excerpt: "Invoice 4821, details.",
         imported: false,
       },

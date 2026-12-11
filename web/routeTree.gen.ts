@@ -15,6 +15,7 @@ import { Route as SentRouteImport } from './routes/sent'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as MIdRouteImport } from './routes/m.$id'
 import { Route as SentIdRouteImport } from './routes/sent_.$id'
+import { Route as SmsIdRouteImport } from './routes/sms.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,6 +47,11 @@ const SentIdRoute = SentIdRouteImport.update({
   path: '/sent/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SmsIdRoute = SmsIdRouteImport.update({
+  id: '/sms/$id',
+  path: '/sms/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -54,6 +60,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/m/$id': typeof MIdRoute
   '/sent/$id': typeof SentIdRoute
+  '/sms/$id': typeof SmsIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +69,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/m/$id': typeof MIdRoute
   '/sent/$id': typeof SentIdRoute
+  '/sms/$id': typeof SmsIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,12 +79,27 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/m/$id': typeof MIdRoute
   '/sent_/$id': typeof SentIdRoute
+  '/sms/$id': typeof SmsIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/search' | '/sent' | '/settings' | '/m/$id' | '/sent/$id'
+  fullPaths:
+    | '/'
+    | '/search'
+    | '/sent'
+    | '/settings'
+    | '/m/$id'
+    | '/sent/$id'
+    | '/sms/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/search' | '/sent' | '/settings' | '/m/$id' | '/sent/$id'
+  to:
+    | '/'
+    | '/search'
+    | '/sent'
+    | '/settings'
+    | '/m/$id'
+    | '/sent/$id'
+    | '/sms/$id'
   id:
     | '__root__'
     | '/'
@@ -85,6 +108,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/m/$id'
     | '/sent_/$id'
+    | '/sms/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -94,6 +118,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   MIdRoute: typeof MIdRoute
   SentIdRoute: typeof SentIdRoute
+  SmsIdRoute: typeof SmsIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -140,6 +165,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SentIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sms/$id': {
+      id: '/sms/$id'
+      path: '/sms/$id'
+      fullPath: '/sms/$id'
+      preLoaderRoute: typeof SmsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -150,6 +182,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   MIdRoute: MIdRoute,
   SentIdRoute: SentIdRoute,
+  SmsIdRoute: SmsIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -68,7 +68,10 @@ export interface MailOutcome {
 
 /** One live mail as the list shows it. Every text field is the sender's, untrusted. */
 export interface MailListRow {
-  /** `mail_<id>`, the ID the MCP tools and `/m/<id>` use. */
+  /**
+   * `mail_<id>`, the ID the MCP tools and `/m/<id>` use; for an SMS, `sms_<uuid>`, the
+   * ID of `read_sms` and `/sms/<id>`.
+   */
   id: string;
   /** When fumi received it (ISO 8601), or null when the catalog has no time. */
   receivedAt: string | null;
@@ -105,6 +108,12 @@ export interface MailListRow {
   outcome: MailOutcome | null;
   /** How many attachments the mail has as files, not counting images its HTML shows. */
   files: number;
+  /**
+   * Set for an SMS (docs/web-client.md, "SMS"): `line` is the owner's number of the line
+   * it arrived on, when known. An SMS has no subject, no To, no attachments and no
+   * sign-in link; `from` is its sender as the phone reported it and `preview` its text.
+   */
+  sms: { line: string | null } | null;
 }
 
 /**
@@ -421,6 +430,24 @@ export interface SentPage {
  * `not_found`: no send of this principal handed to the provider has this ID;
  * `content_unavailable`: its stored message is missing or altered.
  */
+/** One SMS on its page (docs/web-client.md, "SMS"). Its text is the sender's. */
+export interface SmsPage {
+  id: string;
+  sender: string;
+  /** The owner's number of the line it arrived on, when known. */
+  line: string | null;
+  /** When fumi received it (ISO 8601). */
+  receivedAt: string;
+  text: string;
+  code: { value: string; display: string } | null;
+  outcome: MailOutcome | null;
+}
+
+/** `not_allowed`: the sign-in lacks `sms:read`. */
+export type SmsPageResult =
+  | { status: "ready"; sms: SmsPage; now: number; timeZone: string }
+  | { status: "not_allowed" | "not_found" | "unavailable" };
+
 export type SentPageResult =
   | { status: "ready"; mail: SentPage; now: number; timeZone: string }
   | { status: "not_allowed" | "not_found" | "content_unavailable" | "unavailable" };
@@ -472,6 +499,8 @@ export interface WebMail {
   sent(page: string | null): Promise<SentListResult>;
   /** One mail sent through fumi by its `sent_<id>`. */
   readSent(id: string): Promise<SentPageResult>;
+  /** One SMS by its `sms_<uuid>`; needs `sms:read`. */
+  readSms(id: string): Promise<SmsPageResult>;
   /** The conversation of a `mail_<id>` or a `sent_<id>`, oldest first. */
   conversation(id: string): Promise<ConversationResult>;
   /** The senders or To addresses to suggest in the filters. */
