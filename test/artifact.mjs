@@ -643,6 +643,7 @@ try {
       ["/icon-192.png", "image/png"],
       ["/icon-512.png", "image/png"],
       ["/icon-maskable-512.png", "image/png"],
+      ["/badge-96.png", "image/png"],
       ["/icon.svg", "image/svg+xml"],
     ].map(async ([path, type]) => {
       const file = await signedIn(path);
