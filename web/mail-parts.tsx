@@ -92,6 +92,8 @@ export const RESULTS = {
 } as const;
 /** `body_not_supported` as words. The codes are symbols the Worker checked. */
 const words = (code: string) => code.replaceAll("_", " ");
+/** `security-alert-a` as words, for a rule with no label. */
+export const ruleWords = (id: string) => id.replaceAll("-", " ");
 
 /** The colour a row draws each result in: mail that reached someone, waits or failed. */
 export const TONES: Record<MailOutcome["result"], string> = {
@@ -110,16 +112,17 @@ export const TONES: Record<MailOutcome["result"], string> = {
 export function reasonOf(outcome: MailOutcome): string | null {
   if (outcome.owner) return outcome.owner;
   if (outcome.category) return words(outcome.category);
-  // A rule's ID in words until rules carry names of their own (owner, 2026-12-11 16:15
-  // UTC); "Rule" for rows from before the ID was kept.
+  // The rule's readable name (owner, 2026-12-11 16:15 UTC), else its ID in words;
+  // "Rule" for rows from before the ID was kept.
   if (outcome.by === "rule")
-    return outcome.rule ? words(outcome.rule.replaceAll("-", "_")) : "Rule";
+    return outcome.rule ? (outcome.label ?? ruleWords(outcome.rule)) : "Rule";
   if (outcome.by === "model") return outcome.reason ? words(outcome.reason) : "Classifier";
   return outcome.reason ? words(outcome.reason) : null;
 }
 
 /**
- * What fumi did with the mail, read aloud as "Notified security · rule synthetic-id",
+ * What fumi did with the mail, read aloud as "Notified security · rule Payment failed"
+ * (the rule's label, else its ID in words),
  * "Not notified model policy exclusion" or "Handled by synthetic-owner". On screen the
  * result, "rule" and "model" are icons: a bell, a funnel and sparkles.
  */
@@ -130,7 +133,8 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
     outcome.by === "rule" ? (
       <>
         <Glyph icon={Funnel} word="rule" alone={outcome.rule === null} />
-        {outcome.rule ? ` ${outcome.rule}` : ""}
+        {/* Its readable name, else its ID in words (the owner, 2026-12-11 16:15 UTC). */}
+        {outcome.rule ? ` ${outcome.label ?? ruleWords(outcome.rule)}` : ""}
       </>
     ) : outcome.by === "model" ? (
       <>

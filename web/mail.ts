@@ -55,3 +55,9 @@ export const getSentMail = createServerFn({ method: "GET" })
   // The Worker checks the ID (src/web-mail.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.readSent(data.id));
+
+/** The conversation of a `mail_<id>` or a `sent_<id>`: what it answers and what answers it. */
+export const getConversation = createServerFn({ method: "GET" })
+  // The Worker checks the ID (src/web-mail.ts); this only keeps its type honest.
+  .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
+  .handler(({ data }) => requestContext().mail.conversation(data.id));

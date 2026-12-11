@@ -12,7 +12,7 @@ Implemented: the build, the [mail list](#mail-list) at `/`, [search](#search) at
 `/search`, the [sent list](#sent) at `/sent` with a page for each mail sent through fumi
 at `/sent/<id>`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a
 frame that runs no scripts (its remote images loaded through fumi, and the images
-attached to it), or its text, and its attachments as tiles that show images and
+attached to it), or its text, and its attachments as tiles that show images and PDFs and
 download every file, the settings screen at `/settings` (the signed-in identity, its
 scopes and [notifications](#notifications) up to a test notification), the web app
 manifest, the icons and the service worker.
@@ -41,10 +41,10 @@ to the web client:
 | Request | Answer |
 | --- | --- |
 | `/api/web/fn/…` | A TanStack Start server function. `GET` or `POST` only (`405 method_not_allowed`). `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and `X-Requested-With: XMLHttpRequest` are all required, and a `POST` also needs an `Origin` header that names the API origin (`403 cross_site_request`). `Cache-Control: no-store`. |
-| `/api/web/mail/<id>/html`, `…/image/<key>`, `…/inline/<index>`, `…/attachment/<index>` | A mail's cleaned HTML for its frame, its remote images, its attached images and its attachments: see [Mail HTML](#mail-html) and [Mail page](#mail-page). |
+| `/api/web/mail/<id>/html`, `…/image/<key>`, `…/inline/<index>`, `…/attachment/<index>`, `…/pdf/<index>` | A mail's cleaned HTML for its frame, its remote images, its attached images, its attachments and the bytes of its PDFs for PDF.js: see [Mail HTML](#mail-html) and [Mail page](#mail-page). |
 | another `/api/web/…` path | `404 not_found` |
 | not `GET` or `HEAD` | `405 method_not_allowed` |
-| a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable`. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
+| a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable` and `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'`, the policy of PDF.js's worker, which a worker takes from its own response and not from the page. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
 | anything else | The page, rendered by TanStack Start on the Worker. `Cache-Control: no-store` and the Content Security Policy below. A path with no route is Start's 404 page. A request whose `Accept` header excludes HTML gets Start's `406`. |
 
 Start decodes a path before it looks for a server function, so `/%61pi/web/fn/…` is a
@@ -122,6 +122,7 @@ A row, as the server function returns it:
     "result": "notified",
     "by": "rule",
     "rule": "synthetic-sign-in",
+    "label": "Device sign-in",
     "category": "security",
     "owner": null,
     "reason": null
@@ -151,8 +152,8 @@ A row, as the server function returns it:
   copies it.
 - **Scope.** `mail:read`. Without it the page says "This sign-in may not read mail."
   and reads no table. The outcome needs no `mail:routing` (owner, 2026-12-09 16:44 UTC):
-  it names a rule by its ID and gives the classifier's reason code, never a rule's
-  expression or the policy text, which stay behind `mail:routing`.
+  it names a rule by its label or ID and gives the classifier's reason code, never a
+  rule's expression or the policy text, which stay behind `mail:routing`.
 - **Scrolling.** The list reads more rows by itself as the screen nears either end (800
   px ahead), one page of 50 at a time, so it scrolls through all live mail without a
   page change. The server function's answer carries `older`, the position below its last
@@ -249,23 +250,23 @@ left, in the result's colour (accent for notified and handled, amber for held, r
 failed, grey otherwise), and why at the start of the last line in the same colour,
 before the preview: "security · Verification code: …", "policy exclusion · …",
 "synthetic-owner", "body not supported · …". Why is the owner plugin, else the category,
-else the deciding rule's ID in words ("synthetic shop receipts"; "Rule" when the ID was
-not kept), else the classifier's reason ("Classifier" without one) or the job's code in
-words. The owner asked for the outcome on seeing the first list without it (2026-12-11
-08:49 UTC: "え、 どう対応されたかわかんないじゃん"), and on 2026-12-11 at 16:05 UTC for
-no policy IDs on the list and the details behind a tap; rules are to get readable names
-(owner, 2026-12-11 16:15 UTC), which take the place of the ID when they exist. The
-recipient is on the mail page, not on the row. The mail page keeps the full line
-described below.
+else the deciding rule's label or its ID in words ("synthetic shop receipts"; "Rule"
+when the ID was not kept), else the classifier's reason ("Classifier" without one) or
+the job's code in words. The owner asked for the outcome on seeing the first list
+without it (2026-12-11 08:49 UTC: "え、 どう対応されたかわかんないじゃん"), and on
+2026-12-11 at 16:05 UTC for no policy IDs on the list and the details behind a tap; a
+rule's readable label (owner, 2026-12-11 16:15 UTC) takes the place of its ID when it
+has one. The recipient is on the mail page, not on the row. The mail page keeps the full
+line described below.
 
 Some of its words are icons (`Glyph` in `web/mail-parts.tsx`). The owner asked for that
 on seeing the line in words (2026-12-11 09:54 UTC: "アイコンとかちゃんと使って、見やすい
-デザインにして。アイコンが中心ではなく、文字の代わりに一部アイコンを使うような",
-icons in place of some of the words, not a screen built of icons). Each icon keeps its
-word for a screen reader, so the line reads as above, and as a tooltip, which a phone
-does not show. So a word with nothing after it stays on screen beside its icon:
-"Failed", "Notified" without a category, "rule" without an ID and "model" without a
-reason. The category, a rule's ID, a reason and an address stay text; a notification's
+デザインにして。アイコンが中心ではなく、文字の代わりに一部アイコンを使うような", icons
+in place of some of the words, not a screen built of icons). Each icon keeps its word
+for a screen reader, so the line reads as above, and as a tooltip, which a phone does
+not show. So a word with nothing after it stays on screen beside its icon: "Failed",
+"Notified" without a category, "rule" without an ID and "model" without a reason. The
+category, a rule's label or ID, a reason and an address stay text; a notification's
 category is the line's one word in the text colour.
 
 | Word | Icon (lucide) |
@@ -310,6 +311,17 @@ is restated only on the next routing pass.
   "rule" without an ID means the configuration's default decided, or the row was
   written before the ID was kept. A job that is decided again forgets its rule unless
   a rule decides again; a lane keeps its rule as long as its payload.
+- **The rule's name.** The line names the rule by its `label`, a readable name the rule
+  may carry in the private configuration ("Payment failed or overdue"), else by its ID
+  in words ("security alert a"): the owner chose readable names over IDs, drafted by an
+  agent for the owner to approve, with the ID in words for a rule without one
+  (2026-12-11 16:15 UTC). The answer carries both (`rule` and `label`). The label is the
+  active configuration's at the time of reading (`readRuleLabels` in
+  `src/routing-dispatch-config.ts`, one read of the dispatch artifact per list page,
+  search page or mail page, without compiling the rules, given up after 1 s); a rule no
+  longer among the active ones, or rules that cannot be read (the log has
+  `rule_labels_read_failed`), name it by its ID in words. The
+  [handling details](#handling) name the rule the same way.
 - **No outcome** (`outcome: null`, nothing shown): mail without a job (received before
   the dispatch existed, or not routed yet), a job decided for other bytes than the
   catalog holds now, and a `complete` job with neither lane.
@@ -484,23 +496,59 @@ outcome.
   window, so the mail shows what it carries when it is opened (owner, 2026-12-11 15:07
   and 15:17 UTC: "添付ファイルはプレビュー出して", "メール本文開いたときに見えるように…
   押したら拡大されてほしい"). A tile's upper part is the image itself for a part fumi
-  can show as one, else a file icon with the name's extension (`PDF`); below are the
-  name (or "(no name)", at most two lines), the size in decimal units (`48 kB`) and a
-  download button. A part can be shown as an image when it is declared as PNG, JPEG
-  (also `image/jpg`, `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with
-  a name ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part,
-  is recorded at most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current
-  extraction. Its picture comes from `/api/web/mail/<id>/inline/<index>`, the route of
-  the images attached to the mail (see Attached images), which serves it only when its
-  first bytes are such an image: otherwise the route answers 404 and the tile shows the
-  file icon. The picture is shown whole and never larger than it is. A tap on it opens
-  it over the whole window, on black, as large as it fits, with its name, a download
-  button and a close button; Escape and Android's back gesture close it (a modal
-  `<dialog>`). Each download links to `/api/web/mail/<id>/attachment/<index>`, the
-  part's index in the extraction; without a current extraction, or for an entry recorded
-  without an index, a tile has no download button. On a tile with a file icon, a tap on
-  the icon downloads too. The links have no `download` attribute: the Worker's headers
-  make the browser save the file and the page stays (`src/mail-download.ts`).
+  can show as one, the first page of a PDF (see PDFs), else a file icon with the name's
+  extension (`XLSX`); below are the name (or "(no name)", at most two lines), the size
+  in decimal units (`48 kB`, and `· 2 pages` for a PDF) and a download button. A part
+  can be shown as an image when it is declared as PNG, JPEG (also `image/jpg`,
+  `image/pjpeg`), GIF or WebP, or as `application/octet-stream` with a name ending in
+  `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a body text part, is recorded at
+  most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current extraction.
+  Its picture comes from `/api/web/mail/<id>/inline/<index>`, the route of the images
+  attached to the mail (see Attached images), which serves it only when its first bytes
+  are such an image: otherwise the route answers 404 and the tile shows the file icon.
+  The picture is shown whole and never larger than it is. A tap on it opens it over the
+  whole window, on black, as large as it fits, with its name, a download button and a
+  close button; Escape and Android's back gesture close it (a modal `<dialog>`). Each
+  download links to `/api/web/mail/<id>/attachment/<index>`, the part's index in the
+  extraction; without a current extraction, or for an entry recorded without an index, a
+  tile has no download button. On a tile with a file icon, a tap on the icon downloads
+  too. The links have no `download` attribute: the Worker's headers make the browser
+  save the file and the page stays (`src/mail-download.ts`).
+- **PDFs.** Drawn in the page by [PDF.js](https://mozilla.github.io/pdf.js/)
+  (`pdfjs-dist`), as the owner chose on 2026-12-11 at 15:16 UTC over opening the
+  browser's own PDF viewer (which would show the sender's PDF as a document at fumi's
+  origin without a sandbox) and over images only. A part is drawn when it is declared as
+  `application/pdf` or `application/x-pdf`, or as `application/octet-stream` with a name
+  ending in `.pdf`, is not a body text part, is recorded at most 25 MiB
+  (`MAIL_PAGE_LIMITS.pdfBytes`) and belongs to the current extraction. The page loads
+  PDF.js only in the browser and only for such a mail (`web/pdf.ts`,
+  `web/pdf-view.tsx`); the Worker does not hold it. The page's script reads the bytes
+  from `/api/web/mail/<id>/pdf/<index>` and PDF.js parses them in its worker
+  (`/assets/pdf.worker.min-<hash>.mjs`) and draws each page on a canvas: the tile shows
+  page 1 inside its box, and a tap opens the pages one below the other over the window,
+  as wide as it allows up to 900 px, each drawn when it comes within 400 px of the
+  viewer's visible area and emptied again when it is more than 2,000 px away, at most
+  100 (`PDF_PAGES`; a longer PDF says how many are shown). A page's canvas holds at most
+  2048 × 2048 pixels (`MAX_CANVAS_PIXELS` in `web/pdf.ts`): a larger page is drawn less
+  sharp, not past the browser's canvas limit. A PDF PDF.js cannot read (not a PDF, or
+  one with a password) is shown as a file. PDF.js runs no script of the PDF and keeps no
+  links: fumi never loads PDF.js's scripting module (`pdf.sandbox.mjs`), its script
+  engine (`quickjs-eval.wasm`) is not copied, and nothing but the canvas reaches the
+  page; `test/web-screens.mjs` opens a PDF that asks to run script, launch a program and
+  follow a `javascript:` link over the whole page, and a tap on it does nothing. Its
+  data files are copied by `vite.config.ts` from the package into
+  `/assets/pdfjs-<version>/` (CMaps, which Japanese PDFs that name a predefined CMap
+  need, the standard fonts, the JPEG 2000, JBIG2 and colour decoders as `.wasm`, and a
+  colour profile, with their licences), about 2.4 MB in 196 files, read only when a PDF
+  needs one. Leaving the mail ends the reads and frees the documents. The route answers
+  only `GET` (405 otherwise) with `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty`
+  and `X-Requested-With: XMLHttpRequest`, a script's request that a link, frame, image,
+  embed or other site cannot send (403), under `mail:read` (403), for such a part (404
+  otherwise). It streams the stored bytes as `application/pdf` with
+  `Content-Disposition: attachment`,
+  `Content-Security-Policy: default-src 'none'; sandbox`, `nosniff`,
+  `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer` and
+  `Cache-Control: no-store`, so no browser shows it as a document.
 - **Hit targets.** Every link and button of the mail page is at least 44 × 44 CSS px
   (the back arrow, "Text only", the code's copy button, the download buttons), and the
   screens test checks it at phone and laptop size. The owner found the download control
@@ -591,7 +639,7 @@ starts with an icon and its word, both on screen:
 
 | Line | Icon (lucide) | What it says |
 | --- | --- | --- |
-| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
+| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), named by its label, else its ID in words, with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
 | "Classifier" | `sparkles` | One line per policy it ran under: the answer (`review`, `ignore`, "held", "pending"), its category, urgency and evidence code as words, the hold code, "current policy" or "earlier policy" (told apart by the policy's SHA-256, which is not shown: owner, 2026-12-11 16:05 UTC), and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
 | "Notification" | `bell` | The `action` lane: its state ("accepted", "declined", "withdrawn", "gave up", …), the classification it carried, its failure code (such as "http acceptance only"), its attempts and when it last changed. |
 | "Owner" | `user-check` | One line per owner lane: the plugin ID, the manifest version its offer was built under, its state, failure code, attempts and time. fumi's own decline (`no_sign_in`, nothing sent) reads "not offered". The mail fields an offer granted are never read. |
@@ -814,12 +862,13 @@ A mail, as the server function returns it:
   "subject": "[Example] Please verify your device",
   "code": { "value": "482913", "display": "G-482913" },
   "outcome": { "result": "notified", "by": "rule", "rule": "synthetic-sign-in",
-    "category": "security", "owner": null, "reason": null },
+    "label": "Device sign-in", "category": "security", "owner": null, "reason": null },
   "body": { "text": "Hey synthetic-user! …", "from": "text", "truncated": false,
     "omitted": 0 },
   "html": false,
   "attachments": [{ "name": "report.pdf", "type": "application/pdf", "size": 48213,
-    "download": "/api/web/mail/mail_<id>/attachment/0", "image": null }]
+    "download": "/api/web/mail/mail_<id>/attachment/0", "image": null,
+    "pdf": "/api/web/mail/mail_<id>/pdf/0" }]
 }
 ```
 
@@ -861,11 +910,44 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
   whose input is missing or altered. `reply_message_id` in `input.json` is the parent's
   archive key, not its Message-ID, so it would miss the parent's other copies.
 
-Header values are claims by the sender: a link never grants access or proves who wrote
-a mail. `mail_reply_links` has no principal: a reader shows linked mail only under
+Header values are claims by the sender: a link never grants access or proves who wrote a
+mail. `mail_reply_links` has no principal: a reader shows linked mail only under
 `mail:read`, and fumi-sent mail only of the reader's own `principal_id` and sent states.
-Not implemented: reading the conversation and showing it on the mail page and in MCP
-reads.
+The mail page and the page of a send show "This conversation" under the mail when
+anything else is linked (`src/mail-conversation.ts`, `web/conversation.tsx`, server
+function `getConversation`). Members, oldest first, the open one marked:
+
+- From the anchor's own Message-ID and the IDs it names (In-Reply-To, then the
+  References root and newest, as the links keep them), each round looks up by index:
+  the mails whose links name an ID (`mail_reply_links`, only while
+  `mail_reply_link_sources` names the manifest of the mail's extraction) and this
+  principal's sends whose `reply_parent_message_id` is one, for replies; and the mails
+  whose Message-ID header (the expression index of migration 0020) or sends whose
+  `provider_message_id` is one, for the mail named. Each round then looks for replies to
+  what it found, and for the mail that what it found names: a mail's In-Reply-To and
+  References (so a chain of In-Reply-To alone is followed up from its newest mail) and a
+  send's answered mail (a support desk's reply names the owner's send, and the send
+  names the mail it answered). Four rounds at most.
+- An imported Gmail mail adds its account's Gmail thread, as `read_email_thread` does.
+- Mail is one row per copy group (ADR 0004), the anchor's own copy for its group. A send
+  is never merged with an archived mail of the same Message-ID: anyone who received it
+  knows that ID. A copy of a send that came back to the mailbox shows beside the send.
+- Each lookup reads at most 100 rows (in index order, not by time) and at most 200
+  mails are gathered; the section shows the 50 members nearest the open one in time
+  among them. It says that only part may be shown when a lookup or the gathering was
+  cut, rows were left out, or the fourth round still found mail whose answers were not
+  looked for.
+- A row shows the sender (a send: "To" and its first To address in address order, with
+  the send icon), the time, the subject where it differs from the page's, the preview
+  and the Imported icon, and opens that mail's or send's page. Sends are this
+  principal's only; another principal's send ID is not found.
+
+A Message-ID header stored with more than the ID (a comment, spaces) is not found by its
+own ID, as for `read_email_thread`; a reply naming it is still found by its links. A
+mail with no Message-ID, or whose extraction is not done, walks from the IDs it names
+and its Gmail thread only. The conversation is read beside the mail on the Worker; a
+failed request for it leaves the page with the mail alone. Not implemented: related mail
+in MCP reads.
 
 ## Notifications
 
@@ -929,9 +1011,9 @@ on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `sent-parts.tsx` (a send's delivery), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
+| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
 `body` and `path`, with the [icons](#icons) `icon-192.png` and `badge-96.png`) and

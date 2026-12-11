@@ -92,6 +92,7 @@ export function mailHandling(
     rule: ruleId
       ? {
           id: ruleId,
+          label: rule?.label ?? null,
           match: rule?.match ?? null,
           outcome: rule?.outcome ?? null,
           category: rule?.category ?? null,

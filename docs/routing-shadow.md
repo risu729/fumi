@@ -195,7 +195,7 @@ model or webhook.
 
 | Tool | Returns |
 | --- | --- |
-| `list_routing_rules` | Candidate and active rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`; each configuration's SHA-256 and R2 upload time; the active revision, generation, `enabled` and `activated` |
+| `list_routing_rules` | Candidate and active rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`, `label`; each configuration's SHA-256 and R2 upload time; the active revision, generation, `enabled` and `activated` |
 | `routing_rule_usage` | Per-rule match count, first and last matched receipt time, sample `mail_` IDs and unmatched rules over a window; plugin candidates, classifier outcomes by category and dispatch states |
 | `explain_routing` | For one `mail_` ID: the deciding rule, plugin or classifier outcome with the configuration SHA-256 or dispatch revision, and the stored decision rows behind it |
 
@@ -315,9 +315,23 @@ knows the scope was deployed.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome`, optional `category` and `urgent` |
-| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category` and `urgent` of `rule_id`; omitted `category` and `urgent` are removed |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome`, optional `category`, `urgent` and `label` |
+| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent` and `label` of `rule_id`; omitted `category`, `urgent` and `label` are removed |
 | `retire_routing_rule` | Remove `rule_id`; the earlier configuration is kept only in the previous revision record, if the tools wrote it |
+
+A rule's optional `label` is its readable name, which the web client shows in place of
+the ID ([web client: outcome](web-client.md#outcome)); the owner chose to name rules
+this way on 2026-12-11 16:15 UTC, an agent drafting the labels for the owner to
+approve. It is 1 to 80 UTF-16 code units with no control, direction or invisible
+characters and no space at either end, and no decision reads it. Unlike the match
+expression it is shown to `mail:read` principals, so it names what the rule is for and
+never holds an address or a match term. The screens read it from the active (dispatch)
+configuration, so a candidate's label shows once the candidate is activated. It is
+part of the configuration like any field, so its SHA-256 and the rule tools' conflict
+check change with a label too, and shadow decisions are made again under the new
+SHA-256. A Worker version from before labels refuses a configuration with one: before
+rolling back to it, remove the labels (`update_routing_rule` without `label`) from the
+candidate and from the active configuration.
 
 Candidate only. The tools write only the shadow artifact
 `config/routing-shadow-v1.json`, which produces shadow decisions and never dispatches.

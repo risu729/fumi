@@ -25,6 +25,7 @@ import {
   WEB_MAIL_LIMITS,
   webMail,
 } from "../src/web-mail.ts";
+import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { receivedTime } from "../web/time.ts";
 import { clearMail, insertMail, insertManyMail, insertOutcome } from "./synthetic-live-mail.ts";
 
@@ -211,7 +212,7 @@ describe("web mail list", () => {
   });
 
   it("shows what fumi did with each mail's notification", async () => {
-    const none = { by: null, rule: null, category: null, owner: null, reason: null };
+    const none = { by: null, rule: null, label: null, category: null, owner: null, reason: null };
     const cases: [string, Parameters<typeof insertOutcome>[2] | null, unknown][] = [
       [
         "notified-rule",
@@ -420,6 +421,78 @@ describe("web mail list", () => {
         owner: null,
       }),
     ).toBeNull();
+  });
+
+  it("names the deciding rule by the label the active rules give it", async () => {
+    const config = {
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [
+        {
+          id: "synthetic-sign-in",
+          priority: 10,
+          match: 'subject.contains("code")',
+          outcome: "review",
+          category: "security",
+          label: "Sign-in code",
+        },
+        { id: "synthetic-quiet", priority: 20, match: "true", outcome: "ignore" },
+      ],
+      fallback: "unresolved",
+    };
+    const artifact = (configJson: string) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        revision: 1,
+        generation: 1,
+        enabled: true,
+        routing: { configJson, manifests: [] },
+        destination: null,
+      });
+    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, artifact(JSON.stringify(config)));
+    try {
+      const cases = [
+        ["labelled", "synthetic-sign-in", "Sign-in code"],
+        // No label, and a rule no longer among the active ones: the screens use the ID.
+        ["unlabelled", "synthetic-quiet", null],
+        ["removed", "synthetic-removed", null],
+      ] as const;
+      for (const [index, [name, ruleId]] of cases.entries()) {
+        // oxlint-disable-next-line no-await-in-loop -- Three rows in a fixed order.
+        const key = await insertMail(env.MAIL_CATALOG, `synthetic-${name}`, {
+          receivedAt: new Date(now - index * 60_000).toISOString(),
+        });
+        // oxlint-disable-next-line no-await-in-loop -- As above.
+        await insertOutcome(env.MAIL_CATALOG, key, {
+          state: "ignored",
+          failureCode: "static_rule",
+          ruleId,
+        });
+      }
+      expect(
+        ready(await mail().list(null)).rows.map((row) => [row.outcome?.rule, row.outcome?.label]),
+      ).toEqual(cases.map(([, ruleId, label]) => [ruleId, label]));
+      expect(await mail().read("mail_synthetic-labelled")).toMatchObject({
+        mail: { outcome: { rule: "synthetic-sign-in", label: "Sign-in code" } },
+      });
+      const searched = await mail().search("subject:synthetic-labelled", null);
+      if (searched.status !== "ready") throw new Error(searched.status);
+      expect(searched.rows.map((row) => row.outcome?.label)).toEqual(["Sign-in code"]);
+      // Rules that cannot be read name nothing; the list still shows.
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, artifact("{"));
+      expect(ready(await mail().list(null)).rows.map((row) => row.outcome?.label ?? null)).toEqual([
+        null,
+        null,
+        null,
+      ]);
+      expect(logged).toHaveBeenCalledWith(
+        JSON.stringify({ event: "rule_labels_read_failed", error: "Error" }),
+      );
+      logged.mockRestore();
+    } finally {
+      await env.MAIL_ARCHIVE.delete(DISPATCH_CONFIG_KEY);
+    }
   });
 
   it("narrows the list to mail that was not notified and that no owner took", async () => {
@@ -864,6 +937,8 @@ describe("web mail list", () => {
           result: "notified",
           by: "rule",
           rule: "synthetic-sign-in",
+          // No active rules here name it (see "names the deciding rule…").
+          label: null,
           category: "security",
           owner: null,
           reason: null,
@@ -883,6 +958,8 @@ describe("web mail list", () => {
             size: 48_213,
             download: "/api/web/mail/mail_synthetic-page/attachment/0",
             image: null,
+            // Drawn as a PDF in the page.
+            pdf: "/api/web/mail/mail_synthetic-page/pdf/0",
           },
           // Stored values of another type read as unknown.
           {
@@ -891,6 +968,7 @@ describe("web mail list", () => {
             size: 0,
             download: "/api/web/mail/mail_synthetic-page/attachment/1",
             image: null,
+            pdf: null,
           },
           {
             name: "invoice fdp.exe",
@@ -898,6 +976,7 @@ describe("web mail list", () => {
             size: 1,
             download: null,
             image: null,
+            pdf: null,
           },
           // Shown as an image: declared as one, or a file of no type named as one.
           {
@@ -906,6 +985,7 @@ describe("web mail list", () => {
             size: 2048,
             download: "/api/web/mail/mail_synthetic-page/attachment/3",
             image: "/api/web/mail/mail_synthetic-page/inline/3",
+            pdf: null,
           },
           {
             name: "scan.PNG",
@@ -913,6 +993,7 @@ describe("web mail list", () => {
             size: 2048,
             download: "/api/web/mail/mail_synthetic-page/attachment/4",
             image: "/api/web/mail/mail_synthetic-page/inline/4",
+            pdf: null,
           },
           // Not shown: an SVG, a file of no type with another name, one recorded too large.
           {
@@ -921,6 +1002,7 @@ describe("web mail list", () => {
             size: 2048,
             download: "/api/web/mail/mail_synthetic-page/attachment/5",
             image: null,
+            pdf: null,
           },
           {
             name: "notes.txt",
@@ -928,6 +1010,7 @@ describe("web mail list", () => {
             size: 2048,
             download: "/api/web/mail/mail_synthetic-page/attachment/6",
             image: null,
+            pdf: null,
           },
           {
             name: "huge.jpg",
@@ -935,6 +1018,7 @@ describe("web mail list", () => {
             size: MAIL_PAGE_LIMITS.inlineBytes + 1,
             download: "/api/web/mail/mail_synthetic-page/attachment/7",
             image: null,
+            pdf: null,
           },
         ],
       },

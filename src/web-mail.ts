@@ -2,6 +2,7 @@
 // Worker binds to the request's principal and hands to the server functions.
 import * as v from "valibot";
 import { searchMailContent } from "./content-search.ts";
+import { readRuleLabels } from "./routing-dispatch-config.ts";
 import { cleanFileName } from "./mail-download.ts";
 import { readMailHandling } from "./mail-handling.ts";
 import {
@@ -15,10 +16,13 @@ import {
   searchMail,
 } from "./mail-read.ts";
 import { htmlToText } from "./html-text.ts";
+import { readMailConversation, readSentConversation } from "./mail-conversation.ts";
 import { previewText } from "./mail-preview.ts";
 import { getSentMail, OutboundError } from "./outbound.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type {
+  ConversationResult,
+  ConversationRow,
   MailListDirection,
   MailListResult,
   MailListRow,
@@ -90,6 +94,7 @@ const attachmentSchema = v.object({
     null,
   ),
   image: v.fallback(v.boolean(), false),
+  pdf: v.fallback(v.boolean(), false),
   filename: text,
   mime_type: v.fallback(v.string(), "application/octet-stream"),
   size: v.fallback(v.pipe(v.number(), v.integer(), v.minValue(0)), 0),
@@ -111,7 +116,14 @@ function decidedBy(
 }
 /** Exported for its test: what the dispatch recorded, and what the list says about it. */
 export function mailOutcome(row: RoutingRecord): MailOutcome | null {
-  const none = { by: null, rule: null, category: null, owner: null, reason: null } as const;
+  const none = {
+    by: null,
+    rule: null,
+    label: null,
+    category: null,
+    owner: null,
+    reason: null,
+  } as const;
   // The lanes say what left fumi, whatever the job says meanwhile: a job is restated
   // only on the next routing pass after a receipt settles a lane.
   if (row.action_state === "accepted" || row.action_state === "handled") {
@@ -181,9 +193,14 @@ function position(page: string): { time: string; id: string } | null {
   }
 }
 
+/** The outcome with the readable label the active rules give its rule, if any. */
+function labelled(outcome: MailOutcome | null, labels: Map<string, string>) {
+  return outcome?.rule ? { ...outcome, label: labels.get(outcome.rule) ?? null } : outcome;
+}
+
 type Listed = Awaited<ReturnType<typeof listLiveMail>>[number];
 /** A mail as a row of the list or of search results shows it. */
-function listRow(mail: Listed): MailListRow {
+function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailListRow {
   const metadata = v.parse(metadataSchema, mail.metadata);
   const to = addresses(metadata.to);
   return {
@@ -194,7 +211,7 @@ function listRow(mail: Listed): MailListRow {
     subject: metadata.subject,
     preview: mail.preview,
     code: mail.code,
-    outcome: mail.routing ? mailOutcome(mail.routing) : null,
+    outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
     files: mail.files,
   };
 }
@@ -213,12 +230,16 @@ async function list(
   if (page !== null && !at) return { status: "page_gone" };
   const upwards = direction === "newer" && at !== null;
   // One more than a page shows, to know whether the list goes on that way.
-  const found = await listLiveMail(env, principal, {
-    limit: WEB_MAIL_LIMITS.rows + 1,
-    before: upwards ? null : at,
-    after: upwards ? at : null,
-    notNotified: show === "not_notified",
-  });
+  // The rules' labels are read beside the rows; without them rules show by ID.
+  const [found, labels] = await Promise.all([
+    listLiveMail(env, principal, {
+      limit: WEB_MAIL_LIMITS.rows + 1,
+      before: upwards ? null : at,
+      after: upwards ? at : null,
+      notNotified: show === "not_notified",
+    }),
+    readRuleLabels(env.MAIL_ARCHIVE),
+  ]);
   const more = found.length > WEB_MAIL_LIMITS.rows;
   // Upwards the extra row is the newest, so the page keeps the rows nearest the position.
   const mails = upwards
@@ -230,7 +251,7 @@ async function list(
     mail ? base64url.encode(JSON.stringify([mail.received_at ?? "", mail.id])) : null;
   return {
     status: "ready",
-    rows: mails.map(listRow),
+    rows: mails.map((mail) => listRow(mail, labels)),
     // Downwards from a newer page, older mail always follows its last row; upwards, only
     // while rows remained beyond the page. A page that found nothing keeps the position.
     older: upwards ? (of(last) ?? page) : more ? of(last) : null,
@@ -305,8 +326,12 @@ async function read(
 ): Promise<MailPageResult> {
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   let mail: Awaited<ReturnType<typeof readMailPage>>;
+  let labels: Map<string, string>;
   try {
-    mail = await readMailPage(env, principal, id);
+    [mail, labels] = await Promise.all([
+      readMailPage(env, principal, id),
+      readRuleLabels(env.MAIL_ARCHIVE),
+    ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };
     throw error;
@@ -322,11 +347,18 @@ async function read(
       cc: addresses(metadata.cc),
       subject: metadata.subject,
       code: mail.code,
-      outcome: mail.routing ? mailOutcome(mail.routing) : null,
+      outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
       body: mail.body,
       html: mail.html,
       attachments: mail.attachments.map((entry) => {
-        const { index, image, filename, mime_type: type, size } = v.parse(attachmentSchema, entry);
+        const {
+          index,
+          image,
+          pdf,
+          filename,
+          mime_type: type,
+          size,
+        } = v.parse(attachmentSchema, entry);
         const path = index === null || !MAIL_ID.test(mail.id) ? null : `/api/web/mail/${mail.id}`;
         return {
           // As it is saved: no direction marks that would show another extension.
@@ -336,6 +368,8 @@ async function read(
           download: path && `${path}/attachment/${index}`,
           // Typed by its first bytes when it is served: an image that is none shows nothing.
           image: path && image ? `${path}/inline/${index}` : null,
+          // Drawn by PDF.js in the page, which reads the bytes from this path.
+          pdf: path && pdf ? `${path}/pdf/${index}` : null,
         };
       }),
     },
@@ -450,11 +484,14 @@ async function search(
     if (refusal) return refusal;
     throw error;
   }
-  const mails = await readMailRows(
-    env,
-    principal,
-    found.flatMap((entry) => entry.ids),
-  );
+  const [mails, labels] = await Promise.all([
+    readMailRows(
+      env,
+      principal,
+      found.flatMap((entry) => entry.ids),
+    ),
+    readRuleLabels(env.MAIL_ARCHIVE),
+  ]);
   return {
     status: "ready",
     words: words === "" ? null : words,
@@ -466,7 +503,7 @@ async function search(
       return mail
         ? [
             {
-              ...listRow(mail),
+              ...listRow(mail, labels),
               excerpt,
               imported: mail.provenance.source_kind !== "email_routing",
             },
@@ -503,6 +540,7 @@ async function sentDetails(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   operations: string[],
+  withDelivery = hasScope(principal, "mail:send"),
 ) {
   const details = new Map<string, { preview: string | null; delivery: SentDelivery | null }>();
   if (!operations.length) return details;
@@ -514,8 +552,8 @@ async function sentDetails(
        WHERE c.part='body' AND c.ordinal=0 AND c.operation_id IN (SELECT value FROM json_each(?))`,
     ).bind(principal.id, ids),
   ];
-  // Delivery is read only under the scope that shows it.
-  if (hasScope(principal, "mail:send"))
+  // Delivery is read only under the scope that shows it, and only where it is shown.
+  if (withDelivery)
     statements.push(
       env.MAIL_CATALOG.prepare(
         `SELECT o.operation_id,o.state,json_group_array(r.state) AS recipients FROM outbound_operations o
@@ -699,6 +737,95 @@ async function readSent(
   };
 }
 
+/** Subject, first To address and preview of this principal's sends, by operation ID. */
+async function sentRows(env: MailReadEnvironment, principal: MailPrincipal, operations: string[]) {
+  const rows = new Map<string, Pick<ConversationRow, "subject" | "to" | "preview">>();
+  if (!operations.length) return rows;
+  const [{ results }, details] = await Promise.all([
+    env.MAIL_CATALOG.prepare(
+      `SELECT o.operation_id,o.subject,
+         (SELECT MIN(r.address) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS first_to,
+         (SELECT COUNT(*) FROM outbound_recipients r WHERE r.operation_id=o.operation_id AND r.kind='to') AS to_count
+       FROM outbound_operations o WHERE o.principal_id=? AND o.operation_id IN (SELECT value FROM json_each(?))`,
+    )
+      .bind(principal.id, JSON.stringify(operations))
+      .all<{
+        operation_id: string;
+        subject: string | null;
+        first_to: string | null;
+        to_count: number;
+      }>(),
+    sentDetails(env, principal, operations, false),
+  ]);
+  for (const row of results) {
+    rows.set(row.operation_id, {
+      subject: row.subject,
+      to: row.first_to === null ? null : { address: row.first_to, others: row.to_count - 1 },
+      preview: details.get(row.operation_id)?.preview ?? null,
+    });
+  }
+  return rows;
+}
+
+async function conversation(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  timeZone: string,
+  now: () => number,
+): Promise<ConversationResult> {
+  if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+  let found;
+  if (SENT_ID.test(id)) {
+    found = await readSentConversation(env, principal, id.slice(5));
+    if (!found) return { status: "not_found" };
+  } else {
+    try {
+      found = await readMailConversation(env, principal, id);
+    } catch (error) {
+      if (
+        error instanceof MailReadError &&
+        ["message_not_found", "message_conflict", "invalid_message_id"].includes(error.code)
+      )
+        return { status: "not_found" };
+      throw error;
+    }
+  }
+  const mailIds = found.members.flatMap((member) => (MAIL_ID.test(member.id) ? [member.id] : []));
+  const operations = found.members.flatMap((member) =>
+    SENT_ID.test(member.id) ? [member.id.slice(5)] : [],
+  );
+  const [mail, sends] = await Promise.all([
+    readMailRows(env, principal, mailIds),
+    sentRows(env, principal, operations),
+  ]);
+  const rows = found.members.flatMap((member): ConversationRow[] => {
+    const current = member.id === id;
+    const send = SENT_ID.test(member.id) ? sends.get(member.id.slice(5)) : undefined;
+    if (send)
+      return [
+        { id: member.id, at: member.at, from: null, ...send, sent: true, imported: false, current },
+      ];
+    const row = mail.get(member.id);
+    if (!row) return [];
+    const listed = listRow(row);
+    return [
+      {
+        id: member.id,
+        at: listed.receivedAt,
+        from: listed.from,
+        to: null,
+        subject: listed.subject,
+        preview: listed.preview,
+        sent: false,
+        imported: row.provenance.source_kind !== "email_routing",
+        current,
+      },
+    ];
+  });
+  return { status: "ready", rows, truncated: found.truncated, now: now(), timeZone };
+}
+
 /** The time zone to show times in: the one Cloudflare derives for the request, or UTC. */
 export function requestTimeZone(request: Request): string {
   const zone = (request.cf as { timezone?: unknown } | undefined)?.timezone;
@@ -783,6 +910,20 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_read_sent_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async conversation(id) {
+      try {
+        return await conversation(env, principal, id, timeZone, now);
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_conversation_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );

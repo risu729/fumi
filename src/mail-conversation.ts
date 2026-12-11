@@ -1,0 +1,297 @@
+/**
+ * The mail of one conversation ([web client: conversation](../docs/web-client.md#conversation)):
+ * the earlier mail a mail names in In-Reply-To and References, the mail that names it or
+ * them, and the principal's own sends among both, found by Message-ID only, never by
+ * subject (owner, 2026-12-11 15:27 UTC). An imported Gmail mail adds its account's Gmail
+ * thread.
+ *
+ * Header values are untrusted claims by the sender: membership never grants access or
+ * proves who wrote a mail. Every lookup is by index and has its own limit, since one
+ * notification's Message-ID can be named by hundreds of mails.
+ */
+import {
+  conversationAnchor,
+  conversationMail,
+  HEADER_MESSAGE_ID,
+  type MailReadEnvironment,
+  SENT_STATES_SQL,
+  SENT_TIME_SQL,
+} from "./mail-read.ts";
+import { messageIds, replyLinkIds } from "./mail-reply-links.ts";
+import type { MailPrincipal } from "./principal.ts";
+
+export const CONVERSATION_LIMITS = {
+  /** Mails and sends shown, kept nearest the anchor in time. */
+  members: 50,
+  /** Rounds of replies to replies below the mails first found. */
+  levels: 3,
+  /** Rows one lookup reads. */
+  lookup: 100,
+  /** Archived mails gathered before copies collapse; past it no more are looked for. */
+  mail: 200,
+} as const;
+
+export interface ConversationMember {
+  /** `mail_<id>` or `sent_<operation id>`. */
+  id: string;
+  /** ISO time: received (mail) or created (send). */
+  at: string | null;
+}
+
+export interface Conversation {
+  /** Oldest first; the anchor among them. */
+  members: ConversationMember[];
+  /** More mail was linked than the members hold. */
+  truncated: boolean;
+}
+
+interface Found {
+  rawKeys: Set<string>;
+  sends: Map<string, { at: string }>;
+}
+
+/** The IDs a mail names, as stored; parsed as its links are (src/mail-reply-links.ts). */
+const NAMED_SQL = `CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.inReplyTo') END AS in_reply_to,
+  CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.references') END AS refs`;
+
+interface MailHit {
+  raw_key: string;
+  message_id: unknown;
+  in_reply_to: unknown;
+  refs: unknown;
+}
+interface SendHit {
+  operation_id: string;
+  provider_message_id: string | null;
+  reply_parent_message_id: string | null;
+  at: string;
+}
+
+/**
+ * One round: the mails and this principal's sends that answer one of `down`, and those
+ * whose own Message-ID is one of `up`.
+ */
+async function lookup(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  down: string[],
+  up: string[],
+) {
+  // One more than a lookup keeps tells whether it held more.
+  const limit = CONVERSATION_LIMITS.lookup + 1;
+  const sends = (column: string, ids: string[], principalTerm: string) =>
+    env.MAIL_CATALOG.prepare(
+      `SELECT o.operation_id,o.provider_message_id,o.reply_parent_message_id,${SENT_TIME_SQL} AS at
+       FROM outbound_operations o
+       WHERE o.${column} IN (SELECT value FROM json_each(?)) AND ${principalTerm} AND ${SENT_STATES_SQL}
+       LIMIT ?`,
+    ).bind(JSON.stringify(ids), principal.id, limit);
+  const mail: D1PreparedStatement[] = [];
+  const sent: D1PreparedStatement[] = [];
+  if (down.length) {
+    // A reply's links count only while they were parsed from its current extraction.
+    mail.push(
+      env.MAIL_CATALOG.prepare(
+        `SELECT l.raw_key,${HEADER_MESSAGE_ID} AS message_id,${NAMED_SQL} FROM mail_reply_links l
+         JOIN mail_reply_link_sources r ON r.raw_key=l.raw_key
+         JOIN mail_extractions e ON e.raw_key=l.raw_key AND e.extractor_version='mime-v1'
+           AND e.manifest_key=r.manifest_key
+         WHERE l.message_id IN (SELECT value FROM json_each(?)) LIMIT ?`,
+      ).bind(JSON.stringify(down), limit),
+    );
+    // The partial index (parent, principal) holds only projected rows; the IS NOT NULL
+    // term lets SQLite use it.
+    sent.push(
+      sends(
+        "reply_parent_message_id",
+        down,
+        "o.reply_parent_message_id IS NOT NULL AND o.principal_id=?",
+      ),
+    );
+  }
+  if (up.length) {
+    mail.push(
+      env.MAIL_CATALOG.prepare(
+        `SELECT raw_key,${HEADER_MESSAGE_ID} AS message_id,${NAMED_SQL} FROM mail_extractions
+         WHERE extractor_version='mime-v1' AND ${HEADER_MESSAGE_ID} IN (SELECT value FROM json_each(?))
+         LIMIT ?`,
+      ).bind(JSON.stringify(up), limit),
+    );
+    // By the unique provider ID; the unary `+` keeps SQLite from walking all of the
+    // principal's sends through its own index instead.
+    sent.push(sends("provider_message_id", up, "+o.principal_id=?"));
+  }
+  const results = await env.MAIL_CATALOG.batch([...mail, ...sent]);
+  return {
+    mail: results.slice(0, mail.length).flatMap((result) => result.results as MailHit[]),
+    sends: results.slice(mail.length).flatMap((result) => result.results as SendHit[]),
+    full: results.some((result) => result.results.length >= limit),
+  };
+}
+
+/**
+ * Walks the conversation from the Message-IDs first known: the anchor's own and those it
+ * names, each looked up as a mail's or a send's own ID and as the ID replies name. Each
+ * later round looks for what answers the members found the round before, and for the
+ * mail a send found answered (its In-Reply-To): a reply to one of this principal's sends
+ * names the send, and the send names the mail it answered.
+ */
+async function walk(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  start: string[],
+  found: Found,
+) {
+  const known = new Set<string>();
+  let down = [...new Set(start)];
+  let up = down;
+  let truncated = false;
+  for (
+    let level = 0;
+    level <= CONVERSATION_LIMITS.levels && (down.length || up.length);
+    level += 1
+  ) {
+    for (const id of [...down, ...up]) known.add(id);
+    // oxlint-disable-next-line no-await-in-loop -- Each round looks for answers to the one before.
+    const round = await lookup(env, principal, down, up);
+    truncated ||= round.full;
+    const nextDown = new Set<string>();
+    const nextUp = new Set<string>();
+    const learn = (value: unknown, into: Set<string>) => {
+      const id = messageIds(value)[0];
+      if (id !== undefined && !known.has(id)) into.add(id);
+    };
+    for (const hit of round.mail) {
+      if (found.rawKeys.has(hit.raw_key)) continue;
+      if (found.rawKeys.size >= CONVERSATION_LIMITS.mail) {
+        truncated = true;
+        break;
+      }
+      found.rawKeys.add(hit.raw_key);
+      learn(hit.message_id, nextDown);
+      // What it names is earlier mail of the conversation: a mail found as the parent of
+      // another names its own parent in turn, also without References.
+      for (const id of replyLinkIds({ inReplyTo: hit.in_reply_to, references: hit.refs }))
+        if (!known.has(id)) nextUp.add(id);
+    }
+    for (const hit of round.sends) {
+      if (found.sends.has(hit.operation_id)) continue;
+      found.sends.set(hit.operation_id, { at: hit.at });
+      learn(hit.provider_message_id, nextDown);
+      learn(hit.reply_parent_message_id, nextUp);
+    }
+    // A parent found is also a Message-ID replies may name.
+    for (const id of nextUp) nextDown.add(id);
+    down = [...nextDown];
+    up = [...nextUp];
+  }
+  if (down.length || up.length) truncated = true;
+  return truncated;
+}
+
+/** The members nearest the anchor in time, at most the limit, oldest first. */
+function nearest(all: ConversationMember[], anchor: string) {
+  const sorted = all.toSorted(
+    (a, b) => (a.at ?? "").localeCompare(b.at ?? "") || a.id.localeCompare(b.id),
+  );
+  if (sorted.length <= CONVERSATION_LIMITS.members) return sorted;
+  let from = Math.max(
+    0,
+    sorted.findIndex((member) => member.id === anchor) - CONVERSATION_LIMITS.members / 2,
+  );
+  from = Math.min(from, sorted.length - CONVERSATION_LIMITS.members);
+  return sorted.slice(from, from + CONVERSATION_LIMITS.members);
+}
+
+async function gather(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  anchor: { id: string; rawKey: string | null },
+  start: string[],
+  found: Found,
+  gmail: { namespace: string; thread: string } | null,
+): Promise<Conversation> {
+  let truncated = await walk(env, principal, start, found);
+  if (gmail) {
+    // Gmail's own thread of the account the mail was imported from (as read_email_thread).
+    const { results } = await env.MAIL_CATALOG.prepare(
+      "SELECT raw_key FROM gmail_messages WHERE account_namespace=? AND thread_id=? LIMIT ?",
+    )
+      .bind(gmail.namespace, gmail.thread, CONVERSATION_LIMITS.lookup + 1)
+      .all<{ raw_key: string }>();
+    truncated ||= results.length > CONVERSATION_LIMITS.lookup;
+    for (const row of results.slice(0, CONVERSATION_LIMITS.lookup)) {
+      if (found.rawKeys.size >= CONVERSATION_LIMITS.mail && !found.rawKeys.has(row.raw_key)) {
+        truncated = true;
+        break;
+      }
+      found.rawKeys.add(row.raw_key);
+    }
+  }
+  const mail = found.rawKeys.size
+    ? await conversationMail(
+        env,
+        principal,
+        [...found.rawKeys],
+        anchor.rawKey ?? "",
+        CONVERSATION_LIMITS.mail,
+      )
+    : [];
+  const all: ConversationMember[] = [
+    ...mail.map((row) => ({ id: row.id, at: row.receivedAt })),
+    ...[...found.sends].map(([operation, send]) => ({ id: `sent_${operation}`, at: send.at })),
+  ];
+  // The anchor's own copy group stands for it under the anchor's own ID.
+  const shown = nearest(all, anchor.id);
+  return { members: shown, truncated: truncated || shown.length < all.length };
+}
+
+/** The conversation of a received or imported mail, by its `mail_<id>`. */
+export async function readMailConversation(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+): Promise<Conversation> {
+  const anchor = await conversationAnchor(env, principal, id);
+  const own = messageIds(anchor.headers.messageId)[0];
+  const found: Found = { rawKeys: new Set([anchor.rawKey]), sends: new Map() };
+  return gather(
+    env,
+    principal,
+    { id, rawKey: anchor.rawKey },
+    [...(own === undefined ? [] : [own]), ...replyLinkIds(anchor.headers)],
+    found,
+    anchor.gmail,
+  );
+}
+
+/**
+ * The conversation of one of this principal's sends: what answers it, and the mail it
+ * answered (its In-Reply-To, projected into `reply_parent_message_id`).
+ */
+export async function readSentConversation(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  operation: string,
+): Promise<Conversation | null> {
+  const row = await env.MAIL_CATALOG.prepare(
+    `SELECT o.operation_id,o.provider_message_id,o.reply_parent_message_id,${SENT_TIME_SQL} AS at
+     FROM outbound_operations o WHERE o.operation_id=? AND o.principal_id=? AND ${SENT_STATES_SQL}`,
+  )
+    .bind(operation, principal.id)
+    .first<{
+      operation_id: string;
+      provider_message_id: string | null;
+      reply_parent_message_id: string | null;
+      at: string;
+    }>();
+  if (!row) return null;
+  const found: Found = {
+    rawKeys: new Set(),
+    sends: new Map([[operation, { at: row.at }]]),
+  };
+  const start = [row.provider_message_id, row.reply_parent_message_id].flatMap((value) =>
+    messageIds(value).slice(0, 1),
+  );
+  return gather(env, principal, { id: `sent_${operation}`, rawKey: null }, start, found, null);
+}

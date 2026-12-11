@@ -756,7 +756,7 @@ export function parseContentSearch(query: string) {
 export const SENT_STATES = ["accepted", "unknown"];
 export const SENT_STATES_SQL = "o.state IN ('accepted','unknown','submitting')";
 /** The ISO time of an operation's created_at, so both sources share one order key. */
-const SENT_TIME_SQL =
+export const SENT_TIME_SQL =
   "strftime('%Y-%m-%dT%H:%M:%S',o.created_at/1000,'unixepoch')||printf('.%03dZ',o.created_at%1000)";
 /**
  * The largest created_at whose ISO time can sort at or before a token time. ISO times of
@@ -1139,6 +1139,8 @@ export const MAIL_PAGE_LIMITS = {
   frameBytes: 4 * 1024 * 1024,
   /** An image part the frame shows in the mail (`cid:`) or the page shows as a preview. */
   inlineBytes: 16 * 1024 * 1024,
+  /** A PDF part the page draws with PDF.js: as large as a received mail can be. */
+  pdfBytes: 25 * 1024 * 1024,
 } as const;
 
 /** Image types the mail's HTML can show from its own parts, with names mail uses for them. */
@@ -1168,6 +1170,27 @@ const imagePart = (entry: Attachment) => {
     entry.representation !== "mime-body-text-part" &&
     typeof entry.size === "number" &&
     entry.size <= MAIL_PAGE_LIMITS.inlineBytes
+  );
+};
+/** File names of PDFs, for parts declared `application/octet-stream`. */
+const PDF_NAME = /\.pdf$/i;
+/**
+ * A part the page can draw as a PDF: declared as `application/pdf` (or the older
+ * `application/x-pdf`), or as `application/octet-stream` with a name ending in `.pdf`, no
+ * text part of the body, and not recorded as too large. PDF.js in the browser reads its
+ * bytes and draws nothing when they are no PDF.
+ */
+const pdfPart = (entry: Attachment) => {
+  const type = typeof entry.mimeType === "string" ? entry.mimeType.toLowerCase() : "";
+  return (
+    (type === "application/pdf" ||
+      type === "application/x-pdf" ||
+      (type === "application/octet-stream" &&
+        typeof entry.filename === "string" &&
+        PDF_NAME.test(entry.filename))) &&
+    entry.representation !== "mime-body-text-part" &&
+    typeof entry.size === "number" &&
+    entry.size <= MAIL_PAGE_LIMITS.pdfBytes
   );
 };
 /**
@@ -1204,6 +1227,8 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
       index: extractionCurrent(row) ? entry.index : null,
       /** The page can show it as an image (`/inline/<index>`). */
       image: extractionCurrent(row) && imagePart(entry),
+      /** The page can draw it as a PDF (`/pdf/<index>`). */
+      pdf: extractionCurrent(row) && pdfPart(entry),
       filename: entry.filename,
       mime_type: entry.mimeType,
       size: entry.size,
@@ -1345,19 +1370,43 @@ export async function readMailInline(
  * extraction or no such attachment, or its stored object is missing or not the size
  * recorded. `body` is null for `HEAD`, which opens no object body.
  */
-export async function readMailDownload(
+export function readMailDownload(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   id: string,
   index: number,
   head: boolean,
+) {
+  return readMailPart(env, principal, id, index, head, () => true);
+}
+
+/**
+ * One PDF attachment of a mail for the page to draw with PDF.js: as `readMailDownload`,
+ * for a part `pdfPart` accepts only.
+ */
+export function readMailPdf(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+) {
+  return readMailPart(env, principal, id, index, false, pdfPart);
+}
+
+async function readMailPart(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+  head: boolean,
+  accept: (entry: Attachment) => boolean,
 ): Promise<{ filename: string | null; size: number; body: ReadableStream | null } | null> {
   requireRead(principal);
   const row = await mailRow(env, id);
   if (!extractionCurrent(row)) return null;
   const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   const entry = entries.find((candidate) => candidate.index === index);
-  if (!entry || entry.representation === "mime-body-text-part") return null;
+  if (!entry || entry.representation === "mime-body-text-part" || !accept(entry)) return null;
   if (head) {
     const object = await env.MAIL_ARCHIVE.head(entry.key);
     return object?.size === entry.size
@@ -1530,7 +1579,7 @@ export async function searchMail(
  */
 const headerLink = (path: string) =>
   `CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'${path}') END`;
-const HEADER_MESSAGE_ID = headerLink("$.messageId");
+export const HEADER_MESSAGE_ID = headerLink("$.messageId");
 const HEADER_IN_REPLY_TO = headerLink("$.inReplyTo");
 
 export async function readMailThread(
@@ -1631,4 +1680,58 @@ export async function readMailThread(
         : "direct_message_id_header_links_only",
     copies: expand ? "every_original" : "one_representative_per_copy_group",
   };
+}
+
+/**
+ * What a conversation starts from (src/mail-conversation.ts): the mail's archive key, its
+ * Gmail thread, and the Message-ID headers of its current extraction as stored.
+ */
+export async function conversationAnchor(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+) {
+  requireRead(principal);
+  const row = await mailRow(env, id);
+  const read = metadata(row);
+  const meta = read.metadata_source === "mime" ? read.metadata : null;
+  return {
+    rawKey: row.raw_key,
+    gmail:
+      row.source_kind === "gmail" && row.gmail_thread_id
+        ? { namespace: row.source_namespace, thread: row.gmail_thread_id }
+        : null,
+    headers: {
+      messageId: meta?.["messageId"],
+      inReplyTo: meta?.["inReplyTo"],
+      references: meta?.["references"],
+    },
+  };
+}
+
+/**
+ * The mails of `rawKeys`, one per copy group (ADR 0004), the anchor's own copy first in its
+ * group, oldest first: at most `limit`.
+ */
+export async function conversationMail(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  rawKeys: string[],
+  anchorRawKey: string,
+  limit: number,
+) {
+  requireRead(principal);
+  const groups = await identitySnapshot(env);
+  const { results } = await env.MAIL_CATALOG.prepare(
+    collapsedSql("s.raw_key IN (SELECT value FROM json_each(?))", OLDEST_FIRST, false, {
+      preferRawKey: true,
+    }),
+  )
+    .bind(groups, JSON.stringify(rawKeys), anchorRawKey, limit)
+    .all<MailRow>();
+  return results.map((row) => ({
+    id: inboundMessageId(row.external_id),
+    rawKey: row.raw_key,
+    receivedAt: row.received_at,
+  }));
 }

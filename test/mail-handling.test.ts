@@ -24,6 +24,7 @@ const rules = {
       outcome: "review",
       category: "security",
       urgent: true,
+      label: "Sign-in code",
     },
   ],
   fallback: "unresolved",
@@ -141,6 +142,7 @@ describe("mail handling", () => {
       job: { state: "complete", reason: null, revision: 1, at: "1970-01-01T00:00:00.000Z" },
       rule: {
         id: "synthetic-sign-in",
+        label: "Sign-in code",
         match: `from == "${SECRET}"`,
         outcome: "review",
         category: "security",
@@ -197,6 +199,8 @@ describe("mail handling", () => {
     await activate(1, { ...rules, rules: [] });
     expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toEqual({
       id: "synthetic-sign-in",
+      // A removed rule has no label any more: the screens name it by its ID.
+      label: null,
       match: null,
       outcome: null,
       category: null,

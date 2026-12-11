@@ -15,8 +15,11 @@ import {
   downloadName,
   downloadRequestRefusal,
   MAIL_ATTACHMENT_ROUTE,
+  MAIL_PDF_ROUTE,
+  pdfRequestRefusal,
+  pdfResponse,
 } from "./mail-download.ts";
-import { readMailDownload, readMailHtml, readMailInline } from "./mail-read.ts";
+import { readMailDownload, readMailHtml, readMailInline, readMailPdf } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
 import type { MailReadEnvironment } from "./mail-read.ts";
@@ -117,6 +120,25 @@ async function mailAttachment(
   return attachmentResponse(downloadName(file.filename, index), file.size, file.body);
 }
 
+/** The policy of the files under `/assets/`, for the workers among them. */
+const ASSET_POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
+
+/** One PDF attachment of a mail, for PDF.js in its page to draw, under `mail:read`. */
+async function mailPdf(
+  request: Request,
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  index: number,
+): Promise<Response> {
+  const refusal = pdfRequestRefusal(request);
+  if (refusal) throw refusal;
+  if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
+  const file = await readMailPdf(env, principal, id, index);
+  if (file === null) throw new HttpError(404, "not_found");
+  return pdfResponse(file.size, file.body);
+}
+
 /**
  * One remote image of a mail (ADR 0016). Only an image request from fumi's own pages
  * gets it, under `mail:read`, and only for an address the cleaned mail names: the
@@ -199,6 +221,8 @@ export async function handleWeb(
   const attachment = MAIL_ATTACHMENT_ROUTE.exec(pathname);
   if (attachment)
     return mailAttachment(request, env, principal, attachment[1]!, Number(attachment[2]));
+  const pdf = MAIL_PDF_ROUTE.exec(pathname);
+  if (pdf) return mailPdf(request, env, principal, pdf[1]!, Number(pdf[2]));
   // No other web route exists under /api/ yet.
   if (pathname.startsWith("/api/")) throw new HttpError(404, "not_found");
   if (request.method !== "GET" && request.method !== "HEAD")
@@ -214,6 +238,13 @@ export async function handleWeb(
         pathname.startsWith("/assets/") && (file.ok || file.status === 304)
           ? "private, max-age=31536000, immutable"
           : "no-cache",
+      // A worker started from a file runs under the policy of the file's own response,
+      // not the page's: PDF.js's worker, which parses a sender's PDF, may load only
+      // fumi's files and compile their WebAssembly. A script or style the page loads
+      // ignores this header.
+      ...(pathname.startsWith("/assets/") && {
+        "Content-Security-Policy": ASSET_POLICY,
+      }),
     });
 
   return withHeaders(await start.fetch(request, { context }), {

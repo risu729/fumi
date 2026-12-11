@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { compileShadowRouter } from "./routing.ts";
+import { compileShadowRouter, readRoutingConfig } from "./routing.ts";
 import { notificationAdapterSchema, dispatchDigest, readDispatchBytes } from "./plugin-offer.ts";
 
 export const DISPATCH_CONFIG_KEY = "config/routing-dispatch-v1.json";
@@ -80,6 +80,46 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
     /** For a conditional write of the next revision (ADR 0015). */
     etag: object.etag,
   };
+}
+
+/**
+ * The readable labels of the active rules by rule ID, for the screens that name the rule
+ * that decided (docs/web-client.md, "Outcome"). Read without compiling the rules: a
+ * label decides nothing. A missing artifact, or one that cannot be read, gives none, and
+ * the screens name those rules by their IDs.
+ */
+export async function readRuleLabels(bucket: R2Bucket): Promise<Map<string, string>> {
+  // The screens wait for it, so a slow read gives up and they show the IDs.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Map<string, string>>((resolve) => {
+    timer = setTimeout(() => resolve(new Map()), RULE_LABELS_WAIT_MS);
+  });
+  try {
+    return await Promise.race([readLabels(bucket), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+/** How long a screen waits for the rules' labels. */
+const RULE_LABELS_WAIT_MS = 1000;
+async function readLabels(bucket: R2Bucket): Promise<Map<string, string>> {
+  try {
+    const object = await bucket.get(DISPATCH_CONFIG_KEY);
+    if (!object) return new Map();
+    const json = await readDispatchBytes(object.body, 256 * 1024, 5000);
+    const artifact = v.parse(artifactSchema, JSON.parse(json) as unknown);
+    const { rules } = readRoutingConfig(artifact.routing.configJson);
+    return new Map(rules.flatMap((rule) => (rule.label ? [[rule.id, rule.label] as const] : [])));
+  } catch (error) {
+    // The log gets the error's name only, never the configuration.
+    console.error(
+      JSON.stringify({
+        event: "rule_labels_read_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return new Map();
+  }
 }
 
 /** Every check the loader makes, on artifact bytes that may not be stored yet. */
