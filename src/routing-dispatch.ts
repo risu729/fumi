@@ -12,6 +12,7 @@ import {
   exchangeWebhook,
   mappedEntry,
   readDispatchBytes,
+  DispatchDecodeError,
 } from "./plugin-offer.ts";
 import type {
   OfferReceipt,
@@ -1010,6 +1011,19 @@ export async function reconcileRoutingDispatch(
  * is retried. */
 class GrantUnavailableError extends Error {}
 
+/** A stored derivative read for a granted text: bytes that are not UTF-8 do not change
+ * on a later read, so they are a {@link GrantUnavailableError}; a deadline, a stall or an
+ * R2 error is retried. */
+async function readGrantedBytes(body: ReadableStream<Uint8Array>, limit: number) {
+  try {
+    return await readDispatchBytes(body, limit, 5000);
+  } catch (error) {
+    if (error instanceof DispatchDecodeError)
+      throw new GrantUnavailableError("Granted text unavailable");
+    throw error;
+  }
+}
+
 /** The granted input of an owner or notification offer, or `null` when an owner
  * granted `signIn` must not be offered the source: it has no code and no sign-in link
  * (ADR 0014 decision 8). Throws {@link GrantUnavailableError} when a granted field
@@ -1080,7 +1094,7 @@ async function projectedInput(
         }),
       }),
     });
-    const manifestText = await readDispatchBytes(manifestObject.body, 128 * 1024, 5000);
+    const manifestText = await readGrantedBytes(manifestObject.body, 128 * 1024);
     let reference: unknown;
     try {
       reference = JSON.parse(manifestText) as unknown;
@@ -1097,7 +1111,7 @@ async function projectedInput(
         await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
       throw new GrantUnavailableError("Granted text unavailable");
     }
-    const text = await readDispatchBytes(object.body, GRANTED_TEXT_BYTES, 5000);
+    const text = await readGrantedBytes(object.body, GRANTED_TEXT_BYTES);
     if ((await dispatchDigest(text)) !== manifest.body.text.sha256)
       throw new GrantUnavailableError("Granted text unavailable");
     input["text"] = text;

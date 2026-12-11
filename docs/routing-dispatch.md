@@ -127,7 +127,7 @@ source was held and never notified.
   later of the source's receipt and the lane's first row. An owner that still cannot be
   called 15 minutes after receipt (or at once when the receipt time is unknown, which
   the cutoff then ignores), such as one with a missing binding, has failed too, and so
-  has one that cannot be offered a granted field
+  has one whose granted text cannot be built
   ([grants a source cannot supply](#grants-a-source-cannot-supply)). Otherwise a lane
   that never reached the owner is not a failure, and a source first routed long after
   receipt, such as one waiting for its extraction, still gets its owner's retries.
@@ -680,10 +680,11 @@ the source to the ordinary rules, where a static `ignore` rule (such as one for 
 owner's own notices) would drop it without a word.
 
 - **What counts.** Mail with no text part (an HTML-only message included) or a text part
-  over 16 KiB; a stored text part that is missing (R2 has no object), whose MIME
-  manifest is missing, over 128 KiB, not JSON or about another source, or whose length
-  or SHA-256 differs from that manifest. Derivatives are written before the extraction
-  row and never change, so none of these changes on a later pass of the same extraction.
+  over 16 KiB; a stored text part that is missing (R2 has no object) or not UTF-8, whose
+  MIME manifest is missing, over 128 KiB, not UTF-8, not JSON or about another source,
+  or whose length or SHA-256 differs from that manifest. Derivatives are written before
+  the extraction row and never change, so none of these changes on a later pass of the
+  same extraction.
 - **What happens.** The owner is not offered the source, and nothing is sent. Its lane
   is written once as `dead` with failure code `input_unavailable`, payload `{}`, empty
   request hash and no attempts, under the pass's source lease, configuration and source

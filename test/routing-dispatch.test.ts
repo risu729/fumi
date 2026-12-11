@@ -3810,7 +3810,7 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       ]);
     },
   );
-  it.each(["altered", "tampered", "missing", "oversized", "absent"] as const)(
+  it.each(["altered", "tampered", "not UTF-8", "missing", "oversized", "absent"] as const)(
     "notifies an owner failure without offering the owner when its granted text is %s",
     async (text) => {
       await configure(await withOwner(artifact(), ["subject", "text"]));
@@ -3824,6 +3824,12 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       if (text === "tampered")
         await env.MAIL_ARCHIVE.put(item.textKey, item.text.replace("123456", "654321"));
       if (text === "missing") await env.MAIL_ARCHIVE.delete(item.textKey);
+      if (text === "not UTF-8") {
+        // Same length as the stored text, so only decoding fails.
+        const bytes = new TextEncoder().encode(item.text);
+        bytes[0] = 0xff;
+        await env.MAIL_ARCHIVE.put(item.textKey, bytes);
+      }
       const owner = service(),
         destination = service();
       const run = watched({ owner: owner.binding, "active-a": destination.binding });
