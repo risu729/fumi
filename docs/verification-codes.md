@@ -90,8 +90,9 @@ call stays far below a second even on long text.
   the backfill takes about four hours), rows built from another extraction, and, for
   mail of the last 7 days, rows built by an older `VERIFICATION_CODE_VERSION`. A new
   version changes the scan fingerprint, so the next pass is full. A full pass walks the
-  `email_routing` sources through the `archive_sources_search_kind_order` index, a
-  cheap pass only the new rowid window; neither reads imported mail. A transient error
+  `email_routing` sources through the `archive_sources_search_kind_order` index (named
+  with `INDEXED BY`), a cheap pass only the new rowid window; neither reads imported
+  mail. A transient error
   keeps the scan open. It reads only stored derivatives and sends nothing.
 - **Readers.** None yet. The web client's list rows and mail page will read `preview`
   and `code` under `mail:read`, and only from a row whose `manifest_key` names the

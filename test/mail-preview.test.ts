@@ -273,9 +273,20 @@ describe("mail previews", () => {
       },
     } as unknown as R2Bucket;
     expect(await buildMailPreview({ ...env, MAIL_ARCHIVE: bucket }, rawKey, 1)).toEqual({
-      status: "current",
+      status: "unchanged",
     });
     expect(await row(rawKey)).toBeNull();
+  });
+
+  it("reads an empty part as empty text when its range is refused", async () => {
+    const key = await object("", "text");
+    const bucket = {
+      get: () => Promise.reject(new Error("synthetic range not satisfiable")),
+      head: (name: string) => env.MAIL_ARCHIVE.head(name),
+    } as unknown as R2Bucket;
+    expect(await objectPrefix(bucket, key, 10)).toBe("");
+    const other = await object("x", "text");
+    await expect(objectPrefix(bucket, other, 10)).rejects.toThrow("synthetic range");
   });
 
   it("reads a prefix of a long object without a cut character", async () => {

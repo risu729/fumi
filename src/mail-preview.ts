@@ -61,12 +61,21 @@ const SOURCE_COLUMNS = `e.raw_key,e.manifest_key,e.body_text_key,e.body_html_key
  */
 const SOURCE_JOIN = `FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
   LEFT JOIN mail_previews p ON p.raw_key=e.raw_key`;
+/** Its name and columns are fixed by migration 0026 (src/mail-read.ts names it too). */
+const KIND_INDEX = "archive_sources_search_kind_order";
 const CURRENT_MIME_SQL = `e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`;
 const LIVE_SQL = `s.source_kind='email_routing' AND ${CURRENT_MIME_SQL}`;
 
 /** The first bytes of an object as text; a cut multi-byte character is dropped. */
 export async function objectPrefix(bucket: R2Bucket, key: string, length: number) {
-  const object = await bucket.get(key, { range: { offset: 0, length } });
+  let object: R2ObjectBody | null;
+  try {
+    object = await bucket.get(key, { range: { offset: 0, length } });
+  } catch (error) {
+    // A range on an empty object can be refused as unsatisfiable: an empty part is "".
+    if ((await bucket.head(key))?.size === 0) return "";
+    throw error;
+  }
   if (!object) return null;
   const text = new TextDecoder().decode(await object.arrayBuffer());
   return object.size > length ? text.replace(/�+$/, "") : text;
@@ -113,7 +122,9 @@ async function build(env: PreviewEnvironment, source: PreviewSource, now: number
       source.manifest_key,
     )
     .run();
-  if (saved.meta.changes === 0) return "current";
+  // No change: the row was already current, or the extraction changed meanwhile and
+  // its own Workflow step or the next full pass builds the row.
+  if (saved.meta.changes === 0) return "unchanged";
   return text === null ? "missing" : "built";
 }
 
@@ -147,12 +158,16 @@ export async function repairMailPreviews(
   const db = env.MAIL_CATALOG;
   const fingerprint = `v${VERIFICATION_CODE_VERSION}`;
   const window = scheduled ? await openScan(db, "mail_previews", fingerprint, now) : FULL_SCAN;
-  // A full pass walks the email_routing sources through the kind index; a cheap pass
-  // walks only its rowid window ("+" keeps SQLite off the kind index there).
+  // A full pass walks the email_routing sources through the kind index (named, since
+  // with planner statistics SQLite prefers the rowid bounds and reads every source); a
+  // cheap pass walks only its rowid window ("+" keeps SQLite off the kind index there).
+  const from = window.full
+    ? SOURCE_JOIN.replace("archive_sources s", `archive_sources s INDEXED BY ${KIND_INDEX}`)
+    : SOURCE_JOIN;
   const live = window.full ? LIVE_SQL : `+s.source_kind='email_routing' AND ${CURRENT_MIME_SQL}`;
   const rows = (
     await db
-      .prepare(`SELECT ${SOURCE_COLUMNS} ${SOURCE_JOIN}
+      .prepare(`SELECT ${SOURCE_COLUMNS} ${from}
     WHERE ${live} AND s.rowid>? AND s.rowid<=?
       AND ((p.raw_key IS NULL AND s.received_at>=?) OR p.manifest_key!=e.manifest_key
         OR (p.extractor_version<? AND s.received_at>=?))
