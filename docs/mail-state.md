@@ -56,6 +56,13 @@ of the rules page at 03:38 UTC and later rows):
   off until the evaluation the rules page puts before the classifier closes mail.
   14:18 UTC: policy 3 adds nine sender notes matched by `authDomain`. MonotaRO has none,
   as it sends from a domain other senders share.
+- 15:1x UTC: the evaluation. The live prompt classified the 92 mails since 2026-11-28
+  that matched a note: 47 `ignore` answers with a note's code, 44 within the note (all 36
+  SBI login notices split by channel as the note says). The other three were two UNSW
+  Students newsletters and one Findy Student monthly report, which triage had archived
+  without telling anyone. The owner chose (15:32 UTC) to name both in their notes and
+  turn the switch on: policy 4 (15:34 UTC) adds the codes `student_newsletter` (UNSW)
+  and `monthly_report` (Findy Student) with `allowModelIgnore` on.
 - 14:16:08.898 UTC: the start time, set with the statement above and `strftime('now')`,
   after the rules were live, so routing closes what it should from the first `new` mail.
 - 14:19 UTC (step (d)): the newest live copy of each of the 10 threads then in Gmail
