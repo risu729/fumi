@@ -180,15 +180,21 @@ D1 `mail_pushes` (migration `0046`).
   code. SMS do not push: the phone shows them already.
 - **Routing.** The step reads the owner lanes routing has written and evaluates the
   current rule set for the mail itself, in routing's order: an owner lane that answered
-  `handled` (under any configuration, at ingress too) stops the push; an exclusive
-  owner of the mail that has not answered yet makes the step wait (3, 5, 10, 15 and 30
-  seconds) and ask again, and after the last wait the mail is pushed anyway; an owner
-  that answered `not_applicable` passes the mail on; an owner that failed is notified
-  instead of the rule, so the mail pushes; then a rule with outcome `ignore` stops the
-  push, and any other rule, `unresolved` included, lets it through. The classifier is
-  never consulted or waited for, and an `ignore` by the classifier does not stop a
-  push. Dispatch switched off, or a configuration that cannot be read, pushes. Push
-  never changes the mail's state.
+  `handled` (or `accepted`; under any configuration, at ingress too) stops the push; an
+  exclusive owner of the mail that has not answered yet (no lane, or `ready`,
+  `sending`, `retry`, `uncertain` or `revoked`, which routing offers again) makes the
+  step wait (3, 5, 10, 15 and 30 seconds) and ask again, and after the last wait the
+  mail is pushed anyway; so does an offer still in flight to an owner the configuration
+  no longer names; an owner that answered `not_applicable` passes the mail on; an owner
+  that failed (`rejected` or `dead`, a candidate or not) is notified instead of the
+  rule, so the mail pushes; then a rule with outcome `ignore` stops the push, and any
+  other rule, `unresolved` included, lets it through. The classifier is never consulted
+  or waited for, and an `ignore` by the classifier does not stop a push. Dispatch
+  switched off, or a configuration that cannot be read, pushes. Push never changes the
+  mail's state. The step starts only once the sign-in-link step has ended, so a link
+  step that keeps failing (up to about two and a half minutes of retries) delays the
+  push of a code too, and nothing else in the Workflow waits for the push until its
+  end.
 - **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code` or
   `sign_in_link`, `created_at`) before sending, so a retry, a later round or a new
   processing attempt never pushes it again; then it records how many subscriptions it
@@ -196,7 +202,8 @@ D1 `mail_pushes` (migration `0046`).
   the same message (the same Message-ID with the same code or link, for example one
   delivered to two addresses, or relayed from Gmail) is pushed once: `message_key` is
   the SHA-256 of the Message-ID, the reason and the code or link, unique when present.
-  The table holds no code, link or sender.
+  The table holds no sender, and the code or link only inside that hash (a code
+  could be found from it by trying every value, as from `mail_previews` directly).
 - **Notification.**
   `{"title":"sender@example.com","body":"Code 482 913","path":"/m/mail_<id>"}` for a
   code (the From address, at most 120 characters, and the code as the list displays

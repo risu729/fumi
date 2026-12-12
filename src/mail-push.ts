@@ -78,8 +78,14 @@ export interface GateConfiguration {
   router: Pick<ShadowRouter, "evaluate">;
 }
 
-/** Owner lane states that are still in progress: the owner may yet answer `handled`. */
-const PENDING_LANE = new Set(["ready", "sending", "retry", "uncertain", "accepted"]);
+/** Owner lane states that settle the mail as routeOne reads them. */
+const SETTLED_LANE = new Set(["handled", "accepted"]);
+/** Owner lane states that are still in progress: the owner may yet answer `handled`. A
+ * `revoked` lane is offered again after a configuration change. */
+const PENDING_LANE = new Set(["ready", "sending", "retry", "uncertain", "revoked"]);
+/** Owner lane states of an owner that failed: routing notifies the failure instead of
+ * applying the rule. */
+const FAILED_LANE = new Set(["rejected", "dead"]);
 
 const hex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)].map((n) => n.toString(16).padStart(2, "0")).join("");
@@ -109,7 +115,7 @@ async function routingGate(
     .bind(rawKey)
     .all<{ lane: string; state: string }>();
   // Any owner that handled it, at ingress or in routing, under any configuration.
-  if (lanes.some((lane) => lane.state === "handled")) return "owner_handled";
+  if (lanes.some((lane) => SETTLED_LANE.has(lane.state))) return "owner_handled";
   let config;
   try {
     config = await load();
@@ -124,14 +130,20 @@ async function routingGate(
   if (decision.status !== "shadow") return "push";
   for (const candidate of decision.candidates) {
     if (candidate.mode !== "exclusive") continue;
-    // Only an enabled adoption has an owner; routing skips the others too.
-    if (!config.owners.some((owner) => owner.pluginId === candidate.pluginId)) continue;
     const state = lanes.find((lane) => lane.lane === `owner:${candidate.pluginId}`)?.state;
+    // Only an enabled adoption has an owner, and routing skips the others, unless an
+    // earlier offer to it is still in flight: then routing holds the mail.
+    if (!config.owners.some((owner) => owner.pluginId === candidate.pluginId)) {
+      if (state === "sending" || state === "uncertain") return "owner_pending";
+      continue;
+    }
     if (state === "not_applicable") continue;
     if (state === undefined || PENDING_LANE.has(state)) return "owner_pending";
-    // rejected, dead or revoked: routing notifies the owner's failure, not the rule.
+    // rejected or dead: routing notifies the owner's failure, not the rule.
     return "push";
   }
+  // A failed lane of any owner, a candidate or not, is notified as that owner's failure.
+  if (lanes.some((lane) => FAILED_LANE.has(lane.state))) return "push";
   return decision.fallback.outcome === "ignore" ? "ignore_rule" : "push";
 }
 

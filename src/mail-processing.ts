@@ -41,14 +41,14 @@ const previewRetry: WorkflowStepConfig = {
 };
 // A read of the mail that failed is tried again for about two and a half minutes: a
 // sign-in link is shown for minutes, and Cron does not build it later.
+const signInRetry: WorkflowStepConfig = {
+  retries: { limit: 4, delay: "10 seconds", backoff: "exponential" },
+  timeout: "1 minute",
+};
 // A push is claimed before it is sent, so a retry never sends it twice; one that
 // failed is not worth more than a brief retry.
 const pushRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
-  timeout: "1 minute",
-};
-const signInRetry: WorkflowStepConfig = {
-  retries: { limit: 4, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
 
@@ -190,6 +190,15 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       .catch(() => {
         console.error(JSON.stringify({ event: "mail_sign_in_link", status: "deferred" }));
       });
+    // The code or sign-in link pushed to the owner's devices (ADR 0017 item 15), once
+    // both are stored, beside routing and the steps below: it waits for an exclusive
+    // owner's answer, never for the classifier, and nothing else waits for it until the
+    // end. Not repaired by Cron: a push is worth only minutes.
+    const pushing = Promise.all([preview, signIn]).then(() =>
+      this.pushCode(step, params.rawKey).catch(() => {
+        console.error(JSON.stringify({ event: "mail_push", status: "deferred" }));
+      }),
+    );
     await Promise.all([
       step
         .do("dispatch-routing-v1", { ...retry, timeout: "3 minutes" }, () =>
@@ -198,14 +207,8 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         .catch(() => {
           console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
         }),
-      // The code or sign-in link pushed to the owner's devices (ADR 0017 item 15), once
-      // both are stored, beside routing: it waits for an exclusive owner's answer, never
-      // for the classifier. Not repaired by Cron: a push is worth only minutes.
-      Promise.all([preview, signIn]).then(() =>
-        this.pushCode(step, params.rawKey).catch(() => {
-          console.error(JSON.stringify({ event: "mail_push", status: "deferred" }));
-        }),
-      ),
+      preview,
+      signIn,
     ]);
     // Reply links for the mail page's conversation; a failure is repaired by Cron.
     try {
@@ -262,6 +265,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     } catch {
       console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
     }
+    await pushing;
     return extracted;
   }
 }

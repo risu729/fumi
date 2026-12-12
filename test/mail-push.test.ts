@@ -329,6 +329,30 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect((await push(failed)).status).toBe("pushed");
   });
 
+  it("reads lanes as routing does: revoked is offered again, accepted settles", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    // A configuration change revokes an unsent offer; routing offers it again.
+    const revoked = await mail("revoked", { code, subject: "確認コード" });
+    await ownerLane(revoked, "revoked");
+    expect(await push(revoked)).toEqual({ status: "owner_pending" });
+    const accepted = await mail("accepted", { code, subject: "確認コード" });
+    await ownerLane(accepted, "accepted");
+    expect(await push(accepted, { final: true })).toEqual({ status: "owner_handled" });
+    // An offer in flight to an owner the configuration no longer names holds the mail.
+    const inFlight = await mail("in-flight", { code, subject: "Noise 確認" });
+    await ownerLane(inFlight, "uncertain");
+    const removed = async () => ({ ...(await (await configuration())()), owners: [] });
+    expect(
+      await pushMailCode(configured, inFlight, { final: false, now: NOW, configuration: removed }),
+    ).toEqual({ status: "owner_pending" });
+    // A failed lane of an owner that is no longer a candidate is still notified, not ignored.
+    const failedElsewhere = await mail("failed-elsewhere", { code, subject: "Noise" });
+    await ownerLane(failedElsewhere, "rejected", "synthetic-other");
+    expect((await push(failedElsewhere)).status).toBe("pushed");
+    expect(fetched).toHaveBeenCalledTimes(1);
+  });
+
   it("pushes when routing cannot decide: dispatch disabled or no configuration", async () => {
     pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
