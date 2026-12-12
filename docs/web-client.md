@@ -450,7 +450,7 @@ address says what is shown, and the MCP tools take the same query
 | Files   | Has: Files                                                                                                | `has:attachment`                          |
 | Status  | Status: Any, To do, New, Kept, Done (search only)                                                         | `is:todo`, `is:new`, `is:kept`, `is:done` |
 | Outcome | Outcome: Any, Notified, Not notified, Ignored, Handled by owner, Undecided, Pending, Failed (search only) | `outcome:notified`, `outcome:left`, …     |
-| Spam | Spam: Any, Spam, Not spam (search only) | `is:spam`, `-is:spam` |
+| Spam    | Spam: Any, Spam, Not spam (search only)                                                                   | `is:spam`, `-is:spam`                     |
 
 - **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
   value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec
@@ -471,7 +471,8 @@ address says what is shown, and the MCP tools take the same query
   Mail alone, the "Mail" chip comes before the others.
 - **On the search.** The box shows the words and the chips the filters: the first
   `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day), `has:attachment` and
-  `is:todo`, `is:new`, `is:kept` or `is:done` and `outcome:` of the query. An operator
+  `is:todo`, `is:new`, `is:kept` or `is:done`, `outcome:`, and `is:spam` or `-is:spam`
+  of the query. An operator
   given more than
   once (every copy of it), a day not on the calendar, a value quoted only in part,
   `subject:` and `in:` stay in the box as typed. A search, a chip or the sheet writes

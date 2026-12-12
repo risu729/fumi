@@ -2,7 +2,8 @@
  * The filters of the search box as the operators of the search tools (docs/web-client.md,
  * "Filters"): `from:`, `to:`, `after:`, `before:`, `has:attachment`, `is:` (the mail
  * state, docs/mail-state.md#searching-by-state), `outcome:` (the routing result) and
- * `is:spam` or `-is:spam` (the spam flag, ADR 0021). A filter chip or the filter sheet changes these tokens of the query and leaves the rest as typed.
+ * `is:spam` or `-is:spam` (the spam flag, ADR 0021). A filter chip or the filter sheet
+ * changes these tokens of the query and leaves the rest as typed.
  */
 export interface Filters {
   from: string | null;
@@ -15,7 +16,8 @@ export interface Filters {
   state: MailStateFilter | null;
   /** The routing result, `outcome:<result>`, as the outcome line shows it. Live mail only. */
   outcome: OutcomeFilter | null;
-  /** The spam flag: `is:spam` (true) or `-is:spam` (false). Live mail only. */
+  /** The spam flag: `is:spam` (true, live mail only) or `-is:spam` (false: every other
+   * mail, imported and sent mail included). */
   spam: boolean | null;
 }
 export type MailStateFilter = "todo" | "new" | "kept" | "done";

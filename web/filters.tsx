@@ -540,7 +540,8 @@ export function FilterSheet(props: {
                     ))}
                   </Section>
                 )}
-                {/* The spam flag (ADR 0021); live mail only. */}
+                {/* The spam flag (ADR 0021): Spam is live mail only; Not spam is every other
+                    mail, imported and sent mail included. */}
                 {list ? null : (
                   <Section title="Spam">
                     <Option
