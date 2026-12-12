@@ -231,6 +231,7 @@ const push = async (rawKey: string, options: { final?: boolean; enabled?: boolea
     final: options.final ?? false,
     now: NOW,
     configuration: await configuration(options.enabled ?? true),
+    rulePushStored: async () => true,
   });
 
 describe("mail push (ADR 0017 item 15)", () => {
@@ -427,6 +428,18 @@ describe("mail push (ADR 0017 item 15)", () => {
         "SELECT reason FROM mail_pushes ORDER BY created_at, raw_key",
       ).all(),
     ).toMatchObject({ results: expect.arrayContaining([{ reason: "rule" }, { reason: "code" }]) });
+  });
+
+  it("reads no configuration for mail without a code or link unless a stored rule pushes", async () => {
+    const fetched = pushService();
+    const plain = await mail("plain-stored", { from: "family@example.invalid" });
+    const load = vi.fn(await configuration());
+    // No stored rule set has a rule with push (none is stored here at all).
+    expect(
+      await pushMail(configured, plain, { final: true, now: NOW, configuration: load }),
+    ).toEqual({ status: "none" });
+    expect(load).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it("does not push a rule's mail an owner handled, and waits for a pending owner", async () => {

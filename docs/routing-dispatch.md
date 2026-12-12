@@ -332,7 +332,11 @@ change is a new rule set whose principal and time are kept.
   mail without waking the bot). It is read by the push step, not by dispatch, so it
   changes no outcome and no notification
   ([verification codes: push](verification-codes.md#push)). An unset `push` is stored
-  as NULL and left out of the rule, so rules without it keep their configuration hash.
+  as NULL and left out of the rule, so rules without it keep their configuration hash;
+  `push: false` is stored the same way. Once a rule has `push: true`, a Worker older
+  than this field reads that rule set with another hash (dispatch reports `stale`) and
+  drops `push` from any rule set it writes: roll the Worker back no further than this
+  change while such a rule exists, or remove `push` first.
 
 | Code | Meaning |
 | --- | --- |

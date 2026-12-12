@@ -69,7 +69,7 @@ async function redacted<T>(operation: () => Promise<T>): Promise<T> {
 export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
   /** Asks again after each wait while an exclusive owner has not answered; the last
    * round pushes anyway. Each round returns only a status. */
-  private async pushCode(step: WorkflowStep, rawKey: string) {
+  private async pushSteps(step: WorkflowStep, rawKey: string) {
     for (let round = 0; ; round++) {
       const final = round === MAIL_PUSH.ownerWaitsMs.length;
       // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
@@ -196,7 +196,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // owner's answer, never for the classifier, and nothing else waits for it until the
     // end. Not repaired by Cron: a push is worth only minutes.
     const pushing = Promise.all([preview, signIn]).then(() =>
-      this.pushCode(step, params.rawKey).catch(() => {
+      this.pushSteps(step, params.rawKey).catch(() => {
         console.error(JSON.stringify({ event: "mail_push", status: "deferred" }));
       }),
     );

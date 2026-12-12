@@ -96,8 +96,14 @@ const FAILED_LANE = new Set(["rejected", "dead"]);
 const hex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)].map((n) => n.toString(16).padStart(2, "0")).join("");
 
+/** Control, direction and invisible characters, removed from notification text: the
+ * sender and subject are untrusted. */
+const HIDDEN =
+  // oxlint-disable-next-line no-control-regex -- Removing them is the point.
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g;
+
 function clip(value: string, characters: number): string {
-  const all = Array.from(value);
+  const all = Array.from(value.replace(HIDDEN, ""));
   return all.length > characters ? `${all.slice(0, characters - 1).join("")}…` : value;
 }
 
@@ -106,6 +112,21 @@ interface Gate {
   /** The rule routing applies sets `push: true` (ADR 0017 item 16). With
    * `owner_pending`, it holds once no owner handles the mail. */
   rulePush: boolean;
+}
+
+/** Whether the newest rule set has a rule with `push` (one indexed read). */
+async function rulePushStored(db: D1DatabaseSession): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT 1 FROM routing_rules WHERE push=1
+      AND rule_set_id=(SELECT max(id) FROM routing_rule_sets) LIMIT 1`)
+    .first();
+  return row !== null;
+}
+
+function subjectText(subject: unknown): string {
+  return typeof subject === "string"
+    ? subject.replace(HIDDEN, " ").replace(/\s+/g, " ").trim()
+    : "";
 }
 
 /**
@@ -175,8 +196,10 @@ export async function pushMail(
   options: {
     final: boolean;
     now?: number;
-    /** Tests: the dispatch configuration, instead of the stored one. */
+    /** Tests: the dispatch configuration, instead of the stored one… */
     configuration?: () => Promise<GateConfiguration | null>;
+    /** …and whether it has a rule with push. */
+    rulePushStored?: () => Promise<boolean>;
   },
 ): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
   const now = options.now ?? Date.now();
@@ -214,6 +237,12 @@ export async function pushMail(
   // An expired code or link is not pushed (docs/verification-codes.md#expiry).
   const pushCode = code && !code.expired ? code : null;
   const pushLink = link?.url ? link : null;
+  // Mail with no code or link pushes only for a rule with push: unless the newest rule
+  // set has one, the configuration is not read and compiled for it.
+  if (!pushCode && !pushLink) {
+    const stored = options.rulePushStored ?? (() => rulePushStored(db));
+    if (!(await stored())) return { status: "none" };
+  }
 
   const gate = await routingGate(
     env,
@@ -244,7 +273,7 @@ export async function pushMail(
           await crypto.subtle.digest(
             "SHA-256",
             new TextEncoder().encode(
-              `${row.message_id}\n${reason}\n${pushCode ? pushCode.value : (pushLink?.url ?? "")}`,
+              `${row.message_id}\n${reason}\n${pushCode ? pushCode.value : (pushLink?.url ?? subjectText(row.subject))}`,
             ),
           ),
         )
@@ -266,12 +295,7 @@ export async function pushMail(
       ? `Code ${pushCode.display}`
       : pushLink
         ? `Sign-in link · ${clip(pushLink.host, MAIL_PUSH.hostCharacters)}`
-        : clip(
-            typeof row.subject === "string" && row.subject.trim()
-              ? row.subject.replace(/\s+/g, " ").trim()
-              : "(no subject)",
-            MAIL_PUSH.subjectCharacters,
-          ),
+        : clip(subjectText(row.subject) || "(no subject)", MAIL_PUSH.subjectCharacters),
     path: `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`,
   };
   const ttl = Math.min(

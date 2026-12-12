@@ -15,7 +15,7 @@ and pushes code mail to the owner's devices
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
 | Code expiry: read from the text, shown, hidden 12 hours later ([below](#expiry)) | implemented |
 | `code` on SMS rows and the SMS page | implemented, read from the text at each request |
-| Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way |
+| Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way, and so does mail a rule with `push` decides (item 16) |
 | `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); Pateat's adopted manifest requests it in production since 2026-12-11 15:21 UTC |
 
 ## Extractor
@@ -195,23 +195,27 @@ D1 `mail_pushes` (migration `0046`).
   step that keeps failing (up to about two and a half minutes of retries) delays the
   push of a code too, and nothing else in the Workflow waits for the push until its
   end.
-- **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code` or
-  `sign_in_link`, `created_at`) before sending, so a retry, a later round or a new
-  processing attempt never pushes it again; then it records how many subscriptions it
-  sent to (`devices`) and how many the push service accepted (`accepted`). A copy of
+- **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code`,
+  `sign_in_link` or `rule`, `created_at`) before sending, so a retry, a later round or a
+  new processing attempt never pushes it again; then it records how many subscriptions
+  it sent to (`devices`) and how many the push service accepted (`accepted`). A copy of
   the same message (the same Message-ID with the same code or link, for example one
   delivered to two addresses, or relayed from Gmail) is pushed once: `message_key` is
   the SHA-256 of the Message-ID, the reason and the code or link, unique when present.
-  The table holds no sender, and the code or link only inside that hash (a code
-  could be found from it by trying every value, as from `mail_previews` directly).
+  The table holds no sender, and the code or link only inside that hash (a code could be
+  found from it by trying every value, as from `mail_previews` directly).
 - **Rules with `push`.** A rule with `push: true`
   ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)) pushes the new mail
   it decides, with any outcome, `ignore` included, under the same steps, owner order,
   10-minute window and once-per-mail record (`reason` `rule`). An owner that handled the
-  mail, or failed (so routing notifies the failure, not the rule), stops it. The text
-  carries the code or link when the mail has one, and otherwise the subject (whitespace
-  collapsed, at most 120 characters, `(no subject)` when empty); the push service keeps
-  it for an hour. The message key then hashes the Message-ID and `rule`.
+  mail, or failed (so routing notifies the failure, not the rule), stops it, and so does
+  dispatch switched off: no rule decides then. The text carries the code or link when
+  the mail has one, with its lifetime as below; otherwise the subject (whitespace
+  collapsed, control, direction and invisible characters removed, at most 120
+  characters, `(no subject)` when empty), kept by the push service for an hour. The
+  message key then hashes the Message-ID, `rule` and the subject. A mail with no code
+  or link reads the configuration only when the newest rule set has a rule with
+  `push`.
 - **Notification.**
   `{"title":"sender@example.com","body":"Code 482 913","path":"/m/mail_<id>"}` for a
   code (the From address, at most 120 characters, and the code as the list displays

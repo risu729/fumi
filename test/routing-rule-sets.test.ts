@@ -832,7 +832,6 @@ describe("live rule set change validation", () => {
 
   it("stores a rule's push, reads it back into the router, and removes it when omitted", async () => {
     await seed();
-    const before = (await listRoutingRules(env)).active.configuration_sha256;
     const pushed = {
       id: secretRule.id,
       priority: secretRule.priority,
@@ -863,7 +862,6 @@ describe("live rule set change validation", () => {
         "SELECT COUNT(*) AS n FROM routing_rules WHERE rule_set_id=4 AND push IS NOT NULL",
       ).first(),
     ).toEqual({ n: 1 });
-    expect(before).not.toBeNull();
     const { id: _id, push: _push, ...fields } = pushed;
     await call("update_routing_rule", {
       expected_rule_set_id: 4,
@@ -871,6 +869,16 @@ describe("live rule set change validation", () => {
       rule: fields,
     });
     expect((await listRoutingRules(env)).active.rules.at(-1)).toMatchObject({ push: null });
+    // push: false is no push: stored as NULL, so it is no change from the rule without it.
+    expect(
+      await rejected(
+        call("update_routing_rule", {
+          expected_rule_set_id: 5,
+          rule_id: "synthetic-secret",
+          rule: { ...fields, push: false },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_unchanged" });
     expect((await loadDispatchConfiguration(env))?.artifact.routing.configJson).not.toContain(
       "push",
     );

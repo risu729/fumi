@@ -278,6 +278,7 @@ describe("list_routing_rules", () => {
       category: "notice",
       urgent: false,
       label: "Alpha notice",
+      push: null,
       added_at: null,
       changed_at: null,
       compared_to_other: "changed",
