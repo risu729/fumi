@@ -141,8 +141,8 @@ A row, as the server function returns it:
   has `signIn` instead: up to three `candidates` (`url`, `host`, `label` `sign_in` or
   `neutral`, warning `words`, `offered`), the `crossDevice` word, the verified `domain`
   or null, `addressed` (false when the mail's To does not hold the address it was
-  delivered to), `checked` (false when fumi could not finish the DKIM check),
-  `expiresAt`, `stated` and `expired`.
+  delivered to), `checked` (false only for a row fumi's former DKIM check left
+  unfinished, before 2026-12-12), `expiresAt`, `stated` and `expired`.
 - **Sign-in link on a row** (`SignInLinkLine` in `web/sign-in-link.tsx`). A line of its
   own under the row's text, so neither the subject nor the preview loses width: the
   verified sender domain with a shield on the left, and on the right an Open link
@@ -888,12 +888,14 @@ offered both (15:19 UTC: "cloudflare信じたらいいんじゃないの"), and 
 in the MCP read results (15:33 UTC). No field is stored: `readMailAuth`
 (`src/mail-auth.ts`) reads the first 64 KiB of the original when the sender details or
 `read_email` (`full` and `metadata`, as `authentication`, beside the receipt's
-`envelope_from`) are read. It is shown, never trusted: no routing or owner decision
-reads it ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) rejected it as
-a gate, and [fumi's own DKIM check](dkim.md) serves owners). The [BIMI check](bimi.md)
-([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md)) reads the same field on
-arrival to decide whether a sender's logo shows (the logo in the client is not
-implemented yet); routing and owners still do not read it.
+`envelope_from`) are read. Since 2026-12-12 the same field, read the same way, also
+gives owners' `authenticatedDomain` and the list's sign-in links
+([sender authentication](dkim.md),
+[ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) amendment of
+2026-12-12), in place of fumi's own DKIM check; routing rules do not read it yet.
+The [BIMI check](bimi.md) ([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md))
+reads the same field on arrival to decide whether a sender's logo shows (the logo in the
+client is not implemented yet).
 
 - **Which field.** Cloudflare does not remove an `Authentication-Results` field a sender
   wrote, so the field is taken by position and fails closed: the original's first field
@@ -913,10 +915,11 @@ implemented yet); routing and owners still do not read it.
 - **What is kept.** The value is read as RFC 8601: folded lines joined, comments
   (nested, with `;` and `=` inside) dropped, quoted values unquoted. Only the `dkim`,
   `spf`, `dmarc` and `arc` results are kept, at most 16, each with its result word and
-  only these properties as lowercased domains: `header.d` (DKIM), the domain of
-  `smtp.mailfrom` and `smtp.helo` (SPF), `header.from` and `policy.dmarc` (DMARC). No
-  signature, selector or address is kept. The details leave out an SPF result of the
-  HELO name beside one of the envelope sender.
+  only these properties as lowercased domains: `header.d` and the domain of `header.i`
+  (DKIM; Cloudflare sometimes writes only `header.i`, and the details then show it), the
+  domain of `smtp.mailfrom` and `smtp.helo` (SPF), `header.from` and `policy.dmarc`
+  (DMARC). No signature, selector or address is kept. The details leave out an SPF
+  result of the HELO name beside one of the envelope sender.
 - **The sending server.** Once the field is found, Cloudflare's own `Received` (the
   first field) gives `server`. Live mail has it as
   `from <helo> (<address>) by cloudflare-email.net (cloudflare) id …` (seen on six live
@@ -951,25 +954,36 @@ the page's own HTML.
   the mail's body changes size), up to 20,000 px, past which the frame scrolls. The
   height is set by script, because the page's policy refuses inline `style` attributes
   in its HTML. The frame is inset by 20 px on every side, as the text is, so the mail is
-  no wider than the text and its lines start under the subject (owner, 2026-12-12
-  03:29 UTC: "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して",
-  HTML spans the full width; limit it as the text is). In the dark colour scheme the
-  page's script recolours the frame's document as mail apps do (owner, 2026-12-11
-  15:10 UTC: "htmlを先でいいか、
-  でも背景の色をテーマに揃えたい", HTML first, but the background should follow the
-  theme; `web/mail-dark.ts`). It reads each element's colours as the browser computed
-  them for the mail as written, all before writing any, then sets with `!important`:
-  each background lighter than a relative luminance of 0.4 made dark, keeping its hue
-  and transparency (white becomes `rgb(18 18 18)`, a yellow highlight a dark olive);
-  each text colour whose contrast with the background it ends up on is under 4.5:1 made
-  light, keeping its hue, when that reads better; light borders made dark and dark
-  borders under a contrast of 1.5:1 with their background made light. Dark backgrounds
-  (a brand's header) and text that reads well on them stay. Images, and an element drawn
-  on a picture (a gradient, or a background image that repeats or is sized to cover or
-  fit; not a small icon placed once) with everything in it, are left as written, its
-  text colour pinned so it does not take the lighter colour of its parent. The frame's
-  ground is the app's surface (`#111315`), and the frame stays hidden until it is
-  recoloured, so no white page flashes first, or for at most 2 s should the page's
+  no wider than the text and its lines start under the subject (owner, 2026-12-12 03:29
+  UTC: "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して", HTML spans
+  the full width; limit it as the text is). The mail never scrolls sideways in its frame
+  (owner, 2026-12-12 04:43 UTC: "html, width 100%というか、
+  横スクロールしなくてもいいようにして", fit the width so that no sideways scrolling is
+  needed; `web/mail-fit.ts`). When the mail has loaded, an element it keeps on one line
+  (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap. A mail
+  still wider than the frame, such as a 600 px newsletter table on a phone, is scaled
+  down to the frame's width with CSS `zoom` on its root, as mail apps do; the scale is
+  measured again whenever the frame or the mail changes size, at the next frame, with
+  the frame's own scroll bar hidden (it shows only for a mail taller than 20,000 px,
+  which is then also cut off at the right). What scaling cannot bring in, because it
+  grows with the frame or the window (a `width: 100%` box with padding beside it, also
+  in a body that scrolls by itself), is cut off at the frame's edge, and when nothing
+  else would stick out the mail is not scaled. In the dark colour scheme the page's
+  script recolours the frame's document as mail apps do (owner, 2026-12-11 15:10 UTC:
+  "htmlを先でいいか、でも背景の色をテーマに揃えたい", HTML first, but the background
+  should follow the theme; `web/mail-dark.ts`). It reads each element's colours as the
+  browser computed them for the mail as written, all before writing any, then sets with
+  `!important`: each background lighter than a relative luminance of 0.4 made dark,
+  keeping its hue and transparency (white becomes `rgb(18 18 18)`, a yellow highlight a
+  dark olive); each text colour whose contrast with the background it ends up on is
+  under 4.5:1 made light, keeping its hue, when that reads better; light borders made
+  dark and dark borders under a contrast of 1.5:1 with their background made light. Dark
+  backgrounds (a brand's header) and text that reads well on them stay. Images, and an
+  element drawn on a picture (a gradient, or a background image that repeats or is sized
+  to cover or fit; not a small icon placed once) with everything in it, are left as
+  written, its text colour pinned so it does not take the lighter colour of its parent.
+  The frame's ground is the app's surface (`#111315`), and the frame stays hidden until
+  it is recoloured, so no white page flashes first, or for at most 2 s should the page's
   script not run (`reveal` in `web/app.css`). A change of the system's scheme reloads
   the frame. In the light scheme the frame shows the mail as written on white.
 

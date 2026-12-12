@@ -56,8 +56,8 @@ Date: 2026-12-12
    1. Live mail received by Email Routing directly: not mail Gmail forwarded (Cloudflare
       judged Gmail's delivery) and not imported mail (no Cloudflare record).
    2. The raw header has exactly one `From` field with exactly one mailbox, read on the
-      raw bytes as [fumi's DKIM check](../dkim.md) reads it, not on the MIME parser's
-      result.
+      raw bytes as fumi's header reader ([`src/dkim.ts`](../dkim.md)) reads it, not on
+      the MIME parser's result.
    3. Cloudflare's `Authentication-Results` (the field fumi already finds by position)
       says `dmarc=pass` with `header.from` equal to that From domain, and has an aligned
       `dkim=pass` or `spf=pass` (`header.d` or the `smtp.mailfrom` domain under the From
@@ -121,7 +121,7 @@ Date: 2026-12-12
    not its rule against action words in paths, which refuses DigiCert's CRL
    (`…VerifiedMark…crl`); it allows `http` only for CRLs. At most five redirects, 10
    seconds, 64 KiB of PEM, 32 KiB of SVG and 1 MiB of CRL. The fetcher sends a
-   `User-Agent` naming fumi. DNS uses the DNS over HTTPS resolver of the DKIM check.
+   `User-Agent` naming fumi. DNS uses the DNS over HTTPS resolver in `src/dkim.ts`.
 4. **Showing it.** A 20 px logo, clipped to a rounded square, before the sender's name
    in the mail list, the search results, the mail page and the sender sheet, the same
    for every kind (owner: "小さくアイコン表示されるくらいでいい"). It is served from

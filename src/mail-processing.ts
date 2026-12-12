@@ -38,7 +38,7 @@ const previewRetry: WorkflowStepConfig = {
   retries: { limit: 2, delay: "5 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
-// A DKIM key lookup that failed is tried again for about two and a half minutes: a
+// A read of the mail that failed is tried again for about two and a half minutes: a
 // sign-in link is shown for minutes, and Cron does not build it later.
 const signInRetry: WorkflowStepConfig = {
   retries: { limit: 4, delay: "10 seconds", backoff: "exponential" },

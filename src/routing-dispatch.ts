@@ -24,7 +24,6 @@ import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { routingRpcOwnerBindings } from "./routing-rpc-owners.ts";
 import { closeScan, FULL_SCAN, openScan, requestFullScan } from "./scan-schedule.ts";
 import type { DispatchConfiguration, OfferField } from "./routing-dispatch-config.ts";
-import type { ResolveTxt } from "./dkim.ts";
 import { readSignInPart, routedOriginal, signInFields } from "./sign-in-offer.ts";
 import type { SignInSource } from "./sign-in-offer.ts";
 import { htmlToText } from "./html-text.ts";
@@ -89,8 +88,6 @@ export interface RoutingDispatchRuntime {
   now?: () => number;
   /** Waits before an owner retry; tests advance their clock instead. */
   sleep?: (ms: number) => Promise<void>;
-  /** DKIM key lookups for `authenticatedDomain`; DNS over HTTPS by default. */
-  resolveTxt?: ResolveTxt;
 }
 export interface RoutingDispatchEnvironment {
   MAIL_ARCHIVE: R2Bucket;
@@ -1049,7 +1046,6 @@ async function projectedInput(
   env: RoutingDispatchEnvironment,
   item: RoutingDispatchSource,
   fields: readonly OfferField[],
-  runtime: RoutingDispatchRuntime,
 ): Promise<Record<string, unknown> | null> {
   const input: Record<string, unknown> = {};
   for (const field of fields) {
@@ -1068,10 +1064,7 @@ async function projectedInput(
       authenticatedDomain: fields.includes("authenticatedDomain"),
     };
     const signIn = material
-      ? await signInFields(material, granted, {
-          ...(runtime.resolveTxt ? { resolveTxt: runtime.resolveTxt } : {}),
-          now: runtime.now?.() ?? Date.now(),
-        })
+      ? await signInFields(material, granted)
       : granted.signIn
         ? null
         : { authenticatedDomain: null };
@@ -1211,7 +1204,7 @@ function signInSource(
         complete: (text?.whole ?? true) && (html?.whole ?? true),
       };
     },
-    // Only the original whose SHA-256 the source fence checks is verified.
+    // Only the original whose SHA-256 the source fence checks is read.
     original: () => routedOriginal(env.MAIL_ARCHIVE, item.rawKey, item.rawSha256),
   };
 }
@@ -1424,7 +1417,7 @@ async function attempt(
   // good. The ingress pass checks its fields first and leaves such an owner to this pass.
   const projected = async () => {
     try {
-      return await projectedInput(env, item, fields, runtime);
+      return await projectedInput(env, item, fields);
     } catch (error) {
       if (!(error instanceof GrantUnavailableError) || lane === "action") throw error;
       if (item.basis !== "mime" && item.basis !== "sms") throw error;

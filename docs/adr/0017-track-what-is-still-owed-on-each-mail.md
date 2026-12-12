@@ -9,8 +9,8 @@ subagent against the code. Not implemented yet. Amends
 [ADR 0008](0008-owner-web-client-and-gmail-as-backup.md), which says fumi has no mailbox
 state; [ADR 0011](0011-verification-codes-in-the-web-client.md) decision 4 (push); and
 [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md), whose alternatives rejected
-Cloudflare's `Authentication-Results` as a gate (item 9 says why routing reads it while
-owners keep fumi's own DKIM check).
+Cloudflare's `Authentication-Results` as a gate (item 9 says why routing reads it; since
+the ADR 0014 amendment of 2026-12-12, owners read it too).
 
 Date: 2026-12-12
 
@@ -132,8 +132,13 @@ Date: 2026-12-12
    `d=mg.example.com` for `example.com`) and mail that passes DMARC by SPF alone, so
    many senders the rules name would get no domain from it. ADR 0014's remaining reason,
    that the result does not say whether `To` was signed, matters for owners that act on
-   a code for that address, not for a rule that decides by sender (agent). Every rule
-   that decides by sender names `authDomain`, because From can be forged. `channel`
+   a code for that address, not for a rule that decides by sender (agent).
+   *Amended on 2026-12-12 (owner, ADR 0014 amendment):* fumi's own DKIM check is gone;
+   owners' `authenticatedDomain` and sign-in links read the same Cloudflare field
+   ([sender authentication](../dkim.md)), and Gmail-relayed mail gets a domain when its
+   ARC set was sealed by Google (the owner trusts Google's ARC, 04:19 UTC). `authDomain`
+   should use the same function when it is implemented, so rules and owners agree. Every
+   rule that decides by sender names `authDomain`, because From can be forged. `channel`
    (`"mail"` or `"sms"`, already a rule input) must be named by any rule meant for SMS,
    so a mail rule cannot close an SMS by accident.
 
