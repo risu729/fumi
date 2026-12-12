@@ -192,6 +192,9 @@ Date: 2026-12-12
 16. Other mail: a rule may set `push: true` with any outcome, for example one personal
     sender's mail as `leave` with push (owner, 2026-12-11 17:18 UTC). The classifier
     sets push only for a security notice the owner may not have caused (agent).
+    *Amended on 2026-12-12 (owner, 11:10 UTC):* the classifier sets no push. Its
+    `security_alert` is always `notify` and urgent, so the Grok bot already warns the
+    owner; a push would repeat it.
 
 ### Order of the rules
 

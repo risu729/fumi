@@ -15,7 +15,7 @@ and pushes code mail to the owner's devices
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
 | Code expiry: read from the text, shown, hidden 12 hours later ([below](#expiry)) | implemented |
 | `code` on SMS rows and the SMS page | implemented, read from the text at each request |
-| Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way, and so do mail a rule with `push` decides and the classifier's security alerts (item 16) |
+| Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way, and so does mail a rule with `push` decides (item 16); the classifier's security alerts do not (owner, 2026-12-12) |
 | `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); Pateat's adopted manifest requests it in production since 2026-12-11 15:21 UTC |
 
 ## Extractor
@@ -196,7 +196,7 @@ D1 `mail_pushes` (migration `0046`).
   push of a code too, and nothing else in the Workflow waits for the push until its
   end.
 - **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code`,
-  `sign_in_link`, `rule` or `security_alert`, `created_at`) before sending, so a retry,
+  `sign_in_link` or `rule`, `created_at`) before sending, so a retry,
   a later round or a new processing attempt never pushes it again; then it records how
   many subscriptions it sent to (`devices`) and how many the push service accepted
   (`accepted`). A copy of the same message (the same Message-ID with the same code or
@@ -217,26 +217,9 @@ D1 `mail_pushes` (migration `0046`).
   message key then hashes the Message-ID, `subject` and the subject. A mail with no code
   or link reads the configuration only when the newest rule set has a rule with
   `push`.
-- **Security alerts.** A mail the classifier answered with the reason `security_alert`
-  pushes too, apart from its outcome. ADR 0017 item 16 says the classifier "sets push
-  only for a security notice the owner may not have caused". This reason is that notice
-  (owner, 2026-12-12 10:55 UTC): the policy keeps it for clear warnings such as access
-  the owner does not recognize, a password change or a lock, and leaves routine sign-in
-  notices out. The built-in prompt only says security alerts need urgent review, so
-  keeping routine notices out depends on the private policy text. No prompt or schema
-  change. The Workflow step `push-security-v1` runs once routing and the code and
-  sign-in link steps are done (a push before them would claim the mail without its
-  code), and outside routing, so the notification never waits for it. It reads the
-  classifier's newest stored answer for the mail's current extraction
-  (`routing_classifications`, `state` `complete`), so only mail that reached the
-  classifier pushes: no owner handled it and no rule decided it (a rule with the outcome
-  `unresolved` passes it on). An answer written after the step read the table, for
-  example by a classifier call that outlived routing's 45-second limit, pushes nothing.
-  At most 10 minutes old, once per mail (`reason` `security_alert`, or `code` /
-  `sign_in_link` when the mail has one, whichever step claims it first); SMS do not
-  push. The text is the code or link when the mail has one, otherwise the subject, kept
-  for an hour. A login notice a static rule decides never reaches the classifier: it
-  pushes only when that rule has `push`.
+- **No classifier push.** The classifier's `security_alert` does not push: it is
+  always `notify` and urgent, so the Grok bot already warns the owner (owner,
+  2026-12-12 11:10 UTC, amending ADR 0017 item 16).
 - **Notification.**
   `{"title":"sender@example.com","body":"Code 482 913","path":"/m/mail_<id>"}` for a
   code (the From address, at most 120 characters, and the code as the list displays
