@@ -12,6 +12,8 @@ state; [ADR 0011](0011-verification-codes-in-the-web-client.md) decision 4 (push
 [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md), whose alternatives rejected
 Cloudflare's `Authentication-Results` as a gate (item 9 says why routing reads it; since
 the ADR 0014 amendment of 2026-12-12, owners read it too).
+[ADR 0021](0021-flag-and-close-spam.md) adds the reason code `spam`, the `spam` flag on
+the routing decision and the `recipient` and `dmarc` rule inputs.
 
 Date: 2026-12-12
 

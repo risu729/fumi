@@ -64,6 +64,7 @@ code or evidence shows a better option.
 - [0018: Show BIMI logos that fumi verified itself, with or without a mark certificate](adr/0018-show-bimi-logos-verified-by-fumi.md)
 - [0019: Fetch mail images at receipt, clean once per opening, hold spam images](adr/0019-prefetch-remote-mail-images-at-receipt.md)
 - [0020: Routing rules and the classifier prompt in D1, edited live over MCP](adr/0020-live-routing-configuration-in-d1.md)
+- [0021: Flag spam, close it, and give rules and the classifier the signals](adr/0021-flag-and-close-spam.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR

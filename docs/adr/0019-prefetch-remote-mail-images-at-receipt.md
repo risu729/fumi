@@ -18,7 +18,8 @@ and are not confirmed by the owner. Implemented on 2026-12-12: decision 1 in
 added `src/mail-image-prefetch.ts`; the predicate answers true until routing stores the
 spam boolean, and nothing is fetched at receipt until then (amendment of 2026-12-12
 below). Amends
-[ADR 0016](0016-remote-mail-images-through-fumi.md).
+[ADR 0016](0016-remote-mail-images-through-fumi.md). The spam boolean is defined by
+[ADR 0021](0021-flag-and-close-spam.md) decisions 4 and 6.
 
 Date: 2026-12-12
 
