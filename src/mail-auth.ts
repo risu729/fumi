@@ -271,7 +271,15 @@ function cloudflareBlock(header: string, complete: boolean) {
   if (run.some((field) => field.cut) || (run.length === rest.length && !complete)) return null;
   const found = run.filter((field) => field.name === "authentication-results");
   if (found.length !== 1) return null;
-  return { received: received.value, value: found[0]!.value, last: run.at(-1) === found[0] };
+  // Cloudflare's spam score: exactly one field of digits only, or none.
+  const scores = run.filter((field) => field.name === "x-cf-spamh-score");
+  const score = scores.length === 1 && /^\d{1,3}$/.test(scores[0]!.value) ? scores[0]!.value : null;
+  return {
+    received: received.value,
+    value: found[0]!.value,
+    last: run.at(-1) === found[0],
+    spamScore: score === null ? null : Number(score),
+  };
 }
 
 /** Most results `cloudflareSenderResults` reads; a field with more gives none. */
@@ -282,16 +290,17 @@ const MAX_SENDER_RESULTS = 64;
  * {@link cloudflareAuth} reads it, for the sender check of `dkim.ts`. Unlike the display,
  * a field that ends Cloudflare's run is returned, with `last` set, and a field with more
  * than {@link MAX_SENDER_RESULTS} results gives null, so that results pushed past a cap
- * cannot hide.
+ * cannot hide. `spamScore` is `X-CF-SpamH-Score` when the run holds exactly one such
+ * field of digits only (ADR 0021).
  */
 export function cloudflareSenderResults(
   header: string,
   complete: boolean,
-): { results: MailAuthResult[]; last: boolean } | null {
+): { results: MailAuthResult[]; last: boolean; spamScore: number | null } | null {
   const block = cloudflareBlock(header, complete);
   if (!block) return null;
   const results = parseResults(block.value, MAX_SENDER_RESULTS);
-  return results && { results, last: block.last };
+  return results && { results, last: block.last, spamScore: block.spamScore };
 }
 
 /**

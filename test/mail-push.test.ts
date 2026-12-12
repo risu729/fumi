@@ -353,7 +353,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     const known = await mail("known-domain", { code });
     // As routing stored it for these bytes.
     await env.MAIL_CATALOG.prepare(
-      "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,checked_at) VALUES(?,?,?,0)",
+      "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES(?,?,?,'pass',0)",
     )
       .bind(known, sha256, "example.com")
       .run();

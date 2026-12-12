@@ -1279,6 +1279,96 @@ describe("durable routing dispatch in workerd", () => {
         .first(),
     ).toEqual({ state: "ignored", outcome: "leave" });
   });
+  it("gives rules the recipient from the receipt, empty for mail Gmail relayed back (ADR 0021 decision 2)", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [
+        {
+          id: "synthetic-recipient",
+          priority: 1,
+          match: 'recipient == "otp@example.invalid"',
+          outcome: "ignore",
+        },
+      ],
+      fallback: "leave",
+    });
+    await configure(config);
+    const delivered = await source(1);
+    const relayed = await source(2);
+    await env.MAIL_CATALOG.prepare(
+      `UPDATE archive_sources SET receipt_snapshot=json_set(receipt_snapshot,'$.schemaVersion',4,
+        '$.forward',json('{"status":"skipped","reason":"gmail_relay"}')) WHERE raw_key=?`,
+    )
+      .bind(relayed.rawKey)
+      .run();
+    const run = runtime({ "active-a": service().binding });
+    await repairRoutingDispatch(env, run);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    const job = (rawKey: string) =>
+      env.MAIL_CATALOG.prepare("SELECT rule_id,outcome FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(rawKey)
+        .first();
+    expect(await job(delivered.rawKey)).toEqual({
+      rule_id: "synthetic-recipient",
+      outcome: "ignore",
+    });
+    expect(await job(relayed.rawKey)).toMatchObject({ outcome: "leave" });
+    // Read from the receipt: no original was read for it.
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT count(*) AS n FROM routing_auth_domains").first("n"),
+    ).toBe(0);
+  });
+  it("gives rules dmarc, reading again a signals row written before it (ADR 0021 decision 2)", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [{ id: "synthetic-dmarc", priority: 1, match: 'dmarc != "pass"', outcome: "ignore" }],
+      fallback: "leave",
+    });
+    await configure(config);
+    const original = (dmarc: string) =>
+      [
+        "Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <me@example.net>; Sat, 12 Dec 2026 00:00:00 +0000",
+        `Authentication-Results: mx.cloudflare.net; dkim=none; ${dmarc} header.from=example.com; spf=none`,
+        "X-CF-SpamH-Score: 2",
+        "From: Example <no-reply@example.com>",
+        "To: me@example.net",
+        "Subject: Synthetic",
+        "",
+        "Body",
+        "",
+      ].join("\r\n");
+    const failing = await source(1, { raw: original("dmarc=fail") });
+    const passing = await source(2, { raw: original("dmarc=pass") });
+    // Written before migration 0053: no dmarc, so it is read again.
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,checked_at) VALUES(?,?,'',0)",
+    )
+      .bind(failing.rawKey, failing.sha)
+      .run();
+    const run = runtime({ "active-a": service().binding });
+    await repairRoutingDispatch(env, run);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    const job = (rawKey: string) =>
+      env.MAIL_CATALOG.prepare("SELECT rule_id,outcome FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(rawKey)
+        .first();
+    expect(await job(failing.rawKey)).toEqual({ rule_id: "synthetic-dmarc", outcome: "ignore" });
+    expect(await job(passing.rawKey)).toMatchObject({ outcome: "leave" });
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT raw_key,dmarc,spam_score FROM routing_auth_domains ORDER BY raw_key",
+        ).all()
+      ).results,
+    ).toEqual([
+      { raw_key: failing.rawKey, dmarc: "fail", spam_score: 2 },
+      { raw_key: passing.rawKey, dmarc: "pass", spam_score: 2 },
+    ]);
+  });
   it("gives rules the authDomain of Cloudflare's verdict, read once, and holds mail whose original is unreadable", async () => {
     // An owner of every one of these mails: an unreadable original holds only the rules.
     const config: Artifact = await withOwner(artifact());

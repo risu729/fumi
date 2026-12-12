@@ -20,9 +20,20 @@ type Field = v.InferOutput<typeof fieldSchema>;
  * What an ordinary rule may read (ADR 0017 item 9): the owner fields, and `authDomain`,
  * the From domain when Cloudflare's verdict at receipt authenticates it (the value owners
  * get as `authenticatedDomain`), else empty. A rule is evaluated for an SMS only when it
- * names `channel`, so a mail rule never decides an SMS by accident.
+ * names `channel`, so a mail rule never decides an SMS by accident. `recipient`, the
+ * address the mail was delivered to, and `dmarc`, Cloudflare's DMARC result word, are the
+ * spam signals of ADR 0021 decision 2 (empty when unknown).
  */
-const RULE_FIELDS = ["subject", "from", "to", "hasAttachments", "channel", "authDomain"] as const;
+const RULE_FIELDS = [
+  "subject",
+  "from",
+  "to",
+  "hasAttachments",
+  "channel",
+  "authDomain",
+  "recipient",
+  "dmarc",
+] as const;
 /**
  * What a push-only rule (no outcome, `push: true`) may read besides: `hasCode`, an
  * unexpired verification code the mail list shows, and `hasSignInLink`, the sign-in link
@@ -167,6 +178,10 @@ const metadataSchema = v.strictObject({
   channel: v.optional(v.picklist(["mail", "sms"]), "mail"),
   /** The authenticated From domain for rules (ADR 0017 item 9); empty when none. */
   authDomain: v.optional(v.string(), ""),
+  /** The delivered-to address, lowercase, and Cloudflare's DMARC result word (ADR 0021
+   * decision 1); empty when unknown. */
+  recipient: v.optional(v.string(), ""),
+  dmarc: v.optional(v.string(), ""),
   /** For push-only rules: only the push step supplies them. */
   hasCode: v.optional(v.boolean(), false),
   hasSignInLink: v.optional(v.boolean(), false),
@@ -183,6 +198,8 @@ const fieldTypes: Record<RuleField, ValueType> = {
   hasAttachments: "bool",
   channel: "string",
   authDomain: "string",
+  recipient: "string",
+  dmarc: "string",
   hasCode: "bool",
   hasSignInLink: "bool",
 };
@@ -247,6 +264,8 @@ function preflight(expression: string) {
         "hasAttachments",
         "channel",
         "authDomain",
+        "recipient",
+        "dmarc",
         "hasCode",
         "hasSignInLink",
         "true",
@@ -343,6 +362,8 @@ function compilePredicate(
         hasAttachments: CelScalar.BOOL,
         channel: CelScalar.STRING,
         authDomain: CelScalar.STRING,
+        recipient: CelScalar.STRING,
+        dmarc: CelScalar.STRING,
         hasCode: CelScalar.BOOL,
         hasSignInLink: CelScalar.BOOL,
       },
@@ -396,8 +417,9 @@ export interface ShadowRouter {
   configurationSha256: string;
   /** The adoptions in configuration order, as the router reads them. */
   adoptions: readonly RoutingAdoption[];
-  /** Whether any rule names `authDomain`, so a reader must supply it. */
-  readsAuthDomain: boolean;
+  /** Whether any rule names `authDomain` or `dmarc`, so a reader must read the
+   * original's signals (`routingSignals`) and supply them. */
+  readsSignals: boolean;
   evaluate(metadata: unknown, provenance: "live" | "historical"): ShadowDecision;
 }
 
@@ -530,7 +552,7 @@ export async function compileShadowRouter(
     return Object.freeze({
       configurationSha256,
       adoptions: Object.freeze(adoptions.map((adoption) => Object.freeze(adoption))),
-      readsAuthDomain: ruleFields.has("authDomain"),
+      readsSignals: ruleFields.has("authDomain") || ruleFields.has("dmarc"),
       evaluate(metadata: unknown, provenance: "live" | "historical"): ShadowDecision {
         const decision: ShadowDecision = {
           version: ROUTING_VERSION,
@@ -550,6 +572,8 @@ export async function compileShadowRouter(
             parsed.output.from,
             parsed.output.to,
             parsed.output.authDomain,
+            parsed.output.recipient,
+            parsed.output.dmarc,
           ].some(
             (value) =>
               value.length > ROUTING_LIMITS.fieldBytes ||

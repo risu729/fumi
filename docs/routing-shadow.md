@@ -62,8 +62,9 @@ types itself, and uses Buf's reusable evaluation plan. This does not claim suppo
 for the full CEL specification or for arbitrary upstream CEL programs.
 
 Supported inputs are flat `subject`, `from`, `to` strings and `hasAttachments` boolean;
-owners may also read `channel`, and ordinary rules `channel` and `authDomain`. All but
-`authDomain` describe normalized message metadata, not verified sender identity. A
+owners may also read `channel`, and ordinary rules `channel`, `authDomain`, `recipient`
+and `dmarc`. All but `authDomain` and `dmarc` describe normalized message metadata, not
+verified sender identity. A
 subject or address match cannot establish an active OTP request or authorize an action.
 `authDomain` is the From domain when Cloudflare's verdict at receipt authenticates it,
 the same value owners get as `authenticatedDomain` ([sender authentication](dkim.md)),
@@ -74,6 +75,18 @@ from the original's header only when a rule names it, keeps it in
 (`auth_domain_unavailable`) when the original cannot be read. A rule that decides by
 sender should name `authDomain`, because `from` can be forged. A rule is evaluated for
 an SMS only when it names `channel`.
+
+The spam signals of [ADR 0021](adr/0021-flag-and-close-spam.md) (decisions 1 and 2):
+`recipient` is the address the mail was delivered to, lowercase, from the receipt tied
+to the original's bytes (the envelope recipient); it is empty for mail Gmail relayed
+back, whose envelope recipient is fumi's own, for an SMS and without a trusted receipt.
+`dmarc` is the result word of Cloudflare's single `dmarc` result (`pass`, `fail`,
+`none`, ...), empty when there is none or more than one, or when Cloudflare's field ends
+its run of fields (a sender's folded text could join it). A sender can therefore make
+`dmarc` empty, never `pass`: a rule should test `dmarc == "pass"` or `dmarc != "pass"`,
+not `dmarc == "fail"`. `dmarc` is read and kept with
+`authDomain` (migration 0053 adds `dmarc` and `spam_score` to `routing_auth_domains`; a
+row written before them is read again), so a rule naming either reads the original.
 No body, attachment bytes, headers, object references, secrets, tools or host
 functions are exposed. Owner activations contain only explicitly granted fields.
 
@@ -204,15 +217,14 @@ rule match counts as `default_matches`. Under `not_evaluated`, `processing_faile
 counts mail whose `mime-v1` processing job failed without a complete current extraction
 (dispatch notifies it as a failure, never by a rule), `extraction_pending` other mail
 with no complete extraction of its current bytes yet, `auth_domain_unread` mail whose
-`authDomain` is not stored yet (counted only when a rule names `authDomain`; it is read
-from `routing_auth_domains`, and each call reads and stores up to 50 missing ones from
-their originals, five at a time, since mail decided before such a rule is not routed
-again), and
-`invalid_metadata` or `evaluation_error` stored metadata the router refuses (dispatch
-holds such mail).
-Classifier outcomes come from `routing_classifications.result_json`, grouped by state,
-outcome, category and evidence code, one row per message and policy. Dispatch states
-come from `routing_dispatch_jobs` and the outbox lanes.
+`authDomain` and `dmarc` are not stored yet (counted only when a rule names one; they
+are read from `routing_auth_domains`, and each call reads and stores up to 50 missing
+ones from their originals, five at a time, since mail decided before such a rule is not
+routed again), and `invalid_metadata` or `evaluation_error` stored metadata the router
+refuses (dispatch holds such mail). Classifier outcomes come from
+`routing_classifications.result_json`, grouped by state, outcome, category and evidence
+code, one row per message and policy. Dispatch states come from `routing_dispatch_jobs`
+and the outbox lanes.
 
 Bounds. Raw keys are `ingest/<UTC receipt day>/<id>/raw.eml` for live and imported mail,
 and every table read here has a primary-key or unique index that starts with `raw_key`.

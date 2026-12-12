@@ -1,0 +1,117 @@
+# ADR 0021: Flag spam, close it, and give rules and the classifier the signals
+
+Status: accepted by the owner on 2026-12-12 (the request below). Decisions 1 to 3's
+signals (`recipient`, `dmarc`, `spamScore`, `fumiChecks`) are implemented; the spam
+flag, reason code, switch and image hold (decisions 2 to 6's `spam`) are not yet.
+Amends [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) (a new reason code
+and a flag on the routing decision) and
+[ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) (decision 5's spam boolean is
+this flag).
+
+Date: 2026-12-12
+
+## Context
+
+On 2026-12-12 at 04:11 UTC the owner asked: "スパムスコアとかA-Rとか他も判定に有用なメタ
+データをowner, rule,
+haikuに送るようにして、ruleで弾くか、プロンプトでそこを見てスパム判定
+をするように(toがfromとあってない、例えばpovoに関係ないメール届くとか、npmには実際届いてる
+し)みたいな感じで書いておいて。スパムはignoreして、スパム判定(bool)を新たにつける。"
+("Send the spam score, Authentication-Results and other useful metadata to owners, rules
+and Haiku, so that a rule drops spam or the prompt judges it from them (a To that does
+not fit the From, such as mail unrelated to povo reaching the povo address; npm's
+address really gets some). Ignore spam, and add a new spam boolean.") At 04:51 UTC, on
+the remote image proposal: mail treated as spam must not load remote images by itself,
+neither at receipt nor in the viewer, until the owner presses a button
+([ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) decision 5).
+
+Measured over 2,638 live mails of 2026-11-11 to 2026-12-11 (2026-12-12):
+
+- Cloudflare's `X-CF-SpamH-Score` is 0 to 4 and does not tell spam from wanted mail
+  (sign-in codes scored 3, phishing 1); 45 mails lack it.
+- DMARC: pass 2,595, fail 18, none 25. The 43 non-passes are mostly wanted mail (human
+  replies through forwarding, small senders).
+- The useful signal is the address: the owner gives every service its own address, and
+  spam reaches an address from a sender with no link to that service (sales mail to a
+  package registry's address, a fake document notice to a generic one). Many genuine
+  platforms also send for a service from their own domain (payment, support, recruiting
+  platforms), so the mismatch needs judgement, not a fixed rule.
+
+[ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) gave routing four outcomes,
+the `authDomain` rule input (Cloudflare's verdict, the value owners get as
+`authenticatedDomain`, [sender authentication](../dkim.md)), sender notes, and a
+classifier `ignore` only where an authenticated sender's note allows it.
+
+## Decision
+
+1. **Signals, computed once per live mail and the same everywhere** (agent):
+   - `recipient`: the address the mail was delivered to, lowercase (the envelope
+     recipient). Empty for mail Gmail relayed back, whose envelope recipient is fumi's
+     own, and for an SMS.
+   - `dmarc`: the result word of Cloudflare's single `dmarc` result (`pass`, `fail`,
+     `none`, ...), read by position as `authDomain` is; empty when there is none.
+   - `spamScore`: `X-CF-SpamH-Score` when exactly one such field is in Cloudflare's run
+     and it is digits only; else absent.
+
+   `dmarc` and `spamScore` are read with `authDomain` from the original's header and
+   kept beside it (`routing_auth_domains`). `recipient` comes from the receipt.
+
+2. **Rules** read `recipient` and `dmarc` as strings, like `authDomain` (the CEL subset
+   has no numbers, so `spamScore` stays out of rules). A rule may set `spam: true`, only
+   with the outcome `ignore`.
+
+3. **The classifier** gets a `fumiChecks` object beside `untrustedMail`:
+   `{ recipient, authDomain, dmarc, spamScore }`, all fumi's own readings, never the
+   mail's. Its output gains the built-in reason code `spam` (answered with `ignore`).
+   The prompt's spam paragraph (owner's policy, written over MCP) explains the address
+   rule.
+
+4. **The spam flag.** fumi stores a boolean `spam` on the routing decision
+   (`routing_dispatch_jobs.spam`): 1 when a rule with `spam: true` decided, or the
+   classifier answered reason code `spam`; 0 for any other decision; NULL while
+   undecided and for decisions made before the flag. MCP `routing_outcome.spam`, the
+   web client's outcome line ("Spam") and search (`is:spam`, `-is:spam`) show it.
+
+5. **What spam closes.** A spam answer is `ignore` (state `done`) only while the
+   policy's new switch `allowSpamIgnore` is on; off, it is `leave` with the flag. The
+   switch starts off and is turned on after the batch check (decision 7). What spam
+   never closes, whatever the switch: an answer that is also a security alert or urgent
+   (those notify: a phishing "security alert" then notifies, the safe error), an answer
+   under the policy's minimum confidence (`leave`, flagged), and an SMS (`leave`,
+   flagged; ADR 0017 item 12). Owners, rules that decide first, and the code and
+   sign-in-link push are not affected.
+
+6. **Remote images** ([ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md)
+   decision 5): `mayLoadRemoteImages` answers no for a live mail whose decision has
+   `spam` 1 or that routing has not decided yet, and yes for imported mail and a
+   decided live mail with `spam` 0 or NULL. Receipt-time fetching turns on with it.
+
+7. **Batch check before the switch.** The prompt with the spam paragraph runs over the
+   period's live mail with Message Batches; every `spam` answer is listed for the owner.
+   The live policy gets the paragraph after that list shows no wanted mail, and
+   `allowSpamIgnore` is turned on when the owner agrees.
+
+## Consequences
+
+- The first classification of a mail no rule read costs one R2 header read and one D1
+  write for its signals (rows written before them are read once more); later reads
+  are one D1 row. Rules read the original only when they name `authDomain` or `dmarc`.
+- A sender can make `dmarc` empty (never `pass`), and can write `spamScore` when
+  Cloudflare wrote none; both are hints, documented as such.
+- Genuine mail carrying third-party text (GitHub comments, support replies) can push
+  the classifier to `spam`. The batch check, the switch, and the flag shown in search
+  (`is:spam`) keep that visible and reversible: a wrongly closed mail is reopened with
+  `set_mail_state`.
+- A live mail shows no remote images until routing decides it, usually within a minute.
+
+## Alternatives
+
+- **A fixed rule per address**
+  (`recipient == "service@example.com" && authDomain != "service.example"`). Kept
+  possible (decision 2), but too many genuine platforms send for a service.
+- **Use `X-CF-SpamH-Score` as the gate.** It does not discriminate (Context).
+- **Send the signals to owners too** (`spamSignals` offer field), as the owner's words
+  list. Deferred (agent): the two owners act only on codes and login notices and would
+  not read it; it is one offer field to add when an owner needs it.
+- **Close spam from the first day.** The switch costs one policy write and lets the
+  owner see the answers first.
