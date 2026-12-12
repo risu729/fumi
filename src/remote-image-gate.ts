@@ -18,3 +18,20 @@ export async function mayLoadRemoteImages(
 ): Promise<boolean> {
   return true;
 }
+
+/**
+ * True when the receipt Workflow may fetch the mail's remote images before anyone opens
+ * it (ADR 0019 decision 2). Unlike `mayLoadRemoteImages` this fails closed: until routing
+ * stores the spam boolean nothing is fetched at receipt, since fetching spam's images
+ * would tell its sender the address is live (owner, 2026-12-12 04:51 UTC: "DO NOT open
+ * images for them"). Set `SPAM_BOOLEAN_READY` with the change that wires the boolean.
+ */
+export async function mayFetchAtReceipt(
+  env: MailReadEnvironment,
+  mailId: string,
+): Promise<boolean> {
+  return SPAM_BOOLEAN_READY && mayLoadRemoteImages(env, mailId);
+}
+
+/** Whether `mayLoadRemoteImages` answers from the spam boolean yet. */
+export const SPAM_BOOLEAN_READY: boolean = false;

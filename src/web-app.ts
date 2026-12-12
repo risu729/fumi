@@ -16,7 +16,9 @@ import {
   MAIL_IMAGE_ROUTE,
   MAIL_INLINE_ROUTE,
   remoteImageResponse,
+  storedImageResponse,
 } from "./mail-image.ts";
+import { receiptImage } from "./mail-image-prefetch.ts";
 import {
   attachmentResponse,
   downloadName,
@@ -184,8 +186,9 @@ async function mailImage(
 ): Promise<Response> {
   imageRequest(request, principal);
   // Read on every request: a mail that is no longer readable serves nothing.
-  const htmlKey = await readMailHtmlKey(env, principal, id);
-  if (htmlKey === null) throw new HttpError(404, "not_found");
+  const read = await readMailHtmlKey(env, principal, id);
+  if (read === null) throw new HttpError(404, "not_found");
+  const { htmlKey, rawKey } = read;
   const url = new URL(request.url);
   // A mail treated as spam loads an image only from a frame the owner asked to show, whose
   // paths say so (ADR 0019 decision 5); its held frame's policy refuses every other one.
@@ -206,6 +209,15 @@ async function mailImage(
   });
   const address = images.get(key);
   if (address === undefined) throw new HttpError(404, "not_found");
+  // Fetched at receipt (ADR 0019): served from R2, and a failed one is not asked again.
+  const receipt = await receiptImage(env, rawKey, key);
+  if (receipt.kind === "stored") {
+    const stored = storedImageResponse(receipt.bytes, request.method === "HEAD");
+    // Stored bytes that no longer pass as an image are not fetched again either.
+    if (stored === null) throw new HttpError(502, "image_unavailable");
+    return stored;
+  }
+  if (receipt.kind === "failed") throw new HttpError(502, "image_unavailable");
   return remoteImageResponse(address, request.method === "HEAD");
 }
 
