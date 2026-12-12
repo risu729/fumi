@@ -529,6 +529,14 @@ describe("routing_rule_usage", () => {
       unmatched_covers_window: true,
       unmatched_rule_ids: ["synthetic-beta", "synthetic-stale"],
     });
+    // A failed job whose retry completed the extraction is evaluated as usual.
+    const recovered = await source(day(3), "beta recovered");
+    await processingJob(recovered.rawKey, "failed").run();
+    expect((await usage()).evaluation).toMatchObject({
+      scanned: 3,
+      not_evaluated: [{ reason: "processing_failed", count: 1 }],
+      unmatched_rule_ids: ["synthetic-stale"],
+    });
   });
 
   it("evaluates the requested rule set, newest or older, on the same mail", async () => {
