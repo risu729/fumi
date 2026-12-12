@@ -392,6 +392,22 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect((await push(failed)).status).toBe("pushed");
   });
 
+  it("waits under an ignore rule while a failing owner could still let a push-only rule through", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const failing = await mail("noise-failing", { code, subject: "Noise 確認" });
+    expect(await push(failing)).toEqual({ status: "owner_pending" });
+    await ownerLane(failing, "dead");
+    expect((await push(failing)).status).toBe("pushed");
+    // Still unanswered after the last wait: the ignore rule decides, so no push.
+    const silent = await mail("noise-silent", { code, subject: "Noise 確認" });
+    expect(await push(silent, { final: true })).toEqual({ status: "none" });
+    // Nothing could push it: no wait.
+    const plain = await mail("noise-plain", { subject: "Noise 確認" });
+    expect(await push(plain)).toEqual({ status: "none" });
+    expect(fetched).toHaveBeenCalledTimes(1);
+  });
+
   it("reads lanes as routing does: revoked is offered again, accepted settles", async () => {
     const fetched = pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };

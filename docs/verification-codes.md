@@ -184,21 +184,23 @@ amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 
 - **Routing.** The step reads the owner lanes routing has written and evaluates the
   current rule set for the mail itself, in routing's order: an owner lane that answered
   `handled` (or `accepted`; under any configuration, at ingress too) stops the push; an
-  exclusive owner of the mail that has not answered yet (no lane, or `ready`,
-  `sending`, `retry`, `uncertain` or `revoked`, which routing offers again) makes the
-  step wait (3, 5, 10, 15 and 30 seconds) and ask again, and after the last wait the
-  rules decide as if no owner held it; so does an offer still in flight to an owner the
-  configuration no longer names; an owner that answered `not_applicable` passes the
-  mail on; an owner that failed (`rejected` or `dead`, a candidate or not) is notified
-  instead of the rule, so only a matching push-only rule pushes, whatever the deciding
-  rule says. Otherwise the deciding rule's `push`, or a matching push-only rule unless
-  `ignore` without `push` decided the mail, pushes. The classifier is never consulted or
-  waited for. Dispatch switched off routes nothing, so no owner holds the mail and the
-  rules still decide; a configuration or authenticated domain that cannot be read
-  pushes nothing. Push never changes the mail's state. The step starts only once the
-  sign-in-link step has ended, so a link step that keeps failing (up to about two and a
-  half minutes of retries) delays the push of a code too, and nothing else in the
-  Workflow waits for the push until its end.
+  exclusive owner of the mail that has not answered yet (no lane, or `ready`, `sending`,
+  `retry`, `uncertain` or `revoked`, which routing offers again) makes the step wait (3,
+  5, 10, 15 and 30 seconds) and ask again while a rule could still push (a matching
+  push-only rule counts even under `ignore`, since a failed owner would let it through),
+  and after the last wait the rules decide as if no owner held it; so does an offer
+  still in flight to an owner the configuration no longer names; an owner that answered
+  `not_applicable` passes the mail on; an owner that failed (`rejected` or `dead`, a
+  candidate or not) is notified instead of the rule, so only a matching push-only rule
+  pushes, whatever the deciding rule says. Otherwise the deciding rule's `push`, or a
+  matching push-only rule unless `ignore` without `push` decided the mail, pushes. The
+  classifier is never consulted or waited for. Dispatch switched off routes nothing, so
+  no owner holds the mail and the rules still decide; a configuration, metadata or
+  authenticated domain that cannot be read or evaluated pushes nothing. Push never
+  changes the mail's state. The step starts only once the sign-in-link step has ended,
+  so a link step that keeps failing (up to about two and a half minutes of retries)
+  delays the push of a code too, and nothing else in the Workflow waits for the push
+  until its end.
 - **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code`,
   `sign_in_link` or `rule`, `created_at`) before sending, so a retry,
   a later round or a new processing attempt never pushes it again; then it records how
@@ -213,8 +215,9 @@ amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 
   ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)) pushes the new mail
   it decides, with any outcome, `ignore` included, under the same steps, owner order,
   10-minute window and once-per-mail record (`reason` `rule`, or `code` / `sign_in_link`
-  when the mail has one). An owner that handled the mail, or failed (so routing notifies
-  the failure, not the rule), stops it. The text carries the code or link when the mail
+  when the mail has one). An owner that handled the mail stops it; one that failed (so
+  routing notifies the failure, not the rule) stops the deciding rule's push, but a
+  matching push-only rule still pushes. The text carries the code or link when the mail
   has one, with its lifetime as below; otherwise the subject (whitespace collapsed,
   control, direction and invisible characters removed, at most 120 characters,
   `(no subject)` when empty), kept by the push service for an hour. The message key then
