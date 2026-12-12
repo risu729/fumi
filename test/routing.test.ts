@@ -157,6 +157,70 @@ describe("bounded shadow CEL routing in workerd", () => {
       (await adopted({}, { inputFields: ["subject"], match: 'authDomain == "x"' })).router(),
     ).rejects.toBeInstanceOf(RoutingConfigError);
   });
+  it("pushes for push-only rules without letting them decide the outcome", async () => {
+    const config = {
+      ...baseConfig,
+      rules: [
+        // Push only: first, but the next rule still decides.
+        { id: "code-push", priority: 1, match: "hasCode || hasSignInLink", push: true },
+        { id: "noise", priority: 2, match: 'from == "noise@example.invalid"', outcome: "ignore" },
+        {
+          id: "noise-pushed",
+          priority: 3,
+          match: 'from == "loud@example.invalid"',
+          outcome: "ignore",
+          push: true,
+        },
+        { id: "kept", priority: 4, match: 'subject.contains("kept")', outcome: "leave" },
+      ],
+    };
+    const router = await compileShadowRouter(JSON.stringify(config), []);
+    const plain = { ...mail, subject: "kept" };
+    expect(router.evaluate({ ...plain, hasCode: true }, "live").fallback).toEqual({
+      outcome: "leave",
+      ruleId: "kept",
+      push: true,
+    });
+    expect(router.evaluate({ ...plain, hasSignInLink: true }, "live").fallback.push).toBe(true);
+    // Routing has neither input: the push-only rule does not match and decides nothing.
+    expect(router.evaluate(plain, "live").fallback).toEqual({ outcome: "leave", ruleId: "kept" });
+    // No rule decides: the fallback, still pushed.
+    expect(router.evaluate({ ...mail, hasCode: true }, "live").fallback).toEqual({
+      outcome: "unresolved",
+      ruleId: null,
+      push: true,
+    });
+    // An ignore rule without push stops it; one with push pushes.
+    expect(
+      router.evaluate({ ...mail, from: "noise@example.invalid", hasCode: true }, "live").fallback,
+    ).toEqual({ outcome: "ignore", ruleId: "noise" });
+    expect(router.evaluate({ ...mail, from: "loud@example.invalid" }, "live").fallback).toEqual({
+      outcome: "ignore",
+      ruleId: "noise-pushed",
+      push: true,
+    });
+    // Never for an SMS.
+    expect(
+      router.evaluate({ ...mail, channel: "sms", hasCode: true }, "live").fallback.push,
+    ).toBeUndefined();
+    // A rule without an outcome must push and say nothing else; only it reads the inputs.
+    const refused = [
+      [{ id: "bare", priority: 1, match: "hasCode" }],
+      [{ id: "bare", priority: 1, match: "hasCode", push: false }],
+      [{ id: "bare", priority: 1, match: "hasCode", push: true, urgent: true }],
+      [{ id: "bare", priority: 1, match: "hasCode", outcome: "leave" }],
+      [{ id: "bare", priority: 1, match: "hasSignInLink", outcome: "notify", push: true }],
+    ];
+    await Promise.all(
+      refused.map((rules) =>
+        expect(
+          compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []),
+        ).rejects.toBeInstanceOf(RoutingConfigError),
+      ),
+    );
+    expect(isValidRoutingRuleMatch("hasCode")).toBe(false);
+    expect(isValidRoutingRuleMatch("hasCode && !hasSignInLink", true)).toBe(true);
+  });
   it("reads a legacy review rule as notify and supports explicit generic categories and urgency", async () => {
     const legacy = await compileShadowRouter(JSON.stringify(baseConfig), []);
     expect(legacy.evaluate(mail, "live").fallback).toEqual({

@@ -16,7 +16,8 @@ export interface StoredRule {
   id: string;
   priority: number;
   match: string;
-  outcome: Outcome;
+  /** None for a push-only rule (ADR 0017 item 16). */
+  outcome?: Outcome;
   category?: string;
   urgent?: boolean;
   label?: string;
@@ -85,7 +86,8 @@ interface RuleRow {
   rule_id: string;
   priority: number;
   match: string;
-  outcome: Outcome;
+  /** NULL for a push-only rule (migration 0049). */
+  outcome: Outcome | null;
   category: string | null;
   urgent: number | null;
   label: string | null;
@@ -180,7 +182,7 @@ export async function readRuleSet(
       id: rule.rule_id,
       priority: rule.priority,
       match: rule.match,
-      outcome: rule.outcome,
+      ...(rule.outcome !== null ? { outcome: rule.outcome } : {}),
       ...(rule.category !== null ? { category: rule.category } : {}),
       ...(rule.urgent !== null ? { urgent: rule.urgent === 1 } : {}),
       ...(rule.label !== null ? { label: rule.label } : {}),
@@ -238,7 +240,7 @@ export function artifactJson(set: StoredRuleSet): string {
       id: rule.id,
       priority: rule.priority,
       match: rule.match,
-      outcome: rule.outcome,
+      ...(rule.outcome !== undefined ? { outcome: rule.outcome } : {}),
       ...(rule.category !== undefined ? { category: rule.category } : {}),
       ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
       ...(rule.label !== undefined ? { label: rule.label } : {}),
@@ -296,7 +298,7 @@ export function ruleSetFromArtifact(
       id: rule.id,
       priority: rule.priority,
       match: rule.match,
-      outcome: rule.outcome,
+      ...(rule.outcome !== undefined ? { outcome: rule.outcome } : {}),
       ...(rule.category !== undefined ? { category: rule.category } : {}),
       ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
       ...(rule.label !== undefined ? { label: rule.label } : {}),
@@ -380,7 +382,7 @@ export function ruleSetStatements(
           rule.id,
           rule.priority,
           rule.match,
-          rule.outcome,
+          rule.outcome ?? null,
           rule.category ?? null,
           rule.urgent === undefined ? null : rule.urgent ? 1 : 0,
           rule.label ?? null,

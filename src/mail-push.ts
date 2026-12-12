@@ -141,6 +141,8 @@ async function routingGate(
   env: MailPushEnvironment,
   rawKey: string,
   load: () => Promise<GateConfiguration | null>,
+  /** What push-only rules may read besides routing's inputs (ADR 0017 item 16). */
+  pushInputs: { hasCode: boolean; hasSignInLink: boolean },
 ): Promise<Gate> {
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const { results: lanes } = await db
@@ -175,7 +177,7 @@ async function routingGate(
     return { status: "push", rulePush: false };
   }
   if (!metadata) return { status: "push", rulePush: false };
-  const decision = config.router.evaluate(metadata, "live");
+  const decision = config.router.evaluate({ ...metadata, ...pushInputs }, "live");
   if (decision.status !== "shadow") return { status: "push", rulePush: false };
   const rulePush = decision.fallback.push === true;
   for (const candidate of decision.candidates) {
@@ -232,6 +234,7 @@ export async function pushMail(
     env,
     rawKey,
     options.configuration ?? (() => loadDispatchConfiguration(env)),
+    { hasCode: pushCode !== null, hasSignInLink: pushLink !== null },
   );
   if (gate.status === "owner_handled") return { status: "owner_handled" };
   if (!pushCode && !pushLink && !gate.rulePush) return { status: "none" };

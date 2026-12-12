@@ -43,7 +43,7 @@ function stored(rule: RoutingRule, addedAt: number | null, changedAt: number | n
     id: rule.id,
     priority: rule.priority,
     match: rule.match,
-    outcome: rule.outcome,
+    ...(rule.outcome !== undefined ? { outcome: rule.outcome } : {}),
     ...(rule.category !== undefined ? { category: rule.category } : {}),
     ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
     ...(rule.label !== undefined ? { label: rule.label } : {}),

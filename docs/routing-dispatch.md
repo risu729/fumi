@@ -268,8 +268,8 @@ than one column, unlike the ADR's sketch.
   `destination_timeout_ms`). `routing_destination_fields` keeps the destination's
   `offerFields` in order.
 - `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
-  `outcome`, `category`, `urgent`, `label`, `push` (migration 0047), `added_at`,
-  `changed_at`), and
+  `outcome` (NULL for a push-only rule, migration 0050), `category`, `urgent`, `label`,
+  `push` (migration 0047), `added_at`, `changed_at`), and
   `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`, `ref`,
   `priority`, `enabled`, `manifest_json`).
 - The tables check structure only. The decision-relevant values (outcomes, fallback,
@@ -305,8 +305,8 @@ change is a new rule set whose principal and time are kept.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`), optional `category`, `urgent`, `label` and `push` |
-| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label` and `push` of `rule_id`; omitted `category`, `urgent`, `label` and `push` are removed |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`; left out for a push-only rule), optional `category`, `urgent`, `label` and `push` |
+| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label` and `push` of `rule_id`; omitted `category`, `urgent`, `label` and `push` are removed; an omitted `outcome` makes it push-only |
 | `retire_routing_rule` | Remove `rule_id` |
 | `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, destination, cutoff, `enabled` and generation stay |
 | `update_routing_settings` | Change `enabled`, `fallback` (one of the rule outcomes) or `notify_received_after`; omitted fields stay |
@@ -319,8 +319,8 @@ change is a new rule set whose principal and time are kept.
   including against the manifest pass.
 - **Validation.** The whole next set is built from the newest rows plus the change and
   checked with the dispatch loader (at most 32 rules, the bounded CEL subset over
-  `subject`, `from`, `to`, `hasAttachments`, `channel` and `authDomain`, labels as
-  below). Errors are
+  `subject`, `from`, `to`, `hasAttachments`, `channel` and `authDomain`, plus
+  `hasCode` and `hasSignInLink` in a push-only rule, labels as below). Errors are
   `{"error": {"code", "path"}}` with an input key path such as `rule.match`, never a
   value; for a key the caller added, the path stops at the parent.
 - **Taking effect.** After the insert the tool runs the observation step of a dispatch
@@ -368,6 +368,19 @@ change is a new rule set whose principal and time are kept.
   than this field reads that rule set with another hash (dispatch reports `stale`) and
   drops `push` from any rule set it writes: roll the Worker back no further than this
   change while such a rule exists, or remove `push` first.
+- **Push-only rules.** A rule without `outcome` and with `push: true` decides nothing:
+  the first matching rule with an outcome decides, or the fallback. It pushes the new
+  mail it matches unless an `ignore` rule without `push` decided it (owner, 2026-12-12
+  11:20 UTC; ADR 0017 item 15 as amended). Only a push-only rule may read `hasCode`, an
+  unexpired verification code the mail list shows, and `hasSignInLink`, the sign-in
+  link the mail list shows ([verification codes: push](verification-codes.md#push)).
+  The push step supplies both; routing reads them as `false`, so they never change an
+  outcome. A push-only rule is never evaluated for an SMS. Without `push: true`, a rule
+  without an outcome is refused (`rule_outcome_required`); with `category` or `urgent`
+  the set is refused. `list_routing_rules` shows its `outcome` as null, and
+  `routing_rule_usage` never counts it as deciding a mail. A Worker older than
+  migration 0050 refuses a rule set that holds one: roll back no further while one is
+  stored.
 
 | Code | Meaning |
 | --- | --- |

@@ -167,7 +167,8 @@ function publicRuleSet(set: RuleSet) {
       id: rule.id,
       priority: rule.priority,
       match: rule.match,
-      outcome: outcomeName(rule.outcome),
+      // null for a push-only rule (ADR 0017 item 16).
+      outcome: rule.outcome === undefined ? null : outcomeName(rule.outcome),
       category: rule.category ?? null,
       urgent: rule.urgent ?? null,
       label: rule.label ?? null,
