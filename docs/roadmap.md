@@ -565,8 +565,8 @@ is Android and verification codes arrive by Web Push.
       2026-12-12 04:11 and 04:29 UTC): check each new live mail's BIMI record, mark
       certificate (VMC or CMC) and logo on arrival, logos without a certificate too, a
       20 px logo before the sender in the list, search, mail page and sender sheet, the
-      verification details under "How it arrived", and `bimi` in `read_email`. Mail
-      received before the change is not checked unless the owner approves it.
+      verification details under "How it arrived", and `bimi` in `read_email`. Live mail
+      received before the change is checked too (owner, 04:42 UTC).
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 

@@ -7,8 +7,8 @@ fumiで対応して。bimiはUIで小さくアイコン表示される
 くらいでいい。展開した詳細にはそれぞれ認証情報みたいなの表示されるべきだが"). Shown a
 reviewed proposal that showed logos only with a valid certificate, the owner chose at
 04:29 UTC to show logos without a certificate too ("証明書なしのロゴも表示する").
-Checking mail received before the change (a backfill) was offered and not chosen, so
-only mail received after it is checked. The check order, the limits, the storage and the
+At 04:42 UTC the owner approved checking live mail received before the change too ("live
+mailはやっていいよ"). The check order, the limits, the storage and the
 rasterization below were chosen by agents and are not confirmed by the owner. Not
 implemented yet. Amends [ADR 0016](0016-remote-mail-images-through-fumi.md) (the link
 fetcher gains a BIMI policy and a `User-Agent`) and the "shown, never trusted" rule of
@@ -59,10 +59,10 @@ Date: 2026-12-12
       result.
    3. Cloudflare's `Authentication-Results` (the field fumi already finds by position)
       says `dmarc=pass` with `header.from` equal to that From domain, and has an aligned
-      `dkim=pass` (`header.d` equal to the From domain or a parent of it within its
-      organizational domain) or an aligned `spf=pass`. `dmarc=pass` alone is not
-      enough, since Cloudflare can base it on ARC (Authenticated Received Chain) or a
-      local override.
+      `dkim=pass` or `spf=pass` (`header.d` or the `smtp.mailfrom` domain under the From
+      domain's organizational domain: DMARC's relaxed alignment). `dmarc=pass` alone is
+      not enough, since Cloudflare can base it on ARC (Authenticated Received Chain) or
+      a local override.
    4. DMARC is enforced, judged by fumi from DNS under
       [RFC 9989](https://www.rfc-editor.org/rfc/rfc9989.html): the From domain's own
       `_dmarc` record if it has one, else the organizational domain's `sp` (or `p`),
@@ -109,8 +109,9 @@ Date: 2026-12-12
    keyed by their SHA-256, and never changed, so a renewal adds a row and older mail
    keeps what it was shown. A per-From-domain cache of the DNS and fetch results (24
    hours, 10 minutes after a temporary failure) is separate from those records. A
-   scheduled pass retries a check that failed for a temporary reason. Mail received
-   before the change is not checked.
+   scheduled pass retries a check that failed for a temporary reason, and checks live
+   mail received before the change (owner, 04:42 UTC), a few dozen at a time, newest
+   first; such a record is marked as checked after receipt.
 3. **Fetching.** A BIMI fetch policy keeps the link policy's destination rules (no
    private or reserved addresses, fumi's zone, `workers.dev`, ports or user names) but
    not its rule against action words in paths, which refuses DigiCert's CRL
@@ -167,9 +168,10 @@ Date: 2026-12-12
   If that is too large, the fallback is to serve fumi's own re-serialization of the
   checked SVG tree (never the original bytes) as a sandboxed image; the implementing PR
   records which.
-- Imported mail, Gmail-forwarded mail and mail received before the change show no
-  logo. Checking older live mail would need the owner's approval, and would use the DNS
-  and certificates of the day of the check, not of receipt.
+- Imported mail and Gmail-forwarded mail show no logo. Live mail received before the
+  change is checked with the DNS and certificates of the day of the check, not of
+  receipt: a certificate that expired in between gives that mail no certificate-backed
+  logo, and the details say "Checked after receipt".
 
 ## Alternatives
 
