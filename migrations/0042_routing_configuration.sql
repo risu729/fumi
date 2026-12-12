@@ -1,10 +1,10 @@
 -- The routing configuration and the classifier policy as rows (ADR 0020). Every write
 -- inserts new rows and never changes old ones: the newest rule set and the newest policy
 -- are in force. A running Worker without these tables reads the R2 objects, and a Worker
--- with them reads R2 too until a rule set is imported. Value sets and bounds (outcomes,
--- operations, adapter kinds, priorities, policy ranges) are checked in code by the same
--- validator as the R2 objects, so renaming a value later needs no table rebuild; the
--- CHECK constraints here are structural only.
+-- with them reads R2 too until a rule set is imported. The values that decide routing
+-- (outcomes, fallback, adapter kinds, priorities, labels, policy ranges) are checked in
+-- code by the same validator as the R2 objects, so renaming a value later needs no table
+-- rebuild; the CHECK constraints here are structural only.
 
 -- One row per written configuration. `id` is the dispatch revision.
 CREATE TABLE routing_rule_sets (

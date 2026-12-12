@@ -229,8 +229,19 @@ export async function importRoutingConfiguration(
 ) {
   // Both parts are checked before either is written, so a refused policy leaves the
   // rule set unwritten too.
-  const ruleSetPlan = await planRuleSet(env, principal, now);
-  const policyPlan = await planPolicy(env, principal, now);
+  let ruleSetPlan, policyPlan;
+  try {
+    ruleSetPlan = await planRuleSet(env, principal, now);
+  } catch (error) {
+    if (error instanceof ImportError) logImport(principal, { error: error.code }, null);
+    throw error;
+  }
+  try {
+    policyPlan = await planPolicy(env, principal, now);
+  } catch (error) {
+    if (error instanceof ImportError) logImport(principal, null, { error: error.code });
+    throw error;
+  }
   let ruleSet;
   try {
     ruleSet = "result" in ruleSetPlan ? ruleSetPlan.result : await writeRuleSet(env, ruleSetPlan);

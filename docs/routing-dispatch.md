@@ -235,9 +235,11 @@ their own table rather than one column.
   `outcome`, `category`, `urgent`, `label`, `added_at`, `changed_at`), and
   `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`, `ref`,
   `priority`, `enabled`, `manifest_json`).
-- The tables check structure only. Value sets and bounds (outcomes, operations, adapter
-  kinds, priorities, policy ranges) are checked by the same validator as the R2 object,
-  on every read, so renaming a value later needs no table rebuild.
+- The tables check structure only. The decision-relevant values (outcomes, fallback,
+  destination kinds and fields, priorities, labels, policy ranges) are checked by the
+  same validator as the R2 objects whenever they are read, so renaming a value later
+  needs no table rebuild. `operation` and the times are records only and decide
+  nothing.
 - A write inserts a new set and never changes an old one; the set with the largest `id`
   is in force. The insert puts `created_at` behind a condition that the largest stored
   `id` is still the one the writer read, so a lost race fails the whole batch on the

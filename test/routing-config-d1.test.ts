@@ -251,6 +251,46 @@ describe("routing configuration import", () => {
     expect(loaded.artifact.notifyReceivedAfter).toBeUndefined();
   });
 
+  it("keeps the hash of owners listed out of order, so dispatch carries on", async () => {
+    const second = MANIFEST.replace(`"${PLUGIN}"`, '"synthetic-alpha-owner"');
+    const value = {
+      ...artifact,
+      routing: {
+        configJson: JSON.stringify({
+          ...routing,
+          adoptions: [
+            { pluginId: PLUGIN, ref: "default", priority: 5, enabled: true },
+            { pluginId: "synthetic-alpha-owner", ref: "named", priority: 1, enabled: false },
+          ],
+        }),
+        manifests: [{ json: MANIFEST }, { json: second }],
+      },
+    };
+    await activate(value);
+    expect((await importRoutingConfiguration(env, operator)).rule_set.status).toBe("imported");
+    const loaded = (await loadDispatchConfiguration(env))!;
+    expect(loaded.stored?.owners.map((owner) => owner.pluginId)).toEqual([
+      "synthetic-alpha-owner",
+      PLUGIN,
+    ]);
+    expect((await control())?.configuration_sha256).toBe(loaded.configurationSha256);
+  });
+
+  it("refuses rows the validator refuses: no labels shown, no destination of an unknown kind", async () => {
+    await activate();
+    await importRoutingConfiguration(env, operator);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_rules SET label=? WHERE rule_id='synthetic-secret'",
+    )
+      .bind("bad\u202elabel")
+      .run();
+    expect(await readRuleLabels(env)).toEqual(new Map());
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_rule_sets SET destination_kind='synthetic-kind'",
+    ).run();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+  });
+
   it("writes nothing the second time", async () => {
     await activate();
     await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, JSON.stringify(policy));
@@ -446,7 +486,11 @@ describe("import tool", () => {
       const tool = (await client.listTools()).tools.find(
         (entry) => entry.name === "import_routing_configuration",
       );
-      expect(tool?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+      expect(tool?.annotations).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+      });
       const refused = await client.callTool({
         name: "import_routing_configuration",
         arguments: {},

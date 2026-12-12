@@ -136,10 +136,13 @@ const RULE_LABELS_WAIT_MS = 1000;
 async function readLabels(env: DispatchConfigurationSource): Promise<Map<string, string>> {
   try {
     const stored = await readRuleSet(env.MAIL_CATALOG);
-    if (stored)
-      return new Map(
-        stored.rules.flatMap((rule) => (rule.label ? [[rule.id, rule.label] as const] : [])),
-      );
+    if (stored) {
+      // The same validation as the R2 artifact's rules: a label the pattern refuses is
+      // never shown.
+      const artifact = JSON.parse(artifactJson(stored)) as { routing: { configJson: string } };
+      const { rules } = readRoutingConfig(artifact.routing.configJson);
+      return new Map(rules.flatMap((rule) => (rule.label ? [[rule.id, rule.label] as const] : [])));
+    }
     const object = await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY);
     if (!object) return new Map();
     const json = await readDispatchBytes(object.body, 256 * 1024, 5000);

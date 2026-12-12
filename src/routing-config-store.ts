@@ -109,15 +109,19 @@ function adapterFromRow(row: RuleSetRow): NotificationAdapter {
       };
     case "rpc":
       return { kind: "rpc", serviceRef: row.destination_service_ref ?? "", timeoutMs };
-    default:
+    case "https":
+    case "service":
       return {
-        kind: row.destination_kind === "service" ? "service" : "https",
+        kind: row.destination_kind,
         offerUrl: row.destination_offer_url ?? "",
         statusUrl: row.destination_status_url ?? "",
         authRef: row.destination_auth_ref ?? "",
         serviceRef: row.destination_service_ref,
         timeoutMs,
       };
+    default:
+      // A kind fumi does not know is refused, never read as another kind.
+      throw new Error("Invalid destination kind");
   }
 }
 
@@ -254,6 +258,7 @@ export function ruleSetFromArtifact(
           offerFields: [...artifact.destination.offerFields],
         }
       : null,
+    // `readRoutingConfig` already orders rules by priority, then ID, as `readRuleSet` does.
     rules: config.rules.map((rule) => ({
       id: rule.id,
       priority: rule.priority,
@@ -265,11 +270,19 @@ export function ruleSetFromArtifact(
       addedAt: times.get(rule.id)?.addedAt ?? null,
       changedAt: times.get(rule.id)?.changedAt ?? null,
     })),
-    owners: config.adoptions.map((adoption) => {
-      const manifestJson = manifests.get(adoption.pluginId);
-      if (manifestJson === undefined) throw new Error("Owner without a pinned manifest");
-      return { ...adoption, manifestJson };
-    }),
+    // In the order `readRuleSet` returns them, so the hash of this set is the hash of the
+    // stored rows. IDs are ASCII, where JavaScript and SQLite order strings alike.
+    owners: [...config.adoptions]
+      .sort(
+        (a, b) =>
+          a.priority - b.priority ||
+          (a.pluginId < b.pluginId ? -1 : a.pluginId > b.pluginId ? 1 : 0),
+      )
+      .map((adoption) => {
+        const manifestJson = manifests.get(adoption.pluginId);
+        if (manifestJson === undefined) throw new Error("Owner without a pinned manifest");
+        return { ...adoption, manifestJson };
+      }),
   };
 }
 
