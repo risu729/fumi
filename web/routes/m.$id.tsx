@@ -510,7 +510,7 @@ function MailFrame({ id }: { id: string }) {
   }, []);
   return (
     // Inset as the text is, so the mail's lines start under the subject and keep clear of
-    // a phone's edges (owner, 2026-12-12 03:29 UTC). The page's ground is the frame's.
+    // a phone's edges (owner, 2026-12-12 03:29 UTC). The frame's ground matches the page's.
     <div className="px-5 py-5">
       <iframe
         ref={frame}
