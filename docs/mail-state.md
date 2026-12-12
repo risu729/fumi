@@ -95,7 +95,7 @@ Routing writes `done` itself in two cases (ADR 0017 item 7):
 | Decision | Actor |
 | --- | --- |
 | A rule with outcome `ignore` matched | `rule:<rule id>` |
-| An owner answered `handled`, at once or by a later receipt or lookup | `owner:<pluginId>` |
+| An owner answered `handled`: at ingress, in the routing pass, or by a later receipt or lookup that a pass finds while the job is still due | `owner:<pluginId>` |
 
 The row is written in the same D1 batch as the routing job, only when that job update
 held its lease, and only while the item is `new`: no stored decision, and `received_at`
@@ -104,7 +104,11 @@ nothing is written while the start time is unset. The principal is `fumi:routing
 note is empty, and `mail_state_changes` gets the matching row. A `leave` rule, a
 notification, a classifier answer (its `ignore` too, until sender notes), the cutoff,
 the notification gate, an `ignore` fallback, dead jobs and owner failures write nothing,
-so the mail stays `new`.
+so the mail stays `new`. Rules run only when a notification destination is configured
+(and, for an SMS, when it is a generic webhook), so without one an `ignore` rule closes
+nothing either. A `handled` answer that arrives after the job has already ended (for
+example after an owner-failure notification was delivered) closes nothing; an agent or
+the owner closes such mail.
 
 ## Reading it
 

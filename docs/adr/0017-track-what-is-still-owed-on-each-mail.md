@@ -250,8 +250,8 @@ Date: 2026-12-12
   update that holds the lease, with principal `fumi:routing`, as an insert that does
   nothing when a row exists or the item was received before the start time (or no start
   time is set). An `ignore` fallback has no rule and closes nothing. An owner's
-  `handled` that arrives after the attempt (a receipt or a lookup) closes the mail on
-  the next pass that finds it.
+  `handled` closes the mail at ingress or in the routing pass; one that arrives later (a
+  receipt or a lookup) closes it on the next pass only while the job is still due.
 
 ## Alternatives
 

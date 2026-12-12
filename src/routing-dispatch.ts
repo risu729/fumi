@@ -2672,6 +2672,11 @@ async function ingressRound(
                 : "owner_pending",
       now,
       token,
+      null,
+      undefined,
+      // An owner that handled it closes the source here: a completed SMS job is never
+      // routed again (ADR 0017 item 7).
+      state === "handled" ? lane : null,
     );
     return { state, sent: (await attempts()) > before };
   } finally {

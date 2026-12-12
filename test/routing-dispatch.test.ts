@@ -3989,6 +3989,9 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
         { ...signIn, offerFields: ["channel", "envelope", "text", "from"] },
       ]),
     );
+    await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind(new Date(clock - 60_000).toISOString())
+      .run();
     const message = await sms("Synthetic code 000000");
     const first = service("handled"),
       second = service("handled"),
@@ -4015,6 +4018,13 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
       text: "Synthetic code 000000",
       from: "+81000000009",
     });
+    // The owner's handled answer closes it at once: a completed SMS job is not routed
+    // again (ADR 0017 item 7).
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT kind,state,actor FROM mail_states WHERE raw_key=?")
+        .bind(message.rawKey)
+        .first(),
+    ).toEqual({ kind: "sms", state: "done", actor: "owner:synthetic-sign-in" });
     // The scheduled pass finds it handled and notifies nothing.
     await advance();
     await repairRoutingDispatch(env, run, undefined, true);
