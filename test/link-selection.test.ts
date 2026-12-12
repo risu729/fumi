@@ -331,18 +331,24 @@ describe("link selection", () => {
 
   it("returns a fixed code without calling the model when the budget store fails", async () => {
     await configure();
-    const failingCatalog = (stage: "session" | "query") =>
+    // The policy is read from the catalog too (ADR 0020): those reads pass, and only the
+    // budget store fails.
+    const failingCatalog = (stage: "prepare" | "query") =>
       ({
-        withSession: () => {
-          if (stage === "session") throw new Error("D1 session unavailable");
+        withSession: (constraint?: string) => {
+          const real = env.MAIL_CATALOG.withSession(constraint);
           return {
-            prepare: () => ({
-              bind: () => ({ first: () => Promise.reject(new Error("D1 query failed")) }),
-            }),
+            prepare: (sql: string) => {
+              if (sql.includes("routing_policies")) return real.prepare(sql);
+              if (stage === "prepare") throw new Error("D1 statement unavailable");
+              return {
+                bind: () => ({ first: () => Promise.reject(new Error("D1 query failed")) }),
+              };
+            },
           };
         },
       }) as unknown as D1Database;
-    for (const stage of ["session", "query"] as const) {
+    for (const stage of ["prepare", "query"] as const) {
       const model = mockModel(() => modelReply({ indexes: [0], expiresAt: null }));
       // oxlint-disable-next-line no-await-in-loop -- One synthetic failure at a time.
       const result = await selectLinkDownloads(

@@ -9,6 +9,7 @@ import {
 } from "./model-request.ts";
 import { htmlToText } from "./html-text.ts";
 import { OWNER_FAILED_CATEGORY } from "./routing.ts";
+import { policyJson, readPolicy } from "./routing-config-store.ts";
 import type { RoutingMetadata } from "./routing.ts";
 
 export const ROUTING_POLICY_KEY = "config/routing-policy-v1.json";
@@ -25,6 +26,39 @@ export const routingPolicyConfigSchema = v.strictObject({
   /** Separate opt-in for link selection. Routing classification ignores it. */
   linkSelection: v.optional(v.strictObject({ enabled: v.boolean() })),
 });
+/** Where the policy is read from: D1 once a policy is stored there (ADR 0020), and
+ * until then the R2 object. */
+export interface RoutingPolicySource {
+  MAIL_ARCHIVE: R2Bucket;
+  MAIL_CATALOG: D1Database;
+}
+export const POLICY_BYTES = 64 * 1024;
+/**
+ * The policy in force as text, in the shape `boundedObjectText` returns: the newest D1
+ * row in the R2 object's form, else the R2 object. `object.etag` names the version for
+ * `routingPolicyVersion`; it is `d1:<id>` for a row. Throws as `boundedObjectText` does
+ * (`BoundedObjectReadError` for an invalid object).
+ */
+export async function loadRoutingPolicy(env: RoutingPolicySource) {
+  const stored = await readPolicy(env.MAIL_CATALOG);
+  if (!stored) {
+    const loaded = await boundedObjectText(env.MAIL_ARCHIVE, ROUTING_POLICY_KEY, POLICY_BYTES);
+    return loaded && { object: { etag: `r2:${loaded.object.etag}` }, input: loaded.input };
+  }
+  const text = policyJson(stored);
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.byteLength > POLICY_BYTES) throw new BoundedObjectReadError("Policy exceeds bound");
+  return { object: { etag: `d1:${stored.id}` }, input: { text, bytes } };
+}
+/** The version `loadRoutingPolicy` would return now, or null without a policy. */
+export async function routingPolicyVersion(env: RoutingPolicySource) {
+  const stored = await env.MAIL_CATALOG.withSession("first-primary")
+    .prepare("SELECT max(id) AS id FROM routing_policies")
+    .first<{ id: number | null }>();
+  if (typeof stored?.id === "number") return { etag: `d1:${stored.id}` };
+  const head = await env.MAIL_ARCHIVE.head(ROUTING_POLICY_KEY);
+  return head && { etag: `r2:${head.etag}` };
+}
 const decisionSchema = v.strictObject({
   outcome: v.picklist(["review", "ignore"]),
   category: v.nullable(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_-]{0,63}$/))),
@@ -105,7 +139,7 @@ async function currentPolicy(env: PolicyEnvironment, source: PolicySource, etag:
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const current = await abortable(env.MAIL_ARCHIVE.head(ROUTING_POLICY_KEY), controller.signal);
+    const current = await abortable(routingPolicyVersion(env), controller.signal);
     return (
       !!current &&
       current.etag === etag &&
@@ -149,9 +183,9 @@ export async function resolveRoutingPolicy(
   runtime: { fetch?: typeof fetch; now?: () => number } = {},
 ): Promise<PolicyResolution> {
   const now = runtime.now?.() ?? Date.now();
-  let loaded: Awaited<ReturnType<typeof boundedObjectText>>;
+  let loaded: Awaited<ReturnType<typeof loadRoutingPolicy>>;
   try {
-    loaded = await boundedObjectText(env.MAIL_ARCHIVE, ROUTING_POLICY_KEY, 64 * 1024);
+    loaded = await loadRoutingPolicy(env);
   } catch (error) {
     return held(error instanceof BoundedObjectReadError ? "invalid_policy" : "policy_unavailable");
   }

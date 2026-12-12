@@ -74,7 +74,7 @@ export async function prepareOwnerOffer(
   // Checked before any parsing, so a large message costs nothing here.
   if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes)
     return { status: "skipped", reason: "oversize" };
-  const config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+  const config = await loadDispatchConfiguration(env);
   if (!config?.artifact.enabled || config.owners.length === 0)
     return { status: "skipped", reason: "no_owner" };
   // postal-mime tolerates broken mail. Like MIME extraction, refuse input that does not

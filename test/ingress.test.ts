@@ -219,13 +219,14 @@ describe("archive and forward ingress in workerd", () => {
     const incoming = message();
     await run(incoming);
     expect(incoming.forward).toHaveBeenCalledOnce();
-    expect(database).toHaveBeenCalledOnce();
+    // The catalog index and the owner offer's configuration read (ADR 0020) both fail.
+    expect(database).toHaveBeenCalledTimes(2);
 
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(worker.scheduled(createScheduledController(), env)).rejects.toThrow(
       "Archive reconciliation did not complete",
     );
-    expect(error).toHaveBeenCalledTimes(15);
+    expect(error).toHaveBeenCalledTimes(16);
     expect(error).toHaveBeenNthCalledWith(
       1,
       JSON.stringify({ event: "archive_reconcile", status: "failed" }),
@@ -258,32 +259,38 @@ describe("archive and forward ingress in workerd", () => {
       8,
       JSON.stringify({ event: "content_search_repair", status: "deferred" }),
     );
+    // The configuration is read from the catalog too (ADR 0020), so the manifest pass
+    // finds it unreadable.
     expect(error).toHaveBeenNthCalledWith(
       9,
-      JSON.stringify({ event: "outbound_reconcile", status: "deferred" }),
+      JSON.stringify({ event: "owner_manifest_repin", status: "invalid_config", owners: [] }),
     );
     expect(error).toHaveBeenNthCalledWith(
       10,
-      JSON.stringify({ event: "sent_search_projection", status: "deferred" }),
+      JSON.stringify({ event: "outbound_reconcile", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       11,
-      JSON.stringify({ event: "sent_reply_projection", status: "deferred" }),
+      JSON.stringify({ event: "sent_search_projection", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       12,
-      JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }),
+      JSON.stringify({ event: "sent_reply_projection", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       13,
-      JSON.stringify({ event: "sent_body_search", status: "deferred" }),
+      JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       14,
-      JSON.stringify({ event: "event_delivery", status: "deferred" }),
+      JSON.stringify({ event: "sent_body_search", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       15,
+      JSON.stringify({ event: "event_delivery", status: "deferred" }),
+    );
+    expect(error).toHaveBeenNthCalledWith(
+      16,
       JSON.stringify({ event: "mail_bimi", status: "deferred" }),
     );
   });

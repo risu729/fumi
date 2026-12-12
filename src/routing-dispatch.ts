@@ -729,7 +729,7 @@ export async function activateRoutingDispatch(
   env: RoutingDispatchEnvironment,
   runtime: RoutingDispatchRuntime = {},
 ): Promise<string> {
-  const config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+  const config = await loadDispatchConfiguration(env);
   if (!config?.artifact.enabled) return "disabled";
   await bindDestinationIdentity(config, transportFor(env, runtime));
   const db = env.MAIL_CATALOG.withSession("first-primary");
@@ -1216,15 +1216,28 @@ async function currentFence(
   token: string,
   item: RoutingDispatchSource,
 ) {
-  const current = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
-  if (!current?.artifact.enabled || current.configurationSha256 !== config.configurationSha256)
-    return false;
+  // A stored rule set is never changed, so it is still current while no newer one exists,
+  // which the statement below checks (ADR 0020); the R2 artifact is read again.
+  if (!config.stored) {
+    const current = await loadDispatchConfiguration(env);
+    if (!current?.artifact.enabled || current.configurationSha256 !== config.configurationSha256)
+      return false;
+  }
   const fence = sourceFence(item);
   return !!(await db
     .prepare(`SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
     WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0
-    AND c.configuration_sha256=? AND j.lease_token=? AND j.lease_until>?`)
-    .bind(item.rawKey, ...fence.binds, config.configurationSha256, token, Date.now())
+    AND c.configuration_sha256=? AND j.lease_token=? AND j.lease_until>?
+    AND (? IS NULL OR (SELECT max(id) FROM routing_rule_sets)=?)`)
+    .bind(
+      item.rawKey,
+      ...fence.binds,
+      config.configurationSha256,
+      token,
+      Date.now(),
+      config.stored?.id ?? null,
+      config.stored?.id ?? null,
+    )
     .first());
 }
 
@@ -2090,7 +2103,7 @@ export async function repairRoutingDispatch(
   };
   let config: DispatchConfiguration | null;
   try {
-    config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    config = await loadDispatchConfiguration(env);
   } catch {
     await expire();
     return { status: "invalid_config", processed: 0 };
@@ -2663,7 +2676,7 @@ export async function offerSmsOwners(
   runtime = snapshotRuntime(env, runtime);
   let config: DispatchConfiguration | null;
   try {
-    config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    config = await loadDispatchConfiguration(env);
   } catch {
     return { status: "inactive" };
   }

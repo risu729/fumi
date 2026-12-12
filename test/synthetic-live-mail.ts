@@ -8,8 +8,9 @@ export interface SyntheticMail {
   /** The extraction's metadata as stored; any JSON, because mail headers are untrusted. */
   metadata?: unknown;
   preview?: string | null;
-  /** The verification code stored with the preview. */
-  code?: { value: string; display: string };
+  /** The verification code stored with the preview; `expiresAt` (epoch ms) is stored as
+   * a stated lifetime, and without it the row is one built before expiry was read. */
+  code?: { value: string; display: string; expiresAt?: number };
   /** The extraction the preview row was built from, when it is not the current one. */
   previewManifest?: string;
   /** The key of the original, when two sources share one ID. */
@@ -65,7 +66,7 @@ export async function insertMail(catalog: D1Database, id: string, mail: Syntheti
       : [
           catalog
             .prepare(
-              "INSERT INTO mail_previews(raw_key,manifest_key,extractor_version,preview,code_value,code_display,updated_at) VALUES(?,?,1,?,?,?,0)",
+              "INSERT INTO mail_previews(raw_key,manifest_key,extractor_version,preview,code_value,code_display,code_expires_at,code_lifetime_stated,updated_at) VALUES(?,?,1,?,?,?,?,?,0)",
             )
             .bind(
               rawKey,
@@ -73,6 +74,8 @@ export async function insertMail(catalog: D1Database, id: string, mail: Syntheti
               mail.preview,
               mail.code?.value ?? null,
               mail.code?.display ?? null,
+              mail.code?.expiresAt ?? null,
+              mail.code?.expiresAt === undefined ? null : 1,
             ),
         ]),
   ]);

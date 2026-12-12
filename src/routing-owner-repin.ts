@@ -4,6 +4,7 @@ import {
   parseDispatchArtifact,
 } from "./routing-dispatch-config.ts";
 import { fetchOwnerManifest, ownerBinding } from "./routing-owner-manifest.ts";
+import { ruleSetFromArtifact, ruleSetStatements } from "./routing-config-store.ts";
 import { pinCandidateManifest } from "./routing-rule-changes.ts";
 
 /**
@@ -107,7 +108,7 @@ export async function repinOwnerManifests(
 }> {
   let config;
   try {
-    config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    config = await loadDispatchConfiguration(env);
   } catch {
     return { status: "invalid_config", owners: [] };
   }
@@ -205,11 +206,8 @@ export async function repinOwnerManifests(
       await forget(pluginId);
     return { status: "checked", owners };
   }
-  const written = await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, next, {
-    onlyIf: { etagMatches: config.etag },
-    httpMetadata: { contentType: "application/json" },
-  });
-  if (!written) return { status: "held", hold: "conflict", owners };
+  if (!(await writeNext(env, db, config, next, now)))
+    return { status: "held", hold: "conflict", owners };
   for (const owner of owners) if (confirmed.has(owner.pluginId)) owner.outcome = "pinned";
   await db.batch(
     [...confirmed.keys()].map((pluginId) =>
@@ -223,6 +221,44 @@ export async function repinOwnerManifests(
 }
 
 type LoadedDispatch = NonNullable<Awaited<ReturnType<typeof loadDispatchConfiguration>>>;
+
+/** Store the next revision: a new rule set in D1 once the configuration lives there
+ * (ADR 0020), else the R2 object on the etag that was read. False when another writer
+ * came first. */
+async function writeNext(
+  env: OwnerRepinEnvironment,
+  db: D1DatabaseSession,
+  config: LoadedDispatch,
+  next: string,
+  now: number,
+): Promise<boolean> {
+  if (config.stored) {
+    const parsed = await parseDispatchArtifact(next);
+    const times = new Map(config.stored.rules.map((rule) => [rule.id, rule]));
+    const set = ruleSetFromArtifact(
+      parsed.artifact,
+      {
+        createdAt: now,
+        createdBy: "fumi",
+        operation: "manifest",
+        ruleId: null,
+        rolledBackTo: null,
+      },
+      times,
+    );
+    try {
+      await db.batch(ruleSetStatements(db, set, config.stored.id));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (config.etag === null) return false;
+  return !!(await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, next, {
+    onlyIf: { etagMatches: config.etag },
+    httpMetadata: { contentType: "application/json" },
+  }));
+}
 
 /** The stored artifact with these snapshots replaced and the next revision, or null when
  * the loader refuses it or it would change the generation or the destination. */

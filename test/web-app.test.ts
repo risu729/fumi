@@ -199,7 +199,8 @@ describe("web client", () => {
     });
     const [sms] = await insertSms(env.MAIL_CATALOG, [
       {
-        at: "2026-12-11T06:00:00.000Z",
+        // A minute ago: a code with no stated lifetime is shown for 30 minutes.
+        at: new Date(Date.now() - 60_000).toISOString(),
         sender: `Bank${markup}`,
         body: `Your verification code is 482913. ${markup}`,
         line: "+817000000000",
@@ -215,8 +216,12 @@ describe("web client", () => {
     // The row opens the SMS's page; its sender opens no sheet, and the link says it.
     expect(row).toContain(`href="/sms/${sms!.id}"`);
     expect(row).not.toContain("about the sender");
+    // Its time (a minute ago) as the list writes it, such as "12 Dec 2026, 05:59".
     expect(row).toContain(
-      '<span class="sr-only">SMS from Bank&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, 11 Dec 2026, 06:00, Not notified: </span>',
+      '<span class="sr-only">SMS from Bank&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, ',
+    );
+    expect(row).toMatch(
+      /&lt;\/script&gt;, \d{1,2} \w{3} \d{4}, \d{2}:\d{2}, Not notified: <\/span>/,
     );
     expect(row).toContain('aria-label="Copy code 482913"');
     expect(row).toContain(
@@ -285,7 +290,11 @@ describe("web client", () => {
       },
       preview: `Preview ${markup} </script><script>alert(3)</script>`,
       // The extractor writes letters and digits; the page does not rely on it.
-      code: { value: `482913${markup}`, display: `482913${markup}` },
+      code: {
+        value: `482913${markup}`,
+        display: `482913${markup}`,
+        expiresAt: Date.now() + 60 * 60_000,
+      },
     });
     const plain = await insertMail(env.MAIL_CATALOG, "synthetic-plain", {
       receivedAt: "2026-12-11T06:00:00.000Z",
@@ -295,7 +304,7 @@ describe("web client", () => {
         to: [{ name: "", address: "service@example.invalid" }],
       },
       preview: "Your sign-in code is L-236213.",
-      code: { value: "236213", display: "L-236213" },
+      code: { value: "236213", display: "L-236213", expiresAt: Date.now() + 60 * 60_000 },
     });
     await insertOutcome(env.MAIL_CATALOG, plain, {
       state: "complete",
@@ -664,7 +673,7 @@ describe("web client", () => {
         bcc: [{ name: "", address: "blind@example.invalid" }],
       },
       preview: "First line.",
-      code: { value: "236213", display: "L-236213" },
+      code: { value: "236213", display: "L-236213", expiresAt: Date.now() + 60 * 60_000 },
       bodyTextKey: "synthetic/web-app/text",
       attachments: [
         {

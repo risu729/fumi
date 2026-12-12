@@ -11,7 +11,7 @@ import { htmlToText } from "./html-text.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
-import { readRuleLabels } from "./routing-dispatch-config.ts";
+import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 import { decodeWords } from "postal-mime";
@@ -292,9 +292,9 @@ async function receipt(
  * The active rules' labels, read at most once for all the mail of one request, and only
  * when a mail needs them. Never rejects (`readRuleLabels`).
  */
-export function ruleLabelReader(bucket: R2Bucket) {
+export function ruleLabelReader(env: DispatchConfigurationSource) {
   let labels: Promise<Map<string, string>> | undefined;
-  return () => (labels ??= readRuleLabels(bucket));
+  return () => (labels ??= readRuleLabels(env));
 }
 export type RuleLabels = ReturnType<typeof ruleLabelReader>;
 /**
@@ -332,7 +332,7 @@ export async function readMail(
   id: string,
   format: "full" | "minimal" | "metadata" | "raw" = "full",
   base = "https://fumi.invalid",
-  labels: RuleLabels = ruleLabelReader(env.MAIL_ARCHIVE),
+  labels: RuleLabels = ruleLabelReader(env),
 ) {
   requireRead(principal);
   if (format === "minimal" || format === "raw") {
@@ -1143,7 +1143,8 @@ export const listStateSql = (alias: string, live: string) =>
     CASE WHEN COALESCE(${alias}.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)
       THEN 'new' END) END`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
-       pv.code_display AS list_code_display,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS},
+       pv.code_display AS list_code_display,pv.code_expires_at AS list_code_expires_at,
+       pv.code_lifetime_stated AS list_code_lifetime_stated,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS},
        ${listStateSql("s", "s.source_kind='email_routing'")} AS list_state,
        ${bimiLogoSql("s")} AS list_logo`;
 const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
@@ -1155,6 +1156,8 @@ type WebRow = RoutingRow & {
   list_preview: string | null;
   list_code_value: string | null;
   list_code_display: string | null;
+  list_code_expires_at: number | null;
+  list_code_lifetime_stated: number | null;
   list_state: "new" | "kept" | "done" | null;
   list_logo: string | null;
 } & SignInLinkRow;
@@ -1191,11 +1194,17 @@ function webFields(row: WebRow) {
   return {
     preview: row.list_preview,
     files: fileCount(row),
-    // Both or neither (a check of `mail_previews`).
+    // Both or neither (a check of `mail_previews`). The web client applies the expiry
+    // (docs/verification-codes.md#expiry, `codeView`).
     code:
       row.list_code_value === null || row.list_code_display === null
         ? null
-        : { value: row.list_code_value, display: row.list_code_display },
+        : {
+            value: row.list_code_value,
+            display: row.list_code_display,
+            expires_at: row.list_code_expires_at,
+            stated: row.list_code_lifetime_stated === 1,
+          },
     // The one sign-in link the list shows (docs/sign-in-links.md#in-the-web-client).
     sign_in_link: signInLinkView(row),
     routing: routingRecord(row),
@@ -1896,7 +1905,7 @@ export async function readMailThread(
             .all<MailRow>()
         ).results;
   const messages = [];
-  const labels = ruleLabelReader(env.MAIL_ARCHIVE);
+  const labels = ruleLabelReader(env);
   for (const item of rows.slice(0, limit).reverse()) {
     messages.push({
       // oxlint-disable-next-line no-await-in-loop -- Parse at most one bounded body at a time; retain only truncated results.

@@ -15,6 +15,9 @@ describe("sign-in link lifetime", () => {
     ["このURLは10分で無効になります。", 10],
     ["このリンクは、30分間有効です。", 30],
     ["This link expires in 10 minutes, so if it fails, request a new one.", 10],
+    ["The link will only work for 10 minutes.", 10],
+    ["このリンクは10分後に使えなくなります。", 10],
+    ["このリンクには30分間の有効期限があります。", 30],
   ])("reads %j as %i minutes", (text, expected) => {
     expect(linkLifetimeMinutes(`Sign in to Example\n${text}\nThanks`)).toBe(expected);
   });
