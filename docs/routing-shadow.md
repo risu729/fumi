@@ -217,9 +217,10 @@ digest. `configuration_sha256` is the router hash above, the key of
 `only_here`) against the other current configuration. Each configuration's `status` is
 `configured`, `absent`, `unreadable` or `unavailable`. `unreadable` means the stored
 artifact is invalid; a retry returns the same until an administrator replaces it.
-`unavailable` means storage failed: R2 could not be reached for the artifact, or D1
-could not be read for the `routing_dispatch_control` row. A later retry may succeed.
-Neither returns rules or a SHA-256, and `routing_rule_usage` then counts nothing.
+`unavailable` means storage failed: R2 could not be reached for the candidate artifact,
+or D1 could not be read for the rule set or the `routing_dispatch_control` row. A later
+retry may succeed. Neither returns rules or a SHA-256, and `routing_rule_usage` then
+counts nothing.
 
 History. R2 keeps only the current object under each fixed key. When the candidate was
 last written by the owner manifest pass (or by the rule change tools before 2026-12-12),

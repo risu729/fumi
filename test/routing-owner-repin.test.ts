@@ -239,11 +239,21 @@ describe("owner manifest re-pin", () => {
                 // condition, not the primary key, stops the pass's write of id 5.
                 if (armed) {
                   armed = false;
-                  await target
-                    .prepare(
-                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback) VALUES(6,1,'synthetic','settings',1,2,'unresolved')",
-                    )
-                    .run();
+                  // A settings change that keeps set 4's content, owners included.
+                  await target.batch([
+                    target.prepare(
+                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_offer_url,destination_status_url,destination_auth_ref,destination_service_ref,destination_timeout_ms) SELECT 6,created_at,'synthetic','settings',rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_offer_url,destination_status_url,destination_auth_ref,destination_service_ref,destination_timeout_ms FROM routing_rule_sets WHERE id=4",
+                    ),
+                    target.prepare(
+                      "INSERT INTO routing_destination_fields(rule_set_id,position,field) SELECT 6,position,field FROM routing_destination_fields WHERE rule_set_id=4",
+                    ),
+                    target.prepare(
+                      "INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,added_at,changed_at) SELECT 6,rule_id,priority,match,outcome,category,urgent,label,added_at,changed_at FROM routing_rules WHERE rule_set_id=4",
+                    ),
+                    target.prepare(
+                      "INSERT INTO routing_owners(rule_set_id,plugin_id,ref,priority,enabled,manifest_json) SELECT 6,plugin_id,ref,priority,enabled,manifest_json FROM routing_owners WHERE rule_set_id=4",
+                    ),
+                  ]);
                 }
                 return results;
               };
@@ -257,7 +267,8 @@ describe("owner manifest re-pin", () => {
     armed = true;
     expect(await repinOwnerManifests(run)).toMatchObject({ status: "held", hold: "conflict" });
     const set = (await readRuleSet(env.MAIL_CATALOG))!;
-    expect(set).toMatchObject({ id: 6, operation: "settings", owners: [] });
+    expect(set).toMatchObject({ id: 6, operation: "settings" });
+    expect(set.owners).toHaveLength(1);
     // The failed batch left no child rows of id 5 behind.
     for (const table of ["routing_rule_sets", "routing_rules", "routing_owners"])
       expect(
@@ -266,6 +277,12 @@ describe("owner manifest re-pin", () => {
           `SELECT count(*) AS n FROM ${table} WHERE ${table === "routing_rule_sets" ? "id" : "rule_set_id"}=5`,
         ).first(),
       ).toEqual({ n: 0 });
+    // The sighting survives the lost race: once dispatch runs set 6, the next pass pins
+    // on it without waiting for another sighting window.
+    await repairRoutingDispatch(env, {}, undefined, true);
+    expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(6);
+    expect(await repinOwnerManifests(run)).toMatchObject({ status: "pinned" });
+    expect((await readRuleSet(env.MAIL_CATALOG))!).toMatchObject({ id: 7, operation: "manifest" });
   });
 
   it("reads a named owner through the binding its adoption names", async () => {

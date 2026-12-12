@@ -1535,7 +1535,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(result).toMatchObject({ status: "complete", processed: 1 });
     expect((await rows())[0]?.state).toBe("accepted");
     // 16 before ADR 0020: the dispatch configuration and the classifier policy are now
-    // looked up in D1 before the R2 objects that this test still uses.
+    // read from D1 rows.
     expect(trips).toBeLessThanOrEqual(18);
   });
   it("signs one accepted webhook with identifiers and classification only", async () => {

@@ -63,7 +63,7 @@ const artifact = {
   notifyReceivedAfter: "2026-01-01T00:00:00.000Z",
 };
 const policy = {
-  // Keys in another order than fumi writes them: the import keeps the meaning.
+  // Keys in another order than fumi writes them: storing keeps the meaning.
   instructions: PROMPT,
   schemaVersion: 1,
   enabled: true,

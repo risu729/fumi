@@ -366,15 +366,15 @@ describe("list_routing_rules", () => {
     expect(listed.active).toMatchObject({ status: "configured" });
     // A D1 failure reading the rule set or the activation state is unavailable, not
     // unreadable.
-    const failingD1 = {
-      ...env,
-      MAIL_CATALOG: {
-        prepare: (sql: string) => {
-          if (sql.includes("routing_dispatch_control")) throw new Error("synthetic D1 outage");
-          return env.MAIL_CATALOG.prepare(sql);
-        },
-      } as unknown as D1Database,
+    const failingCatalog = {
+      prepare: (sql: string) => {
+        if (sql.includes("routing_dispatch_control")) throw new Error("synthetic D1 outage");
+        return env.MAIL_CATALOG.prepare(sql);
+      },
+      batch: (statements: D1PreparedStatement[]) => env.MAIL_CATALOG.batch(statements),
+      withSession: () => failingCatalog,
     };
+    const failingD1 = { ...env, MAIL_CATALOG: failingCatalog as unknown as D1Database };
     const partial = await listRoutingRules(failingD1);
     expect(partial.candidate.status).toBe("configured");
     expect(partial.active).toMatchObject({ status: "unavailable", rules: [], revision: null });

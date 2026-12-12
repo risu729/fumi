@@ -286,7 +286,8 @@ establish production delivery.
       `expected_policy_id`. See
       [changing the policy over MCP](routing-policy.md#changing-the-policy-over-mcp).
 - [x] Import the R2 objects into D1 in production (2026-12-12 07:47 UTC: rule set 10,
-      policy 1) and remove the R2 fallback and the import tool (ADR 0020 steps 2 and 3).
+      policy 1) and remove the R2 fallback and the import tool (ADR 0020 step 2 and the
+      first part of step 3).
       See [rule sets in D1](routing-dispatch.md#rule-sets-in-d1).
 - [ ] Remove the candidate (shadow) configuration and its code; `routing_rule_usage` and
       `explain_routing` from D1 rule sets (ADR 0020 step 3).

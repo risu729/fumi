@@ -1245,14 +1245,13 @@ async function currentFence(
     .prepare(`SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
     WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0
     AND c.configuration_sha256=? AND j.lease_token=? AND j.lease_until>?
-    AND (? IS NULL OR (SELECT max(id) FROM routing_rule_sets)=?)`)
+    AND (SELECT max(id) FROM routing_rule_sets)=?`)
     .bind(
       item.rawKey,
       ...fence.binds,
       config.configurationSha256,
       token,
       Date.now(),
-      config.stored.id,
       config.stored.id,
     )
     .first());

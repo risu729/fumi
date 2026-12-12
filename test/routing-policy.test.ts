@@ -374,7 +374,7 @@ describe("bounded private routing policy in workerd", () => {
     });
     // A stored policy that the validator refuses holds mail without a model call.
     await configure({ model: "other-synthetic-model" });
-    const other = await source("strict-link-selection");
+    const other = await source("invalid-policy");
     const fetcher = vi.fn<typeof fetch>();
     expect(
       (await resolveRoutingPolicy(modelEnv(), other, { fetch: fetcher, now: () => now }))

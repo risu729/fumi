@@ -261,7 +261,10 @@ than one column, unlike the ADR's sketch.
   first, which the claim itself checks. `list_routing_rules` reports the set's
   `created_at` as the active configuration's upload time.
 - A Worker version from before migration 0044's readers, deployed again, would read the
-  R2 object; once that object is deleted it finds no configuration and sends nothing.
+  R2 object: while that object exists it finds the control row under the D1 hash and
+  pauses as stale; once the object is deleted it finds no configuration and sends
+  nothing. Nothing is lost either way, and dispatch resumes once a current version is
+  back.
 
 ### Changing rules over MCP
 
@@ -386,8 +389,8 @@ paused, and no outbox row is `sending` or `uncertain`. Otherwise the pass report
 `held` with `not_active` or `in_flight`, and a later pass writes without a new sighting.
 The write takes the stored artifact bytes, raises `revision` by one, replaces only the
 confirmed owners' snapshots, checks the result with the loader (same generation and
-destination), and writes it as a new rule set in D1 (operation `manifest`, by `fumi`),
-or before the import to R2 with the etag that was read; a lost race reports `held` with
+destination), and writes it as a new rule set in D1 (operation `manifest`, by `fumi`);
+a lost race reports `held` with
 `conflict` and the next pass reads again. The pass never activates: the dispatch repair
 right after it takes up the new revision as for any revision, and a revision taken up
 during an operator's drain stays paused and sends nothing. The shadow candidate follows

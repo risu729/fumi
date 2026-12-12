@@ -1,6 +1,6 @@
 /**
  * Shared, bounded building blocks for the optional Claude calls: bounded reads of
- * private R2 configuration, the shared daily call budget and one structured-output
+ * private R2 objects, the shared daily call budget and one structured-output
  * request to the fixed Anthropic origin. Used by routing classification
  * (`routing-policy.ts`) and link selection (`link-selection.ts`).
  *
