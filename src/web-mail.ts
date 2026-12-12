@@ -536,7 +536,7 @@ async function read(
 }
 
 /** The operators of the search tools (docs/content-search.md); other words are searched for. */
-const OPERATOR = /^(?:from|to|subject|after|before|has|in|is|rfc822msgid):./;
+const OPERATOR = /^(?:from|to|subject|after|before|has|in|is|outcome|rfc822msgid):./;
 /** Exported for its test: a search split into words to find and operators that narrow it. */
 export function splitSearch(query: string): { words: string; operators: string } {
   // The search tools' own tokens: runs of characters, where quotes keep spaces in a value.

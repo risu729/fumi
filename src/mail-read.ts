@@ -676,8 +676,8 @@ const CALLER_BOUND_PARAMETERS = 33;
 /**
  * Each filter binds at most two values: a from:, to: or subject: value with uppercase
  * non-ASCII, in the archive and the sent statement alike, and after: or before: in the
- * archive walk, which also bounds the walk by it, and rfc822msgid: (two forms). in: and
- * is: bind none.
+ * archive walk, which also bounds the walk by it, and rfc822msgid: (two forms). in:,
+ * is: and outcome: bind none.
  */
 export const MAX_SEARCH_FILTERS = Math.floor((D1_BOUND_PARAMETERS - CALLER_BOUND_PARAMETERS) / 2);
 /**

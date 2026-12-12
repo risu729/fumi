@@ -211,4 +211,11 @@ describe("web mail state", () => {
       operators: "is:todo rfc822msgid:<a@b.invalid>",
     });
   });
+
+  it("reads outcome: as an operator of the search", () => {
+    expect(splitSearch("invoice outcome:left is:done")).toEqual({
+      words: "invoice",
+      operators: "outcome:left is:done",
+    });
+  });
 });
