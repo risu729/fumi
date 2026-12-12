@@ -88,7 +88,7 @@ export function Row(props: {
  * "not offered" showed and what it meant, 2026-12-12 03:12 UTC).
  */
 function ownerState(lane: MailHandlingLane): { state: string; failure: string | null } {
-  if (lane.failure === "no_sign_in") return { state: "not sent", failure: "no code or link" };
+  if (lane.failure === "no_sign_in") return { state: "not sent", failure: "no fresh code or link" };
   if (lane.failure === "input_unavailable")
     return { state: "not sent", failure: "input unavailable" };
   if (lane.state === "not_applicable") return { state: "declined by owner", failure: null };
@@ -122,8 +122,8 @@ function Lane(props: { lane: MailHandlingLane; time: Time; owner?: boolean }) {
 
 /**
  * The facts fumi recorded about how it handled the mail, one per line in a fixed order:
- * the rule, the classifier, the notification, each owner (with a note that only owners
- * whose conditions matched are listed) and the result (the dispatch job). Codes are
+ * the rule, the classifier, the notification, each owner (with a note on the owners not
+ * listed) and the result (the dispatch job). Codes are
  * fumi's symbols, written as words.
  */
 export function HandlingRows(props: { handling: MailHandling; now: number; timeZone: string }) {
@@ -148,9 +148,7 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
           )}
           {handling.rule.ruleSets ? (
             <span className="block text-muted">
-              {handling.rule.ruleSets.decided !== null && handling.rule.ruleSets.newest !== null
-                ? `Decided under rule set ${handling.rule.ruleSets.decided}; now rule set ${handling.rule.ruleSets.newest}.`
-                : "Decided under another rule set than the newest."}
+              {`Decided under rule set ${handling.rule.ruleSets.decided}; now rule set ${handling.rule.ruleSets.newest}.`}
             </span>
           ) : null}
         </Row>
@@ -200,11 +198,15 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
         </Row>
       ))}
       {handling.owners.length ? (
-        // An owner is offered only mail its manifest's conditions match; the others have
-        // no line.
-        <dd className="col-start-2 -mt-2 text-[13px] text-muted">
-          Only owners whose conditions matched this mail are listed.
-        </dd>
+        // An owner is offered only mail its manifest's conditions match, and the owners
+        // that match are offered it in turn until one takes it: the others have no line.
+        <>
+          <dt className="sr-only">Other owners</dt>
+          <dd className="col-start-2 -mt-2 text-[13px] text-muted">
+            Owners not listed did not match this mail, or were not reached: matching owners are
+            offered it in turn until one takes it.
+          </dd>
+        </>
       ) : null}
       {handling.job ? (
         // The dispatch job's end, named for what it says rather than the machinery.

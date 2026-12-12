@@ -83,8 +83,8 @@ export function mailHandling(
                 ? "removed"
                 : "unreadable",
           ruleSets:
-            rule !== undefined && !sameRules
-              ? { decided: decided.revision, newest: ruleSet.stored?.id ?? null }
+            rule !== undefined && !sameRules && decided.revision !== null && ruleSet.stored !== null
+              ? { decided: decided.revision, newest: ruleSet.stored.id }
               : null,
         }
       : null,
