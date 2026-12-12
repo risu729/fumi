@@ -2416,6 +2416,14 @@ export async function dispatchRoutingSource(
   return result;
 }
 
+/** The metadata the router reads for a live mail, or null when it is not a complete
+ * current live mail that may notify (src/mail-push.ts). */
+export async function liveRoutingMetadata(db: Session, rawKey: string) {
+  if (rawKey.startsWith(SMS_PREFIX)) return null;
+  const item = await source(db, rawKey);
+  return item?.basis === "mime" ? item.metadata : null;
+}
+
 /** The exclusive owners this live metadata would be offered to, in CEL priority order:
  * candidates with an enabled adoption and a provisioned adapter, as routeOne offers them.
  * Empty when none matches. */

@@ -1297,8 +1297,9 @@ same members ([agent mail: conversation](agent-mail.md#conversation)).
 
 ## Notifications
 
-Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser and
-sending one test notification. Nothing about mail is pushed yet.
+Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser,
+sending one test notification, and pushing a new mail's verification code or sign-in
+link ([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
 
 - **Scope.** The three server functions (state, store a subscription, send the test)
   need `mail:read`, because notifications will carry mail content. A principal without
@@ -1347,9 +1348,16 @@ sending one test notification. Nothing about mail is pushed yet.
   the address anew.
 - **Logs** (`web_push_refused` with the status, `web_push_failed` with the error's
   name) name no endpoint: its path is the device's push address.
+- **Code and sign-in-link mail.** A new live mail with a code or a sign-in link the
+  list shows pushes
+  `{"title":"<From address>","body":"Code 482 913","path":"/m/mail_<id>"}` (or
+  `"body":"Sign-in link · <host>"`) to the devices of every principal whose grant
+  still includes `mail:read`, once, unless an owner handled it or an `ignore` rule
+  decides it ([verification codes: push](verification-codes.md#push)). A tap opens the
+  mail page.
 
-Not implemented: a control to remove a device, and pushes for mail (roadmap step D and
-[verification codes](verification-codes.md)). A real subscription and delivery through
+Not implemented: a control to remove a device, and pushes from rules and the classifier
+(ADR 0017 item 16, roadmap step D). A real subscription and delivery through
 Chrome's push service cannot be checked from the cloud; the owner did it on the phone
 on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 

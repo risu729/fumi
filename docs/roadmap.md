@@ -566,8 +566,9 @@ is Android and verification codes arrive by Web Push.
       [status](verification-codes.md#status)): store each live mail's code and preview
       in D1 from a Workflow step beside routing, fill and backfill since 2026-11-11,
       show `code` with a copy button on rows, the mail page and SMS rows, and push code
-      mail once D exists. Done so far: the storage, the fill and the backfill, and the
-      code with its copy button on the list's rows and the mail page.
+      mail once D exists. Done so far: the storage, the fill and the backfill, the
+      code with its copy button on the list's rows and the mail page, and the push of
+      code and sign-in-link mail ([push](verification-codes.md#push)).
 - [ ] Mail state and routing outcomes
       ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md), owner 2026-12-12
       03:38 UTC): (a) `new` / `kept` / `done` per live mail and SMS with
@@ -578,7 +579,8 @@ is Android and verification codes arrive by Web Push.
       rules and for code and sign-in-link mail; (c) the new rules and prompt live and
       the state start time set; (d) mark the Gmail INBOX threads `kept`. Done so far:
       the state tables, `set_mail_state` and `mail_state` in `read_email` and
-      `read_sms` ([status](mail-state.md#status)).
+      `read_sms` ([status](mail-state.md#status)), and the push of code and
+      sign-in-link mail ([push](verification-codes.md#push)).
 - [x] BIMI logos ([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md), owner
       2026-12-12 04:11 and 04:29 UTC): check each new live mail's BIMI record, mark
       certificate (VMC or CMC) and logo on arrival, logos without a certificate too, a

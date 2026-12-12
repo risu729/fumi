@@ -15,7 +15,7 @@ and pushes code mail to the owner's devices
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
 | Code expiry: read from the text, shown, hidden 12 hours later ([below](#expiry)) | implemented |
 | `code` on SMS rows and the SMS page | implemented, read from the text at each request |
-| Push for code mail | not yet (needs Web Push, phase 4 D) |
+| Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way |
 | `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); Pateat's adopted manifest requests it in production since 2026-12-11 15:21 UTC |
 
 ## Extractor
@@ -141,7 +141,8 @@ anyway, and readers apply the time themselves.
   failure only logs `{"event":"mail_preview","status":"deferred"}`. The reply-link step
   `link-replies-v1` ([web client: conversation](web-client.md#conversation)) follows
   both, then lexical indexing. The sign-in link step `sign-in-link-v1`
-  ([sign-in links](sign-in-links.md#storage)) runs beside these two.
+  ([sign-in links](sign-in-links.md#storage)) runs beside these two, and the
+  [push](#push) follows the preview and the sign-in link, still beside routing.
 - **Scheduled fill.** `repairMailPreviews` runs every five minutes on the
   [scan cadence](processing-workflows.md#scheduled-scan-cadence) under the name
   `mail_previews`, newest mail first, 50 rows a run. It builds rows that are missing for
@@ -161,6 +162,61 @@ anyway, and readers apply the time themselves.
   `mail:read` and takes only a row whose `manifest_key` names the current extraction
   (`CURRENT_EXTRACTION_SQL`): a row stays behind when its extraction later stops being
   current. MCP tools do not return them.
+
+## Push
+
+A new live mail whose code or sign-in link the web client's list shows is pushed to the
+owner's devices ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items
+14 and 15, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 4
+and 5; [web client: notifications](web-client.md#notifications)). `src/mail-push.ts`,
+D1 `mail_pushes` (migration `0046`).
+
+- **When.** The Workflow steps `push-code-v1-<round>` run once `extract-preview-v1`
+  and `sign-in-link-v1` have ended, beside `dispatch-routing-v1`. A mail is pushed when
+  it is a live (`email_routing`) original that may notify, it was received at most 10
+  minutes before the step, and it has a code that has not expired or a sign-in link of
+  the list's strict reading that has not expired
+  ([sign-in links](sign-in-links.md#in-the-web-client)). A mail with both pushes its
+  code. SMS do not push: the phone shows them already.
+- **Routing.** The step reads the owner lanes routing has written and evaluates the
+  current rule set for the mail itself, in routing's order: an owner lane that answered
+  `handled` (or `accepted`; under any configuration, at ingress too) stops the push; an
+  exclusive owner of the mail that has not answered yet (no lane, or `ready`,
+  `sending`, `retry`, `uncertain` or `revoked`, which routing offers again) makes the
+  step wait (3, 5, 10, 15 and 30 seconds) and ask again, and after the last wait the
+  mail is pushed anyway; so does an offer still in flight to an owner the configuration
+  no longer names; an owner that answered `not_applicable` passes the mail on; an owner
+  that failed (`rejected` or `dead`, a candidate or not) is notified instead of the
+  rule, so the mail pushes; then a rule with outcome `ignore` stops the push, and any
+  other rule, `unresolved` included, lets it through. The classifier is never consulted
+  or waited for, and an `ignore` by the classifier does not stop a push. Dispatch
+  switched off, or a configuration that cannot be read, pushes. Push never changes the
+  mail's state. The step starts only once the sign-in-link step has ended, so a link
+  step that keeps failing (up to about two and a half minutes of retries) delays the
+  push of a code too, and nothing else in the Workflow waits for the push until its
+  end.
+- **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code` or
+  `sign_in_link`, `created_at`) before sending, so a retry, a later round or a new
+  processing attempt never pushes it again; then it records how many subscriptions it
+  sent to (`devices`) and how many the push service accepted (`accepted`). A copy of
+  the same message (the same Message-ID with the same code or link, for example one
+  delivered to two addresses, or relayed from Gmail) is pushed once: `message_key` is
+  the SHA-256 of the Message-ID, the reason and the code or link, unique when present.
+  The table holds no sender, and the code or link only inside that hash (a code
+  could be found from it by trying every value, as from `mail_previews` directly).
+- **Notification.**
+  `{"title":"sender@example.com","body":"Code 482 913","path":"/m/mail_<id>"}` for a
+  code (the From address, at most 120 characters, and the code as the list displays
+  it), and `"body":"Sign-in link · app.example.com"` for a link: its host, never the
+  URL. A tap opens the mail page. The push service keeps it for an offline device until
+  the code or link expires, at least 1 and at most 15 minutes.
+- **Devices.** Every principal with a subscription whose grant in `MAIL_GRANTS` still
+  includes `mail:read`; others get nothing. Without `WEB_PUSH_VAPID` nothing is sent and
+  the row records 0 devices.
+- **Failures.** Each round retries once after 5 seconds; a failure only logs
+  `{"event":"mail_push","status":"deferred"}`, and nothing repairs it later: a code is
+  worth minutes. A push service refusal is handled as for the test notification. Step
+  state holds only `{status}`.
 
 ## Evaluation
 
