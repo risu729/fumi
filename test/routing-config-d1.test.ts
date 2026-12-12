@@ -356,6 +356,17 @@ describe("routing configuration import", () => {
     expect(await rowCount("routing_rule_sets")).toBe(0);
   });
 
+  it("refuses policy instructions that D1 cannot store as they are", async () => {
+    await env.MAIL_ARCHIVE.put(
+      ROUTING_POLICY_KEY,
+      JSON.stringify({ ...policy, instructions: "synthetic \ud800 prompt" }),
+    );
+    await expect(importRoutingConfiguration(env, operator)).rejects.toMatchObject({
+      code: "import_mismatch",
+    });
+    expect(await rowCount("routing_policies")).toBe(0);
+  });
+
   it("refuses a pinned manifest that no adoption names, which rows cannot hold", async () => {
     await activate({
       ...artifact,

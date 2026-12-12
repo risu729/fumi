@@ -157,6 +157,10 @@ export async function changeRoutingPolicy(
   change: PolicyChange,
   now = Date.now(),
 ) {
+  // A lone surrogate would be stored as U+FFFD and change the hash the classifier keys
+  // its cache by.
+  if (change.operation === "update" && change.instructions?.isWellFormed() === false)
+    throw new RuleChangeError("invalid_arguments", "instructions");
   let current, target;
   try {
     current = await readPolicy(database);
@@ -167,10 +171,6 @@ export async function changeRoutingPolicy(
   } catch {
     throw new RuleChangeError("configuration_unavailable");
   }
-  // A lone surrogate would be stored as U+FFFD and change the hash the classifier keys
-  // its cache by.
-  if (change.operation === "update" && change.instructions?.isWellFormed() === false)
-    throw new RuleChangeError("invalid_arguments", "instructions");
   // Before the one-time import, the policy is still the R2 object.
   if (!current) throw new RuleChangeError("configuration_absent");
   if (current.id !== change.expectedPolicyId)
@@ -178,10 +178,7 @@ export async function changeRoutingPolicy(
   const next = nextPolicy(current, target, change, principal, now);
   const path = change.operation === "rollback" ? "to_policy_id" : "instructions";
   if (content(next) === content(current))
-    throw new RuleChangeError(
-      "configuration_unchanged",
-      change.operation === "rollback" ? "to_policy_id" : null,
-    );
+    throw new RuleChangeError("configuration_unchanged", path === "to_policy_id" ? path : null);
   if (new TextEncoder().encode(content(next)).byteLength > POLICY_BYTES)
     throw new RuleChangeError("configuration_too_large", path);
   const policySha256 = await checked(next);

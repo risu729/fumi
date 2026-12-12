@@ -708,8 +708,9 @@ over "rules only" and "notify everything").
   classifier call and never notified: 7 of the 886 sample messages. A future
   destination that grants `text` could not project an HTML-only body until
   2026-12-12 ([HTML-only text](#html-only-text)); the live webhook destination grants no
-  fields. Held jobs come back about every 30 seconds, so HTML-only mail held as
-  `html_exceeds_bound` reads and converts its HTML (at most 512 KiB) on each pass;
+  fields. Held jobs are due again after 30 seconds and the scheduled pass (every five
+  minutes) retries them, so HTML-only mail held as `html_exceeds_bound` reads and
+  converts its HTML (at most 512 KiB) on each pass;
   none of the sample needed that.
   tayori answers 503 while Grok account A is active, because
   `TARGET_GROK_A_INBOX` is not set yet, and fumi gives up after its retries. The

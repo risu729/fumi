@@ -102,8 +102,10 @@ scopes as the rule tools (no new gate, per
   commit) it reports success, otherwise `configuration_conflict` or
   `configuration_unavailable`.
 - The next classification uses the new policy. Mail being classified while the change
-  lands is held and classified under the new policy at its next retry (30 seconds
-  later). A rollback to an earlier policy has that policy's hash again, so
+  lands is held, and a later scheduled dispatch pass (every five minutes, three sources
+  per pass) classifies it under the new policy; after a rollback within 15 minutes, mail
+  held under the restored policy waits out that policy's model retry delay first. A
+  rollback to an earlier policy has that policy's hash again, so
   classifications made under it are reused.
 - Instructions must be well-formed Unicode (no lone surrogate), because D1 would store
   a replacement character and the stored policy would hash differently.
