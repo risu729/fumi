@@ -266,9 +266,10 @@ export interface MailPage {
   receivedAt: string | null;
   /** The sender's display name and address, each when known. */
   from: { name: string | null; address: string | null } | null;
-  /** The To and Cc addresses of the headers. */
+  /** The To, Cc and Bcc addresses of the headers; a received mail seldom has a Bcc. */
   to: string[];
   cc: string[];
+  bcc: string[];
   subject: string | null;
   code: MailListRow["code"];
   /**

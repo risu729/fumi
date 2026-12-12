@@ -105,7 +105,9 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
   const received = receivedTime(mail.receivedAt, now, timeZone);
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
-  // The metadata a tap on the sender opens in place (the owner, 2026-12-11 17:13 UTC).
+  // How fumi handled it and how it arrived, which a tap on the sender opens in place (the
+  // owner, 2026-12-11 17:13 UTC); the addresses and the outcome line stay on the page
+  // (2026-12-12 03:15 UTC).
   const details = useMailDetails(mail.id);
   const infoId = useId();
   const sender = mail.from?.name ?? mail.from?.address ?? "Unknown sender";
@@ -142,16 +144,13 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             </time>
           ) : null}
         </p>
-        {details.open === null ? null : (
-          <MailInfo
-            id={infoId}
-            state={details}
-            from={mail.from}
-            to={mail.to}
-            cc={mail.cc}
-            outcome={mail.outcome ? <Outcome outcome={mail.outcome} /> : null}
-          />
-        )}
+        <Addresses mail={mail} />
+        {mail.outcome ? (
+          <p className="mt-1.5 flex min-w-0 text-[14px]">
+            <Outcome outcome={mail.outcome} />
+          </p>
+        ) : null}
+        {details.open === null ? null : <MailInfo id={infoId} state={details} />}
         {mail.code ? <Code code={mail.code} /> : null}
         {mail.signIn ? (
           <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
@@ -184,6 +183,31 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
       </footer>
     </main>
   );
+}
+
+/**
+ * The header's addresses, as a mail client shows them: the sender's address when its name
+ * is the one above (the name alone is not who sent it), then every To, Cc and Bcc address.
+ */
+function Addresses({ mail }: { mail: Loaded["mail"] }) {
+  const rows: [string, string][] = [
+    ...(mail.from?.name && mail.from.address
+      ? [["From", mail.from.address] as [string, string]]
+      : []),
+    ...(mail.to.length ? [["To", mail.to.join(", ")] as [string, string]] : []),
+    ...(mail.cc.length ? [["Cc", mail.cc.join(", ")] as [string, string]] : []),
+    ...(mail.bcc.length ? [["Bcc", mail.bcc.join(", ")] as [string, string]] : []),
+  ];
+  return rows.length ? (
+    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
+      {rows.map(([word, value]) => (
+        <div key={word} className="contents">
+          <dt className="text-muted">{word}</dt>
+          <dd className="min-w-0 wrap-anywhere">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  ) : null;
 }
 
 type Attachment = Loaded["mail"]["attachments"][number];

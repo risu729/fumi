@@ -638,6 +638,7 @@ describe("web client", () => {
           { name: "", address: "second@example.invalid" },
         ],
         cc: [{ name: "", address: "copy@example.invalid" }],
+        bcc: [{ name: "", address: "blind@example.invalid" }],
       },
       preview: "First line.",
       code: { value: "236213", display: "L-236213" },
@@ -677,9 +678,15 @@ describe("web client", () => {
       ".pdf48 kB",
     ])
       expect(said).toContain(shown);
-    // The addresses and the outcome are folded behind the sender until it is tapped.
-    expect(said).not.toContain("Not notified");
-    expect(said).not.toContain("@example.invalid");
+    // The addresses and the outcome line as the list shows it are on the page (the owner,
+    // 2026-12-12 03:15 UTC); how fumi handled it in detail is folded behind the sender.
+    expect(said).toContain(
+      `Fromfrom${"&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;"}@example.invalid`,
+    );
+    expect(said).toContain("Cccopy@example.invalidBccblind@example.invalid");
+    expect(said).toContain("Not notified");
+    expect(said).toContain("policy exclusion");
+    expect(said).not.toContain("Envelope from");
     expect(text).toContain('<button type="button" aria-expanded="false" title="About this mail"');
     // The copy button lies above the row's link on the list; here it is the same part.
     expect(text).toMatch(
