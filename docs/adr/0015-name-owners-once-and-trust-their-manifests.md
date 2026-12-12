@@ -13,7 +13,9 @@ scheduled pass pins manifest updates
 ([owner manifest updates](../routing-dispatch.md#owner-manifest-updates)).
 Replaces the adoption record of [owner plugins](../plugins.md#ownership-and-adoption)
 and the owner grants of [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md)
-("manifest, adoption and owner entry grant them").
+("manifest, adoption and owner entry grant them"). Amended 2026-12-12: a new revision no
+longer routes decided mail again (see
+[Amendment 2026-12-12](#amendment-2026-12-12-past-mail-is-not-routed-again)).
 
 Date: 2026-12-11
 
@@ -113,3 +115,14 @@ manifest is checked alone, so one owner's refused bytes never hold another's upd
   fumi would hold each owner's domain rules, which change with the owner's code.
 - **An external HTTPS API instead of bindings.** Adds a public endpoint, credentials and
   network failure modes for Workers of the same account.
+
+## Amendment 2026-12-12: past mail is not routed again
+
+On a decision card on 2026-12-12 at 04:02 UTC, the owner chose that mail which already
+has a decided outcome is not routed again after a rule change
+([decided mail under a new revision](../routing-dispatch.md#decided-mail-under-a-new-revision)).
+This replaces "past sources are routed again gradually" in Consequences and "then routes
+past sources again under it" in Context: an update still is a revision and still waits
+until no outbox row is `sending` or `uncertain`, but it offers the owner only new mail and
+jobs still `waiting` or `held`. A job that is `ignored`, `complete` or `dead` keeps its
+outcome, so an owner that starts matching more mail is not offered past mail.
