@@ -1657,26 +1657,149 @@ describe("durable routing dispatch in workerd", () => {
       failure_code: "received_before_cutoff",
     });
   });
-  it("ignores mail before the cutoff or without a receipt time, even without a destination", async () => {
+  it("ignores mail before the cutoff or without a receipt time, after the rules (ADR 0017 item 17)", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [
+        { id: "synthetic-noise", priority: 1, match: 'subject == "noise"', outcome: "ignore" },
+        { id: "synthetic-urgent", priority: 2, match: 'subject == "urgent"', outcome: "review" },
+      ],
+      fallback: "unresolved",
+    });
+    config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
+    await configure(config);
+    const early = await source(1, { receivedAt: "2026-11-19T23:59:59.999Z", subject: "urgent" });
+    const unknown = await source(2, { receivedAt: "2026-11-21T00:00:00.000Z" });
+    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET received_at=NULL WHERE raw_key=?")
+      .bind(unknown.rawKey)
+      .run();
+    const noise = await source(3, { receivedAt: "2026-11-19T00:00:00.000Z", subject: "noise" });
+    const destination = service();
+    const classify = vi.fn();
+    await repairRoutingDispatch(env, {
+      ...runtime({ "active-a": destination.binding }),
+      resolveFallback: classify,
+    });
+    const jobs = await env.MAIL_CATALOG.prepare(
+      "SELECT raw_key,state,failure_code,outcome,rule_id FROM routing_dispatch_jobs ORDER BY raw_key",
+    ).all();
+    expect(jobs.results).toEqual([
+      // A notify rule's mail before the cutoff is left for the sweep.
+      {
+        raw_key: early.rawKey,
+        state: "ignored",
+        failure_code: "received_before_cutoff",
+        outcome: "leave",
+        rule_id: null,
+      },
+      // Unmatched mail of an unknown receipt time: no classifier call.
+      {
+        raw_key: unknown.rawKey,
+        state: "ignored",
+        failure_code: "received_before_cutoff",
+        outcome: "leave",
+        rule_id: null,
+      },
+      // An ignore rule still decides mail before the cutoff.
+      {
+        raw_key: noise.rawKey,
+        state: "ignored",
+        failure_code: "static_rule",
+        outcome: "ignore",
+        rule_id: "synthetic-noise",
+      },
+    ]);
+    expect(classify).not.toHaveBeenCalled();
+    expect(destination.requests).toHaveLength(0);
+  });
+  it("leaves mail before the cutoff whose authDomain cannot be read, instead of holding it", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [
+        {
+          id: "synthetic-domain",
+          priority: 1,
+          match: 'authDomain == "example.com"',
+          outcome: "ignore",
+        },
+      ],
+      fallback: "unresolved",
+    });
+    config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
+    await configure(config);
+    // No original stored at its key.
+    const missing = await source(1, { receivedAt: "2026-11-19T00:00:00.000Z" });
+    await repairRoutingDispatch(env, runtime({ "active-a": service().binding }));
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code,outcome FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(missing.rawKey)
+        .first(),
+    ).toEqual({ state: "ignored", failure_code: "received_before_cutoff", outcome: "leave" });
+  });
+  it("revokes a pending notification when an ignore rule decides mail before the cutoff", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    const item = await source();
+    const sent: globalThis.Request[] = [];
+    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 503 });
+    });
+    await repairRoutingDispatch(env, run);
+    expect((await rows())[0]).toMatchObject({ state: "retry", attempts: 1 });
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [{ id: "synthetic-noise", priority: 1, match: 'channel != ""', outcome: "ignore" }],
+      fallback: "unresolved",
+    });
+    config.notifyReceivedAfter = "2026-11-13T00:00:00.000Z";
+    config.revision = 2;
+    await configure(config);
+    clock += 3_600_000;
+    await repairRoutingDispatch(env, run);
+    clock += 3_600_000;
+    await repairRoutingDispatch(env, run, item.rawKey);
+    expect(sent).toHaveLength(1);
+    expect((await rows())[0]).toMatchObject({
+      state: "revoked",
+      failure_code: "received_before_cutoff",
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code,outcome,rule_id FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(item.rawKey)
+        .first(),
+    ).toEqual({
+      state: "ignored",
+      failure_code: "static_rule",
+      outcome: "ignore",
+      rule_id: "synthetic-noise",
+    });
+  });
+  it("holds mail before the cutoff without a destination, as other mail", async () => {
     const config: Artifact = artifact();
     config.destination = null;
     config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
     await configure(config);
     const early = await source(1, { receivedAt: "2026-11-19T23:59:59.999Z" });
-    const unknown = await source(2, { receivedAt: "2026-11-21T00:00:00.000Z" });
-    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET received_at=NULL WHERE raw_key=?")
-      .bind(unknown.rawKey)
-      .run();
-    const fresh = await source(3, { receivedAt: "2026-11-21T00:00:00.000Z" });
     await repairRoutingDispatch(env, runtime({}));
-    const jobs = await env.MAIL_CATALOG.prepare(
-      "SELECT raw_key,state,failure_code FROM routing_dispatch_jobs ORDER BY raw_key",
-    ).all();
-    expect(jobs.results).toEqual([
-      { raw_key: early.rawKey, state: "ignored", failure_code: "received_before_cutoff" },
-      { raw_key: unknown.rawKey, state: "ignored", failure_code: "received_before_cutoff" },
-      { raw_key: fresh.rawKey, state: "held", failure_code: "notification_not_configured" },
-    ]);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(early.rawKey)
+        .first(),
+    ).toEqual({ state: "held", failure_code: "notification_not_configured" });
   });
   it("keeps mail ignored by the cutoff ignored under a new revision, until a targeted retry", async () => {
     const config = artifact();

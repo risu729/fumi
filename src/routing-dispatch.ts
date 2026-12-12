@@ -2108,19 +2108,25 @@ async function routeOne(
     return;
   }
   // Mail received before the configured cutoff is never notified, so a new
-  // destination does not notify the backlog held while there was none. Owners above
-  // are unaffected. An unknown receipt time cannot be shown to be after the cutoff.
+  // destination does not notify the backlog held while there was none. Owners and the
+  // rules come first, so an ignore rule still decides such mail (ADR 0017 item 17); any
+  // other decision, a rule's notify included, and a hold that only a notification or
+  // a rule would wait out, is left for the sweep and never closed, with no classifier
+  // call. A pending notification of such mail is revoked either way. An unknown
+  // receipt time cannot be shown to be after the cutoff.
   const cutoff = config.artifact.notifyReceivedAfter;
-  if (
+  const beforeCutoff =
     cutoff !== undefined &&
-    !(item.receivedAt !== null && Date.parse(item.receivedAt) >= Date.parse(cutoff))
-  ) {
+    !(item.receivedAt !== null && Date.parse(item.receivedAt) >= Date.parse(cutoff));
+  const revokeBeforeCutoff = async () => {
     await db
       .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='received_before_cutoff',updated_at=?
       WHERE operation_id=? AND state IN ('ready','retry')`)
       .bind(now, await routingOperationId(item.rawKey, "action"))
       .run();
-    // Left for the sweep, never closed (ADR 0017 item 7).
+  };
+  const leaveBeforeCutoff = async () => {
+    await revokeBeforeCutoff();
     await job(
       db,
       item,
@@ -2132,13 +2138,13 @@ async function routeOne(
       null,
       "leave",
     );
-    return;
-  }
+  };
   const destination = config.artifact.destination;
   // An SMS is notified only by a generic webhook, whose body names it by its `sms_`
   // ID and grants no fields. Other adapters carry no message ID or channel, so an SMS
   // would read as mail there.
   if (item.basis === "sms" && destination && destination.adapter.kind !== "webhook") {
+    if (beforeCutoff) return leaveBeforeCutoff();
     await job(
       db,
       item,
@@ -2165,8 +2171,8 @@ async function routeOne(
     return;
   }
   // A rule that names authDomain needs it (ADR 0017 item 9): read only now, after the
-  // owners, the cutoff and the destination checks, so an unreadable original holds only
-  // the rules' decision. An SMS has none.
+  // owners and the destination checks, so an unreadable original holds only the rules'
+  // decision. An SMS has none.
   if (!fixed && decision && config.router.readsSignals && item.basis === "mime") {
     try {
       const signals = await routingSignals(env, item.rawKey, item.rawSha256, now);
@@ -2176,10 +2182,12 @@ async function routeOne(
       );
     } catch (error) {
       if (!(error instanceof AuthDomainUnavailableError)) throw error;
+      if (beforeCutoff) return leaveBeforeCutoff();
       await job(db, item, config.artifact.revision, "held", "auth_domain_unavailable", now, token);
       return;
     }
     if (decision.status !== "shadow") {
+      if (beforeCutoff) return leaveBeforeCutoff();
       await job(db, item, config.artifact.revision, "held", "invalid_metadata", now, token);
       return;
     }
@@ -2208,12 +2216,15 @@ async function routeOne(
             evidenceCode: "static_rule",
             ...(decision.fallback.spam === true ? { spam: true as const } : {}),
           };
-    if (decision.fallback.outcome === "unresolved" && runtime.resolveFallback)
+    if (beforeCutoff && resolution.outcome !== "ignore") resolution = null;
+    else if (decision.fallback.outcome === "unresolved" && runtime.resolveFallback)
       resolution = v.parse(
         fallbackSchema,
         await boundedCallback(runtime.resolveFallback(item, decision), 45_000),
       );
   }
+  if (beforeCutoff && (!resolution || resolution.outcome !== "ignore")) return leaveBeforeCutoff();
+  if (beforeCutoff) await revokeBeforeCutoff();
   if (!resolution) throw new Error("Routing decision unavailable");
   if (resolution.outcome !== "notify") {
     await job(
