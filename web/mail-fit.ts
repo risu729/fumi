@@ -2,10 +2,10 @@
  * Fitting a mail's HTML to the width of its frame, so the mail never scrolls sideways
  * in it (owner, 2026-12-12 04:43 UTC). Mail written for a fixed width (a 600 px
  * newsletter table, two 292 px columns) cannot be reflowed safely, so the frame's
- * document is laid out at that width and scaled down until it fits, as mail apps do. A line that only stays long
- * because the mail keeps it from wrapping (`white-space: pre` or `nowrap`), or because
- * of a very long word, is let wrap first, so its text is not made smaller than it
- * need be.
+ * document is laid out at that width and scaled down until it fits, as mail apps do. A
+ * line that only stays long because the mail keeps it from wrapping (`white-space: pre`
+ * or `nowrap`), or because of a very long word, is let wrap first, so its text is not
+ * made smaller than it need be.
  */
 
 /**
@@ -55,27 +55,63 @@ const DESIGN_MAX = 800;
 /** A width given in px: `600`, `600px`. */
 const PIXELS = /^\s*(\d+(?:\.\d+)?)(?:px)?\s*$/i;
 
-/** A `width` declaration in px, or one in other units, in a `style` attribute. */
-const STYLE_WIDTH = /(?:^|[;{\s])width\s*:\s*([^;!]+)/i;
+/** Whether a style sheet of the mail has a media query that the frame matches now. */
+function respondsToFrame(document: Document): boolean {
+  const view = document.defaultView;
+  if (!view) return false;
+  const matches = (rules: CSSRuleList): boolean => {
+    for (const rule of rules) {
+      // Rules of the frame's realm: no `instanceof` here.
+      const media = (rule as CSSMediaRule).media as MediaList | undefined;
+      if (media && view.matchMedia(media.mediaText).matches) return true;
+      const nested = (rule as CSSGroupingRule).cssRules as CSSRuleList | undefined;
+      if (nested && matches(nested)) return true;
+    }
+    return false;
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      if (matches(sheet.cssRules)) return true;
+    } catch {
+      // A sheet whose rules cannot be read has no say.
+    }
+  }
+  return false;
+}
 
 /**
  * The width the mail was laid out for, in CSS px: the widest fixed width up to 800 px
- * that its tables, cells, blocks and images name, as a `width` attribute or a `width`
- * in px in their own `style`, or 0 when they name none. A width the element's own style
- * makes fluid (`width: 100%`) or caps (`max-width`) is not one, as such mail is written
- * to reflow; wider than 800 px is taken for a page-wide box, not a layout.
+ * that a shown table, cell or block names, as a `width` attribute or a `width` in px in
+ * its own `style`, or 0 when none does. Mail written to reflow has none: one with a
+ * media query that the frame matches (its phone layout), and a width that its own
+ * style makes fluid (`width: 100%`, `auto`) or that it or a box around it caps with
+ * `max-width` does not count. Images do not count either (the frame's style already
+ * fits each to its box), and wider than 800 px is taken for a page-wide box.
  */
 export function designWidth(document: Document): number {
+  const view = document.defaultView;
+  if (!view || respondsToFrame(document)) return 0;
+  const capped = new Map<Element, boolean>();
+  const inCap = (element: Element | null): boolean => {
+    if (!element || element === document.body) return false;
+    let known = capped.get(element);
+    if (known === undefined) {
+      known = view.getComputedStyle(element).maxWidth !== "none" || inCap(element.parentElement);
+      capped.set(element, known);
+    }
+    return known;
+  };
   let widest = 0;
-  for (const element of document.querySelectorAll<HTMLElement>("table, td, th, div, center, img")) {
-    const style = element.getAttribute("style") ?? "";
-    if (/max-width\s*:/i.test(style)) continue;
-    const declared = STYLE_WIDTH.exec(style)?.[1];
-    const value = declared ?? element.getAttribute("width") ?? "";
+  for (const element of document.querySelectorAll<HTMLElement>("table, td, th, div, center")) {
+    // The browser's reading of the element's own style: its last valid declaration.
+    const declared = element.style.width;
+    const value = declared || (element.getAttribute("width") ?? "");
     const pixels = PIXELS.exec(value);
     if (!pixels) continue;
     const width = Number(pixels[1]);
-    if (width <= DESIGN_MAX && width > widest) widest = width;
+    if (width <= widest || width > DESIGN_MAX) continue;
+    if (element.getClientRects().length === 0 || inCap(element)) continue;
+    widest = width;
   }
   return Math.ceil(widest);
 }

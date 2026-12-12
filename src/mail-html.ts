@@ -268,11 +268,12 @@ const BACKGROUND = new Set(["body", "table", "tr", "td", "th"]);
 /**
  * Shown before the mail: a white page, since mail is written for one (the mail page's
  * script recolours it in the dark scheme, web/mail-dark.ts), long words wrapped instead
- * of widening the frame, and Gmail's text where the mail names none (`small`, 13 px,
- * Arial or the system's sans-serif, not the browser's serif; owner, 2026-12-12 09:57
- * UTC).
+ * of widening the frame, and Gmail's text where the mail names none (Arial or the
+ * system's sans-serif, not the browser's serif, on the root, where any rule of the mail
+ * overrides it; `small`, 13 px, on the body, which keeps `rem` at 16 px; owner,
+ * 2026-12-12 09:57 UTC).
  */
-const PREFACE = `<!DOCTYPE html><meta charset="utf-8"><style>:root{color-scheme:light;background:#fff;color:#000}body{margin:0;overflow-wrap:anywhere;font-family:Arial,Helvetica,sans-serif;font-size:small}img{max-width:100%;height:auto}</style>`;
+const PREFACE = `<!DOCTYPE html><meta charset="utf-8"><style>:root{color-scheme:light;background:#fff;color:#000}html{font-family:Arial,Helvetica,sans-serif}body{margin:0;overflow-wrap:anywhere;font-size:small}img{max-width:100%;height:auto}</style>`;
 
 export interface CleanMail {
   document: string;

@@ -1709,6 +1709,35 @@ async function visit(size, colorScheme) {
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(fluidKey),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(fluidKey),
   ]);
+  // Mail written to reflow keeps its phone layout: a media query the frame matches, a
+  // capped box, and a hidden 640 px block do not make it a 600 px layout.
+  const responsiveId = `synthetic-responsive-${name}`;
+  const responsiveKey = await insertMail(responsiveId, start - 403 * 86_400_000, [
+    "Sample Notices",
+    "notice@example.invalid",
+    "Responsive column",
+    "",
+    undefined,
+    {
+      html: `<!DOCTYPE html><html><head><style>@media (max-width: 620px) { table.column { width: 100% !important } }</style></head><body>
+<table class="column" width="600"><tr><td><p id="reflowed">This column reflows on a phone, as its media query says.</p></td></tr></table>
+<table width="100%" style="max-width:600px"><tr><td width="600">Capped</td></tr></table>
+<div style="display:none;width:640px">Hidden</div></body></html>`,
+    },
+  ]);
+  await page.goto(`${access.origin}/m/mail_${responsiveId}`);
+  await page.frameLocator("iframe").getByText("This column reflows").waitFor();
+  await page.waitForFunction(() => document.querySelector("iframe")?.hasAttribute("data-ready"));
+  await page.waitForTimeout(300);
+  const responsive = await page.locator("iframe").evaluate((frame) => {
+    const root = frame.contentDocument.documentElement;
+    return { zoom: Number(root.style.zoom || 1), layout: root.style.minWidth };
+  });
+  assert.deepEqual(responsive, { zoom: 1, layout: "" }, name);
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(responsiveKey),
+    catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(responsiveKey),
+  ]);
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
