@@ -159,6 +159,21 @@ many large originals, they retry them one at a time, waiting for each job to fin
 Raising the limit further needs a parser that joins decoded chunks and text without the
 extra copies.
 
+### ISO-2022-JP escape pairs
+
+TextDecoder implements the Encoding Standard, whose ISO-2022-JP decoder emits U+FFFD for
+an escape sequence that another escape sequence immediately follows. Some Japanese
+senders switch to ASCII and straight back to JIS X 0208 between two runs of kanji
+(`ESC ( B ESC $ B`), which Python's `iso2022_jp` codec, iconv and mail clients read
+without a gap. For a body text or HTML part whose declared charset postal-mime reads as
+ISO-2022-JP, `isInlineTextNode` drops the first escape of each such pair from the
+decoded bytes before postal-mime turns them into a string (`src/iso-2022-jp.ts`). The
+dropped escape selects a set that no character uses, so every character keeps its set.
+Headers, parts without a declared charset and text parts kept as bytes are not changed:
+an encoded word that hits the rule is decoded again word by word by postal-mime, and
+kept parts are stored as sent. `mime-v1` is unchanged, so mail extracted earlier keeps
+its U+FFFD until it is extracted again.
+
 ### Large text parts
 
 On 2026-11-28 18:28 UTC the owner chose to keep large body text as bytes rather than
