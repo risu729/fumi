@@ -45,9 +45,10 @@ Server secrets:
 Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An unlisted
 principal has no access. Grants contain `scopes`, `fromAddresses` and optional
 `fromDomains`; every field is validated. The scopes are `mail:read`, `mail:draft`,
-`mail:send`, `mail:events`, `mail:import`, `mail:routing`, `mail:routing:write` and
-`sms:read`. `mail:import` grants only server-configured historical import operations; it
-does not authorize a caller to select credentials or import scope. See
+`mail:send`, `mail:events`, `mail:import`, `mail:routing`, `mail:routing:write`,
+`mail:state` ([mail state](mail-state.md#changing-it)) and `sms:read`. `mail:import`
+grants only server-configured historical import operations; it does not authorize a
+caller to select credentials or import scope. See
 [historical Gmail import](gmail-import.md). `mail:routing` is the operator scope for the
 `/api/admin/routing/*` routes, including activation, and the routing rule read tools
 below; it grants no mail read or send. Without it, `mail:read` still shows the

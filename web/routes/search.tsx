@@ -81,6 +81,7 @@ function Search() {
           now={found !== null && found.status === "ready" ? found.now : null}
           onOpen={openSheet}
           onChange={(next) => go(writeQuery(rest, next))}
+          withState
         />
         <FilterSheet
           open={sheetAt !== null}

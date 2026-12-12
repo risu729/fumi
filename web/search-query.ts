@@ -1,6 +1,7 @@
 /**
  * The filters of the search box as the operators of the search tools (docs/web-client.md,
- * "Filters"): `from:`, `to:`, `after:`, `before:` and `has:attachment`. A filter chip or
+ * "Filters"): `from:`, `to:`, `after:`, `before:`, `has:attachment` and `is:` (the mail
+ * state, docs/mail-state.md#searching-by-state). A filter chip or
  * the filter sheet changes these tokens of the query and leaves the rest as typed.
  */
 export interface Filters {
@@ -10,7 +11,17 @@ export interface Filters {
   after: string | null;
   before: string | null;
   attachment: boolean;
+  /** The mail state, `is:<state>`: `todo` is new or kept. Live mail only. */
+  state: MailStateFilter | null;
 }
+export type MailStateFilter = "todo" | "new" | "kept" | "done";
+/** As the search reads it: the operator in lower case, its value in any case. */
+const stateOf = (token: string): MailStateFilter | undefined => {
+  if (!token.startsWith("is:")) return undefined;
+  const value = token.slice(3).toLowerCase();
+  return STATES.has(value) ? (value as MailStateFilter) : undefined;
+};
+const STATES = new Set(["todo", "new", "kept", "done"]);
 
 export const NO_FILTERS: Filters = {
   from: null,
@@ -18,6 +29,7 @@ export const NO_FILTERS: Filters = {
   after: null,
   before: null,
   attachment: false,
+  state: null,
 };
 
 /** The search tools' own tokens: runs of characters, where quotes keep spaces in a value. */
@@ -42,7 +54,11 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
   const rest: string[] = [];
   const tokens = tokensOf(query);
   const operatorOf = (token: string) =>
-    token === "has:attachment" ? "attachment" : (FIELD.exec(token)?.[1] ?? null);
+    token === "has:attachment"
+      ? "attachment"
+      : stateOf(token) !== undefined
+        ? "state"
+        : (FIELD.exec(token)?.[1] ?? null);
   const counts = new Map<string, number>();
   for (const token of tokens) {
     const key = operatorOf(token);
@@ -57,7 +73,9 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
     const operator = match?.[1] as "from" | "to" | "after" | "before" | undefined;
     const typed = match?.[2] ?? "";
     const value = isPlain(typed) ? typed.replace(/^"(.*)"$/, "$1") : "";
+    const state = stateOf(token);
     if (token === "has:attachment" && !filters.attachment) filters.attachment = true;
+    else if (state !== undefined && filters.state === null) filters.state = state;
     else if (
       operator &&
       filters[operator] === null &&
@@ -85,6 +103,7 @@ export function writeQuery(rest: string, filters: Filters): string {
     filters.after !== null && isDay(filters.after) ? `after:${filters.after}` : null,
     filters.before !== null && isDay(filters.before) ? `before:${filters.before}` : null,
     filters.attachment ? "has:attachment" : null,
+    filters.state === null ? null : `is:${filters.state}`,
   ].filter((part): part is string => part !== null);
   return [rest.trim(), ...operators].filter((part) => part !== "").join(" ");
 }
@@ -103,6 +122,7 @@ export function withTyped(text: string, filters: Filters): string {
       ? { after: typed.filters.after, before: typed.filters.before }
       : { after: filters.after, before: filters.before }),
     attachment: typed.filters.attachment || filters.attachment,
+    state: typed.filters.state ?? filters.state,
   };
   return writeQuery(typed.rest, merged);
 }
@@ -112,7 +132,8 @@ export const hasFilters = (filters: Filters) =>
   filters.to !== null ||
   filters.after !== null ||
   filters.before !== null ||
-  filters.attachment;
+  filters.attachment ||
+  filters.state !== null;
 
 /** The UTC day `days` before `now`, as `after:` takes it. */
 export function daysBefore(now: number, days: number): string {

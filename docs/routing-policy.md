@@ -17,7 +17,7 @@ uses the same `model`, key and daily budget whatever `enabled` says; it is off u
 policy object's SHA-256, changing that field also stops reuse of earlier
 classifications.
 
-Once the policy is imported into D1 `routing_policies` (migration 0042,
+Once the policy is imported into D1 `routing_policies` (migration 0044,
 [ADR 0020](adr/0020-live-routing-configuration-in-d1.md)), the newest row is in force
 and the R2 object is no longer read. Each row has the fields above as columns
 (`enabled`, `provider`, `model`, `instructions`, `minimum_confidence`,

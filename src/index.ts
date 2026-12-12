@@ -8,6 +8,7 @@ import { applyProviderEvent, reconcileProviderEvents } from "./outbound-events.t
 import { projectSentReplyParents, projectSentSearch } from "./outbound.ts";
 import { repairMailReplyLinks } from "./mail-reply-links.ts";
 import { repairMailCorrespondents } from "./mail-correspondents.ts";
+import { repairMailBimi } from "./bimi.ts";
 import { indexSentBodies } from "./sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./attachment-upload.ts";
 import { reconcileSms } from "./sms-ingest.ts";
@@ -507,6 +508,14 @@ export default {
       console.log(JSON.stringify({ event: "event_delivery", ...delivery }));
     } catch {
       console.error(JSON.stringify({ event: "event_delivery", status: "deferred" }));
+      failed = true;
+    }
+    // Last: it fetches from senders' hosts and draws logos, the slowest pass here.
+    try {
+      const bimi = await repairMailBimi(env);
+      console.log(JSON.stringify({ event: "mail_bimi", ...bimi }));
+    } catch {
+      console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
       failed = true;
     }
     if (failed) throw new Error("Archive reconciliation did not complete");

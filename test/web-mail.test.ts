@@ -137,6 +137,7 @@ describe("web mail list", () => {
           outcome: null,
           files: 0,
           sms: null,
+          state: null,
         },
         {
           id: "mail_synthetic-older",
@@ -150,6 +151,7 @@ describe("web mail list", () => {
           outcome: null,
           files: 0,
           sms: null,
+          state: null,
         },
       ],
     });
@@ -216,6 +218,7 @@ describe("web mail list", () => {
         outcome: null,
         files: 0,
         sms: null,
+        state: null,
       },
     ]);
   });
@@ -1000,6 +1003,7 @@ describe("web mail list", () => {
         subject: "Your sign-in code",
         code: { value: "236213", display: "L-236213" },
         signIn: null,
+        state: null,
         outcome: {
           result: "notified",
           by: "rule",
@@ -1018,6 +1022,8 @@ describe("web mail list", () => {
         },
         // The page shows the HTML part in its frame (src/mail-html.ts), not here.
         html: true,
+        // Not treated as spam: its remote images load by themselves (ADR 0019).
+        remoteImagesHeld: false,
         attachments: [
           {
             name: "statement.pdf",
@@ -1605,6 +1611,7 @@ describe("web mail list with SMS", () => {
       outcome: expect.objectContaining({ result: "notified", by: "model", reason: "security" }),
       files: 0,
       sms: { line: "+817000000000" },
+      state: null,
     });
     expect(rows[3]).toMatchObject({ preview: "Synthetic same time", code: null, outcome: null });
     expect(rows[3]!.sms).toEqual({ line: null });
@@ -1741,6 +1748,7 @@ describe("web mail list with SMS", () => {
         text: "Your verification code is 482913.\n\nDo not share it.",
         code: { value: "482913", display: "482913" },
         outcome: expect.objectContaining({ result: "not_notified", reason: "policy_exclusion" }),
+        state: null,
       },
       now,
       timeZone: "Asia/Tokyo",
@@ -1865,6 +1873,7 @@ describe("web mail search", () => {
         outcome: null,
         files: 0,
         sms: null,
+        state: null,
         excerpt: "Copy of INVOICE 4821 for your records.",
         imported: true,
       },
@@ -1880,6 +1889,7 @@ describe("web mail search", () => {
         outcome: expect.objectContaining({ result: "notified", by: "rule" }),
         files: 1,
         sms: null,
+        state: null,
         excerpt: "Invoice 4821, details.",
         imported: false,
       },

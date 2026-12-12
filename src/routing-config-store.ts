@@ -3,7 +3,7 @@ import type { NotificationAdapter } from "./plugin-offer.ts";
 
 /**
  * The routing configuration and the classifier policy as D1 rows (ADR 0020, migration
- * 0042). Every write inserts a new rule set or policy and never changes an old one; the
+ * 0044). Every write inserts a new rule set or policy and never changes an old one; the
  * newest is in force. The readers turn the newest rows back into the shape the R2
  * objects had, so one validator (`parseDispatchArtifact`, `routingPolicyConfigSchema`)
  * checks both, and a configuration hash is a hash of that shape.

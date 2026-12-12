@@ -1105,8 +1105,19 @@ export const ROUTING_COLUMNS = `j.state AS job_state,
 /** Joins the routing records of the original `s` (a mail's source or an SMS row). */
 export const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
      LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'`;
+/**
+ * The mail state of an item `alias` as the list marks it (ADR 0017): its stored decision,
+ * `new` when it has none and arrived since the start time, else null. `live` says
+ * whether the item can have a state (imported mail cannot).
+ */
+export const listStateSql = (alias: string, live: string) =>
+  `CASE WHEN ${live} THEN COALESCE(
+    (SELECT state FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key),
+    CASE WHEN COALESCE(${alias}.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)
+      THEN 'new' END) END`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
-       pv.code_display AS list_code_display,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS}`;
+       pv.code_display AS list_code_display,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS},
+       ${listStateSql("s", "s.source_kind='email_routing'")} AS list_state`;
 const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
        AND ${CURRENT_EXTRACTION_SQL}
      ${ROUTING_JOINS}
@@ -1116,6 +1127,7 @@ type WebRow = RoutingRow & {
   list_preview: string | null;
   list_code_value: string | null;
   list_code_display: string | null;
+  list_state: "new" | "kept" | "done" | null;
 } & SignInLinkRow;
 /**
  * The attachments a reader sees as files: the extraction's parts but the body's own
@@ -1158,6 +1170,7 @@ function webFields(row: WebRow) {
     // The one sign-in link the list shows (docs/sign-in-links.md#in-the-web-client).
     sign_in_link: signInLinkView(row),
     routing: routingRecord(row),
+    state: row.list_state,
   };
 }
 
@@ -1205,6 +1218,8 @@ export async function listLiveMail(
     after?: ListPosition | null;
     /** Only mail whose notification was not accepted and that no owner plugin took. */
     notNotified?: boolean;
+    /** Only mail still to do (ADR 0017): kept, or new since the state start time. */
+    todo?: boolean;
   },
 ) {
   requireRead(principal);
@@ -1225,6 +1240,10 @@ export async function listLiveMail(
      }${
        // Only mail nobody was told about; the walk skips the other rows.
        args.notNotified ? ` AND ${NOT_NOTIFIED_SQL}` : ""
+     }${
+       // Only mail still to do. The walk reads every live mail below the page when few
+       // are; live mail is a few thousand rows, read with two index lookups each.
+       args.todo ? ` AND ${itemStateSql("s", "todo")}` : ""
      }
      ORDER BY ${after ? OLDEST_FIRST : NEWEST_FIRST} LIMIT ?`,
   )
@@ -1427,18 +1446,20 @@ export async function readMailSender(
 }
 
 /**
- * The object key of the HTML part `readMailHtml` would read, without reading it: null
- * when the mail has no current extraction or no HTML part. One D1 read, under
+ * The object key of the HTML part `readMailHtml` would read, without reading it, and the
+ * mail's original: null when the mail has no current extraction or no HTML part. One D1 read, under
  * `mail:read`, for a request that only needs to know which version of the HTML it serves.
  */
 export async function readMailHtmlKey(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   id: string,
-): Promise<string | null> {
+): Promise<{ htmlKey: string; rawKey: string } | null> {
   requireRead(principal);
   const row = await mailRow(env, id);
-  return extractionCurrent(row) && row.body_html_key ? row.body_html_key : null;
+  return extractionCurrent(row) && row.body_html_key
+    ? { htmlKey: row.body_html_key, rawKey: row.raw_key }
+    : null;
 }
 
 /**

@@ -17,11 +17,19 @@ import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
+import { checkMailBimi } from "./bimi.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
+import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import type { ProcessingParams } from "./processing-jobs.ts";
 
 const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },
+  timeout: "1 minute",
+};
+// The BIMI check (ADR 0018) records a temporary failure itself and the scheduled pass
+// retries it, so the step retries only briefly.
+const bimiRetry: WorkflowStepConfig = {
+  retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
 };
 // The preview step runs before a code push, so it retries briefly; the scheduled fill
@@ -30,7 +38,7 @@ const previewRetry: WorkflowStepConfig = {
   retries: { limit: 2, delay: "5 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
-// A DKIM key lookup that failed is tried again for about two and a half minutes: a
+// A read of the mail that failed is tried again for about two and a half minutes: a
 // sign-in link is shown for minutes, and Cron does not build it later.
 const signInRetry: WorkflowStepConfig = {
   retries: { limit: 4, delay: "10 seconds", backoff: "exponential" },
@@ -191,6 +199,36 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       );
     } catch {
       console.error(JSON.stringify({ event: "content_search_index", status: "deferred" }));
+    }
+    // Remote images of a new live mail, fetched now so opening it asks no sender (ADR
+    // 0019): after routing has decided whether it is spam, and last, so no step above
+    // waits for senders. Not repaired by Cron: a mail whose steps did not run fetches its
+    // images when it is opened. The plan returns image keys, never addresses; each batch
+    // fits a step's timeout.
+    try {
+      const plan = await step.do("plan-remote-images-v1", previewRetry, () =>
+        redacted(() => planImagePrefetch(this.env, params.rawKey)),
+      );
+      for (let at = 0; at < plan.keys.length; at += IMAGE_PREFETCH.batch) {
+        const keys = plan.keys.slice(at, at + IMAGE_PREFETCH.batch);
+        // oxlint-disable-next-line no-await-in-loop -- Steps run in order, one batch each.
+        await step.do(`fetch-remote-images-v1-${at / IMAGE_PREFETCH.batch}`, previewRetry, () =>
+          redacted(() => prefetchImages(this.env, params.rawKey, keys)),
+        );
+      }
+    } catch {
+      console.error(JSON.stringify({ event: "mail_remote_images", status: "deferred" }));
+    }
+    // The sender's BIMI logo (ADR 0018), after the remote images: nothing above waits on
+    // its DNS lookups and fetches. A failure is retried by Cron.
+    try {
+      await step.do("check-bimi-v1", bimiRetry, () =>
+        redacted(async () => {
+          await checkMailBimi(this.env, params.rawKey);
+        }),
+      );
+    } catch {
+      console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
     }
     return extracted;
   }

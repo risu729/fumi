@@ -217,7 +217,7 @@ endpoint details and credentials outside Git.
 ### Rule sets in D1
 
 [ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moves this configuration into
-D1 tables (migration 0042). Implementation status on 2026-12-12: the tables, the readers
+D1 tables (migration 0044). Implementation status on 2026-12-12: the tables, the readers
 and the one-time import exist; the rule tools still write only the shadow candidate.
 Two details differ from the ADR's sketch: the import is the MCP tool alone (no
 `/api/admin/routing/import` route), and the destination's `offerFields` are rows of
@@ -267,7 +267,7 @@ their own table rather than one column.
   SHA-256 after the import can differ from the shadow candidate's even with the same
   rules (`list_routing_rules` `same_configuration`); the candidate goes away with the
   R2 object.
-- A Worker version from before migration 0042's readers, deployed again after the
+- A Worker version from before migration 0044's readers, deployed again after the
   import, reads the R2 object, finds the control row under the D1 hash and pauses as
   stale; nothing is lost, and dispatch resumes once a current version is back.
 
@@ -846,21 +846,21 @@ exclusive owner may be granted:
   1.5 MiB of each stored part is read; a part that is larger, or longer than the link
   extractor's 512 Ki characters, offers no link. Links are offered only to an owner
   granted `authenticatedDomain` too, and only when it is not `null`.
-- `authenticatedDomain` is the From domain when [DKIM verification](dkim.md) of the
-  original succeeds, otherwise `null`; always `null` for an SMS. The original is
-  fetched from R2 and verified only when its stored SHA-256 is the source's, or taken
-  from memory at ingress. The DKIM check, key lookups included, gives up after 5
-  seconds. Key lookups use DNS over HTTPS; a failed lookup gives `null`.
+- `authenticatedDomain` is the From domain when [sender authentication](dkim.md)
+  (Cloudflare's verdict at receipt, read by position) authenticates it, otherwise
+  `null`; always `null` for an SMS. Links also need the passing signatures to sign `To`
+  (`signed`). Only the header of the original is read: from R2 only when its stored
+  SHA-256 is the source's, or from memory at ingress. A read that fails gives `null`.
 - **Only fresh code and sign-in mail.** An owner granted `signIn` is offered a source
   only when it was received less than 15 minutes earlier and `signIn` has a code or a
   link; older mail, such as a backlog routed when the owner is adopted, is not offered.
   Otherwise fumi sends nothing and records the decline as the owner's row
   (`not_applicable`, failure code `no_sign_in`, payload `{}`), even while the owner
   cannot be reached, and the source goes on to the next owner and the ordinary rules.
-  Like any row, the decline decides later passes, so a DKIM lookup that would succeed
-  later, or parts decoded differently by the Workflow than at ingress, cannot offer the
-  source to this owner after a lower one. The DKIM check runs only when the owner is
-  granted `authenticatedDomain` and will be offered the source. A source that already
+  Like any row, the decline decides later passes, so an original that reads later, or
+  parts decoded differently by the Workflow than at ingress, cannot offer the source to
+  this owner after a lower one. The sender check runs only when the owner is granted
+  `authenticatedDomain` and will be offered the source. A source that already
   has a row for the owner is decided by that row.
 - **Kept briefly.** The frozen payload of a row granted `signIn` loses
   `input.signIn` and `input.text` in the write that saves a terminal receipt

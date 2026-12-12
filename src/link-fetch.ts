@@ -1,11 +1,12 @@
 /**
- * Fetch one file from a link in mail under the hard limits of `link-policy.ts`.
- * Nothing in production calls this yet; see docs/link-downloads.md.
+ * Fetch one file from a link in mail under the hard limits of `link-policy.ts`: remote
+ * images in mail (ADR 0016) and BIMI records' certificates, logos and revocation lists
+ * (ADR 0018, with its own policy); see docs/link-downloads.md.
  *
  * URLs can carry access tokens. This module never logs, and its errors and
  * outcome codes never contain a URL, header or body.
  */
-import { checkLinkUrl } from "./link-policy.ts";
+import { type LinkPolicyResult, checkLinkUrl } from "./link-policy.ts";
 
 export const LINK_FETCH_LIMITS = {
   /** Response body cap. Equal to the decoded MIME part cap for attachments. */
@@ -54,6 +55,10 @@ export interface LinkFetchOptions {
   limits?: Partial<LinkFetchLimits>;
   /** `Accept` sent with every request of the chain; none by default. */
   accept?: string;
+  /** `User-Agent` sent with every request of the chain; none by default. */
+  userAgent?: string;
+  /** The policy of the first URL and each redirect; {@link checkLinkUrl} by default. */
+  check?: (url: string | URL) => LinkPolicyResult;
 }
 
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
@@ -145,15 +150,18 @@ async function follow(
   limits: LinkFetchLimits,
   signal: AbortSignal,
   deadline: Promise<never>,
-  accept: string | undefined,
+  options: LinkFetchOptions,
 ): Promise<LinkFetchResult> {
-  let checked = checkLinkUrl(start);
+  const check = options.check ?? checkLinkUrl;
+  let checked = check(start);
   for (let redirects = 0; ; redirects++) {
     if (!checked.ok) return { ok: false, outcome: checked.outcome };
     const url = checked.url;
     // GET with no body, cookies or credentials. `redirect: "manual"` returns a 3xx
     // without contacting its Location; workerd rejects `redirect: "error"`.
-    const headers = new Headers(accept === undefined ? {} : { Accept: accept });
+    const headers = new Headers();
+    if (options.accept !== undefined) headers.set("Accept", options.accept);
+    if (options.userAgent !== undefined) headers.set("User-Agent", options.userAgent);
     // oxlint-disable-next-line no-await-in-loop -- Each hop depends on the previous response.
     const response = await Promise.race([
       send(url.href, { method: "GET", headers, redirect: "manual", signal }),
@@ -170,7 +178,7 @@ async function follow(
       } catch {
         return { ok: false, outcome: "blocked_destination" };
       }
-      checked = checkLinkUrl(next);
+      checked = check(next);
       continue;
     }
     if (response.status === 401 || response.headers.has("WWW-Authenticate")) {
@@ -244,7 +252,7 @@ export async function fetchLinkFile(
       limits,
       signal,
       deadline,
-      options.accept,
+      options,
     );
   } catch (error) {
     if (error instanceof Timeout || signal.aborted) return { ok: false, outcome: "timeout" };

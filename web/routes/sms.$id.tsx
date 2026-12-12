@@ -2,6 +2,7 @@ import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
 import type { SmsPage } from "../../src/web-context.ts";
 import { LoadFailed } from "../load-failed.tsx";
+import { MailStatePanel } from "../mail-state.tsx";
 import { Code, Copyable, Outcome } from "../mail-parts.tsx";
 import { getSms } from "../mail.ts";
 import { Shell } from "../shell.tsx";
@@ -100,6 +101,15 @@ function Sms({ sms, now, timeZone }: { sms: SmsPage; now: number; timeZone: stri
           <p className="mt-2 flex min-w-0 text-[14px]">
             <Outcome outcome={sms.outcome} />
           </p>
+        ) : null}
+        {sms.state ? (
+          <MailStatePanel
+            key={sms.id}
+            id={sms.id}
+            state={sms.state}
+            now={now}
+            timeZone={timeZone}
+          />
         ) : null}
         {sms.code ? <Code code={sms.code} /> : null}
       </div>

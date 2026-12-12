@@ -4,12 +4,15 @@ import ChevronDown from "lucide-react/icons/chevron-down";
 import Download from "lucide-react/icons/download";
 import FileIcon from "lucide-react/icons/file";
 import FileText from "lucide-react/icons/file-text";
+import ImageIcon from "lucide-react/icons/image";
 import X from "lucide-react/icons/x";
 import { useEffect, useId, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
+import { MailStatePanel } from "../mail-state.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { darkenMail } from "../mail-dark.ts";
+import { cutSideways, fitWidth, wrapLongLines } from "../mail-fit.ts";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { SignInLinks } from "../sign-in-link.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
@@ -105,6 +108,10 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
   const received = receivedTime(mail.receivedAt, now, timeZone);
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
+  // A mail treated as spam shows remote images only once the owner asks, for this viewing
+  // (ADR 0019 decision 5): the mail they were shown for, so another mail starts held.
+  const [imagesShownFor, setImagesShownFor] = useState<string | null>(null);
+  const imagesHeld = mail.remoteImagesHeld && imagesShownFor !== mail.id;
   // How fumi handled it and how it arrived, which a tap on the sender opens in place (the
   // owner, 2026-12-11 17:13 UTC); the addresses and the outcome line stay on the page
   // (2026-12-12 03:15 UTC).
@@ -150,6 +157,15 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             <Outcome outcome={mail.outcome} />
           </p>
         ) : null}
+        {mail.state ? (
+          <MailStatePanel
+            key={mail.id}
+            id={mail.id}
+            state={mail.state}
+            now={now}
+            timeZone={timeZone}
+          />
+        ) : null}
         {details.open === null ? null : <MailInfo id={infoId} state={details} />}
         {mail.code ? <Code code={mail.code} /> : null}
         {mail.signIn ? (
@@ -165,8 +181,25 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             <Glyph icon={FileText} word="Text only" alone />
           </button>
         ) : null}
+        {imagesHeld && !asText ? (
+          <button
+            type="button"
+            onClick={() => setImagesShownFor(mail.id)}
+            className="mt-2 -ml-3 flex h-11 items-center rounded-full px-3 text-[13px] text-muted hover:bg-hover"
+          >
+            <Glyph icon={ImageIcon} word="Show images" alone />
+          </button>
+        ) : null}
       </div>
-      {mail.html && !asText ? <MailFrame id={mail.id} /> : <Body body={mail.body} />}
+      {mail.html && !asText ? (
+        <MailFrame
+          id={mail.id}
+          showImages={mail.remoteImagesHeld && !imagesHeld}
+          key={`${mail.id}:${imagesHeld}`}
+        />
+      ) : (
+        <Body body={mail.body} />
+      )}
       {mail.attachments.length > 0 ? (
         // A new mail starts with its own tiles and frees the PDFs of the one before.
         <Attachments key={mail.id} files={mail.attachments} />
@@ -492,17 +525,40 @@ const FRAME_MAX = 20_000;
  * frame shares fumi's origin (`allow-same-origin`) so this page can read its height;
  * its document's policy and the sandbox keep scripts, forms and remote loads out.
  */
-function MailFrame({ id }: { id: string }) {
+function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
+  // A held mail's frame again, with the remote images the owner asked for (ADR 0019).
+  const src = `/api/web/mail/${id}/html${showImages ? "?images=shown" : ""}`;
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     const element = frame.current;
     if (!element) return;
     let observer: ResizeObserver | undefined;
+    // A fit asked for by a change of size runs at the next frame, not inside the
+    // observer: the frame's new height or scale resizes what it observes, which the
+    // browser would report as a loop.
+    let refit: number | undefined;
     const fit = () => {
-      const root = element.contentDocument?.documentElement;
-      const body = element.contentDocument?.body;
-      if (!root || !body) return;
-      const content = Math.max(Math.ceil(root.getBoundingClientRect().height), body.scrollHeight);
+      const document = element.contentDocument;
+      const root = document?.documentElement;
+      const body = document?.body;
+      if (!document || !root || !body) return;
+      // Scaled to the frame's width first, so the mail never scrolls sideways (owner,
+      // 2026-12-12 04:43 UTC). The body's scroll height is read unscaled, so it is
+      // multiplied by the scale.
+      // No scroll bar of its own while it is measured, or while it is as tall as the
+      // mail: one shown while the frame is still short would narrow what is measured.
+      root.style.setProperty("overflow-y", "hidden", "important");
+      const zoom = fitWidth(document, element.clientWidth);
+      const content = Math.max(
+        Math.ceil(root.getBoundingClientRect().height),
+        Math.ceil(body.scrollHeight * zoom),
+      );
+      // Taller than the frame grows: it scrolls down, and its scroll bar would make it
+      // scroll sideways by as much.
+      if (content > FRAME_MAX) {
+        root.style.removeProperty("overflow-y");
+        cutSideways(document);
+      }
       // Set on the element, not as a `style` attribute: the page's policy refuses inline
       // styles in its HTML, but not a script's.
       element.style.height = `${Math.min(FRAME_MAX, Math.max(content, 80))}px`;
@@ -519,13 +575,21 @@ function MailFrame({ id }: { id: string }) {
         // The mail stays as written; it is still shown and fitted.
         console.error(error);
       }
+      try {
+        if (document) wrapLongLines(document, element.clientWidth);
+      } catch (error) {
+        console.error(error);
+      }
       element.setAttribute("data-ready", "");
       fit();
       observer?.disconnect();
       // Images and fonts settle after the load event.
       const body = element.contentDocument?.body;
       if (body) {
-        observer = new ResizeObserver(fit);
+        observer = new ResizeObserver(() => {
+          if (refit !== undefined) cancelAnimationFrame(refit);
+          refit = requestAnimationFrame(fit);
+        });
         observer.observe(body);
       }
     };
@@ -546,7 +610,7 @@ function MailFrame({ id }: { id: string }) {
     // The server's HTML can have loaded the frame before this page's script ran.
     if (
       element.contentDocument?.readyState === "complete" &&
-      element.contentDocument.URL.endsWith("/html")
+      new URL(element.contentDocument.URL).pathname.endsWith("/html")
     )
       loaded();
     return () => {
@@ -554,6 +618,7 @@ function MailFrame({ id }: { id: string }) {
       scheme.removeEventListener("change", redraw);
       clearTimeout(pending);
       observer?.disconnect();
+      if (refit !== undefined) cancelAnimationFrame(refit);
     };
   }, []);
   return (
@@ -562,7 +627,7 @@ function MailFrame({ id }: { id: string }) {
     <div className="px-5 py-5">
       <iframe
         ref={frame}
-        src={`/api/web/mail/${id}/html`}
+        src={src}
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         title="The mail as its sender wrote it"

@@ -5,16 +5,18 @@
  *
  * `signIn` is `{codes, links}`: the verification code the web client shows (ADR 0011),
  * for mail and SMS, and the sign-in links of a mail (`sign-in-link.ts`).
- * `authenticatedDomain` is the From domain when fumi itself verifies an aligned DKIM
- * signature of the original (`dkim.ts`), and `null` otherwise.
+ * `authenticatedDomain` is the From domain when Cloudflare's verdict at receipt
+ * authenticates it (`dkim.ts`, ADR 0014 amendment of 2026-12-12), and `null` otherwise.
  *
  * An owner granted `signIn` is offered a source only when `signIn` has a code or a link.
- * Links are offered only to an owner granted `authenticatedDomain` too, and only when it
- * is not `null`. The DKIM check runs only for an owner granted `authenticatedDomain` that
- * will be offered the source. Nothing here is logged: codes and links are secrets.
+ * Links are offered only to an owner granted `authenticatedDomain` too, only when it is
+ * not `null`, and only when the passing signatures sign what a link reader relies on
+ * (`signed`). The check reads the original's header only for an owner granted
+ * `authenticatedDomain` that will be offered the source. Nothing here is logged: codes
+ * and links are secrets.
  */
-import { authenticatedDomain, resolveTxtOverHttps } from "./dkim.ts";
-import type { ResolveTxt } from "./dkim.ts";
+import { senderAuthentication } from "./dkim.ts";
+import type { SenderAuthentication } from "./dkim.ts";
 import { htmlToText } from "./html-text.ts";
 import { extractSignInLinks, SIGN_IN_LINK_LIMITS } from "./sign-in-link.ts";
 import type { SignInLink } from "./sign-in-link.ts";
@@ -42,7 +44,7 @@ export interface SignInSource {
   /** The body parts, read only when the owner is granted `signIn`. `null` when they
    * cannot be read: no code or link is offered then. */
   body(): Promise<SignInBody | null>;
-  /** The original bytes, read only for the DKIM check. `null` for an SMS or when the
+  /** The original bytes, read only for the sender check. `null` for an SMS or when the
    * stored original is not the one routed. */
   original(): Promise<Uint8Array | ReadableStream<Uint8Array> | null>;
 }
@@ -52,14 +54,6 @@ export interface SignInGrants {
   authenticatedDomain: boolean;
 }
 
-export interface SignInFieldOptions {
-  resolveTxt?: ResolveTxt;
-  now?: number;
-}
-
-/** The whole DKIM check, key lookups and body read included. An owner offer at ingress
- * has twenty seconds from receipt. */
-export const SIGN_IN_DKIM_TIMEOUT_MS = 5_000;
 /** UTF-8 bytes of a part read for links: the link extractor reads at most 512 Ki
  * characters, and a character takes at most 3 bytes in UTF-8 (4 for a surrogate pair,
  * which is 2 characters). */
@@ -72,7 +66,6 @@ export const SIGN_IN_PART_BYTES = SIGN_IN_LINK_LIMITS.bodyCharacters * 3;
 export async function signInFields(
   source: SignInSource,
   grants: SignInGrants,
-  options: SignInFieldOptions = {},
 ): Promise<{ signIn?: SignInOffer; authenticatedDomain?: string | null } | null> {
   let codes: VerificationCode[] = [];
   let links: SignInLink[] = [];
@@ -95,9 +88,9 @@ export async function signInFields(
   }
   const fields: { signIn?: SignInOffer; authenticatedDomain?: string | null } = {};
   if (grants.authenticatedDomain) {
-    const domain = source.channel === "mail" ? await verifiedDomain(source, options) : null;
-    fields.authenticatedDomain = domain;
-    if (domain === null) links = [];
+    const sender = source.channel === "mail" ? await authenticated(source) : null;
+    fields.authenticatedDomain = sender?.domain ?? null;
+    if (!sender?.signed) links = [];
   }
   if (grants.signIn) {
     if (!codes.length && !links.length) return null;
@@ -106,19 +99,14 @@ export async function signInFields(
   return fields;
 }
 
-async function verifiedDomain(source: SignInSource, options: SignInFieldOptions) {
-  let original: Awaited<ReturnType<SignInSource["original"]>>;
+/** The sender check of the routed original; `null` when it cannot be read. */
+async function authenticated(source: SignInSource): Promise<SenderAuthentication | null> {
   try {
-    original = await source.original();
+    const original = await source.original();
+    return original ? await senderAuthentication(original) : null;
   } catch {
     return null;
   }
-  if (!original) return null;
-  return authenticatedDomain(original, {
-    resolveTxt: options.resolveTxt ?? resolveTxtOverHttps,
-    ...(options.now === undefined ? {} : { now: options.now }),
-    timeoutMs: SIGN_IN_DKIM_TIMEOUT_MS,
-  });
 }
 
 /** A stored body part, at most SIGN_IN_PART_BYTES of it; `null` when the mail has no

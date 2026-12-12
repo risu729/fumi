@@ -13,7 +13,7 @@ INBOX label as the Grok inbox bot's to-do list.
 | `set_mail_state` and scope `mail:state` | implemented |
 | `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
-| Web client "To do", Done, Keep and Reopen | not yet |
+| Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
 | Routing writes `done` (rule or classifier `ignore`, owner `handled`) | not yet: after the routing configuration moves to D1 |
 | State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
 
@@ -134,3 +134,44 @@ of walking the page order.
 `get_mail_health` reports
 [`sections.mail_state`](archive-health.md): new, new for over a day, kept, and kept for
 over seven days.
+
+## The web client
+
+The [web client](web-client.md) reads and changes the same state:
+
+- **To do.** `/?show=todo` lists the live mail and SMS that are `new` or `kept`, newest
+  first, with the `is:todo` condition of the search (`todo` of `listLiveMail` and of the
+  SMS list). The filter sheet's "Show" section chooses it (Any, Not notified, To do);
+  like "Not notified" it goes with the type and with no filter of the search's, and its
+  chip ("To do", `list-todo`) leads back to `/`. Before the start time it lists only
+  `kept` items.
+- **Row marks.** A `kept` row shows `bookmark` and a `done` row `circle-check` at the
+  right of its first line, with "kept" or "done" for a screen reader. `new` and
+  stateless rows show nothing, so the list looks as it did until something is decided.
+- **Page.** A mail or SMS page with a state shows a "Status" region under its header:
+  the value ("To do" for `new`), who decided it and when, the `kept` note, and the
+  earlier changes behind "History". With `mail:state` (and `sms:read` for an SMS) it has
+  buttons: **Done** (unless `done`), **Keep** while `new` and **Reopen** while `done`.
+  Keep and Reopen ask "What is still owed?" and set `kept` with that note (1 to 500
+  characters); Reopen is `kept`, not `new`, as `new` cannot be set. Each button sends
+  the state the page showed as `expected_state`, so a decision made meanwhile by an
+  agent is not overwritten: the page reads again and says "Someone changed it meanwhile;
+  this is the latest." The buttons are 44 px tall. The actor is `web`, which agents
+  cannot claim. Imported mail and stateless items show no region.
+- **Search.** Only the search's filter sheet and chips have "Status" (Any, To do, New,
+  Kept, Done), written as the [`is:` operators](#searching-by-state); a typed `is:todo`
+  sets the chip. A second `is:` state stays in the box as typed, as other repeated
+  operators do. The list has no Status filter, as "Show: To do" narrows it, SMS
+  included; a typed `is:TODO` reads as `is:todo`, as the search reads it.
+- **Copies.** Each original keeps its own state, as `set_mail_state` changes one
+  original: a message that reached two fumi addresses is two rows of "To do", and Done
+  on one leaves the other. The page does not list the copies' states yet; `read_email`
+  does (`copies`).
+- **Known limit.** Back on a list after Done, the newest 50 rows are read again, but
+  rows the screen had loaded further down keep the mark they had until the list is
+  opened again.
+
+The page's buttons go through `setState` of the web mail object (`src/web-mail.ts`),
+which checks the same scopes and values as `set_mail_state` and maps its errors to
+`changed`, `mismatch`, `invalid`, `not_allowed` and `not_found`. Until `mail:state` is
+in the owner's grant, the page shows the state without buttons.
