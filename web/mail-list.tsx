@@ -227,7 +227,7 @@ function Row(props: {
       </Link>
       {mail.code ? (
         <span className="absolute top-[30px] right-3">
-          <Code code={mail.code} small />
+          <Code code={mail.code} small now={props.now} />
         </span>
       ) : mail.signInLink ? (
         // The code first: a mail rarely has both, and the link is on its page too. A line

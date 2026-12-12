@@ -4,57 +4,19 @@ import ExternalLink from "lucide-react/icons/external-link";
 import LinkIcon from "lucide-react/icons/link";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
-import { useSyncExternalStore } from "react";
 import type { MailListRow, MailPage } from "../src/web-context.ts";
+import { ago, phase, span, useNow } from "./expiry.ts";
 import { Copyable, useCopy } from "./mail-parts.tsx";
 
 /**
  * Sign-in links (docs/sign-in-links.md#in-the-web-client): the list row's one link and
  * the mail page's candidates, each with Open and Copy until the link expires, then for
- * 15 minutes as expired without either when the mail stated the lifetime, then nothing
- * (the owner, 2026-12-11 16:20 UTC). fumi never opens a link itself: a GET can use up a
+ * 12 hours as expired without either, then nothing (the owner, 2026-12-11 16:20 UTC and
+ * 2026-12-12 05:34 UTC). With no lifetime stated, the link is taken to expire 30 minutes
+ * after receipt and is said to have likely expired. fumi never opens a link itself: a GET can use up a
  * one-time token. Every host and word here is the sender's text, written as text only.
  */
 
-/** How long after expiry an expired link stays as an "Expired" line. */
-const EXPIRED_MS = 15 * 60_000;
-
-/**
- * The time now, in whole seconds: `initial` (the server's) while the page hydrates, so
- * the first render matches the server's HTML, then the browser's clock, read again every
- * second. A list or page restored from an earlier read is judged by the clock, not by
- * the time it was read.
- */
-function useNow(initial: number) {
-  return useSyncExternalStore(everySecond, nowInSeconds, () => Math.floor(initial / 1000) * 1000);
-}
-const everySecond = (changed: () => void) => {
-  const timer = setInterval(changed, 1000);
-  return () => clearInterval(timer);
-};
-const nowInSeconds = () => Math.floor(Date.now() / 1000) * 1000;
-
-type Phase = "live" | "expired" | "gone";
-function phase(link: { expiresAt: string; stated: boolean }, now: number): Phase {
-  const expiresAt = Date.parse(link.expiresAt);
-  if (!Number.isFinite(expiresAt)) return "gone";
-  if (now < expiresAt) return "live";
-  return link.stated && now < expiresAt + EXPIRED_MS ? "expired" : "gone";
-}
-
-/** "4 min", "1 h 5 min", or "less than 1 min". */
-function span(ms: number) {
-  const minutes = Math.floor(Math.max(0, ms) / 60_000);
-  if (minutes < 1) return "less than 1 min";
-  if (minutes < 60) return `${minutes} min`;
-  const rest = minutes % 60;
-  return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
-}
-const ago = (from: string | null, now: number) => {
-  const at = from === null ? Number.NaN : Date.parse(from);
-  if (!Number.isFinite(at)) return null;
-  return now - at < 60_000 ? "just now" : `${span(now - at)} ago`;
-};
 /** The host as the chip shows it: its end, where its registrable domain is, kept whole,
  * so `accounts.example.com.evil.example` cannot pass for `accounts.example.com`. */
 const hostEnd = (host: string, length: number) =>
@@ -88,7 +50,7 @@ export function SignInLinkLine({
   const about = [
     `From ${link.domain} (verified)`,
     received && `received ${received}`,
-    `${link.stated ? "expires" : "hidden"} in ${left}`,
+    link.stated ? `expires in ${left}` : "expiry not stated",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -106,11 +68,11 @@ export function SignInLinkLine({
       </span>
       {expired ? (
         <span
-          title={`Sign-in link on ${link.host} expired`}
-          className="flex h-7 shrink-0 items-center gap-1 text-[13px] font-medium text-bad"
+          title={`Sign-in link on ${link.host} ${link.stated ? "expired" : "likely expired (no expiry stated)"}`}
+          className={`flex h-7 shrink-0 items-center gap-1 text-[13px] font-medium ${link.stated ? "text-bad" : "text-muted"}`}
         >
           <LinkIcon aria-hidden="true" size={14} strokeWidth={1.8} />
-          Link expired
+          {link.stated ? "Link expired" : "Link likely expired"}
         </span>
       ) : (
         <span className="pointer-events-auto flex shrink-0 items-center gap-1">
@@ -205,7 +167,7 @@ export function SignInLinks({
   return (
     <section
       aria-label="Sign-in links"
-      className={`mt-3 rounded-lg border px-3 py-2 ${expired ? "border-bad" : "border-line"}`}
+      className={`mt-3 rounded-lg border px-3 py-2 ${expired && signIn.stated ? "border-bad" : "border-line"}`}
     >
       <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
         {signIn.domain === null ? null : (
@@ -216,11 +178,15 @@ export function SignInLinks({
         )}
         {received ? <span>Received {received}</span> : null}
         {expired ? (
-          <span className="font-medium text-bad">Expired</span>
+          signIn.stated ? (
+            <span className="font-medium text-bad">Expired</span>
+          ) : (
+            <span className="font-medium">Likely expired (no expiry stated)</span>
+          )
+        ) : signIn.stated ? (
+          <span>Expires in {left}</span>
         ) : (
-          <span>
-            {signIn.stated ? "Expires" : "Hidden"} in {left}
-          </span>
+          <span>No expiry stated</span>
         )}
       </p>
       {warnings.length ? (

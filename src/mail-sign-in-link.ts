@@ -12,7 +12,7 @@
  * - The mail page shows the looser candidates with their warnings and the verified
  *   domain, or says that fumi verified none.
  * - Until the lifetime the mail states (at most 24 hours), or 30 minutes after receipt
- *   when it states none; then, when it stated one, for 15 more minutes as expired.
+ *   when it states none; then for 12 more hours as expired (owner, 2026-12-12 05:34 UTC).
  *
  * Only the row's status leaves this module: links never enter Workflow step state or
  * logs.
@@ -143,8 +143,7 @@ export async function buildMailSignInLink(
   if (reading.candidates.length === 0) return { status: "none" };
   const stated = linkLifetimeMinutes(text?.value ?? (html === null ? "" : htmlToText(html.value)));
   const expiresAt = received + (stated ?? SIGN_IN_LINK_DEFAULT_MINUTES) * 60_000;
-  if (now >= expiresAt + (stated === null ? 0 : SIGN_IN_LINK_EXPIRED_MS))
-    return { status: "expired" };
+  if (now >= expiresAt + SIGN_IN_LINK_EXPIRED_MS) return { status: "expired" };
   const check = await (options.checkSender?.() ??
     checkSender(() => routedOriginal(env.MAIL_ARCHIVE, source.raw_key, source.raw_sha256)));
   // When `signed`, the passing signatures sign every `To` field, so the parsed `To` is
@@ -207,8 +206,7 @@ export async function scrubMailSignInLinks(
   const [cleared, deleted] = await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare(`UPDATE mail_sign_in_links SET link_url=NULL,candidates_json=NULL
       WHERE expires_at<=? AND (link_url IS NOT NULL OR candidates_json IS NOT NULL)`).bind(now),
-    env.MAIL_CATALOG.prepare(`DELETE FROM mail_sign_in_links
-      WHERE expires_at+CASE WHEN lifetime_stated=1 THEN ? ELSE 0 END<=?`).bind(
+    env.MAIL_CATALOG.prepare(`DELETE FROM mail_sign_in_links WHERE expires_at+?<=?`).bind(
       SIGN_IN_LINK_EXPIRED_MS,
       now,
     ),

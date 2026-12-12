@@ -66,6 +66,19 @@ export interface MailOutcome {
   reason: string | null;
 }
 
+/**
+ * A verification code as the web client shows it (docs/verification-codes.md#expiry):
+ * `expiresAt` (ISO 8601) is when it stops working, as the text states it (`stated`) or
+ * receipt plus 30 minutes; `expired` is the server's reading when it answered.
+ */
+export interface WebCode {
+  value: string;
+  display: string;
+  expiresAt: string;
+  stated: boolean;
+  expired: boolean;
+}
+
 /** One live mail as the list shows it. Every text field is the sender's, untrusted. */
 export interface MailListRow {
   /**
@@ -85,9 +98,10 @@ export interface MailListRow {
   /**
    * The verification code the mail asks to type (docs/verification-codes.md), when the
    * patterns found one: `display` as the mail wrote it, `value` as the copy button
-   * copies it. From a phishing mail as from any other.
+   * copies it. From a phishing mail as from any other. Shown until `expiresAt`, then for
+   * 12 hours as expired (likely expired when not `stated`); null after that.
    */
-  code: { value: string; display: string } | null;
+  code: WebCode | null;
   /**
    * The one sign-in link the mail offers (docs/sign-in-links.md#in-the-web-client): only
    * when Cloudflare's verdict authenticated `domain` as the From domain (docs/dkim.md,
@@ -483,7 +497,7 @@ export interface SmsPage {
   /** When fumi received it (ISO 8601). */
   receivedAt: string;
   text: string;
-  code: { value: string; display: string } | null;
+  code: WebCode | null;
   outcome: MailOutcome | null;
   state: WebMailState | null;
 }

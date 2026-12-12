@@ -242,8 +242,12 @@ describe("sign-in links of live mail", () => {
       await buildMailSignInLink(env, subject, { now: RECEIVED, checkSender: verified }),
     ).toEqual({ status: "none" });
     const late = await insert("late", { html: `<a href="${url}">Sign in</a>` });
+    // No lifetime stated: 30 minutes, then 12 hours as expired.
     expect(
-      await buildMailSignInLink(env, late, { now: RECEIVED + 30 * MINUTE, checkSender: verified }),
+      await buildMailSignInLink(env, late, {
+        now: RECEIVED + 30 * MINUTE + 12 * 60 * MINUTE,
+        checkSender: verified,
+      }),
     ).toEqual({ status: "expired" });
     expect(await row(plain)).toBeNull();
     expect(await row(late)).toBeNull();
@@ -336,7 +340,7 @@ describe("sign-in links of live mail", () => {
     expect(await row(rawKey)).toMatchObject({ domain: null, dkim_pending: 0 });
   });
 
-  it("deletes a row without a stated lifetime at its expiry", async () => {
+  it("clears a row without a stated lifetime 30 minutes after receipt, and deletes it 12 hours later", async () => {
     const rawKey = await insert("unstated", { html: `<a href="${url}">Sign in</a>` });
     await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified });
     expect(await scrubMailSignInLinks(env, RECEIVED + 29 * MINUTE)).toEqual({
@@ -345,12 +349,20 @@ describe("sign-in links of live mail", () => {
     });
     expect(await scrubMailSignInLinks(env, RECEIVED + 30 * MINUTE)).toEqual({
       cleared: 1,
+      deleted: 0,
+    });
+    expect(await readMailSignInCandidates(env, rawKey, RECEIVED + 31 * MINUTE)).toMatchObject({
+      stated: false,
+      expired: true,
+    });
+    expect(await scrubMailSignInLinks(env, RECEIVED + 30 * MINUTE + 12 * 60 * MINUTE)).toEqual({
+      cleared: 0,
       deleted: 1,
     });
     expect(await row(rawKey)).toBeNull();
   });
 
-  it("shows the link until it expires, then as expired for 15 minutes, then not", async () => {
+  it("shows the link until it expires, then as expired for 12 hours, then not", async () => {
     const stored = {
       sign_in_url: url,
       sign_in_host: "app.example.com",
@@ -370,11 +382,14 @@ describe("sign-in links of live mail", () => {
       url: null,
       expired: true,
     });
-    expect(signInLinkView(stored, RECEIVED + 25 * MINUTE)).toBeNull();
-    // Without a stated lifetime there is no expired line.
+    expect(signInLinkView(stored, RECEIVED + 10 * MINUTE + 12 * 60 * MINUTE - 1)).toMatchObject({
+      expired: true,
+    });
+    expect(signInLinkView(stored, RECEIVED + 10 * MINUTE + 12 * 60 * MINUTE)).toBeNull();
+    // Without a stated lifetime the expired line says so, for the same 12 hours.
     expect(
       signInLinkView({ ...stored, sign_in_lifetime_stated: 0 }, RECEIVED + 10 * MINUTE),
-    ).toBeNull();
+    ).toMatchObject({ url: null, stated: false, expired: true });
     expect(signInLinkView({ ...stored, sign_in_url: "http://app.example.com/x" }, RECEIVED)).toBe(
       null,
     );
@@ -437,9 +452,11 @@ describe("sign-in links of live mail", () => {
     });
     expect(await scrubMailSignInLinks(env, RECEIVED + 35 * MINUTE)).toEqual({
       cleared: 0,
-      deleted: 1,
+      deleted: 0,
     });
-    expect(await readMailSignInCandidates(env, rawKey, RECEIVED + 35 * MINUTE)).toBeNull();
+    const gone = RECEIVED + 20 * MINUTE + 12 * 60 * MINUTE;
+    expect(await scrubMailSignInLinks(env, gone)).toEqual({ cleared: 0, deleted: 1 });
+    expect(await readMailSignInCandidates(env, rawKey, gone)).toBeNull();
   });
 
   it("does not read a row built from other bytes", async () => {

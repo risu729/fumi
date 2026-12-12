@@ -12,6 +12,7 @@ import TriangleAlert from "lucide-react/icons/triangle-alert";
 import UserCheck from "lucide-react/icons/user-check";
 import { type ComponentType, type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import type { MailListRow, MailOutcome } from "../src/web-context.ts";
+import { phase, span, useNow } from "./expiry.ts";
 
 /** How long the copy button says what happened. */
 const COPIED_MS = 2000;
@@ -174,31 +175,63 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
  * is the copy icon alone; its name says what it copies, which is not always what the
  * mail wrote: `236213` for `L-236213`. Beside it the row says what a click did, for a
  * moment. The code is the sender's text like the rest of the row.
+ *
+ * Shown until it expires, then for 12 hours as expired without Copy, then not at all
+ * (docs/verification-codes.md#expiry; owner, 2026-12-12 05:34 UTC). When the text states
+ * no lifetime, it is taken to expire 30 minutes after receipt and is said to have likely
+ * expired, in grey rather than red.
  */
 export function Code({
   code,
   small,
+  now: initial,
 }: {
   code: NonNullable<MailListRow["code"]>;
   /** A row's chip: the code and the copy icon in one button, drawn 28 px tall. */
   small?: boolean;
+  /** The server's time of the read (`now` of the loader), for the first render. */
+  now: number;
 }) {
+  const now = useNow(initial);
   const { result, copy } = useCopy(code.value);
+  const state = phase(code, now);
+  if (state === "gone") return null;
   const name = `Copy code ${code.value}`;
+  const expired = state === "expired";
+  const status = code.stated ? "Code expired" : "Code likely expired";
+  const until = code.stated ? `Expires in ${span(Date.parse(code.expiresAt) - now)}` : null;
+  const tone = code.stated ? "text-bad" : "text-muted";
   if (!small)
-    return (
+    return expired ? (
+      <p className="mt-0.5 flex min-h-11 min-w-0 items-center gap-2">
+        <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider text-muted tabular-nums line-through">
+          {code.display}
+        </span>
+        <span className={`shrink-0 text-sm font-medium ${tone}`}>{status}</span>
+      </p>
+    ) : (
       <Copyable value={code.value} name={name} className="mt-0.5">
         <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider tabular-nums">
           {code.display}
         </span>
+        {until ? <span className="order-last shrink-0 text-sm text-muted">{until}</span> : null}
       </Copyable>
+    );
+  if (expired)
+    return (
+      <span
+        title={`${status}: ${code.display}`}
+        className={`flex h-7 shrink-0 items-center text-[13px] font-medium ${tone}`}
+      >
+        {code.stated ? "Code expired" : "Likely expired"}
+      </span>
     );
   return (
     <>
       <button
         type="button"
         aria-label={name}
-        title={name}
+        title={until ? `${name}. ${until}` : name}
         onClick={() => void copy()}
         // Drawn 28 px tall; its `::after` reaches 8 px above and below, a target of 44 px.
         className="relative flex h-7 max-w-36 shrink-0 items-center gap-1.5 rounded-md border border-line bg-hover px-2 text-text after:absolute after:inset-x-0 after:-inset-y-2"

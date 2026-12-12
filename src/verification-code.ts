@@ -16,8 +16,11 @@ export interface VerificationCode {
   display: string;
 }
 
-/** Bump when the patterns change, so stored results can be rebuilt. */
-export const VERIFICATION_CODE_VERSION = 1;
+/**
+ * Bump when the patterns change, so stored results can be rebuilt. The lifetime
+ * patterns of src/code-expiry.ts count too: 2 added the code's expiry.
+ */
+export const VERIFICATION_CODE_VERSION = 2;
 /** Body characters examined, after the subject. */
 export const VERIFICATION_CODE_BODY_CHARACTERS = 3500;
 /** Subject characters examined. */

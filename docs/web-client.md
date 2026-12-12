@@ -117,7 +117,13 @@ A row, as the server function returns it:
   "to": { "address": "codehost@example.invalid", "others": 0 },
   "subject": "[Example] Please verify your device",
   "preview": "Verification code: 482913. This code is valid for 15 minutes.",
-  "code": { "value": "482913", "display": "482913" },
+  "code": {
+    "value": "482913",
+    "display": "482913",
+    "expiresAt": "2026-12-11T06:45:00.000Z",
+    "stated": true,
+    "expired": false
+  },
   "signInLink": null,
   "outcome": {
     "result": "notified",
@@ -136,8 +142,9 @@ A row, as the server function returns it:
   ([sign-in links](sign-in-links.md#in-the-web-client)), with `url`
   (`https://app.example.com/login/<token>`), `host` (`app.example.com`), the verified
   sender `domain` (`example.com`), `expiresAt`, `stated` and `expired`. `stated` says
-  the mail gave the lifetime: an expired link then shows as expired for 15 minutes;
-  otherwise it disappears at `expiresAt`. `url` is null once `expired`. The mail page
+  the mail gave the lifetime; otherwise `expiresAt` is receipt plus 30 minutes. An
+  expired link shows as expired for 12 hours after `expiresAt`, then the row has none
+  (owner, 2026-12-12 05:34 UTC). `url` is null once `expired`. The mail page
   has `signIn` instead: up to three `candidates` (`url`, `host`, `label` `sign_in` or
   `neutral`, warning `words`, `offered`), the `crossDevice` word, the verified `domain`
   or null, `addressed` (false when the mail's To does not hold the address it was
@@ -148,18 +155,18 @@ A row, as the server function returns it:
   verified sender domain with a shield on the left, and on the right an Open link
   (`target="_blank" rel="noopener noreferrer"`, named "Open sign-in link on <host>",
   showing the end of the host (16 characters on a phone, 28 wider), where its
-  registrable domain is, so
-  `accounts.example.com.evil.example` cannot pass for `accounts.example.com`) and a Copy
-  button (its status says "Copied sign-in link", never the URL). Open's title says who
-  sent it, how long ago and when it expires. Once expired, when the mail stated the
-  lifetime, the right side is a red "Link expired"; after 15 more minutes, or at the
-  expiry when none was stated, the line goes. The line lets taps through to the row's
-  link except on Open and Copy, which are drawn 28 px tall and reach 44 px with their
-  `::after`, 8 px above and below. It reads the browser's clock every second (the
-  server's time while the page hydrates), so a list restored from an earlier read never
-  offers an expired link. A row with a code shows the code chip instead: a mail rarely
-  has both, and the link is on its page too. A stray tap 8 px above or below Open opens
-  the link, as for the code chip's copy: the price of a 44 px target.
+  registrable domain is, so `accounts.example.com.evil.example` cannot pass for
+  `accounts.example.com`) and a Copy button (its status says "Copied sign-in link",
+  never the URL). Open's title says who sent it, how long ago and when it expires
+  ("expiry not stated" when the mail gave none). Once expired, the right side is a red
+  "Link expired", or a grey "Link likely expired" when the mail stated no lifetime; 12
+  hours later the line goes. The line lets taps through to the row's link except on Open
+  and Copy, which are drawn 28 px tall and reach 44 px with their `::after`, 8 px above
+  and below. It reads the browser's clock every second (the server's time while the page
+  hydrates), so a list restored from an earlier read never offers an expired link. A row
+  with a code shows the code chip instead: a mail rarely has both, and the link is on
+  its page too. A stray tap 8 px above or below Open opens the link, as for the code
+  chip's copy: the price of a 44 px target.
 - **Fields.** `from` is the sender's display name, or else its address. `to` is the
   first To address of the headers and the number of further ones. `subject`, `from`
   and `to` come from the extraction's metadata, or from the header fields of the
@@ -178,9 +185,14 @@ A row, as the server function returns it:
   button: the copy icon alone, named "Copy code 236213" after `value`, which is what it
   puts on the clipboard. For two seconds after a click the row says "Copied 236213"
   beside it, or "Not copied" when the browser refused. A code is shown whatever the
-  mail's age and sender: a phishing mail's code looks like any other
+  mail's sender: a phishing mail's code looks like any other
   ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md)), and the browser only
-  copies it.
+  copies it. It is shown until `expiresAt` (the chip's title says "Expires in 9 min"
+  when the mail stated the lifetime), then, without the copy button, as a red "Code
+  expired", or a grey "Likely expired" when the mail stated none (`stated` false:
+  `expiresAt` is then receipt plus 30 minutes), and 12 hours later not at all
+  ([verification codes](verification-codes.md#expiry)). Like the sign-in link line, it
+  reads the browser's clock every second.
 - **Scope.** `mail:read`. Without it the page says "This sign-in may not read mail."
   and reads no table. The outcome needs no `mail:routing` (owner, 2026-12-09 16:44 UTC):
   it names a rule by its label or ID and gives the classifier's reason code, never a
@@ -659,24 +671,26 @@ its subject, the sender's name (its address when it has none), which opens the
 its name is shown above and is not the address itself, then the To, Cc and Bcc
 addresses, one row per field with its word, the first ten of a field until its "and N
 more" is tapped), the [outcome](#outcome) line as the list shows it (imported mail has
-none), the verification code with its copy button, the body (its [HTML](#mail-html) in a
-frame, or its text), the attachments' names and sizes, each a link that downloads it,
-and at its foot the mail's ID with a copy button. The window's title is the subject. The
-page reads any mail ID the MCP tools read, imported mail too; that mail has no code or
-outcome.
+none), the verification code with its copy button ("Expires in 9 min" beside it when the
+mail stated the lifetime; once expired the code struck through and "Code expired", or
+"Code likely expired", without the button, for 12 hours), the body (its
+[HTML](#mail-html) in a frame, or its text), the attachments' names and sizes, each a
+link that downloads it, and at its foot the mail's ID with a copy button. The window's
+title is the subject. The page reads any mail ID the MCP tools read, imported mail too;
+that mail has no code or outcome.
 
 - **Sign-in links** (`SignInLinks` in `web/sign-in-link.tsx`), below the code, outside
   the folded details, since opening a link is an action like copying the code. A framed
   region "Sign-in links" with the verified sender ("From example.com (verified)"), the
-  time since receipt and "Expires in 12 min" (or "Hidden in" when the mail stated no
-  lifetime), the mail's warnings ("fumi could not verify who sent this mail", or could
-  not finish checking; "Not addressed to you"; a word about another device), then up to
-  three links, each an Open link to a new tab named with its host and a Copy button,
-  with its own warnings (not labelled as a sign-in; a warning word near it; characters
-  that change the text's direction). The warning words are fumi's own word list, as
-  [sign-in links](sign-in-links.md) names them. Once expired: a red frame and
-  "Expired", each host struck through, no Open or Copy. URLs are opened only when they
-  start with `https://`.
+  time since receipt and "Expires in 12 min" (or "No expiry stated"), the mail's
+  warnings ("fumi could not verify who sent this mail", or could not finish checking;
+  "Not addressed to you"; a word about another device), then up to three links, each an
+  Open link to a new tab named with its host and a Copy button, with its own warnings
+  (not labelled as a sign-in; a warning word near it; characters that change the text's
+  direction). The warning words are fumi's own word list, as
+  [sign-in links](sign-in-links.md) names them. Once expired, for 12 hours: a red frame
+  and "Expired" (or a plain frame and "Likely expired (no expiry stated)"), each host
+  struck through, no Open or Copy. URLs are opened only when they start with `https://`.
 - **Mail ID.** The ID the MCP tools take (`mail_<uuid>`), in a monospace line at the
   foot of the page, with a 44 px copy button like the code's, beside which "Copied mail
   ID" shows for a moment (not the ID again, which would make the line wider than a
