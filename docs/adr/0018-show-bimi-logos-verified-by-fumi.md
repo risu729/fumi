@@ -51,7 +51,8 @@ Date: 2026-12-12
 ## Decision
 
 1. **When a logo shows.** Checked in this order, with no DNS lookup or fetch before
-   steps a to c pass:
+   steps a to c pass, except the DMARC lookups of step d, which come first because
+   step c's alignment needs the organizational domain:
    1. Live mail received by Email Routing directly: not mail Gmail forwarded (Cloudflare
       judged Gmail's delivery) and not imported mail (no Cloudflare record).
    2. The raw header has exactly one `From` field with exactly one mailbox, read on the
@@ -64,14 +65,15 @@ Date: 2026-12-12
       not enough, since Cloudflare can base it on ARC (Authenticated Received Chain) or
       a local override.
    4. DMARC is enforced, judged by fumi from DNS under
-      [RFC 9989](https://www.rfc-editor.org/rfc/rfc9989.html): the From domain's own
-      `_dmarc` record if it has one, else the organizational domain's `sp` (or `p`),
+      [RFC 9989](https://www.rfc-editor.org/rfc/rfc9989.html): the first record the
+      tree walk finds (its `p` for the From domain itself, else its `sp`, else `p`)
       is `quarantine` or `reject`, and the organizational domain's own `p` is not
       `none`. `t=y` and a legacy `pct` below 100 count as not enforced. The
       organizational domain is found by RFC 9989's DNS tree walk.
    5. The BIMI record (draft section 7.3): `default._bimi.<From domain>`, and only when
-      that name has no `v=BIMI1` record at all, `default._bimi.<organizational
-      domain>`. Two or more records, or a declination (empty `l=`), end with no logo.
+      that name has no `v=BIMI1` record at all, `default._bimi.<organizational domain>`.
+      Two or more records, or a declination (`l=` and `a=` both empty), end with no
+      logo.
    6. With `a=` (an `https` URL, HTTPS on every redirect, at most 64 KiB of PEM), fumi
       checks the certificate itself: a path of at most four certificates to a root
       pinned in the repository by SHA-256 (the BIMI Group's issuers); every certificate
@@ -96,22 +98,24 @@ Date: 2026-12-12
    8. The SVG, from either source, passes a strict SVG Tiny PS check (root
       `baseProfile="tiny-ps"` with a `title`, allow-listed elements and attributes, no
       DTD or entity beyond the predefined and numeric ones, no processing instruction,
-      no `script`, `foreignObject`, animation or event attribute, and no `href` other
-      than `#id`), and is drawn once into a 256 × 256 PNG on the Worker. fumi stores and
-      serves only the PNG.
+      no `script`, `foreignObject`, animation or event attribute, an `href` other than
+      `#id` dropped, at most 2,000 elements drawn with every `use` expanded), and is
+      drawn once into a PNG whose longer side is 256 px (256 × 256 for a square logo)
+      on the Worker. fumi stores and serves only the PNG.
 2. **Checked on arrival, kept as it was then.** A step of the mail processing Workflow
    runs the check for live mail, after the steps that the preview, the code, the
-   notification, the reply links, the address suggestions and search wait on, with
-   short retries. D1 keeps per mail an immutable record of what held at receipt: the
-   result (`vmc`, `cmc`, `self_asserted`, or the reason there is no logo), the
-   certificate's SHA-256, the logo's SHA-256, the DMARC facts used, the revocation
-   state and the time of the check. Certificates (PEM and a summary) are stored once,
-   keyed by their SHA-256, and never changed, so a renewal adds a row and older mail
-   keeps what it was shown. A per-From-domain cache of the DNS and fetch results (24
-   hours, 10 minutes after a temporary failure) is separate from those records. A
-   scheduled pass retries a check that failed for a temporary reason, and checks live
-   mail received before the change (owner, 04:42 UTC), a few dozen at a time, newest
-   first; such a record is marked as checked after receipt.
+   notification, the reply links, the address suggestions and search wait on, with short
+   retries. D1 keeps per mail an immutable record of what held at receipt: the result
+   (`vmc`, `cmc`, `self_asserted`, or the reason there is no logo), the certificate's
+   SHA-256, the logo's SHA-256, the DMARC facts used, the revocation state and the time
+   of the check. Certificates (PEM and a summary) are stored once, keyed by their
+   SHA-256, so a renewal adds a row and older mail keeps what it was shown; only a row
+   read from a failing copy of a leaf, which has no summary, is filled by a later
+   passing read. A mail is checked at most five times. A per-From-domain cache of the
+   DNS and fetch results (24 hours, 10 minutes after a temporary failure) is separate
+   from those records. A scheduled pass retries a check that failed for a temporary
+   reason, and checks live mail received before the change (owner, 04:42 UTC), a few
+   dozen at a time, newest first; such a record is marked as checked after receipt.
 3. **Fetching.** A BIMI fetch policy keeps the link policy's destination rules (no
    private or reserved addresses, fumi's zone, `workers.dev`, ports or user names) but
    not its rule against action words in paths, which refuses DigiCert's CRL

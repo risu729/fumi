@@ -246,3 +246,33 @@ export function checkLinkUrl(value: string | URL): LinkPolicyResult {
   if (action) return { ok: false, outcome: action };
   return { ok: true, url };
 }
+
+/**
+ * The BIMI fetch policy ([ADR 0018](../docs/adr/0018-show-bimi-logos-verified-by-fumi.md)):
+ * the destination rules of {@link checkLinkUrl} without its action-word rule, which
+ * refuses certificate authorities' paths such as `…VerifiedMark…crl`. A BIMI address
+ * comes from the sender's DNS, not from a link a person follows, and is fetched once
+ * a day at most, so no action can hide behind it. `https` only, unless `allowHttp`
+ * (certificate revocation lists, which CAs serve over `http`); no user name.
+ */
+export function checkBimiUrl(
+  value: string | URL,
+  options: { allowHttp?: boolean } = {},
+): LinkPolicyResult {
+  const href = typeof value === "string" ? value : value.href;
+  if (href.length > LINK_REQUEST_URL_LENGTH) return { ok: false, outcome: "blocked_destination" };
+  let parsed: URL;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return { ok: false, outcome: "blocked_destination" };
+  }
+  if (parsed.username !== "" || parsed.password !== "")
+    return { ok: false, outcome: "blocked_destination" };
+  const url = normalizeLinkUrl(href);
+  if (!url || (url.protocol !== "https:" && !(options.allowHttp && url.protocol === "http:")))
+    return { ok: false, outcome: "blocked_destination" };
+  if (url.port !== "" || isBlockedHostname(url.hostname))
+    return { ok: false, outcome: "blocked_destination" };
+  return { ok: true, url };
+}

@@ -364,6 +364,21 @@ function parseHeaderFields(header: string): HeaderField[] | null {
   return fields;
 }
 
+/**
+ * The From domain of an original's first bytes when its header block holds exactly one
+ * `From` field naming exactly one mailbox, read on the raw bytes
+ * (`From :` refused); null otherwise, also when the bytes end before the header
+ * does. Shared with the BIMI check (ADR 0018).
+ */
+export function singleFromDomain(bytes: Uint8Array): string | null {
+  const end = headerEnd(bytes, 0);
+  if (!end) return null;
+  const header = byteString(bytes.subarray(0, end.header)).replace(/\r?\n/g, "\r\n");
+  const fields = parseHeaderFields(header);
+  const from = fields?.filter((field) => field.name === "from");
+  return from?.length === 1 && from[0] ? singleMailboxDomain(from[0].raw) : null;
+}
+
 /** The domain of a `From` field (as written, its name included, as a byte string) that
  * names exactly one mailbox, in punycode; `null` otherwise. */
 export function singleMailboxDomain(raw: string): string | null {

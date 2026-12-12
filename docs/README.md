@@ -111,6 +111,7 @@ Web client:
 
 - [Web client](web-client.md)
 - [Verification codes](verification-codes.md)
+- [BIMI logos](bimi.md)
 
 Routing:
 

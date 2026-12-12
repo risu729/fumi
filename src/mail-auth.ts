@@ -3,7 +3,8 @@
 // `Authentication-Results` field says, read from the archived original. The owner chose
 // Cloudflare's verdict over a check of fumi's own (2026-12-11 15:19 UTC, and for the
 // sender domain owners and the web client trust, 2026-12-12 04:44 UTC: `dkim.ts`
-// `senderAuthentication` reads it through `cloudflareSenderResults`).
+// `senderAuthentication` reads it through `cloudflareSenderResults`). The BIMI check
+// (src/bimi.ts, ADR 0018) reads it to decide whether a sender's logo shows.
 
 import { objectPrefix } from "./object-prefix.ts";
 

@@ -903,8 +903,9 @@ gives owners' `authenticatedDomain` and the list's sign-in links
 ([sender authentication](dkim.md),
 [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) amendment of
 2026-12-12), in place of fumi's own DKIM check; routing rules do not read it yet.
-Planned, not implemented: [ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) has
-the BIMI check read the same field on arrival to decide whether a sender's logo shows.
+The [BIMI check](bimi.md) ([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md))
+reads the same field on arrival to decide whether a sender's logo shows (the logo in the
+client is not implemented yet).
 
 - **Which field.** Cloudflare does not remove an `Authentication-Results` field a sender
   wrote, so the field is taken by position and fails closed: the original's first field
