@@ -74,20 +74,21 @@ Date: 2026-12-12
       domain>`. Two or more records, or a declination (empty `l=`), end with no logo.
    6. With `a=` (an `https` URL, HTTPS on every redirect, at most 64 KiB of PEM), fumi
       checks the certificate itself: a path of at most four certificates to a root
-      pinned in the repository by SHA-256 (the BIMI Group's issuers); every
-      certificate inside its validity period; CA certificates with `cA` true, their
-      path length and `keyCertSign`; the leaf with `cA` false; RSA of at least 2,048
-      bits or ECDSA P-256 or P-384, with SHA-256 or SHA-384; the BIMI extended key
-      usage (`1.3.6.1.5.5.7.3.31`) on the leaf and on its issuing CA; no unknown
-      critical extension except the CMC pilot extension `1.3.6.1.4.1.53087.4.1`, which a
-      CMC must carry and a VMC must not; the mark type (`1.3.6.1.4.1.53087.1.13`)
-      telling VMC from CMC, matching that extension; a subject alternative name equal to
-      the From domain, the record's domain, the organizational domain or
-      `default._bimi.` before one of them (IDNs compared in punycode); embedded SCTs
-      present; the leaf and the intermediate not on their CAs' CRLs (signatures
-      checked, each CRL kept in D1 until its `nextUpdate`). The logo is the one in the
-      certificate's logotype extension, gunzipped as a stream that stops at 32 KiB,
-      its logotype hash checked. `l=` is not fetched then.
+      pinned in the repository by SHA-256 (the BIMI Group's issuers); every certificate
+      inside its validity period; CA certificates with `cA` true, their path length and
+      `keyCertSign`; the leaf with `cA` false; RSA of at least 2,048 bits or ECDSA P-256
+      or P-384, with SHA-256 or SHA-384; the BIMI extended key usage
+      (`1.3.6.1.5.5.7.3.31`) on the leaf and on its issuing CA; no unknown critical
+      extension except the CMC pilot extension `1.3.6.1.4.1.53087.4.1`, which only a CMC
+      may carry (the one CMC measured carries none, so it is not required); the mark
+      type (`1.3.6.1.4.1.53087.1.13`) telling VMC from CMC; a leaf without basic
+      constraints counts as not a CA; a subject alternative name equal to the From
+      domain, the record's domain, the organizational domain or `default._bimi.` before
+      one of them (IDNs compared in punycode); embedded SCTs present; the leaf and the
+      intermediate not on their CAs' CRLs (signatures checked, each CRL kept in D1 until
+      its `nextUpdate`). The logo is the one in the certificate's logotype extension,
+      gunzipped as a stream that stops at 32 KiB, its logotype hash checked. `l=` is not
+      fetched then.
    7. **Without a certificate, or with one that fails a check of step f other than
       revocation**, the logo is the SVG at `l=` (an `https` URL, HTTPS on every
       redirect, at most 32 KiB): a self-asserted logo (owner, 04:29 UTC). A revoked
