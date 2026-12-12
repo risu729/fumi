@@ -84,8 +84,8 @@ decision). Migration 0012 had added a `routing_context` table, written through
 suppress repeat notifications (`source_already_notified`, `acknowledged_case`). No
 system ever wrote it, and production held 0 rows, so those checks never ran. The
 per-mail state proposal (new, kept, done) takes over the job of recording that nothing
-is left to do. The empty table stays until a later migration drops it, after the Worker
-that no longer reads it is live, because a migration must work with the running Worker.
+is left to do. Migration `0040_drop_routing_context.sql` drops the empty table; it was
+applied only after the Worker that no longer reads it was live.
 
 ## Validation and activation
 
