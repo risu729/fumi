@@ -1,4 +1,9 @@
 import type { RoutingOutcome } from "./routing-outcome.ts";
+import {
+  AuthDomainUnavailableError,
+  type RoutingAuthEnvironment,
+  routingAuthDomain,
+} from "./routing-auth.ts";
 import * as v from "valibot";
 import { OWNER_FAILED_CATEGORY, ROUTING_LIMITS, routingCategorySchema } from "./routing.ts";
 import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
@@ -1908,7 +1913,29 @@ async function routeOne(
   } else if (item.basis === "failed") fixed = FAILURE_RESOLUTION;
   else if (ownerFailed) fixed = OWNER_FAILURE_RESOLUTION;
   else {
-    decision = config.router.evaluate(item.metadata, "live");
+    let metadata = item.metadata;
+    // Read only when a rule names it; an SMS has none (ADR 0017 item 9).
+    if (config.router.readsAuthDomain && item.basis === "mime") {
+      try {
+        metadata = {
+          ...metadata,
+          authDomain: await routingAuthDomain(env, item.rawKey, item.rawSha256, now),
+        };
+      } catch (error) {
+        if (!(error instanceof AuthDomainUnavailableError)) throw error;
+        await job(
+          db,
+          item,
+          config.artifact.revision,
+          "held",
+          "auth_domain_unavailable",
+          now,
+          token,
+        );
+        return;
+      }
+    }
+    decision = config.router.evaluate(metadata, "live");
     if (decision.status !== "shadow") {
       await job(db, item, config.artifact.revision, "held", "invalid_metadata", now, token);
       return;
@@ -2537,10 +2564,21 @@ export async function dispatchRoutingSource(
 
 /** The metadata the router reads for a live mail, or null when it is not a complete
  * current live mail that may notify (src/mail-push.ts). */
-export async function liveRoutingMetadata(db: Session, rawKey: string) {
+/** A live mail's rule metadata, with `authDomain` read when `auth` is given (it then
+ * throws `AuthDomainUnavailableError` when the original cannot be read). */
+export async function liveRoutingMetadata(
+  db: Session,
+  rawKey: string,
+  auth?: RoutingAuthEnvironment,
+): Promise<RoutingMetadata | null> {
   if (rawKey.startsWith(SMS_PREFIX)) return null;
   const item = await source(db, rawKey);
-  return item?.basis === "mime" ? item.metadata : null;
+  if (item?.basis !== "mime") return null;
+  if (!auth) return item.metadata;
+  return {
+    ...item.metadata,
+    authDomain: await routingAuthDomain(auth, item.rawKey, item.rawSha256),
+  };
 }
 
 /** The exclusive owners this live metadata would be offered to, in CEL priority order:

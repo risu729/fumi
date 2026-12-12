@@ -219,6 +219,7 @@ beforeEach(async () => {
   await env.MAIL_CATALOG.batch(
     [
       "mail_pushes",
+      "routing_auth_domains",
       "web_push_subscriptions",
       "routing_dispatch_outbox",
       "mail_sign_in_links",
@@ -329,6 +330,46 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
+  it("reads authDomain as routing does for a rule that names it (ADR 0017 item 9)", async () => {
+    const fetched = pushService();
+    const router = await compileShadowRouter(
+      JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [],
+        rules: [
+          {
+            id: "synthetic-domain",
+            priority: 1,
+            match: 'authDomain == "example.com"',
+            outcome: "ignore",
+          },
+        ],
+        fallback: "unresolved",
+      }),
+      [],
+    );
+    const load = async () => ({ artifact: { enabled: true }, owners: [], router });
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const known = await mail("known-domain", { code });
+    // As routing stored it for these bytes.
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,checked_at) VALUES(?,?,?,0)",
+    )
+      .bind(known, sha256, "example.com")
+      .run();
+    // No row and no original to read: routing would hold it, so it pushes.
+    const unreadable = await mail("unreadable", { code });
+    const run = (rawKey: string) =>
+      pushMail(configured, rawKey, {
+        final: true,
+        now: NOW,
+        configuration: load,
+        rulePushStored: async () => true,
+      });
+    expect(await run(known)).toEqual({ status: "ignore_rule" });
+    expect(fetched).not.toHaveBeenCalled();
+    expect((await run(unreadable)).status).toBe("pushed");
+  });
   it("waits for an owner that has not answered, then pushes anyway", async () => {
     const fetched = pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };

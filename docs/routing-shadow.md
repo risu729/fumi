@@ -61,9 +61,19 @@ phases. fumi parses at configuration compilation, validates the supported AST an
 types itself, and uses Buf's reusable evaluation plan. This does not claim support
 for the full CEL specification or for arbitrary upstream CEL programs.
 
-Supported inputs are flat `subject`, `from`, `to` strings and `hasAttachments` boolean.
-They describe normalized message metadata, not verified sender identity. A subject
-or address match cannot establish an active OTP request or authorize an action.
+Supported inputs are flat `subject`, `from`, `to` strings and `hasAttachments` boolean;
+owners may also read `channel`, and ordinary rules `channel` and `authDomain`. All but
+`authDomain` describe normalized message metadata, not verified sender identity. A
+subject or address match cannot establish an active OTP request or authorize an action.
+`authDomain` is the From domain when Cloudflare's verdict at receipt authenticates it,
+the same value owners get as `authenticatedDomain` ([sender authentication](dkim.md)),
+and empty otherwise and for SMS
+([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9). Routing reads it
+from the original's header only when a rule names it, keeps it in
+`routing_auth_domains` (migration 0049) for those bytes, and holds the mail
+(`auth_domain_unavailable`) when the original cannot be read. A rule that decides by
+sender should name `authDomain`, because `from` can be forged. A rule is evaluated for
+an SMS only when it names `channel`.
 No body, attachment bytes, headers, object references, secrets, tools or host
 functions are exposed. Owner activations contain only explicitly granted fields.
 
@@ -193,8 +203,11 @@ never counted, nor SMS. Matched times are the messages' `received_at`. A message
 rule match counts as `default_matches`. Under `not_evaluated`, `processing_failed`
 counts mail whose `mime-v1` processing job failed without a complete current extraction
 (dispatch notifies it as a failure, never by a rule), `extraction_pending` other mail
-with no complete extraction of its current bytes yet, and `invalid_metadata` or
-`evaluation_error` stored metadata the router refuses (dispatch holds such mail).
+with no complete extraction of its current bytes yet, `auth_domain_unread` mail whose
+`authDomain` routing has not read yet (counted only when a rule names `authDomain`; it
+is read from `routing_auth_domains`, never from the original here), and
+`invalid_metadata` or `evaluation_error` stored metadata the router refuses (dispatch
+holds such mail).
 Classifier outcomes come from `routing_classifications.result_json`, grouped by state,
 outcome, category and evidence code, one row per message and policy. Dispatch states
 come from `routing_dispatch_jobs` and the outbox lanes.
@@ -212,8 +225,9 @@ UTC day the index orders rows by ID, not by time. When `truncated` is true, the 
 cover only the scanned rows, `oldest_scanned_received_at` says how far they reach (rows
 of that oldest day may be left out), and `unmatched_covers_window` is `false`: an
 unmatched rule then had no match among the scanned mail, not necessarily in the whole
-window. It is also `false` while any mail counts as `extraction_pending`, since that
-mail may match a rule once extracted. A test checks `EXPLAIN QUERY PLAN` for every scan.
+window. It is also `false` while any mail counts as `extraction_pending` or
+`auth_domain_unread`, since that mail may match a rule later. A test checks
+`EXPLAIN QUERY PLAN` for every scan.
 
 Explanation. Since migration 0035 (2026-12-11) dispatch stores the rule that decided a
 source: on the job for an outcome without a notification, on the `action` lane for one

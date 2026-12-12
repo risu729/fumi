@@ -258,10 +258,11 @@ export const USAGE_SQL = {
   // Live sources of the window with their `mime-v1` extraction and processing job, if
   // any. Unary + keeps the planner on the raw_key range, not the primary key's source_kind.
   sources: `SELECT s.raw_key,s.external_id,s.received_at,e.status,e.metadata_json,e.attachment_count,
-    e.raw_sha256 IS s.raw_sha256 AS current,p.state AS job_state
+    e.raw_sha256 IS s.raw_sha256 AS current,p.state AS job_state,a.auth_domain
     FROM archive_sources s LEFT JOIN mail_extractions e
     ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
     LEFT JOIN processing_jobs p ON p.raw_key=s.raw_key AND p.pipeline_version='mime-v1'
+    LEFT JOIN routing_auth_domains a ON a.raw_key=s.raw_key AND a.raw_sha256=s.raw_sha256
     WHERE s.raw_key>=? AND s.raw_key<? AND +s.source_kind='email_routing' AND s.notify_events=1
     AND s.raw_state='present'
     ORDER BY s.raw_key DESC LIMIT ?`,
@@ -303,6 +304,7 @@ export async function routingRuleUsage(
             attachment_count: number | null;
             current: number;
             job_state: string | null;
+            auth_domain: string | null;
           }>()
           .then((rows) => rows.results),
     db
@@ -356,11 +358,21 @@ export async function routingRuleUsage(
       }
       continue;
     }
+    // authDomain as routing stored it; a rule that names it cannot be evaluated for mail
+    // routing has not read yet (ADR 0017 item 9).
+    if (set.router!.readsAuthDomain && row.auth_domain === null) {
+      // It may match once routing reads it, like mail still being extracted.
+      pending++;
+      notEvaluated.add({ reason: "auth_domain_unread" });
+      continue;
+    }
     const metadata = routingMetadata({
       metadata_json: row.metadata_json,
       attachment_count: row.attachment_count,
     });
-    const decision = metadata ? set.router!.evaluate(metadata, "live") : null;
+    const decision = metadata
+      ? set.router!.evaluate({ ...metadata, authDomain: row.auth_domain ?? "" }, "live")
+      : null;
     if (!decision || decision.status !== "shadow") {
       notEvaluated.add({
         reason: decision?.status === "evaluation_error" ? "evaluation_error" : "invalid_metadata",

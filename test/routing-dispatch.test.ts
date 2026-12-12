@@ -59,7 +59,9 @@ function artifact(): Artifact & { destination: NonNullable<Artifact["destination
       configJson: JSON.stringify({
         schemaVersion: 1,
         adoptions: [],
-        rules: [{ id: "synthetic-review", priority: 1, match: "true", outcome: "review" }],
+        // Matches everything, SMS too: a rule is evaluated for an SMS only when it names
+        // `channel` (ADR 0017 item 9).
+        rules: [{ id: "synthetic-review", priority: 1, match: 'channel != ""', outcome: "review" }],
         fallback: "unresolved",
       }),
       manifests: [],
@@ -408,6 +410,7 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM mail_states"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_state_changes"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_state_start"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_auth_domains"),
   ]);
 });
 
@@ -571,8 +574,11 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("keeps the artifact digest that fences activation stable", async () => {
     // The control row stores this digest; a change in how the artifact is parsed would
-    // make the stored revision stale and stop dispatch until a new revision.
-    await configure(await withOwner(artifact()));
+    // make the stored revision stale and stop dispatch until a new revision. The rule is
+    // the one this digest was first taken with.
+    const config: Artifact = artifact();
+    config.routing.configJson = config.routing.configJson.replace('channel != \\"\\"', "true");
+    await configure(await withOwner(config));
     expect((await loadDispatchConfiguration(env))?.configurationSha256).toBe(
       "8828111f23c353270a6804793b260a877414477a6220968e989ee16e945479d4",
     );
@@ -1165,7 +1171,7 @@ describe("durable routing dispatch in workerd", () => {
         {
           id: "synthetic-sms-drop",
           priority: 1,
-          match: 'from == "+81000000009"',
+          match: 'channel == "sms" && from == "+81000000009"',
           outcome: "ignore",
         },
       ],
@@ -1200,6 +1206,78 @@ describe("durable routing dispatch in workerd", () => {
         .bind(other.rawKey)
         .first(),
     ).toEqual({ state: "ignored", outcome: "leave" });
+  });
+  it("gives rules the authDomain of Cloudflare's verdict, read once, and holds mail whose original is unreadable", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [
+        {
+          id: "synthetic-domain",
+          priority: 1,
+          match: 'authDomain == "example.com"',
+          outcome: "ignore",
+        },
+      ],
+      fallback: "leave",
+    });
+    await configure(config);
+    const original = (results: string) =>
+      [
+        "Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <me@example.net>; Sat, 12 Dec 2026 00:00:00 +0000",
+        `Authentication-Results: mx.cloudflare.net; ${results}`,
+        "X-CF-SpamH-Score: 1",
+        "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com; s=s1; h=from:to:subject; bh=AAAA; b=AAAA",
+        "From: Example <no-reply@example.com>",
+        "To: me@example.net",
+        "Subject: Synthetic",
+        "",
+        "Body",
+        "",
+      ].join("\r\n");
+    const passing = await source(1, {
+      raw: original(
+        "dkim=pass header.d=example.com header.s=s1 header.b=AAAAAAAA; dmarc=pass header.from=example.com policy.dmarc=reject; spf=pass smtp.mailfrom=bounce@example.com",
+      ),
+    });
+    const forged = await source(2, {
+      raw: original(
+        "dkim=none; dmarc=fail header.from=example.com; spf=fail smtp.mailfrom=bounce@example.invalid",
+      ),
+    });
+    // No original stored at its key.
+    const missing = await source(3);
+    const run = runtime({ "active-a": service().binding });
+    await repairRoutingDispatch(env, run);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    const job = (rawKey: string) =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code,rule_id,outcome FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(rawKey)
+        .first();
+    expect(await job(passing.rawKey)).toEqual({
+      state: "ignored",
+      failure_code: "static_rule",
+      rule_id: "synthetic-domain",
+      outcome: "ignore",
+    });
+    expect(await job(forged.rawKey)).toMatchObject({ state: "ignored", outcome: "leave" });
+    expect(await job(missing.rawKey)).toMatchObject({
+      state: "held",
+      failure_code: "auth_domain_unavailable",
+    });
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT raw_key,raw_sha256,auth_domain FROM routing_auth_domains ORDER BY raw_key",
+        ).all()
+      ).results,
+    ).toEqual([
+      { raw_key: passing.rawKey, raw_sha256: passing.sha, auth_domain: "example.com" },
+      { raw_key: forged.rawKey, raw_sha256: forged.sha, auth_domain: "" },
+    ]);
   });
   it("writes no state before the state start time is set", async () => {
     const config: Artifact = artifact();
@@ -1758,7 +1836,7 @@ describe("durable routing dispatch in workerd", () => {
       {
         id: "synthetic-sms-sender",
         priority: 1,
-        match: 'from == "+81000000009" && to == "+817000000001" && subject == ""',
+        match: 'channel == "sms" && from == "+81000000009" && to == "+817000000001"',
         outcome: "review",
         category: "security",
         urgent: true,

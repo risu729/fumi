@@ -81,7 +81,7 @@ interface PushSource extends SignInLinkRow {
 export interface GateConfiguration {
   artifact: { enabled: boolean };
   owners: readonly { pluginId: string }[];
-  router: Pick<ShadowRouter, "evaluate">;
+  router: Pick<ShadowRouter, "evaluate" | "readsAuthDomain">;
 }
 
 /** Owner lane states that settle the mail as routeOne reads them. */
@@ -159,7 +159,18 @@ async function routingGate(
     return { status: "push", rulePush: false };
   }
   if (!config?.artifact.enabled) return { status: "push", rulePush: false };
-  const metadata = await liveRoutingMetadata(db, rawKey);
+  let metadata;
+  try {
+    // A rule that names authDomain needs it, read as routing reads it (ADR 0017 item 9).
+    metadata = await liveRoutingMetadata(
+      db,
+      rawKey,
+      config.router.readsAuthDomain ? env : undefined,
+    );
+  } catch {
+    // The original cannot be read: routing holds the mail too, so it pushes.
+    return { status: "push", rulePush: false };
+  }
   if (!metadata) return { status: "push", rulePush: false };
   const decision = config.router.evaluate(metadata, "live");
   if (decision.status !== "shadow") return { status: "push", rulePush: false };

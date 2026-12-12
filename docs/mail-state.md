@@ -17,7 +17,8 @@ INBOX label as the Grok inbox bot's to-do list.
 | Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
 | Routing writes `done` (`ignore` rule, owner `handled`) | [implemented](#routing-closes-mail) |
 | Classifier `ignore` writes `done` when a sender note allows it (item 12) | not yet |
-| `authDomain`, `channel`, sender notes, classifier `ignore` allowed by a note (items 9–12) | not yet |
+| Rule inputs `authDomain` and `channel`, SMS evaluated only by rules that name `channel` (item 9) | implemented ([routing rules](routing-shadow.md#cel-implementation-and-bounds)) |
+| Sender notes, classifier `ignore` allowed by a note (items 11–12) | not yet |
 | State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
 
 ## Storage

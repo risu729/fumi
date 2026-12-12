@@ -164,6 +164,7 @@ beforeEach(async () => {
       "processing_jobs",
       "mail_extractions",
       "archive_sources",
+      "routing_auth_domains",
     ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
   );
 });
@@ -538,6 +539,48 @@ describe("routing_rule_usage", () => {
       not_evaluated: [{ reason: "processing_failed", count: 1 }],
       unmatched_rule_ids: ["synthetic-stale"],
     });
+  });
+
+  it("evaluates an authDomain rule only on mail whose domain routing has read (ADR 0017 item 9)", async () => {
+    const byDomain = {
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [
+        {
+          id: "synthetic-domain",
+          priority: 1,
+          match: 'authDomain == "example.com"',
+          outcome: "ignore",
+        },
+      ],
+      fallback: "unresolved",
+    };
+    await configure(byDomain);
+    const read = await source(day(0), "read");
+    const other = await source(day(0), "other domain");
+    await source(day(0), "unread");
+    // A row for other bytes than the archived ones does not count.
+    const stale = await source(day(0), "stale");
+    await env.MAIL_CATALOG.batch(
+      [
+        [read.rawKey, "a".repeat(64), "example.com"],
+        [other.rawKey, "a".repeat(64), ""],
+        [stale.rawKey, "f".repeat(64), "example.com"],
+      ].map(([rawKey, sha, domain]) =>
+        env.MAIL_CATALOG.prepare(
+          "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,checked_at) VALUES(?,?,?,0)",
+        ).bind(rawKey, sha, domain),
+      ),
+    );
+    const report = await usage();
+    expect(v.is(toolOutputSchemas.routing_rule_usage, report)).toBe(true);
+    expect(report.evaluation).toMatchObject({
+      scanned: 4,
+      default_matches: 1,
+      not_evaluated: [{ reason: "auth_domain_unread", count: 2 }],
+      unmatched_covers_window: false,
+    });
+    expect(report.evaluation.rules).toMatchObject([{ rule_id: "synthetic-domain", matches: 1 }]);
   });
 
   it("evaluates the requested rule set, newest or older, on the same mail", async () => {
