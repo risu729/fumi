@@ -62,6 +62,7 @@ code or evidence shows a better option.
 - [0016: Remote images in mail load through fumi, tracking images do not load](adr/0016-remote-mail-images-through-fumi.md)
 - [0017: Track what is still owed on each mail, and four routing outcomes](adr/0017-track-what-is-still-owed-on-each-mail.md)
 - [0018: Show BIMI logos that fumi verified itself, with or without a mark certificate](adr/0018-show-bimi-logos-verified-by-fumi.md)
+- [0019: Fetch mail images at receipt, clean once per opening, hold spam images](adr/0019-prefetch-remote-mail-images-at-receipt.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR

@@ -1,9 +1,10 @@
 // Remote images in a mail's HTML (ADR 0016): the cleaner points each one at fumi's own
 // route for that mail, `/api/web/mail/<id>/image/<key>`, whose key names the image's
-// address without spelling it. The Worker cleans the mail again to find the address and
-// fetches it, so the sender sees Cloudflare instead of the owner's browser, and no
-// address reaches a request log or another mail. Images plainly there to report that
-// the mail was opened (1 px, hidden, a known open-tracking path) are removed instead.
+// address without spelling it. The Worker finds the address in the cleaned mail
+// (`mail-image-map.ts`) and fetches it, so the sender sees Cloudflare instead of the
+// owner's browser, and no address reaches a request log or another mail. Images plainly
+// there to report that the mail was opened (1 px, hidden, a known open-tracking path) are
+// removed instead.
 // docs/web-client.md has the rules.
 import { HttpError } from "./auth.ts";
 import { fetchLinkFile } from "./link-fetch.ts";
@@ -14,7 +15,7 @@ export const MAIL_IMAGE_LIMITS = {
   maxBytes: 4 * 1024 * 1024,
   timeoutMs: 10_000,
   maxRedirects: 5,
-  /** Remote addresses served for one mail; each request for one cleans it again. */
+  /** Remote addresses served for one mail; each one is a fetch from its sender. */
   perMail: 100,
 } as const;
 

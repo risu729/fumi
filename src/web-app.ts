@@ -19,7 +19,14 @@ import {
   pdfRequestRefusal,
   pdfResponse,
 } from "./mail-download.ts";
-import { readMailDownload, readMailHtml, readMailInline, readMailPdf } from "./mail-read.ts";
+import { imageMap, imageMapKey, keepImageMap } from "./mail-image-map.ts";
+import {
+  readMailDownload,
+  readMailHtml,
+  readMailHtmlKey,
+  readMailInline,
+  readMailPdf,
+} from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
 import type { MailReadEnvironment } from "./mail-read.ts";
@@ -52,10 +59,16 @@ async function mailHtml(
   if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
   const mail = await readMailHtml(env, principal, id);
   if (mail === null) throw new HttpError(404, "not_found");
+  const host = new URL(request.url).host;
   let document: string;
   try {
-    ({ document } = await cleanMailHtml(mail.html, new URL(request.url).host, id, mail.inline));
+    let images;
+    ({ document, images } = await cleanMailHtml(mail.html, host, id, mail.inline));
+    // The image requests of this opening take their addresses from here (ADR 0019).
+    keepImageMap(imageMapKey(id, mail.htmlKey, host), images);
   } catch (error) {
+    // Shown as text: the frame names no image.
+    keepImageMap(imageMapKey(id, mail.htmlKey, host), new Map());
     console.error(
       JSON.stringify({
         event: "web_mail_html_unclean",
@@ -141,8 +154,10 @@ async function mailPdf(
 
 /**
  * One remote image of a mail (ADR 0016). Only an image request from fumi's own pages
- * gets it, under `mail:read`, and only for an address the cleaned mail names: the
- * Worker cleans the mail again to find it. The path holds a key, never the address.
+ * gets it, under `mail:read`, and only for an address the cleaned mail names. The
+ * addresses come from the frame's clean of the same HTML part when this isolate still
+ * has it, otherwise from one clean shared by the requests that arrive together
+ * (ADR 0019). The path holds a key, never the address.
  */
 async function mailImage(
   request: Request,
@@ -152,16 +167,23 @@ async function mailImage(
   key: string,
 ): Promise<Response> {
   imageRequest(request, principal);
-  const mail = await readMailHtml(env, principal, id);
-  if (mail === null) throw new HttpError(404, "not_found");
-  let address: string | undefined;
-  try {
-    address = (
-      await cleanMailHtml(mail.html, new URL(request.url).host, id, mail.inline)
-    ).images.get(key);
-  } catch {
-    // The frame showed this mail as text: it names no image.
-  }
+  // Read on every request: a mail that is no longer readable serves nothing.
+  const htmlKey = await readMailHtmlKey(env, principal, id);
+  if (htmlKey === null) throw new HttpError(404, "not_found");
+  const host = new URL(request.url).host;
+  const images = await imageMap(imageMapKey(id, htmlKey, host), async () => {
+    const mail = await readMailHtml(env, principal, id);
+    // The row changed since it was read above: keep nothing under the older key, so a
+    // later request reads and cleans again.
+    if (mail === null || mail.htmlKey !== htmlKey) throw new HttpError(404, "not_found");
+    try {
+      return (await cleanMailHtml(mail.html, host, id, mail.inline)).images;
+    } catch {
+      // The frame showed this mail as text: it names no image.
+      return new Map();
+    }
+  });
+  const address = images.get(key);
   if (address === undefined) throw new HttpError(404, "not_found");
   return remoteImageResponse(address, request.method === "HEAD");
 }

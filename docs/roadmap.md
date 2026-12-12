@@ -567,6 +567,13 @@ is Android and verification codes arrive by Web Push.
       20 px logo before the sender in the list, search, mail page and sender sheet, the
       verification details under "How it arrived", and `bimi` in `read_email`. Live mail
       received before the change is checked too (owner, 04:42 UTC).
+- [ ] Faster remote images
+      ([ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md), owner 2026-12-12
+      04:51 and 04:52 UTC): (a) one clean per opening for the image route; (b) the "may
+      load remote images" predicate and the mail page's "Show images" button for spam,
+      wired to the spam boolean once routing stores it; (c) images of new live mail
+      fetched at receipt into R2 and served from there; (d) measure openings again in
+      Workers Logs and Browser 2.
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 
