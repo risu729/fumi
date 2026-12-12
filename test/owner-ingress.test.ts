@@ -211,6 +211,14 @@ describe("exclusive owner offer from the email handler (ADR 0012)", () => {
     expect(target.requests[0]!.input["text"]).toBe("確認コード: 482913\n\n有効期限は1分です。");
   });
 
+  it("leaves HTML-only mail whose text is over the bound to the Workflow", async () => {
+    const target = owner(async () => "handled");
+    const html = `<p>${"あ".repeat(6000)}</p>`;
+    const { createBatch } = await run(mime(SUBJECT, html, "text/html"), target.service);
+    expect(target.requests).toHaveLength(0);
+    expect(createBatch).toHaveBeenCalledOnce();
+  });
+
   it("never changes the email result when the owner fails", async () => {
     const target = owner(async () => {
       throw new Error("private owner diagnostic");

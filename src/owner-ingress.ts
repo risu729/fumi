@@ -7,6 +7,7 @@ import {
   addressList,
   boundedAddress,
   boundedRecipients,
+  GRANTED_HTML_BYTES,
   grantedHtmlText,
   ingressOwnerMatches,
   offerOwnerAtIngress,
@@ -112,7 +113,9 @@ export async function prepareOwnerOffer(
   if (mail.text !== undefined)
     text =
       encoder.encode(mail.text).byteLength <= INGRESS_OWNER_LIMITS.textBytes ? mail.text : null;
-  else if (mail.html !== undefined)
+  // The extracted pass reads at most 512 KiB of HTML; decoding can make a 256 KiB
+  // original larger than that.
+  else if (mail.html !== undefined && encoder.encode(mail.html).byteLength <= GRANTED_HTML_BYTES)
     try {
       text = grantedHtmlText(mail.html);
     } catch {

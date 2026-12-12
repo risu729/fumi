@@ -198,22 +198,7 @@ const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR
 const GRANTED_TEXT_BYTES = 16 * 1024;
 /** Largest stored HTML part read for a granted text of mail without a text part, as
  * the classifier reads such mail. */
-const GRANTED_HTML_BYTES = 512 * 1024;
-
-/** The granted `text` of mail whose only body is HTML: the text a reader sees, within
- * the bound of a granted text. Throws {@link GrantUnavailableError} when it is longer
- * or cannot be converted. */
-export function grantedHtmlText(html: string): string {
-  let text: string;
-  try {
-    text = htmlToText(html);
-  } catch {
-    throw new GrantUnavailableError("Granted text unavailable");
-  }
-  if (encoder.encode(text).byteLength > GRANTED_TEXT_BYTES)
-    throw new GrantUnavailableError("Granted text unavailable");
-  return text;
-}
+export const GRANTED_HTML_BYTES = 512 * 1024;
 /** No immediate owner round of an SMS starts later than this after its receipt, the
  * same bound as an offer at ingress (ADR 0012). */
 const SMS_OWNER_WINDOW = 20_000;
@@ -1036,8 +1021,9 @@ export async function reconcileRoutingDispatch(
   return { checked };
 }
 
-/** A granted text that this extraction cannot supply, whatever later passes do: no text
- * part within 16 KiB, or a stored text or manifest that is missing or does not match. A
+/** A granted text that this extraction cannot supply, whatever later passes do: neither
+ * a text part within 16 KiB nor an HTML part whose text fits (see {@link grantedMailText}),
+ * or a stored part or manifest that is missing or does not match. A
  * failed R2 read, a timeout or a missing envelope throws an ordinary error instead and
  * is retried. */
 class GrantUnavailableError extends Error {}
@@ -1110,6 +1096,21 @@ async function projectedInput(
   return input;
 }
 
+/** The granted `text` of mail whose only body is HTML: the text a reader sees, within
+ * the bound of a granted text. Throws {@link GrantUnavailableError} when it is longer
+ * or cannot be converted. */
+export function grantedHtmlText(html: string): string {
+  let text: string;
+  try {
+    text = htmlToText(html);
+  } catch {
+    throw new GrantUnavailableError("Granted text unavailable");
+  }
+  if (encoder.encode(text).byteLength > GRANTED_TEXT_BYTES)
+    throw new GrantUnavailableError("Granted text unavailable");
+  return text;
+}
+
 /** The granted `text` of an extracted mail: its text part, or for mail without one the
  * text a reader of its HTML part sees ({@link htmlToText}, as the classifier reads such
  * mail). Either is read only as the extraction's manifest describes it. Throws
@@ -1152,7 +1153,8 @@ async function grantedMailText(env: RoutingDispatchEnvironment, item: RoutingDis
   // No part within its bound, or a manifest that does not describe this source.
   if (!parsed.success) throw new GrantUnavailableError("Granted text unavailable");
   const body = parsed.output.body;
-  const expected = "html" in body ? body.html : body.text;
+  const expected = part.kind === "html" && "html" in body ? body.html : body.text;
+  if (!expected) throw new GrantUnavailableError("Granted text unavailable");
   const object = await env.MAIL_ARCHIVE.get(part.key);
   if (!object || object.size !== expected.size) {
     if (object)
@@ -1416,8 +1418,8 @@ async function attempt(
   // 8), and only while a code or link is fresh: mail received earlier, such as a backlog
   // routed when the owner is adopted, is passed over. Any other source goes on to the
   // next owner and the ordinary rules, even while that owner cannot be reached.
-  // An owner granted a text this source cannot supply, such as mail with no text part
-  // within 16 KiB, is never offered it: the lane ends `dead` without a send and
+  // An owner granted a text this source cannot supply, such as a text part over 16 KiB,
+  // is never offered it: the lane ends `dead` without a send and
   // the source is notified as an owner failure, instead of being held and retried for
   // good. The ingress pass checks its fields first and leaves such an owner to this pass.
   const projected = async () => {

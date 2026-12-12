@@ -754,10 +754,11 @@ without `text` (an owner that needs the field would refuse such an offer for goo
   (`src/html-text.ts`) of the stored HTML part. The part is read only as the MIME
   manifest describes it (no text part, the same key, at most 512 KiB, the same length
   and SHA-256) and the text must fit the 16 KiB of any granted text. Mail with a text
-  part keeps using it, even an empty one or one over 16 KiB.
+  part keeps using it, even one over 16 KiB. An empty text/plain part counts as none:
+  the MIME parser drops it, so such mail is granted its HTML's text.
 - **Ingress.** The [ingress offer](#owner-offers-at-ingress) converts the HTML part it
-  decodes from the original the same way, so the extracted pass offers the same body
-  under the shared operation ID.
+  decodes from the original the same way, with the same 512 KiB and 16 KiB bounds, so
+  the extracted pass offers the same body under the shared operation ID.
 - **Destinations.** A notification destination granted `text` is given the same text.
 - **Not covered.** HTML whose text is over 16 KiB, or HTML over 512 KiB, remains an
   owner failure as above.
