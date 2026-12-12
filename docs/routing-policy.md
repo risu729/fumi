@@ -15,7 +15,18 @@ routing ignores and that only
 uses the same `model`, key and daily budget whatever `enabled` says; it is off unless
 `linkSelection.enabled` is `true`. Because the classification cache is keyed by the
 policy object's SHA-256, changing that field also stops reuse of earlier
-classifications. No account, endpoint, password or private policy belongs in the
+classifications.
+
+Once the policy is imported into D1 `routing_policies` (migration 0044,
+[ADR 0020](adr/0020-live-routing-configuration-in-d1.md)), the newest row is in force
+and the R2 object is no longer read. Each row has the fields above as columns
+(`enabled`, `provider`, `model`, `instructions`, `minimum_confidence`,
+`max_calls_per_day`, `allow_model_ignore`, `link_selection_enabled`) plus `id`,
+`created_at`, `created_by`, `operation` (`import`, `update` or `rollback`) and
+`rolled_back_to`. fumi turns the row back into the object above, so the cache key is a
+hash over those columns: the import itself starts a new key once.
+
+No account, endpoint, password or private policy belongs in the
 repository. Operators choose the model and budget before activation; the implementation
 does not select a paid model or provision credentials implicitly.
 

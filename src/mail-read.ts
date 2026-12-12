@@ -10,7 +10,7 @@ import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
-import { readRuleLabels } from "./routing-dispatch-config.ts";
+import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 import { decodeWords } from "postal-mime";
@@ -283,9 +283,9 @@ async function receipt(row: MailRow, authentication: Promise<MailAuth | null>) {
  * The active rules' labels, read at most once for all the mail of one request, and only
  * when a mail needs them. Never rejects (`readRuleLabels`).
  */
-export function ruleLabelReader(bucket: R2Bucket) {
+export function ruleLabelReader(env: DispatchConfigurationSource) {
   let labels: Promise<Map<string, string>> | undefined;
-  return () => (labels ??= readRuleLabels(bucket));
+  return () => (labels ??= readRuleLabels(env));
 }
 export type RuleLabels = ReturnType<typeof ruleLabelReader>;
 /**
@@ -306,7 +306,7 @@ export async function readMail(
   id: string,
   format: "full" | "minimal" | "metadata" | "raw" = "full",
   base = "https://fumi.invalid",
-  labels: RuleLabels = ruleLabelReader(env.MAIL_ARCHIVE),
+  labels: RuleLabels = ruleLabelReader(env),
 ) {
   requireRead(principal);
   if (format === "minimal" || format === "raw") {
@@ -1870,7 +1870,7 @@ export async function readMailThread(
             .all<MailRow>()
         ).results;
   const messages = [];
-  const labels = ruleLabelReader(env.MAIL_ARCHIVE);
+  const labels = ruleLabelReader(env);
   for (const item of rows.slice(0, limit).reverse()) {
     messages.push({
       // oxlint-disable-next-line no-await-in-loop -- Parse at most one bounded body at a time; retain only truncated results.

@@ -552,7 +552,7 @@ describe("web mail list", () => {
         ).not.toHaveProperty("routing_outcome");
       // One request reads the rules' labels once, whatever number of mail it reads.
       const reads = vi.spyOn(env.MAIL_ARCHIVE, "get");
-      const labels = ruleLabelReader(env.MAIL_ARCHIVE);
+      const labels = ruleLabelReader(env);
       for (const id of ["mail_synthetic-labelled", "mail_synthetic-removed"])
         // oxlint-disable-next-line no-await-in-loop -- Two mail of one request.
         await readMail(env, reader, id, "metadata", undefined, labels);
@@ -1557,8 +1557,13 @@ describe("web mail list", () => {
     expect(await webMail(failing, reader, "UTC").correspondents("to")).toEqual({
       status: "unavailable",
     });
+    // The rules' labels are read from the catalog too (ADR 0020); without them the
+    // screens name rules by their IDs.
+    const labels = [JSON.stringify({ event: "rule_labels_read_failed", error: "TypeError" })];
     expect(logged.mock.calls).toEqual([
+      labels,
       [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
+      labels,
       [JSON.stringify({ event: "web_mail_read_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_search_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_details_failed", error: "Error" })],

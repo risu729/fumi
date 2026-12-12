@@ -197,6 +197,7 @@ export const toolSchemas = {
     expected_configuration_sha256: expectedSha256,
     rule_id: routingRuleSchema.entries.id,
   }),
+  import_routing_configuration: v.strictObject({}),
   search_sms: v.strictObject({
     ...page,
     since: v.optional(v.pipe(v.string(), v.isoTimestamp())),
@@ -370,11 +371,30 @@ const ruleChangeOutput = v.strictObject({
   rule_count: count,
   activated: v.literal(false),
 });
+const importOutput = v.strictObject({
+  rule_set: v.variant("status", [
+    v.strictObject({
+      status: v.literal("imported"),
+      rule_set_id: count,
+      previous_configuration_sha256: sha256,
+      configuration_sha256: sha256,
+    }),
+    v.strictObject({ status: v.literal("already_imported"), rule_set_id: count }),
+    v.strictObject({ status: v.literal("absent"), rule_set_id: v.null() }),
+  ]),
+  policy: v.variant("status", [
+    v.strictObject({ status: v.picklist(["imported", "already_imported"]), policy_id: count }),
+    v.strictObject({ status: v.literal("absent"), policy_id: v.null() }),
+  ]),
+  imported_by: v.string(),
+  imported_at: isoTime,
+});
 const configurationLabel = v.picklist(["candidate_and_active", "candidate", "active", "other"]);
 const routingOutputs = {
   propose_routing_rule: ruleChangeOutput,
   update_routing_rule: ruleChangeOutput,
   retire_routing_rule: ruleChangeOutput,
+  import_routing_configuration: importOutput,
   list_routing_rules: v.strictObject({
     candidate: v.strictObject(ruleSetOutput),
     active: v.strictObject({

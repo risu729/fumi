@@ -2,6 +2,9 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchDigest } from "../src/plugin-offer.ts";
+import type { MailPrincipal } from "../src/principal.ts";
+import { importRoutingConfiguration } from "../src/routing-config-import.ts";
+import { readRuleSet } from "../src/routing-config-store.ts";
 import { DISPATCH_CONFIG_KEY, loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
@@ -83,7 +86,7 @@ async function configure(config: unknown = artifact(), activate = true) {
   if (activate) expect(await activateRoutingDispatch(env, {})).toBe("active");
 }
 async function stored() {
-  return (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+  return (await loadDispatchConfiguration(env))!;
 }
 async function sightings() {
   return (
@@ -104,6 +107,10 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_owner_manifest_sightings"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_destination_fields"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_rules"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_owners"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_sets"),
   ]);
 });
 
@@ -188,6 +195,93 @@ describe("owner manifest re-pin", () => {
     expect((await repinOwnerManifests(run)).owners).toEqual([
       { pluginId: PLUGIN, outcome: "unchanged" },
     ]);
+  });
+
+  it("pins new bytes as a new rule set once the configuration lives in D1", async () => {
+    await configure();
+    const operator: MailPrincipal = {
+      id: "service:synthetic-operator",
+      scopes: ["mail:routing", "mail:routing:write"],
+      fromAddresses: [],
+    };
+    expect((await importRoutingConfiguration(env, operator)).rule_set.status).toBe("imported");
+    const r2 = await (await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY))!.text();
+    const before = await stored();
+    const run = environment(owner(NEXT));
+    await repinOwnerManifests(run);
+    expect(await repinOwnerManifests(run)).toEqual({
+      status: "pinned",
+      owners: [{ pluginId: PLUGIN, outcome: "pinned" }],
+    });
+    const set = (await readRuleSet(env.MAIL_CATALOG))!;
+    expect(set).toMatchObject({ id: 5, operation: "manifest", createdBy: "fumi", generation: 2 });
+    expect(set.owners).toEqual([
+      { pluginId: PLUGIN, ref: "default", priority: 1, enabled: true, manifestJson: NEXT },
+    ]);
+    const after = await stored();
+    expect(after.artifact.routing.configJson).toBe(before.artifact.routing.configJson);
+    expect(after.destinationSha256).toBe(before.destinationSha256);
+    // The R2 object is no longer written.
+    expect(await (await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY))!.text()).toBe(r2);
+    await repairRoutingDispatch(env, {}, undefined, true);
+    expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(5);
+  });
+
+  it("holds when another rule set was written after the read", async () => {
+    await configure();
+    const operator: MailPrincipal = {
+      id: "service:synthetic-operator",
+      scopes: ["mail:routing", "mail:routing:write"],
+      fromAddresses: [],
+    };
+    await importRoutingConfiguration(env, operator);
+    let armed = false;
+    const catalog = new Proxy(env.MAIL_CATALOG, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target) as unknown;
+        if (property !== "withSession")
+          return typeof value === "function" ? value.bind(target) : value;
+        return (constraint?: string) => {
+          const session = target.withSession(constraint as never);
+          return new Proxy(session, {
+            get(inner, key) {
+              const member = Reflect.get(inner, key, inner) as unknown;
+              if (key !== "batch")
+                return typeof member === "function" ? member.bind(inner) : member;
+              return async (statements: D1PreparedStatement[]) => {
+                const results = await inner.batch(statements);
+                // Another writer stores a newer rule set just after the second pass read
+                // the configuration (its first batch). It takes id 6, so only the newest-id
+                // condition, not the primary key, stops the pass's write of id 5.
+                if (armed) {
+                  armed = false;
+                  await target
+                    .prepare(
+                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback) VALUES(6,1,'synthetic','settings',1,2,'unresolved')",
+                    )
+                    .run();
+                }
+                return results;
+              };
+            },
+          });
+        };
+      },
+    });
+    const run = { ...environment(owner(NEXT)), MAIL_CATALOG: catalog };
+    await repinOwnerManifests(run);
+    armed = true;
+    expect(await repinOwnerManifests(run)).toMatchObject({ status: "held", hold: "conflict" });
+    const set = (await readRuleSet(env.MAIL_CATALOG))!;
+    expect(set).toMatchObject({ id: 6, operation: "settings", owners: [] });
+    // The failed batch left no child rows of id 5 behind.
+    for (const table of ["routing_rule_sets", "routing_rules", "routing_owners"])
+      expect(
+        // oxlint-disable-next-line no-await-in-loop -- Each table is checked independently.
+        await env.MAIL_CATALOG.prepare(
+          `SELECT count(*) AS n FROM ${table} WHERE ${table === "routing_rule_sets" ? "id" : "rule_set_id"}=5`,
+        ).first(),
+      ).toEqual({ n: 0 });
   });
 
   it("reads a named owner through the binding its adoption names", async () => {

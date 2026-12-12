@@ -1549,7 +1549,7 @@ async function visit(size, colorScheme) {
   ]);
 
   // A mail written for a fixed width wider than a phone: the frame scales it down to fit,
-  // and lets a line kept from wrapping wrap, so nothing scrolls sideways (owner,
+  // and lets a line kept from wrapping, or a very long word, wrap, so nothing scrolls sideways (owner,
   // 2026-12-12 04:43 UTC). On a laptop the table fits as written.
   const wideId = `synthetic-wide-${name}`;
   const dot =
@@ -1563,7 +1563,8 @@ async function visit(size, colorScheme) {
     {
       html: `<!DOCTYPE html><html><body style="margin:0;font-family:sans-serif;font-size:15px">
 <table width="640" cellpadding="0" cellspacing="0"><tr><td colspan="2" style="padding:12px">This week's picks, laid out for a 640 px column.</td></tr>
-<tr><td><img src="${dot}" width="300" height="60" alt="Left column"></td><td><img src="${dot}" width="300" height="60" alt="Right column"></td></tr></table>
+<tr><td><img src="${dot}" width="300" height="60" alt="Left column"></td><td><img src="${dot}" width="300" height="60" alt="Right column"></td></tr>
+<tr><td colspan="2" id="long-word" style="word-wrap:break-word !important">Token: ${"AbCdEfGhIj".repeat(20)}</td></tr></table>
 <div id="padded" style="width:100%;padding:0 20px">A box as wide as the mail, with padding beside it.</div>
 <p><span id="kept-line" style="white-space:pre">A line the mail keeps from wrapping, much longer than a phone or a laptop frame is wide, written out in one piece, and then some more words so that it runs well past any frame.</span></p>
 </body></html>`,
@@ -1581,6 +1582,9 @@ async function visit(size, colorScheme) {
       // What scaling cannot bring in (the padded box) is cut off at the frame's edge,
       // where a finger or a wheel cannot scroll to it.
       clipped: frame.contentWindow.getComputedStyle(root).overflowX,
+      broken: frame.contentWindow.getComputedStyle(
+        frame.contentDocument.getElementById("long-word"),
+      ).overflowWrap,
       wrapped: frame.contentWindow.getComputedStyle(
         frame.contentDocument.getElementById("kept-line"),
       ).whiteSpace,
@@ -1588,6 +1592,8 @@ async function visit(size, colorScheme) {
     };
   });
   assert.equal(wide.wrapped, "pre-wrap", name);
+  // A 200-character word in the table breaks rather than widening it to 2,000 px.
+  assert.equal(wide.broken, "anywhere", name);
   assert.equal(wide.clipped, "hidden", name);
   assert.ok(wide.fitted <= 1, `${name} ${JSON.stringify(wide)}`);
   if (name.startsWith("phone"))

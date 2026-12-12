@@ -984,32 +984,37 @@ the page's own HTML.
   (owner, 2026-12-12 04:43 UTC: "html, width 100%というか、
   横スクロールしなくてもいいようにして", fit the width so that no sideways scrolling is
   needed; `web/mail-fit.ts`). When the mail has loaded, an element it keeps on one line
-  (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap. A mail
-  still wider than the frame, such as a 600 px newsletter table on a phone, is scaled
-  down to the frame's width with CSS `zoom` on its root, as mail apps do; the scale is
-  measured again whenever the frame or the mail changes size, at the next frame, with
-  the frame's own scroll bar hidden (it shows only for a mail taller than 20,000 px,
-  which is then also cut off at the right). What scaling cannot bring in, because it
-  grows with the frame or the window (a `width: 100%` box with padding beside it, also
-  in a body that scrolls by itself), is cut off at the frame's edge, and when nothing
-  else would stick out the mail is not scaled. In the dark colour scheme the page's
-  script recolours the frame's document as mail apps do (owner, 2026-12-11 15:10 UTC:
-  "htmlを先でいいか、でも背景の色をテーマに揃えたい", HTML first, but the background
-  should follow the theme; `web/mail-dark.ts`). It reads each element's colours as the
-  browser computed them for the mail as written, all before writing any, then sets with
-  `!important`: each background lighter than a relative luminance of 0.4 made dark,
-  keeping its hue and transparency (white becomes `rgb(18 18 18)`, a yellow highlight a
-  dark olive); each text colour whose contrast with the background it ends up on is
-  under 4.5:1 made light, keeping its hue, when that reads better; light borders made
-  dark and dark borders under a contrast of 1.5:1 with their background made light. Dark
-  backgrounds (a brand's header) and text that reads well on them stay. Images, and an
-  element drawn on a picture (a gradient, or a background image that repeats or is sized
-  to cover or fit; not a small icon placed once) with everything in it, are left as
-  written, its text colour pinned so it does not take the lighter colour of its parent.
-  The frame's ground is the app's surface (`#111315`), and the frame stays hidden until
-  it is recoloured, so no white page flashes first, or for at most 2 s should the page's
-  script not run (`reveal` in `web/app.css`). A change of the system's scheme reloads
-  the frame. In the light scheme the frame shows the mail as written on white.
+  (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap, and text
+  with a run of 30 or more characters without a space in an element wider than 320 px
+  (a 440-character token widened one mail to 4,100 px) gets `overflow-wrap: anywhere`,
+  which breaks a word only where it would not fit a line; both are set inline with
+  `!important`, where the mail's style sheet cannot undo them. A
+  mail still wider than the frame, such as a 600 px newsletter table on a phone, is
+  scaled down to the frame's width with CSS `zoom` on its root, as mail apps do; the
+  scale is measured again whenever the frame or the mail changes size, at the next
+  frame, with the frame's own scroll bar hidden (it shows only for a mail taller than
+  20,000 px, which is then also cut off at the right). What scaling cannot bring in,
+  because it grows with the frame or the window (a `width: 100%` box with padding beside
+  it, also in a body that scrolls by itself), is cut off at the frame's edge, and when
+  nothing else would stick out the mail is not scaled. In the dark colour scheme the
+  page's script recolours the frame's document as mail apps do (owner, 2026-12-11 15:10
+  UTC: "htmlを先でいいか、でも背景の色をテーマに揃えたい", HTML first, but the
+  background should follow the theme; `web/mail-dark.ts`). It reads each element's
+  colours as the browser computed them for the mail as written, all before writing any,
+  then sets with `!important`: each background lighter than a relative luminance of 0.4
+  made dark, keeping its hue and transparency (white becomes `rgb(18 18 18)`, a yellow
+  highlight a dark olive); each text colour whose contrast with the background it ends
+  up on is under 4.5:1 made light, keeping its hue, when that reads better; light
+  borders made dark and dark borders under a contrast of 1.5:1 with their background
+  made light. Dark backgrounds (a brand's header) and text that reads well on them stay.
+  Images, and an element drawn on a picture (a gradient, or a background image that
+  repeats or is sized to cover or fit; not a small icon placed once) with everything in
+  it, are left as written, its text colour pinned so it does not take the lighter colour
+  of its parent. The frame's ground is the app's surface (`#111315`), and the frame
+  stays hidden until it is recoloured, so no white page flashes first, or for at most 2
+  s should the page's script not run (`reveal` in `web/app.css`). A change of the
+  system's scheme reloads the frame. In the light scheme the frame shows the mail as
+  written on white.
 
 - **Route.** Only for `GET`/`HEAD` with `Sec-Fetch-Dest: iframe` and `Sec-Fetch-Site:
   same-origin`, which a navigation, a script, an image or another site cannot send

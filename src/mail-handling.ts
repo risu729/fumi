@@ -3,19 +3,16 @@
 // under `mail:routing`, because it shows the private rule expressions.
 import * as v from "valibot";
 import { MailReadError, type MailReadEnvironment } from "./mail-read.ts";
-import { boundedObjectText, sha256Hex } from "./model-request.ts";
+import { sha256Hex } from "./model-request.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
-import { ROUTING_POLICY_KEY, routingPolicyConfigSchema } from "./routing-policy.ts";
+import { loadRoutingPolicy, routingPolicyConfigSchema } from "./routing-policy.ts";
 import { routingEvidence } from "./routing-rules.ts";
 import type { MailHandling, MailHandlingLane } from "./web-context.ts";
-
-/** The policy object is read whole to hash it, as the classifier does. */
-const POLICY_BYTES = 64 * 1024;
 
 /** The classifier policy now in force: its SHA-256 and model, or null when unreadable. */
 async function currentPolicy(env: MailReadEnvironment) {
   try {
-    const loaded = await boundedObjectText(env.MAIL_ARCHIVE, ROUTING_POLICY_KEY, POLICY_BYTES);
+    const loaded = await loadRoutingPolicy(env);
     if (!loaded) return null;
     let model: string | null = null;
     try {

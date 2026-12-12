@@ -107,7 +107,7 @@ export async function loadRoutingRuleSets(env: RoutingRulesEnvironment): Promise
   const inactive = { revision: null, generation: null, enabled: null, activated: null };
   let active: ActiveRuleSet;
   try {
-    const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    const loaded = await loadDispatchConfiguration(env);
     if (!loaded) active = { ...empty("absent"), ...inactive };
     else {
       let control;
