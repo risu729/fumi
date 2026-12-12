@@ -967,7 +967,7 @@ the page's own HTML.
   in a body that scrolls by itself), is cut off at the frame's edge, and when nothing
   else would stick out the mail is not scaled. In the dark colour scheme the page's
   script recolours the frame's document as mail apps do (owner, 2026-12-11 15:10 UTC:
-  "htmlを先でいいか、 でも背景の色をテーマに揃えたい", HTML first, but the background
+  "htmlを先でいいか、でも背景の色をテーマに揃えたい", HTML first, but the background
   should follow the theme; `web/mail-dark.ts`). It reads each element's colours as the
   browser computed them for the mail as written, all before writing any, then sets with
   `!important`: each background lighter than a relative luminance of 0.4 made dark,
