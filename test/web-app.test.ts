@@ -1706,6 +1706,53 @@ describe("web client", () => {
     expect(sent.text).toContain('"k":["devices","accepted"],"v":[{"t":0,"s":0},{"t":0,"s":0}]');
   });
 
+  it("serves a BIMI logo only as an image of fumi's own pages, cached by its hash", async () => {
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const sha = "b".repeat(64);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT OR REPLACE INTO bimi_logos (sha256,png,created_at) VALUES (?,?,0)",
+    )
+      .bind(sha, png)
+      .run();
+    const path = `/api/web/bimi/${sha}.png`;
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const { response } = await send(path, { as: "reader", headers: asImage });
+    expect(response.status).toBe(200);
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "content-type": "image/png",
+      "content-length": String(png.byteLength),
+      "content-disposition": "attachment",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cross-origin-resource-policy": "same-origin",
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, max-age=31536000, immutable",
+    });
+    const head = await send(path, { method: "HEAD", as: "reader", headers: asImage });
+    expect([head.response.status, head.text]).toEqual([200, ""]);
+    for (const headers of [
+      {},
+      { "sec-fetch-dest": "document", "sec-fetch-site": "same-origin" },
+      scriptCall,
+      { "sec-fetch-dest": "image", "sec-fetch-site": "cross-site" },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const refused = await send(path, { as: "reader", headers });
+      expect([headers, refused.response.status]).toEqual([headers, 403]);
+    }
+    expect((await send(path, { as: "events", headers: asImage })).response.status).toBe(403);
+    expect((await send(path, { headers: asImage })).response.status).toBe(401);
+    for (const absent of [
+      `/api/web/bimi/${"c".repeat(64)}.png`,
+      `/api/web/bimi/${sha.toUpperCase()}.png`,
+      `/api/web/bimi/${sha}`,
+      `/api/web/%62imi/${sha}.png`,
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- A fixed list in order.
+      const missing = await send(absent, { as: "reader", headers: asImage });
+      expect([absent, missing.response.status === 200]).toEqual([absent, false]);
+    }
+  });
+
   it("does not redirect to another host", async () => {
     const paths = ["//evil.example/", "//evil.example", "/\\evil.example", "/%2F%2Fevil.example"];
     const answers = await Promise.all(paths.map(async (path) => send(path, { as: "reader" })));

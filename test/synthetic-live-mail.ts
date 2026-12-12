@@ -225,7 +225,7 @@ export const clearMail = (catalog: D1Database) => {
   // key never does: forget the image maps of earlier tests' mail too.
   clearImageMaps();
   return catalog.exec(
-    "DELETE FROM routing_dispatch_outbox; DELETE FROM routing_dispatch_jobs; DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM sms_messages;",
+    "DELETE FROM routing_dispatch_outbox; DELETE FROM routing_dispatch_jobs; DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM sms_messages; DELETE FROM mail_bimi;",
   );
 };
 

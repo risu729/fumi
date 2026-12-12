@@ -488,6 +488,46 @@ await archive.put(
     "Synthetic.",
   ].join("\r\n"),
 );
+// The first mail's sender shows a verified mark's logo (docs/bimi.md): a synthetic PNG
+// and certificate summary, as the BIMI check stores them.
+const bimiLogo = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMJJQkbykgRg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAcevFmUiDtm4qkAAAAASUVORK5CYII=",
+  ),
+  (character) => character.charCodeAt(0),
+);
+await catalog.batch([
+  catalog
+    .prepare("INSERT INTO bimi_logos (sha256,png,created_at) VALUES (?,?,0)")
+    .bind("1".repeat(64), bimiLogo),
+  catalog
+    .prepare("INSERT INTO bimi_certificates (sha256,pem,summary_json,created_at) VALUES (?,'',?,0)")
+    .bind(
+      "2".repeat(64),
+      JSON.stringify({
+        kind: "vmc",
+        markType: "Registered Mark",
+        holder: "Example Code Host, Inc.",
+        country: "US",
+        trademarkOffice: "USPTO",
+        trademarkCountry: "US",
+        trademarkNumber: "0000000",
+        priorUseEvidence: null,
+        issuer: "Synthetic Mark CA",
+        root: "Synthetic Mark Root",
+        notBefore: "2026-01-01T00:00:00.000Z",
+        notAfter: "2027-01-01T00:00:00.000Z",
+        domains: ["codehost.example"],
+        serial: "01",
+      }),
+    ),
+  catalog
+    .prepare(
+      `INSERT INTO mail_bimi (raw_key,result,from_domain,record_domain,certificate_sha256,logo_sha256,revocation,checked_at,attempts)
+       VALUES ('ingest/2026-12-11/synthetic-0/raw.eml','vmc','codehost.example','codehost.example',?,?,'good',?,1)`,
+    )
+    .bind("2".repeat(64), "1".repeat(64), start),
+]);
 // The classifier's policy in force, and its answer on the first mail: the details name
 // the policy as the current one, never by its hash.
 const policyText = JSON.stringify({
@@ -663,6 +703,17 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await page.getByRole("listitem").count(), 50, name);
+  // The first row's sender carries its BIMI logo, drawn; no other row has one.
+  assert.deepEqual(
+    await page.getByRole("listitem").evaluateAll((items) =>
+      items
+        .map((item, index) => [index, item.querySelector('img[src^="/api/web/bimi/"]')])
+        .filter(([, image]) => image)
+        .map(([index, image]) => [index, image.complete && image.naturalWidth > 0]),
+    ),
+    [[0, true]],
+    name,
+  );
   // Each row says what fumi did with the mail: the result's icon, a button whose word is
   // its label and tooltip, and why at the start of the preview line.
   const handledAs = (first) =>
@@ -1009,8 +1060,21 @@ async function visit(size, colorScheme) {
   problems.length = 0;
   await info.getByRole("button", { name: "Try again" }).click();
   await info.getByText("Envelope from").waitFor();
+  const infoFacts = await facts(info);
+  // Last, the sender's BIMI logo and what it rests on (docs/bimi.md).
+  assert.equal(infoFacts.at(-2), "BIMI", name);
+  assert.match(
+    infoFacts.at(-1),
+    /^Verified mark \(VMC\)Record of codehost\.exampleExample Code Host, Inc\., USRegistered Mark · USPTO · No\. 0000000Issued by Synthetic Mark CA · Synthetic Mark RootValid until .+For codehost\.exampleNot revoked \(its CRLs checked\)Logged \(SCTs present; not verified\)Checked .+, on arrival$/,
+    name,
+  );
+  assert.equal(
+    await info.locator('img[src^="/api/web/bimi/"]').evaluate((image) => image.naturalWidth),
+    32,
+    name,
+  );
   assert.deepEqual(
-    await facts(info),
+    infoFacts.slice(0, -2),
     [
       "Rule",
       'Device sign-in · review · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',

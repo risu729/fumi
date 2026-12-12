@@ -19,6 +19,7 @@ import {
   storedImageResponse,
 } from "./mail-image.ts";
 import { receiptImage } from "./mail-image-prefetch.ts";
+import { BIMI_LOGO_ROUTE, bimiLogoResponse } from "./bimi-view.ts";
 import {
   attachmentResponse,
   downloadName,
@@ -278,6 +279,12 @@ export async function handleWeb(
     return mailAttachment(request, env, principal, attachment[1]!, Number(attachment[2]));
   const pdf = MAIL_PDF_ROUTE.exec(pathname);
   if (pdf) return mailPdf(request, env, principal, pdf[1]!, Number(pdf[2]));
+  const logo = BIMI_LOGO_ROUTE.exec(pathname);
+  if (logo) {
+    // A sender's BIMI logo (ADR 0018), as an image of fumi's own pages under `mail:read`.
+    imageRequest(request, principal);
+    return bimiLogoResponse(env.MAIL_CATALOG, logo[1]!, request.method === "HEAD");
+  }
   // No other web route exists under /api/ yet.
   if (pathname.startsWith("/api/")) throw new HttpError(404, "not_found");
   if (request.method !== "GET" && request.method !== "HEAD")

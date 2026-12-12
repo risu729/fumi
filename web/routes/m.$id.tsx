@@ -20,6 +20,7 @@ import { getConversation, getMail } from "../mail.ts";
 import { Shell } from "../shell.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
+import { SenderLogo } from "../sender-logo.tsx";
 
 export const Route = createFileRoute("/m/$id")({
   // The conversation is read beside the mail; a failure to read it shows only the mail.
@@ -131,7 +132,8 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             onClick={() => (details.open === null ? details.show("sender") : details.close())}
             className="-ml-2 flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
           >
-            <span>
+            <SenderLogo logo={mail.logo} />
+            <span className="ml-0.5">
               <span className="text-[15px] font-semibold">{sender}</span>
               <span className="sr-only">, about this mail</span>
             </span>

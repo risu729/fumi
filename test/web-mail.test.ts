@@ -154,6 +154,7 @@ describe("web mail list", () => {
           files: 0,
           sms: null,
           state: null,
+          logo: null,
         },
         {
           id: "mail_synthetic-older",
@@ -174,6 +175,7 @@ describe("web mail list", () => {
           files: 0,
           sms: null,
           state: null,
+          logo: null,
         },
         {
           id: "mail_synthetic-oldest",
@@ -188,6 +190,7 @@ describe("web mail list", () => {
           files: 0,
           sms: null,
           state: null,
+          logo: null,
         },
       ],
     });
@@ -255,6 +258,7 @@ describe("web mail list", () => {
         files: 0,
         sms: null,
         state: null,
+        logo: null,
       },
     ]);
   });
@@ -1046,6 +1050,7 @@ describe("web mail list", () => {
         },
         signIn: null,
         state: null,
+        logo: null,
         outcome: {
           result: "notified",
           by: "rule",
@@ -1152,6 +1157,8 @@ describe("web mail list", () => {
         relayed: false,
         // A live mail whose original is not stored here (test/mail-auth.test.ts).
         auth: null,
+        // Not checked (test/bimi-view.test.ts).
+        bimi: null,
       },
       // The handling needs mail:routing (test/mail-handling.test.ts).
       handling: null,
@@ -1660,6 +1667,7 @@ describe("web mail list with SMS", () => {
       files: 0,
       sms: { line: "+817000000000" },
       state: null,
+      logo: null,
     });
     expect(rows[3]).toMatchObject({ preview: "Synthetic same time", code: null, outcome: null });
     expect(rows[3]!.sms).toEqual({ line: null });
@@ -1928,6 +1936,7 @@ describe("web mail search", () => {
         files: 0,
         sms: null,
         state: null,
+        logo: null,
         excerpt: "Copy of INVOICE 4821 for your records.",
         imported: true,
       },
@@ -1950,6 +1959,7 @@ describe("web mail search", () => {
         files: 1,
         sms: null,
         state: null,
+        logo: null,
         excerpt: "Invoice 4821, details.",
         imported: false,
       },

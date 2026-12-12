@@ -6,10 +6,9 @@ Decision: [ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) (owner, 2026-
 ## Status
 
 - Implemented: the check of each live mail on arrival (`src/bimi.ts`, the Workflow step
-  `check-bimi-v1`), the per-mail record in D1, and the scheduled pass that retries
-  temporary failures and checks live mail received before the check started.
-- Not implemented yet: the logo route, the logo in the web client and the details
-  under "How it arrived", and `bimi` in `read_email`. Nothing reads the records yet.
+  `check-bimi-v1`), the per-mail record in D1, the scheduled pass that retries
+  temporary failures and checks live mail received before the check started, and what
+  shows it (below).
 
 ## The check
 
@@ -116,3 +115,37 @@ live mails received before `started_at`, newest first, recorded with `after_rece
 after 90 seconds. Once none of those is left unchecked (a mail out of attempts counts as
 done), `backfilled_at` is set and the pass stops looking for them. The log has
 `mail_bimi` with `checked`, `failed` and `backfilled`.
+
+## Showing it
+
+`src/bimi-view.ts` reads the records; it never loads the certificate or SVG code.
+
+- **Logo route.** `/api/web/bimi/<sha256>.png` serves a logo from `bimi_logos` under
+  `mail:read`, only to an image request of fumi's own pages (`Sec-Fetch-Dest: image`,
+  `Sec-Fetch-Site: same-origin`), as `image/png` with `Content-Disposition: attachment`,
+  `Content-Security-Policy: default-src 'none'; sandbox`,
+  `Cross-Origin-Resource-Policy: same-origin`, `nosniff` and
+  `Cache-Control: private, max-age=31536000, immutable` (its address is its hash).
+- **Icon.** The list and search rows, their sender sheet's title and the mail page put
+  the logo (`logo`, the route's path, on `MailListRow` and `MailPage`) before the
+  sender's name: 20 px on a white rounded square with a hairline border, so a logo on a
+  clear ground reads in the dark theme too (`web/sender-logo.tsx`), decorative beside
+  the name. The same icon for a verified mark, a common mark and a self-asserted logo.
+- **Details.** "How it arrived" (the mail page's details and the list's sender sheet)
+  ends with a BIMI row (`MailSender.bimi`): the logo at 64 px; its kind ("Verified mark
+  (VMC)", "Common mark (CMC)", "Self-asserted, no certificate", or "Self-asserted: the
+  certificate …" with why it did not count) and the record's domain; for a certificate
+  that passed, its holder and country, mark type, trademark office and number, a CMC's
+  prior-use evidence as text, issuer and root, the end of validity, the first ten
+  domains, the revocation state and "Logged (SCTs present; not verified)"; then when it
+  was checked, on arrival or after. A certificate's facts show only when it counted for
+  this mail: a failing one (another domain's, one expired by then) shows none, though a
+  passing read elsewhere filled its summary. Without a logo, one line with the reason,
+  and why a certificate did not count when one was read. The row stands below
+  Cloudflare's record, as fumi's own check. A mail
+  whose check still fails for now, or that was not checked yet, shows no row.
+- **MCP.** `read_email` (`full` and `metadata`, and the tools that read mail as it does)
+  carries `bimi` for live mail: `result`, `kind`, `record_domain`,
+  `certificate_failure`, `holder`, `mark_type`, `trademark` (`office`, `country`,
+  `number`), `issuer`, `not_after`, `revocation`, `checked_at` and `after_receipt`; null
+  for imported mail and a mail not checked yet.
