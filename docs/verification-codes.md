@@ -219,11 +219,12 @@ D1 `mail_pushes` (migration `0046`).
   `push`.
 - **Security alerts.** A mail the classifier answered with the reason `security_alert`
   pushes too, apart from its outcome. ADR 0017 item 16 says the classifier "sets push
-  only for a security notice the owner may not have caused". Using this reason as that
-  notice is the agent's reading (2026-12-12), not yet confirmed by the owner: the
-  built-in prompt only says security alerts need urgent review, and whether routine
-  notices the owner caused stay out depends on the private policy text. No prompt or
-  schema change. The Workflow step `push-security-v1` runs once routing and the code and
+  only for a security notice the owner may not have caused". This reason is that notice
+  (owner, 2026-12-12 10:55 UTC): the policy keeps it for clear warnings such as access
+  the owner does not recognize, a password change or a lock, and leaves routine sign-in
+  notices out. The built-in prompt only says security alerts need urgent review, so
+  keeping routine notices out depends on the private policy text. No prompt or schema
+  change. The Workflow step `push-security-v1` runs once routing and the code and
   sign-in link steps are done (a push before them would claim the mail without its
   code), and outside routing, so the notification never waits for it. It reads the
   classifier's newest stored answer for the mail's current extraction
