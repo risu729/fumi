@@ -251,6 +251,44 @@ Resolve the failure cause before requesting a retry. Direct dashboard restart is
 unsupported because it bypasses the attempt ledger. Do not reset terminal ledger
 rows or restore an old ledger backup against live instances without reconciliation.
 
+## Operator re-extraction
+
+An operator with `mail:import` can extract a complete mail again through
+`POST /api/admin/archive/reextract/mail_<uuid>`, with the same headers, body
+(`{"expectedAttempt":N}`, the current complete attempt) and answers as the retry above.
+It is for mail extracted before an extraction fix, such as the
+[ISO-2022-JP escape pairs](mime-extraction.md#iso-2022-jp-escape-pairs) (owner,
+2026-12-12 09:52 UTC: re-extract only the affected mail, the original unchanged). The
+original in R2 is never written.
+
+`reextractProcessing` accepts a `mime-v1` job that is `complete` at the expected
+attempt, whose extraction is complete for the catalog's current original, and whose
+routing is at rest: its routing job is not `waiting` and holds no lease, and no outbox
+row of the mail is `ready`, `sending`, `retry` or `uncertain`. One conditional update
+checks all of this, advances the attempt with a new instance ID and marks it
+`keep_routing = 1` (migration 0049); anything else is `409 retry_conflict` and changes
+nothing.
+
+A new mime-v1 extraction changes `mail_extractions.updated_at`, and routing takes a job
+whose `extraction_updated_at` differs for one to route again: exclusive owners would be
+offered the mail again and the classifier would judge it again. A `keep_routing` attempt
+therefore:
+
+- writes the new extraction and moves the routing job's `extraction_updated_at` onto it
+  in one D1 transaction, only while that job was decided for the extraction being
+  replaced and for the same original, so no dispatch finds the mail stale. The job's
+  state, outcome and `updated_at` stay as they were;
+- leaves the complete extraction in place when it cannot finish (a blocked extraction is
+  not recorded over it), so the mail stays readable and its failure notifies nothing;
+- writes no `email.ready` or `email.processing_failed` event;
+- runs, after completion, the preview and code, reply-link, correspondent and lexical
+  index steps, each repaired by Cron like a new mail's. It runs no routing, owner offer,
+  push, sign-in link, remote image or BIMI step: the mail is not new.
+
+Attachment conversions and semantic search follow the new `manifest_key` through their
+own repair paths. The retry route keeps an attempt's mark, so a failed re-extraction
+retried there still keeps the routing.
+
 ## Production rollout
 
 The initial catalog rollout is complete. MIME rollout additionally requires

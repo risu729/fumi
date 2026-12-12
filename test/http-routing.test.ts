@@ -31,6 +31,8 @@ const withJwt = [
   `/api/mail/x/conversions/part_0/${sha}`,
   "/api/admin/archive/retry/",
   "/api/admin/archive/retry/x",
+  "/api/admin/archive/reextract/",
+  "/api/admin/archive/reextract/x",
   "/api/admin/archive/repair",
   "/api/admin/routing/",
   "/api/admin/routing/x",
@@ -51,6 +53,7 @@ const unknown = [
   "/api/sms/ingest/x",
   "/api/admin",
   "/api/admin/archive/retry",
+  "/api/admin/archive/reextract",
   "/api/admin/archive/repair/",
   "/api/admin/archive/repair/x",
   "/api/admin/routing",
@@ -249,6 +252,7 @@ describe("HTTP routing", () => {
     await expectError(
       [
         "/api/admin/archive/retry/x",
+        "/api/admin/archive/reextract/x",
         "/api/admin/archive/repair",
         "/api/admin/routing/x",
         "/api/admin/gmail-import/status",
@@ -261,7 +265,7 @@ describe("HTTP routing", () => {
     const owner = { as: "owner" };
     await expectError(["/api/admin/archive/repair"], [owner], 405, "method_not_allowed");
     await expectError(
-      ["/api/admin/archive/retry/x", "/api/admin/routing/x"],
+      ["/api/admin/archive/retry/x", "/api/admin/archive/reextract/x", "/api/admin/routing/x"],
       [owner],
       404,
       "not_found",

@@ -3,7 +3,7 @@ import { apiOrigin } from "./auth.ts";
 import { archiveCandidate } from "./archive-key.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { readDispatchBytes } from "./plugin-offer.ts";
-import { retryFailedProcessing } from "./processing-jobs.ts";
+import { reextractProcessing, retryFailedProcessing } from "./processing-jobs.ts";
 
 export interface ProcessingRetryEnvironment {
   API_ORIGIN: string;
@@ -18,8 +18,10 @@ const retrySchema = v.strictObject({
     v.maxValue(Number.MAX_SAFE_INTEGER - 1),
   ),
 });
+// `retry` starts a failed job again; `reextract` extracts a complete mail again and
+// keeps its routing (docs/processing-workflows.md#operator-re-extraction).
 const route =
-  /^\/api\/admin\/archive\/retry\/mail_([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
+  /^\/api\/admin\/archive\/(retry|reextract)\/mail_([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
 const error = (code: string, status: number) => Response.json({ error: { code } }, { status });
 
 /** The parent authenticates Access JWTs before mounting this exact-source control. */
@@ -59,7 +61,7 @@ export async function handleProcessingRetry(
     // select an arbitrary source if corrupt or conflicting identities exist.
     const sources = await env.MAIL_CATALOG.withSession("first-primary")
       .prepare("SELECT raw_key,raw_state FROM archive_sources WHERE external_id=? LIMIT 2")
-      .bind(match[1]!)
+      .bind(match[2]!)
       .all<{ raw_key: string; raw_state: string }>();
     if (!sources.results.length) return error("not_found", 404);
     if (sources.results.length !== 1) return error("retry_conflict", 409);
@@ -67,12 +69,12 @@ export async function handleProcessingRetry(
     const candidate = archiveCandidate(source.raw_key);
     if (
       !candidate ||
-      candidate.ingestId !== match[1] ||
+      candidate.ingestId !== match[2] ||
       source.raw_key !== `${candidate.prefix}/raw.eml` ||
       source.raw_state !== "present"
     )
       return error("retry_conflict", 409);
-    const accepted = await retryFailedProcessing(
+    const accepted = await (match[1] === "reextract" ? reextractProcessing : retryFailedProcessing)(
       env.MAIL_CATALOG,
       env.MAIL_PROCESSING,
       source.raw_key,
