@@ -1660,6 +1660,55 @@ async function visit(size, colorScheme) {
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(wideKey),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(wideKey),
   ]);
+
+  // A mail laid out for 600 px inside a table as wide as the page, with no font of its
+  // own: as Gmail shows it, it is laid out at 600 px and scaled down on a phone rather
+  // than squeezed, in Gmail's 13 px sans-serif rather than the browser's serif (owner,
+  // 2026-12-12 09:57 UTC). A cell wider than 800 px is a page-wide box, not a layout.
+  const fluidId = `synthetic-fluid-${name}`;
+  const fluidKey = await insertMail(fluidId, start - 402 * 86_400_000, [
+    "Sample Notices",
+    "notice@example.invalid",
+    "Fixed column",
+    "",
+    undefined,
+    {
+      html: `<!DOCTYPE html><html><body><table width="100%"><tr><td width="1000" align="center">
+<table width="100%"><tr><td width="600"><p id="plain">Your request has been completed. Thank you for using the service.</p>
+<img src="${dot}" width="600" height="60" alt="Banner"></td></tr></table></td></tr></table></body></html>`,
+    },
+  ]);
+  await page.goto(`${access.origin}/m/mail_${fluidId}`);
+  await page.frameLocator("iframe").getByText("Your request has been completed").waitFor();
+  await page.waitForFunction(() => document.querySelector("iframe")?.hasAttribute("data-ready"));
+  await page.waitForTimeout(300);
+  const fluid = await page.locator("iframe").evaluate((frame) => {
+    const root = frame.contentDocument.documentElement;
+    const text = frame.contentWindow.getComputedStyle(
+      frame.contentDocument.getElementById("plain"),
+    );
+    return {
+      zoom: Number(root.style.zoom || 1),
+      layout: root.style.minWidth,
+      font: text.fontFamily,
+      size: text.fontSize,
+    };
+  });
+  assert.equal(fluid.font, "Arial, Helvetica, sans-serif", name);
+  assert.equal(fluid.size, "13px", name);
+  if (name.startsWith("phone")) {
+    assert.equal(fluid.layout, "600px", name);
+    assert.ok(fluid.zoom > 0.5 && fluid.zoom < 0.7, `${name} ${fluid.zoom}`);
+  } else {
+    assert.equal(fluid.layout, "", name);
+    assert.equal(fluid.zoom, 1, name);
+  }
+  await shot("mail-page-fixed-column");
+  assert.deepEqual(problems, [], name);
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(fluidKey),
+    catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(fluidKey),
+  ]);
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 

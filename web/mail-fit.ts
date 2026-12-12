@@ -2,7 +2,7 @@
  * Fitting a mail's HTML to the width of its frame, so the mail never scrolls sideways
  * in it (owner, 2026-12-12 04:43 UTC). Mail written for a fixed width (a 600 px
  * newsletter table, two 292 px columns) cannot be reflowed safely, so the frame's
- * document is scaled down until it fits, as mail apps do. A line that only stays long
+ * document is laid out at that width and scaled down until it fits, as mail apps do. A line that only stays long
  * because the mail keeps it from wrapping (`white-space: pre` or `nowrap`), or because
  * of a very long word, is let wrap first, so its text is not made smaller than it
  * need be.
@@ -49,6 +49,37 @@ const NARROW = 320;
  */
 const LONG_RUN = /[^ \t\n\r\f]{30}/;
 
+/** The widest layout a mail is laid out at to be scaled down, in CSS px. */
+const DESIGN_MAX = 800;
+
+/** A width given in px: `600`, `600px`. */
+const PIXELS = /^\s*(\d+(?:\.\d+)?)(?:px)?\s*$/i;
+
+/** A `width` declaration in px, or one in other units, in a `style` attribute. */
+const STYLE_WIDTH = /(?:^|[;{\s])width\s*:\s*([^;!]+)/i;
+
+/**
+ * The width the mail was laid out for, in CSS px: the widest fixed width up to 800 px
+ * that its tables, cells, blocks and images name, as a `width` attribute or a `width`
+ * in px in their own `style`, or 0 when they name none. A width the element's own style
+ * makes fluid (`width: 100%`) or caps (`max-width`) is not one, as such mail is written
+ * to reflow; wider than 800 px is taken for a page-wide box, not a layout.
+ */
+export function designWidth(document: Document): number {
+  let widest = 0;
+  for (const element of document.querySelectorAll<HTMLElement>("table, td, th, div, center, img")) {
+    const style = element.getAttribute("style") ?? "";
+    if (/max-width\s*:/i.test(style)) continue;
+    const declared = STYLE_WIDTH.exec(style)?.[1];
+    const value = declared ?? element.getAttribute("width") ?? "";
+    const pixels = PIXELS.exec(value);
+    if (!pixels) continue;
+    const width = Number(pixels[1]);
+    if (width <= DESIGN_MAX && width > widest) widest = width;
+  }
+  return Math.ceil(widest);
+}
+
 /** The properties `fitWidth` set on an element, so that it clears only its own. */
 const set = new WeakMap<HTMLElement, Set<string>>();
 
@@ -77,7 +108,12 @@ export function fitWidth(document: Document, width: number): number {
   const body = document.body;
   clear(root, "zoom");
   clear(root, "overflow-x");
+  clear(root, "min-width");
   if (body) clear(body, "overflow-x");
+  // Mail written for a fixed width is laid out at that width and scaled down, as Gmail
+  // shows it, rather than squeezed into a phone's width (owner, 2026-12-12 09:57 UTC).
+  const design = designWidth(document);
+  if (width > 0 && design > width) own(root, "min-width", `${design}px`);
   // The body's own width is read unscaled. A mail that hides the overflow of its body
   // is measured by what it hides, not cut off.
   const wide = (zoom: number) =>

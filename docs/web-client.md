@@ -997,8 +997,19 @@ the page's own HTML.
   which breaks a word only where it would not fit a line; both are set inline with
   `!important`, where the mail's style sheet cannot undo them. A
   mail still wider than the frame, such as a 600 px newsletter table on a phone, is
-  scaled down to the frame's width with CSS `zoom` on its root, as mail apps do; the
-  scale is measured again whenever the frame or the mail changes size, at the next
+  scaled down to the frame's width with CSS `zoom` on its root, as mail apps do. Mail
+  that names a fixed width for its layout is laid out at that width and scaled down,
+  as Gmail shows it, rather than squeezed into a phone's width (owner, 2026-12-12 09:57
+  UTC: "Gmailみたいに直して", make it look like Gmail, with screenshots of a 600 px
+  mail that fumi had squeezed to the phone's width): the widest `width` up to 800 px
+  that a table, cell, `div`, `center` or image names in its attribute or in px in its
+  own `style` sets the root's `min-width` when the frame is narrower. A width the
+  element's own style makes fluid (`width: 100%`) or caps (`max-width`) does not count,
+  as such mail is written to reflow, and a width over 800 px is taken for a page-wide
+  box. Text the mail gives no font is shown as Gmail shows it, in `small` (13 px)
+  Arial, Helvetica or the system's sans-serif, not in the browser's default serif at
+  16 px (the preface of the mail's document, `src/mail-html.ts`). The scale is measured
+  again whenever the frame or the mail changes size, at the next
   frame, with the frame's own scroll bar hidden (it shows only for a mail taller than
   20,000 px, which is then also cut off at the right). What scaling cannot bring in,
   because it grows with the frame or the window (a `width: 100%` box with padding beside
