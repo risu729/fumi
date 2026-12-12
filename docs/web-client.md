@@ -890,7 +890,10 @@ in the MCP read results (15:33 UTC). No field is stored: `readMailAuth`
 `read_email` (`full` and `metadata`, as `authentication`, beside the receipt's
 `envelope_from`) are read. It is shown, never trusted: no routing or owner decision
 reads it ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) rejected it as
-a gate, and [fumi's own DKIM check](dkim.md) serves owners).
+a gate, and [fumi's own DKIM check](dkim.md) serves owners). Planned, not implemented:
+[ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) has the BIMI check read the
+same field on arrival to decide whether a sender's logo shows; routing and owners still
+do not read it.
 
 - **Which field.** Cloudflare does not remove an `Authentication-Results` field a sender
   wrote, so the field is taken by position and fails closed: the original's first field

@@ -561,6 +561,12 @@ is Android and verification codes arrive by Web Push.
       the state start time set; (d) mark the Gmail INBOX threads `kept`. Done so far:
       the state tables, `set_mail_state` and `mail_state` in `read_email` and
       `read_sms` ([status](mail-state.md#status)).
+- [ ] BIMI logos ([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md), owner
+      2026-12-12 04:11 and 04:29 UTC): check each new live mail's BIMI record, mark
+      certificate (VMC or CMC) and logo on arrival, logos without a certificate too, a
+      20 px logo before the sender in the list, search, mail page and sender sheet, the
+      verification details under "How it arrived", and `bimi` in `read_email`. Mail
+      received before the change is not checked unless the owner approves it.
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 
