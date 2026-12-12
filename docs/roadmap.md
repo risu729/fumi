@@ -285,8 +285,11 @@ establish production delivery.
       `update_routing_policy`, `rollback_routing_policy`) as new D1 policies with
       `expected_policy_id`. See
       [changing the policy over MCP](routing-policy.md#changing-the-policy-over-mcp).
-- [ ] Import the R2 objects into D1 in production, then remove the R2 fallback and the
-      candidate (ADR 0020 steps 2 and 3).
+- [x] Import the R2 objects into D1 in production (2026-12-12 07:47 UTC: rule set 10,
+      policy 1) and remove the R2 fallback and the import tool (ADR 0020 steps 2 and 3).
+      See [rule sets in D1](routing-dispatch.md#rule-sets-in-d1).
+- [ ] Remove the candidate (shadow) configuration and its code; `routing_rule_usage` and
+      `explain_routing` from D1 rule sets (ADR 0020 step 3).
 
 ## Phase 2C: outbound email through MCP
 

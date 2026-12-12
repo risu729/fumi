@@ -1,9 +1,8 @@
 import * as v from "valibot";
 import { compileShadowRouter, readRoutingConfig } from "./routing.ts";
-import { notificationAdapterSchema, dispatchDigest, readDispatchBytes } from "./plugin-offer.ts";
+import { notificationAdapterSchema, dispatchDigest } from "./plugin-offer.ts";
 import { artifactJson, readRuleSet } from "./routing-config-store.ts";
 
-export const DISPATCH_CONFIG_KEY = "config/routing-dispatch-v1.json";
 export const offerFieldSchema = v.picklist([
   "subject",
   "from",
@@ -62,14 +61,12 @@ export class DispatchConfigurationUnavailableError extends Error {
   }
 }
 
-/** Where the dispatch configuration is read from: D1 once a rule set is stored there
- * (ADR 0020), and until then the R2 object. */
+/** Where the dispatch configuration is read from: the D1 rule set tables (ADR 0020). */
 export interface DispatchConfigurationSource {
-  MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
 }
 
-/** The newest rule set in D1, else the R2 artifact; null when neither exists. */
+/** The newest rule set in D1; null when none is stored. */
 export async function loadDispatchConfiguration(env: DispatchConfigurationSource) {
   let stored;
   try {
@@ -77,37 +74,11 @@ export async function loadDispatchConfiguration(env: DispatchConfigurationSource
   } catch {
     throw new DispatchConfigurationUnavailableError();
   }
-  if (stored)
-    return {
-      ...(await parseDispatchArtifact(artifactJson(stored))),
-      uploaded: new Date(stored.createdAt),
-      /** D1: the next revision is written as a new rule set, never on an etag. */
-      etag: null,
-      stored,
-    };
-  return loadR2DispatchConfiguration(env.MAIL_ARCHIVE);
-}
-
-/** The R2 artifact alone: the source before the import, and the import's input. */
-export async function loadR2DispatchConfiguration(bucket: R2Bucket) {
-  let object: R2ObjectBody | null;
-  try {
-    object = await bucket.get(DISPATCH_CONFIG_KEY);
-  } catch {
-    throw new DispatchConfigurationUnavailableError();
-  }
-  if (!object) return null;
-  if (object.size > 256 * 1024) {
-    await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
-    throw new Error("Invalid dispatch configuration");
-  }
-  const json = await readDispatchBytes(object.body, 256 * 1024, 5000);
+  if (!stored) return null;
   return {
-    ...(await parseDispatchArtifact(json)),
-    uploaded: object.uploaded,
-    /** For a conditional write of the next revision (ADR 0015). */
-    etag: object.etag as string | null,
-    stored: null,
+    ...(await parseDispatchArtifact(artifactJson(stored))),
+    uploaded: new Date(stored.createdAt),
+    stored,
   };
 }
 
@@ -136,17 +107,10 @@ const RULE_LABELS_WAIT_MS = 1000;
 async function readLabels(env: DispatchConfigurationSource): Promise<Map<string, string>> {
   try {
     const stored = await readRuleSet(env.MAIL_CATALOG);
-    if (stored) {
-      // The same validation as the R2 artifact's rules: a label the pattern refuses is
-      // never shown.
-      const artifact = JSON.parse(artifactJson(stored)) as { routing: { configJson: string } };
-      const { rules } = readRoutingConfig(artifact.routing.configJson);
-      return new Map(rules.flatMap((rule) => (rule.label ? [[rule.id, rule.label] as const] : [])));
-    }
-    const object = await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY);
-    if (!object) return new Map();
-    const json = await readDispatchBytes(object.body, 256 * 1024, 5000);
-    const artifact = v.parse(artifactSchema, JSON.parse(json) as unknown);
+    if (!stored) return new Map();
+    // The same validation as the dispatch loader's rules: a label the pattern refuses is
+    // never shown.
+    const artifact = JSON.parse(artifactJson(stored)) as { routing: { configJson: string } };
     const { rules } = readRoutingConfig(artifact.routing.configJson);
     return new Map(rules.flatMap((rule) => (rule.label ? [[rule.id, rule.label] as const] : [])));
   } catch (error) {

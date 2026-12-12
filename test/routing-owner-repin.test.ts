@@ -2,10 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchDigest } from "../src/plugin-offer.ts";
-import type { MailPrincipal } from "../src/principal.ts";
-import { importRoutingConfiguration } from "../src/routing-config-import.ts";
 import { readRuleSet } from "../src/routing-config-store.ts";
-import { DISPATCH_CONFIG_KEY, loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
+import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
@@ -19,6 +17,7 @@ import {
 } from "../src/routing-owner-repin.ts";
 import { OWNER_MANIFEST_PRINCIPAL, RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
 import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
+import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic owners only.
 const PLUGIN = "synthetic-owner";
@@ -82,7 +81,7 @@ function environment(binding: unknown, bucket: R2Bucket = env.MAIL_ARCHIVE) {
   return value;
 }
 async function configure(config: unknown = artifact(), activate = true) {
-  await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(config));
+  await storeRuleSet(config);
   if (activate) expect(await activateRoutingDispatch(env, {})).toBe("active");
 }
 async function stored() {
@@ -98,7 +97,7 @@ async function sightings() {
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete([DISPATCH_CONFIG_KEY, ROUTING_CONFIG_KEY]);
+  await env.MAIL_ARCHIVE.delete(ROUTING_CONFIG_KEY);
   const revisions = await env.MAIL_ARCHIVE.list({ prefix: RULE_REVISION_PREFIX });
   if (revisions.objects.length)
     await env.MAIL_ARCHIVE.delete(revisions.objects.map((object) => object.key));
@@ -154,7 +153,7 @@ describe("owner manifest re-pin", () => {
       status: "checked",
       owners: [{ pluginId: PLUGIN, outcome: "unchanged" }],
     });
-    expect((await stored()).etag).toBe(before.etag);
+    expect((await stored()).stored.id).toBe(before.stored.id);
     expect(await sightings()).toEqual([]);
   });
 
@@ -197,15 +196,8 @@ describe("owner manifest re-pin", () => {
     ]);
   });
 
-  it("pins new bytes as a new rule set once the configuration lives in D1", async () => {
+  it("stores the pinned bytes as a new rule set written by fumi", async () => {
     await configure();
-    const operator: MailPrincipal = {
-      id: "service:synthetic-operator",
-      scopes: ["mail:routing", "mail:routing:write"],
-      fromAddresses: [],
-    };
-    expect((await importRoutingConfiguration(env, operator)).rule_set.status).toBe("imported");
-    const r2 = await (await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY))!.text();
     const before = await stored();
     const run = environment(owner(NEXT));
     await repinOwnerManifests(run);
@@ -221,20 +213,12 @@ describe("owner manifest re-pin", () => {
     const after = await stored();
     expect(after.artifact.routing.configJson).toBe(before.artifact.routing.configJson);
     expect(after.destinationSha256).toBe(before.destinationSha256);
-    // The R2 object is no longer written.
-    expect(await (await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY))!.text()).toBe(r2);
     await repairRoutingDispatch(env, {}, undefined, true);
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(5);
   });
 
   it("holds when another rule set was written after the read", async () => {
     await configure();
-    const operator: MailPrincipal = {
-      id: "service:synthetic-operator",
-      scopes: ["mail:routing", "mail:routing:write"],
-      fromAddresses: [],
-    };
-    await importRoutingConfiguration(env, operator);
     let armed = false;
     const catalog = new Proxy(env.MAIL_CATALOG, {
       get(target, property) {
@@ -322,7 +306,7 @@ describe("owner manifest re-pin", () => {
     expect((await repinOwnerManifests(run)).owners).toEqual([
       { pluginId: PLUGIN, outcome: "unreadable" },
     ]);
-    expect((await stored()).etag).toBe(before.etag);
+    expect((await stored()).stored.id).toBe(before.stored.id);
     // A read in between does not count against the sighting.
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
   });
@@ -349,7 +333,7 @@ describe("owner manifest re-pin", () => {
     for (let pass = 0; pass < 2; pass++)
       // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
       expect((await repinOwnerManifests(run)).owners).toEqual([{ pluginId: PLUGIN, outcome }]);
-    expect((await stored()).etag).toBe(before.etag);
+    expect((await stored()).stored.id).toBe(before.stored.id);
     expect(await sightings()).toEqual([]);
   });
 
@@ -486,35 +470,6 @@ describe("owner manifest re-pin", () => {
     await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).hold).toBe("in_flight");
     expect((await stored()).artifact.revision).toBe(4);
-  });
-
-  it("writes nothing when the artifact changed after it was read", async () => {
-    await configure();
-    const original = await (await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY))!.text();
-    const bucket = new Proxy(env.MAIL_ARCHIVE, {
-      get(target, property) {
-        if (property !== "put") {
-          const value = Reflect.get(target, property, target) as unknown;
-          return typeof value === "function" ? value.bind(target) : value;
-        }
-        return async (key: string, value: string, options?: R2PutOptions) => {
-          // An administrator's write lands between the read and the conditional write.
-          if (key === DISPATCH_CONFIG_KEY && options?.onlyIf)
-            await target.put(key, `${original}\n`);
-          return target.put(key, value, options);
-        };
-      },
-    });
-    const run = environment(owner(NEXT), bucket);
-    await repinOwnerManifests(run);
-    expect(await repinOwnerManifests(run)).toMatchObject({ status: "held", hold: "conflict" });
-    expect(await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY).then((object) => object!.text())).toBe(
-      `${original}\n`,
-    );
-    // The sighting stays, so the next pass writes on the new etag.
-    expect(await repinOwnerManifests(environment(owner(NEXT)))).toMatchObject({
-      status: "pinned",
-    });
   });
 
   it("moves the shadow candidate to the pinned bytes with a manifest revision record", async () => {

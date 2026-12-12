@@ -146,7 +146,7 @@ export async function loadRoutingRuleSets(env: RoutingRulesEnvironment): Promise
         adoptions: loaded.router.adoptions,
         history: null,
         times: new Map(
-          (loaded.stored?.rules ?? []).map((rule) => [
+          loaded.stored.rules.map((rule) => [
             rule.id,
             {
               addedAt: rule.addedAt === null ? null : new Date(rule.addedAt).toISOString(),
@@ -250,7 +250,7 @@ export async function listRoutingRules(env: RoutingRulesEnvironment) {
       sets.candidate.configurationSha256 !== null &&
       sets.candidate.configurationSha256 === active.configurationSha256,
     history: candidateHistory(sets.candidate.history),
-    // The live rule sets in D1, newest first (ADR 0020); empty before the import, null
+    // The live rule sets in D1, newest first (ADR 0020); empty when none is stored, null
     // when storage could not be read.
     rule_sets: ruleSets,
   };

@@ -372,30 +372,14 @@ try {
   );
   // A disabled private artifact still records its control generation. This proves
   // the post-MIME Workflow hook runs before Cron without creating any external call.
-  await bucket.put(
-    "config/routing-dispatch-v1.json",
-    JSON.stringify({
-      schemaVersion: 1,
-      revision: 1,
-      generation: 1,
-      enabled: false,
-      routing: {
-        configJson: JSON.stringify({
-          schemaVersion: 1,
-          adoptions: [],
-          rules: [],
-          fallback: "unresolved",
-        }),
-        manifests: [],
-      },
-      destination: {
-        id: "synthetic",
-        adapter: { kind: "rpc", serviceRef: "default", timeoutMs: 5000 },
-        offerFields: [],
-      },
-      notifyReceivedAfter: "2026-01-01T00:00:00.000Z",
-    }),
-  );
+  // Stored as the D1 rule set dispatch reads (ADR 0020).
+  await catalog
+    .prepare(
+      `INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback,
+       notify_received_after,destination_id,destination_kind,destination_service_ref,destination_timeout_ms)
+       VALUES(1,0,'synthetic','import',0,1,'unresolved','2026-01-01T00:00:00.000Z','synthetic','rpc','default',5000)`,
+    )
+    .run();
   assert.equal(
     (await catalog.prepare("SELECT COUNT(*) count FROM routing_dispatch_control").first()).count,
     0,

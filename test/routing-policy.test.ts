@@ -4,10 +4,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   gateRoutingNotification,
   resolveRoutingPolicy,
-  ROUTING_POLICY_KEY,
   type PolicySource,
 } from "../src/routing-policy.ts";
 import { handleRoutingPolicy } from "../src/routing-policy-http.ts";
+import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 const now = Date.parse("2026-11-12T00:00:00Z");
 const config = {
@@ -85,12 +85,43 @@ async function source(id = "synthetic-one", notify = 1, html?: string): Promise<
     bodyHtmlKey,
   };
 }
+/** MAIL_CATALOG that runs `before` ahead of each policy version check (the check that
+ * a classification is still current). */
+function catalogOnVersion(before: () => Promise<void>) {
+  const wrap = (database: D1Database | D1DatabaseSession): D1Database =>
+    new Proxy(database, {
+      get(inner, key) {
+        const member = Reflect.get(inner, key, inner) as unknown;
+        if (key === "withSession")
+          return (constraint?: string) =>
+            wrap((inner as D1Database).withSession(constraint as never));
+        if (key === "prepare")
+          return (query: string) => {
+            const statement = inner.prepare(query);
+            if (!query.includes("max(id) AS id FROM routing_policies")) return statement;
+            return new Proxy(statement, {
+              get(target, name) {
+                const value = Reflect.get(target, name, target) as unknown;
+                if (name !== "first")
+                  return typeof value === "function" ? value.bind(target) : value;
+                return async (...args: unknown[]) => {
+                  await before();
+                  return (target.first as (...a: unknown[]) => Promise<unknown>)(...args);
+                };
+              },
+            });
+          };
+        return typeof member === "function" ? member.bind(inner) : member;
+      },
+    }) as D1Database;
+  return wrap(env.MAIL_CATALOG);
+}
 async function configure(override: Record<string, unknown> = {}) {
-  await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, JSON.stringify({ ...config, ...override }));
+  await storePolicy({ ...config, ...override });
 }
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
+  await clearRoutingConfiguration();
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare("DELETE FROM routing_classifications"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_model_budget"),
@@ -341,7 +372,8 @@ describe("bounded private routing policy in workerd", () => {
       urgent: false,
       evidenceCode: "model_action_required",
     });
-    await configure({ linkSelection: { enabled: true, model: "claude-other" } });
+    // A stored policy that the validator refuses holds mail without a model call.
+    await configure({ model: "other-synthetic-model" });
     const other = await source("strict-link-selection");
     const fetcher = vi.fn<typeof fetch>();
     expect(
@@ -355,49 +387,19 @@ describe("bounded private routing policy in workerd", () => {
     const input = await source();
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => output());
     await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now });
-    const archive = {
-      get: env.MAIL_ARCHIVE.get.bind(env.MAIL_ARCHIVE),
-      head: async (key: string) => {
-        await configure({ enabled: false });
-        return env.MAIL_ARCHIVE.head(key);
-      },
-    } as unknown as R2Bucket;
+    // A newer policy is stored between the read and the final version check.
+    const catalog = catalogOnVersion(async () => {
+      await configure({ enabled: false });
+    });
     expect(
       (
-        await resolveRoutingPolicy({ ...modelEnv(), MAIL_ARCHIVE: archive }, input, {
+        await resolveRoutingPolicy({ ...modelEnv(), MAIL_CATALOG: catalog }, input, {
           fetch: fetcher,
           now: () => now,
         })
       ).evidenceCode,
     ).toBe("policy_or_source_changed");
     expect(fetcher).toHaveBeenCalledTimes(1);
-  });
-  it("bounds a stalled policy lookup and cancels a late object without awaiting cancellation", async () => {
-    const input = await source();
-    let finishGet!: (value: R2ObjectBody | null) => void;
-    const archive = {
-      get: () =>
-        new Promise<R2ObjectBody | null>((resolve) => {
-          finishGet = resolve;
-        }),
-    } as unknown as R2Bucket;
-    const cancel = vi.fn(() => new Promise<void>(() => undefined));
-    const fetcher = vi.fn<typeof fetch>();
-    vi.useFakeTimers();
-    try {
-      const pending = resolveRoutingPolicy({ ...modelEnv(), MAIL_ARCHIVE: archive }, input, {
-        fetch: fetcher,
-        now: () => now,
-      });
-      await vi.advanceTimersByTimeAsync(5001);
-      expect((await pending).evidenceCode).toBe("policy_unavailable");
-      finishGet({ size: 1, body: new ReadableStream<Uint8Array>({ cancel }) } as R2ObjectBody);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(cancel).toHaveBeenCalledTimes(1);
-      expect(fetcher).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
   });
   it("bounds the body lookup before any provider submission", async () => {
     await configure();
@@ -430,37 +432,6 @@ describe("bounded private routing policy in workerd", () => {
       vi.useRealTimers();
     }
   });
-  it("shares the policy lookup deadline with its whole stream", async () => {
-    const input = await source();
-    const cancel = vi.fn(() => new Promise<void>(() => undefined));
-    const archive = {
-      get: () =>
-        new Promise<R2ObjectBody>((resolve) => {
-          setTimeout(
-            () =>
-              resolve({
-                size: 1,
-                body: new ReadableStream<Uint8Array>({ cancel }),
-              } as R2ObjectBody),
-            4500,
-          );
-        }),
-    } as unknown as R2Bucket;
-    const fetcher = vi.fn<typeof fetch>();
-    vi.useFakeTimers();
-    try {
-      const pending = resolveRoutingPolicy({ ...modelEnv(), MAIL_ARCHIVE: archive }, input, {
-        fetch: fetcher,
-        now: () => now,
-      });
-      await vi.advanceTimersByTimeAsync(5001);
-      expect((await pending).evidenceCode).toBe("invalid_policy");
-      expect(cancel).toHaveBeenCalledTimes(1);
-      expect(fetcher).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
   it.each([false, true])(
     "bounds final policy verification for fresh/cached decisions (%s)",
     async (cached) => {
@@ -469,23 +440,21 @@ describe("bounded private routing policy in workerd", () => {
       const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => output());
       if (cached) await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now });
       let entered!: () => void;
-      const atHead = new Promise<void>((resolve) => {
+      const atVersion = new Promise<void>((resolve) => {
         entered = resolve;
       });
-      const archive = {
-        get: env.MAIL_ARCHIVE.get.bind(env.MAIL_ARCHIVE),
-        head: () => {
-          entered();
-          return new Promise<R2Object | null>(() => undefined);
-        },
-      } as unknown as R2Bucket;
+      // The final version check never answers.
+      const catalog = catalogOnVersion(() => {
+        entered();
+        return new Promise<void>(() => undefined);
+      });
       vi.useFakeTimers();
       try {
-        const pending = resolveRoutingPolicy({ ...modelEnv(), MAIL_ARCHIVE: archive }, input, {
+        const pending = resolveRoutingPolicy({ ...modelEnv(), MAIL_CATALOG: catalog }, input, {
           fetch: fetcher,
           now: () => now,
         });
-        await atHead;
+        await atVersion;
         await vi.advanceTimersByTimeAsync(5001);
         expect((await pending).evidenceCode).toBe("policy_or_source_changed");
         expect(fetcher).toHaveBeenCalledTimes(1);

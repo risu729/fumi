@@ -3,11 +3,11 @@ import { applyD1Migrations, createExecutionContext, waitOnExecutionContext } fro
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { INGRESS_OWNER_LIMITS } from "../src/owner-ingress.ts";
-import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { canonicalOfferJson, dispatchDigest } from "../src/plugin-offer.ts";
 import type { PluginOfferRequest, RoutingOfferService } from "../src/plugin-offer.ts";
 import { routingOperationId } from "../src/routing-dispatch.ts";
 import { htmlToText } from "../src/html-text.ts";
+import { storeRuleSet } from "./routing-store.ts";
 
 const SUBJECT = "合成の確認コードのお知らせ";
 type Request = PluginOfferRequest & {
@@ -73,25 +73,22 @@ async function configure() {
     match: `subject == ${JSON.stringify(SUBJECT)}`,
   };
   const json = JSON.stringify(manifest);
-  await env.MAIL_ARCHIVE.put(
-    DISPATCH_CONFIG_KEY,
-    JSON.stringify({
-      schemaVersion: 1,
-      revision: 1,
-      generation: 1,
-      enabled: true,
-      routing: {
-        configJson: JSON.stringify({
-          schemaVersion: 1,
-          adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
-          rules: [],
-          fallback: "unresolved",
-        }),
-        manifests: [{ json }],
-      },
-      destination: null,
-    }),
-  );
+  await storeRuleSet({
+    schemaVersion: 1,
+    revision: 1,
+    generation: 1,
+    enabled: true,
+    routing: {
+      configJson: JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
+        rules: [],
+        fallback: "unresolved",
+      }),
+      manifests: [{ json }],
+    },
+    destination: null,
+  });
 }
 
 function owner(answer: () => Promise<"handled" | "not_applicable">) {

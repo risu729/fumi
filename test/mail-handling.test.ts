@@ -4,12 +4,12 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readMailHandling } from "../src/mail-handling.ts";
 import { sha256Hex } from "../src/model-request.ts";
 import type { MailPrincipal } from "../src/principal.ts";
-import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
-import { ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
 import { compileShadowRouter } from "../src/routing.ts";
 import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
 import { webMail } from "../src/web-mail.ts";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
+import { policyJson } from "../src/routing-config-store.ts";
+import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.
 const SECRET = "rule-secret-marker@example.invalid";
@@ -50,17 +50,14 @@ const policy = (model: string) =>
 
 /** The active dispatch configuration at `revision`. */
 async function activate(revision: number, config: unknown = rules) {
-  await env.MAIL_ARCHIVE.put(
-    DISPATCH_CONFIG_KEY,
-    JSON.stringify({
-      schemaVersion: 1,
-      revision,
-      generation: 1,
-      enabled: true,
-      routing: { configJson: JSON.stringify(config), manifests: [] },
-      destination: null,
-    }),
-  );
+  await storeRuleSet({
+    schemaVersion: 1,
+    revision,
+    generation: 1,
+    enabled: true,
+    routing: { configJson: JSON.stringify(config), manifests: [] },
+    destination: null,
+  });
 }
 
 function lane(
@@ -112,7 +109,8 @@ beforeEach(async () => {
   await env.MAIL_CATALOG.exec(
     "DELETE FROM routing_classifications; DELETE FROM routing_shadow_decisions; DELETE FROM routing_dispatch_control;",
   );
-  await env.MAIL_ARCHIVE.delete([DISPATCH_CONFIG_KEY, ROUTING_POLICY_KEY, ROUTING_CONFIG_KEY]);
+  await env.MAIL_ARCHIVE.delete(ROUTING_CONFIG_KEY);
+  await clearRoutingConfiguration();
 });
 
 describe("mail handling", () => {
@@ -209,7 +207,9 @@ describe("mail handling", () => {
       changed: false,
     });
     // Rules that cannot be read are not said to be gone.
-    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, "{");
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_rule_sets SET fallback='synthetic-invalid'",
+    ).run();
     expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toMatchObject({
       id: "synthetic-sign-in",
       match: null,
@@ -282,8 +282,9 @@ describe("mail handling", () => {
   });
 
   it("shows the classifier's answers with their policy, and the model of the current one only", async () => {
-    const current = policy("claude-synthetic-current");
-    await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, current);
+    const current = policyJson(
+      await storePolicy(JSON.parse(policy("claude-synthetic-current")) as Record<string, unknown>),
+    );
     const currentSha = await sha256Hex(new TextEncoder().encode(current));
     const key = await insertMail(env.MAIL_CATALOG, "synthetic-classified");
     await insertOutcome(env.MAIL_CATALOG, key, {
@@ -333,7 +334,9 @@ describe("mail handling", () => {
       },
     ]);
     // Without a readable policy, whether an answer's policy is current is unknown.
-    await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, "{");
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_policies SET model='other-synthetic-model'",
+    ).run();
     expect(
       (await readMailHandling(env, owner, "mail_synthetic-classified"))?.classifications.map(
         (row) => [row.current, row.model],
@@ -342,7 +345,7 @@ describe("mail handling", () => {
       [false, null],
       [false, null],
     ]);
-    await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
+    await clearRoutingConfiguration();
     expect(
       (await readMailHandling(env, owner, "mail_synthetic-classified"))?.classifications.map(
         (row) => row.current,

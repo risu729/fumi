@@ -1,8 +1,9 @@
 # Private classification and notification context
 
 Unresolved mail may use a bounded Claude classification after deterministic rules
-and exclusive owner offers. Configuration is private and opt-in: the fixed R2
-object `config/routing-policy-v1.json` selects a model, administrator instructions,
+and exclusive owner offers. Configuration is private and opt-in: the newest row of
+D1 `routing_policies` (once the R2 object `config/routing-policy-v1.json`) selects a
+model, administrator instructions,
 minimum confidence, daily call cap and whether explicit policy exclusions may be
 ignored. `ROUTING_ANTHROPIC_API_KEY` is an optional Worker secret. Absent, disabled
 or invalid configuration holds unresolved mail without calling a provider.
@@ -17,14 +18,15 @@ uses the same `model`, key and daily budget whatever `enabled` says; it is off u
 policy object's SHA-256, changing that field also stops reuse of earlier
 classifications.
 
-Once the policy is imported into D1 `routing_policies` (migration 0044,
-[ADR 0020](adr/0020-live-routing-configuration-in-d1.md)), the newest row is in force
-and the R2 object is no longer read. Each row has the fields above as columns
-(`enabled`, `provider`, `model`, `instructions`, `minimum_confidence`,
-`max_calls_per_day`, `allow_model_ignore`, `link_selection_enabled`) plus `id`,
-`created_at`, `created_by`, `operation` (`import`, `update` or `rollback`) and
-`rolled_back_to`. fumi turns the row back into the object above, so the cache key is a
-hash over those columns: the import itself starts a new key once.
+Since migration 0044 ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md)) the
+policy lives in D1 `routing_policies`: the newest row is in force, and the R2 object
+(copied into policy 1 on 2026-12-12 at 07:47 UTC) is no longer read. Each row has the
+fields above as columns (`enabled`, `provider`, `model`, `instructions`,
+`minimum_confidence`, `max_calls_per_day`, `allow_model_ignore`,
+`link_selection_enabled`) plus `id`, `created_at`, `created_by`, `operation` (`import`,
+`update` or `rollback`) and `rolled_back_to`. fumi turns the row back into the object
+above, so the cache key is a hash over those columns: the import itself started a new
+key once.
 
 No account, endpoint, password or private policy belongs in the
 repository. Operators choose the model and budget before activation; the implementation
@@ -79,7 +81,7 @@ Historical provenance is rejected before any provider request.
 
 ## Changing the policy over MCP
 
-After the import, the policy is read and changed with MCP tools that take the same
+The policy is read and changed with MCP tools that take the same
 scopes as the rule tools (no new gate, per
 [ADR 0003](adr/0003-signed-notification-webhooks.md), Consequences):
 
@@ -96,7 +98,8 @@ scopes as the rule tools (no new gate, per
   before it is written. An input error returns `invalid_arguments` with the input path,
   never the value; a policy over the bound returns `configuration_too_large`.
 - A write that changes nothing returns `configuration_unchanged`; an unknown rollback
-  target returns `policy_not_found`; before the import, `configuration_absent`.
+  target returns `policy_not_found`; with no policy stored at all,
+  `configuration_absent`.
 - When the insert fails, the tool reads the row at the id it tried to write: if it is
   its own (same principal, time, operation and content, so the error came after the
   commit) it reports success, otherwise `configuration_conflict` or

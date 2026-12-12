@@ -1233,19 +1233,13 @@ function signInSource(
 }
 
 async function currentFence(
-  env: RoutingDispatchEnvironment,
   db: Session,
   config: DispatchConfiguration,
   token: string,
   item: RoutingDispatchSource,
 ) {
   // A stored rule set is never changed, so it is still current while no newer one exists,
-  // which the statement below checks (ADR 0020); the R2 artifact is read again.
-  if (!config.stored) {
-    const current = await loadDispatchConfiguration(env);
-    if (!current?.artifact.enabled || current.configurationSha256 !== config.configurationSha256)
-      return false;
-  }
+  // which the statement below checks (ADR 0020).
   const fence = sourceFence(item);
   return !!(await db
     .prepare(`SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
@@ -1258,8 +1252,8 @@ async function currentFence(
       config.configurationSha256,
       token,
       Date.now(),
-      config.stored?.id ?? null,
-      config.stored?.id ?? null,
+      config.stored.id,
+      config.stored.id,
     )
     .first());
 }
@@ -1617,8 +1611,7 @@ async function attempt(
     if (gate.outcome === "ignore") return ignore(gate.evidenceCode);
     if (gate.outcome !== "allow") return "held";
   }
-  if (budget.remaining <= 0 || !(await currentFence(env, db, config, globalToken, item)))
-    return "held";
+  if (budget.remaining <= 0 || !(await currentFence(db, config, globalToken, item))) return "held";
   if (lane === "action" && gated && resolution && runtime.gateNotification) {
     const gate = v.parse(
       gateSchema,

@@ -209,18 +209,17 @@ returned. Give `mail:routing` only to an owner or operator principal; a
 notification receiver that reads mail needs `mail:read`, not `mail:routing`.
 
 Configurations. "Candidate" is the shadow artifact `config/routing-shadow-v1.json`.
-"Active" is the routing configuration inside the dispatch artifact
-`config/routing-dispatch-v1.json`; `activated` is true only when that artifact is
-enabled and the `routing_dispatch_control` row has accepted its revision and digest.
-`configuration_sha256` is the router hash above, the key of
-`routing_shadow_decisions`. Each rule carries `compared_to_other` (`same`, `changed`
-or `only_here`) against the other current configuration. Each configuration's
-`status` is `configured`, `absent`, `unreadable` or `unavailable`. `unreadable` means
-the stored artifact is invalid; a retry returns the same until an administrator
-replaces it. `unavailable` means storage failed: R2 could not be reached for the
-artifact, or D1 could not be read for the `routing_dispatch_control` row. A later retry
-may succeed. Neither returns rules or a SHA-256, and `routing_rule_usage` then counts
-nothing.
+"Active" is the routing configuration of the newest D1 rule set
+([rule sets in D1](routing-dispatch.md#rule-sets-in-d1)); `activated` is true only when
+that set is enabled and the `routing_dispatch_control` row has accepted its revision and
+digest. `configuration_sha256` is the router hash above, the key of
+`routing_shadow_decisions`. Each rule carries `compared_to_other` (`same`, `changed` or
+`only_here`) against the other current configuration. Each configuration's `status` is
+`configured`, `absent`, `unreadable` or `unavailable`. `unreadable` means the stored
+artifact is invalid; a retry returns the same until an administrator replaces it.
+`unavailable` means storage failed: R2 could not be reached for the artifact, or D1
+could not be read for the `routing_dispatch_control` row. A later retry may succeed.
+Neither returns rules or a SHA-256, and `routing_rule_usage` then counts nothing.
 
 History. R2 keeps only the current object under each fixed key. When the candidate was
 last written by the owner manifest pass (or by the rule change tools before 2026-12-12),

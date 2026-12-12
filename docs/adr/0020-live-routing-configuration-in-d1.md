@@ -7,8 +7,10 @@ import of step 2 are implemented
 ([fumi#434](https://github.com/risu729/fumi/pull/434)), and the rule tools of decision
 2 ([changing rules over MCP](../routing-dispatch.md#changing-rules-over-mcp)) and its
 policy tools
-([changing the policy over MCP](../routing-policy.md#changing-the-policy-over-mcp));
-the production import, step 3 and decision 4 are not yet. The owner's decisions:
+([changing the policy over MCP](../routing-policy.md#changing-the-policy-over-mcp)).
+The production import ran on 2026-12-12 at 07:47 UTC (rule set 10, policy 1), and the
+R2 readers and the import tool are removed (first part of step 3); the candidate and
+shadow removal of step 3 and decision 4 are not yet. The owner's decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live dispatch
   configuration as a new revision and activate it, instead of the candidate (shadow)

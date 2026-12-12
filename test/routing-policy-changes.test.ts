@@ -6,11 +6,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/principal.ts";
-import { importRoutingConfiguration } from "../src/routing-config-import.ts";
 import { readPolicy } from "../src/routing-config-store.ts";
-import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
-import { loadRoutingPolicy, ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
+import { loadRoutingPolicy } from "../src/routing-policy.ts";
 import { changeRoutingPolicy } from "../src/routing-policy-changes.ts";
+import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 // Synthetic policy only. The marker stands in for the private classifier prompt.
 const PROMPT = "synthetic-classifier-instructions";
@@ -55,13 +54,9 @@ async function rejected(promise: Promise<unknown>) {
   }
   throw new Error("Expected a rejection");
 }
-/** The R2 policy imported into D1 as policy 1. */
+/** The policy stored as policy 1 (operation import, as the one-time import wrote it). */
 async function seed() {
-  await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, JSON.stringify(policy));
-  expect((await importRoutingConfiguration(env, operator)).policy).toEqual({
-    status: "imported",
-    policy_id: 1,
-  });
+  expect((await storePolicy(policy, operator.id)).id).toBe(1);
   logs.length = 0;
 }
 async function policyCount() {
@@ -103,8 +98,7 @@ async function clientFor(principal: MailPrincipal) {
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete([DISPATCH_CONFIG_KEY, ROUTING_POLICY_KEY]);
-  await env.MAIL_CATALOG.prepare("DELETE FROM routing_policies").run();
+  await clearRoutingConfiguration();
 });
 const logs: unknown[][] = [];
 beforeEach(() => {
@@ -181,7 +175,7 @@ describe("live classifier policy authorization", () => {
 });
 
 describe("live classifier policy changes", () => {
-  it("reports absent before the import and refuses changes then", async () => {
+  it("reports absent while no policy is stored and refuses changes then", async () => {
     expect(await call("get_routing_policy", {})).toEqual({
       status: "absent",
       policy: null,

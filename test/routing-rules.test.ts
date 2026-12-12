@@ -7,7 +7,6 @@ import { dispatchMailTool, handleMcp } from "../src/mcp.ts";
 import { toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import { ROUTING_CONFIG_KEY, repairRoutingShadow } from "../src/routing-shadow-runtime.ts";
-import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { dispatchDigest } from "../src/plugin-offer.ts";
 import { compileShadowRouter } from "../src/routing.ts";
 import {
@@ -16,6 +15,7 @@ import {
   routingRuleUsage,
   USAGE_SQL,
 } from "../src/routing-rules.ts";
+import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.
 const SECRET = "rule-secret-marker@example.invalid";
@@ -74,7 +74,7 @@ async function configureActive(config: unknown = activeConfig, activate = true) 
     routing: { configJson: JSON.stringify(config), manifests: [] },
     destination: null,
   };
-  await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(artifact));
+  await storeRuleSet(artifact);
   if (activate)
     await env.MAIL_CATALOG.prepare(
       `INSERT INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting,paused)
@@ -150,7 +150,8 @@ const usage = (input: Partial<Parameters<typeof routingRuleUsage>[1]> = {}, now 
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete([ROUTING_CONFIG_KEY, DISPATCH_CONFIG_KEY]);
+  await env.MAIL_ARCHIVE.delete(ROUTING_CONFIG_KEY);
+  await clearRoutingConfiguration();
   await env.MAIL_CATALOG.batch(
     [
       "routing_shadow_decisions",
@@ -361,8 +362,10 @@ describe("list_routing_rules", () => {
     const listed = await listRoutingRules(failingR2);
     expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
     expect(listed.candidate).toMatchObject({ status: "unavailable", configuration_sha256: null });
-    expect(listed.active).toMatchObject({ status: "unavailable", activated: null });
-    // A D1 failure reading the activation state is also unavailable, not unreadable.
+    // The active configuration lives in D1 (ADR 0020), so an R2 outage leaves it readable.
+    expect(listed.active).toMatchObject({ status: "configured" });
+    // A D1 failure reading the rule set or the activation state is unavailable, not
+    // unreadable.
     const failingD1 = {
       ...env,
       MAIL_CATALOG: {

@@ -214,7 +214,6 @@ export const toolSchemas = {
       v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
     ),
   }),
-  import_routing_configuration: v.strictObject({}),
   get_routing_policy: v.strictObject({ policy_id: v.optional(ruleSetId) }),
   // Each field is the classifier policy validator's own schema.
   update_routing_policy: v.strictObject({
@@ -403,24 +402,6 @@ const ruleChangeOutput = v.strictObject({
   rule_count: count,
   dispatch: v.picklist(["active", "draining", "paused", "stale", "disabled", "unknown"]),
 });
-const importOutput = v.strictObject({
-  rule_set: v.variant("status", [
-    v.strictObject({
-      status: v.literal("imported"),
-      rule_set_id: count,
-      previous_configuration_sha256: sha256,
-      configuration_sha256: sha256,
-    }),
-    v.strictObject({ status: v.literal("already_imported"), rule_set_id: count }),
-    v.strictObject({ status: v.literal("absent"), rule_set_id: v.null() }),
-  ]),
-  policy: v.variant("status", [
-    v.strictObject({ status: v.picklist(["imported", "already_imported"]), policy_id: count }),
-    v.strictObject({ status: v.literal("absent"), policy_id: v.null() }),
-  ]),
-  imported_by: v.string(),
-  imported_at: isoTime,
-});
 const policyEntry = v.strictObject({
   id: v.pipe(count, v.minValue(1)),
   created_at: isoTime,
@@ -462,7 +443,6 @@ const routingOutputs = {
   retire_routing_rule: ruleChangeOutput,
   rollback_routing_rules: ruleChangeOutput,
   update_routing_settings: ruleChangeOutput,
-  import_routing_configuration: importOutput,
   get_routing_policy: getPolicyOutput,
   update_routing_policy: policyChangeOutput,
   rollback_routing_policy: policyChangeOutput,
