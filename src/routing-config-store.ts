@@ -16,7 +16,7 @@ export interface StoredRule {
   id: string;
   priority: number;
   match: string;
-  /** None for a push-only rule (ADR 0017 item 16). */
+  /** None for a push-only rule (ADR 0017 item 15). */
   outcome?: Outcome;
   category?: string;
   urgent?: boolean;
@@ -86,7 +86,7 @@ interface RuleRow {
   rule_id: string;
   priority: number;
   match: string;
-  /** NULL for a push-only rule (migration 0049). */
+  /** NULL for a push-only rule (migration 0050). */
   outcome: Outcome | null;
   category: string | null;
   urgent: number | null;

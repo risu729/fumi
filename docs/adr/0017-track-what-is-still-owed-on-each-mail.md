@@ -192,15 +192,15 @@ Date: 2026-12-12
     *Amended on 2026-12-12 (owner, 11:10–11:20 UTC):* codes and links push through a
     rule, not through code fumi hard-codes. A rule may leave out its outcome and set
     `push: true` (a push-only rule): it decides nothing, so the next rule decides the
-    outcome, and it pushes the mail it matches unless an `ignore` rule without `push`
-    decided the mail (item 17). Only a push-only rule may read `hasCode` (an unexpired
-    code the mail list shows) and `hasSignInLink` (the link the mail list shows); the
-    push step supplies them after the code and sign-in link steps, so routing and its
-    notification do not wait. A rule may still have both an outcome and `push`. The
-    10-minute window, expired codes and links, a copy already pushed and SMS stay
-    conditions of the push itself. The live rule `hasCode || hasSignInLink` replaces the
-    hard-coded push (agent's rollout: the inputs first, then the rule, then the
-    removal).
+    outcome, and it pushes the mail it matches unless `ignore` without `push` decided
+    the mail, from a rule or the fallback (item 17). Only a push-only rule may read
+    `hasCode` (an unexpired code the mail list shows) and `hasSignInLink` (the link the
+    mail list shows); the push step supplies them after the code and sign-in link steps,
+    so routing and its notification do not wait. A rule may still have both an outcome
+    and `push`. The 10-minute window, expired codes and links, a copy already pushed and
+    SMS stay conditions of the push itself. The live rule `hasCode || hasSignInLink`
+    replaces the hard-coded push (agent's rollout: the inputs first, then the rule, then
+    the removal).
 16. Other mail: a rule may set `push: true` with any outcome, for example one personal
     sender's mail as `leave` with push (owner, 2026-12-11 17:18 UTC). The classifier
     sets push only for a security notice the owner may not have caused (agent).

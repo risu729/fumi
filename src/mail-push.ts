@@ -141,7 +141,7 @@ async function routingGate(
   env: MailPushEnvironment,
   rawKey: string,
   load: () => Promise<GateConfiguration | null>,
-  /** What push-only rules may read besides routing's inputs (ADR 0017 item 16). */
+  /** What push-only rules may read besides routing's inputs (ADR 0017 item 15). */
   pushInputs: { hasCode: boolean; hasSignInLink: boolean },
 ): Promise<Gate> {
   const db = env.MAIL_CATALOG.withSession("first-primary");

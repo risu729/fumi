@@ -203,6 +203,15 @@ describe("bounded shadow CEL routing in workerd", () => {
     expect(
       router.evaluate({ ...mail, channel: "sms", hasCode: true }, "live").fallback.push,
     ).toBeUndefined();
+    // An ignore fallback stops it too.
+    const ignoring = await compileShadowRouter(
+      JSON.stringify({ ...config, rules: [config.rules[0]], fallback: "ignore" }),
+      [],
+    );
+    expect(ignoring.evaluate({ ...mail, hasCode: true }, "live").fallback).toEqual({
+      outcome: "ignore",
+      ruleId: null,
+    });
     // A rule without an outcome must push and say nothing else; only it reads the inputs.
     const refused = [
       [{ id: "bare", priority: 1, match: "hasCode" }],

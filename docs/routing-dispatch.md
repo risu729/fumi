@@ -370,22 +370,24 @@ change is a new rule set whose principal and time are kept.
   change while such a rule exists, or remove `push` first.
 - **Push-only rules.** A rule without `outcome` and with `push: true` decides nothing:
   the first matching rule with an outcome decides, or the fallback. It pushes the new
-  mail it matches unless an `ignore` rule without `push` decided it (owner, 2026-12-12
-  11:20 UTC; ADR 0017 item 15 as amended). Only a push-only rule may read `hasCode`, an
-  unexpired verification code the mail list shows, and `hasSignInLink`, the sign-in
-  link the mail list shows ([verification codes: push](verification-codes.md#push)).
-  The push step supplies both; routing reads them as `false`, so they never change an
-  outcome. A push-only rule is never evaluated for an SMS. Without `push: true`, a rule
-  without an outcome is refused (`rule_outcome_required`); with `category` or `urgent`
-  the set is refused. `list_routing_rules` shows its `outcome` as null, and
-  `routing_rule_usage` never counts it as deciding a mail. A Worker older than
-  migration 0050 refuses a rule set that holds one: roll back no further while one is
-  stored.
+  mail it matches unless `ignore` decided it, from a rule without `push` or the fallback
+  (owner, 2026-12-12 11:20 UTC; ADR 0017 item 15 as amended). Only a push-only rule may
+  read `hasCode`, an unexpired verification code the mail list shows, and
+  `hasSignInLink`, the sign-in link the mail list shows
+  ([verification codes: push](verification-codes.md#push)). The push step supplies both;
+  routing reads them as `false`, so they never change an outcome. A push-only rule is
+  never evaluated for an SMS. Without `push: true`, a rule without an outcome is refused
+  (`rule_outcome_required`), and so is one with `category` or `urgent`
+  (`rule_category_not_allowed`). `list_routing_rules` shows its `outcome` as null, and
+  `routing_rule_usage` lists it with 0 matches, since it never decides a mail, and
+  leaves it out of `unmatched_rule_ids`. A Worker older than migration 0050 refuses a
+  rule set that holds one: roll back no further while one is stored.
 
 | Code | Meaning |
 | --- | --- |
 | `invalid_arguments` | The input does not match the tool schema, or `notify_received_after` is not a real date |
-| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset; `category` or `urgent` on a rule that is not `notify` |
+| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset (or names `hasCode` or `hasSignInLink` in a rule with an outcome); `category` or `urgent` on a rule that is not `notify` |
+| `rule_outcome_required` | A rule without `outcome` that does not set `push: true` |
 | `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 32 rules already |
 | `rule_set_not_found`, `configuration_unchanged` | Unknown `to_rule_set_id`; a rollback or settings change with no effect |
 | `configuration_too_large`, `configuration_invalid` | The new set exceeds a byte bound or fails the loader |

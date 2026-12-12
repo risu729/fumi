@@ -26,7 +26,7 @@ const RULE_FIELDS = ["subject", "from", "to", "hasAttachments", "channel", "auth
 /**
  * What a push-only rule (no outcome, `push: true`) may read besides: `hasCode`, an
  * unexpired verification code the mail list shows, and `hasSignInLink`, the sign-in link
- * the mail list shows (ADR 0017 items 15, 16). Only the push step knows them, after the
+ * the mail list shows (ADR 0017 item 15, as amended). Only the push step knows them, after the
  * code and sign-in link steps; routing reads them as `false`, which is why a rule that
  * decides an outcome may not name them.
  */
@@ -143,7 +143,7 @@ export const routingRuleSchema = v.strictObject({
   priority: prioritySchema,
   match: matchSchema,
   /** Left out by a push-only rule: it decides no outcome, so the next rule does
-   * (ADR 0017 item 16). */
+   * (ADR 0017 item 15, as amended). */
   outcome: v.optional(outcomeSchema),
   category: v.optional(routingCategorySchema),
   urgent: v.optional(v.boolean()),
@@ -572,13 +572,20 @@ export async function compileShadowRouter(
               ...(rule.category !== undefined ? { category: rule.category } : {}),
               ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
             };
-          // A push-only rule pushes whatever decided the outcome, except an `ignore` rule
-          // without `push`: a sender known to be noise is not woken (ADR 0017 item 17).
+          // A push-only rule pushes whatever decided the outcome, except `ignore` without
+          // `push`, a rule's or the fallback's: noise is not woken (ADR 0017 item 17).
+          // Its own error is no match: it never holds the decision.
           const push =
             rule?.push === true ||
             (parsed.output.channel === "mail" &&
-              (rule === undefined || outcomeName(rule.outcome) !== "ignore") &&
-              pushRules.some((item) => item.matches(parsed.output)));
+              decision.fallback.outcome !== "ignore" &&
+              pushRules.some((item) => {
+                try {
+                  return item.matches(parsed.output);
+                } catch {
+                  return false;
+                }
+              }));
           if (push) decision.fallback.push = true;
           return decision;
         } catch {

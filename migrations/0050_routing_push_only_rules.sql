@@ -1,4 +1,4 @@
--- Push-only rules (ADR 0017 item 16): a rule with `push` and no outcome. It decides no
+-- Push-only rules (ADR 0017 item 15, as amended): a rule with `push` and no outcome. It decides no
 -- outcome, so the next rule does, and it pushes the mail to the owner's devices; it may
 -- read `hasCode` and `hasSignInLink`. `outcome` becomes nullable, which SQLite allows
 -- only by rebuilding the table. Every row and column is copied as it is, so the

@@ -400,6 +400,20 @@ describe("list_routing_rules", () => {
 });
 
 describe("routing_rule_usage", () => {
+  it("lists a push-only rule without counting it as unmatched", async () => {
+    await configure({
+      ...config,
+      rules: [{ id: "synthetic-code", priority: 1, match: "hasCode", push: true }, ...config.rules],
+    });
+    await source(day(0), "alpha today", { hour: "08" });
+    const report = await usage({});
+    expect(report.evaluation.rules).toContainEqual(
+      expect.objectContaining({ rule_id: "synthetic-code", matches: 0 }),
+    );
+    expect(report.evaluation.unmatched_rule_ids).not.toContain("synthetic-code");
+    expect(report.evaluation.unmatched_rule_ids).toContain("synthetic-stale");
+  });
+
   it("counts matches per rule over a UTC-day window with times, samples and unmatched rules", async () => {
     await configure();
     const today = await source(day(0), "alpha today", { hour: "08" });
