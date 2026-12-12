@@ -58,7 +58,8 @@ time is set), `new` (live mail and SMS received since then that nobody has decid
 `new_over_1_day` (those received more than a day ago), `kept`, and `kept_over_7_days`
 (kept rows last changed more than seven days ago). It reads up to 1,000 undecided items
 and 1,000 kept rows, not an insertion-order window (`selection: "state_rows"`); past
-either limit it is truncated and the counts cover an arbitrary part of them.
+either limit it is truncated, and the counts cover the oldest of them, so the
+over-a-day and over-seven-days counts are still lower bounds.
 
 There are at most eleven fixed read queries and a shared five-second deadline.
 An expired query cannot start further queries; a database operation already in

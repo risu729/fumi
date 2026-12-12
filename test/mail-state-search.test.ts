@@ -5,7 +5,7 @@ import { getMailHealth } from "../src/mail-health.ts";
 import { setMailStates } from "../src/mail-state.ts";
 import { dispatchMailTool, type McpEnvironment } from "../src/mcp.ts";
 import type { MailPrincipal } from "../src/principal.ts";
-import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";
+import { clearMail, insertMail, insertManyMail, insertSms } from "./synthetic-live-mail.ts";
 
 // Synthetic rows only.
 const base = "https://fumi.example.invalid";
@@ -136,6 +136,56 @@ describe("searching by mail state", () => {
       copies: [{ id: `mail_${COPY}`, value: "done" }],
       copies_truncated: false,
     });
+  });
+
+  it("links only copies that collapsed reads link", async () => {
+    await insertMail(env.MAIL_CATALOG, COPY, { receivedAt: "2026-12-12T02:00:00.000Z" });
+    await linkCopies("b".repeat(64), [DONE, COPY]);
+    // COPY's identity row was written for other bytes, so it is not a copy of DONE.
+    await env.MAIL_CATALOG.prepare("UPDATE mail_identity SET raw_sha256=? WHERE raw_key=?")
+      .bind("c".repeat(64), rawKey(COPY))
+      .run();
+    await setStart("2026-12-12T00:00:00.000Z");
+    expect(await search("is:done")).toEqual([DONE]);
+    expect(await search("is:todo")).toEqual([UNDECIDED, COPY, KEPT]);
+    const mail = await dispatchMailTool(
+      "read_email",
+      { message_id: `mail_${DONE}`, format: "metadata" },
+      context(),
+      reader,
+      base,
+    );
+    expect(mail["mail_state"]).toMatchObject({ copies: [] });
+  });
+
+  it("pages past many newer originals that do not match", async () => {
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      Array.from({ length: 120 }, (_, n) => ({
+        id: `newer-${String(n).padStart(3, "0")}`,
+        receivedAt: `2026-12-13T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}.000Z`,
+      })),
+    );
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "gmail",
+      Array.from({ length: 50 }, (_, n) => ({
+        id: `gmail-${String(n).padStart(3, "0")}`,
+        receivedAt: "2026-12-14T00:00:00.000Z",
+      })),
+    );
+    expect(await search("is:todo", { max_results: 1 })).toEqual([KEPT]);
+    expect(await search("is:done", { max_results: 1 })).toEqual([DONE]);
+    expect(await search("is:kept")).toEqual([KEPT]);
+    await setStart("2026-12-13T00:01:55.000Z");
+    expect(await search("is:new")).toEqual([
+      "newer-119",
+      "newer-118",
+      "newer-117",
+      "newer-116",
+      "newer-115",
+    ]);
   });
 
   it("finds mail by Message-ID with or without angle brackets", async () => {

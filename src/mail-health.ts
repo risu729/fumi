@@ -432,8 +432,9 @@ export async function getMailHealth(
             AND COALESCE(s.received_at,'')>=(SELECT start_at FROM start)
             AND NOT EXISTS(SELECT 1 FROM mail_states m WHERE m.raw_key=s.raw_key)
           UNION ALL SELECT t.received_at FROM sms_messages t WHERE t.received_at>=(SELECT start_at FROM start)
-            AND NOT EXISTS(SELECT 1 FROM mail_states m WHERE m.raw_key=t.raw_key)) LIMIT ${CATALOG_LIMIT + 1}),
-        kept AS (SELECT changed_at FROM mail_states WHERE state='kept' LIMIT ${CATALOG_LIMIT + 1}),
+            AND NOT EXISTS(SELECT 1 FROM mail_states m WHERE m.raw_key=t.raw_key))
+          ORDER BY received_at LIMIT ${CATALOG_LIMIT + 1}),
+        kept AS (SELECT changed_at FROM mail_states WHERE state='kept' ORDER BY changed_at LIMIT ${CATALOG_LIMIT + 1}),
         sizes AS (SELECT (SELECT COUNT(*) FROM undecided) AS undecided,(SELECT COUNT(*) FROM kept) AS kept)
         SELECT MIN(undecided,${CATALOG_LIMIT})+MIN(kept,${CATALOG_LIMIT}) AS records,
         undecided>${CATALOG_LIMIT} OR kept>${CATALOG_LIMIT} AS truncated,

@@ -123,7 +123,12 @@ imported mail has no state. With copies collapsed, each original is matched firs
 then grouped, so a message is listed by `is:todo` while any live copy is to do, and the
 copy returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail
 `INBOX` mail); it is not the to-do list. Before the start time is set, `is:new` matches
-nothing and `is:todo` matches only `kept` mail.
+nothing and `is:todo` matches only `kept` mail. `rfc822msgid:` reads the header from the
+MIME extraction, so mail whose extraction is pending or blocked is not found yet.
+
+A search with `is:` walks only live captures (since the start time for `is:new`); one
+with `rfc822msgid:` or `is:kept` reads its few matches through their own indexes instead
+of walking the page order.
 
 `search_sms` takes `state` (`new`, `kept`, `todo` or `done`) with the same meaning.
 `get_mail_health` reports

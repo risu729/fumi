@@ -756,13 +756,16 @@ const todoSql = (alias: string) => `(${stateRow(alias, "kept")} OR ${newSql(alia
 /**
  * A done original counts as to do while another live copy of the same message (copy
  * grouping, docs/copy-grouping.md) is, so `is:done` and `is:todo` never both list it.
+ * Copies are linked as collapsed reads link them: current identity rows written for the
+ * catalog's SHA-256 of a present original.
  */
 const OTHER_COPY_TODO_SQL = `EXISTS(SELECT 1 FROM mail_identity a
     JOIN mail_identity b ON b.group_id=a.group_id AND b.raw_key<>a.raw_key
       AND b.identity_version='${IDENTITY_VERSION}' AND b.status='complete'
     JOIN archive_sources s2 ON s2.raw_key=b.raw_key AND s2.source_kind='email_routing'
+      AND s2.raw_state='present' AND s2.raw_sha256=b.raw_sha256
     WHERE a.raw_key=s.raw_key AND a.identity_version='${IDENTITY_VERSION}' AND a.status='complete'
-      AND ${todoSql("s2")})`;
+      AND s.raw_state='present' AND a.raw_sha256=s.raw_sha256 AND ${todoSql("s2")})`;
 /** The condition that an item of table or alias `alias` holds `value`, ignoring copies. */
 export function itemStateSql(alias: string, value: "new" | "kept" | "todo" | "done") {
   if (value === "new") return newSql(alias);
@@ -964,6 +967,9 @@ interface ArchivePage {
   groups: number;
   expand: boolean;
   limit: number;
+  /** Collapse the matching originals at once, without a walk: for filters that select
+   * few rows through their own index (a Message-ID, kept mail). */
+  direct?: boolean;
 }
 interface WalkedRow {
   time: string;
@@ -1046,6 +1052,7 @@ async function archivePage(env: MailReadEnvironment, page: ArchivePage): Promise
         .bind(...page.values, ...page.rangeValues, ...page.afterValues, window)
         .all<WalkedRow>()
     ).results;
+  if (page.direct) return collapse(null, null);
   for (const factor of WALK_WINDOWS) {
     const window = factor * (page.limit + 1);
     // oxlint-disable-next-line no-await-in-loop -- A larger walk runs only when the last fell short.
@@ -1630,15 +1637,23 @@ export async function searchMail(
     rangeValues.push(cursor.beforeTime);
   }
   // An archive_source walks the order within its kind, so a search of live captures
-  // never reads the Gmail copies around and below them.
-  if (source !== "all") {
+  // never reads the Gmail copies around and below them. is: selects live mail only, so
+  // it walks the live captures too, and is:new only those since the start time.
+  const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.value] : []));
+  const walkKind = source !== "all" ? source : states.length ? "email_routing" : null;
+  if (walkKind !== null) {
     range.unshift("s.source_kind=?");
-    rangeValues.unshift(source);
+    rangeValues.unshift(walkKind);
   }
+  if (states.includes("new"))
+    range.push("COALESCE(s.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)");
   const [archived, sent] = await Promise.all([
     archivePage(env, {
       index:
-        source === "all" ? "archive_sources_search_order" : "archive_sources_search_kind_order",
+        walkKind === null ? "archive_sources_search_order" : "archive_sources_search_kind_order",
+      // A Message-ID or kept mail matches a few originals found through their own
+      // indexes; a walk of the page order would read every original before them.
+      direct: filters.some((filter) => filter.kind === "message_id") || states.includes("kept"),
       where: clauses.join(" AND "),
       values,
       range,
@@ -1711,6 +1726,11 @@ export async function searchMail(
       "has:attachment",
       "in:inbox",
       "in:sent",
+      "is:new",
+      "is:kept",
+      "is:todo",
+      "is:done",
+      "rfc822msgid:",
     ],
   };
 }

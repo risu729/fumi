@@ -309,7 +309,8 @@ export async function stateOfMail(
   const { raw_key: rawKey, received_at: receivedAt } = row.results[0]!;
   const [state, copies, start] = await Promise.all([
     readMailState(env, rawKey, receivedAt),
-    // Other live originals that copy grouping links with this one (docs/copy-grouping.md).
+    // Other live originals that copy grouping links with this one, as collapsed reads link
+    // them: current identity rows written for the SHA-256 of a present original.
     db(env)
       .prepare(
         `SELECT s.external_id,s.received_at,m.state,m.changed_at,m.actor,m.note
@@ -317,6 +318,9 @@ export async function stateOfMail(
          JOIN mail_identity b ON b.group_id=a.group_id AND b.raw_key<>a.raw_key
            AND b.identity_version=?2 AND b.status='complete'
          JOIN archive_sources s ON s.raw_key=b.raw_key AND s.source_kind='email_routing'
+           AND s.raw_state='present' AND s.raw_sha256=b.raw_sha256
+         JOIN archive_sources o ON o.raw_key=a.raw_key AND o.raw_state='present'
+           AND o.raw_sha256=a.raw_sha256
          LEFT JOIN mail_states m ON m.raw_key=b.raw_key
          WHERE a.raw_key=?1 AND a.identity_version=?2 AND a.status='complete'
          ORDER BY COALESCE(s.received_at,''),s.external_id LIMIT ?3`,
