@@ -1325,7 +1325,7 @@ Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser,
 sending one test notification, and pushing a new mail's verification code or sign-in
 link ([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
 
-- **Scope.** The three server functions (state, store a subscription, send the test)
+- **Scope.** The server functions (state, store a subscription, check it, send the test)
   need `mail:read`, because notifications will carry mail content. A principal without
   it sees "This sign-in may not use notifications." and gets neither the public key nor
   a device count; storing and sending do nothing for it.
@@ -1355,6 +1355,18 @@ link ([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
   its row. An endpoint belongs to one principal: if the same browser subscribes while
   signed in as another principal, the row moves to that principal. The endpoint URL is
   the secret that allows this, and fumi shows it to no one.
+- **Staying subscribed.** Each time the app opens in a browser that has allowed
+  notifications, the page asks whether fumi stores its subscription (a fourth server
+  function, `mail:read` too). When no row has its endpoint, because the push service
+  answered 404 or 410 and the row was deleted, or the browser holds no subscription, the
+  page drops the old subscription, subscribes again and stores the new one, unless the
+  principal already has 10 devices. A row of another principal is left alone: only
+  "Allow notifications on this device" moves it. Tabs take turns (a Web Lock), so one
+  tab's unsubscribe does not end what another stored. Chrome does not fire the service
+  worker's `pushsubscriptionchange`, so the page does this. Added after the first real
+  push on 2026-12-12 at 09:49 UTC got 410 for the owner's only device, which was
+  deleted, so later pushes reached no device until the owner allowed notifications
+  again.
 - **Test notification.** "Send a test notification" pushes
   `{"title":"fumi","body":"Test notification","path":"/"}` to each of the principal's
   subscriptions, encrypted to that browser's keys (`aes128gcm`, RFC 8291), with a

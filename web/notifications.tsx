@@ -1,7 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import type { PushState } from "../src/web-context.ts";
-import { savePushSubscription, sendTestPush } from "./push.ts";
+import { WEB_PUSH_DEVICES, type PushState } from "../src/web-context.ts";
+import { getPushState, pushRegistered, savePushSubscription, sendTestPush } from "./push.ts";
 
 /** A VAPID public key as the bytes `pushManager.subscribe` takes. */
 function keyBytes(publicKey: string): Uint8Array<ArrayBuffer> {
@@ -23,6 +23,46 @@ async function subscribe(publicKey: string): Promise<PushSubscription> {
     await (await registration.pushManager.getSubscription())?.unsubscribe();
     return registration.pushManager.subscribe(options);
   }
+}
+
+async function store(subscription: PushSubscription) {
+  const { endpoint, keys } = subscription.toJSON();
+  return savePushSubscription({
+    data: {
+      endpoint: endpoint ?? "",
+      keys: { p256dh: keys?.["p256dh"] ?? "", auth: keys?.["auth"] ?? "" },
+    },
+  });
+}
+
+/**
+ * Run once when the app opens: a browser that allowed notifications but whose
+ * subscription fumi no longer stores (the push service answered 404 or 410 and the row
+ * was deleted, or the browser dropped it) subscribes again, so pushes do not stop
+ * silently. Chrome does not fire `pushsubscriptionchange`, so the page does it. Errors
+ * are left: the settings page still offers the button.
+ */
+export async function keepSubscribed(): Promise<void> {
+  if (
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    !("Notification" in window) ||
+    Notification.permission !== "granted"
+  )
+    return;
+  const repair = async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const current = await registration.pushManager.getSubscription();
+    if (current && (await pushRegistered({ data: current.endpoint })) !== "missing") return;
+    const state = await getPushState();
+    // Full: subscribing again would be refused on every open.
+    if (state.status !== "ready" || state.devices >= WEB_PUSH_DEVICES) return;
+    // A subscription the push service refused is dead: a new one gets a new endpoint.
+    await current?.unsubscribe();
+    await store(await subscribe(state.publicKey));
+  };
+  // One tab at a time: another tab's unsubscribe would end the endpoint this one stored.
+  await (navigator.locks ? navigator.locks.request("fumi-push-subscription", repair) : repair());
 }
 
 const unavailable = {
@@ -70,13 +110,7 @@ export function Notifications({ push }: { push: PushState }) {
       if (permission === "denied")
         return "Notifications are blocked for this site in the browser's settings.";
       if (permission !== "granted") return "Notifications were not allowed.";
-      const { endpoint, keys } = (await subscribe(publicKey)).toJSON();
-      const result = await savePushSubscription({
-        data: {
-          endpoint: endpoint ?? "",
-          keys: { p256dh: keys?.["p256dh"] ?? "", auth: keys?.["auth"] ?? "" },
-        },
-      });
+      const result = await store(await subscribe(publicKey));
       return result.saved ? "This device will receive notifications." : refusals[result.reason];
     });
 

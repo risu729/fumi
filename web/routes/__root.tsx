@@ -2,6 +2,7 @@
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
 import css from "../app.css?url";
+import { keepSubscribed } from "../notifications.tsx";
 
 export const Route = createRootRoute({
   head: () => ({
@@ -22,9 +23,13 @@ export const Route = createRootRoute({
 });
 
 function Root() {
-  // The service worker only shows notifications (public/sw.js); it stores nothing.
+  // The service worker only shows notifications (public/sw.js); it stores nothing. A
+  // browser that allowed notifications is subscribed again if fumi lost its subscription.
   useEffect(() => {
-    void navigator.serviceWorker?.register("/sw.js");
+    void navigator.serviceWorker
+      ?.register("/sw.js")
+      .then(() => keepSubscribed())
+      .catch(() => {});
   }, []);
   return (
     <html lang="en">

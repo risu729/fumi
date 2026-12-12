@@ -14,6 +14,11 @@ export interface PushSubscriptionInput {
 export interface WebPush {
   state(): Promise<PushState>;
   save(subscription: PushSubscriptionInput): Promise<PushSaveResult>;
+  /** Whether this browser's endpoint is stored: `missing` once the push service answered
+   * 404 or 410 for it, so the page subscribes again; `other` when it belongs to another
+   * principal, which the page leaves; `stored` otherwise, and when there is nothing to
+   * repair (no `mail:read`, no keys, an endpoint fumi would not store). */
+  registered(endpoint: string): Promise<"stored" | "other" | "missing">;
   /** Sends one test notification to each device and counts what the push service accepted. */
   sendTest(): Promise<{ devices: number; accepted: number }>;
 }
@@ -26,6 +31,9 @@ export interface WebPush {
 export type PushState =
   | { status: "ready"; publicKey: string; devices: number }
   | { status: "not_configured" | "not_allowed" | "unavailable" };
+
+/** Subscriptions per principal: a few browsers and phones, not a growing list. */
+export const WEB_PUSH_DEVICES = 10;
 
 export type PushSaveResult =
   | { saved: true; devices: number }
