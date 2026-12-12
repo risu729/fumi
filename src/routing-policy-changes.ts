@@ -1,0 +1,205 @@
+import * as v from "valibot";
+import { sha256Hex } from "./model-request.ts";
+import type { MailPrincipal } from "./principal.ts";
+import {
+  listPolicies,
+  policyJson,
+  policyStatement,
+  readPolicy,
+  type StoredPolicy,
+} from "./routing-config-store.ts";
+import { POLICY_BYTES, routingPolicyConfigSchema } from "./routing-policy.ts";
+import { RuleChangeError } from "./routing-rule-changes.ts";
+
+/**
+ * The live classifier policy over MCP (ADR 0020). Each change reads the newest policy,
+ * builds the whole next one, checks it with the policy validator the classifier uses,
+ * and inserts it as id `expected + 1`; another writer that came first makes the insert
+ * fail and nothing is written. The next classification uses the new policy. The
+ * instructions are private configuration and are never logged.
+ */
+export interface PolicyFields {
+  enabled?: boolean | undefined;
+  model?: string | undefined;
+  instructions?: string | undefined;
+  minimumConfidence?: number | undefined;
+  maxCallsPerDay?: number | undefined;
+  allowModelIgnore?: boolean | undefined;
+  linkSelectionEnabled?: boolean | undefined;
+}
+export type PolicyChange =
+  | ({ operation: "update"; expectedPolicyId: number } & PolicyFields)
+  | { operation: "rollback"; expectedPolicyId: number; toPolicyId: number };
+
+const POLICY_LIST_LIMIT = 20;
+
+/** The content columns, compared to tell an unchanged policy and the call's own write. */
+const content = (policy: StoredPolicy) => policyJson(policy);
+
+function publicPolicy(policy: StoredPolicy, policySha256: string) {
+  return {
+    id: policy.id,
+    created_at: new Date(policy.createdAt).toISOString(),
+    created_by: policy.createdBy,
+    operation: policy.operation,
+    rolled_back_to: policy.rolledBackTo,
+    enabled: policy.enabled,
+    provider: policy.provider,
+    model: policy.model,
+    instructions: policy.instructions,
+    minimum_confidence: policy.minimumConfidence,
+    max_calls_per_day: policy.maxCallsPerDay,
+    allow_model_ignore: policy.allowModelIgnore,
+    link_selection_enabled: policy.linkSelectionEnabled,
+    policy_sha256: policySha256,
+  };
+}
+
+/** The policy as the classifier reads it, or null when it would not accept it; its hash
+ * is the classification cache key. */
+async function checked(policy: StoredPolicy) {
+  const text = content(policy);
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.byteLength > POLICY_BYTES) return null;
+  if (!v.is(routingPolicyConfigSchema, JSON.parse(text) as unknown)) return null;
+  return sha256Hex(bytes);
+}
+
+/** The newest policy, or the one with `policyId`, and the newest 20 policies. */
+export async function getRoutingPolicy(
+  database: D1Database,
+  policyId: number | undefined,
+): Promise<{
+  status: "configured" | "absent" | "not_found" | "unreadable" | "unavailable";
+  policy: ReturnType<typeof publicPolicy> | null;
+  policies: Awaited<ReturnType<typeof listPolicies>> | null;
+}> {
+  let policy, policies;
+  try {
+    policy = await readPolicy(database, policyId);
+    policies = await listPolicies(database, POLICY_LIST_LIMIT);
+  } catch {
+    return { status: "unavailable", policy: null, policies: null };
+  }
+  if (!policy)
+    return { status: policyId === undefined ? "absent" : "not_found", policy: null, policies };
+  const sha = await checked(policy);
+  if (!sha) return { status: "unreadable", policy: null, policies };
+  return { status: "configured", policy: publicPolicy(policy, sha), policies };
+}
+
+function nextPolicy(
+  current: StoredPolicy,
+  target: StoredPolicy | null,
+  change: PolicyChange,
+  principal: MailPrincipal,
+  now: number,
+): StoredPolicy {
+  const base = {
+    id: current.id + 1,
+    createdAt: now,
+    createdBy: principal.id,
+  };
+  if (change.operation === "rollback") {
+    if (!target) throw new RuleChangeError("policy_not_found", "to_policy_id");
+    return {
+      ...target,
+      ...base,
+      operation: "rollback",
+      rolledBackTo: target.id,
+    };
+  }
+  return {
+    ...current,
+    ...base,
+    operation: "update",
+    rolledBackTo: null,
+    enabled: change.enabled ?? current.enabled,
+    model: change.model ?? current.model,
+    instructions: change.instructions ?? current.instructions,
+    minimumConfidence: change.minimumConfidence ?? current.minimumConfidence,
+    maxCallsPerDay: change.maxCallsPerDay ?? current.maxCallsPerDay,
+    allowModelIgnore: change.allowModelIgnore ?? current.allowModelIgnore,
+    linkSelectionEnabled: change.linkSelectionEnabled ?? current.linkSelectionEnabled,
+  };
+}
+
+/** After a failed insert: returns when the policy at the attempted id is this call's own
+ * (the batch committed and then threw), otherwise throws the matching code. */
+async function failedInsert(database: D1Database, current: StoredPolicy, next: StoredPolicy) {
+  let written, newest;
+  try {
+    written = await readPolicy(database, next.id);
+    newest = await database
+      .withSession("first-primary")
+      .prepare("SELECT max(id) AS id FROM routing_policies")
+      .first<{ id: number | null }>();
+  } catch {
+    throw new RuleChangeError("configuration_unavailable");
+  }
+  if (
+    written &&
+    written.createdBy === next.createdBy &&
+    written.createdAt === next.createdAt &&
+    written.operation === next.operation &&
+    written.rolledBackTo === next.rolledBackTo &&
+    content(written) === content(next)
+  )
+    return;
+  if (written || newest?.id !== current.id)
+    throw new RuleChangeError("configuration_conflict", "expected_policy_id");
+  throw new RuleChangeError("configuration_unavailable");
+}
+
+export async function changeRoutingPolicy(
+  database: D1Database,
+  principal: MailPrincipal,
+  change: PolicyChange,
+  now = Date.now(),
+) {
+  let current, target;
+  try {
+    current = await readPolicy(database);
+    target =
+      change.operation === "rollback" && current && current.id === change.expectedPolicyId
+        ? await readPolicy(database, change.toPolicyId)
+        : null;
+  } catch {
+    throw new RuleChangeError("configuration_unavailable");
+  }
+  // Before the one-time import, the policy is still the R2 object.
+  if (!current) throw new RuleChangeError("configuration_absent");
+  if (current.id !== change.expectedPolicyId)
+    throw new RuleChangeError("configuration_conflict", "expected_policy_id");
+  const next = nextPolicy(current, target, change, principal, now);
+  if (content(next) === content(current)) throw new RuleChangeError("configuration_unchanged");
+  if (new TextEncoder().encode(content(next)).byteLength > POLICY_BYTES)
+    throw new RuleChangeError("configuration_too_large", "instructions");
+  const policySha256 = await checked(next);
+  if (!policySha256) throw new RuleChangeError("configuration_invalid");
+  const db = database.withSession("first-primary");
+  try {
+    await db.batch([policyStatement(db, next, current.id)]);
+  } catch {
+    await failedInsert(database, current, next);
+  }
+  // Who changed which policy and when; never the instructions or the model's settings.
+  console.log(
+    JSON.stringify({
+      event: "routing_policy_change",
+      operation: change.operation,
+      principal_id: principal.id,
+      policy_id: next.id,
+      previous_policy_id: current.id,
+    }),
+  );
+  return {
+    operation: change.operation,
+    policy_id: next.id,
+    previous_policy_id: current.id,
+    rolled_back_to: next.rolledBackTo,
+    policy_sha256: policySha256,
+    changed_by: principal.id,
+    changed_at: new Date(now).toISOString(),
+  };
+}

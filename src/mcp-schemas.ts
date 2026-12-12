@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "./outbound.ts";
+import { routingPolicyConfigSchema } from "./routing-policy.ts";
 import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
 import { routingFallbackSchema, routingRuleSchema } from "./routing.ts";
 import { LINE_NUMBER } from "./sms-ingest.ts";
@@ -57,6 +58,7 @@ export const mailInputSchema = v.strictObject(mailInputEntries);
 const { quote: _quote, ...forwardInputEntries } = mailInputEntries;
 /** A rule set id: the dispatch revision (ADR 0020). */
 const ruleSetId = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const policy = routingPolicyConfigSchema.entries;
 export const toolSchemas = {
   get_mail_health: v.strictObject({}),
   search_mail_semantic: v.strictObject({
@@ -213,6 +215,22 @@ export const toolSchemas = {
     ),
   }),
   import_routing_configuration: v.strictObject({}),
+  get_routing_policy: v.strictObject({ policy_id: v.optional(ruleSetId) }),
+  // Each field is the classifier policy validator's own schema.
+  update_routing_policy: v.strictObject({
+    expected_policy_id: ruleSetId,
+    enabled: v.optional(policy.enabled),
+    model: v.optional(policy.model),
+    instructions: v.optional(policy.instructions),
+    minimum_confidence: v.optional(policy.minimumConfidence),
+    max_calls_per_day: v.optional(policy.maxCallsPerDay),
+    allow_model_ignore: v.optional(policy.allowModelIgnore),
+    link_selection_enabled: v.optional(v.boolean()),
+  }),
+  rollback_routing_policy: v.strictObject({
+    expected_policy_id: ruleSetId,
+    to_policy_id: ruleSetId,
+  }),
   search_sms: v.strictObject({
     ...page,
     since: v.optional(v.pipe(v.string(), v.isoTimestamp())),
@@ -403,6 +421,40 @@ const importOutput = v.strictObject({
   imported_by: v.string(),
   imported_at: isoTime,
 });
+const policyEntry = v.strictObject({
+  id: v.pipe(count, v.minValue(1)),
+  created_at: isoTime,
+  created_by: v.string(),
+  operation: v.picklist(["import", "update", "rollback"]),
+  rolled_back_to: v.nullable(v.pipe(count, v.minValue(1))),
+});
+const policyChangeOutput = v.strictObject({
+  operation: v.picklist(["update", "rollback"]),
+  policy_id: v.pipe(count, v.minValue(1)),
+  previous_policy_id: v.pipe(count, v.minValue(1)),
+  rolled_back_to: v.nullable(v.pipe(count, v.minValue(1))),
+  policy_sha256: sha256,
+  changed_by: v.string(),
+  changed_at: isoTime,
+});
+const getPolicyOutput = v.strictObject({
+  status: v.picklist(["configured", "absent", "not_found", "unreadable", "unavailable"]),
+  policy: v.nullable(
+    v.strictObject({
+      ...policyEntry.entries,
+      enabled: v.boolean(),
+      provider: v.literal("anthropic"),
+      model: v.string(),
+      instructions: v.string(),
+      minimum_confidence: v.number(),
+      max_calls_per_day: count,
+      allow_model_ignore: v.boolean(),
+      link_selection_enabled: v.nullable(v.boolean()),
+      policy_sha256: sha256,
+    }),
+  ),
+  policies: v.nullable(v.array(policyEntry)),
+});
 const configurationLabel = v.picklist(["candidate_and_active", "candidate", "active", "other"]);
 const routingOutputs = {
   propose_routing_rule: ruleChangeOutput,
@@ -411,6 +463,9 @@ const routingOutputs = {
   rollback_routing_rules: ruleChangeOutput,
   update_routing_settings: ruleChangeOutput,
   import_routing_configuration: importOutput,
+  get_routing_policy: getPolicyOutput,
+  update_routing_policy: policyChangeOutput,
+  rollback_routing_policy: policyChangeOutput,
   list_routing_rules: v.strictObject({
     candidate: v.strictObject(ruleSetOutput),
     active: v.strictObject({

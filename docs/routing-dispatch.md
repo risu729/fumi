@@ -218,10 +218,11 @@ endpoint details and credentials outside Git.
 
 [ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moves this configuration into
 D1 tables (migration 0044). Implementation status on 2026-12-12: the tables, the
-readers, the one-time import and the rule tools below exist; the policy tools do not
-yet. Two details differ from the ADR's sketch: the import is the MCP tool alone (no
-`/api/admin/routing/import` route), and the destination's `offerFields` are rows of
-their own table rather than one column.
+readers, the one-time import, the rule tools below and the
+[policy tools](routing-policy.md#changing-the-policy-over-mcp) exist. Two details differ
+from the ADR's sketch: the import is the MCP tool alone (no `/api/admin/routing/import`
+route), and the destination's `offerFields` are rows of their own table rather than one
+column.
 
 - `routing_rule_sets` holds one row per revision: `id` is the revision, with
   `created_at`, `created_by`, `operation` (`import`, `propose`, `update`, `retire`,

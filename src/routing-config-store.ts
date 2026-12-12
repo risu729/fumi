@@ -459,6 +459,30 @@ export async function readPolicy(database: D1Database, id?: number): Promise<Sto
   };
 }
 
+/** The newest `limit` policies, newest first: who wrote each, when and how. */
+export async function listPolicies(database: D1Database, limit: number) {
+  const rows = await database
+    .withSession("first-primary")
+    .prepare(
+      "SELECT id,created_at,created_by,operation,rolled_back_to FROM routing_policies ORDER BY id DESC LIMIT ?",
+    )
+    .bind(limit)
+    .all<{
+      id: number;
+      created_at: number;
+      created_by: string;
+      operation: StoredPolicy["operation"];
+      rolled_back_to: number | null;
+    }>();
+  return rows.results.map((row) => ({
+    id: row.id,
+    created_at: new Date(row.created_at).toISOString(),
+    created_by: row.created_by,
+    operation: row.operation,
+    rolled_back_to: row.rolled_back_to,
+  }));
+}
+
 /** The policy in the R2 object's shape, so `routingPolicyConfigSchema` checks it and its
  * SHA-256 is a hash over the columns (ADR 0020). */
 export function policyJson(policy: StoredPolicy): string {

@@ -77,6 +77,35 @@ Completed decisions are reused only for the same source and MIME manifest.
 Concurrent policy revocation, source changes or lost leases invalidate the answer.
 Historical provenance is rejected before any provider request.
 
+## Changing the policy over MCP
+
+After the import, the policy is read and changed with MCP tools that take the same
+scopes as the rule tools (no new gate, per
+[ADR 0003](adr/0003-signed-notification-webhooks.md), Consequences):
+
+| Tool | Scopes | Does |
+| --- | --- | --- |
+| `get_routing_policy` | `mail:routing` | The newest policy (or `policy_id`) with all its fields and `policy_sha256` (the cache key), and the newest 20 policies (id, time, principal, operation, `rolled_back_to`) |
+| `update_routing_policy` | `mail:routing`, `mail:routing:write` | A new policy with the given fields replaced and the rest kept |
+| `rollback_routing_policy` | `mail:routing`, `mail:routing:write` | A new policy copied from `to_policy_id` |
+
+- A write takes `expected_policy_id`, the newest id the caller read, and inserts the
+  new row as id `expected + 1`. Another writer that came first makes the primary key
+  refuse the insert: `configuration_conflict`, nothing written.
+- The whole new policy is checked with the classifier's validator and the 64 KiB bound
+  before it is written. An input error returns `invalid_arguments` with the input path,
+  never the value; a policy over the bound returns `configuration_too_large`.
+- A write that changes nothing returns `configuration_unchanged`; an unknown rollback
+  target returns `policy_not_found`; before the import, `configuration_absent`.
+- When the insert fails, the tool reads the row at the id it tried to write: if it is
+  its own (same principal, time, operation and content, so the error came after the
+  commit) it reports success, otherwise `configuration_conflict` or
+  `configuration_unavailable`.
+- The next classification uses the new policy. A rollback to an earlier policy has
+  that policy's hash again, so classifications made under it are reused.
+- Each write logs `event: "routing_policy_change"` with the operation, principal and
+  the two policy ids; the instructions are never logged.
+
 ## Operator status and the notification gate
 
 Only an authenticated `mail:routing` operator can read classification status. The

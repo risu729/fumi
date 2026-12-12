@@ -63,6 +63,7 @@ export type RuleChangeCode =
   | "rule_match_invalid"
   | "rule_category_not_allowed"
   | "rule_set_not_found"
+  | "policy_not_found"
   | "configuration_unchanged"
   | "dispatch_uncertain";
 
