@@ -1208,7 +1208,8 @@ describe("durable routing dispatch in workerd", () => {
     ).toEqual({ state: "ignored", outcome: "leave" });
   });
   it("gives rules the authDomain of Cloudflare's verdict, read once, and holds mail whose original is unreadable", async () => {
-    const config: Artifact = artifact();
+    // An owner of every one of these mails: an unreadable original holds only the rules.
+    const config: Artifact = await withOwner(artifact());
     config.routing.configJson = JSON.stringify({
       ...(JSON.parse(config.routing.configJson) as object),
       rules: [
@@ -1247,7 +1248,8 @@ describe("durable routing dispatch in workerd", () => {
     });
     // No original stored at its key.
     const missing = await source(3);
-    const run = runtime({ "active-a": service().binding });
+    const owner = service("not_applicable");
+    const run = runtime({ owner: owner.binding, "active-a": service().binding });
     await repairRoutingDispatch(env, run);
     await advance();
     await repairRoutingDispatch(env, run);
@@ -1268,6 +1270,8 @@ describe("durable routing dispatch in workerd", () => {
       state: "held",
       failure_code: "auth_domain_unavailable",
     });
+    // The owner was offered all three before the rules needed authDomain.
+    expect(owner.requests).toHaveLength(3);
     expect(
       (
         await env.MAIL_CATALOG.prepare(

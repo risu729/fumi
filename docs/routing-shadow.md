@@ -204,8 +204,10 @@ rule match counts as `default_matches`. Under `not_evaluated`, `processing_faile
 counts mail whose `mime-v1` processing job failed without a complete current extraction
 (dispatch notifies it as a failure, never by a rule), `extraction_pending` other mail
 with no complete extraction of its current bytes yet, `auth_domain_unread` mail whose
-`authDomain` routing has not read yet (counted only when a rule names `authDomain`; it
-is read from `routing_auth_domains`, never from the original here), and
+`authDomain` is not stored yet (counted only when a rule names `authDomain`; it is read
+from `routing_auth_domains`, and each call reads and stores up to 50 missing ones from
+their originals, five at a time, since mail decided before such a rule is not routed
+again), and
 `invalid_metadata` or `evaluation_error` stored metadata the router refuses (dispatch
 holds such mail).
 Classifier outcomes come from `routing_classifications.result_json`, grouped by state,

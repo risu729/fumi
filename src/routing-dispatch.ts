@@ -1913,29 +1913,8 @@ async function routeOne(
   } else if (item.basis === "failed") fixed = FAILURE_RESOLUTION;
   else if (ownerFailed) fixed = OWNER_FAILURE_RESOLUTION;
   else {
-    let metadata = item.metadata;
-    // Read only when a rule names it; an SMS has none (ADR 0017 item 9).
-    if (config.router.readsAuthDomain && item.basis === "mime") {
-      try {
-        metadata = {
-          ...metadata,
-          authDomain: await routingAuthDomain(env, item.rawKey, item.rawSha256, now),
-        };
-      } catch (error) {
-        if (!(error instanceof AuthDomainUnavailableError)) throw error;
-        await job(
-          db,
-          item,
-          config.artifact.revision,
-          "held",
-          "auth_domain_unavailable",
-          now,
-          token,
-        );
-        return;
-      }
-    }
-    decision = config.router.evaluate(metadata, "live");
+    // Owners never read authDomain: it is added just before the rules decide, below.
+    decision = config.router.evaluate(item.metadata, "live");
     if (decision.status !== "shadow") {
       await job(db, item, config.artifact.revision, "held", "invalid_metadata", now, token);
       return;
@@ -2130,6 +2109,28 @@ async function routeOne(
       token,
     );
     return;
+  }
+  // A rule that names authDomain needs it (ADR 0017 item 9): read only now, after the
+  // owners, the cutoff and the destination checks, so an unreadable original holds only
+  // the rules' decision. An SMS has none.
+  if (!fixed && decision && config.router.readsAuthDomain && item.basis === "mime") {
+    try {
+      decision = config.router.evaluate(
+        {
+          ...item.metadata,
+          authDomain: await routingAuthDomain(env, item.rawKey, item.rawSha256, now),
+        },
+        "live",
+      );
+    } catch (error) {
+      if (!(error instanceof AuthDomainUnavailableError)) throw error;
+      await job(db, item, config.artifact.revision, "held", "auth_domain_unavailable", now, token);
+      return;
+    }
+    if (decision.status !== "shadow") {
+      await job(db, item, config.artifact.revision, "held", "invalid_metadata", now, token);
+      return;
+    }
   }
   let resolution: RoutingFallback | null = fixed;
   // Kept for the web client's list: with the job when the rule ends the routing, with
@@ -2563,9 +2564,8 @@ export async function dispatchRoutingSource(
 }
 
 /** The metadata the router reads for a live mail, or null when it is not a complete
- * current live mail that may notify (src/mail-push.ts). */
-/** A live mail's rule metadata, with `authDomain` read when `auth` is given (it then
- * throws `AuthDomainUnavailableError` when the original cannot be read). */
+ * current live mail that may notify (src/mail-push.ts). With `auth`, `authDomain` is read
+ * too, and `AuthDomainUnavailableError` is thrown when the original cannot be read. */
 export async function liveRoutingMetadata(
   db: Session,
   rawKey: string,

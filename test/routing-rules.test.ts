@@ -572,15 +572,49 @@ describe("routing_rule_usage", () => {
         ).bind(rawKey, sha, domain),
       ),
     );
+    // An original usage can read, decided before the rule existed: read and stored here.
+    const fillable = await source(day(0), "fillable");
+    const raw = [
+      "Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <me@example.net>; Sat, 12 Dec 2026 00:00:00 +0000",
+      "Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.com header.s=s1 header.b=AAAAAAAA; dmarc=pass header.from=example.com policy.dmarc=reject; spf=pass smtp.mailfrom=bounce@example.com",
+      "X-CF-SpamH-Score: 1",
+      "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com; s=s1; h=from:to:subject; bh=AAAA; b=AAAA",
+      "From: Example <no-reply@example.com>",
+      "To: me@example.net",
+      "Subject: Synthetic",
+      "",
+      "Body",
+      "",
+    ].join("\r\n");
+    const rawSha = await dispatchDigest(raw);
+    await env.MAIL_ARCHIVE.put(fillable.rawKey, raw, { sha256: rawSha });
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_sha256=? WHERE raw_key=?").bind(
+        rawSha,
+        fillable.rawKey,
+      ),
+      env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET raw_sha256=? WHERE raw_key=?").bind(
+        rawSha,
+        fillable.rawKey,
+      ),
+    ]);
     const report = await usage();
     expect(v.is(toolOutputSchemas.routing_rule_usage, report)).toBe(true);
     expect(report.evaluation).toMatchObject({
-      scanned: 4,
+      scanned: 5,
       default_matches: 1,
+      // No original to read for these two.
       not_evaluated: [{ reason: "auth_domain_unread", count: 2 }],
       unmatched_covers_window: false,
     });
-    expect(report.evaluation.rules).toMatchObject([{ rule_id: "synthetic-domain", matches: 1 }]);
+    expect(report.evaluation.rules).toMatchObject([{ rule_id: "synthetic-domain", matches: 2 }]);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT auth_domain FROM routing_auth_domains WHERE raw_key=? AND raw_sha256=?",
+      )
+        .bind(fillable.rawKey, rawSha)
+        .first(),
+    ).toEqual({ auth_domain: "example.com" });
   });
 
   it("evaluates the requested rule set, newest or older, on the same mail", async () => {

@@ -17,6 +17,7 @@ import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
 import { hasScope } from "./principal.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { liveRoutingMetadata } from "./routing-dispatch.ts";
+import { AuthDomainUnavailableError } from "./routing-auth.ts";
 import { signInLinkView, SIGN_IN_LINK_COLUMNS, SIGN_IN_LINK_JOIN } from "./sign-in-link-view.ts";
 import type { SignInLinkRow } from "./sign-in-link-view.ts";
 import type { ShadowRouter } from "./routing.ts";
@@ -167,8 +168,10 @@ async function routingGate(
       rawKey,
       config.router.readsAuthDomain ? env : undefined,
     );
-  } catch {
-    // The original cannot be read: routing holds the mail too, so it pushes.
+  } catch (error) {
+    // The original cannot be read: routing holds the mail too, so it pushes. Any other
+    // error fails the step, which is retried, as before.
+    if (!(error instanceof AuthDomainUnavailableError)) throw error;
     return { status: "push", rulePush: false };
   }
   if (!metadata) return { status: "push", rulePush: false };
