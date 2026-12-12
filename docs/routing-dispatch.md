@@ -218,10 +218,11 @@ endpoint details and credentials outside Git.
 
 [ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moves this configuration into
 D1 tables (migration 0044). Implementation status on 2026-12-12: the tables, the
-readers, the one-time import and the rule tools below exist; the policy tools do not
-yet. Two details differ from the ADR's sketch: the import is the MCP tool alone (no
-`/api/admin/routing/import` route), and the destination's `offerFields` are rows of
-their own table rather than one column.
+readers, the one-time import, the rule tools below and the
+[policy tools](routing-policy.md#changing-the-policy-over-mcp) exist. Two details differ
+from the ADR's sketch: the import is the MCP tool alone (no `/api/admin/routing/import`
+route), and the destination's `offerFields` are rows of their own table rather than one
+column.
 
 - `routing_rule_sets` holds one row per revision: `id` is the revision, with
   `created_at`, `created_by`, `operation` (`import`, `propose`, `update`, `retire`,
@@ -707,8 +708,9 @@ over "rules only" and "notify everything").
   classifier call and never notified: 7 of the 886 sample messages. A future
   destination that grants `text` could not project an HTML-only body until
   2026-12-12 ([HTML-only text](#html-only-text)); the live webhook destination grants no
-  fields. Held jobs come back about every 30 seconds, so HTML-only mail held as
-  `html_exceeds_bound` reads and converts its HTML (at most 512 KiB) on each pass;
+  fields. Held jobs are due again after 30 seconds and the scheduled pass (every five
+  minutes) retries them, so HTML-only mail held as `html_exceeds_bound` reads and
+  converts its HTML (at most 512 KiB) on each pass;
   none of the sample needed that.
   tayori answers 503 while Grok account A is active, because
   `TARGET_GROK_A_INBOX` is not set yet, and fumi gives up after its retries. The

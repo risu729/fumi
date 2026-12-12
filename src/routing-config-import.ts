@@ -191,6 +191,8 @@ async function planPolicy(env: ImportEnvironment, principal: MailPrincipal, now:
     allowModelIgnore: config.allowModelIgnore,
     linkSelectionEnabled: config.linkSelection?.enabled ?? null,
   };
+  // D1 would store an unpaired surrogate as U+FFFD: another policy under another hash.
+  if (!policy.instructions.isWellFormed()) throw new ImportError("import_mismatch");
   const text = policyJson(policy);
   // The reader refuses a row whose text is over the bound, which would hold the classifier.
   if (new TextEncoder().encode(text).byteLength > POLICY_BYTES)

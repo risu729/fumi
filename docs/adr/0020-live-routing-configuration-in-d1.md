@@ -5,8 +5,10 @@ Status: accepted by the owner on 2026-12-12. Decision 3 is implemented
 [ADR 0015](0015-name-owners-once-and-trust-their-manifests.md)). Decision 1 and the
 import of step 2 are implemented
 ([fumi#434](https://github.com/risu729/fumi/pull/434)), and the rule tools of decision
-2 ([changing rules over MCP](../routing-dispatch.md#changing-rules-over-mcp)); the
-policy tools, step 3 and decision 4 are not yet. The owner's decisions:
+2 ([changing rules over MCP](../routing-dispatch.md#changing-rules-over-mcp)) and its
+policy tools
+([changing the policy over MCP](../routing-policy.md#changing-the-policy-over-mcp));
+the production import, step 3 and decision 4 are not yet. The owner's decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live dispatch
   configuration as a new revision and activate it, instead of the candidate (shadow)

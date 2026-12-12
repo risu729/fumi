@@ -281,9 +281,12 @@ establish production delivery.
       ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md); replaces the
       candidate-only tools). See
       [changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp).
-- [ ] Read and change the classifier policy over MCP (`get_routing_policy`,
-      `update_routing_policy`, `rollback_routing_policy`), then import the R2 objects
-      into D1 and remove the R2 fallback and the candidate (ADR 0020 steps 2 and 3).
+- [x] Read and change the classifier policy over MCP (`get_routing_policy`,
+      `update_routing_policy`, `rollback_routing_policy`) as new D1 policies with
+      `expected_policy_id`. See
+      [changing the policy over MCP](routing-policy.md#changing-the-policy-over-mcp).
+- [ ] Import the R2 objects into D1 in production, then remove the R2 fallback and the
+      candidate (ADR 0020 steps 2 and 3).
 
 ## Phase 2C: outbound email through MCP
 
