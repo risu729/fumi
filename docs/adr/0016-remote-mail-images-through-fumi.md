@@ -12,6 +12,9 @@ the owner. Implemented. Amends
 [ADR 0013](0013-web-client-server-rendering-and-libraries.md), which removed remote
 image sources. Amended by [ADR 0018](0018-show-bimi-logos-verified-by-fumi.md) on
 2026-12-12: the link fetcher gains a BIMI fetch policy and sends a `User-Agent` for it.
+Amended by [ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) on 2026-12-12:
+the route cleans once per opening, live mail's images are fetched at receipt and served
+from R2, and spam shows remote images only after the owner presses a button.
 
 Date: 2026-12-11
 
