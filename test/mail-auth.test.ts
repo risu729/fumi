@@ -146,7 +146,11 @@ describe("Cloudflare authentication results", () => {
       by: "mx.cloudflare.net",
       found: true,
       results: [
-        { method: "dkim", result: "pass", properties: { "header.d": "example.com" } },
+        {
+          method: "dkim",
+          result: "pass",
+          properties: { "header.d": "example.com", "header.i": "example.com" },
+        },
         { method: "dmarc", result: "fail", properties: { "policy.dmarc": "quarantine" } },
         { method: "spf", result: "pass", properties: { "smtp.mailfrom": "example.org" } },
       ],

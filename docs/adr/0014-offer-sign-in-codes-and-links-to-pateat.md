@@ -22,8 +22,9 @@ retries no longer holds the mail silently; it is a failure and is notified. Amen
 2026-12-11 by agents (not confirmed by the owner): a stricter sign-in link rule, and
 sign-in offers only for fresh mail with a recorded decline. Amended on 2026-12-12 by
 [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md): routing rules read
-Cloudflare's DMARC result, by position, as the `authDomain` input; offers keep fumi's
-own DKIM check.
+Cloudflare's DMARC result, by position, as the `authDomain` input. Amended on
+2026-12-12 by the owner: fumi's own DKIM check is gone, and `authenticatedDomain` and
+sign-in links read Cloudflare's verdict too (see the last amendment).
 
 Date: 2026-12-11
 
@@ -99,7 +100,8 @@ Date: 2026-12-11
    `l=`), and uses `rsa-sha256` or `ed25519-sha256`. Keys come from DNS over HTTPS and
    are cached. Only live mail with exactly one From mailbox qualifies. Anything else,
    SMS included, gives `null`. Cloudflare's `Authentication-Results` and SPF are not
-   used.
+   used. (Replaced on 2026-12-12: see the amendment "Cloudflare's verdict replaces
+   fumi's own DKIM check".)
 8. **When an owner granted `signIn` is offered.** Only when `signIn` has a code or a
    link, so Pateat sees only code and sign-in mail. Links are included only when
    `authenticatedDomain` is not `null`. A source that already has an outbox row for the
@@ -308,3 +310,38 @@ Measured over 300 live mails of 2026-11-11 to 2026-12-11 with sign-in wording in
 subject: 14 had a link with a sign-in label, none of which an exclusion or cross-device
 word refused; the other links were labelled "this wasn't me", "reset your password",
 "reactivate your account" or "remove", or only with the URL (one sender, 3 mails).
+
+## Amendment 2026-12-12: Cloudflare's verdict replaces fumi's own DKIM check (owner)
+
+The owner asked to drop fumi's own DKIM verification (2026-12-12 04:11 UTC: "fumi 自身の
+DKIM 検証も外していいのでは？厳しいのはいいけどここまでいらないでしょ"), said Google's
+ARC may be trusted (04:19 UTC: "googleは信頼していい気がする"), and, offered
+"Cloudflare's verdict only" or "Cloudflare's verdict, plus a check of the signature's
+tags for links", chose the second (04:44 UTC). Decision 7 now reads:
+
+- **`authenticatedDomain`** is the From domain when Cloudflare's
+  `Authentication-Results`, read by position as the web client reads it, holds exactly
+  one `dmarc` result for that domain and it is `pass` with an aligned `dkim=pass` or
+  `spf=pass` (the same domain, a parent or a child), or `pass` for mail Gmail forwarded
+  whose ARC set below Cloudflare's was sealed by `google.com`, or `none` with a
+  `dkim=pass` by the From domain or a parent of it. The header must still have exactly
+  one `From` field with one mailbox. Details: [sender authentication](../dkim.md).
+- **Sign-in links** (to owners and on the web client's list) need, besides the domain,
+  an aligned `dkim=pass`, a Cloudflare field that does not end its run of fields, and
+  tags on every passing aligned signature that sign `from` and `to`, list each listed
+  name at least as many times as the header has it, and have no `l=`. fumi checks no
+  signature and looks up no key: Cloudflare did.
+
+The alternative this ADR first rejected ("Read Cloudflare's `Authentication-Results`")
+is answered as follows. A sender's own field cannot replace Cloudflare's, because the
+field is taken by position and two `dmarc` results read nothing; the check fails closed
+when Cloudflare's block is missing; a pass resting on ARC is accepted only from Google,
+as the owner chose; and whether `To` was signed comes from the tags of the signatures
+Cloudflare reported as passing.
+
+Consequences, measured over 2,638 live mails of 2026-11-11 to 2026-12-11: 56 mails that
+pass DMARC by SPF alone and 29 signed by a subdomain of the From domain now get a
+domain, as do 95 whose signature leaves `To` unsigned or has `l=` (without a list link).
+Owners `pateat` and `kogane-login-notice`, which request the field, see these. The
+Worker no longer looks up DKIM keys (no DNS over HTTPS on the dispatch path, no 5-second
+timeout), and a sign-in link row is no longer written "pending" when a lookup fails.

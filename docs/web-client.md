@@ -141,8 +141,8 @@ A row, as the server function returns it:
   has `signIn` instead: up to three `candidates` (`url`, `host`, `label` `sign_in` or
   `neutral`, warning `words`, `offered`), the `crossDevice` word, the verified `domain`
   or null, `addressed` (false when the mail's To does not hold the address it was
-  delivered to), `checked` (false when fumi could not finish the DKIM check),
-  `expiresAt`, `stated` and `expired`.
+  delivered to), `checked` (false only for a row fumi's former DKIM check left
+  unfinished, before 2026-12-12), `expiresAt`, `stated` and `expired`.
 - **Sign-in link on a row** (`SignInLinkLine` in `web/sign-in-link.tsx`). A line of its
   own under the row's text, so neither the subject nor the preview loses width: the
   verified sender domain with a shield on the left, and on the right an Open link
@@ -888,12 +888,13 @@ offered both (15:19 UTC: "cloudflare信じたらいいんじゃないの"), and 
 in the MCP read results (15:33 UTC). No field is stored: `readMailAuth`
 (`src/mail-auth.ts`) reads the first 64 KiB of the original when the sender details or
 `read_email` (`full` and `metadata`, as `authentication`, beside the receipt's
-`envelope_from`) are read. It is shown, never trusted: no routing or owner decision
-reads it ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) rejected it as
-a gate, and [fumi's own DKIM check](dkim.md) serves owners). Planned, not implemented:
-[ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) has the BIMI check read the
-same field on arrival to decide whether a sender's logo shows; routing and owners still
-do not read it.
+`envelope_from`) are read. Since 2026-12-12 the same field, read the same way, also
+gives owners' `authenticatedDomain` and the list's sign-in links
+([sender authentication](dkim.md),
+[ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) amendment of
+2026-12-12), in place of fumi's own DKIM check; routing rules do not read it yet.
+Planned, not implemented: [ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) has
+the BIMI check read the same field on arrival to decide whether a sender's logo shows.
 
 - **Which field.** Cloudflare does not remove an `Authentication-Results` field a sender
   wrote, so the field is taken by position and fails closed: the original's first field
@@ -913,10 +914,11 @@ do not read it.
 - **What is kept.** The value is read as RFC 8601: folded lines joined, comments
   (nested, with `;` and `=` inside) dropped, quoted values unquoted. Only the `dkim`,
   `spf`, `dmarc` and `arc` results are kept, at most 16, each with its result word and
-  only these properties as lowercased domains: `header.d` (DKIM), the domain of
-  `smtp.mailfrom` and `smtp.helo` (SPF), `header.from` and `policy.dmarc` (DMARC). No
-  signature, selector or address is kept. The details leave out an SPF result of the
-  HELO name beside one of the envelope sender.
+  only these properties as lowercased domains: `header.d` and the domain of `header.i`
+  (DKIM; Cloudflare sometimes writes only `header.i`, and the details then show it), the
+  domain of `smtp.mailfrom` and `smtp.helo` (SPF), `header.from` and `policy.dmarc`
+  (DMARC). No signature, selector or address is kept. The details leave out an SPF
+  result of the HELO name beside one of the envelope sender.
 - **The sending server.** Once the field is found, Cloudflare's own `Received` (the
   first field) gives `server`. Live mail has it as
   `from <helo> (<address>) by cloudflare-email.net (cloudflare) id …` (seen on six live
