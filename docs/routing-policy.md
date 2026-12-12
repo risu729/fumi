@@ -90,9 +90,12 @@ decision (`routing_dispatch_jobs.spam`, [outcomes](routing-dispatch.md#outcomes)
 closed `ignore`, the `leave` while the switch is off, a low-confidence answer
 (`model_uncertain`, `leave`) and an urgent one (`notify`). An SMS is never closed by it.
 `allowSpamIgnore` starts off: the owner's policy gets its spam paragraph, and the switch
-is turned on, only after a Message Batches run of the prompt over the period's live
-mail lists every spam answer for the owner (decision 7). A wrongly closed mail is
-reopened with `set_mail_state`.
+is turned on, only after a Message Batches run of the prompt over the period's live mail
+lists every spam answer for the owner (decision 7). A wrongly closed mail is reopened
+with `set_mail_state`. The code is offered on every call from migration 0054 on, before
+that paragraph exists: the model then picks it on its name alone, and such mail is left
+(or notified when urgent) with the flag, never closed while the switch is off. The flag
+is stored with the decision; `read_email`, the web client and search do not show it yet.
 
 Input is complete UTF-8 plain text of at most 24 KiB, verified against its stored
 SHA-256. Mail without a text/plain part uses the text of its stored HTML part instead
@@ -151,15 +154,15 @@ note costs no extra tokens:
   `Sender notes for this email:` (or `SMS:`), in policy order. Mail content never enters
   the system prompt.
 - `ignore` lists up to 8 reason codes (lowercase letters, digits and `_`, none of the
-  five built-in ones and none starting with `note_`). An `authDomain` value is ASCII
-  (lowercase punycode for an internationalized domain), as `authDomain` is. The output
-  schema of a call offers the built-in codes plus the codes of the matched `authDomain`
-  notes, so the model cannot answer with another sender's code. Only an `authDomain`
-  note may list codes, because From and To can be forged: a mail can close itself only
-  when it is authenticated as the noted domain, and an SMS, which has no `authDomain`,
-  is never closed by the classifier (item 12). A note trusts everyone who can send
-  authenticated mail from its domain, so it should name a sender's own domain, not a
-  shared mail provider's.
+  six built-in ones, `spam` included, and none starting with `note_`). An `authDomain`
+  value is ASCII (lowercase punycode for an internationalized domain), as `authDomain`
+  is. The output schema of a call offers the built-in codes plus the codes of the
+  matched `authDomain` notes, so the model cannot answer with another sender's code.
+  Only an `authDomain` note may list codes, because From and To can be forged: a mail
+  can close itself only when it is authenticated as the noted domain, and an SMS, which
+  has no `authDomain`, is never closed by the classifier (item 12). A note trusts
+  everyone who can send authenticated mail from its domain, so it should name a sender's
+  own domain, not a shared mail provider's.
 - An `ignore` answer the model marks `urgent` is never closed.
 - The original of every mail that reaches the classifier is read for its sender
   signals, through the same cache as rules (`routing_auth_domains`). Once any note
@@ -168,7 +171,8 @@ note costs no extra tokens:
 - A closing `ignore` is stored in the job as outcome `ignore` with
   `model_note_<reason>`; routing writes `done` with actor `model` and the note
   `sender note <id>` (see [mail state](mail-state.md#routing-closes-mail)).
-- With `allowModelIgnore` off, every `ignore` answer is `leave`, so notes can be tried
+- With `allowModelIgnore` off, every `ignore` answer but a spam answer under
+  `allowSpamIgnore` is `leave`, so notes can be tried
   and the answers compared before the classifier closes anything (the rules page's
   evaluation step). The policy imported on 2026-12-12 has it on, when it had no effect:
   turn it off before adding the first note that lists codes, until that evaluation.

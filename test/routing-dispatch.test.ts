@@ -1323,6 +1323,26 @@ describe("durable routing dispatch in workerd", () => {
       { raw_key: sources[2]!.rawKey, actor: "model", note: "spam" },
       { raw_key: sources[7]!.rawKey, actor: "owner:synthetic-owner", note: null },
     ]);
+    // A later pass that finds the sent notification or the handled owner lane writes the
+    // flag from it, even when the pass that decided lost it.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_jobs SET state='waiting',spam=NULL,next_attempt_at=0,lease_until=0 WHERE raw_key IN (?,?)",
+    )
+      .bind(sources[4]!.rawKey, sources[7]!.rawKey)
+      .run();
+    await repairRoutingDispatch(env, run);
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT failure_code,outcome,spam FROM routing_dispatch_jobs WHERE raw_key IN (?,?) ORDER BY raw_key",
+        )
+          .bind(sources[4]!.rawKey, sources[7]!.rawKey)
+          .all()
+      ).results,
+    ).toEqual([
+      { failure_code: "prior_routing_outcome", outcome: "notify", spam: 1 },
+      { failure_code: "prior_routing_outcome", outcome: null, spam: 0 },
+    ]);
   });
   it("closes an SMS that an ignore rule matched as kind sms", async () => {
     const config = artifact();

@@ -1908,12 +1908,13 @@ async function routeOne(
     throw new Error("Routing outcomes unavailable");
   const sentAction = sentRows.results[0] as { payload_json: string } | undefined;
   const actionSent = !!sentAction;
+  const sentEvidence = sentAction
+    ? (JSON.parse(sentAction.payload_json) as { classification?: { evidenceCode?: string } })
+        .classification?.evidenceCode
+    : undefined;
   // An owner failure notification that was sent keeps retrying as one, like the failure
   // notification of ADR 0007, whatever the owner lanes say now.
-  const failureSent =
-    !!sentAction &&
-    (JSON.parse(sentAction.payload_json) as { classification?: { evidenceCode?: string } })
-      .classification?.evidenceCode === OWNER_FAILURE_RESOLUTION.evidenceCode;
+  const failureSent = sentEvidence === OWNER_FAILURE_RESOLUTION.evidenceCode;
   const prior = priorRows.results[0] as { state: string; lane: string } | undefined;
   // An owner that failed is notified once, Kogane included (owner, 2026-12-11 04:38 UTC,
   // ADR 0014); before that, its rejection, exhaustion and unknown results held the source.
@@ -1940,8 +1941,10 @@ async function routeOne(
       // An owner whose handled answer came after the attempt (a receipt or a lookup).
       prior.state === "handled" && prior.lane.startsWith("owner:") ? prior.lane : null,
       null,
-      // The decision that sent the notification set the flag.
-      "keep",
+      // A sent notification is spam only as the classifier's urgent spam answer (a spam
+      // rule never notifies); an action lane not sent yet keeps the flag its decision
+      // wrote; otherwise the default: an owner's decision, or none yet.
+      actionSent ? sentEvidence === SPAM_EVIDENCE : prior.lane === "action" ? "keep" : undefined,
     );
     return;
   }
@@ -2521,7 +2524,7 @@ export async function repairRoutingDispatch(
           VALUES(?,?,?,?,'held','invalid_source','unknown',?,?) ON CONFLICT(raw_key) DO UPDATE SET
           source_sha256=excluded.source_sha256,extraction_updated_at=excluded.extraction_updated_at,
           revision=excluded.revision,state='held',failure_code='invalid_source',rule_id=NULL,outcome='unknown',
-          next_attempt_at=excluded.next_attempt_at,updated_at=excluded.updated_at
+          spam=NULL,next_attempt_at=excluded.next_attempt_at,updated_at=excluded.updated_at
           WHERE routing_dispatch_jobs.lease_until<=?`)
         .bind(
           row.raw_key,
