@@ -3,28 +3,43 @@
  * in it (owner, 2026-12-12 04:43 UTC). Mail written for a fixed width (a 600 px
  * newsletter table, two 292 px columns) cannot be reflowed safely, so the frame's
  * document is scaled down until it fits, as mail apps do. A line that only stays long
- * because the mail keeps it from wrapping (`white-space: pre` or `nowrap`) is let wrap
- * first, so its text is not made smaller than it need be.
+ * because the mail keeps it from wrapping (`white-space: pre` or `nowrap`), or because
+ * of one very long word, is let wrap first, so its text is not made smaller than it
+ * need be.
  */
 
 /**
- * Lets an element wrap whose text the mail keeps on one line and that is wider than the
- * frame, `width` px: its `text-wrap-mode` becomes `wrap` (spaces and line breaks the
- * mail keeps stay kept: `pre` becomes `pre-wrap`). Measured as the mail is laid out
- * unscaled, so it is called once, when the mail has loaded, before `fitWidth`.
+ * Lets an element wrap that is wider than the frame, `width` px, because of its text:
+ * text the mail keeps on one line gets `text-wrap-mode: wrap` (spaces and line breaks
+ * the mail keeps stay kept: `pre` becomes `pre-wrap`), and a word too long for a line
+ * (a 440-character token in a table cell, which widened one mail to 4,100 px) gets
+ * `word-break: break-word`, which breaks only such words. Measured as the mail is laid
+ * out unscaled, so it is called once, when the mail has loaded, before `fitWidth`.
  */
 export function wrapLongLines(document: Document, width: number): void {
   const view = document.defaultView;
   if (!view || !document.body || width <= 0) return;
   // All read before any is written, so one change does not move what is measured next.
-  const long: HTMLElement[] = [];
+  const kept: HTMLElement[] = [];
+  const words: HTMLElement[] = [];
   for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
-    if (view.getComputedStyle(element).getPropertyValue("text-wrap-mode") !== "nowrap") continue;
-    if (Math.max(element.getBoundingClientRect().width, element.scrollWidth) > width)
-      long.push(element);
+    if (Math.max(element.getBoundingClientRect().width, element.scrollWidth) <= width) continue;
+    if (view.getComputedStyle(element).getPropertyValue("text-wrap-mode") === "nowrap")
+      kept.push(element);
+    if (
+      [...element.childNodes].some(
+        (node) => node.nodeType === node.TEXT_NODE && LONG_WORD.test(node.textContent ?? ""),
+      )
+    )
+      words.push(element);
   }
-  for (const element of long) element.style.setProperty("text-wrap-mode", "wrap", "important");
+  for (const element of kept) element.style.setProperty("text-wrap-mode", "wrap", "important");
+  // `overflow-wrap: anywhere` did not narrow that cell in Chromium; this does.
+  for (const element of words) element.style.setProperty("word-break", "break-word", "important");
 }
+
+/** A run of 30 or more characters with no space to break at. */
+const LONG_WORD = /\S{30}/;
 
 /** The properties `fitWidth` set on an element, so that it clears only its own. */
 const set = new WeakMap<HTMLElement, Set<string>>();
