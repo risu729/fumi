@@ -287,6 +287,48 @@ describe("bounded MIME extraction in workerd", () => {
     );
   });
 
+  it("reads an ISO-2022-JP escape that another escape follows without U+FFFD", async () => {
+    // Senders that switch to ASCII and straight back to JIS X 0208 between two kanji
+    // (ESC ( B ESC $ B), in a quoted-printable HTML part and a 7bit text part, which also
+    // has an empty JIS X 0208 run. The Encoding Standard's decoder alone reads U+FFFD.
+    const input = await source(
+      [
+        "Subject: Synthetic escapes",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/alternative; boundary="escapes"',
+        "",
+        "--escapes",
+        "Content-Type: text/plain; charset=iso-2022-jp",
+        "Content-Transfer-Encoding: 7bit",
+        "",
+        "\x1b$B9g\x1b(B\x1b$B@.\x1b(B a\x1b$B\x1b(Bb",
+        "--escapes",
+        "Content-Type: text/html; charset=ISO-2022-JP",
+        "Content-Transfer-Encoding: quoted-printable",
+        "",
+        "<p>=1B$B9g=1B(B=1B$B@.$N=1B(B</p>",
+        "--escapes--",
+        "",
+      ].join("\r\n"),
+    );
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    const stored = await row(input.key);
+    const text = await (await env.MAIL_ARCHIVE.get(stored!.body_text_key!))!.text();
+    const html = await (await env.MAIL_ARCHIVE.get(stored!.body_html_key!))!.text();
+    expect(text).toContain("合成 ab");
+    expect(html).toContain("<p>合成の</p>");
+    expect(text + html).not.toContain("\ufffd");
+    // A part beyond the text budget is kept as sent, escape pairs included.
+    const line = "\x1b$B9g\x1b(B\x1b$B@.\x1b(B\r\n";
+    const large = await source(
+      `Subject: Synthetic large escapes\r\nContent-Type: text/plain; charset=iso-2022-jp\r\n\r\n${line.repeat(MIME_LIMITS.decodedBodyBytes / line.length + 1)}`,
+    );
+    expect(await process(large)).toEqual({ status: "complete", attachmentCount: 1 });
+    const [part] = await textParts(large.key);
+    const kept = new TextDecoder("latin1").decode(await storedBytes(part!.key));
+    expect(kept.startsWith(line.repeat(2))).toBe(true);
+  });
+
   it("keeps a body larger than the D1 row limit exclusively in R2", async () => {
     const input = await source(`Subject: Synthetic large body\r\n\r\n${"a".repeat(1_100_000)}`);
     expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });

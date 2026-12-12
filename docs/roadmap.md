@@ -486,14 +486,14 @@ is Android and verification codes arrive by Web Push.
       notification") at 07:57 UTC ("1-3 done"), and the app installed at 07:58 UTC
       ("installed"). The catalog then held one subscription, stored at 07:57 UTC, on
       `fcm.googleapis.com`. This is the first delivery through Chrome's push service.
-- [ ] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
+- [x] A, read: the live mail list, search, the mail page `/m/<id>`, mail HTML cleaned on
       the Worker and shown in a script-free sandboxed frame with remote content blocked,
       the inline image route, the hostile-corpus test, legacy charset decoding,
       attachment download, attachment previews shown when the mail opens (images, and
       PDFs drawn in the page by PDF.js, owner, 2026-12-11 15:16 UTC), hit targets of at
       least 44 px, and the mail frame's background following the app's light or dark
       scheme (owner, 2026-12-11 15:10 UTC). Server functions require the headers ADR
-      0013 lists. One PR per part; done so far: the live mail list with the verification
+      0013 lists. One PR per part, all done: the live mail list with the verification
       code and its copy button on each row
       ([web client: mail list](web-client.md#mail-list)), and the mail page with the
       body as text and the attachments' names
@@ -508,7 +508,9 @@ is Android and verification codes arrive by Web Push.
       shown as tiles on the mail page with hit targets of at least 44 px, PDF
       attachments drawn there by PDF.js, and legacy charsets, which the MIME extraction
       already decodes to UTF-8 ([web client: mail page](web-client.md#mail-page),
-      checked for ISO-2022-JP, Shift_JIS and EUC-JP).
+      checked for ISO-2022-JP, Shift_JIS and EUC-JP), with ISO-2022-JP escape pairs
+      that the Encoding Standard reads as U+FFFD read as mail clients do
+      ([MIME extraction](mime-extraction.md#iso-2022-jp-escape-pairs)).
 - [x] B, outcome: each row's dispatch outcome and deciding rule, and the "not notified",
       date range and To address filters, read under `mail:read` without giving the
       browser `mail:routing`. The outcomes mean something only after the private policy

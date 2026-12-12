@@ -19,6 +19,7 @@ function mime(
   subject = SUBJECT,
   body = "確認コード: 482913\r\n有効期限は1分です。",
   contentType = "text/plain",
+  charset = "utf-8",
 ) {
   return new TextEncoder().encode(
     [
@@ -27,7 +28,7 @@ function mime(
       "Message-ID: <synthetic-otp@example.invalid>",
       `Subject: =?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(subject)))}?=`,
       "MIME-Version: 1.0",
-      `Content-Type: ${contentType}; charset=utf-8`,
+      `Content-Type: ${contentType}; charset=${charset}`,
       "Content-Transfer-Encoding: 8bit",
       "",
       body,
@@ -209,6 +210,15 @@ describe("exclusive owner offer from the email handler (ADR 0012)", () => {
     // The same text the Workflow builds from the stored HTML part.
     expect(target.requests[0]!.input["text"]).toBe(htmlToText(html));
     expect(target.requests[0]!.input["text"]).toBe("確認コード: 482913\n\n有効期限は1分です。");
+  });
+
+  it("offers ISO-2022-JP text with an escape that another escape follows as the extraction reads it", async () => {
+    const target = owner(async () => "handled");
+    // 確認 in JIS X 0208, with a switch to ASCII and straight back between the two kanji.
+    const body = "\x1b$B3N\x1b(B\x1b$BG'\x1b(B: 482913";
+    await run(mime(SUBJECT, body, "text/plain", "iso-2022-jp"), target.service);
+    expect(target.requests).toHaveLength(1);
+    expect(target.requests[0]!.input["text"]).toBe("確認: 482913\n");
   });
 
   it("leaves HTML-only mail whose text is over the bound to the Workflow", async () => {

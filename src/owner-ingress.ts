@@ -1,6 +1,7 @@
 // Exclusive owner offers from the email handler (ADR 0012). Mail content stays untrusted
 // data: it is matched by the adopted CEL rules and passed only as granted fields.
 import PostalMime from "postal-mime";
+import { readEscapePairs } from "./iso-2022-jp.ts";
 import { indexArchiveSource } from "./reconcile.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import {
@@ -86,16 +87,20 @@ export async function prepareOwnerOffer(
     return { status: "skipped", reason: "invalid_mime" };
   let mail: Awaited<ReturnType<typeof PostalMime.parse>>;
   try {
-    mail = await PostalMime.parse(bytes, {
-      attachmentEncoding: "arraybuffer",
-      forceRfc822Attachments: true,
-      rfc822Attachments: true,
-      maxRfc822NestingDepth: 0,
-      maxForwardedAddresses: 64,
-      maxNestingDepth: INGRESS_OWNER_LIMITS.nestingDepth,
-      maxHeadersSize: INGRESS_OWNER_LIMITS.headersBytes,
-      maxPartCount: INGRESS_OWNER_LIMITS.partCount,
-    });
+    // Decoded as the extraction decodes it, so the offer holds the same text.
+    const parser = readEscapePairs(
+      new PostalMime({
+        attachmentEncoding: "arraybuffer",
+        forceRfc822Attachments: true,
+        rfc822Attachments: true,
+        maxRfc822NestingDepth: 0,
+        maxForwardedAddresses: 64,
+        maxNestingDepth: INGRESS_OWNER_LIMITS.nestingDepth,
+        maxHeadersSize: INGRESS_OWNER_LIMITS.headersBytes,
+        maxPartCount: INGRESS_OWNER_LIMITS.partCount,
+      }),
+    );
+    mail = await parser.parse(bytes);
   } catch {
     return { status: "skipped", reason: "invalid_mime" };
   }
