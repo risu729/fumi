@@ -1739,6 +1739,19 @@ async function visit(size, colorScheme) {
 <div style="display:none;width:640px">Hidden</div><img src="${dot}" width="700" height="1" alt=""></body></html>`,
     },
   ]);
+  // A cap wider than the column leaves it fixed: still a 600 px layout.
+  const wideCapId = `synthetic-wide-cap-${name}`;
+  const wideCapKey = await insertMail(wideCapId, start - 405 * 86_400_000, [
+    "Sample Notices",
+    "notice@example.invalid",
+    "Wide cap",
+    "",
+    undefined,
+    {
+      html: `<!DOCTYPE html><html><body>
+<div style="max-width:800px"><table width="100%"><tr><td width="600">This column is fixed under a wider cap.</td></tr></table></div></body></html>`,
+    },
+  ]);
   const reflowed = async (id, text) => {
     await page.goto(`${access.origin}/m/mail_${id}`);
     await page.frameLocator("iframe").getByText(text).waitFor();
@@ -1759,8 +1772,10 @@ async function visit(size, colorScheme) {
     { zoom: 1, layout: "" },
     name,
   );
+  const wideCap = await reflowed(wideCapId, "This column is fixed");
+  assert.equal(wideCap.layout, name.startsWith("phone") ? "600px" : "", name);
   await catalog.batch(
-    [responsiveKey, cappedKey].flatMap((key) => [
+    [responsiveKey, cappedKey, wideCapKey].flatMap((key) => [
       catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(key),
       catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(key),
     ]),

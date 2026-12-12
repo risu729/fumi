@@ -91,8 +91,9 @@ function respondsToFrame(document: Document): boolean {
  * its own `style`, or 0 when none does. Mail written to reflow has none: one with a
  * query on the width that the frame matches (its phone layout), and a width that its
  * own style makes fluid (`width: 100%`, `auto`), or that it or a box around it caps
- * with a `max-width` no wider (or in %), does not count. Images do not count either (the frame's style already
- * fits each to its box), and wider than 800 px is taken for a page-wide box.
+ * with a `max-width` no wider (or in %), does not count. Images do not count either
+ * (the frame's style already fits each to its box), and wider than 800 px is taken for
+ * a page-wide box.
  */
 export function designWidth(document: Document): number {
   const view = document.defaultView;
