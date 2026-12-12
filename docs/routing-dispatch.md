@@ -63,7 +63,9 @@ the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it
   offer then needs the live `archive_sources` row (`email_routing`, `notify_events=1`,
   original present) holding the SHA-256 of the decoded bytes; its `receipt_snapshot`
   supplies the trusted envelope.
-- **Payload.** `text` is the decoded text part when it fits 16 KiB. When an owner's
+- **Payload.** `text` is the decoded text part when it fits 16 KiB, or for mail
+  without a text part the text of its HTML part, as in
+  [HTML-only text](#html-only-text). When an owner's
   grant needs text or an envelope that is not available, neither it nor a later owner
   is offered at ingress: an incomplete body under the shared operation ID could be
   refused for good. The outbox row records `manifest_key` `ingress-owner-v1` and
@@ -561,8 +563,8 @@ over "rules only" and "notify everything").
   over moving the cutoff.
 - **Known limits.** Messages whose text part is over 24 KiB are held without a
   classifier call and never notified: 7 of the 886 sample messages. A future
-  destination that grants `text` cannot project an HTML-only body, because
-  `projectedInput` reads only the text part; the live webhook destination grants no
+  destination that grants `text` could not project an HTML-only body until
+  2026-12-12 ([HTML-only text](#html-only-text)); the live webhook destination grants no
   fields. Held jobs come back about every 30 seconds, so HTML-only mail held as
   `html_exceeds_bound` reads and converts its HTML (at most 512 KiB) on each pass;
   none of the sample needed that.
@@ -710,8 +712,9 @@ owner failure to the agent; the agent chose the owner failure, because a decline
 the source to the ordinary rules, where a static `ignore` rule (such as one for the
 owner's own notices) would drop it without a word.
 
-- **What counts.** Mail with no text part (an HTML-only message included) or a text part
-  over 16 KiB; a stored text part that is missing (R2 has no object) or not UTF-8, whose
+- **What counts.** Mail with neither a text nor an HTML part, a text part over 16 KiB,
+  or an HTML part whose text is over 16 KiB or whose stored part is over 512 KiB; a
+  stored text or HTML part that is missing (R2 has no object) or not UTF-8, whose
   MIME manifest is missing, over 128 KiB, not UTF-8, not JSON or about another source,
   or whose length or SHA-256 differs from that manifest. Derivatives are written before
   the extraction row and never change, so none of these changes on a later pass of the
@@ -724,10 +727,7 @@ owner's own notices) would drop it without a word.
   source, so mail received before the cutoff, or a configuration with no destination,
   notifies nothing. A later owner of the same source is not offered it either, as after
   any owner failure. The row is settled like any `dead` row: later passes, a new
-  extraction included, neither offer the owner nor notify again. A newly adopted owner
-  granted `text` therefore turns every matching HTML-only message that is new or still
-  undecided into one owner failure notification; decided mail is not routed again
-  ([decided mail under a new revision](#decided-mail-under-a-new-revision)).
+  extraction included, neither offer the owner nor notify again.
 - **What is retried.** An R2 read that throws, a read that outlives its 5-second bound,
   and a missing trusted envelope (the receipt can be written after the original) keep
   the job `held` with `processing_unavailable`, and the next pass tries again.
@@ -739,6 +739,29 @@ owner's own notices) would drop it without a word.
 - **Kept.** An owner payload not granted `signIn` keeps its granted fields, `text`
   included, in `routing_dispatch_outbox.payload_json` for as long as the row exists:
   only rows granted `signIn` are scrubbed ([sign-in offers](#sign-in-offers)).
+
+### HTML-only text
+
+Request (2026-12-12, relayed to the agent as a bug report): the rule above made every
+HTML-only sign-in mail an owner failure for Pateat, which is granted `text`. The first
+was a Claude sign-in link mail at 04:30 UTC (text part none, HTML part 22,356 bytes):
+Pateat was not offered the link fumi had read from the HTML, and the owner was notified
+of an owner failure. The agent chose to grant such mail the text a reader of its HTML
+sees, as the [classifier](routing-policy.md) already reads it, rather than offer it
+without `text` (an owner that needs the field would refuse such an offer for good).
+
+- **What is granted.** For mail without a text part, `text` is `htmlToText`
+  (`src/html-text.ts`) of the stored HTML part. The part is read only as the MIME
+  manifest describes it (no text part, the same key, at most 512 KiB, the same length
+  and SHA-256) and the text must fit the 16 KiB of any granted text. Mail with a text
+  part keeps using it, even one over 16 KiB. An empty text/plain part counts as none:
+  the MIME parser drops it, so such mail is granted its HTML's text.
+- **Ingress.** The [ingress offer](#owner-offers-at-ingress) converts the HTML part it
+  decodes from the original the same way, with the same 512 KiB and 16 KiB bounds, so
+  the extracted pass offers the same body under the shared operation ID.
+- **Destinations.** A notification destination granted `text` is given the same text.
+- **Not covered.** HTML whose text is over 16 KiB, or HTML over 512 KiB, remains an
+  owner failure as above.
 
 ### Sign-in offers
 

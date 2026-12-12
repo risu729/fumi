@@ -7,6 +7,8 @@ import {
   addressList,
   boundedAddress,
   boundedRecipients,
+  GRANTED_HTML_BYTES,
+  grantedHtmlText,
   ingressOwnerMatches,
   offerOwnerAtIngress,
 } from "./routing-dispatch.ts";
@@ -105,11 +107,20 @@ export async function prepareOwnerOffer(
   };
   const matches = ingressOwnerMatches(config, metadata);
   if (!matches.length) return { status: "skipped", reason: "no_match" };
-  const text =
-    mail.text !== undefined &&
-    encoder.encode(mail.text).byteLength <= INGRESS_OWNER_LIMITS.textBytes
-      ? mail.text
-      : null;
+  // As for a text grant from the extraction: the text part, or for mail without one the
+  // text a reader of its HTML part sees.
+  let text: string | null = null;
+  if (mail.text !== undefined)
+    text =
+      encoder.encode(mail.text).byteLength <= INGRESS_OWNER_LIMITS.textBytes ? mail.text : null;
+  // The extracted pass reads at most 512 KiB of HTML; decoding can make a 256 KiB
+  // original larger than that.
+  else if (mail.html !== undefined && encoder.encode(mail.html).byteLength <= GRANTED_HTML_BYTES)
+    try {
+      text = grantedHtmlText(mail.html);
+    } catch {
+      text = null;
+    }
   // An offer without every granted field would be refused by the owner for good under
   // the operation ID the Workflow uses too, so it is left to the Workflow.
   if (matches[0]!.owner.offerFields.includes("text") && text === null)
