@@ -4,7 +4,12 @@ import { buildPushPayload } from "@block65/webcrypto-web-push";
 import * as v from "valibot";
 import { apiOrigin } from "./auth.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
-import type { PushSaveResult, PushState, WebPush } from "./web-context.ts";
+import {
+  WEB_PUSH_DEVICES,
+  type PushSaveResult,
+  type PushState,
+  type WebPush,
+} from "./web-context.ts";
 
 declare global {
   namespace Cloudflare {
@@ -22,8 +27,7 @@ export interface WebPushEnvironment {
 }
 
 export const WEB_PUSH_LIMITS = {
-  /** Subscriptions per principal: a few browsers and phones, not a growing list. */
-  devices: 10,
+  devices: WEB_PUSH_DEVICES,
   /** How long the push service keeps a test notification for a device that is offline. */
   testTtlSeconds: 300,
   /** How long one push request may take. */
@@ -230,15 +234,16 @@ export function webPush(
       allowed ? save(env, principal, subscription, now) : { saved: false, reason: "not_allowed" },
     registered: async (endpoint) => {
       // Not allowed or not set up: nothing to repair, so the page does not subscribe.
-      if (!allowed || !vapidKeys(env)) return true;
+      if (!allowed || !vapidKeys(env)) return "stored";
       const stored = typeof endpoint === "string" ? pushEndpoint(endpoint) : null;
-      if (!stored) return true;
+      if (!stored) return "stored";
       const row = await env.MAIL_CATALOG.prepare(
-        "SELECT 1 FROM web_push_subscriptions WHERE endpoint = ? AND principal_id = ?",
+        "SELECT principal_id FROM web_push_subscriptions WHERE endpoint = ?",
       )
-        .bind(stored, principal.id)
-        .first();
-      return row !== null;
+        .bind(stored)
+        .first<{ principal_id: string }>();
+      // Another principal's live subscription is not taken over on page open.
+      return row === null ? "missing" : row.principal_id === principal.id ? "stored" : "other";
     },
     sendTest: async () =>
       allowed

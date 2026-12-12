@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import type { PushState } from "../src/web-context.ts";
+import { WEB_PUSH_DEVICES, type PushState } from "../src/web-context.ts";
 import { getPushState, pushRegistered, savePushSubscription, sendTestPush } from "./push.ts";
 
 /** A VAPID public key as the bytes `pushManager.subscribe` takes. */
@@ -50,14 +50,19 @@ export async function keepSubscribed(): Promise<void> {
     Notification.permission !== "granted"
   )
     return;
-  const registration = await navigator.serviceWorker.ready;
-  const current = await registration.pushManager.getSubscription();
-  if (current && (await pushRegistered({ data: current.endpoint }))) return;
-  const state = await getPushState();
-  if (state.status !== "ready") return;
-  // A subscription the push service refused is dead: a new one gets a new endpoint.
-  await current?.unsubscribe();
-  await store(await subscribe(state.publicKey));
+  const repair = async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const current = await registration.pushManager.getSubscription();
+    if (current && (await pushRegistered({ data: current.endpoint })) !== "missing") return;
+    const state = await getPushState();
+    // Full: subscribing again would be refused on every open.
+    if (state.status !== "ready" || state.devices >= WEB_PUSH_DEVICES) return;
+    // A subscription the push service refused is dead: a new one gets a new endpoint.
+    await current?.unsubscribe();
+    await store(await subscribe(state.publicKey));
+  };
+  // One tab at a time: another tab's unsubscribe would end the endpoint this one stored.
+  await (navigator.locks ? navigator.locks.request("fumi-push-subscription", repair) : repair());
 }
 
 const unavailable = {

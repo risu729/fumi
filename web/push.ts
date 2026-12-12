@@ -14,7 +14,7 @@ export const savePushSubscription = createServerFn({ method: "POST" })
   .handler(({ data }) => requestContext().push.save(data));
 
 /** Whether this browser's subscription is still stored for the principal. */
-export const pushRegistered = createServerFn({ method: "POST" })
+export const pushRegistered = createServerFn({ method: "GET" })
   // The Worker checks the value (src/web-push.ts); this only states its shape.
   .validator((endpoint: string) => endpoint)
   .handler(({ data }) => requestContext().push.registered(data));
