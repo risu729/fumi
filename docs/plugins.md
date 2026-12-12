@@ -136,6 +136,34 @@ is met on the 21:15 message. The login notice that follows each code arrived and
 forwarded. The backlog criterion (send to offer within 30 seconds during a historical
 import) is not measured yet: no import ran during these messages.
 
+Login notices (owner, 2026-12-11 17:19 UTC in thread "Let Kogane claim its own login
+notices"): Kogane's second owner `kogane-login-notice` (Worker
+`kogane-observation-pipeline`, entrypoint `FumiLoginNotice`, ref `kogane-login`) is
+offered the login notices its manifest matches, with `from`, `subject`, `text` and
+`authenticatedDomain`. It answers `handled` only for a login Kogane made, and
+`not_applicable` for any other. Adopted at priority 3 (after `kogane-vpoint-otp` and
+`pateat`) on 2026-12-12 at 02:06 UTC (owner, 01:47 UTC); the GitHub variable
+`FUMI_ROUTING_RPC_OWNERS` names it. Before adoption, a sample of 261 live notices
+(2026-11-11 to 12-11) all had a text part (at most 3.6 KiB) and an authenticated sender
+domain. Checked in production on 2026-12-12: Kogane's own logins of its scheduled runs
+(SBI VC Trade 09:15 UTC, JR East ID 21:10, Money Forward 21:15, V Point 21:15, SMBC
+Trust Bank 21:35, added by manifest 1.1.0) were `handled`; the four evening ones were
+recorded 2 to 5 seconds after receipt. Two notices from 2026-11-30, offered when the new
+revision routed old mail again, were `rejected`. They were received before the cutoff,
+so no owner failure was notified.
+
+Then (owner, decision card at 10:19 UTC, following the rules page decisions of 02:27 to
+02:29 UTC) the per-sender rules that had dropped every such notice were changed at
+21:41 to 21:42 UTC (rule sets 58 to 62):
+
+- `kogane-sbivc-login`, `kogane-jre-login`, `kogane-mf-login` and `kogane-vpoint` were
+  removed, so a login Kogane did not make reaches the security rule and notifies, and
+  other V Point mail goes to the classifier.
+- `kogane-sbisec-login` now sends its mail on to the classifier (`unresolved`). The
+  classifier's SBI Securities sender note ignores the owner's app logins (channel
+  米国株アプリ or 株アプリ, named only in the body) and treats other channels as a
+  security notice.
+
 SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is offered
 only to owners whose manifest reads `channel`, from the ingest request itself right
 after fumi stores it (the five-minute scheduled pass only repairs what that did not
