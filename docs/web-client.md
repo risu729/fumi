@@ -970,9 +970,11 @@ the page's own HTML.
   (owner, 2026-12-12 04:43 UTC: "html, width 100%というか、
   横スクロールしなくてもいいようにして", fit the width so that no sideways scrolling is
   needed; `web/mail-fit.ts`). When the mail has loaded, an element it keeps on one line
-  (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap, and one
-  that is wider because of a word of 30 or more characters with no space (a
-  440-character token widened one mail to 4,100 px) gets `word-break: break-word`. A
+  (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap, and text
+  with a run of 30 or more characters without a space in an element wider than 320 px
+  (a 440-character token widened one mail to 4,100 px) gets `overflow-wrap: anywhere`,
+  which breaks a word only where it would not fit a line; both are set inline with
+  `!important`, where the mail's style sheet cannot undo them. A
   mail still wider than the frame, such as a 600 px newsletter table on a phone, is
   scaled down to the frame's width with CSS `zoom` on its root, as mail apps do; the
   scale is measured again whenever the frame or the mail changes size, at the next
