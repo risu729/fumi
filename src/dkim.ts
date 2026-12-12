@@ -100,6 +100,9 @@ export async function senderAuthentication(
 
 /** Exported for its test: the check on a header block (CRLF line ends, byte string). */
 export function headerAuthentication(header: string): SenderAuthentication {
+  // A bare CR or a NUL: a receiver that reads either as a line end could see fields
+  // fumi does not (a hidden signature, `From` or `To`).
+  if (/\r(?!\n)|\0/.test(header)) return UNAUTHENTICATED;
   const fields = parseHeaderFields(header);
   if (!fields) return UNAUTHENTICATED;
   const fromFields = fields.filter((field) => field.name === "from");

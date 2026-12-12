@@ -337,6 +337,19 @@ describe("senderAuthentication", () => {
     ).toEqual({ domain: "example.com", signed: false });
   });
 
+  it("reads nothing from a header with a bare CR or a NUL", () => {
+    // `X-Note: a<CR>DKIM-Signature: …` could hide a genuine signature that leaves To
+    // unsigned from fumi but not from a receiver that splits lines on CR.
+    for (const hidden of ["X-Note: a\r" + SIGNATURE, "X-Note: a\0b"])
+      expect(
+        check(
+          mail({
+            sender: [hidden, SIGNATURE, "From: <a@example.com>", "To: me@example.net"],
+          }),
+        ),
+      ).toEqual({ domain: null, signed: false });
+  });
+
   it("needs exactly one From mailbox", () => {
     const from = (...fields: string[]) =>
       check(mail({ sender: [SIGNATURE, ...fields, "To: me@example.net"] })).domain;

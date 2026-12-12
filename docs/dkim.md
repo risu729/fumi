@@ -23,7 +23,9 @@ position, the way the web client reads it
 `domain` is the From domain, such as `"example.com"`, when all of these hold, else
 `null`:
 
-- the header has exactly one `From` field with exactly one mailbox (no list, group,
+- the header holds no bare CR and no NUL (a receiver that reads either as a line end
+  could see fields fumi does not), and has exactly one `From` field with exactly one
+  mailbox (no list, group,
   route or address literal), and no field name followed by whitespace before its colon
   (`From :`). The domain is lowercased and converted to punycode (`例え.example` gives
   `xn--r8jz45g.example`);
