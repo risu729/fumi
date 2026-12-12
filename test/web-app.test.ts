@@ -1084,6 +1084,62 @@ describe("web client", () => {
     }
   });
 
+  it("serves images fetched at receipt from R2, and asks no sender for a failed one", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    const kept = "https://img.example.com/kept.png";
+    const failed = "https://img.example.com/failed.png";
+    const fresh = "https://img.example.com/fresh.png";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/receipt-html",
+      `<p><img src="${kept}"><img src="${failed}"><img src="${fresh}"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-receipt", {
+      bodyHtmlKey: "synthetic/web-app/receipt-html",
+    });
+    const rawKey = "ingest/2026-12-11/synthetic-receipt/raw.eml";
+    const gif = new TextEncoder().encode("GIF89a synthetic");
+    const keptKey = await imageKey(kept);
+    await env.MAIL_ARCHIVE.put(`mail-images/${rawKey}/${keptKey}`, gif);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_remote_images(raw_key,image_key,outcome,type,size,fetched_at) VALUES(?,?,'stored','image/gif',16,0),(?,?,'http_404',NULL,NULL,0)",
+    )
+      .bind(rawKey, keptKey, rawKey, await imageKey(failed))
+      .run();
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const path = async (address: string) =>
+      `/api/web/mail/mail_synthetic-receipt/image/${await imageKey(address)}`;
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    const asked: string[] = [];
+    fetched.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
+      asked.push(String(url));
+      return new Response(png, { headers: { "Content-Type": "image/png" } });
+    });
+    try {
+      const stored = await send(await path(kept), { as: "reader", headers: asImage });
+      expect([stored.response.status, stored.response.headers.get("content-type")]).toEqual([
+        200,
+        "image/gif",
+      ]);
+      expect(stored.response.headers.get("cache-control")).toBe("private, max-age=86400");
+      expect(
+        (await send(await path(failed), { as: "reader", headers: asImage })).response.status,
+      ).toBe(502);
+      expect(asked).toEqual([]);
+      // Nothing fetched at receipt: fetched now, as before.
+      expect(
+        (await send(await path(fresh), { as: "reader", headers: asImage })).response.status,
+      ).toBe(200);
+      expect(asked).toEqual([fresh]);
+    } finally {
+      fetched.mockImplementation(certs);
+      await env.MAIL_ARCHIVE.delete(`mail-images/${rawKey}/${keptKey}`);
+    }
+  });
+
   it("holds a spam mail's remote images until the owner asks (ADR 0019)", async () => {
     await clearMail(env.MAIL_CATALOG);
     const image = "https://img.example.com/spam.png";

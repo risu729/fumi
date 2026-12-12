@@ -1,0 +1,189 @@
+// Remote images of a live mail fetched at receipt and kept in R2 (ADR 0019 decisions
+// 2-4), so opening the mail asks no sender. Two Workflow steps use this: `plan` cleans
+// the mail and lists the image keys still to fetch, and `fetch` fetches one batch of them.
+// Each image gets one D1 row in `mail_remote_images`, so a retried step skips what it did,
+// and the image route (src/web-app.ts) serves the stored bytes or, when the fetch at
+// receipt failed, does not ask the sender at opening either.
+//
+// Only a live mail received moments ago is fetched: a retry, repair or re-extraction of
+// an older mail, or an import, never "opens" it again. A mail that may not load remote
+// images by itself (spam, src/remote-image-gate.ts) is never fetched.
+import { apiOrigin, type AuthEnvironment } from "./auth.ts";
+import { cleanMailHtml } from "./mail-html.ts";
+import { fetchRemoteImage, type MailImageOptions } from "./mail-image.ts";
+import { CURRENT_EXTRACTION_SQL, MAIL_PAGE_LIMITS, type MailReadEnvironment } from "./mail-read.ts";
+import { objectPrefix } from "./object-prefix.ts";
+import { mayLoadRemoteImages } from "./remote-image-gate.ts";
+
+export const IMAGE_PREFETCH = {
+  /** Fetched only this soon after receipt; later runs of the Workflow fetch nothing. */
+  maxAgeMs: 30 * 60_000,
+  /** Image keys per `fetch` step: at 10 s per image and 4 at a time, 20 s at most. */
+  batch: 8,
+  concurrency: 4,
+  /** Stored bytes per mail; images past this are recorded as `mail_cap`. */
+  mailBytes: 16 * 1024 * 1024,
+} as const;
+
+export type ImagePrefetchEnvironment = MailReadEnvironment & Pick<AuthEnvironment, "API_ORIGIN">;
+
+/** Where an image fetched at receipt is stored: under the mail's original. */
+export function storedImageKey(rawKey: string, imageKey: string): string {
+  return `mail-images/${rawKey}/${imageKey}`;
+}
+
+interface Source {
+  external_id: string;
+  received_at: string | null;
+  body_html_key: string | null;
+}
+
+async function liveSource(env: MailReadEnvironment, rawKey: string): Promise<Source | null> {
+  return env.MAIL_CATALOG.prepare(`SELECT s.external_id,s.received_at,e.body_html_key
+      FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
+      WHERE s.raw_key=? AND s.source_kind='email_routing' AND e.extractor_version='mime-v1'
+        AND e.status='complete' AND ${CURRENT_EXTRACTION_SQL} AND e.raw_sha256=s.raw_sha256`)
+    .bind(rawKey)
+    .first<Source>();
+}
+
+/** The cleaned mail's remote images, address by key, as the frame names them. */
+async function cleanedImages(
+  env: ImagePrefetchEnvironment,
+  source: Source,
+): Promise<Map<string, string> | null> {
+  if (!source.body_html_key) return null;
+  const html = await objectPrefix(
+    env.MAIL_ARCHIVE,
+    source.body_html_key,
+    MAIL_PAGE_LIMITS.frameBytes,
+  );
+  if (html === null) throw new Error("The HTML part is missing");
+  try {
+    return (
+      await cleanMailHtml(html.text, new URL(apiOrigin(env)).host, `mail_${source.external_id}`)
+    ).images;
+  } catch {
+    // The frame shows this mail as text: it names no image.
+    return null;
+  }
+}
+
+async function recordedKeys(env: MailReadEnvironment, rawKey: string): Promise<Set<string>> {
+  const rows = await env.MAIL_CATALOG.prepare(
+    "SELECT image_key FROM mail_remote_images WHERE raw_key=?",
+  )
+    .bind(rawKey)
+    .all<{ image_key: string }>();
+  return new Set(rows.results.map((row) => row.image_key));
+}
+
+/**
+ * The image keys of a live mail still to fetch, in the order the frame names them, or a
+ * status saying why none are: `skipped` (not a current live mail), `late` (received too
+ * long ago), `held` (may not load by itself), `none` (names no remote image).
+ */
+export async function planImagePrefetch(
+  env: ImagePrefetchEnvironment,
+  rawKey: string,
+  now = Date.now(),
+): Promise<{ status: string; keys: string[] }> {
+  const source = await liveSource(env, rawKey);
+  if (!source) return { status: "skipped", keys: [] };
+  const received = Date.parse(source.received_at ?? "");
+  if (!Number.isFinite(received) || now - received > IMAGE_PREFETCH.maxAgeMs)
+    return { status: "late", keys: [] };
+  if (!(await mayLoadRemoteImages(env, `mail_${source.external_id}`)))
+    return { status: "held", keys: [] };
+  const images = await cleanedImages(env, source);
+  if (!images || images.size === 0) return { status: "none", keys: [] };
+  const recorded = await recordedKeys(env, rawKey);
+  return { status: "planned", keys: [...images.keys()].filter((key) => !recorded.has(key)) };
+}
+
+/**
+ * Fetch one batch of a mail's planned image keys, store each image in R2 and record every
+ * outcome. Keys already recorded, and keys the mail no longer names, are skipped. Returns
+ * counts only: a Workflow step's result is kept, and addresses must not be.
+ */
+export async function prefetchImages(
+  env: ImagePrefetchEnvironment,
+  rawKey: string,
+  keys: readonly string[],
+  options: MailImageOptions & { now?: () => number } = {},
+): Promise<{ stored: number; failed: number; skipped: number }> {
+  const now = options.now ?? Date.now;
+  const counts = { stored: 0, failed: 0, skipped: 0 };
+  const source = await liveSource(env, rawKey);
+  const images = source ? await cleanedImages(env, source) : null;
+  if (!source || !images) return { ...counts, skipped: keys.length };
+  const recorded = await recordedKeys(env, rawKey);
+  const total = await env.MAIL_CATALOG.prepare(
+    "SELECT COALESCE(SUM(size),0) AS bytes FROM mail_remote_images WHERE raw_key=? AND outcome='stored'",
+  )
+    .bind(rawKey)
+    .first<{ bytes: number }>();
+  let bytes = total?.bytes ?? 0;
+  const pending = keys.filter((key) => {
+    const fresh = !recorded.has(key) && images.has(key);
+    if (!fresh) counts.skipped++;
+    return fresh;
+  });
+  const record = (key: string, outcome: string, type: string | null, size: number | null) =>
+    env.MAIL_CATALOG.prepare(
+      "INSERT OR IGNORE INTO mail_remote_images(raw_key,image_key,outcome,type,size,fetched_at) VALUES(?,?,?,?,?,?)",
+    )
+      .bind(rawKey, key, outcome, type, size, now())
+      .run();
+  let next = 0;
+  const worker = async () => {
+    while (next < pending.length) {
+      const key = pending[next++]!;
+      // oxlint-disable-next-line no-await-in-loop -- A few workers share one queue.
+      const image = await fetchRemoteImage(images.get(key)!, options);
+      if (!image.ok) {
+        counts.failed++;
+        // oxlint-disable-next-line no-await-in-loop -- Recorded before the next fetch.
+        await record(key, image.outcome, null, null);
+        continue;
+      }
+      if (bytes + image.bytes.byteLength > IMAGE_PREFETCH.mailBytes) {
+        counts.failed++;
+        // oxlint-disable-next-line no-await-in-loop -- Recorded before the next fetch.
+        await record(key, "mail_cap", null, null);
+        continue;
+      }
+      bytes += image.bytes.byteLength;
+      // oxlint-disable-next-line no-await-in-loop -- Stored before it is recorded.
+      await env.MAIL_ARCHIVE.put(storedImageKey(rawKey, key), image.bytes, {
+        httpMetadata: { contentType: image.type },
+      });
+      // oxlint-disable-next-line no-await-in-loop -- Recorded before the next fetch.
+      await record(key, "stored", image.type, image.bytes.byteLength);
+      counts.stored++;
+    }
+  };
+  await Promise.all(Array.from({ length: IMAGE_PREFETCH.concurrency }, worker));
+  return counts;
+}
+
+/**
+ * What the image route does for one key of a mail: serve the bytes stored at receipt,
+ * refuse because the fetch at receipt failed (fetching now would report the opening), or
+ * fetch it now (nothing was fetched at receipt: imported, older, held then shown, or the
+ * steps have not run yet).
+ */
+export async function receiptImage(
+  env: MailReadEnvironment,
+  rawKey: string,
+  imageKey: string,
+): Promise<{ kind: "stored"; bytes: Uint8Array } | { kind: "failed" } | { kind: "fetch" }> {
+  const object = await env.MAIL_ARCHIVE.get(storedImageKey(rawKey, imageKey));
+  if (object) return { kind: "stored", bytes: new Uint8Array(await object.arrayBuffer()) };
+  const row = await env.MAIL_CATALOG.prepare(
+    "SELECT outcome FROM mail_remote_images WHERE raw_key=? AND image_key=?",
+  )
+    .bind(rawKey, imageKey)
+    .first<{ outcome: string }>();
+  return row && row.outcome !== "stored" ? { kind: "failed" } : { kind: "fetch" };
+}

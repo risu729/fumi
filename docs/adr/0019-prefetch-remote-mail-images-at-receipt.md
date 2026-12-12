@@ -12,7 +12,11 @@ open images for them. this applies to the viewer as well, i mean even if i open 
 email, i need to press a button to show images when the email is treated as "spam""
 (decision 5). Storage keys, limits, step placement, the treatment of mail that routing
 has not decided yet, and that a pressed button is not remembered were chosen by agents
-and are not confirmed by the owner. Not implemented yet. Amends
+and are not confirmed by the owner. Implemented on 2026-12-12: decision 1 in
+[fumi#428](https://github.com/risu729/fumi/pull/428), decision 5's hold and button in
+[fumi#430](https://github.com/risu729/fumi/pull/430), decisions 2-4 in the change that
+added `src/mail-image-prefetch.ts`; the predicate answers true until routing stores the
+spam boolean. Amends
 [ADR 0016](0016-remote-mail-images-through-fumi.md).
 
 Date: 2026-12-12

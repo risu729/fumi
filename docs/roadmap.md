@@ -574,8 +574,8 @@ is Android and verification codes arrive by Web Push.
       wired to the spam boolean once routing stores it; (c) images of new live mail
       fetched at receipt into R2 and served from there; (d) measure openings again in
       Workers Logs and Browser 2. Done so far: (a)
-      ([fumi#428](https://github.com/risu729/fumi/pull/428)) and the button and
-      predicate of (b), which answers true until the spam boolean exists.
+      ([fumi#428](https://github.com/risu729/fumi/pull/428)), the button and predicate
+      of (b), which answers true until the spam boolean exists, and (c).
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 

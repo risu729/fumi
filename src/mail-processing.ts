@@ -1,3 +1,4 @@
+import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import {
@@ -167,6 +168,24 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
           console.error(JSON.stringify({ event: "mail_sign_in_link", status: "deferred" }));
         }),
     ]);
+    // Remote images of a new live mail, fetched now so opening it asks no sender (ADR
+    // 0019), after routing has decided whether it is spam. Not repaired by Cron: a mail
+    // whose steps did not run fetches its images when it is opened. The plan returns image
+    // keys, never addresses; each batch fits a step's timeout.
+    try {
+      const plan = await step.do("plan-remote-images-v1", previewRetry, () =>
+        redacted(() => planImagePrefetch(this.env, params.rawKey)),
+      );
+      for (let at = 0; at < plan.keys.length; at += IMAGE_PREFETCH.batch) {
+        const keys = plan.keys.slice(at, at + IMAGE_PREFETCH.batch);
+        // oxlint-disable-next-line no-await-in-loop -- Steps run in order, one batch each.
+        await step.do(`fetch-remote-images-v1-${at / IMAGE_PREFETCH.batch}`, previewRetry, () =>
+          redacted(() => prefetchImages(this.env, params.rawKey, keys)),
+        );
+      }
+    } catch {
+      console.error(JSON.stringify({ event: "mail_remote_images", status: "deferred" }));
+    }
     // Reply links for the mail page's conversation; a failure is repaired by Cron.
     try {
       await step.do("link-replies-v1", previewRetry, () =>
