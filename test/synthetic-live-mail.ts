@@ -1,5 +1,7 @@
 // Synthetic catalog rows of mail for tests of the web client's list: an original, its
 // current MIME extraction and, when a preview is given, its preview row.
+import { clearImageMaps } from "../src/mail-image-map.ts";
+
 export interface SyntheticMail {
   receivedAt?: string | null;
   sourceKind?: "email_routing" | "gmail";
@@ -215,10 +217,14 @@ export async function insertOutcome(
   ]);
 }
 
-export const clearMail = (catalog: D1Database) =>
-  catalog.exec(
+export const clearMail = (catalog: D1Database) => {
+  // Tests reuse HTML object keys with new content, which a content-addressed production
+  // key never does: forget the image maps of earlier tests' mail too.
+  clearImageMaps();
+  return catalog.exec(
     "DELETE FROM routing_dispatch_outbox; DELETE FROM routing_dispatch_jobs; DELETE FROM mail_previews; DELETE FROM mail_identity; DELETE FROM mail_extractions; DELETE FROM archive_sources; DELETE FROM sms_messages;",
   );
+};
 
 /**
  * Synthetic SMS from the owner's phone, as the ingest stores them; returns each one's
