@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { signInFields } from "../src/sign-in-offer.ts";
 import type { SignInBody, SignInSource } from "../src/sign-in-offer.ts";
 
-// Synthetic values only. The DKIM check itself is tested in dkim.test.ts and through
+// Synthetic values only. The sender check itself is tested in dkim.test.ts and through
 // the owner offer in routing-dispatch.test.ts; here `original` returns nothing.
 
 const signInHtml =

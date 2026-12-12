@@ -104,7 +104,8 @@ export interface MailListRow {
   code: WebCode | null;
   /**
    * The one sign-in link the mail offers (docs/sign-in-links.md#in-the-web-client): only
-   * when fumi's own DKIM check verified `domain` as the From domain and the signed To
+   * when Cloudflare's verdict authenticated `domain` as the From domain (docs/dkim.md,
+   * `signed`) and the signed To
    * holds the address it was delivered to. `url` is null once `expired`; the row is
    * null when nothing is shown any more.
    */
@@ -128,7 +129,42 @@ export interface MailListRow {
    * sign-in link; `from` is its sender as the phone reported it and `preview` its text.
    */
   sms: { line: string | null } | null;
+  /**
+   * Whether anything is still owed on it (docs/mail-state.md): `new` (nobody has
+   * decided), `kept` or `done`; null for imported mail and for items before the state
+   * start time that nobody marked.
+   */
+  state: "new" | "kept" | "done" | null;
 }
+
+/**
+ * The state of one mail or SMS on its page (docs/mail-state.md), with its last changes,
+ * newest first. `canChange`: the sign-in holds `mail:state` (and `sms:read` for an SMS).
+ * The actor and note are an agent's own words, shown as text.
+ */
+export interface WebMailState {
+  value: "new" | "kept" | "done";
+  at: string | null;
+  actor: string | null;
+  note: string | null;
+  changes: {
+    at: string;
+    from: "kept" | "done" | null;
+    to: "kept" | "done";
+    actor: string;
+    note: string | null;
+  }[];
+  canChange: boolean;
+}
+
+/**
+ * The result of a Done, Keep or Reopen button: `changed` with the state now held;
+ * `mismatch` when the state changed since the page read it (the page reads it again);
+ * `invalid` for a note fumi refuses; `not_allowed` without `mail:state`.
+ */
+export type SetMailStateResult =
+  | { status: "changed"; state: "kept" | "done" }
+  | { status: "mismatch" | "invalid" | "not_allowed" | "not_found" | "unavailable" };
 
 /**
  * `ready` carries one page of live mail, newest first; `older` continues it downwards
@@ -314,6 +350,8 @@ export interface MailPage {
     expired: boolean;
   } | null;
   outcome: MailOutcome | null;
+  /** Null for imported mail and for mail before the state start time nobody marked. */
+  state: WebMailState | null;
   /**
    * The body as text: the mail's text part, or its HTML part read as text (`from:
    * "html"`) when it has none. `truncated` when the part is longer than what was read.
@@ -461,6 +499,7 @@ export interface SmsPage {
   text: string;
   code: WebCode | null;
   outcome: MailOutcome | null;
+  state: WebMailState | null;
 }
 
 /** `not_allowed`: the sign-in lacks `sms:read`. */
@@ -501,7 +540,8 @@ export type ConversationResult =
 export interface WebMail {
   /**
    * `show` narrows the list: `not_notified` leaves out mail that was notified or taken
-   * by an owner plugin. `page` is an `older` value, or a `newer` one with `direction:
+   * by an owner plugin, `todo` keeps mail and SMS that are new or kept
+   * (docs/mail-state.md). `page` is an `older` value, or a `newer` one with `direction:
    * "newer"`. `kind` keeps mail or SMS alone; SMS show only to a sign-in with `sms:read`.
    */
   list(
@@ -526,8 +566,18 @@ export interface WebMail {
   conversation(id: string): Promise<ConversationResult>;
   /** The senders or To addresses to suggest in the filters. */
   correspondents(field: "from" | "to"): Promise<CorrespondentsResult>;
+  /**
+   * Done, Keep or Reopen on a `mail_<id>` or `sms_<uuid>`, recorded with the actor `web`.
+   * `expected` is the state the page showed; `note` is required for `kept`.
+   */
+  setState(
+    id: string,
+    state: "kept" | "done",
+    expected: "new" | "kept" | "done",
+    note: string | null,
+  ): Promise<SetMailStateResult>;
 }
-export type MailListShow = "all" | "not_notified";
+export type MailListShow = "all" | "not_notified" | "todo";
 export type MailListDirection = "older" | "newer";
 export type MailListKind = "all" | "mail" | "sms";
 

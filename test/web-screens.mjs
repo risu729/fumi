@@ -41,7 +41,8 @@ const access = await syntheticAccess(
     "user:synthetic": {
       // mail:routing shows a mail page's "How fumi handled it" with the rule's expression.
       // sms:read shows SMS in the list, once the visit's last steps store one.
-      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "sms:read"],
+      // mail:state shows the Done, Keep and Reopen buttons on a page.
+      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "mail:state", "sms:read"],
       fromAddresses: [],
     },
   },
@@ -1546,6 +1547,58 @@ async function visit(size, colorScheme) {
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(hostileKey),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(hostileKey),
   ]);
+
+  // A mail written for a fixed width wider than a phone: the frame scales it down to fit,
+  // and lets a line kept from wrapping wrap, so nothing scrolls sideways (owner,
+  // 2026-12-12 04:43 UTC). On a laptop the table fits as written.
+  const wideId = `synthetic-wide-${name}`;
+  const dot =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const wideKey = await insertMail(wideId, start - 401 * 86_400_000, [
+    "Sample Newsletter",
+    "news@example.invalid",
+    "Wide newsletter",
+    "",
+    undefined,
+    {
+      html: `<!DOCTYPE html><html><body style="margin:0;font-family:sans-serif;font-size:15px">
+<table width="640" cellpadding="0" cellspacing="0"><tr><td colspan="2" style="padding:12px">This week's picks, laid out for a 640 px column.</td></tr>
+<tr><td><img src="${dot}" width="300" height="60" alt="Left column"></td><td><img src="${dot}" width="300" height="60" alt="Right column"></td></tr></table>
+<div id="padded" style="width:100%;padding:0 20px">A box as wide as the mail, with padding beside it.</div>
+<p><span id="kept-line" style="white-space:pre">A line the mail keeps from wrapping, much longer than a phone or a laptop frame is wide, written out in one piece, and then some more words so that it runs well past any frame.</span></p>
+</body></html>`,
+    },
+  ]);
+  await page.goto(`${access.origin}/m/mail_${wideId}`);
+  await page.frameLocator("iframe").getByText("This week's picks").waitFor();
+  await page.waitForFunction(() => document.querySelector("iframe")?.hasAttribute("data-ready"));
+  // The fit is redone as the frame settles; read it once it has.
+  await page.waitForTimeout(300);
+  const wide = await page.locator("iframe").evaluate((frame) => {
+    const root = frame.contentDocument.documentElement;
+    return {
+      zoom: Number(root.style.zoom || 1),
+      // What scaling cannot bring in (the padded box) is cut off at the frame's edge,
+      // where a finger or a wheel cannot scroll to it.
+      clipped: frame.contentWindow.getComputedStyle(root).overflowX,
+      wrapped: frame.contentWindow.getComputedStyle(
+        frame.contentDocument.getElementById("kept-line"),
+      ).whiteSpace,
+      fitted: Math.abs(frame.getBoundingClientRect().height - root.getBoundingClientRect().height),
+    };
+  });
+  assert.equal(wide.wrapped, "pre-wrap", name);
+  assert.equal(wide.clipped, "hidden", name);
+  assert.ok(wide.fitted <= 1, `${name} ${JSON.stringify(wide)}`);
+  if (name.startsWith("phone"))
+    assert.ok(wide.zoom > 0.5 && wide.zoom < 0.7, `${name} ${wide.zoom}`);
+  else assert.equal(wide.zoom, 1, name);
+  await shot("mail-page-wide");
+  assert.deepEqual(problems, [], name);
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(wideKey),
+    catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(wideKey),
+  ]);
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
@@ -2010,6 +2063,43 @@ async function visit(size, colorScheme) {
   await mailRows.first().waitFor();
   assert.equal(await smsRow.count(), 0, name);
   await catalog.prepare("DELETE FROM sms_messages").run();
+  // A kept mail is marked on its row and is the "To do" list (no start time is set, so no
+  // other mail is new); its page says what is owed, and Done records the owner's decision.
+  await catalog
+    .prepare(
+      `INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+       VALUES('ingest/2026-12-11/synthetic-1/raw.eml','mail','kept',?,?,'synthetic-agent','service:synthetic','The owner must reply.')`,
+    )
+    .bind(new Date(start - 47 * 60_000).toISOString(), Date.now() - 60_000)
+    .run();
+  await page.goto(`${access.origin}/?show=todo`);
+  await page.getByRole("link", { name: "To do: show all mail" }).waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 1, name);
+  const keptRow = page.locator('li[data-mail="mail_synthetic-1"]');
+  await keptRow.getByRole("link", { name: /, kept, / }).waitFor();
+  await shot("todo");
+  await page.goto(`${access.origin}/m/mail_synthetic-1`);
+  const status = page.getByRole("region", { name: "Status" });
+  await status.getByText("The owner must reply.").waitFor();
+  await status.getByText("by synthetic-agent").waitFor();
+  assert.equal(await status.getByRole("button", { name: "Reopen" }).count(), 0, name);
+  await shot("mail-state");
+  await Promise.all([called(), status.getByRole("button", { name: "Done" }).click()]);
+  await status.getByText("by web").waitFor();
+  await status.getByRole("button", { name: "Reopen" }).waitFor();
+  assert.equal(await status.getByRole("button", { name: "Done" }).count(), 0, name);
+  // Reopen asks what is still owed before it keeps the mail again.
+  await status.getByRole("button", { name: "Reopen" }).click();
+  await status.getByRole("textbox", { name: "What is still owed?" }).fill("Pay the invoice.");
+  await Promise.all([
+    called(),
+    status.getByRole("button", { name: "Reopen", exact: true }).click(),
+  ]);
+  await status.getByText("Pay the invoice.", { exact: true }).waitFor();
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_states"),
+    catalog.prepare("DELETE FROM mail_state_changes"),
+  ]);
   // Before the context closes: closing ends a request still on its way, such as the
   // router reading ahead for a link the pointer passed over.
   assert.deepEqual(problems, [], name);

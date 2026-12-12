@@ -26,9 +26,19 @@ import { getSentMail, OutboundError } from "./outbound.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { newestFirst } from "./list-order.ts";
 import { listSmsRows, readSms } from "./sms-read.ts";
+import {
+  type MailState,
+  safeStateOfMail,
+  safeStateOfSms,
+  setMailStateSchema,
+  setMailStates,
+  type SetResult,
+} from "./mail-state.ts";
 import { extractVerificationCode } from "./verification-code.ts";
 import { codeExpiresAt, codeView, type CodeView } from "./code-expiry.ts";
 import type {
+  SetMailStateResult,
+  WebMailState,
   ConversationResult,
   ConversationRow,
   MailListDirection,
@@ -169,6 +179,7 @@ function listRow(mail: Listed, at: number, labels: Map<string, string> = new Map
     outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
     files: mail.files,
     sms: null,
+    state: mail.state,
   };
 }
 
@@ -240,6 +251,7 @@ function smsListRow(sms: ListedSms, at: number, labels: Map<string, string>): Ma
     outcome: labelled(sms.routing ? mailOutcome(sms.routing) : null, labels),
     files: 0,
     sms: { line: sms.line_number },
+    state: sms.state,
   };
 }
 
@@ -272,6 +284,7 @@ async function list(
           before: upwards ? null : mailAt,
           after: upwards ? mailAt : null,
           notNotified: show === "not_notified",
+          todo: show === "todo",
         }),
     kind !== "mail" && hasScope(principal, "sms:read")
       ? listSmsRows(env, principal, {
@@ -279,6 +292,7 @@ async function list(
           before: upwards ? null : smsAt,
           after: upwards ? smsAt : null,
           notNotified: show === "not_notified",
+          todo: show === "todo",
         })
       : [],
     readRuleLabels(env.MAIL_ARCHIVE),
@@ -374,6 +388,56 @@ async function mailDetails(
   };
 }
 
+/** The page's view of a state: the stored fields and whether the buttons may change it. */
+function webState(state: MailState | null, canChange: boolean): WebMailState | null {
+  return (
+    state && {
+      value: state.value,
+      at: state.at,
+      actor: state.actor,
+      note: state.note,
+      changes: state.changes,
+      canChange,
+    }
+  );
+}
+
+/** Done, Keep or Reopen from a page (docs/mail-state.md#the-web-client). */
+async function setState(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  state: "kept" | "done",
+  expected: "new" | "kept" | "done",
+  note: string | null,
+): Promise<SetMailStateResult> {
+  if (!hasScope(principal, "mail:read") || !hasScope(principal, "mail:state"))
+    return { status: "not_allowed" };
+  const input = v.safeParse(setMailStateSchema, {
+    ids: [id],
+    state,
+    expected_state: expected,
+    // Replaced by `web` below; the schema needs a valid name here.
+    actor: "web-client",
+    ...(note === null ? {} : { note }),
+  });
+  if (!input.success) return { status: "invalid" };
+  let result: SetResult;
+  try {
+    [result] = (await setMailStates(env, principal, input.output, { actor: "web" })).results as [
+      SetResult,
+    ];
+  } catch (error) {
+    if (error instanceof MailReadError)
+      return error.code === "forbidden" ? { status: "not_allowed" } : { status: "invalid" };
+    throw error;
+  }
+  if (result.error === "state_mismatch") return { status: "mismatch" };
+  if (result.error === "forbidden") return { status: "not_allowed" };
+  if (result.error !== undefined) return { status: "not_found" };
+  return { status: "changed", state };
+}
+
 async function read(
   env: MailReadEnvironment,
   principal: MailPrincipal,
@@ -385,12 +449,14 @@ async function read(
   let mail: Awaited<ReturnType<typeof readMailPage>>;
   let labels: Map<string, string>;
   let html: Awaited<ReturnType<typeof readMailHtml>>;
+  let state: MailState | null;
   let remoteImages: boolean;
   try {
-    [mail, labels, html, remoteImages] = await Promise.all([
+    [mail, labels, html, state, remoteImages] = await Promise.all([
       readMailPage(env, principal, id),
       readRuleLabels(env.MAIL_ARCHIVE),
       readMailHtml(env, principal, id, { withImagePartsOnly: true }),
+      safeStateOfMail(env, id),
       mayLoadRemoteImages(env, id),
     ]);
   } catch (error) {
@@ -432,6 +498,7 @@ async function read(
         expired: mail.sign_in.expired,
       },
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
+      state: webState(state, hasScope(principal, "mail:read") && hasScope(principal, "mail:state")),
       body: mail.body,
       html: mail.html,
       remoteImagesHeld: mail.html && !remoteImages,
@@ -465,7 +532,7 @@ async function read(
 }
 
 /** The operators of the search tools (docs/content-search.md); other words are searched for. */
-const OPERATOR = /^(?:from|to|subject|after|before|has|in):./;
+const OPERATOR = /^(?:from|to|subject|after|before|has|in|is|rfc822msgid):./;
 /** Exported for its test: a search split into words to find and operators that narrow it. */
 export function splitSearch(query: string): { words: string; operators: string } {
   // The search tools' own tokens: runs of characters, where quotes keep spaces in a value.
@@ -762,11 +829,13 @@ async function smsPage(
   let sms: Awaited<ReturnType<typeof readSms>>;
   let listed: ListedSms | undefined;
   let labels: Map<string, string>;
+  let state: MailState | null;
   try {
-    [sms, [listed], labels] = await Promise.all([
+    [sms, [listed], labels, state] = await Promise.all([
       readSms(env, principal, id),
       listSmsRows(env, principal, { limit: 1, id }),
       readRuleLabels(env.MAIL_ARCHIVE),
+      safeStateOfSms(env, id),
     ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };
@@ -782,6 +851,7 @@ async function smsPage(
       text: sms.text,
       code: smsCode(sms.text, sms.received_at, now()),
       outcome: labelled(listed?.routing ? mailOutcome(listed.routing) : null, labels),
+      state: webState(state, hasScope(principal, "mail:read") && hasScope(principal, "mail:state")),
     },
     now: now(),
     timeZone,
@@ -1063,6 +1133,20 @@ export function webMail(
         console.error(
           JSON.stringify({
             event: "web_mail_correspondents_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return { status: "unavailable" };
+      }
+    },
+    async setState(id, state, expected, note) {
+      try {
+        return await setState(env, principal, id, state, expected, note);
+      } catch (error) {
+        // As above.
+        console.error(
+          JSON.stringify({
+            event: "web_mail_set_state_failed",
             error: error instanceof Error ? error.name : "unknown",
           }),
         );

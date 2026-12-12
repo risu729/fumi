@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
+import Bookmark from "lucide-react/icons/bookmark";
+import CircleCheck from "lucide-react/icons/circle-check";
 import MessageSquareText from "lucide-react/icons/message-square-text";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
@@ -67,6 +69,7 @@ function Row(props: {
   const result = outcome ? RESULTS[outcome.result] : null;
   const reason = outcome ? reasonOf(outcome) : null;
   const tone = outcome ? TONES[outcome.result] : "text-muted";
+  const marked = mail.state === "kept" || mail.state === "done";
   return (
     <li
       data-mail={mail.id}
@@ -132,12 +135,26 @@ function Row(props: {
             {mail.from ?? "Unknown sender"}
           </button>
         )}
+        {marked ? (
+          // A small mark of the mail state (docs/mail-state.md); "new" has none.
+          <span
+            aria-hidden="true"
+            title={mail.state === "kept" ? "Kept" : "Done"}
+            className={`ml-auto flex shrink-0 items-center ${mail.state === "kept" ? "text-accent" : "text-muted"}`}
+          >
+            {mail.state === "kept" ? (
+              <Bookmark aria-hidden="true" size={14} strokeWidth={1.8} />
+            ) : (
+              <CircleCheck aria-hidden="true" size={14} strokeWidth={1.8} />
+            )}
+          </span>
+        ) : null}
         {mail.files > 0 ? (
           // Beside the time, as mail apps show it; the link says it for a screen reader.
           <span
             aria-hidden="true"
             title={mail.files === 1 ? "1 attachment" : `${mail.files} attachments`}
-            className="ml-auto flex shrink-0 items-center gap-px text-xs text-muted"
+            className={`${marked ? "" : "ml-auto "}flex shrink-0 items-center gap-px text-xs text-muted`}
           >
             <Paperclip aria-hidden="true" size={14} strokeWidth={1.8} />
             <span>{mail.files > 1 ? mail.files : ""}</span>
@@ -148,7 +165,7 @@ function Row(props: {
             aria-hidden="true"
             dateTime={mail.receivedAt}
             title={received.full}
-            className={`${mail.files > 0 ? "" : "ml-auto "}shrink-0 text-[13px] text-muted tabular-nums`}
+            className={`${mail.files > 0 || marked ? "" : "ml-auto "}shrink-0 text-[13px] text-muted tabular-nums`}
           >
             {received.short}
           </time>
@@ -166,6 +183,7 @@ function Row(props: {
             mail.sms
               ? `SMS from ${mail.from ?? "an unknown sender"}`
               : (mail.from ?? "Unknown sender"),
+            mail.state === "kept" ? "kept" : mail.state === "done" ? "done" : null,
             mail.files === 0
               ? null
               : mail.files === 1

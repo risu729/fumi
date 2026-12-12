@@ -8,9 +8,11 @@ import ImageIcon from "lucide-react/icons/image";
 import X from "lucide-react/icons/x";
 import { useEffect, useId, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
+import { MailStatePanel } from "../mail-state.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { darkenMail } from "../mail-dark.ts";
+import { cutSideways, fitWidth, wrapLongLines } from "../mail-fit.ts";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { SignInLinks } from "../sign-in-link.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
@@ -154,6 +156,15 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           <p className="mt-1.5 flex min-w-0 text-[14px]">
             <Outcome outcome={mail.outcome} />
           </p>
+        ) : null}
+        {mail.state ? (
+          <MailStatePanel
+            key={mail.id}
+            id={mail.id}
+            state={mail.state}
+            now={now}
+            timeZone={timeZone}
+          />
         ) : null}
         {details.open === null ? null : <MailInfo id={infoId} state={details} />}
         {mail.code ? <Code code={mail.code} now={now} /> : null}
@@ -522,11 +533,32 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
     const element = frame.current;
     if (!element) return;
     let observer: ResizeObserver | undefined;
+    // A fit asked for by a change of size runs at the next frame, not inside the
+    // observer: the frame's new height or scale resizes what it observes, which the
+    // browser would report as a loop.
+    let refit: number | undefined;
     const fit = () => {
-      const root = element.contentDocument?.documentElement;
-      const body = element.contentDocument?.body;
-      if (!root || !body) return;
-      const content = Math.max(Math.ceil(root.getBoundingClientRect().height), body.scrollHeight);
+      const document = element.contentDocument;
+      const root = document?.documentElement;
+      const body = document?.body;
+      if (!document || !root || !body) return;
+      // Scaled to the frame's width first, so the mail never scrolls sideways (owner,
+      // 2026-12-12 04:43 UTC). The body's scroll height is read unscaled, so it is
+      // multiplied by the scale.
+      // No scroll bar of its own while it is measured, or while it is as tall as the
+      // mail: one shown while the frame is still short would narrow what is measured.
+      root.style.setProperty("overflow-y", "hidden", "important");
+      const zoom = fitWidth(document, element.clientWidth);
+      const content = Math.max(
+        Math.ceil(root.getBoundingClientRect().height),
+        Math.ceil(body.scrollHeight * zoom),
+      );
+      // Taller than the frame grows: it scrolls down, and its scroll bar would make it
+      // scroll sideways by as much.
+      if (content > FRAME_MAX) {
+        root.style.removeProperty("overflow-y");
+        cutSideways(document);
+      }
       // Set on the element, not as a `style` attribute: the page's policy refuses inline
       // styles in its HTML, but not a script's.
       element.style.height = `${Math.min(FRAME_MAX, Math.max(content, 80))}px`;
@@ -543,13 +575,21 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
         // The mail stays as written; it is still shown and fitted.
         console.error(error);
       }
+      try {
+        if (document) wrapLongLines(document, element.clientWidth);
+      } catch (error) {
+        console.error(error);
+      }
       element.setAttribute("data-ready", "");
       fit();
       observer?.disconnect();
       // Images and fonts settle after the load event.
       const body = element.contentDocument?.body;
       if (body) {
-        observer = new ResizeObserver(fit);
+        observer = new ResizeObserver(() => {
+          if (refit !== undefined) cancelAnimationFrame(refit);
+          refit = requestAnimationFrame(fit);
+        });
         observer.observe(body);
       }
     };
@@ -578,6 +618,7 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
       scheme.removeEventListener("change", redraw);
       clearTimeout(pending);
       observer?.disconnect();
+      if (refit !== undefined) cancelAnimationFrame(refit);
     };
   }, []);
   return (

@@ -6,7 +6,8 @@ rollout evidence is retained outside this public repository. The `mime-v1` pipel
 bounded body and attachment extraction; production migration and byte-level acceptance
 were verified on 2026-11-11. Bounded lexical [search](content-search.md) and
 deterministic [routing shadow](routing-shadow.md) also have bounded scheduled repair.
-Successful MIME processing attempts separate owner dispatch and lexical indexing steps;
+Successful MIME processing attempts separate owner dispatch and lexical indexing steps,
+and last the [BIMI check](bimi.md) (`check-bimi-v1`, live mail only);
 optional OCR and model classification have separately configured pipelines. See
 [MIME extraction](mime-extraction.md) for limits and rollout, and
 [agent mail](agent-mail.md) for outbound sending and delivery evidence. After routing,

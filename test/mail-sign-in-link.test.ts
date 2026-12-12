@@ -2,12 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { listLiveMail, readMailPage } from "../src/mail-read.ts";
-import {
-  buildMailSignInLink,
-  checkDomain,
-  scrubMailSignInLinks,
-} from "../src/mail-sign-in-link.ts";
-import type { DomainCheck } from "../src/mail-sign-in-link.ts";
+import type { SenderAuthentication } from "../src/dkim.ts";
+import { buildMailSignInLink, scrubMailSignInLinks } from "../src/mail-sign-in-link.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import { readMailSignInCandidates, signInLinkView } from "../src/sign-in-link-view.ts";
 
@@ -17,8 +13,16 @@ const MINUTE = 60_000;
 const token = "a1".repeat(10);
 const url = `https://app.example.com/login/${token}`;
 const recipient = "owner@example.test";
-const verified = async (): Promise<DomainCheck> => ({ domain: "example.com", temporary: false });
-const unverified = async (): Promise<DomainCheck> => ({ domain: null, temporary: false });
+const verified = async (): Promise<SenderAuthentication> => ({
+  domain: "example.com",
+  signed: true,
+});
+const unverified = async (): Promise<SenderAuthentication> => ({ domain: null, signed: false });
+// Authenticated, but a passing signature leaves `To` unsigned (or has `l=`).
+const unsigned = async (): Promise<SenderAuthentication> => ({
+  domain: "example.com",
+  signed: false,
+});
 const principal: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
 
 async function object(text: string, kind: string) {
@@ -40,9 +44,19 @@ async function insert(
     to?: unknown[];
     envelopeTo?: string;
     relayed?: boolean;
+    /** The stored original, routed with its own SHA-256. */
+    original?: string;
   },
 ) {
   const rawKey = `ingest/2026-12-11/${id}/raw.eml`;
+  let rawSha256 = "a".repeat(64);
+  if (input.original !== undefined) {
+    const bytes = new TextEncoder().encode(input.original);
+    rawSha256 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+      .map((n) => n.toString(16).padStart(2, "0"))
+      .join("");
+    await env.MAIL_ARCHIVE.put(rawKey, bytes, { sha256: rawSha256 });
+  }
   const receipt = {
     envelope: { from: "sender@example.com", to: input.envelopeTo ?? recipient },
     forward: input.relayed ? { status: "skipped", reason: "gmail_relay" } : { status: "forwarded" },
@@ -55,7 +69,7 @@ async function insert(
       rawKey,
       `${rawKey}.receipt`,
       new Date(RECEIVED).toISOString(),
-      "a".repeat(64),
+      rawSha256,
       JSON.stringify(receipt),
       input.relayed ? "skipped" : "forwarded",
     )
@@ -64,7 +78,7 @@ async function insert(
     VALUES(?,'mime-v1',?,1,?,'complete',?,'[]',0,'synthetic/body-json',?,?,?,0)`)
     .bind(
       rawKey,
-      "a".repeat(64),
+      rawSha256,
       id,
       JSON.stringify({
         subject: input.subject ?? "Sign in to Example",
@@ -99,7 +113,7 @@ describe("sign-in links of live mail", () => {
       html: `<p>This link expires in 10 minutes.</p><a href="${url}">Sign in</a>`,
     });
     const now = RECEIVED + MINUTE;
-    expect(await buildMailSignInLink(env, rawKey, { now, checkDomain: verified })).toEqual({
+    expect(await buildMailSignInLink(env, rawKey, { now, checkSender: verified })).toEqual({
       status: "link",
     });
     expect(await row(rawKey)).toMatchObject({
@@ -110,19 +124,20 @@ describe("sign-in links of live mail", () => {
       expires_at: RECEIVED + 10 * MINUTE,
       lifetime_stated: 1,
     });
-    expect(await buildMailSignInLink(env, rawKey, { now, checkDomain: verified })).toEqual({
+    expect(await buildMailSignInLink(env, rawKey, { now, checkSender: verified })).toEqual({
       status: "current",
     });
   });
 
   it.each([
     ["the sender is not verified", {}, unverified],
+    ["the passing signatures do not sign To", {}, unsigned],
     ["the signed To does not hold the recipient", { to: [{ address: "x@other.test" }] }, verified],
     ["the mail was delivered to another address", { envelopeTo: "alias@example.test" }, verified],
   ])("keeps only the mail page's candidates when %s", async (_, input, check) => {
     const rawKey = await insert("no-list", { ...input, html: `<a href="${url}">Sign in</a>` });
     expect(
-      await buildMailSignInLink(env, rawKey, { now: RECEIVED + MINUTE, checkDomain: check }),
+      await buildMailSignInLink(env, rawKey, { now: RECEIVED + MINUTE, checkSender: check }),
     ).toEqual({ status: "candidates" });
     const stored = await row(rawKey);
     expect(stored).toMatchObject({ link_url: null, link_host: null, lifetime_stated: 0 });
@@ -137,7 +152,7 @@ describe("sign-in links of live mail", () => {
       to: [{ address: "someone@other.test" }],
       html: `<a href="${url}">Sign in</a>`,
     });
-    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified });
+    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified });
     expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toMatchObject({
       domain: "example.com",
       addressed: false,
@@ -150,7 +165,7 @@ describe("sign-in links of live mail", () => {
       html: `<p>A new device wants to sign in.</p><a href="${url}">Sign in</a>`,
     });
     expect(
-      await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified }),
+      await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified }),
     ).toEqual({ status: "candidates" });
     expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toMatchObject({
       cross_device: "device",
@@ -164,7 +179,7 @@ describe("sign-in links of live mail", () => {
     });
     await buildMailSignInLink(env, rawKey, {
       now: RECEIVED + 12 * MINUTE,
-      checkDomain: verified,
+      checkSender: verified,
     });
     expect(await row(rawKey)).toMatchObject({
       link_url: null,
@@ -179,7 +194,7 @@ describe("sign-in links of live mail", () => {
       html: `<a href="${url}">Sign in</a>`,
     });
     expect(
-      await buildMailSignInLink(env, grouped, { now: RECEIVED, checkDomain: verified }),
+      await buildMailSignInLink(env, grouped, { now: RECEIVED, checkSender: verified }),
     ).toEqual({ status: "link" });
     const relayed = await insert("relayed", {
       relayed: true,
@@ -193,14 +208,14 @@ describe("sign-in links of live mail", () => {
         relayed,
         {
           now: RECEIVED,
-          checkDomain: verified,
+          checkSender: verified,
         },
       ),
     ).toEqual({ status: "candidates" });
     await env.MAIL_CATALOG.exec("DELETE FROM mail_sign_in_links");
     const forwarding = { ...env, FORWARD_TO: "Owner@Gmail.example" };
     expect(
-      await buildMailSignInLink(forwarding, relayed, { now: RECEIVED, checkDomain: verified }),
+      await buildMailSignInLink(forwarding, relayed, { now: RECEIVED, checkSender: verified }),
     ).toEqual({ status: "link" });
     // The envelope recipient of a relayed mail is fumi's own address, not compared.
     const toFumi = await insert("relayed-fumi", {
@@ -210,13 +225,13 @@ describe("sign-in links of live mail", () => {
       html: `<a href="${url}">Sign in</a>`,
     });
     expect(
-      await buildMailSignInLink(forwarding, toFumi, { now: RECEIVED, checkDomain: verified }),
+      await buildMailSignInLink(forwarding, toFumi, { now: RECEIVED, checkSender: verified }),
     ).toEqual({ status: "candidates" });
   });
 
   it("stores no row without a candidate, and nothing for old mail", async () => {
     const plain = await insert("none", { html: `<a href="${url}">View details</a>` });
-    expect(await buildMailSignInLink(env, plain, { now: RECEIVED, checkDomain: verified })).toEqual(
+    expect(await buildMailSignInLink(env, plain, { now: RECEIVED, checkSender: verified })).toEqual(
       { status: "none" },
     );
     const subject = await insert("subject", {
@@ -224,40 +239,96 @@ describe("sign-in links of live mail", () => {
       html: `<a href="${url}">Sign in</a>`,
     });
     expect(
-      await buildMailSignInLink(env, subject, { now: RECEIVED, checkDomain: verified }),
+      await buildMailSignInLink(env, subject, { now: RECEIVED, checkSender: verified }),
     ).toEqual({ status: "none" });
     const late = await insert("late", { html: `<a href="${url}">Sign in</a>` });
     // No lifetime stated: 30 minutes, then 12 hours as expired.
     expect(
       await buildMailSignInLink(env, late, {
         now: RECEIVED + 30 * MINUTE + 12 * 60 * MINUTE,
-        checkDomain: verified,
+        checkSender: verified,
       }),
     ).toEqual({ status: "expired" });
     expect(await row(plain)).toBeNull();
     expect(await row(late)).toBeNull();
   });
 
-  it("throws, to be tried again, when the DKIM check could not finish", async () => {
+  it("throws, to be tried again, when the original could not be read", async () => {
     const rawKey = await insert("retry", { html: `<a href="${url}">Sign in</a>` });
     await expect(
       buildMailSignInLink(env, rawKey, {
         now: RECEIVED,
-        checkDomain: async () => ({ domain: null, temporary: true }),
+        checkSender: async () => {
+          throw new Error("synthetic read failure");
+        },
       }),
-    ).rejects.toThrow();
-    // The page shows the candidates as unverified meanwhile.
-    expect(await row(rawKey)).toMatchObject({ link_url: null, domain: null, dkim_pending: 1 });
-    expect(await readMailSignInCandidates(env, rawKey, RECEIVED)).toMatchObject({
-      domain: null,
-      checked: false,
-      candidates: [{ url, offered: false }],
-    });
-    // The next attempt builds the row again.
+    ).rejects.toThrow("synthetic read failure");
+    expect(await row(rawKey)).toBeNull();
+    // The next attempt builds the row.
     expect(
-      await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified }),
+      await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified }),
     ).toEqual({ status: "link" });
     expect(await row(rawKey)).toMatchObject({ link_url: url, dkim_pending: 0 });
+  });
+
+  it("rebuilds a row that fumi's former DKIM check left pending", async () => {
+    const rawKey = await insert("pending", { html: `<a href="${url}">Sign in</a>` });
+    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: unverified });
+    await env.MAIL_CATALOG.prepare("UPDATE mail_sign_in_links SET dkim_pending=1 WHERE raw_key=?")
+      .bind(rawKey)
+      .run();
+    expect(
+      await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified }),
+    ).toEqual({ status: "link" });
+    expect(await row(rawKey)).toMatchObject({ link_url: url, dkim_pending: 0 });
+  });
+
+  it("reads Cloudflare's verdict on the routed original", async () => {
+    const original = (results: string) =>
+      [
+        "Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <owner@example.test>; Fri, 11 Dec 2026 03:00:00 +0000",
+        "ARC-Seal: i=1; a=rsa-sha256; s=cf2024-1; d=cloudflare-email.net; cv=none; b=AAAA",
+        `Authentication-Results: mx.cloudflare.net; ${results}`,
+        "X-CF-SpamH-Score: 1",
+        "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com; s=s1; h=from:to:subject; bh=AAAA; b=AAAA",
+        "From: Example <no-reply@example.com>",
+        `To: ${recipient}`,
+        "Subject: Sign in to Example",
+        "",
+        "Body",
+        "",
+      ].join("\r\n");
+    const passing = await insert("cloudflare-pass", {
+      html: `<a href="${url}">Sign in</a>`,
+      original: original(
+        "dkim=pass header.d=example.com header.s=s1 header.b=AAAAAAAA; dmarc=pass header.from=example.com policy.dmarc=reject; spf=pass smtp.mailfrom=bounce@example.com",
+      ),
+    });
+    expect(await buildMailSignInLink(env, passing, { now: RECEIVED })).toEqual({
+      status: "link",
+    });
+    expect(await row(passing)).toMatchObject({ link_url: url, domain: "example.com" });
+    // SPF alone authenticates the domain, but no signature covers `To`: no list link.
+    const spfOnly = await insert("cloudflare-spf", {
+      html: `<a href="${url}">Sign in</a>`,
+      original: original(
+        "dkim=none; dmarc=pass header.from=example.com policy.dmarc=reject; spf=pass smtp.mailfrom=bounce@example.com",
+      ),
+    });
+    expect(await buildMailSignInLink(env, spfOnly, { now: RECEIVED })).toEqual({
+      status: "candidates",
+    });
+    expect(await row(spfOnly)).toMatchObject({ link_url: null, domain: "example.com" });
+    const failing = await insert("cloudflare-fail", {
+      html: `<a href="${url}">Sign in</a>`,
+      original: original(
+        "dkim=fail header.d=example.com header.s=s1 header.b=AAAAAAAA; dmarc=fail header.from=example.com policy.dmarc=reject; spf=fail smtp.mailfrom=bounce@example.com",
+      ),
+    });
+    expect(await buildMailSignInLink(env, failing, { now: RECEIVED })).toEqual({
+      status: "candidates",
+    });
+    expect(await row(failing)).toMatchObject({ link_url: null, domain: null });
   });
 
   it("verifies only the routed original", async () => {
@@ -271,7 +342,7 @@ describe("sign-in links of live mail", () => {
 
   it("clears a row without a stated lifetime 30 minutes after receipt, and deletes it 12 hours later", async () => {
     const rawKey = await insert("unstated", { html: `<a href="${url}">Sign in</a>` });
-    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified });
+    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified });
     expect(await scrubMailSignInLinks(env, RECEIVED + 29 * MINUTE)).toEqual({
       cleared: 0,
       deleted: 0,
@@ -289,42 +360,6 @@ describe("sign-in links of live mail", () => {
       deleted: 1,
     });
     expect(await row(rawKey)).toBeNull();
-  });
-
-  it("tells a failed key lookup from a mail without a signature", async () => {
-    const header = [
-      "From: Example <no-reply@example.com>",
-      `To: ${recipient}`,
-      "Subject: Sign in to Example",
-      "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com; s=s1; h=from:to:subject; bh=AAAA; b=AAAA",
-    ];
-    const signed = new TextEncoder().encode(`${header.join("\r\n")}\r\n\r\nBody\r\n`);
-    const failing = async () => {
-      throw new Error("DNS failure");
-    };
-    expect(await checkDomain(async () => signed, { resolveTxt: failing })).toEqual({
-      domain: null,
-      temporary: true,
-    });
-    expect(await checkDomain(async () => signed, { resolveTxt: async () => null })).toEqual({
-      domain: null,
-      temporary: false,
-    });
-    expect(await checkDomain(async () => null)).toEqual({ domain: null, temporary: false });
-  });
-
-  it("counts a check that times out as temporary", { timeout: 15_000 }, async () => {
-    const header = [
-      "From: Example <no-reply@example.com>",
-      `To: ${recipient}`,
-      "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com; s=s1; h=from:to; bh=AAAA; b=AAAA",
-    ];
-    const signed = new TextEncoder().encode(`${header.join("\r\n")}\r\n\r\nBody\r\n`);
-    const hanging = () => new Promise<never>(() => undefined);
-    expect(await checkDomain(async () => signed, { resolveTxt: hanging })).toEqual({
-      domain: null,
-      temporary: true,
-    });
   });
 
   it("shows the link until it expires, then as expired for 12 hours, then not", async () => {
@@ -364,7 +399,7 @@ describe("sign-in links of live mail", () => {
     const rawKey = await insert("served", {
       html: `<p>This link is valid for 20 minutes.</p><a href="${url}">Sign in</a>`,
     });
-    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified });
+    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified });
     const page = await readMailPage(env, principal, "mail_served");
     // The page reads at the real time, long after the synthetic receipt.
     expect(page.sign_in).toBeNull();
@@ -426,7 +461,7 @@ describe("sign-in links of live mail", () => {
 
   it("does not read a row built from other bytes", async () => {
     const rawKey = await insert("other", { html: `<a href="${url}">Sign in</a>` });
-    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkDomain: verified });
+    await buildMailSignInLink(env, rawKey, { now: RECEIVED, checkSender: verified });
     await env.MAIL_CATALOG.prepare("UPDATE mail_sign_in_links SET raw_sha256=? WHERE raw_key=?")
       .bind("b".repeat(64), rawKey)
       .run();

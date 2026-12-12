@@ -148,8 +148,8 @@ A row, as the server function returns it:
   has `signIn` instead: up to three `candidates` (`url`, `host`, `label` `sign_in` or
   `neutral`, warning `words`, `offered`), the `crossDevice` word, the verified `domain`
   or null, `addressed` (false when the mail's To does not hold the address it was
-  delivered to), `checked` (false when fumi could not finish the DKIM check),
-  `expiresAt`, `stated` and `expired`.
+  delivered to), `checked` (false only for a row fumi's former DKIM check left
+  unfinished, before 2026-12-12), `expiresAt`, `stated` and `expired`.
 - **Sign-in link on a row** (`SignInLinkLine` in `web/sign-in-link.tsx`). A line of its
   own under the row's text, so neither the subject nor the preview loses width: the
   verified sender domain with a shield on the left, and on the right an Open link
@@ -417,6 +417,13 @@ stays: ignored, held, pending and failed mail, and mail without an outcome.
   the last one, reads on to the oldest live mail, in one query and without a cap: the
   notified mail older than the oldest mail that was not notified.
 
+### To do
+
+`/?show=todo` lists the live mail and SMS still to do, and a `kept` or `done` row has a
+mark; a mail or SMS page has a "Status" region with Done, Keep and Reopen.
+[Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
+2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
+
 ### Filters
 
 The filters are chips under the search box and a sheet with all of them, the same on
@@ -427,12 +434,13 @@ search's own operators, so a filter and a typed operator are the same thing, the
 address says what is shown, and the MCP tools take the same query
 (`web/search-query.ts`):
 
-| Chip  | Sheet                                       | Operator                    |
-| ----- | ------------------------------------------- | --------------------------- |
-| From  | From, a name or address                     | `from:x`, `from:"x y"`      |
-| To    | To, an address                              | `to:x`                      |
-| Date  | Received: Any time, 7 days, 30 days, dates  | `after:` and `before:` days |
-| Files | Has: Files                                  | `has:attachment`            |
+| Chip   | Sheet                                             | Operator                                  |
+| ------ | ------------------------------------------------- | ----------------------------------------- |
+| From   | From, a name or address                           | `from:x`, `from:"x y"`                    |
+| To     | To, an address                                    | `to:x`                                    |
+| Date   | Received: Any time, 7 days, 30 days, dates        | `after:` and `before:` days               |
+| Files  | Has: Files                                        | `has:attachment`                          |
+| Status | Status: Any, To do, New, Kept, Done (search only) | `is:todo`, `is:new`, `is:kept`, `is:done` |
 
 - **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
   value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec
@@ -442,22 +450,24 @@ address says what is shown, and the MCP tools take the same query
   set.
 - **Sheet.** A bottom sheet on a phone and a box in the middle of a wider window, like
   the sheets the list opens from a row. "Show results" applies it; "Clear" empties it.
-  On the list it also has "Type" (below) and "How fumi handled it": Any or Not notified.
-  Not notified narrows the list itself (`/?show=not-notified`) and goes with no other
-  filter, so the sheet hides the others while it is chosen.
-- **From the list.** The list's own filters are Not notified and the type: a chip or the
-  sheet with any other filter opens the search with that query
+  On the list it also has "Type" (below) and "Show": Any, Not notified or To do. Not
+  notified (`/?show=not-notified`) and To do (`/?show=todo`, see
+  [mail state](mail-state.md#the-web-client)) narrow the list itself and go with no
+  other filter, so the sheet hides the others while one is chosen.
+- **From the list.** The list's own filters are Not notified, To do and the type: a chip
+  or the sheet with any other filter opens the search with that query
   (`/search?q=has:attachment`), with the box empty. While the list is narrowed to Not
-  notified or SMS, its chips ("Not notified", "SMS") stand alone; with Mail alone, the
-  "Mail" chip comes before the others.
+  notified, To do or SMS, its chips ("Not notified", "To do", "SMS") stand alone; with
+  Mail alone, the "Mail" chip comes before the others.
 - **On the search.** The box shows the words and the chips the filters: the first
-  `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day) and `has:attachment` of
-  the query. An operator given more than once (every copy of it), a day not on the
-  calendar, a value quoted only in part, `subject:` and `in:` stay in the box as typed.
-  A search, a chip or the sheet writes the box's words followed by the filters'
-  operators, and starts at the first page; a filter typed in the box
-  (`invoice from:bob`) takes the place of the chip's. A value with a space is quoted,
-  and a quote in a value is dropped, as the search could not read it.
+  `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day), `has:attachment` and
+  `is:todo`, `is:new`, `is:kept` or `is:done` of the query. An operator given more than
+  once (every copy of it), a day not on the calendar, a value quoted only in part,
+  `subject:` and `in:` stay in the box as typed. A search, a chip or the sheet writes
+  the box's words followed by the filters' operators, and starts at the first page; a
+  filter typed in the box (`invoice from:bob`) takes the place of the chip's. A value
+  with a space is quoted, and a quote in a value is dropped, as the search could not
+  read it.
 - **Before the script.** The box is a `GET` form, but it holds the words alone, so a
   search sent before the page's script runs drops the filters, and the chips and the
   sheet need the script.
@@ -563,10 +573,10 @@ within the app. The router reads the other values of an address as JSON where it
 `?q=12345678901234567890` and `?q="subject:x y"` stay as typed.
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
-  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:` or `in:` and has a value
-  is an operator ([content search](content-search.md) has their meaning); every
-  other token is a word. Quotes group words and are not searched for, so
-  `"subject:x y"` is the phrase `subject:x y`.
+  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `in:`, `is:` or
+  `rfc822msgid:` and has a value is an operator ([content search](content-search.md) has
+  their meaning); every other token is a word. Quotes group words and are not searched
+  for, so `"subject:x y"` is the phrase `subject:x y`.
 - With words, the words joined by one space are searched as one phrase, as typed, in
   bodies and text attachments (`searchMailContent`, at least 3 characters, at most 200),
   and the operators narrow it. Each row shows the mail's first match on the page as an
@@ -902,12 +912,14 @@ offered both (15:19 UTC: "cloudflare信じたらいいんじゃないの"), and 
 in the MCP read results (15:33 UTC). No field is stored: `readMailAuth`
 (`src/mail-auth.ts`) reads the first 64 KiB of the original when the sender details or
 `read_email` (`full` and `metadata`, as `authentication`, beside the receipt's
-`envelope_from`) are read. It is shown, never trusted: no routing or owner decision
-reads it ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) rejected it as
-a gate, and [fumi's own DKIM check](dkim.md) serves owners). Planned, not implemented:
-[ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md) has the BIMI check read the
-same field on arrival to decide whether a sender's logo shows; routing and owners still
-do not read it.
+`envelope_from`) are read. Since 2026-12-12 the same field, read the same way, also
+gives owners' `authenticatedDomain` and the list's sign-in links
+([sender authentication](dkim.md),
+[ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) amendment of
+2026-12-12), in place of fumi's own DKIM check; routing rules do not read it yet.
+The [BIMI check](bimi.md) ([ADR 0018](adr/0018-show-bimi-logos-verified-by-fumi.md))
+reads the same field on arrival to decide whether a sender's logo shows (the logo in the
+client is not implemented yet).
 
 - **Which field.** Cloudflare does not remove an `Authentication-Results` field a sender
   wrote, so the field is taken by position and fails closed: the original's first field
@@ -927,10 +939,11 @@ do not read it.
 - **What is kept.** The value is read as RFC 8601: folded lines joined, comments
   (nested, with `;` and `=` inside) dropped, quoted values unquoted. Only the `dkim`,
   `spf`, `dmarc` and `arc` results are kept, at most 16, each with its result word and
-  only these properties as lowercased domains: `header.d` (DKIM), the domain of
-  `smtp.mailfrom` and `smtp.helo` (SPF), `header.from` and `policy.dmarc` (DMARC). No
-  signature, selector or address is kept. The details leave out an SPF result of the
-  HELO name beside one of the envelope sender.
+  only these properties as lowercased domains: `header.d` and the domain of `header.i`
+  (DKIM; Cloudflare sometimes writes only `header.i`, and the details then show it), the
+  domain of `smtp.mailfrom` and `smtp.helo` (SPF), `header.from` and `policy.dmarc`
+  (DMARC). No signature, selector or address is kept. The details leave out an SPF
+  result of the HELO name beside one of the envelope sender.
 - **The sending server.** Once the field is found, Cloudflare's own `Received` (the
   first field) gives `server`. Live mail has it as
   `from <helo> (<address>) by cloudflare-email.net (cloudflare) id …` (seen on six live
@@ -965,25 +978,36 @@ the page's own HTML.
   the mail's body changes size), up to 20,000 px, past which the frame scrolls. The
   height is set by script, because the page's policy refuses inline `style` attributes
   in its HTML. The frame is inset by 20 px on every side, as the text is, so the mail is
-  no wider than the text and its lines start under the subject (owner, 2026-12-12
-  03:29 UTC: "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して",
-  HTML spans the full width; limit it as the text is). In the dark colour scheme the
-  page's script recolours the frame's document as mail apps do (owner, 2026-12-11
-  15:10 UTC: "htmlを先でいいか、
-  でも背景の色をテーマに揃えたい", HTML first, but the background should follow the
-  theme; `web/mail-dark.ts`). It reads each element's colours as the browser computed
-  them for the mail as written, all before writing any, then sets with `!important`:
-  each background lighter than a relative luminance of 0.4 made dark, keeping its hue
-  and transparency (white becomes `rgb(18 18 18)`, a yellow highlight a dark olive);
-  each text colour whose contrast with the background it ends up on is under 4.5:1 made
-  light, keeping its hue, when that reads better; light borders made dark and dark
-  borders under a contrast of 1.5:1 with their background made light. Dark backgrounds
-  (a brand's header) and text that reads well on them stay. Images, and an element drawn
-  on a picture (a gradient, or a background image that repeats or is sized to cover or
-  fit; not a small icon placed once) with everything in it, are left as written, its
-  text colour pinned so it does not take the lighter colour of its parent. The frame's
-  ground is the app's surface (`#111315`), and the frame stays hidden until it is
-  recoloured, so no white page flashes first, or for at most 2 s should the page's
+  no wider than the text and its lines start under the subject (owner, 2026-12-12 03:29
+  UTC: "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して", HTML spans
+  the full width; limit it as the text is). The mail never scrolls sideways in its frame
+  (owner, 2026-12-12 04:43 UTC: "html, width 100%というか、
+  横スクロールしなくてもいいようにして", fit the width so that no sideways scrolling is
+  needed; `web/mail-fit.ts`). When the mail has loaded, an element it keeps on one line
+  (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap. A mail
+  still wider than the frame, such as a 600 px newsletter table on a phone, is scaled
+  down to the frame's width with CSS `zoom` on its root, as mail apps do; the scale is
+  measured again whenever the frame or the mail changes size, at the next frame, with
+  the frame's own scroll bar hidden (it shows only for a mail taller than 20,000 px,
+  which is then also cut off at the right). What scaling cannot bring in, because it
+  grows with the frame or the window (a `width: 100%` box with padding beside it, also
+  in a body that scrolls by itself), is cut off at the frame's edge, and when nothing
+  else would stick out the mail is not scaled. In the dark colour scheme the page's
+  script recolours the frame's document as mail apps do (owner, 2026-12-11 15:10 UTC:
+  "htmlを先でいいか、でも背景の色をテーマに揃えたい", HTML first, but the background
+  should follow the theme; `web/mail-dark.ts`). It reads each element's colours as the
+  browser computed them for the mail as written, all before writing any, then sets with
+  `!important`: each background lighter than a relative luminance of 0.4 made dark,
+  keeping its hue and transparency (white becomes `rgb(18 18 18)`, a yellow highlight a
+  dark olive); each text colour whose contrast with the background it ends up on is
+  under 4.5:1 made light, keeping its hue, when that reads better; light borders made
+  dark and dark borders under a contrast of 1.5:1 with their background made light. Dark
+  backgrounds (a brand's header) and text that reads well on them stay. Images, and an
+  element drawn on a picture (a gradient, or a background image that repeats or is sized
+  to cover or fit; not a small icon placed once) with everything in it, are left as
+  written, its text colour pinned so it does not take the lighter colour of its parent.
+  The frame's ground is the app's surface (`#111315`), and the frame stays hidden until
+  it is recoloured, so no white page flashes first, or for at most 2 s should the page's
   script not run (`reveal` in `web/app.css`). A change of the system's scheme reloads
   the frame. In the light scheme the frame shows the mail as written on white.
 
@@ -1497,10 +1521,13 @@ those sizes; nothing in the build generates them.
   test button then reaches the push service's stand-in, and that an action updates the
   count. Last, an SMS stored meanwhile shows among the mail with its code, opens its
   page and returns, and the sheet's Type keeps SMS alone (no other filter offered, its
-  chip showing mail again) and Mail alone. Nothing in `mise run ci` covers the checks of
-  this paragraph. The task fails on a script error, a policy violation, a failed request
-  or sideways scrolling. It is not part of `mise run ci`: it needs a Chromium
-  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  chip showing mail again) and Mail alone. Then a kept mail is the one row of
+  `/?show=todo`, marked "kept" for a screen reader; its page's "Status" region shows the
+  note, Done records `web` and offers Reopen, and Reopen keeps it again with a new note
+  ([mail state](mail-state.md#the-web-client)). Nothing in `mise run ci` covers the
+  checks of this paragraph. The task fails on a script error, a policy violation, a
+  failed request or sideways scrolling. It is not part of `mise run ci`: it needs a
+  Chromium (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.
