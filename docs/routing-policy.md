@@ -101,8 +101,14 @@ scopes as the rule tools (no new gate, per
   its own (same principal, time, operation and content, so the error came after the
   commit) it reports success, otherwise `configuration_conflict` or
   `configuration_unavailable`.
-- The next classification uses the new policy. A rollback to an earlier policy has
-  that policy's hash again, so classifications made under it are reused.
+- The next classification uses the new policy. Mail being classified while the change
+  lands is held and classified under the new policy at its next retry (30 seconds
+  later). A rollback to an earlier policy has that policy's hash again, so
+  classifications made under it are reused.
+- Instructions must be well-formed Unicode (no lone surrogate), because D1 would store
+  a replacement character and the stored policy would hash differently.
+- `link_selection_enabled` can be set to `true` or `false`, which changes the hash; only
+  a rollback returns it to unset.
 - Each write logs `event: "routing_policy_change"` with the operation, principal and
   the two policy ids; the instructions are never logged.
 

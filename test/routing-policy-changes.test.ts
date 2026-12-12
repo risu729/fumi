@@ -293,7 +293,7 @@ describe("live classifier policy changes", () => {
     ).toMatchObject({ code: "configuration_unchanged" });
     expect(
       await rejected(call("rollback_routing_policy", { expected_policy_id: 1, to_policy_id: 1 })),
-    ).toMatchObject({ code: "configuration_unchanged" });
+    ).toMatchObject({ code: "configuration_unchanged", path: "to_policy_id" });
     expect(
       await rejected(call("rollback_routing_policy", { expected_policy_id: 1, to_policy_id: 5 })),
     ).toMatchObject({ code: "policy_not_found", path: "to_policy_id" });
@@ -303,7 +303,80 @@ describe("live classifier policy changes", () => {
         call("update_routing_policy", { expected_policy_id: 1, instructions: NEW_PROMPT }),
       ),
     ).toMatchObject({ code: "configuration_conflict", path: "expected_policy_id" });
+    expect(
+      await rejected(call("rollback_routing_policy", { expected_policy_id: 1, to_policy_id: 1 })),
+    ).toMatchObject({ code: "configuration_conflict", path: "expected_policy_id" });
     expect(await policyCount()).toBe(2);
+  });
+
+  it("rejects instructions with a lone surrogate, which D1 would not store as sent", async () => {
+    await seed();
+    expect(
+      await rejected(
+        call("update_routing_policy", { expected_policy_id: 1, instructions: "a\ud800b" }),
+      ),
+    ).toMatchObject({ code: "invalid_arguments", path: "instructions" });
+    // A surrogate pair is well-formed and round-trips with the hash it was given.
+    const result = (await call("update_routing_policy", {
+      expected_policy_id: 1,
+      instructions: `${NEW_PROMPT} \u{1F4EE}`,
+    })) as { policy_sha256: string };
+    expect(await call("get_routing_policy", {})).toMatchObject({
+      policy: { instructions: `${NEW_PROMPT} \u{1F4EE}`, policy_sha256: result.policy_sha256 },
+    });
+  });
+
+  it("reports a stored policy the classifier would refuse as unreadable", async () => {
+    await seed();
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_policies SET model='gpt-synthetic' WHERE id=1",
+    ).run();
+    expect(await call("get_routing_policy", {})).toMatchObject({
+      status: "unreadable",
+      policy: null,
+      policies: [{ id: 1 }],
+    });
+  });
+
+  it("reports unavailable storage on read", async () => {
+    await seed();
+    const broken = new Proxy(env.MAIL_CATALOG, {
+      get(target, key) {
+        if (key === "withSession")
+          return () => {
+            throw new Error("synthetic storage failure");
+          };
+        const member = Reflect.get(target, key, target) as unknown;
+        return typeof member === "function" ? member.bind(target) : member;
+      },
+    });
+    const result = await dispatchMailTool(
+      "get_routing_policy",
+      {},
+      { ...env, MAIL_CATALOG: broken } as never,
+      operator,
+      BASE,
+    );
+    v.parse(toolOutputSchemas.get_routing_policy, result);
+    expect(result).toEqual({ status: "unavailable", policy: null, policies: null });
+  });
+
+  it("returns the error code and input path through the MCP handler", async () => {
+    await seed();
+    const client = await clientFor(operator);
+    try {
+      const result = await client.callTool({
+        name: "update_routing_policy",
+        arguments: { expected_policy_id: 1, minimum_confidence: 2 },
+      });
+      expect(result).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "invalid_arguments", path: "minimum_confidence" } },
+      });
+    } finally {
+      await client.close();
+    }
+    expect(await policyCount()).toBe(1);
   });
 
   it.each([
@@ -373,6 +446,31 @@ describe("live classifier policy concurrency", () => {
       (await readPolicy(env.MAIL_CATALOG, won.policy_id))!.maxCallsPerDay,
     );
     expect(await policyCount()).toBe(2);
+  });
+
+  it("refuses when a newer policy appears past the expected id before the insert", async () => {
+    await seed();
+    // Another writer stores id 3 directly: id 2 is free, so only the newest-id fence stops
+    // this write.
+    const catalog = catalogWith(async (run) => {
+      await env.MAIL_CATALOG.prepare(`INSERT INTO routing_policies(id,created_at,created_by,operation,
+        rolled_back_to,enabled,provider,model,instructions,minimum_confidence,max_calls_per_day,
+        allow_model_ignore,link_selection_enabled)
+        SELECT 3,created_at,created_by,'update',NULL,enabled,provider,model,instructions,
+        minimum_confidence,max_calls_per_day,allow_model_ignore,link_selection_enabled
+        FROM routing_policies WHERE id=1`).run();
+      return run();
+    });
+    expect(
+      await rejected(
+        changeRoutingPolicy(catalog, operator, {
+          operation: "update",
+          expectedPolicyId: 1,
+          instructions: NEW_PROMPT,
+        }),
+      ),
+    ).toMatchObject({ code: "configuration_conflict", path: "expected_policy_id" });
+    expect(await readPolicy(env.MAIL_CATALOG, 2)).toBeNull();
   });
 
   it("returns success when the insert committed and the batch then threw", async () => {

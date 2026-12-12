@@ -167,14 +167,23 @@ export async function changeRoutingPolicy(
   } catch {
     throw new RuleChangeError("configuration_unavailable");
   }
+  // A lone surrogate would be stored as U+FFFD and change the hash the classifier keys
+  // its cache by.
+  if (change.operation === "update" && change.instructions?.isWellFormed() === false)
+    throw new RuleChangeError("invalid_arguments", "instructions");
   // Before the one-time import, the policy is still the R2 object.
   if (!current) throw new RuleChangeError("configuration_absent");
   if (current.id !== change.expectedPolicyId)
     throw new RuleChangeError("configuration_conflict", "expected_policy_id");
   const next = nextPolicy(current, target, change, principal, now);
-  if (content(next) === content(current)) throw new RuleChangeError("configuration_unchanged");
+  const path = change.operation === "rollback" ? "to_policy_id" : "instructions";
+  if (content(next) === content(current))
+    throw new RuleChangeError(
+      "configuration_unchanged",
+      change.operation === "rollback" ? "to_policy_id" : null,
+    );
   if (new TextEncoder().encode(content(next)).byteLength > POLICY_BYTES)
-    throw new RuleChangeError("configuration_too_large", "instructions");
+    throw new RuleChangeError("configuration_too_large", path);
   const policySha256 = await checked(next);
   if (!policySha256) throw new RuleChangeError("configuration_invalid");
   const db = database.withSession("first-primary");
