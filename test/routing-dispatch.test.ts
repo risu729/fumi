@@ -2030,6 +2030,57 @@ describe("durable routing dispatch in workerd", () => {
     expect((await scheduled()).processed).toBe(1);
     expect(destination.requests).toHaveLength(3);
   });
+  it("keeps a slot for a due retry while a full pass has a backlog", async () => {
+    await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
+    const config = artifact();
+    await configure(config);
+    const destination = service();
+    const run = runtime({ "active-a": destination.binding });
+    const scheduled = () => repairRoutingDispatch(env, run, undefined, true);
+    const live = await source(1);
+    expect((await scheduled()).processed).toBe(1);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_jobs SET state='held',next_attempt_at=? WHERE raw_key=?",
+    )
+      .bind(clock, live.rawKey)
+      .run();
+    // Four old sources without a job, more than one pass takes.
+    // oxlint-disable-next-line no-await-in-loop -- Sources share the catalog; keep their order.
+    for (const n of [2, 3, 4, 5]) await source(n);
+    await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
+    clock += 1000;
+    expect((await scheduled()).processed).toBe(3);
+    // The held live mail was retried in this pass, beside two of the backlog.
+    const retried = await env.MAIL_CATALOG.prepare(
+      "SELECT state,updated_at FROM routing_dispatch_jobs WHERE raw_key=?",
+    )
+      .bind(live.rawKey)
+      .first<{ state: string; updated_at: number }>();
+    expect(retried).toEqual({ state: "complete", updated_at: clock });
+    // The scan stays open: two backlog sources are still without a job.
+    expect((await scheduled()).processed).toBe(2);
+    expect((await scheduled()).processed).toBe(0);
+    // A backlog of an older revision's held jobs, due before the live retry.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_jobs SET state='held',next_attempt_at=? WHERE raw_key!=?",
+    )
+      .bind(clock - 1000, live.rawKey)
+      .run();
+    config.revision = 2;
+    await configure(config);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_jobs SET state='held',revision=2,next_attempt_at=? WHERE raw_key=?",
+    )
+      .bind(clock, live.rawKey)
+      .run();
+    clock += 1000;
+    expect((await scheduled()).processed).toBe(3);
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT updated_at FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(live.rawKey)
+        .first("updated_at"),
+    ).toBe(clock);
+  });
   it("an unrelated OTP owner's not_applicable result falls through to ordinary routing", async () => {
     await configure(await withOwner(artifact()));
     await source();
@@ -3861,7 +3912,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
         classification: { evidenceCode: "extraction_failed" },
       });
     });
-    it("lets held failures share only the leftover slots of a scheduled pass", async () => {
+    it("keeps held failures from taking every slot of a full pass", async () => {
       const config: Artifact = artifact();
       config.destination = null;
       await configure(config);
