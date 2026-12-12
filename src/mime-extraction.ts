@@ -591,20 +591,22 @@ async function extract(
     throw new ExtractionBlocked("source_changed");
   const now = Date.now();
   // A re-extraction (`keep_routing`) keeps the routing decided for the extraction it
-  // replaces: its job moves onto this one in the same transaction, so no dispatch finds
-  // it stale and routes the mail again. Routing at rest was required when the attempt
-  // was accepted (`reextractProcessing`). Written first, while `updated_at` still names
+  // replaces: its decided, unleased job moves onto this one in the same transaction, so
+  // no dispatch finds it stale and routes the mail again. Routing at rest was required
+  // when the attempt was accepted (`reextractProcessing`); a job that is not (none, or
+  // one already stale) is left as it is. Written first, while `updated_at` still names
   // the extraction the job was decided for.
   const keepRouting = db
     .prepare(`UPDATE routing_dispatch_jobs SET extraction_updated_at = ?
-    WHERE raw_key = ? AND source_sha256 = ?
+    WHERE raw_key = ? AND source_sha256 = ? AND state IN ('complete', 'ignored', 'dead')
+      AND lease_until <= ?
       AND extraction_updated_at = (SELECT updated_at FROM mail_extractions
         WHERE raw_key = ? AND extractor_version = 'mime-v1' AND status = 'complete'
           AND raw_sha256 = ?)
       AND EXISTS (SELECT 1 FROM processing_jobs WHERE raw_key = ?
         AND pipeline_version = 'mime-v1' AND instance_id = ? AND state = 'running'
         AND keep_routing = 1)`)
-    .bind(now, rawKey, digest, rawKey, digest, rawKey, instanceId);
+    .bind(now, rawKey, digest, now, rawKey, digest, rawKey, instanceId);
   const write = db
     .prepare(`INSERT INTO mail_extractions (
       raw_key, extractor_version, raw_sha256, raw_size, instance_id, status,

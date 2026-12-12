@@ -704,6 +704,40 @@ describe("mail processing Workflows in workerd", () => {
     expect(await processingEvents(source)).toBe(1);
   });
 
+  it("routes nothing when a re-extraction fails before its mark is read", async () => {
+    const source = await putSource(true);
+    await notifyingSource(source);
+    await using first = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await first.waitForStatus("complete");
+    await using second = await introspectWorkflowInstance(
+      env.MAIL_PROCESSING,
+      processingInstanceId(source.key, 1),
+    );
+    await second.modify(async (modifier) => {
+      await modifier.disableRetryDelays();
+      await modifier.mockStepError({ name: "index-mime-v1" }, new Error("Synthetic failure"));
+    });
+    expect(await reextractProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key, 0)).toBe(
+      true,
+    );
+    await second.waitForStatus("errored");
+    // The failure hook finds the mark itself and leaves routing alone.
+    expect(await second.waitForStepResult({ name: "dispatch-routing-failure-v1" })).toEqual({
+      status: "kept",
+    });
+    expect(await job(source.key)).toMatchObject({ state: "failed", attempt: 1, keep_routing: 1 });
+    // The mail stays readable from its complete extraction, and no event was written.
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT status,instance_id FROM mail_extractions WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first(),
+    ).toEqual({ status: "complete", instance_id: source.instanceId });
+    expect(await processingEvents(source)).toBe(1);
+  });
+
   it("leaves the complete extraction when a re-extraction is blocked", async () => {
     const source = await putSource(true);
     await notifyingSource(source);

@@ -69,7 +69,7 @@ export interface ProcessingJob {
   dispatched_at: number | null;
   completed_at: number | null;
   failure_code: string | null;
-  /** 1 for an operator re-extraction, which keeps the mail's routing (migration 0049). */
+  /** 1 for an operator re-extraction, which keeps the mail's routing (migration 0051). */
   keep_routing: number;
 }
 
@@ -504,10 +504,12 @@ export async function retryFailedProcessing(
   return true;
 }
 
-/** What a re-extraction can still change: a dispatch, offer or notification under way
- * holds the extraction it read (`extraction_updated_at`), so none may be in flight. */
+/** Routing that a re-extraction leaves as it is: none, or a job that decided (`complete`,
+ * `ignored`, `dead`) and is not leased, with no offer or notification under way. An
+ * undecided job (`waiting`, `held`) is routed again at its next attempt, with the
+ * extraction it then finds, and a dispatch under way holds the extraction it read. */
 const ROUTING_AT_REST_SQL = `NOT EXISTS (SELECT 1 FROM routing_dispatch_jobs r
-    WHERE r.raw_key = ? AND (r.state = 'waiting' OR r.lease_until > ?))
+    WHERE r.raw_key = ? AND (r.state NOT IN ('complete', 'ignored', 'dead') OR r.lease_until > ?))
   AND NOT EXISTS (SELECT 1 FROM routing_dispatch_outbox o
     WHERE o.raw_key = ? AND o.state IN ('ready', 'sending', 'retry', 'uncertain'))`;
 
@@ -517,7 +519,7 @@ const ROUTING_AT_REST_SQL = `NOT EXISTS (SELECT 1 FROM routing_dispatch_jobs r
  * marked `keep_routing`: its Workflow rebuilds the extraction and what is read from it,
  * moves the routing job onto the new extraction in the same write, and runs no routing,
  * offer, push, sign-in link, remote image or BIMI step. Only a mail whose current
- * extraction is complete and whose routing is at rest is accepted.
+ * extraction is complete and whose routing has decided and is at rest is accepted.
  */
 export async function reextractProcessing(
   db: D1Database,

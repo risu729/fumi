@@ -437,10 +437,12 @@ describe("re-extraction (docs/processing-workflows.md#operator-re-extraction)", 
         VALUES (?,?,5,1,?,?,5)`)
         .bind(rawKey, sha256, state, leaseUntil)
         .run();
-    // Undecided, or held by a dispatch now.
+    // Undecided (routed again at its next attempt), or held by a dispatch now.
     await routing("waiting", 0);
     expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
-    await routing("held", Date.now() + 60_000);
+    await routing("held", 0);
+    expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
+    await routing("ignored", Date.now() + 60_000);
     expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
     // An offer or notification that is not settled yet.
     await routing("complete", 0);

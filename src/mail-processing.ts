@@ -66,6 +66,18 @@ async function redacted<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Whether this attempt is an operator re-extraction, which keeps the mail's routing
+ * (docs/processing-workflows.md#operator-re-extraction). */
+async function keepsRouting(db: D1DatabaseSession, rawKey: string, instanceId: string) {
+  return (
+    (await db
+      .prepare(`SELECT keep_routing FROM processing_jobs
+      WHERE raw_key = ? AND pipeline_version = 'mime-v1' AND instance_id = ?`)
+      .bind(rawKey, instanceId)
+      .first<number>("keep_routing")) === 1
+  );
+}
+
 export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
   /** Asks again after each wait while an exclusive owner has not answered; the last
    * round pushes anyway. Each round returns only a status. */
@@ -156,14 +168,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       if (params.pipelineVersion === "mime-v1") {
         // Read once, as the attempt was accepted: an attempt's mark never changes.
         keepRouting = await step.do("read-attempt-v1", retry, () =>
-          redacted(
-            async () =>
-              (await session
-                .prepare(`SELECT keep_routing FROM processing_jobs
-                WHERE raw_key = ? AND pipeline_version = 'mime-v1' AND instance_id = ?`)
-                .bind(params.rawKey, event.instanceId)
-                .first<number>("keep_routing")) === 1,
-          ),
+          redacted(() => keepsRouting(session, params.rawKey, event.instanceId)),
         );
         const extraction = await step.do("extract-mime-v1", retry, () =>
           redacted(() =>
@@ -207,8 +212,11 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       if (failed && params.pipelineVersion === "mime-v1" && !keepRouting) {
         try {
           await step.do("dispatch-routing-failure-v1", { ...retry, timeout: "3 minutes" }, () =>
-            redacted(() =>
-              dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
+            redacted(async () =>
+              // Read here too: a re-extraction can fail before its mark was read.
+              (await keepsRouting(session, params.rawKey, event.instanceId))
+                ? { status: "kept" }
+                : dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
             ),
           );
         } catch {
