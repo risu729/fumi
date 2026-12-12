@@ -180,6 +180,8 @@ async function configuration(enabled = true) {
         },
         // Push only: decides nothing, pushes unless an ignore rule without push decided.
         { id: "synthetic-alert", priority: 40, match: 'subject.endsWith("Alert")', push: true },
+        // The owner's live rule for codes and sign-in links (ADR 0017 item 15, as amended).
+        { id: "synthetic-code", priority: 1, match: "hasCode || hasSignInLink", push: true },
       ],
       fallback: "unresolved",
     }),
@@ -334,6 +336,7 @@ describe("mail push (ADR 0017 item 15)", () => {
         schemaVersion: 1,
         adoptions: [],
         rules: [
+          { id: "synthetic-code", priority: 0, match: "hasCode", push: true },
           {
             id: "synthetic-domain",
             priority: 1,
@@ -354,7 +357,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     )
       .bind(known, sha256, "example.com")
       .run();
-    // No row and no original to read: routing would hold it, so it pushes.
+    // No row and no original to read: routing holds it, and no rule can be read for it.
     const unreadable = await mail("unreadable", { code });
     const run = (rawKey: string) =>
       pushMail(configured, rawKey, {
@@ -365,7 +368,7 @@ describe("mail push (ADR 0017 item 15)", () => {
       });
     expect(await run(known)).toEqual({ status: "ignore_rule" });
     expect(fetched).not.toHaveBeenCalled();
-    expect((await run(unreadable)).status).toBe("pushed");
+    expect(await run(unreadable)).toEqual({ status: "none" });
   });
   it("waits for an owner that has not answered, then pushes anyway", async () => {
     const fetched = pushService();
@@ -377,7 +380,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(fetched).not.toHaveBeenCalled();
     expect((await push(pending, { final: true })).status).toBe("pushed");
     // An owner that passes the mail on leaves the rule to decide; one that failed is
-    // notified instead of the rule, so the mail pushes.
+    // notified instead of the rule, so the ignore rule stops no push-only rule.
     const declined = await mail("declined", { code, subject: "確認 Noise" });
     await ownerLane(declined, "not_applicable");
     const declinedNoise = await mail("declined-noise", { code, subject: "Noise 確認" });
@@ -387,6 +390,22 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect((await push(declined)).status).toBe("pushed");
     expect(await push(declinedNoise)).toEqual({ status: "ignore_rule" });
     expect((await push(failed)).status).toBe("pushed");
+  });
+
+  it("waits under an ignore rule while a failing owner could still let a push-only rule through", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const failing = await mail("noise-failing", { code, subject: "Noise 確認" });
+    expect(await push(failing)).toEqual({ status: "owner_pending" });
+    await ownerLane(failing, "dead");
+    expect((await push(failing)).status).toBe("pushed");
+    // Still unanswered after the last wait: the ignore rule decides, so no push.
+    const silent = await mail("noise-silent", { code, subject: "Noise 確認" });
+    expect(await push(silent, { final: true })).toEqual({ status: "none" });
+    // Nothing could push it: no wait.
+    const plain = await mail("noise-plain", { subject: "Noise 確認" });
+    expect(await push(plain)).toEqual({ status: "none" });
+    expect(fetched).toHaveBeenCalledTimes(1);
   });
 
   it("reads lanes as routing does: revoked is offered again, accepted settles", async () => {
@@ -400,11 +419,16 @@ describe("mail push (ADR 0017 item 15)", () => {
     await ownerLane(accepted, "accepted");
     expect(await push(accepted, { final: true })).toEqual({ status: "owner_handled" });
     // An offer in flight to an owner the configuration no longer names holds the mail.
-    const inFlight = await mail("in-flight", { code, subject: "Noise 確認" });
+    const inFlight = await mail("in-flight", { code, subject: "確認" });
     await ownerLane(inFlight, "uncertain");
     const removed = async () => ({ ...(await (await configuration())()), owners: [] });
     expect(
-      await pushMail(configured, inFlight, { final: false, now: NOW, configuration: removed }),
+      await pushMail(configured, inFlight, {
+        final: false,
+        now: NOW,
+        configuration: removed,
+        rulePushStored: async () => true,
+      }),
     ).toEqual({ status: "owner_pending" });
     // A failed lane of an owner that is no longer a candidate is still notified, not ignored.
     const failedElsewhere = await mail("failed-elsewhere", { code, subject: "Noise" });
@@ -413,21 +437,27 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(fetched).toHaveBeenCalledTimes(1);
   });
 
-  it("pushes when routing cannot decide: dispatch disabled or no configuration", async () => {
+  it("pushes by rule with dispatch off, and not without a configuration or a push rule", async () => {
     pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
-    const disabled = await mail("disabled", { code, subject: "Noise 確認" });
+    // Off, no owner holds the mail, and the rules still decide what pushes.
+    const disabled = await mail("disabled", { code, subject: "確認" });
     expect((await push(disabled, { enabled: false })).status).toBe("pushed");
-    const missing = await mail("missing", { code, subject: "Noise" });
+    const disabledNoise = await mail("disabled-noise", { code, subject: "Noise 確認" });
+    expect(await push(disabledNoise, { enabled: false })).toEqual({ status: "ignore_rule" });
+    // No rule can be read, or none asks for a push: nothing pushes, codes included.
+    const missing = await mail("missing", { code, subject: "Plain" });
     expect(
-      (
-        await pushMail(configured, missing, {
-          final: false,
-          now: NOW,
-          configuration: async () => null,
-        })
-      ).status,
-    ).toBe("pushed");
+      await pushMail(configured, missing, {
+        final: false,
+        now: NOW,
+        configuration: async () => null,
+        rulePushStored: async () => true,
+      }),
+    ).toEqual({ status: "none" });
+    expect(await pushMail(configured, missing, { final: true, now: NOW })).toEqual({
+      status: "none",
+    });
   });
 
   it("pushes mail a rule with push decides, with any outcome (ADR 0017 item 16)", async () => {
@@ -450,7 +480,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect((await push(muted)).status).toBe("pushed");
     expect((await push(mutedCode)).status).toBe("pushed");
     // Without push, a rule pushes nothing for mail with no code or link; old mail neither.
-    expect(await push(plain)).toEqual({ status: "none" });
+    expect(await push(plain)).toEqual({ status: "ignore_rule" });
     expect(await push(old)).toEqual({ status: "none" });
     const sent = await Promise.all(
       fetched.mock.calls.map(async ([, init]) =>
@@ -478,7 +508,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     const alert = await mail("alert", { subject: "Account Alert" });
     const noise = await mail("noise-alert", { subject: "Noise Alert" });
     expect((await push(alert)).status).toBe("pushed");
-    expect(await push(noise)).toEqual({ status: "none" });
+    expect(await push(noise)).toEqual({ status: "ignore_rule" });
     expect(fetched).toHaveBeenCalledTimes(1);
     expect(
       await env.MAIL_CATALOG.prepare("SELECT raw_key,reason FROM mail_pushes").all(),
@@ -549,6 +579,7 @@ describe("mail push (ADR 0017 item 15)", () => {
         final: false,
         now: NOW,
         configuration: await configuration(),
+        rulePushStored: async () => true,
       }),
     ).toEqual({ status: "pushed", devices: 0, accepted: 0 });
     expect(fetched).not.toHaveBeenCalled();

@@ -378,6 +378,9 @@ export interface ShadowDecision {
   dispatchAllowed: false;
   status: "shadow" | "historical_suppressed" | "invalid_metadata" | "evaluation_error";
   candidates: ShadowCandidate[];
+  /** A push-only rule matched, whatever decided the outcome: what still pushes when an
+   * owner failed and routing notifies that instead of applying the rule. */
+  pushOnlyMatched?: true;
   fallback: {
     outcome: Outcome;
     ruleId: string | null;
@@ -575,18 +578,18 @@ export async function compileShadowRouter(
           // A push-only rule pushes whatever decided the outcome, except `ignore` without
           // `push`, a rule's or the fallback's: noise is not woken (ADR 0017 item 17).
           // Its own error is no match: it never holds the decision.
-          const push =
-            rule?.push === true ||
-            (parsed.output.channel === "mail" &&
-              decision.fallback.outcome !== "ignore" &&
-              pushRules.some((item) => {
-                try {
-                  return item.matches(parsed.output);
-                } catch {
-                  return false;
-                }
-              }));
-          if (push) decision.fallback.push = true;
+          const pushOnly =
+            parsed.output.channel === "mail" &&
+            pushRules.some((item) => {
+              try {
+                return item.matches(parsed.output);
+              } catch {
+                return false;
+              }
+            });
+          if (pushOnly) decision.pushOnlyMatched = true;
+          if (rule?.push === true || (pushOnly && decision.fallback.outcome !== "ignore"))
+            decision.fallback.push = true;
           return decision;
         } catch {
           return { ...decision, status: "evaluation_error", candidates: [] };
