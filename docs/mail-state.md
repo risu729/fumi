@@ -15,6 +15,7 @@ INBOX label as the Grok inbox bot's to-do list.
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
 | `outcome:` search operator and the search's Outcome filter | [done](#searching-by-state) |
+| The search's Spam filter (`is:spam`, `-is:spam`) | [done](web-client.md#filters) |
 | Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
 | Routing writes `done` (`ignore` rule, owner `handled`) | [implemented](#routing-closes-mail) |
 | Classifier `ignore` writes `done` when a sender note allows it (item 12) | [implemented](#routing-closes-mail) |

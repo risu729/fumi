@@ -450,6 +450,7 @@ address says what is shown, and the MCP tools take the same query
 | Files   | Has: Files                                                                                                | `has:attachment`                          |
 | Status  | Status: Any, To do, New, Kept, Done (search only)                                                         | `is:todo`, `is:new`, `is:kept`, `is:done` |
 | Outcome | Outcome: Any, Notified, Not notified, Ignored, Handled by owner, Undecided, Pending, Failed (search only) | `outcome:notified`, `outcome:left`, …     |
+| Spam | Spam: Any, Spam, Not spam (search only) | `is:spam`, `-is:spam` |
 
 - **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
   value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec

@@ -605,6 +605,7 @@ describe("web client", () => {
         attachment: true,
         state: null,
         outcome: null,
+        spam: null,
       },
       rest: "invoice",
     });
@@ -631,6 +632,21 @@ describe("web client", () => {
     expect(readQuery("outcome:review")).toEqual({ filters: NO_FILTERS, rest: "outcome:review" });
     expect(writeQuery("x", { ...NO_FILTERS, outcome: "left" })).toBe("x outcome:left");
     expect(withTyped("outcome:owner", { ...NO_FILTERS, outcome: "failed" })).toBe("outcome:owner");
+    // The spam flag reads from `is:spam` and `-is:spam`, the value in any case or quoted.
+    expect(readQuery("is:Spam is:todo x")).toEqual({
+      filters: { ...NO_FILTERS, state: "todo", spam: true },
+      rest: "x",
+    });
+    expect(readQuery('-is:"spam"').filters.spam).toBe(false);
+    expect(readQuery("-is:todo")).toEqual({ filters: NO_FILTERS, rest: "-is:todo" });
+    expect(readQuery("is:spam -is:spam")).toEqual({
+      filters: NO_FILTERS,
+      rest: "is:spam -is:spam",
+    });
+    expect(writeQuery("x", { ...NO_FILTERS, outcome: "left", spam: false })).toBe(
+      "x outcome:left -is:spam",
+    );
+    expect(withTyped("is:spam", { ...NO_FILTERS, spam: false })).toBe("is:spam");
     // Every copy of an operator given twice, a date the sheet cannot show and other
     // operators stay in the box as typed.
     expect(
@@ -654,6 +670,7 @@ describe("web client", () => {
         attachment: true,
         state: null,
         outcome: null,
+        spam: null,
       }),
     ).toBe('words from:"Ex ample Cloud" to:b@example.invalid after:2026-12-04 has:attachment');
     expect(writeQuery("", { ...NO_FILTERS, from: "  " })).toBe("");

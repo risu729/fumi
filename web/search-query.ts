@@ -1,9 +1,8 @@
 /**
  * The filters of the search box as the operators of the search tools (docs/web-client.md,
  * "Filters"): `from:`, `to:`, `after:`, `before:`, `has:attachment`, `is:` (the mail
- * state, docs/mail-state.md#searching-by-state) and `outcome:` (the routing result). A
- * filter chip or
- * the filter sheet changes these tokens of the query and leaves the rest as typed.
+ * state, docs/mail-state.md#searching-by-state), `outcome:` (the routing result) and
+ * `is:spam` or `-is:spam` (the spam flag, ADR 0021). A filter chip or the filter sheet changes these tokens of the query and leaves the rest as typed.
  */
 export interface Filters {
   from: string | null;
@@ -16,6 +15,8 @@ export interface Filters {
   state: MailStateFilter | null;
   /** The routing result, `outcome:<result>`, as the outcome line shows it. Live mail only. */
   outcome: OutcomeFilter | null;
+  /** The spam flag: `is:spam` (true) or `-is:spam` (false). Live mail only. */
+  spam: boolean | null;
 }
 export type MailStateFilter = "todo" | "new" | "kept" | "done";
 export type OutcomeFilter =
@@ -40,6 +41,13 @@ const stateOf = (token: string): MailStateFilter | undefined => {
   return STATES.has(value) ? (value as MailStateFilter) : undefined;
 };
 const STATES = new Set(["todo", "new", "kept", "done"]);
+/** As the search reads it: `is:spam` or `-is:spam`, the value in any case, quoted or not. */
+const spamOf = (token: string): boolean | undefined => {
+  const negated = token.startsWith("-is:");
+  if (!negated && !token.startsWith("is:")) return undefined;
+  const value = token.slice(negated ? 4 : 3).toLowerCase();
+  return value === "spam" || value === '"spam"' ? !negated : undefined;
+};
 
 export const NO_FILTERS: Filters = {
   from: null,
@@ -49,6 +57,7 @@ export const NO_FILTERS: Filters = {
   attachment: false,
   state: null,
   outcome: null,
+  spam: null,
 };
 
 /** The search tools' own tokens: runs of characters, where quotes keep spaces in a value. */
@@ -79,7 +88,9 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
         ? "state"
         : outcomeOf(token) !== undefined
           ? "outcome"
-          : (FIELD.exec(token)?.[1] ?? null);
+          : spamOf(token) !== undefined
+            ? "spam"
+            : (FIELD.exec(token)?.[1] ?? null);
   const counts = new Map<string, number>();
   for (const token of tokens) {
     const key = operatorOf(token);
@@ -96,9 +107,11 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
     const value = isPlain(typed) ? typed.replace(/^"(.*)"$/, "$1") : "";
     const state = stateOf(token);
     const outcome = outcomeOf(token);
+    const spam = spamOf(token);
     if (token === "has:attachment" && !filters.attachment) filters.attachment = true;
     else if (state !== undefined && filters.state === null) filters.state = state;
     else if (outcome !== undefined && filters.outcome === null) filters.outcome = outcome;
+    else if (spam !== undefined && filters.spam === null) filters.spam = spam;
     else if (
       operator &&
       filters[operator] === null &&
@@ -128,6 +141,7 @@ export function writeQuery(rest: string, filters: Filters): string {
     filters.attachment ? "has:attachment" : null,
     filters.state === null ? null : `is:${filters.state}`,
     filters.outcome === null ? null : `outcome:${filters.outcome}`,
+    filters.spam === null ? null : filters.spam ? "is:spam" : "-is:spam",
   ].filter((part): part is string => part !== null);
   return [rest.trim(), ...operators].filter((part) => part !== "").join(" ");
 }
@@ -148,6 +162,7 @@ export function withTyped(text: string, filters: Filters): string {
     attachment: typed.filters.attachment || filters.attachment,
     state: typed.filters.state ?? filters.state,
     outcome: typed.filters.outcome ?? filters.outcome,
+    spam: typed.filters.spam ?? filters.spam,
   };
   return writeQuery(typed.rest, merged);
 }
@@ -159,7 +174,8 @@ export const hasFilters = (filters: Filters) =>
   filters.before !== null ||
   filters.attachment ||
   filters.state !== null ||
-  filters.outcome !== null;
+  filters.outcome !== null ||
+  filters.spam !== null;
 
 /** The UTC day `days` before `now`, as `after:` takes it. */
 export function daysBefore(now: number, days: number): string {
