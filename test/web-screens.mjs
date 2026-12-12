@@ -292,7 +292,16 @@ const written = [
 // What the routing dispatch recorded for the newest mails; the rest were left out by
 // the classifier.
 const outcomes = [
-  { state: "complete", action: ["security", "static_rule", "synthetic-sign-in"] },
+  {
+    state: "complete",
+    action: ["security", "static_rule", "synthetic-sign-in"],
+    // Owners whose conditions matched: one fumi sent nothing (no code or link) and one
+    // that said the mail was not for it.
+    declined: [
+      ["synthetic-codes", "no_sign_in"],
+      ["synthetic-login", null],
+    ],
+  },
   { state: "complete", action: ["schedule", "model_action_required"] },
   { state: "ignored", failureCode: "model_policy_exclusion" },
   { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-shop-receipts" },
@@ -410,13 +419,20 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
               outcome.action[2] ?? null,
             ],
             outcome.owner && [`owner:${outcome.owner}`, "handled", {}, null],
+            ...(outcome.declined ?? []).map(([owner, failure]) => [
+              `owner:${owner}`,
+              "not_applicable",
+              {},
+              null,
+              failure,
+            ]),
           ]
             .filter(Boolean)
-            .map(([lane, state, payload, ruleId]) =>
+            .map(([lane, state, payload, ruleId, failure = null]) =>
               catalog
                 .prepare(
-                  `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
-                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,0,?)`,
+                  `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,rule_id,state,failure_code,created_at,updated_at)
+                   VALUES(?,?,?,1,1,?,0,'synthetic/manifest','synthetic','{}',?,?,'[]',?,?,?,0,?)`,
                 )
                 .bind(
                   `${id}#${lane}`,
@@ -427,6 +443,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
                   "a".repeat(64),
                   ruleId,
                   state,
+                  failure,
                   receivedAt + 15_000,
                 ),
             ),
@@ -966,7 +983,7 @@ async function visit(size, colorScheme) {
   assert.equal(await handling.getByText(/could not be loaded/).count(), 0, name);
   // The handling lines: the notification and the routing job.
   await handling.getByText("Notification", { exact: true }).waitFor();
-  await handling.getByText("Routing", { exact: true }).waitFor();
+  await handling.getByText("Result", { exact: true }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/", name);
   await shot("handling-sheet");
   await page.keyboard.press("Escape");
@@ -1073,8 +1090,14 @@ async function visit(size, colorScheme) {
       "notify · security · urgent · action requiredcurrent policy · claude-synthetic-model · <time>",
       "Notification",
       "accepted · security<time>",
-      "Routing",
-      "done · revision 1<time>",
+      "Owner",
+      "synthetic-codes · not sent · no fresh code or link<time>",
+      "Owner",
+      "synthetic-login · declined by owner<time>",
+      "Other owners",
+      "Owners not listed did not match this mail, or were not reached: matching owners are offered it in turn until one takes it.",
+      "Result",
+      "done · rule set 1<time>",
       "Envelope from",
       "bounce@codehost.exampleThe address the sending server gave for replies about delivery",
       "Sent by",

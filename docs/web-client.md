@@ -901,11 +901,11 @@ starts with an icon and its word, both on screen:
 
 | Line | Icon (lucide) | What it says |
 | --- | --- | --- |
-| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035), named by its label, else its ID in words, with its outcome, category, urgency and match expression as the newest rule set has them. When the decision's rule set (its dispatch revision) is not the newest one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and a rule set that cannot be read "The rules could not be read." |
+| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035), named by its label, else its ID in words, with its outcome, category, urgency and match expression as the newest rule set has them. When the decision's rule set (its dispatch revision) is not the newest one the line says which sets they are, "Decided under rule set 8; now rule set 9." (it may have used another version of the rule). This replaced a fixed sentence that said only that the rules changed, which showed even after a set that only added labels; proposed with the other wording changes in answer to the owner's questions (2026-12-12 03:13 UTC) and made once the rule work finished (owner, 10:10 UTC); a rule gone from the configuration says "No longer in the rules.", and a rule set that cannot be read "The rules could not be read." |
 | "Classifier" | `sparkles` | One line per policy it ran under: the answer by its [outcome](routing-dispatch.md#outcomes) ("notify", "not notified", "ignored", "undecided", "pending"; an answer stored before ADR 0017 by its new name), its category, urgency and evidence code as words, the hold code, "current policy" or "earlier policy" (told apart by the policy's SHA-256, which is not shown: owner, 2026-12-11 16:05 UTC), and the model of the current policy. Only the newest policy (D1 `routing_policies`) is looked up, so an earlier policy's model is shown as unknown; that row is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
 | "Notification" | `bell` | The `action` lane: its state ("accepted", "declined", "withdrawn", "gave up", …), the classification it carried, its failure code (such as "http acceptance only"), its attempts and when it last changed. |
-| "Owner" | `user-check` | One line per owner lane: the plugin ID, the manifest version its offer was built under, its state, failure code, attempts and time. fumi's own decline (`no_sign_in`, nothing sent) and a lane ended because its granted text could not be built (`input_unavailable`, nothing sent; see [grants a source cannot supply](routing-dispatch.md#grants-a-source-cannot-supply)) read "not offered". The mail fields an offer granted are never read. |
-| "Routing" | `route` | The dispatch job: its outcome when it ended without a notification ("not notified", "ignored", "undecided"), else its state ("done", "waiting", "gave up"), its reason code as words, the dispatch revision and when it last changed. |
+| "Owner" | `user-check` | One line per owner lane: the plugin ID, the manifest version its offer was built under, its state, failure code, attempts and time. Only an owner whose manifest's conditions matched the mail has a lane, and the matching owners are offered it in turn by priority until one handles it, is still waiting or fails, so a lower owner, one not adopted then or one adopted after the mail settled has none. A line below the owners says so ("Owners not listed did not match this mail, or were not reached: …", with a visually hidden "Other owners" as its term): the owner asked why only one owner showed when there are several (2026-12-12 03:12 UTC: "owner複数いるのにpateat not offeredだけUIに出るのなぜ？"). fumi's own decline reads "not sent · no fresh code or link" (`no_sign_in`: no code or sign-in link to offer, or the mail is 15 minutes old or more), a lane ended because its granted text could not be built "not sent · input unavailable" (`input_unavailable`; see [grants a source cannot supply](routing-dispatch.md#grants-a-source-cannot-supply)), and the owner's own `not_applicable` "declined by owner". The mail fields an offer granted are never read. |
+| "Result" | `route` | The dispatch job: its outcome when it ended without a notification ("not notified", "ignored", "undecided"), else its state ("done", "waiting", "gave up"), its reason code as words, the rule set it last ran under ("rule set 9") and when it last changed. Named "Routing" until the owner asked how it differs from "Owner" (2026-12-12 03:12 UTC: "routing not offeredってなに？routing vs owner?"); the change waited for ADR 0017's outcomes and the rule sets in D1 (owner, 2026-12-12 03:14 and 10:10 UTC). |
 
 Times are in the request's time zone like the rest of the page. When the evidence
 cannot be read, the details show without it and the log has `web_mail_handling_failed`
@@ -1527,28 +1527,30 @@ those sizes; nothing in the build generates them.
   targets, and once expired the row's red line and the page's struck hosts with nothing
   to open or copy. On the mail page it checks that a click below a row's icon opens it,
   that the sender's address, the To address and the outcome line show on the page, the
-  details a tap on the sender opens in place (the rule's label, classifier, notification
-  and job, then the envelope, the server and Cloudflare's verdict, no policy hash) and
-  folds again without a second read, the body, the copy button, the marked place, the
-  back arrow, a mail in HTML only (its frame, fitted to the mail's height, its link
-  opening outside the frame, its logo loaded through fumi from a stand-in image host,
-  its attached stamp image (`cid:`) drawn from the mail, its tracking image gone and
-  never asked for, the title and the page variable its script would have changed, "Text
-  only" and back, its Cc address on the page, its attachments, and a tap on one saving
-  it under its Japanese name with its bytes while the page stays), a reload, an ID that
-  names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
-  attribute the browser parses in the frame is on the allow-list, its only links are the
-  allowed ones, its images come only from `data:`, fumi's image route or its attached
-  raster part (not its SVG part), nothing in it runs, the Worker asked for exactly its
-  ten public remote images and none of its tracking ones, and its only reported problems
-  are the policy's refusals of its style sheet's remote image. On the settings screen it
-  checks that a device stored meanwhile shows when the screen is opened again, that the
-  test button then reaches the push service's stand-in, and that an action updates the
-  count. Last, an SMS stored meanwhile shows among the mail with its code, opens its
-  page and returns, and the sheet's Type keeps SMS alone (no other filter offered, its
-  chip showing mail again) and Mail alone. Then a kept mail is the one row of
-  `/?show=todo`, marked "kept" for a screen reader; its page's "Status" region shows the
-  note, Done records `web` and offers Reopen, and Reopen keeps it again with a new note
+  details a tap on the sender opens in place (the rule's label, classifier,
+  notification, an owner fumi sent nothing and one that declined with the note on
+  matched owners, and the result, then the envelope, the server and Cloudflare's
+  verdict, no policy hash) and folds again without a second read, the body, the copy
+  button, the marked place, the back arrow, a mail in HTML only (its frame, fitted to
+  the mail's height, its link opening outside the frame, its logo loaded through fumi
+  from a stand-in image host, its attached stamp image (`cid:`) drawn from the mail, its
+  tracking image gone and never asked for, the title and the page variable its script
+  would have changed, "Text only" and back, its Cc address on the page, its attachments,
+  and a tap on one saving it under its Japanese name with its bytes while the page
+  stays), a reload, an ID that names no mail, and a hostile mail
+  (`test/hostile-mail.mjs`): every element and attribute the browser parses in the frame
+  is on the allow-list, its only links are the allowed ones, its images come only from
+  `data:`, fumi's image route or its attached raster part (not its SVG part), nothing in
+  it runs, the Worker asked for exactly its ten public remote images and none of its
+  tracking ones, and its only reported problems are the policy's refusals of its style
+  sheet's remote image. On the settings screen it checks that a device stored meanwhile
+  shows when the screen is opened again, that the test button then reaches the push
+  service's stand-in, and that an action updates the count. Last, an SMS stored
+  meanwhile shows among the mail with its code, opens its page and returns, and the
+  sheet's Type keeps SMS alone (no other filter offered, its chip showing mail again)
+  and Mail alone. Then a kept mail is the one row of `/?show=todo`, marked "kept" for a
+  screen reader; its page's "Status" region shows the note, Done records `web` and
+  offers Reopen, and Reopen keeps it again with a new note
   ([mail state](mail-state.md#the-web-client)). Nothing in `mise run ci` covers the
   checks of this paragraph. The task fails on a script error, a policy violation, a
   failed request or sideways scrolling. It is not part of `mise run ci`: it needs a

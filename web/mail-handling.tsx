@@ -81,14 +81,28 @@ export function Row(props: {
   );
 }
 
+/**
+ * An owner lane's state: fumi's own decline (`no_sign_in`: no fresh code or link) and a
+ * lane ended because its granted text could not be built (`input_unavailable`) were never
+ * sent; `not_applicable` otherwise is the owner's own answer (the owner asked why only
+ * "not offered" showed and what it meant, 2026-12-12 03:12 UTC).
+ */
+function ownerState(lane: MailHandlingLane): { state: string; failure: string | null } {
+  if (lane.failure === "no_sign_in") return { state: "not sent", failure: "no fresh code or link" };
+  if (lane.failure === "input_unavailable")
+    return { state: "not sent", failure: "input unavailable" };
+  if (lane.state === "not_applicable") return { state: "declined by owner", failure: null };
+  return laneState(lane);
+}
+const laneState = (lane: MailHandlingLane) => ({
+  state: LANE_STATES[lane.state] ?? words(lane.state),
+  failure: lane.failure && words(lane.failure),
+});
+
 /** What a lane carries: its state, classification, failure, attempts and time. */
-function Lane({ lane, time }: { lane: MailHandlingLane; time: Time }) {
-  // `no_sign_in` (fumi's own decline) and `input_unavailable` (an owner failure whose
-  // granted text could not be built) were never sent to the owner.
-  const state =
-    lane.failure === "no_sign_in" || lane.failure === "input_unavailable"
-      ? "not offered"
-      : (LANE_STATES[lane.state] ?? words(lane.state));
+function Lane(props: { lane: MailHandlingLane; time: Time; owner?: boolean }) {
+  const { lane, time } = props;
+  const { state, failure } = props.owner ? ownerState(lane) : laneState(lane);
   return (
     <>
       <span className="font-medium">{state}</span>
@@ -96,7 +110,7 @@ function Lane({ lane, time }: { lane: MailHandlingLane; time: Time }) {
         lane.category,
         lane.urgent && "urgent",
         lane.reason && lane.reason !== "static_rule" && words(lane.reason),
-        lane.failure && lane.failure !== "no_sign_in" && words(lane.failure),
+        failure,
         lane.attempts > 0 && `${lane.attempts} ${lane.attempts === 1 ? "attempt" : "attempts"}`,
       ])}
       <span className="block text-muted">
@@ -108,7 +122,9 @@ function Lane({ lane, time }: { lane: MailHandlingLane; time: Time }) {
 
 /**
  * The facts fumi recorded about how it handled the mail, one per line in a fixed order:
- * the rule, the classifier, the notification, each owner and the job. Codes are fumi's symbols, written as words.
+ * the rule, the classifier, the notification, each owner (with a note on the owners not
+ * listed) and the result (the dispatch job). Codes are
+ * fumi's symbols, written as words.
  */
 export function HandlingRows(props: { handling: MailHandling; now: number; timeZone: string }) {
   const { handling } = props;
@@ -130,9 +146,9 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
               {handling.rule.match}
             </code>
           )}
-          {handling.rule.changed ? (
+          {handling.rule.ruleSets ? (
             <span className="block text-muted">
-              The rules changed since this decision; it may have used another version.
+              {`Decided under rule set ${handling.rule.ruleSets.decided}; now rule set ${handling.rule.ruleSets.newest}.`}
             </span>
           ) : null}
         </Row>
@@ -178,11 +194,23 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
           <span className="font-medium">{owner.id}</span>
           {owner.version ? <span className="text-muted">{` ${owner.version}`}</span> : null}
           {" · "}
-          <Lane lane={owner} time={time} />
+          <Lane lane={owner} time={time} owner />
         </Row>
       ))}
+      {handling.owners.length ? (
+        // An owner is offered only mail its manifest's conditions match, and the owners
+        // that match are offered it in turn until one takes it: the others have no line.
+        <>
+          <dt className="sr-only">Other owners</dt>
+          <dd className="col-start-2 -mt-2 text-[13px] text-muted">
+            Owners not listed did not match this mail, or were not reached: matching owners are
+            offered it in turn until one takes it.
+          </dd>
+        </>
+      ) : null}
       {handling.job ? (
-        <Row icon={Route} word="Routing">
+        // The dispatch job's end, named for what it says rather than the machinery.
+        <Row icon={Route} word="Result">
           <span className="font-medium">
             {(handling.job.outcome && handling.job.outcome !== "notify"
               ? OUTCOMES[handling.job.outcome]
@@ -190,7 +218,7 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
           </span>
           {after([
             handling.job.reason && words(handling.job.reason),
-            `revision ${handling.job.revision}`,
+            `rule set ${handling.job.revision}`,
           ])}
           <span className="block text-muted">
             <When at={handling.job.at} time={time} />

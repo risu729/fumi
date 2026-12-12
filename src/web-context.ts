@@ -264,10 +264,11 @@ export interface MailHandling {
   /**
    * The static rule that decided, as the newest rule set has it. `found`: `configured`,
    * `removed` (no rule of this ID any more) or `unreadable` (the rule set could not be
-   * read); `match` and `outcome` are null unless configured. `changed`: a configured rule
-   * whose dispatch decision has another revision (rule set id) than the newest set,
-   * which may hold another version of it. The revision is the latest pass's, so a lane
-   * retried under a newer revision reads as decided under it.
+   * read); `match` and `outcome` are null unless configured. `ruleSets`: for a configured
+   * rule whose dispatch decision has another revision (rule set id) than the newest set,
+   * which may hold another version of it, the decision's and the newest set's ids; null
+   * otherwise. The revision is the latest pass's, so a lane retried
+   * under a newer revision reads as decided under it.
    */
   rule: {
     id: string;
@@ -278,7 +279,7 @@ export interface MailHandling {
     category: string | null;
     urgent: boolean;
     found: "configured" | "removed" | "unreadable";
-    changed: boolean;
+    ruleSets: { decided: number; newest: number } | null;
   } | null;
   notification: MailHandlingLane | null;
   /** Every owner plugin's lane, with the manifest version its offer was built under. */
