@@ -19,11 +19,14 @@ import { checkLinkUrl, type LinkPolicyRefusal } from "./link-policy.ts";
 import {
   abortable,
   BoundedObjectReadError,
-  boundedObjectText,
   requestStructuredOutput,
   reserveModelCall,
 } from "./model-request.ts";
-import { ROUTING_POLICY_KEY, routingPolicyConfigSchema } from "./routing-policy.ts";
+import {
+  loadRoutingPolicy,
+  routingPolicyConfigSchema,
+  routingPolicyVersion,
+} from "./routing-policy.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 
 export const LINK_SELECTION_LIMITS = {
@@ -181,9 +184,9 @@ export async function selectLinkDownloads(
   runtime: { fetch?: typeof fetch; now?: () => number } = {},
 ): Promise<LinkSelectionResult> {
   const now = runtime.now?.() ?? Date.now();
-  let loaded: Awaited<ReturnType<typeof boundedObjectText>>;
+  let loaded: Awaited<ReturnType<typeof loadRoutingPolicy>>;
   try {
-    loaded = await boundedObjectText(env.MAIL_ARCHIVE, ROUTING_POLICY_KEY, 64 * 1024);
+    loaded = await loadRoutingPolicy(env);
   } catch (error) {
     return fail(error instanceof BoundedObjectReadError ? "invalid_config" : "config_unavailable");
   }
@@ -271,7 +274,7 @@ export async function selectLinkDownloads(
   const check = new AbortController();
   const checkTimer = setTimeout(() => check.abort(), 5000);
   try {
-    const current = await abortable(env.MAIL_ARCHIVE.head(ROUTING_POLICY_KEY), check.signal);
+    const current = await abortable(routingPolicyVersion(env), check.signal);
     if (!current || current.etag !== loaded.object.etag) return fail("config_changed");
   } catch {
     return fail("config_changed");
