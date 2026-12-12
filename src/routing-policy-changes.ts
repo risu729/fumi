@@ -26,6 +26,7 @@ export interface PolicyFields {
   minimumConfidence?: number | undefined;
   maxCallsPerDay?: number | undefined;
   allowModelIgnore?: boolean | undefined;
+  allowSpamIgnore?: boolean | undefined;
   linkSelectionEnabled?: boolean | undefined;
   /** The whole list, replacing the current notes; empty removes them all. */
   senderNotes?: SenderNote[] | undefined;
@@ -53,6 +54,7 @@ function publicPolicy(policy: StoredPolicy, policySha256: string) {
     minimum_confidence: policy.minimumConfidence,
     max_calls_per_day: policy.maxCallsPerDay,
     allow_model_ignore: policy.allowModelIgnore,
+    allow_spam_ignore: policy.allowSpamIgnore,
     link_selection_enabled: policy.linkSelectionEnabled,
     sender_notes: policy.senderNotes.map((note) => ({ ...note, ignore: [...note.ignore] })),
     policy_sha256: policySha256,
@@ -124,6 +126,7 @@ function nextPolicy(
     minimumConfidence: change.minimumConfidence ?? current.minimumConfidence,
     maxCallsPerDay: change.maxCallsPerDay ?? current.maxCallsPerDay,
     allowModelIgnore: change.allowModelIgnore ?? current.allowModelIgnore,
+    allowSpamIgnore: change.allowSpamIgnore ?? current.allowSpamIgnore,
     linkSelectionEnabled: change.linkSelectionEnabled ?? current.linkSelectionEnabled,
     senderNotes: change.senderNotes ?? current.senderNotes,
   };

@@ -47,6 +47,8 @@ export function normalized(rule: RoutingRule): RoutingRule {
     ...(rule.label !== undefined ? { label: rule.label } : {}),
     // false is no push: left out, so it is stored as NULL and changes no hash.
     ...(rule.push ? { push: true } : {}),
+    // Likewise false is no spam flag.
+    ...(rule.spam ? { spam: true } : {}),
   };
 }
 
@@ -60,6 +62,9 @@ export function checkRule(rule: RoutingRule) {
     if (rule.urgent !== undefined)
       throw new RuleChangeError("rule_category_not_allowed", "rule.urgent");
   }
+  // Only an ignore rule marks spam (ADR 0021 decision 2).
+  if (rule.spam === true && (rule.outcome === undefined || outcomeName(rule.outcome) !== "ignore"))
+    throw new RuleChangeError("rule_category_not_allowed", "rule.spam");
   if (!isValidRoutingRuleMatch(rule.match, rule.outcome === undefined))
     throw new RuleChangeError("rule_match_invalid", "rule.match");
 }

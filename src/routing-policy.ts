@@ -12,7 +12,12 @@ import { OWNER_FAILED_CATEGORY } from "./routing.ts";
 import { policyJson, readPolicy } from "./routing-config-store.ts";
 import type { RoutingMetadata } from "./routing.ts";
 import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from "./routing-auth.ts";
-import { classifierOutcome, NOTE_IGNORE_PREFIX, type RoutingOutcome } from "./routing-outcome.ts";
+import {
+  classifierOutcome,
+  NOTE_IGNORE_PREFIX,
+  SPAM_EVIDENCE,
+  type RoutingOutcome,
+} from "./routing-outcome.ts";
 
 /** The reason codes the classifier always has (its output schema). */
 export const CLASSIFIER_REASON_CODES = [
@@ -20,6 +25,8 @@ export const CLASSIFIER_REASON_CODES = [
   "valuable_notice",
   "policy_exclusion",
   "security_alert",
+  // ADR 0021 decision 3: flags the mail as spam; it closes it only as decision 5 says.
+  "spam",
   "uncertain",
 ] as const;
 /** At most this many sender notes in one policy. */
@@ -70,6 +77,9 @@ export const routingPolicyConfigSchema = v.strictObject({
   /** The switch for the classifier's `ignore`: off, a matched note's `ignore` is
    * `leave` too, as while its answers are evaluated (ADR 0017 item 12). */
   allowModelIgnore: v.boolean(),
+  /** The switch for the classifier's spam `ignore` (ADR 0021 decision 5): absent or off,
+   * a spam answer is `leave`, flagged. Absent while off, so older policies keep their hash. */
+  allowSpamIgnore: v.optional(v.literal(true)),
   /** Separate opt-in for link selection. Routing classification ignores it. */
   linkSelection: v.optional(v.strictObject({ enabled: v.boolean() })),
   /** Absent when the policy has none (the policy keeps its hash). */
@@ -190,6 +200,8 @@ export interface PolicyResolution {
   evidenceCode: string;
   /** The sender note that allowed an `ignore` (item 12); routing closes the mail. */
   senderNote?: string;
+  /** The answer was reason code `spam` (ADR 0021 decision 4): present only when true. */
+  spam?: true;
 }
 interface PolicyEnvironment {
   MAIL_ARCHIVE: R2Bucket;
@@ -380,6 +392,7 @@ export async function resolveRoutingPolicy(
     .first();
   if (!reservation) return held("model_attempt_held");
   let resolution: PolicyResolution = held("model_unavailable");
+  let spamAnswer = false;
   let budgetReserved = false;
   try {
     if (!(await reserveModelCall(db, now, config.maxCallsPerDay)))
@@ -423,6 +436,7 @@ export async function resolveRoutingPolicy(
       else {
         const decision = v.parse(decisionSchema, JSON.parse(reply.text) as unknown);
         if (!reasonCodes.includes(decision.reasonCode)) throw new Error("Unknown reason code");
+        spamAnswer = decision.reasonCode === "spam";
         // Only fumi marks an owner failure (ADR 0014).
         const category = decision.category === OWNER_FAILED_CATEGORY ? null : decision.category;
         const unsure =
@@ -436,7 +450,8 @@ export async function resolveRoutingPolicy(
             urgent: true,
             evidenceCode: "model_security_alert",
           };
-        else if (decision.outcome === "review" && decision.urgent)
+        // Urgent spam is notified, whichever outcome the model gave (ADR 0021 decision 5).
+        else if ((decision.outcome === "review" || spamAnswer) && decision.urgent)
           resolution = {
             outcome: "notify",
             category,
@@ -449,6 +464,15 @@ export async function resolveRoutingPolicy(
             category: null,
             urgent: false,
             evidenceCode: "model_uncertain",
+          };
+        else if (decision.reasonCode === "spam")
+          // Spam is closed only while the policy's switch is on, and never an SMS: the
+          // phone shows it already (ADR 0021 decision 5). Either way it is flagged below.
+          resolution = {
+            outcome: config.allowSpamIgnore === true && !source.sms ? "ignore" : "leave",
+            category: null,
+            urgent: false,
+            evidenceCode: SPAM_EVIDENCE,
           };
         else if (decision.outcome === "ignore") {
           // The classifier closes mail only for a reason a matched authenticated note
@@ -484,6 +508,9 @@ export async function resolveRoutingPolicy(
   } catch {
     resolution = held("model_invalid_or_unavailable");
   }
+  // A spam answer is flagged whatever it decided: also when urgent (notified), unsure
+  // or left (ADR 0021 decisions 4 and 5).
+  if (spamAnswer && resolution.outcome !== "unknown") resolution = { ...resolution, spam: true };
   // A concurrent administrator change or MIME revision invalidates the answer.
   if (!(await currentPolicy(env, source, object.etag)))
     resolution = held("policy_or_source_changed");

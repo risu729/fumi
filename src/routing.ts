@@ -162,6 +162,9 @@ export const routingRuleSchema = v.strictObject({
   /** Web Push to the owner's devices for new mail this rule decides, with any outcome
    * (ADR 0017 item 16, src/mail-push.ts). */
   push: v.optional(v.boolean()),
+  /** Marks the mail this `ignore` rule decides as spam (ADR 0021 decisions 2 and 4); only
+   * an `ignore` rule may set it. */
+  spam: v.optional(v.boolean()),
 });
 const configSchema = v.strictObject({
   schemaVersion: v.literal(1),
@@ -410,6 +413,9 @@ export interface ShadowDecision {
     /** The deciding rule or a push-only rule asks for a Web Push (ADR 0017 item 16):
      * present only when true. */
     push?: boolean;
+    /** The deciding rule marks the mail as spam (ADR 0021 decision 4): present only
+     * when true. */
+    spam?: true;
   };
 }
 
@@ -512,9 +518,14 @@ export async function compileShadowRouter(
       config.rules.some((rule) =>
         rule.outcome === undefined
           ? // A push-only rule only pushes: nothing else to say.
-            rule.push !== true || rule.category !== undefined || rule.urgent !== undefined
-          : outcomeName(rule.outcome) !== "notify" &&
-            (rule.category !== undefined || rule.urgent !== undefined),
+            rule.push !== true ||
+            rule.category !== undefined ||
+            rule.urgent !== undefined ||
+            rule.spam !== undefined
+          : (outcomeName(rule.outcome) !== "notify" &&
+              (rule.category !== undefined || rule.urgent !== undefined)) ||
+            // Spam is ignored mail (ADR 0021 decision 2).
+            (rule.spam === true && outcomeName(rule.outcome) !== "ignore"),
       )
     )
       throw new RoutingConfigError();
@@ -598,6 +609,7 @@ export async function compileShadowRouter(
               ruleId: rule.id,
               ...(rule.category !== undefined ? { category: rule.category } : {}),
               ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
+              ...(rule.spam === true ? { spam: true as const } : {}),
             };
           // A push-only rule pushes whatever decided the outcome, except `ignore` without
           // `push`, a rule's or the fallback's: noise is not woken (ADR 0017 item 17).

@@ -1235,6 +1235,95 @@ describe("durable routing dispatch in workerd", () => {
     ).toEqual([{ outcome: "ignore" }, { outcome: "ignore" }]);
     expect(owner.requests.length).toBeGreaterThan(0);
   });
+  it("stores the spam flag with the decision and closes spam the switch allowed (ADR 0021 decisions 4 and 5)", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [
+        {
+          id: "synthetic-spam",
+          priority: 1,
+          match: 'subject == "Rule spam"',
+          outcome: "ignore",
+          spam: true,
+        },
+        { id: "synthetic-drop", priority: 2, match: 'subject == "Drop"', outcome: "ignore" },
+      ],
+      fallback: "unresolved",
+    });
+    await configure(config);
+    const at = (minute: number) => `2026-11-12T00:${String(minute).padStart(2, "0")}:00.000Z`;
+    await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind(at(10))
+      .run();
+    const subjects = [
+      "Rule spam",
+      "Drop",
+      "Model spam",
+      "Model spam left",
+      "Urgent spam",
+      "Plain",
+      "Hold",
+      "合成の確認",
+    ];
+    const sources = await Promise.all(
+      subjects.map((subject, index) => source(index + 1, { subject, receivedAt: at(11 + index) })),
+    );
+    const owner = service("handled"),
+      destination = service(),
+      run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    const spam = { category: null, urgent: false, evidenceCode: "model_spam", spam: true } as const;
+    run.resolveFallback = async (item) => {
+      switch (item.metadata.subject) {
+        case "Model spam":
+          return { ...spam, outcome: "ignore" };
+        case "Model spam left":
+          return { ...spam, outcome: "leave" };
+        case "Urgent spam":
+          return { ...spam, outcome: "notify", urgent: true };
+        case "Hold":
+          return { outcome: "unknown", category: null, urgent: false, evidenceCode: "synthetic" };
+        default:
+          return { outcome: "leave", category: null, urgent: false, evidenceCode: "synthetic" };
+      }
+    };
+    for (let pass = 0; pass < 5; pass++) {
+      // oxlint-disable-next-line no-await-in-loop -- Each pass routes the next sources.
+      await repairRoutingDispatch(env, run);
+      // oxlint-disable-next-line no-await-in-loop -- Lets the next pass take new leases.
+      await advance();
+    }
+    const flags = await Promise.all(
+      sources.map(async (item) =>
+        env.MAIL_CATALOG.prepare("SELECT outcome,spam FROM routing_dispatch_jobs WHERE raw_key=?")
+          .bind(item.rawKey)
+          .first(),
+      ),
+    );
+    expect(flags).toEqual([
+      { outcome: "ignore", spam: 1 },
+      { outcome: "ignore", spam: 0 },
+      { outcome: "ignore", spam: 1 },
+      { outcome: "leave", spam: 1 },
+      { outcome: "notify", spam: 1 },
+      { outcome: "leave", spam: 0 },
+      // Undecided: no flag.
+      { outcome: "unknown", spam: null },
+      // An owner's decision is not spam.
+      { outcome: null, spam: 0 },
+    ]);
+    const states = (
+      await env.MAIL_CATALOG.prepare(
+        "SELECT raw_key,actor,note FROM mail_states WHERE state='done' ORDER BY raw_key",
+      ).all()
+    ).results;
+    expect(states).toEqual([
+      { raw_key: sources[0]!.rawKey, actor: "rule:synthetic-spam", note: null },
+      { raw_key: sources[1]!.rawKey, actor: "rule:synthetic-drop", note: null },
+      { raw_key: sources[2]!.rawKey, actor: "model", note: "spam" },
+      { raw_key: sources[7]!.rawKey, actor: "owner:synthetic-owner", note: null },
+    ]);
+  });
   it("closes an SMS that an ignore rule matched as kind sms", async () => {
     const config = artifact();
     config.routing.configJson = JSON.stringify({

@@ -234,6 +234,7 @@ export const toolSchemas = {
     minimum_confidence: v.optional(policy.minimumConfidence),
     max_calls_per_day: v.optional(policy.maxCallsPerDay),
     allow_model_ignore: v.optional(policy.allowModelIgnore),
+    allow_spam_ignore: v.optional(v.boolean()),
     link_selection_enabled: v.optional(v.boolean()),
     // The whole list; the policy validator checks the rest (`senderNoteSchema`, unique ids).
     sender_notes: v.optional(v.pipe(v.array(senderNoteFields), v.maxLength(SENDER_NOTE_LIMIT))),
@@ -427,6 +428,7 @@ const ruleSetOutput = v.strictObject({
       urgent: v.nullable(v.boolean()),
       label: v.nullable(v.string()),
       push: v.nullable(v.boolean()),
+      spam: v.nullable(v.boolean()),
       added_at: v.nullable(isoTime),
       changed_at: v.nullable(isoTime),
     }),
@@ -483,6 +485,7 @@ const getPolicyOutput = v.strictObject({
       minimum_confidence: v.number(),
       max_calls_per_day: count,
       allow_model_ignore: v.boolean(),
+      allow_spam_ignore: v.boolean(),
       link_selection_enabled: v.nullable(v.boolean()),
       sender_notes: v.array(senderNoteFields),
       policy_sha256: sha256,

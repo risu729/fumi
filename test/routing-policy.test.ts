@@ -682,6 +682,7 @@ describe("bounded private routing policy in workerd", () => {
       "valuable_notice",
       "policy_exclusion",
       "security_alert",
+      "spam",
       "uncertain",
       "no_value_notice",
     ]);
@@ -792,11 +793,82 @@ describe("bounded private routing policy in workerd", () => {
     const request = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
     expect(request.system).toContain("Sender notes for this SMS:\nSynthetic SMS sender note.");
     expect(request.system).not.toContain("Synthetic domain note.");
-    expect(request.output_config.format.schema.properties.reasonCode.enum).toHaveLength(5);
+    expect(request.output_config.format.schema.properties.reasonCode.enum).toHaveLength(6);
     // No original was read for an SMS.
     expect(
       await env.MAIL_CATALOG.prepare("SELECT count(*) AS n FROM routing_auth_domains").first("n"),
     ).toBe(0);
+  });
+  it("flags a spam answer and closes it only under the switch (ADR 0021 decisions 4 and 5)", async () => {
+    const spam = {
+      outcome: "ignore",
+      category: null,
+      urgent: false,
+      confidence: 0.99,
+      reasonCode: "spam",
+    };
+    const resolve = async (input: PolicySource, answer: unknown) =>
+      resolveRoutingPolicy(modelEnv(), input, {
+        fetch: vi.fn<typeof fetch>().mockResolvedValueOnce(output(answer)),
+        now: () => now,
+      });
+    // Off (as stored before the switch): left, flagged.
+    await configure({ maxCallsPerDay: 20 });
+    expect(await resolve(await source("spam-off"), spam)).toEqual({
+      outcome: "leave",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_spam",
+      spam: true,
+    });
+    await configure({ maxCallsPerDay: 20, allowSpamIgnore: true });
+    const spamOn = await source("spam-on");
+    const closed = await resolve(spamOn, spam);
+    expect(closed).toEqual({
+      outcome: "ignore",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_spam",
+      spam: true,
+    });
+    // A review answer with the spam code is spam too.
+    expect(await resolve(await source("spam-review"), { ...spam, outcome: "review" })).toEqual(
+      closed,
+    );
+    // Never closed: urgent (notified), low confidence, an SMS; all flagged.
+    expect(await resolve(await source("spam-urgent"), { ...spam, urgent: true })).toMatchObject({
+      outcome: "notify",
+      urgent: true,
+      spam: true,
+    });
+    expect(await resolve(await source("spam-unsure"), { ...spam, confidence: 0.2 })).toEqual({
+      outcome: "leave",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_uncertain",
+      spam: true,
+    });
+    expect(await resolve(await smsSource("Synthetic prize."), spam)).toMatchObject({
+      outcome: "leave",
+      evidenceCode: "model_spam",
+      spam: true,
+    });
+    // Other answers carry no flag, and a cached spam answer keeps its outcome and flag.
+    expect(await resolve(await source("not-spam"), review)).not.toHaveProperty("spam");
+    expect(
+      await resolveRoutingPolicy(modelEnv(), spamOn, {
+        fetch: vi.fn<typeof fetch>(),
+        now: () => now,
+      }),
+    ).toMatchObject({ outcome: "ignore", spam: true });
+  });
+  it("leaves the policy hash of a policy without the spam switch as it was", async () => {
+    await configure();
+    const { loadRoutingPolicy } = await import("../src/routing-policy.ts");
+    const text = (await loadRoutingPolicy(env))!.input.text;
+    expect(text).not.toContain("allowSpamIgnore");
+    await configure({ allowSpamIgnore: true });
+    expect((await loadRoutingPolicy(env))!.input.text).toContain('"allowSpamIgnore":true');
   });
   it("forces urgent notify for security alerts regardless of model category or confidence", async () => {
     await configure();

@@ -48,6 +48,7 @@ function stored(rule: RoutingRule, addedAt: number | null, changedAt: number | n
     ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
     ...(rule.label !== undefined ? { label: rule.label } : {}),
     ...(rule.push ? { push: true } : {}),
+    ...(rule.spam ? { spam: true } : {}),
     addedAt,
     changedAt,
   };
