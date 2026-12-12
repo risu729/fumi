@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
 import { digest } from "../src/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail-image.ts";
+import { clearImageMaps } from "../src/mail-image-map.ts";
 import { MAIL_PAGE_LIMITS } from "../src/mail-read.ts";
 import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
@@ -1136,6 +1137,14 @@ describe("web client", () => {
       const served = await send(`${path}?shown`, { as: "reader", headers: asImage });
       expect(served.response.status).toBe(200);
       expect(asked).toEqual([image]);
+      // Also from an isolate that did not serve the frame: it cleans for the addresses.
+      clearImageMaps();
+      const again = await send(`${path}?shown`, { as: "reader", headers: asImage });
+      expect(again.response.status).toBe(200);
+
+      // The mail page offers the button.
+      const page = await send("/m/mail_synthetic-held", { as: "reader" });
+      expect(page.text).toContain("Show images");
 
       // A mail that may load names its images as ADR 0016 does.
       gate.load = true;

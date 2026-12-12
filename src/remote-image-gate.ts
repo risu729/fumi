@@ -6,7 +6,9 @@
 // The spam boolean does not exist yet: routing will store it with its decision (the spam
 // signals work). Until then every mail may load. When it lands, a live mail that is spam,
 // or whose routing has not decided yet, answers false; imported mail, which routing never
-// sees, answers true.
+// sees, answers true. The image route asks on every request of a mail, so the answer
+// should come from the row it already reads (`readMailHtmlKey`) rather than a query of
+// its own.
 import type { MailReadEnvironment } from "./mail-read.ts";
 
 /** True when the mail's remote images load without the owner asking. */
