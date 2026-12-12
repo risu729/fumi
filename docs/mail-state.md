@@ -162,7 +162,7 @@ The [web client](web-client.md) reads and changes the same state:
   Kept, Done), written as the [`is:` operators](#searching-by-state); a typed `is:todo`
   sets the chip. A second `is:` state stays in the box as typed, as other repeated
   operators do. The list has no Status filter, as "Show: To do" narrows it, SMS
-  included; a typed `IS:TODO` reads as `is:todo`.
+  included; a typed `is:TODO` reads as `is:todo`, as the search reads it.
 - **Copies.** Each original keeps its own state, as `set_mail_state` changes one
   original: a message that reached two fumi addresses is two rows of "To do", and Done
   on one leaves the other. The page does not list the copies' states yet; `read_email`

@@ -535,10 +535,10 @@ function List({ listKey }: { listKey: string }) {
             there is nothing to bring up to date: the browser's reload stays. */}
         {shown ? <Pull onPull={() => void updateRef.current()} /> : null}
         <main>
-          {/* The list's own filters are "Not notified" and the kind (Mail or SMS alone); the
-              others search, which finds mail alone (docs/web-client.md, "Filters"). While
-              one narrows the list, its chip takes it off and keeps the other; SMS and "Not
-              notified" go with no filter of the search's. */}
+          {/* The list's own filters are "Not notified", "To do" and the kind (Mail or SMS
+              alone); the others search, which finds mail alone (docs/web-client.md,
+              "Filters"). While one narrows the list, its chip takes it off and keeps the
+              other; SMS, "Not notified" and "To do" go with no filter of the search's. */}
           <FilterChips
             filters={NO_FILTERS}
             others={narrowed === null && kind !== "sms"}
