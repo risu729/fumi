@@ -406,7 +406,7 @@ describe("mail processing Workflows in workerd", () => {
     });
     // The push step (ADR 0017 item 15) runs after the preview: this mail has no code, and
     // its status is all Workflow state keeps.
-    expect(await instance.waitForStepResult({ name: "push-code-v1-0" })).toEqual({
+    expect(await instance.waitForStepResult({ name: "push-mail-v1-0" })).toEqual({
       status: "none",
     });
     // The reply-link step records the extraction it parsed, also for mail naming no ID.

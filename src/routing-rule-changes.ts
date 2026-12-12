@@ -126,6 +126,7 @@ export function normalized(rule: RoutingRule): RoutingRule {
     ...(rule.category !== undefined ? { category: rule.category } : {}),
     ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
     ...(rule.label !== undefined ? { label: rule.label } : {}),
+    ...(rule.push !== undefined ? { push: rule.push } : {}),
   };
 }
 

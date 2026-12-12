@@ -1,7 +1,7 @@
 /**
- * Web Push of a new live mail's verification code or sign-in link to the owner's
- * devices ([ADR 0017](../docs/adr/0017-track-what-is-still-owed-on-each-mail.md) items
- * 14 and 15, [ADR 0011](../docs/adr/0011-verification-codes-in-the-web-client.md)
+ * Web Push of a new live mail's verification code or sign-in link, or of the mail a rule
+ * with `push` decides, to the owner's devices
+ * ([ADR 0017](../docs/adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16, [ADR 0011](../docs/adr/0011-verification-codes-in-the-web-client.md)
  * decisions 4 and 5; [web client: notifications](../docs/web-client.md#notifications)).
  *
  * A Workflow step after the preview and sign-in-link steps, beside routing: it reads
@@ -44,14 +44,19 @@ export const MAIL_PUSH = {
   titleCharacters: 120,
   /** Characters of the link's host in the text. */
   hostCharacters: 100,
+  /** Characters of the subject in the text of a rule's push. */
+  subjectCharacters: 120,
+  /** How long the push service keeps a rule's push (a mail with no code or link). */
+  ruleTtlSeconds: 60 * 60,
 } as const;
 
 export type MailPushStatus =
-  /** Not a live mail that may notify, too old, or neither a code nor a link (still valid). */
+  /** Not a live mail that may notify, too old, or neither a code nor a link (still valid)
+   * nor a rule with `push`. */
   | "none"
   /** An owner lane answered `handled`. */
   | "owner_handled"
-  /** The rule routing applies to the mail is `ignore`. */
+  /** The rule routing applies to the mail is `ignore`, without `push`. */
   | "ignore_rule"
   /** An exclusive owner of the mail has not answered yet: ask again after a wait. */
   | "owner_pending"
@@ -69,6 +74,7 @@ interface PushSource extends SignInLinkRow {
   code_display: string | null;
   code_expires_at: number | null;
   code_lifetime_stated: number | null;
+  subject: unknown;
 }
 
 /** What the gate reads of the dispatch configuration (src/routing-dispatch-config.ts). */
@@ -95,18 +101,25 @@ function clip(value: string, characters: number): string {
   return all.length > characters ? `${all.slice(0, characters - 1).join("")}…` : value;
 }
 
+interface Gate {
+  status: "push" | "owner_handled" | "ignore_rule" | "owner_pending";
+  /** The rule routing applies sets `push: true` (ADR 0017 item 16). With
+   * `owner_pending`, it holds once no owner handles the mail. */
+  rulePush: boolean;
+}
+
 /**
  * Whether routing has kept the mail from pushing: an owner answered `handled`, or the
- * rule routing applies is `ignore`. Mirrors routeOne's order: exclusive owners first,
- * a `not_applicable` answer passes the mail on, a failed owner is notified instead of
- * the rule, and the rule decides last. The classifier is never consulted: its answer
- * does not matter here (ADR 0017 item 15).
+ * rule routing applies is `ignore`; and whether that rule asks for a push. Mirrors
+ * routeOne's order: exclusive owners first, a `not_applicable` answer passes the mail
+ * on, a failed owner is notified instead of the rule, and the rule decides last. The
+ * classifier is never consulted: its answer does not matter here (ADR 0017 item 15).
  */
 async function routingGate(
   env: MailPushEnvironment,
   rawKey: string,
   load: () => Promise<GateConfiguration | null>,
-): Promise<"push" | "owner_handled" | "ignore_rule" | "owner_pending"> {
+): Promise<Gate> {
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const { results: lanes } = await db
     .prepare(
@@ -115,43 +128,48 @@ async function routingGate(
     .bind(rawKey)
     .all<{ lane: string; state: string }>();
   // Any owner that handled it, at ingress or in routing, under any configuration.
-  if (lanes.some((lane) => SETTLED_LANE.has(lane.state))) return "owner_handled";
+  if (lanes.some((lane) => SETTLED_LANE.has(lane.state)))
+    return { status: "owner_handled", rulePush: false };
   let config;
   try {
     config = await load();
   } catch {
     // No configuration can be read: routing cannot decide either, so the mail pushes.
-    return "push";
+    return { status: "push", rulePush: false };
   }
-  if (!config?.artifact.enabled) return "push";
+  if (!config?.artifact.enabled) return { status: "push", rulePush: false };
   const metadata = await liveRoutingMetadata(db, rawKey);
-  if (!metadata) return "push";
+  if (!metadata) return { status: "push", rulePush: false };
   const decision = config.router.evaluate(metadata, "live");
-  if (decision.status !== "shadow") return "push";
+  if (decision.status !== "shadow") return { status: "push", rulePush: false };
+  const rulePush = decision.fallback.push === true;
   for (const candidate of decision.candidates) {
     if (candidate.mode !== "exclusive") continue;
     const state = lanes.find((lane) => lane.lane === `owner:${candidate.pluginId}`)?.state;
     // Only an enabled adoption has an owner, and routing skips the others, unless an
     // earlier offer to it is still in flight: then routing holds the mail.
     if (!config.owners.some((owner) => owner.pluginId === candidate.pluginId)) {
-      if (state === "sending" || state === "uncertain") return "owner_pending";
+      if (state === "sending" || state === "uncertain")
+        return { status: "owner_pending", rulePush };
       continue;
     }
     if (state === "not_applicable") continue;
-    if (state === undefined || PENDING_LANE.has(state)) return "owner_pending";
+    if (state === undefined || PENDING_LANE.has(state))
+      return { status: "owner_pending", rulePush };
     // rejected or dead: routing notifies the owner's failure, not the rule.
-    return "push";
+    return { status: "push", rulePush: false };
   }
   // A failed lane of any owner, a candidate or not, is notified as that owner's failure.
-  if (lanes.some((lane) => FAILED_LANE.has(lane.state))) return "push";
-  return decision.fallback.outcome === "ignore" ? "ignore_rule" : "push";
+  if (lanes.some((lane) => FAILED_LANE.has(lane.state))) return { status: "push", rulePush: false };
+  return { status: decision.fallback.outcome === "ignore" ? "ignore_rule" : "push", rulePush };
 }
 
 /**
- * Pushes the code or sign-in link of one live mail, once. `final` is the last call of
- * the step: an owner that still has not answered no longer holds the push.
+ * Pushes one live mail once: its code or sign-in link, or, for a rule with `push`, the
+ * mail itself. `final` is the last call of the step: an owner that still has not
+ * answered no longer holds the push.
  */
-export async function pushMailCode(
+export async function pushMail(
   env: MailPushEnvironment,
   rawKey: string,
   options: {
@@ -167,6 +185,7 @@ export async function pushMailCode(
     .prepare(`SELECT s.external_id,s.received_at,
       json_extract(e.metadata_json,'$.from.address') AS from_address,
       json_extract(e.metadata_json,'$.messageId') AS message_id,
+      json_extract(e.metadata_json,'$.subject') AS subject,
       pv.code_value,pv.code_display,pv.code_expires_at,pv.code_lifetime_stated,
       ${SIGN_IN_LINK_COLUMNS}
     FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
@@ -195,18 +214,26 @@ export async function pushMailCode(
   // An expired code or link is not pushed (docs/verification-codes.md#expiry).
   const pushCode = code && !code.expired ? code : null;
   const pushLink = link?.url ? link : null;
-  if (!pushCode && !pushLink) return { status: "none" };
 
   const gate = await routingGate(
     env,
     rawKey,
     options.configuration ?? (() => loadDispatchConfiguration(env)),
   );
-  if (gate === "owner_pending" && !options.final) return { status: "owner_pending" };
-  if (gate === "owner_handled" || gate === "ignore_rule") return { status: gate };
+  if (gate.status === "owner_handled") return { status: "owner_handled" };
+  if (!pushCode && !pushLink && !gate.rulePush) return { status: "none" };
+  if (gate.status === "owner_pending" && !options.final) return { status: "owner_pending" };
+  // A rule's push goes with any outcome, `ignore` included (ADR 0017 item 16); an
+  // `ignore` rule without it stops the code and link push (item 15).
+  if (gate.status === "ignore_rule" && !gate.rulePush) return { status: "ignore_rule" };
 
-  const reason = pushCode ? "code" : "sign_in_link";
-  const expiresAt = Date.parse(pushCode ? pushCode.expires_at : pushLink!.expires_at);
+  // The notification carries the code or link when there is one, whoever asked for it.
+  const reason = pushCode ? "code" : pushLink ? "sign_in_link" : "rule";
+  const expiresAt = pushCode
+    ? Date.parse(pushCode.expires_at)
+    : pushLink
+      ? Date.parse(pushLink.expires_at)
+      : now + MAIL_PUSH.ruleTtlSeconds * 1000;
   // A copy of the same message (the same Message-ID) delivered to another address, or
   // relayed from Gmail, carries the same code or link and is not pushed again. The key
   // includes the code or link, so another mail reusing a Message-ID suppresses nothing
@@ -217,7 +244,7 @@ export async function pushMailCode(
           await crypto.subtle.digest(
             "SHA-256",
             new TextEncoder().encode(
-              `${row.message_id}\n${reason}\n${pushCode ? pushCode.value : pushLink!.url}`,
+              `${row.message_id}\n${reason}\n${pushCode ? pushCode.value : (pushLink?.url ?? "")}`,
             ),
           ),
         )
@@ -237,11 +264,18 @@ export async function pushMailCode(
     ),
     body: pushCode
       ? `Code ${pushCode.display}`
-      : `Sign-in link · ${clip(pushLink!.host, MAIL_PUSH.hostCharacters)}`,
+      : pushLink
+        ? `Sign-in link · ${clip(pushLink.host, MAIL_PUSH.hostCharacters)}`
+        : clip(
+            typeof row.subject === "string" && row.subject.trim()
+              ? row.subject.replace(/\s+/g, " ").trim()
+              : "(no subject)",
+            MAIL_PUSH.subjectCharacters,
+          ),
     path: `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`,
   };
   const ttl = Math.min(
-    MAIL_PUSH.ttlMaxSeconds,
+    reason === "rule" ? MAIL_PUSH.ruleTtlSeconds : MAIL_PUSH.ttlMaxSeconds,
     Math.max(MAIL_PUSH.ttlMinSeconds, Math.floor((expiresAt - now) / 1000)),
   );
   // The owner's devices: every principal with a subscription whose grant still reads

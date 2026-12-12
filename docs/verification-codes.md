@@ -171,7 +171,7 @@ owner's devices ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) i
 and 5; [web client: notifications](web-client.md#notifications)). `src/mail-push.ts`,
 D1 `mail_pushes` (migration `0046`).
 
-- **When.** The Workflow steps `push-code-v1-<round>` run once `extract-preview-v1`
+- **When.** The Workflow steps `push-mail-v1-<round>` run once `extract-preview-v1`
   and `sign-in-link-v1` have ended, beside `dispatch-routing-v1`. A mail is pushed when
   it is a live (`email_routing`) original that may notify, it was received at most 10
   minutes before the step, and it has a code that has not expired or a sign-in link of
@@ -204,6 +204,14 @@ D1 `mail_pushes` (migration `0046`).
   the SHA-256 of the Message-ID, the reason and the code or link, unique when present.
   The table holds no sender, and the code or link only inside that hash (a code
   could be found from it by trying every value, as from `mail_previews` directly).
+- **Rules with `push`.** A rule with `push: true`
+  ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)) pushes the new mail
+  it decides, with any outcome, `ignore` included, under the same steps, owner order,
+  10-minute window and once-per-mail record (`reason` `rule`). An owner that handled the
+  mail, or failed (so routing notifies the failure, not the rule), stops it. The text
+  carries the code or link when the mail has one, and otherwise the subject (whitespace
+  collapsed, at most 120 characters, `(no subject)` when empty); the push service keeps
+  it for an hour. The message key then hashes the Message-ID and `rule`.
 - **Notification.**
   `{"title":"sender@example.com","body":"Code 482 913","path":"/m/mail_<id>"}` for a
   code (the From address, at most 120 characters, and the code as the list displays

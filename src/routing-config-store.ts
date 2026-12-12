@@ -19,6 +19,7 @@ export interface StoredRule {
   category?: string;
   urgent?: boolean;
   label?: string;
+  push?: boolean;
   /** Milliseconds; null when unknown (rules that existed before the import). */
   addedAt: number | null;
   changedAt: number | null;
@@ -87,6 +88,8 @@ interface RuleRow {
   category: string | null;
   urgent: number | null;
   label: string | null;
+  /** Migration 0047; absent (undefined) before it is applied. */
+  push?: number | null;
   added_at: number | null;
   changed_at: number | null;
 }
@@ -180,6 +183,7 @@ export async function readRuleSet(
       ...(rule.category !== null ? { category: rule.category } : {}),
       ...(rule.urgent !== null ? { urgent: rule.urgent === 1 } : {}),
       ...(rule.label !== null ? { label: rule.label } : {}),
+      ...(rule.push !== null && rule.push !== undefined ? { push: rule.push === 1 } : {}),
       addedAt: rule.added_at,
       changedAt: rule.changed_at,
     })),
@@ -237,6 +241,7 @@ export function artifactJson(set: StoredRuleSet): string {
       ...(rule.category !== undefined ? { category: rule.category } : {}),
       ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
       ...(rule.label !== undefined ? { label: rule.label } : {}),
+      ...(rule.push !== undefined ? { push: rule.push } : {}),
     })),
     fallback: set.fallback,
   });
@@ -294,6 +299,7 @@ export function ruleSetFromArtifact(
       ...(rule.category !== undefined ? { category: rule.category } : {}),
       ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
       ...(rule.label !== undefined ? { label: rule.label } : {}),
+      ...(rule.push !== undefined ? { push: rule.push } : {}),
       addedAt: times.get(rule.id)?.addedAt ?? null,
       changedAt: times.get(rule.id)?.changedAt ?? null,
     })),
@@ -367,7 +373,7 @@ export function ruleSetStatements(
     ...set.rules.map((rule) =>
       database
         .prepare(`INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,
-        added_at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+        push,added_at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(
           set.id,
           rule.id,
@@ -377,6 +383,7 @@ export function ruleSetStatements(
           rule.category ?? null,
           rule.urgent === undefined ? null : rule.urgent ? 1 : 0,
           rule.label ?? null,
+          rule.push === undefined ? null : rule.push ? 1 : 0,
           rule.addedAt,
           rule.changedAt,
         ),
