@@ -12,7 +12,7 @@ INBOX label as the Grok inbox bot's to-do list.
 | D1 tables `mail_states`, `mail_state_changes`, `mail_state_start` (migration 0041) | implemented |
 | `set_mail_state` and scope `mail:state` | implemented |
 | `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
-| `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | not yet |
+| `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", Done, Keep and Reopen | not yet |
 | Routing writes `done` (rule or classifier `ignore`, owner `handled`) | not yet: after the routing configuration moves to D1 |
 | State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
@@ -93,9 +93,39 @@ Each ID gets its own result, so one bad ID does not stop the others:
   "note": "owner must reply",
   "changes": [
     { "at": "2026-12-12T00:31:05.000Z", "from": null, "to": "kept", "actor": "grok-inbox", "note": "owner must reply" }
-  ]
+  ],
+  "copies": [{ "id": "mail_9c1e…", "value": "done" }],
+  "copies_truncated": false
 }
 ```
 
 `changes` holds the last 10, newest first. `mail_state` is `null` for imported mail and
-for unmarked items when there is no start time or they arrived before it.
+for unmarked items when there is no start time or they arrived before it. For mail,
+`copies` lists up to 10 other live originals of the same message that
+[copy grouping](copy-grouping.md) links with this one, each with its own value (`null`
+when it has none); `read_sms` has no `copies`.
+
+## Searching by state
+
+`search_emails`, `search_email_ids`, `search_mail_content` and the filters of
+`search_mail_semantic` take:
+
+| Operator | Selects |
+| --- | --- |
+| `is:new` | live mail received since the start time that nobody has decided |
+| `is:kept` | live mail marked `kept` |
+| `is:todo` | `is:new` or `is:kept`: what is still to do |
+| `is:done` | live mail marked `done`, unless another live copy of it is still to do |
+| `rfc822msgid:<id>` | mail whose extracted `Message-ID` header is `<id>`, with or without angle brackets |
+
+They select archived mail only, never `sent_` records. `is:` matches live mail only;
+imported mail has no state. With copies collapsed, each original is matched first and
+then grouped, so a message is listed by `is:todo` while any live copy is to do, and the
+copy returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail
+`INBOX` mail); it is not the to-do list. Before the start time is set, `is:new` matches
+nothing and `is:todo` matches only `kept` mail.
+
+`search_sms` takes `state` (`new`, `kept`, `todo` or `done`) with the same meaning.
+`get_mail_health` reports
+[`sections.mail_state`](archive-health.md): new, new for over a day, kept, and kept for
+over seven days.

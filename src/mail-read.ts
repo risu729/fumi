@@ -649,7 +649,8 @@ const CALLER_BOUND_PARAMETERS = 33;
 /**
  * Each filter binds at most two values: a from:, to: or subject: value with uppercase
  * non-ASCII, in the archive and the sent statement alike, and after: or before: in the
- * archive walk, which also bounds the walk by it. in: binds none.
+ * archive walk, which also bounds the walk by it, and rfc822msgid: (two forms). in: and
+ * is: bind none.
  */
 export const MAX_SEARCH_FILTERS = Math.floor((D1_BOUND_PARAMETERS - CALLER_BOUND_PARAMETERS) / 2);
 /**
@@ -665,7 +666,10 @@ type SearchFilter =
   | { kind: "text"; field: "from" | "to" | "subject"; needles: string[] }
   | { kind: "date"; operator: "after" | "before"; value: string }
   | { kind: "attachment" }
-  | { kind: "mailbox"; label: "INBOX" | "SENT" };
+  | { kind: "mailbox"; label: "INBOX" | "SENT" }
+  | { kind: "state"; value: "new" | "kept" | "todo" | "done" }
+  | { kind: "message_id"; ids: string[] };
+const STATE_VALUES = new Set(["new", "kept", "todo", "done"]);
 const MAILBOXES: Record<string, "INBOX" | "SENT"> = { inbox: "INBOX", sent: "SENT" };
 /** `in:` is accepted only where sent mail is searched: search_emails, search_email_ids
  * and search_mail_content. */
@@ -676,7 +680,7 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
     throw new MailReadError("unsupported_query");
   if (tokens.length > MAX_SEARCH_FILTERS) throw new MailReadError("query_too_long");
   return tokens.map((token): SearchFilter => {
-    const match = /^(from|to|subject|after|before|has|in):(.+)$/.exec(token);
+    const match = /^(from|to|subject|after|before|has|in|is|rfc822msgid):(.+)$/.exec(token);
     if (!match) throw new MailReadError("unsupported_query");
     const [, operator, raw] = match;
     const value = raw!.replace(/^"(.*)"$/, "$1");
@@ -691,6 +695,18 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
     if (operator === "has") {
       if (value !== "attachment") throw new MailReadError("unsupported_query");
       return { kind: "attachment" };
+    }
+    if (operator === "is") {
+      const state = value.toLowerCase();
+      if (!STATE_VALUES.has(state)) throw new MailReadError("unsupported_query");
+      return { kind: "state", value: state as "new" | "kept" | "todo" | "done" };
+    }
+    if (operator === "rfc822msgid") {
+      // Extraction keeps the header as written, normally in angle brackets; match the
+      // value as given and in brackets, as Gmail's rfc822msgid: takes either.
+      const id = value.replace(/^<(.*)>$/, "$1");
+      if (!/^[^\s<>]{1,998}$/.test(id)) throw new MailReadError("unsupported_query");
+      return { kind: "message_id", ids: [`<${id}>`, id] };
     }
     if (operator === "after" || operator === "before") {
       if (
@@ -726,6 +742,39 @@ const IMPORTED_SENT_SQL = `(+s.source_kind='gmail' AND EXISTS(SELECT 1 FROM gmai
     WHERE t.raw_key=s.raw_key AND instr(','||t.labels||',',',Sent,')>0))
   OR (+s.source_kind='mailbox_export' AND EXISTS(SELECT 1 FROM pst_messages p
     WHERE p.raw_key=s.raw_key AND json_extract(p.folder_json,'$[0]') IN ('Sent Items','送信済みアイテム')))`;
+/**
+ * The mail state of a live original `s` (ADR 0017): `kept` and `done` are stored rows,
+ * `new` is no row on mail received at or after the start time (none while it is unset).
+ * Bound values: none.
+ */
+const stateRow = (alias: string, state: "kept" | "done") =>
+  `${alias}.raw_key IN (SELECT raw_key FROM mail_states WHERE state='${state}')`;
+const newSql = (alias: string) =>
+  `(NOT EXISTS(SELECT 1 FROM mail_states m WHERE m.raw_key=${alias}.raw_key)
+    AND ${alias}.received_at>=(SELECT start_at FROM mail_state_start WHERE id=1))`;
+const todoSql = (alias: string) => `(${stateRow(alias, "kept")} OR ${newSql(alias)})`;
+/**
+ * A done original counts as to do while another live copy of the same message (copy
+ * grouping, docs/copy-grouping.md) is, so `is:done` and `is:todo` never both list it.
+ */
+const OTHER_COPY_TODO_SQL = `EXISTS(SELECT 1 FROM mail_identity a
+    JOIN mail_identity b ON b.group_id=a.group_id AND b.raw_key<>a.raw_key
+      AND b.identity_version='${IDENTITY_VERSION}' AND b.status='complete'
+    JOIN archive_sources s2 ON s2.raw_key=b.raw_key AND s2.source_kind='email_routing'
+    WHERE a.raw_key=s.raw_key AND a.identity_version='${IDENTITY_VERSION}' AND a.status='complete'
+      AND ${todoSql("s2")})`;
+/** The condition that an item of table or alias `alias` holds `value`, ignoring copies. */
+export function itemStateSql(alias: string, value: "new" | "kept" | "todo" | "done") {
+  if (value === "new") return newSql(alias);
+  if (value === "todo") return todoSql(alias);
+  return stateRow(alias, value);
+}
+function stateSql(value: "new" | "kept" | "todo" | "done") {
+  const live = "+s.source_kind='email_routing'";
+  return value === "done"
+    ? `(${live} AND ${stateRow("s", "done")} AND NOT ${OTHER_COPY_TODO_SQL})`
+    : `(${live} AND ${itemStateSql("s", value)})`;
+}
 /** Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. */
 function archiveFilterSql(filters: SearchFilter[]) {
   const clauses: string[] = [];
@@ -739,7 +788,14 @@ function archiveFilterSql(filters: SearchFilter[]) {
           : `(${gmailLabel("SENT")} OR ${IMPORTED_SENT_SQL})`,
       );
     else if (filter.kind === "attachment") clauses.push("COALESCE(e.attachment_count,0)>0");
-    else if (filter.kind === "date") {
+    else if (filter.kind === "state") clauses.push(stateSql(filter.value));
+    else if (filter.kind === "message_id") {
+      // The expression must match the index in migrations/0020_thread_lookup.sql.
+      clauses.push(
+        `s.raw_key IN (SELECT raw_key FROM mail_extractions WHERE extractor_version='mime-v1' AND ${HEADER_MESSAGE_ID} IN (?,?))`,
+      );
+      values.push(...filter.ids);
+    } else if (filter.kind === "date") {
       clauses.push(`s.received_at ${filter.operator === "after" ? ">=" : "<"} ?`);
       values.push(`${filter.value}T00:00:00.000Z`);
     } else {
@@ -765,7 +821,10 @@ function sentFilterSql(filters: SearchFilter[]) {
   for (const filter of filters) {
     if (filter.kind === "mailbox") {
       if (filter.label === "INBOX") return null;
-    } else if (filter.kind === "attachment") clauses.push("o.attachment_count>0");
+    } else if (filter.kind === "state" || filter.kind === "message_id")
+      // Sent records have no mail state, and their Message-ID is not stored.
+      return null;
+    else if (filter.kind === "attachment") clauses.push("o.attachment_count>0");
     else if (filter.kind === "date") {
       clauses.push(`o.created_at ${filter.operator === "after" ? ">=" : "<"} ?`);
       values.push(Date.parse(`${filter.value}T00:00:00.000Z`));

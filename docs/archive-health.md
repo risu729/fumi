@@ -53,7 +53,14 @@ be outside the window. Missing optional tables or failed queries make the affect
 section explicitly unknown. A missing scan checkpoint is also unknown. The scan
 counter describes completed R2 listing passes, not upstream email acceptance.
 
-There are at most ten fixed read queries and a shared five-second deadline.
+`mail_state` counts [mail state](mail-state.md): `start_set` (1 once the state start
+time is set), `new` (live mail and SMS received since then that nobody has decided),
+`new_over_1_day` (those received more than a day ago), `kept`, and `kept_over_7_days`
+(kept rows last changed more than seven days ago). It reads up to 1,000 undecided items
+and 1,000 kept rows, not an insertion-order window (`selection: "state_rows"`); past
+either limit it is truncated and the counts cover an arbitrary part of them.
+
+There are at most eleven fixed read queries and a shared five-second deadline.
 An expired query cannot start further queries; a database operation already in
 flight may finish later. Sections are not a single transactional snapshot. Counts
 and truncation apply only to their stated window, even when every reported count

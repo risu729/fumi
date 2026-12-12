@@ -100,6 +100,8 @@ describe("mail state", () => {
           note: "owner must reply",
         },
       ],
+      copies: [],
+      copies_truncated: false,
     });
     const row = await env.MAIL_CATALOG.prepare(
       "SELECT principal,kind FROM mail_states WHERE raw_key=?",
