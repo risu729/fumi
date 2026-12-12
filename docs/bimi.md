@@ -90,7 +90,7 @@ cached, so a domain that drops to `p=none` shows no logo from then on.
 
 ## What is stored
 
-`mail_bimi` (migration `0042_bimi.sql`) keeps per mail what held when it was checked:
+`mail_bimi` (migration `0043_bimi.sql`) keeps per mail what held when it was checked:
 `result`, `from_domain`, `record_domain`, `certificate_sha256` (also of a certificate
 that failed), `certificate_failure` (the reason a certificate did not count, beside a
 self-asserted logo), `logo_sha256`, `revocation`, `revocation_checked_at` (the oldest

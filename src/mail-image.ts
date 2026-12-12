@@ -257,33 +257,60 @@ export interface MailImageOptions {
   fetch?: typeof fetch;
 }
 
+export type RemoteImage =
+  | { ok: true; bytes: Uint8Array; type: string }
+  | { ok: false; outcome: string };
+
+/**
+ * One remote image fetched by its address (ADR 0016), typed by its first bytes, or the
+ * fixed outcome code of why not. Addresses can carry a recipient's token, so nothing here
+ * logs one.
+ */
+export async function fetchRemoteImage(
+  address: string,
+  options: MailImageOptions = {},
+): Promise<RemoteImage> {
+  const result = await fetchLinkFile(address, {
+    limits: MAIL_IMAGE_LIMITS,
+    accept: "image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9",
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
+  if (!result.ok) return { ok: false, outcome: result.outcome };
+  const type = imageType(result.bytes);
+  return type === null
+    ? { ok: false, outcome: "not_an_image" }
+    : { ok: true, bytes: result.bytes, type };
+}
+
+/** An image served to the frame, kept on the device for a day: a reopening asks no one. */
+function remoteImageServed(bytes: Uint8Array, type: string, head: boolean): Response {
+  return new Response(head ? null : bytes, {
+    headers: imageHeaders(type, bytes.byteLength, "private, max-age=86400"),
+  });
+}
+
 /**
  * One of a mail's remote images, fetched by its address (ADR 0016), which the caller
  * found by cleaning the mail: the image itself, typed by its first bytes, or a 502.
- * Addresses can carry a recipient's token, so nothing here logs one.
  */
 export async function remoteImageResponse(
   address: string,
   head: boolean,
   options: MailImageOptions = {},
 ): Promise<Response> {
-  const result = await fetchLinkFile(address, {
-    limits: MAIL_IMAGE_LIMITS,
-    accept: "image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9",
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-  });
-  const type = result.ok ? imageType(result.bytes) : null;
-  if (!result.ok || type === null) {
-    console.warn(
-      JSON.stringify({
-        event: "web_mail_image_unavailable",
-        outcome: result.ok ? "not_an_image" : result.outcome,
-      }),
-    );
+  const image = await fetchRemoteImage(address, options);
+  if (!image.ok) {
+    console.warn(JSON.stringify({ event: "web_mail_image_unavailable", outcome: image.outcome }));
     throw new HttpError(502, "image_unavailable");
   }
-  // Kept on the device for a day: opening the mail again does not ask the sender.
-  return new Response(head ? null : result.bytes, {
-    headers: imageHeaders(type, result.bytes.byteLength, "private, max-age=86400"),
-  });
+  return remoteImageServed(image.bytes, image.type, head);
+}
+
+/**
+ * An image fetched at receipt (ADR 0019), typed again by its first bytes as it is served;
+ * null when the stored bytes are not one of the served types.
+ */
+export function storedImageResponse(bytes: Uint8Array, head: boolean): Response | null {
+  const type = imageType(bytes);
+  return type === null ? null : remoteImageServed(bytes, type, head);
 }

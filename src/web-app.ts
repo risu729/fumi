@@ -3,13 +3,22 @@
 // never load the UI code.
 import start from "@tanstack/react-start/server-entry";
 import { HttpError } from "./auth.ts";
-import { cleanMailHtml, mailDocumentHeaders, textDocument } from "./mail-html.ts";
+import {
+  type RemoteImages,
+  SHOWN_IMAGE,
+  cleanMailHtml,
+  mailDocumentHeaders,
+  textDocument,
+} from "./mail-html.ts";
+import { mayLoadRemoteImages } from "./remote-image-gate.ts";
 import {
   inlineImageResponse,
   MAIL_IMAGE_ROUTE,
   MAIL_INLINE_ROUTE,
   remoteImageResponse,
+  storedImageResponse,
 } from "./mail-image.ts";
+import { receiptImage } from "./mail-image-prefetch.ts";
 import {
   attachmentResponse,
   downloadName,
@@ -59,13 +68,22 @@ async function mailHtml(
   if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
   const mail = await readMailHtml(env, principal, id);
   if (mail === null) throw new HttpError(404, "not_found");
-  const host = new URL(request.url).host;
+  const url = new URL(request.url);
+  const host = url.host;
+  // A mail treated as spam names no remote image until the owner presses "Show images",
+  // which loads the frame again with `?images=shown` (ADR 0019 decision 5).
+  const remote: RemoteImages = (await mayLoadRemoteImages(env, id))
+    ? "load"
+    : url.searchParams.get("images") === SHOWN_IMAGE
+      ? "shown"
+      : "held";
   let document: string;
   try {
     let images;
-    ({ document, images } = await cleanMailHtml(mail.html, host, id, mail.inline));
-    // The image requests of this opening take their addresses from here (ADR 0019).
-    keepImageMap(imageMapKey(id, mail.htmlKey, host), images);
+    ({ document, images } = await cleanMailHtml(mail.html, host, id, mail.inline, remote));
+    // The image requests of this opening take their addresses from here (ADR 0019). A
+    // held frame found none, which is not the mail's map.
+    if (remote !== "held") keepImageMap(imageMapKey(id, mail.htmlKey, host), images);
   } catch (error) {
     // Shown as text: the frame names no image.
     keepImageMap(imageMapKey(id, mail.htmlKey, host), new Map());
@@ -78,7 +96,7 @@ async function mailHtml(
     document = textDocument(await mail.text());
   }
   return new Response(request.method === "HEAD" ? null : document, {
-    headers: mailDocumentHeaders(new URL(request.url).origin, id),
+    headers: mailDocumentHeaders(url.origin, id, remote),
   });
 }
 
@@ -168,9 +186,15 @@ async function mailImage(
 ): Promise<Response> {
   imageRequest(request, principal);
   // Read on every request: a mail that is no longer readable serves nothing.
-  const htmlKey = await readMailHtmlKey(env, principal, id);
-  if (htmlKey === null) throw new HttpError(404, "not_found");
-  const host = new URL(request.url).host;
+  const read = await readMailHtmlKey(env, principal, id);
+  if (read === null) throw new HttpError(404, "not_found");
+  const { htmlKey, rawKey } = read;
+  const url = new URL(request.url);
+  // A mail treated as spam loads an image only from a frame the owner asked to show, whose
+  // paths say so (ADR 0019 decision 5); its held frame's policy refuses every other one.
+  if (!url.searchParams.has(SHOWN_IMAGE) && !(await mayLoadRemoteImages(env, id)))
+    throw new HttpError(403, "images_held");
+  const host = url.host;
   const images = await imageMap(imageMapKey(id, htmlKey, host), async () => {
     const mail = await readMailHtml(env, principal, id);
     // The row changed since it was read above: keep nothing under the older key, so a
@@ -185,6 +209,15 @@ async function mailImage(
   });
   const address = images.get(key);
   if (address === undefined) throw new HttpError(404, "not_found");
+  // Fetched at receipt (ADR 0019): served from R2, and a failed one is not asked again.
+  const receipt = await receiptImage(env, rawKey, key);
+  if (receipt.kind === "stored") {
+    const stored = storedImageResponse(receipt.bytes, request.method === "HEAD");
+    // Stored bytes that no longer pass as an image are not fetched again either.
+    if (stored === null) throw new HttpError(502, "image_unavailable");
+    return stored;
+  }
+  if (receipt.kind === "failed") throw new HttpError(502, "image_unavailable");
   return remoteImageResponse(address, request.method === "HEAD");
 }
 
