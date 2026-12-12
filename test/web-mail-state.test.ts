@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setMailStates } from "../src/mail-state.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { MailListResult, MailPageResult, SmsPageResult } from "../src/web-context.ts";
-import { webMail } from "../src/web-mail.ts";
+import { splitSearch, webMail } from "../src/web-mail.ts";
 import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";
 
 // The web client's To do list, row marks and Done/Keep/Reopen buttons
@@ -102,6 +102,11 @@ describe("web mail state", () => {
     ]);
     await setMailStates(env, owner, { ids: [late!.id], state: "done", actor: "synthetic" });
     expect(rows(await mail().list(null, "todo"))).toEqual([["mail_web-state-mail", "new"]]);
+    // To do goes with the type.
+    expect(rows(await mail().list(null, "todo", "older", "sms"))).toEqual([]);
+    expect(rows(await mail().list(null, "todo", "older", "mail"))).toEqual([
+      ["mail_web-state-mail", "new"],
+    ]);
     expect(smsPage(await mail().readSms(late!.id))).toMatchObject({
       value: "done",
       actor: "synthetic",
@@ -129,6 +134,14 @@ describe("web mail state", () => {
     });
     expect(page(await mail(reader).read("mail_web-state-kept"))).toMatchObject({
       value: "kept",
+      canChange: false,
+    });
+    // The SMS page's buttons need mail:read too, as setting a state does.
+    const [sms] = await insertSms(env.MAIL_CATALOG, [{ at: "2026-12-19T05:00:00.000Z" }]);
+    await setMailStates(env, owner, { ids: [sms!.id], state: "done", actor: "synthetic" });
+    const smsOnly = { ...owner, scopes: ["sms:read", "mail:state"] };
+    expect(smsPage(await mail(smsOnly).readSms(sms!.id))).toMatchObject({
+      value: "done",
       canChange: false,
     });
     // No state before the start time, so no panel.
@@ -189,6 +202,13 @@ describe("web mail state", () => {
     expect(await mail().setState(sms!.id, "done", "new", null)).toEqual({
       status: "changed",
       state: "done",
+    });
+  });
+
+  it("reads is: and rfc822msgid: as operators of the search", () => {
+    expect(splitSearch("invoice is:todo rfc822msgid:<a@b.invalid>")).toEqual({
+      words: "invoice",
+      operators: "is:todo rfc822msgid:<a@b.invalid>",
     });
   });
 });

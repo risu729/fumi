@@ -158,10 +158,18 @@ The [web client](web-client.md) reads and changes the same state:
   agent is not overwritten: the page reads again and says "Someone changed it meanwhile;
   this is the latest." The buttons are 44 px tall. The actor is `web`, which agents
   cannot claim. Imported mail and stateless items show no region.
-- **Search.** The search's filter sheet and chips have "Status" (Any, To do, New, Kept,
-  Done), written as the [`is:` operators](#searching-by-state); a typed `is:todo` sets
-  the chip. A second `is:` state stays in the box as typed, as other repeated operators
-  do.
+- **Search.** Only the search's filter sheet and chips have "Status" (Any, To do, New,
+  Kept, Done), written as the [`is:` operators](#searching-by-state); a typed `is:todo`
+  sets the chip. A second `is:` state stays in the box as typed, as other repeated
+  operators do. The list has no Status filter, as "Show: To do" narrows it, SMS
+  included; a typed `IS:TODO` reads as `is:todo`.
+- **Copies.** Each original keeps its own state, as `set_mail_state` changes one
+  original: a message that reached two fumi addresses is two rows of "To do", and Done
+  on one leaves the other. The page does not list the copies' states yet; `read_email`
+  does (`copies`).
+- **Known limit.** Back on a list after Done, the newest 50 rows are read again, but
+  rows the screen had loaded further down keep the mark they had until the list is
+  opened again.
 
 The page's buttons go through `setState` of the web mail object (`src/web-mail.ts`),
 which checks the same scopes and values as `set_mail_state` and maps its errors to

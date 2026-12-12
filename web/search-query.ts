@@ -15,7 +15,7 @@ export interface Filters {
   state: MailStateFilter | null;
 }
 export type MailStateFilter = "todo" | "new" | "kept" | "done";
-const STATE_TOKEN = /^is:(todo|new|kept|done)$/;
+const STATE_TOKEN = /^is:(todo|new|kept|done)$/i;
 
 export const NO_FILTERS: Filters = {
   from: null,
@@ -67,7 +67,7 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
     const operator = match?.[1] as "from" | "to" | "after" | "before" | undefined;
     const typed = match?.[2] ?? "";
     const value = isPlain(typed) ? typed.replace(/^"(.*)"$/, "$1") : "";
-    const state = STATE_TOKEN.exec(token)?.[1] as MailStateFilter | undefined;
+    const state = STATE_TOKEN.exec(token)?.[1]?.toLowerCase() as MailStateFilter | undefined;
     if (token === "has:attachment" && !filters.attachment) filters.attachment = true;
     else if (state !== undefined && filters.state === null) filters.state = state;
     else if (

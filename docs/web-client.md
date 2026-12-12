@@ -422,13 +422,13 @@ search's own operators, so a filter and a typed operator are the same thing, the
 address says what is shown, and the MCP tools take the same query
 (`web/search-query.ts`):
 
-| Chip   | Sheet                                      | Operator                                  |
-| ------ | ------------------------------------------ | ----------------------------------------- |
-| From   | From, a name or address                    | `from:x`, `from:"x y"`                    |
-| To     | To, an address                             | `to:x`                                    |
-| Date   | Received: Any time, 7 days, 30 days, dates | `after:` and `before:` days               |
-| Files  | Has: Files                                 | `has:attachment`                          |
-| Status | Status: Any, To do, New, Kept, Done        | `is:todo`, `is:new`, `is:kept`, `is:done` |
+| Chip   | Sheet                                             | Operator                                  |
+| ------ | ------------------------------------------------- | ----------------------------------------- |
+| From   | From, a name or address                           | `from:x`, `from:"x y"`                    |
+| To     | To, an address                                    | `to:x`                                    |
+| Date   | Received: Any time, 7 days, 30 days, dates        | `after:` and `before:` days               |
+| Files  | Has: Files                                        | `has:attachment`                          |
+| Status | Status: Any, To do, New, Kept, Done (search only) | `is:todo`, `is:new`, `is:kept`, `is:done` |
 
 - **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
   value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec
@@ -445,8 +445,8 @@ address says what is shown, and the MCP tools take the same query
 - **From the list.** The list's own filters are Not notified, To do and the type: a chip
   or the sheet with any other filter opens the search with that query
   (`/search?q=has:attachment`), with the box empty. While the list is narrowed to Not
-  notified or SMS, its chips ("Not notified", "SMS") stand alone; with Mail alone, the
-  "Mail" chip comes before the others.
+  notified, To do or SMS, its chips ("Not notified", "To do", "SMS") stand alone; with
+  Mail alone, the "Mail" chip comes before the others.
 - **On the search.** The box shows the words and the chips the filters: the first
   `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day), `has:attachment` and
   `is:todo`, `is:new`, `is:kept` or `is:done` of the query. An operator given more than
@@ -561,10 +561,10 @@ within the app. The router reads the other values of an address as JSON where it
 `?q=12345678901234567890` and `?q="subject:x y"` stay as typed.
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
-  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:` or `in:` and has a value
-  is an operator ([content search](content-search.md) has their meaning); every
-  other token is a word. Quotes group words and are not searched for, so
-  `"subject:x y"` is the phrase `subject:x y`.
+  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `in:`, `is:` or
+  `rfc822msgid:` and has a value is an operator ([content search](content-search.md) has
+  their meaning); every other token is a word. Quotes group words and are not searched
+  for, so `"subject:x y"` is the phrase `subject:x y`.
 - With words, the words joined by one space are searched as one phrase, as typed, in
   bodies and text attachments (`searchMailContent`, at least 3 characters, at most 200),
   and the operators narrow it. Each row shows the mail's first match on the page as an

@@ -152,7 +152,13 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           </p>
         ) : null}
         {mail.state ? (
-          <MailStatePanel id={mail.id} state={mail.state} now={now} timeZone={timeZone} />
+          <MailStatePanel
+            key={mail.id}
+            id={mail.id}
+            state={mail.state}
+            now={now}
+            timeZone={timeZone}
+          />
         ) : null}
         {details.open === null ? null : <MailInfo id={infoId} state={details} />}
         {mail.code ? <Code code={mail.code} /> : null}

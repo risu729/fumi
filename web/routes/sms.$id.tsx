@@ -103,7 +103,13 @@ function Sms({ sms, now, timeZone }: { sms: SmsPage; now: number; timeZone: stri
           </p>
         ) : null}
         {sms.state ? (
-          <MailStatePanel id={sms.id} state={sms.state} now={now} timeZone={timeZone} />
+          <MailStatePanel
+            key={sms.id}
+            id={sms.id}
+            state={sms.state}
+            now={now}
+            timeZone={timeZone}
+          />
         ) : null}
         {sms.code ? <Code code={sms.code} /> : null}
       </div>

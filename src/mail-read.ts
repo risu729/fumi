@@ -1111,11 +1111,10 @@ export const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.r
  * whether the item can have a state (imported mail cannot).
  */
 export const listStateSql = (alias: string, live: string) =>
-  `CASE WHEN NOT (${live}) THEN NULL
-    WHEN (SELECT state FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key) IS NOT NULL
-      THEN (SELECT state FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key)
-    WHEN COALESCE(${alias}.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)
-      THEN 'new' END`;
+  `CASE WHEN ${live} THEN COALESCE(
+    (SELECT state FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key),
+    CASE WHEN COALESCE(${alias}.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)
+      THEN 'new' END) END`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
        pv.code_display AS list_code_display,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS},
        ${listStateSql("s", "s.source_kind='email_routing'")} AS list_state`;

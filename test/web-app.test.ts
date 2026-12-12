@@ -590,6 +590,7 @@ describe("web client", () => {
       filters: NO_FILTERS,
       rest: "is:todo is:done",
     });
+    expect(readQuery("IS:Kept").filters.state).toBe("kept");
     expect(writeQuery("invoice", { ...NO_FILTERS, state: "kept" })).toBe("invoice is:kept");
     expect(withTyped("is:new", { ...NO_FILTERS, state: "done", from: "a" })).toBe("from:a is:new");
     // Every copy of an operator given twice, a date the sheet cannot show and other

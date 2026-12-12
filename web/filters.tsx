@@ -116,6 +116,8 @@ export function FilterChips(props: {
   onChange: (filters: Filters) => void;
   /** Chips before these, such as the list's "Not notified". */
   children?: ReactNode;
+  /** Only on the search: the Status chip (the list has "To do" instead). */
+  withState?: boolean;
 }) {
   const { filters, onOpen, onChange } = props;
   return (
@@ -156,14 +158,16 @@ export function FilterChips(props: {
             onSet={() => onChange({ ...filters, attachment: true })}
             onRemove={() => onChange(without(filters, "attachment"))}
           />
-          <Chip
-            icon={ListTodo}
-            label="Status"
-            value={filters.state === null ? null : STATE_FILTER_WORDS[filters.state]}
-            opens
-            onSet={onOpen}
-            onRemove={() => onChange(without(filters, "state"))}
-          />
+          {props.withState ? (
+            <Chip
+              icon={ListTodo}
+              label="Status"
+              value={filters.state === null ? null : STATE_FILTER_WORDS[filters.state]}
+              opens
+              onSet={onOpen}
+              onRemove={() => onChange(without(filters, "state"))}
+            />
+          ) : null}
         </>
       )}
     </fieldset>
@@ -454,22 +458,25 @@ export function FilterSheet(props: {
                     }
                   />
                 </Section>
-                {/* Live mail only (docs/mail-state.md#searching-by-state). */}
-                <Section title="Status">
-                  <Option
-                    on={draft.state === null}
-                    label="Any"
-                    onClick={() => setDraft((current) => ({ ...current, state: null }))}
-                  />
-                  {(Object.keys(STATE_FILTER_WORDS) as MailStateFilter[]).map((state) => (
+                {/* Only on the search, as the list narrows to "To do" itself; live mail only
+                    (docs/mail-state.md#searching-by-state). */}
+                {list ? null : (
+                  <Section title="Status">
                     <Option
-                      key={state}
-                      on={draft.state === state}
-                      label={STATE_FILTER_WORDS[state]}
-                      onClick={() => setDraft((current) => ({ ...current, state }))}
+                      on={draft.state === null}
+                      label="Any"
+                      onClick={() => setDraft((current) => ({ ...current, state: null }))}
                     />
-                  ))}
-                </Section>
+                    {(Object.keys(STATE_FILTER_WORDS) as MailStateFilter[]).map((state) => (
+                      <Option
+                        key={state}
+                        on={draft.state === state}
+                        label={STATE_FILTER_WORDS[state]}
+                        onClick={() => setDraft((current) => ({ ...current, state }))}
+                      />
+                    ))}
+                  </Section>
+                )}
               </>
             )}
           </div>

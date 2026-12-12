@@ -452,7 +452,7 @@ async function read(
         expired: mail.sign_in.expired,
       },
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
-      state: webState(state, hasScope(principal, "mail:state")),
+      state: webState(state, hasScope(principal, "mail:read") && hasScope(principal, "mail:state")),
       body: mail.body,
       html: mail.html,
       attachments: mail.attachments.flatMap((entry) => {
@@ -804,7 +804,7 @@ async function smsPage(
       text: sms.text,
       code: smsCode(sms.text),
       outcome: labelled(listed?.routing ? mailOutcome(listed.routing) : null, labels),
-      state: webState(state, hasScope(principal, "mail:state")),
+      state: webState(state, hasScope(principal, "mail:read") && hasScope(principal, "mail:state")),
     },
     now: now(),
     timeZone,
