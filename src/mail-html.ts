@@ -427,7 +427,7 @@ export async function cleanMailHtml(
     if (value === null) return;
     for (let at = value.indexOf(prefix); at >= 0; at = value.indexOf(prefix, at + 1)) {
       const key = value.slice(at + prefix.length, at + prefix.length + 32);
-      // Only so many are served for one mail: each request for one cleans it again.
+      // Only so many are served for one mail: each one is a fetch from its sender.
       if (named.size < MAIL_IMAGE_LIMITS.perMail) named.add(key);
     }
   };

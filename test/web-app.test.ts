@@ -985,6 +985,99 @@ describe("web client", () => {
     }
   });
 
+  it("cleans a mail once for the image requests of one opening (ADR 0019)", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const first = "https://img.example.com/a.png";
+    const second = "https://img.example.com/b.png";
+    const later = "https://img.example.com/c.png";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/map-html",
+      `<p><img src="${first}" alt="A"><img src="${second}" alt="B"></p>`,
+    );
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/map-html-2",
+      `<p><img src="${later}" alt="C"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-map", {
+      bodyHtmlKey: "synthetic/web-app/map-html",
+    });
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const frame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+    const path = async (address: string) =>
+      `/api/web/mail/mail_synthetic-map/image/${await imageKey(address)}`;
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    fetched.mockImplementation(async (url, init) =>
+      String(url).startsWith("https://img.example.com/")
+        ? new Response(png, { headers: { "Content-Type": "image/png" } })
+        : certs(url, init),
+    );
+    const reads = vi.spyOn(env.MAIL_ARCHIVE, "get");
+    const htmlReads = () =>
+      reads.mock.calls.filter(([key]) => String(key).startsWith("synthetic/web-app/map-html"))
+        .length;
+    try {
+      // Requests that arrive together, with no frame served in this isolate, share one clean.
+      const together = await Promise.all(
+        [first, second, first, second].map(async (address) =>
+          send(await path(address), { as: "reader", headers: asImage }),
+        ),
+      );
+      expect(together.map(({ response }) => response.status)).toEqual([200, 200, 200, 200]);
+      expect(htmlReads()).toBe(1);
+
+      // The frame's clean is kept for the requests that follow it.
+      await clearMail(env.MAIL_CATALOG);
+      await insertMail(env.MAIL_CATALOG, "synthetic-map", {
+        bodyHtmlKey: "synthetic/web-app/map-html",
+      });
+      reads.mockClear();
+      expect(
+        (await send("/api/web/mail/mail_synthetic-map/html", { as: "reader", headers: frame }))
+          .response.status,
+      ).toBe(200);
+      expect(htmlReads()).toBe(1);
+      expect(
+        (await send(await path(first), { as: "reader", headers: asImage })).response.status,
+      ).toBe(200);
+      expect(htmlReads()).toBe(1);
+
+      // A new extraction is a new HTML part: its own map, not the kept one.
+      await env.MAIL_CATALOG.prepare(
+        "UPDATE mail_extractions SET body_html_key='synthetic/web-app/map-html-2'",
+      ).run();
+      expect(
+        (await send(await path(first), { as: "reader", headers: asImage })).response.status,
+      ).toBe(404);
+      expect(
+        (await send(await path(later), { as: "reader", headers: asImage })).response.status,
+      ).toBe(200);
+
+      // A stored HTML part that cannot be read is not remembered as naming no image.
+      await clearMail(env.MAIL_CATALOG);
+      await insertMail(env.MAIL_CATALOG, "synthetic-map", {
+        bodyHtmlKey: "synthetic/web-app/map-html-3",
+      });
+      expect(
+        (await send(await path(later), { as: "reader", headers: asImage })).response.status,
+      ).toBe(404);
+      await env.MAIL_ARCHIVE.put("synthetic/web-app/map-html-3", `<p><img src="${later}"></p>`);
+      expect(
+        (await send(await path(later), { as: "reader", headers: asImage })).response.status,
+      ).toBe(200);
+
+      // A mail that is no longer readable serves nothing, kept map or not.
+      await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
+      expect(
+        (await send(await path(later), { as: "reader", headers: asImage })).response.status,
+      ).toBe(404);
+    } finally {
+      reads.mockRestore();
+      fetched.mockImplementation(certs);
+    }
+  });
+
   it("serves a mail's own image parts (cid:) only to its frame", async () => {
     await clearMail(env.MAIL_CATALOG);
     await env.MAIL_ARCHIVE.put(
