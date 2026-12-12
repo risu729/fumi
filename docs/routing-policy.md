@@ -41,13 +41,20 @@ routing, including Grok Bot account selection, belongs to the receiver: a webhoo
 proxy Worker that this project's agents build (see
 [routing dispatch](routing-dispatch.md)).
 
-The API origin is fixed to Anthropic. Requests have no tools, no URL fetches and
-no ability to select credentials or notification endpoints. Administrator policy
-is separate from JSON-encoded untrusted mail metadata and body. The output is a
-strict schema of symbolic outcome, descriptive category, urgency, confidence and a
-fixed reason code. Validation rejects extra fields, refusal, partial output,
-invalid classification combinations and oversized responses. The model still answers
-`review` or `ignore`; fumi turns the answer into a
+The API origin is fixed to Anthropic. Requests have no tools, no URL fetches and no
+ability to select credentials or notification endpoints. Administrator policy is
+separate from JSON-encoded untrusted mail metadata and body (`untrustedMail`). Beside
+it, `fumiChecks` carries fumi's own readings, never the mail's
+([ADR 0021](adr/0021-flag-and-close-spam.md) decision 3): `recipient` (the address the
+mail was delivered to, as rules read it), `authDomain`, `dmarc` (Cloudflare's DMARC
+result word) and `spamScore` (Cloudflare's `X-CF-SpamH-Score` when exactly one such
+field of digits is in its run, else null; a weak hint, which a sender can write when
+Cloudflare wrote none, since its own field right below Cloudflare's joins the run), with
+empty values when unknown; the system prompt says so in one sentence. An SMS has none.
+The output is a strict schema of symbolic outcome, descriptive category, urgency,
+confidence and a fixed reason code. Validation rejects extra fields, refusal, partial
+output, invalid classification combinations and oversized responses. The model still
+answers `review` or `ignore`; fumi turns the answer into a
 [routing outcome](routing-dispatch.md#outcomes) in this order (ADR 0017 items 7, 8):
 
 1. A `security_alert` reason is `notify`, category `security`, urgent, whatever the
@@ -133,9 +140,10 @@ note costs no extra tokens:
   authenticated mail from its domain, so it should name a sender's own domain, not a
   shared mail provider's.
 - An `ignore` answer the model marks `urgent` is never closed.
-- Once any note matches by `authDomain`, the original of every mail that reaches the
-  classifier is read for it, through the same cache as rules (`routing_auth_domains`);
-  an original that cannot be read holds the mail as `auth_domain_unavailable`.
+- The original of every mail that reaches the classifier is read for its sender
+  signals, through the same cache as rules (`routing_auth_domains`). Once any note
+  matches by `authDomain`, an original that cannot be read holds the mail as
+  `auth_domain_unavailable`; otherwise the classifier then reads empty signals.
 - A closing `ignore` is stored in the job as outcome `ignore` with
   `model_note_<reason>`; routing writes `done` with actor `model` and the note
   `sender note <id>` (see [mail state](mail-state.md#routing-closes-mail)).

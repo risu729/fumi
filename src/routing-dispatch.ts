@@ -2,7 +2,7 @@ import { NOTE_IGNORE_PREFIX, type RoutingOutcome } from "./routing-outcome.ts";
 import {
   AuthDomainUnavailableError,
   type RoutingAuthEnvironment,
-  routingAuthDomain,
+  routingSignals,
 } from "./routing-auth.ts";
 import * as v from "valibot";
 import { OWNER_FAILED_CATEGORY, ROUTING_LIMITS, routingCategorySchema } from "./routing.ts";
@@ -473,21 +473,43 @@ interface FailedSourceRow {
   receipt_snapshot: string | null;
   external_id: string;
 }
-/** The SMTP envelope only from a receipt tied to these exact original bytes. */
-function trustedEnvelope(row: {
+interface ReceiptRow {
   raw_key: string;
   raw_sha256: string;
   received_at: string | null;
   receipt_snapshot: string | null;
-}): RoutingDispatchSource["envelope"] {
+}
+/** The receipt only when it is tied to these exact original bytes. */
+function trustedReceipt(row: ReceiptRow) {
   if (!row.receipt_snapshot || row.receipt_snapshot.length > 16 * 1024) return null;
-  const receipt = parseReceipt(JSON.parse(row.receipt_snapshot) as unknown);
+  let receipt;
+  try {
+    receipt = parseReceipt(JSON.parse(row.receipt_snapshot) as unknown);
+  } catch {
+    return null;
+  }
   return receipt?.archive.status === "stored" &&
     receipt.archive.key === row.raw_key &&
     receipt.archive.sha256 === row.raw_sha256 &&
     receipt.receivedAt === row.received_at
-    ? receipt.envelope
+    ? receipt
     : null;
+}
+/** The SMTP envelope only from a receipt tied to these exact original bytes. */
+function trustedEnvelope(row: ReceiptRow): RoutingDispatchSource["envelope"] {
+  return trustedReceipt(row)?.envelope ?? null;
+}
+/**
+ * The `recipient` rule input (ADR 0021 decision 1): the envelope recipient, lowercase,
+ * from a receipt tied to these bytes. Empty for mail Gmail relayed back, whose envelope
+ * recipient is fumi's own address, and when the receipt is not trusted. Also used by
+ * `routing_rule_usage`.
+ */
+export function routingRecipient(row: ReceiptRow): string {
+  const receipt = trustedReceipt(row);
+  if (!receipt || ("reason" in receipt.forward && receipt.forward.reason === "gmail_relay"))
+    return "";
+  return receipt.envelope.to.trim().toLowerCase();
 }
 
 /** The metadata the router reads from a complete extraction's stored row; null when the
@@ -520,8 +542,9 @@ async function source(db: Session, rawKey: string): Promise<RoutingDispatchSourc
     .bind(rawKey)
     .first<SourceRow>();
   if (!row) return failedSource(db, rawKey);
-  const metadata = routingMetadata(row);
-  if (!metadata) return null;
+  const parsed = routingMetadata(row);
+  if (!parsed) return null;
+  const metadata = { ...parsed, recipient: routingRecipient(row) };
   return {
     basis: "mime",
     rawKey: row.raw_key,
@@ -2125,13 +2148,11 @@ async function routeOne(
   // A rule that names authDomain needs it (ADR 0017 item 9): read only now, after the
   // owners, the cutoff and the destination checks, so an unreadable original holds only
   // the rules' decision. An SMS has none.
-  if (!fixed && decision && config.router.readsAuthDomain && item.basis === "mime") {
+  if (!fixed && decision && config.router.readsSignals && item.basis === "mime") {
     try {
+      const signals = await routingSignals(env, item.rawKey, item.rawSha256, now);
       decision = config.router.evaluate(
-        {
-          ...item.metadata,
-          authDomain: await routingAuthDomain(env, item.rawKey, item.rawSha256, now),
-        },
+        { ...item.metadata, authDomain: signals.authDomain, dmarc: signals.dmarc },
         "live",
       );
     } catch (error) {
@@ -2591,10 +2612,8 @@ export async function liveRoutingMetadata(
   const item = await source(db, rawKey);
   if (item?.basis !== "mime") return null;
   if (!auth) return item.metadata;
-  return {
-    ...item.metadata,
-    authDomain: await routingAuthDomain(auth, item.rawKey, item.rawSha256),
-  };
+  const signals = await routingSignals(auth, item.rawKey, item.rawSha256);
+  return { ...item.metadata, authDomain: signals.authDomain, dmarc: signals.dmarc };
 }
 
 /** The exclusive owners this live metadata would be offered to, in CEL priority order:

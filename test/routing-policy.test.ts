@@ -251,6 +251,40 @@ describe("bounded private routing policy in workerd", () => {
       evidenceCode: "model_action_required",
     });
   });
+  it("gives the classifier fumi's own sender signals apart from the untrusted mail (ADR 0021 decision 3)", async () => {
+    await configure();
+    const base = await source("synthetic-checks");
+    const input = { ...base, metadata: { ...base.metadata, recipient: "service@example.test" } };
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,spam_score,checked_at) VALUES (?,?,?,?,?,0)",
+    )
+      .bind(input.rawKey, input.rawSha256, "", "fail", 3)
+      .run();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(output());
+    await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now });
+    const request = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
+    const user = JSON.parse(request.messages[0].content);
+    expect(user.fumiChecks).toEqual({
+      recipient: "service@example.test",
+      authDomain: "",
+      dmarc: "fail",
+      spamScore: 3,
+    });
+    expect(user.untrustedMail.recipient).toBeUndefined();
+    expect(request.system).toContain("fumiChecks holds fumi's own readings");
+    // Without a readable original (and no authDomain note), the signals are empty.
+    const unread = await source("synthetic-unread");
+    await resolveRoutingPolicy(modelEnv(), unread, { fetch: fetcher, now: () => now });
+    expect(
+      JSON.parse(JSON.parse(String(fetcher.mock.calls[1]![1]?.body)).messages[0].content)
+        .fumiChecks,
+    ).toEqual({
+      recipient: "",
+      authDomain: "",
+      dmarc: "",
+      spamScore: null,
+    });
+  });
   it("uses only the fixed provider, constrained output and untrusted data boundary; replays cached decisions", async () => {
     await configure();
     const input = await source();
@@ -614,7 +648,7 @@ describe("bounded private routing policy in workerd", () => {
     const authenticated = async (id: string, domain = "news.example") => {
       const input = await source(id);
       await env.MAIL_CATALOG.prepare(
-        "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,checked_at) VALUES (?,?,?,?)",
+        "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES (?,?,?,'pass',?)",
       )
         .bind(input.rawKey, input.rawSha256, domain, now)
         .run();

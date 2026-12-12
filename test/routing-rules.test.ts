@@ -582,7 +582,7 @@ describe("routing_rule_usage", () => {
         [stale.rawKey, "f".repeat(64), "example.com"],
       ].map(([rawKey, sha, domain]) =>
         env.MAIL_CATALOG.prepare(
-          "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,checked_at) VALUES(?,?,?,0)",
+          "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES(?,?,?,'pass',0)",
         ).bind(rawKey, sha, domain),
       ),
     );
@@ -624,11 +624,11 @@ describe("routing_rule_usage", () => {
     expect(report.evaluation.rules).toMatchObject([{ rule_id: "synthetic-domain", matches: 2 }]);
     expect(
       await env.MAIL_CATALOG.prepare(
-        "SELECT auth_domain FROM routing_auth_domains WHERE raw_key=? AND raw_sha256=?",
+        "SELECT auth_domain,dmarc,spam_score FROM routing_auth_domains WHERE raw_key=? AND raw_sha256=?",
       )
         .bind(fillable.rawKey, rawSha)
         .first(),
-    ).toEqual({ auth_domain: "example.com" });
+    ).toEqual({ auth_domain: "example.com", dmarc: "pass", spam_score: 1 });
   });
 
   it("evaluates the requested rule set, newest or older, on the same mail", async () => {

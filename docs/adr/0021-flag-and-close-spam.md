@@ -1,6 +1,8 @@
 # ADR 0021: Flag spam, close it, and give rules and the classifier the signals
 
-Status: accepted by the owner on 2026-12-12 (the request below). Not implemented yet.
+Status: accepted by the owner on 2026-12-12 (the request below). Decisions 1 to 3's
+signals (`recipient`, `dmarc`, `spamScore`, `fumiChecks`) are implemented; the spam
+flag, reason code, switch and image hold (decisions 2 to 6's `spam`) are not yet.
 Amends [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) (a new reason code
 and a flag on the routing decision) and
 [ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) (decision 5's spam boolean is
@@ -91,8 +93,11 @@ classifier `ignore` only where an authenticated sender's note allows it.
 
 ## Consequences
 
-- One more D1 row read per classified mail (the signals), and none more for rules
-  unless they name `dmarc`.
+- The first classification of a mail no rule read costs one R2 header read and one D1
+  write for its signals (rows written before them are read once more); later reads
+  are one D1 row. Rules read the original only when they name `authDomain` or `dmarc`.
+- A sender can make `dmarc` empty (never `pass`), and can write `spamScore` when
+  Cloudflare wrote none; both are hints, documented as such.
 - Genuine mail carrying third-party text (GitHub comments, support replies) can push
   the classifier to `spam`. The batch check, the switch, and the flag shown in search
   (`is:spam`) keep that visible and reversible: a wrongly closed mail is reopened with
