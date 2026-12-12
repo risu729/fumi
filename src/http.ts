@@ -120,6 +120,9 @@ app.all(SMS_INGEST_PATH, sameOrigin, (c) => {
 app.all(`/api/admin/archive/retry/${REST}`, sameOrigin, accessJwt, (c) =>
   handleProcessingRetry(c.req.raw, c.env, c.var.principal),
 );
+app.all(`/api/admin/archive/reextract/${REST}`, sameOrigin, accessJwt, (c) =>
+  handleProcessingRetry(c.req.raw, c.env, c.var.principal),
+);
 app.all("/api/admin/archive/repair", sameOrigin, accessJwt, (c) =>
   handleArchiveRepair(c.req.raw, c.env, c.var.principal),
 );

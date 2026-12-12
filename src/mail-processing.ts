@@ -66,6 +66,18 @@ async function redacted<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Whether this attempt is an operator re-extraction, which keeps the mail's routing
+ * (docs/processing-workflows.md#operator-re-extraction). */
+async function keepsRouting(db: D1DatabaseSession, rawKey: string, instanceId: string) {
+  return (
+    (await db
+      .prepare(`SELECT keep_routing FROM processing_jobs
+      WHERE raw_key = ? AND pipeline_version = 'mime-v1' AND instance_id = ?`)
+      .bind(rawKey, instanceId)
+      .first<number>("keep_routing")) === 1
+  );
+}
+
 export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
   /** Asks again after each wait while an exclusive owner has not answered; the last
    * round pushes anyway. Each round returns only a status. */
@@ -84,6 +96,37 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     }
   }
 
+  /**
+   * What a re-extraction rebuilds from the new extraction, as the steps of a new mail do:
+   * the preview and code, reply links, correspondents and the lexical index. Each failure
+   * is repaired by Cron, as for a new mail. Nothing that routes, offers, pushes or fetches
+   * runs: the mail is not new.
+   */
+  private async rebuildReadings(step: WorkflowStep, rawKey: string, instanceId: string) {
+    const steps: [string, WorkflowStepConfig, () => Promise<unknown>][] = [
+      ["extract-preview-v1", previewRetry, () => buildMailPreview(this.env, rawKey)],
+      ["link-replies-v1", previewRetry, () => buildMailReplyLinks(this.env, rawKey)],
+      ["list-correspondents-v1", previewRetry, () => buildMailCorrespondents(this.env, rawKey)],
+      [
+        "index-content-search-v1",
+        retry,
+        () => indexContentSearchSource(this.env, rawKey, instanceId),
+      ],
+    ];
+    for (const [name, config, build] of steps) {
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- Steps run in order, as for a new mail.
+        await step.do(name, config, () =>
+          redacted(async () => (await build()) as Rpc.Serializable<unknown>),
+        );
+      } catch {
+        console.error(
+          JSON.stringify({ event: "mail_reextraction", step: name, status: "deferred" }),
+        );
+      }
+    }
+  }
+
   override async run(event: WorkflowEvent<ProcessingParams>, step: WorkflowStep) {
     const params = parseProcessingParams(event.payload);
     if (
@@ -95,6 +138,8 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     }
     const session = this.env.MAIL_CATALOG.withSession("first-primary");
     let extracted: { status: string; attachmentCount: number } | undefined;
+    // An operator re-extraction (docs/processing-workflows.md#operator-re-extraction).
+    let keepRouting = false;
     try {
       const active = await step.do(`begin-${params.pipelineVersion}`, retry, () =>
         redacted(() => beginProcessing(session, params)),
@@ -121,6 +166,10 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         }),
       );
       if (params.pipelineVersion === "mime-v1") {
+        // Read once, as the attempt was accepted: an attempt's mark never changes.
+        keepRouting = await step.do("read-attempt-v1", retry, () =>
+          redacted(() => keepsRouting(session, params.rawKey, event.instanceId)),
+        );
         const extraction = await step.do("extract-mime-v1", retry, () =>
           redacted(() =>
             extractArchiveMail(
@@ -138,7 +187,11 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         await step.do("complete-mime-v1", retry, () =>
           redacted(() => completeProcessing(session, params)),
         );
-        extracted = { status: "extracted", ...result, attachmentCount: extraction.attachmentCount };
+        extracted = {
+          status: keepRouting ? "reextracted" : "extracted",
+          ...result,
+          attachmentCount: extraction.attachmentCount,
+        };
       } else {
         await step.do("complete-catalog-v1", retry, () =>
           redacted(() => completeProcessing(session, params)),
@@ -154,12 +207,16 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         redacted(() => failProcessing(session, params)),
       );
       // A failed outcome is notified too (ADR 0007). Routing reads the failed job itself,
-      // so this step only spares the wait for the next scheduled pass.
-      if (failed && params.pipelineVersion === "mime-v1") {
+      // so this step only spares the wait for the next scheduled pass. A failed
+      // re-extraction left the complete extraction in place: nothing to notify.
+      if (failed && params.pipelineVersion === "mime-v1" && !keepRouting) {
         try {
           await step.do("dispatch-routing-failure-v1", { ...retry, timeout: "3 minutes" }, () =>
-            redacted(() =>
-              dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
+            redacted(async () =>
+              // Read here too: a re-extraction can fail before its mark was read.
+              (await keepsRouting(session, params.rawKey, event.instanceId))
+                ? { status: "kept" }
+                : dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env)),
             ),
           );
         } catch {
@@ -167,6 +224,10 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         }
       }
       throw new NonRetryableError("Mail processing failed");
+    }
+    if (keepRouting) {
+      await this.rebuildReadings(step, params.rawKey, event.instanceId);
+      return extracted;
     }
     // Routing cannot turn a successfully archived/extracted message into a MIME failure.
     // The durable routing ledger and Cron recover any failed delivery step independently.

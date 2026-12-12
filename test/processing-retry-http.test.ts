@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleProcessingRetry } from "../src/processing-retry-http.ts";
 import { handleHttp } from "../src/http.ts";
 import {
@@ -345,4 +345,128 @@ it("mounts Access JWT, same-origin and import-scope gates before selecting or re
   expect(accepted.status).toBe(202);
   expect(accepted.headers.get("cache-control")).toBe("no-store");
   expect(binding.createBatch).toHaveBeenCalledTimes(1);
+});
+
+describe("re-extraction (docs/processing-workflows.md#operator-re-extraction)", () => {
+  const reextract = (body = '{"expectedAttempt":0}') =>
+    new Request(`${origin}/api/admin/archive/reextract/mail_${id}`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body,
+    });
+  const sha256 = "c".repeat(64);
+  // A complete mail: its catalog row and extraction name the same original.
+  async function completeMail() {
+    await seed("complete");
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_sha256=? WHERE raw_key=?").bind(
+        sha256,
+        rawKey,
+      ),
+      env.MAIL_CATALOG.prepare(`INSERT INTO mail_extractions (raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,manifest_key,updated_at)
+        VALUES (?,'mime-v1',?,1,?,'complete','{}','[]',0,'synthetic/body','synthetic/manifest',5)`).bind(
+        rawKey,
+        sha256,
+        processingInstanceId(rawKey),
+      ),
+    ]);
+  }
+  beforeEach(() =>
+    env.MAIL_CATALOG.exec(
+      "DELETE FROM mail_extractions; DELETE FROM routing_dispatch_jobs; DELETE FROM routing_dispatch_outbox;",
+    ),
+  );
+
+  it("starts a complete mail again under a new attempt that keeps its routing", async () => {
+    await completeMail();
+    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs (raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,updated_at)
+      VALUES (?,?,5,1,'ignored','received_before_cutoff',5)`)
+      .bind(rawKey, sha256)
+      .run();
+    const binding = workflow();
+    const settings = { ...env, MAIL_PROCESSING: binding };
+    const accepted = await handleProcessingRetry(reextract(), settings, operator);
+    expect(accepted.status).toBe(202);
+    expect(await accepted.json()).toEqual({ status: "accepted", attempt: 1 });
+    expect(await job()).toMatchObject({
+      state: "pending",
+      attempt: 1,
+      keep_routing: 1,
+      instance_id: processingInstanceId(rawKey, 1),
+    });
+    expect(binding.createBatch).toHaveBeenCalledTimes(1);
+    // The same expected attempt cannot start another one.
+    expect((await handleProcessingRetry(reextract(), settings, operator)).status).toBe(409);
+  });
+
+  it("refuses a job that is not complete, and a retry of a complete one", async () => {
+    const refused = async (state: "failed" | "pending" | "running") => {
+      await env.MAIL_CATALOG.exec("DELETE FROM processing_jobs; DELETE FROM archive_sources;");
+      await seed(state);
+      expect((await handleProcessingRetry(reextract(), env, operator)).status, state).toBe(409);
+    };
+    // One state after another: each replaces the same rows.
+    await (["failed", "pending", "running"] as const).reduce(
+      (previous, state) => previous.then(() => refused(state)),
+      Promise.resolve(),
+    );
+    await env.MAIL_CATALOG.exec("DELETE FROM processing_jobs; DELETE FROM archive_sources;");
+    await completeMail();
+    expect((await handleProcessingRetry(post(), env, operator)).status).toBe(409);
+    expect(
+      (await handleProcessingRetry(reextract('{"expectedAttempt":1}'), env, operator)).status,
+    ).toBe(409);
+    expect(await job()).toMatchObject({ state: "complete", attempt: 0, keep_routing: 0 });
+  });
+
+  it("refuses a mail without a complete current extraction", async () => {
+    await completeMail();
+    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_sha256=? WHERE raw_key=?")
+      .bind("d".repeat(64), rawKey)
+      .run();
+    expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_extractions");
+    expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
+    expect(await job()).toMatchObject({ state: "complete", attempt: 0 });
+  });
+
+  it("refuses a mail whose routing is under way", async () => {
+    await completeMail();
+    const routing = (state: string, leaseUntil: number) =>
+      env.MAIL_CATALOG.prepare(`INSERT OR REPLACE INTO routing_dispatch_jobs (raw_key,source_sha256,extraction_updated_at,revision,state,lease_until,updated_at)
+        VALUES (?,?,5,1,?,?,5)`)
+        .bind(rawKey, sha256, state, leaseUntil)
+        .run();
+    // Undecided (routed again at its next attempt), or held by a dispatch now.
+    await routing("waiting", 0);
+    expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
+    await routing("held", 0);
+    expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
+    await routing("ignored", Date.now() + 60_000);
+    expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
+    // An offer or notification that is not settled yet.
+    await routing("complete", 0);
+    const unsettled = async (state: string) => {
+      await env.MAIL_CATALOG.exec("DELETE FROM routing_dispatch_outbox");
+      await env.MAIL_CATALOG.prepare(
+        `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
+         VALUES(?,?,'owner:synthetic-owner',1,1,?,5,'synthetic/manifest','synthetic-owner','{}','{}',?,'[]',?,0,0)`,
+      )
+        .bind(crypto.randomUUID(), rawKey, sha256, sha256, state)
+        .run();
+      expect((await handleProcessingRetry(reextract(), env, operator)).status, state).toBe(409);
+    };
+    // One state after another: each replaces the same row.
+    await ["ready", "sending", "retry", "uncertain"].reduce(
+      (previous, state) => previous.then(() => unsettled(state)),
+      Promise.resolve(),
+    );
+    expect(await job()).toMatchObject({ state: "complete", attempt: 0 });
+    // Settled, it may start.
+    await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_outbox SET state='accepted'");
+    expect(
+      (await handleProcessingRetry(reextract(), { ...env, MAIL_PROCESSING: workflow() }, operator))
+        .status,
+    ).toBe(202);
+  });
 });

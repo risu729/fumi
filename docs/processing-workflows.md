@@ -251,6 +251,52 @@ Resolve the failure cause before requesting a retry. Direct dashboard restart is
 unsupported because it bypasses the attempt ledger. Do not reset terminal ledger
 rows or restore an old ledger backup against live instances without reconciliation.
 
+## Operator re-extraction
+
+An operator with `mail:import` can extract a complete mail again through
+`POST /api/admin/archive/reextract/mail_<uuid>`, with the same headers, body
+(`{"expectedAttempt":N}`, the current complete attempt) and answers as the retry above.
+It is for mail extracted before an extraction fix, such as the
+[ISO-2022-JP escape pairs](mime-extraction.md#iso-2022-jp-escape-pairs) (owner,
+2026-12-12 09:52 UTC: re-extract only the affected mail, the original unchanged). The
+original in R2 is never written.
+
+`reextractProcessing` accepts a `mime-v1` job that is `complete` at the expected
+attempt, whose extraction is complete for the catalog's current original, and whose
+routing has decided and is at rest: the mail has no routing job, or one that is
+`complete`, `ignored` or `dead` and holds no lease, and no outbox row of the mail is
+`ready`, `sending`, `retry` or `uncertain`. An undecided job (`waiting`, `held`) is
+refused: its next attempt routes the mail again with the extraction it then finds, so
+the classifier would read the new extraction. One conditional update checks all of
+this, advances the attempt with a new instance ID and marks it `keep_routing = 1`
+(migration 0051); anything else is `409 retry_conflict` and changes nothing.
+
+A new mime-v1 extraction changes `mail_extractions.updated_at`, and routing takes a job
+whose `extraction_updated_at` differs for one to route again: exclusive owners would be
+offered the mail again and the classifier would judge it again. A `keep_routing` attempt
+therefore:
+
+- writes the new extraction and, in the same D1 transaction, moves the routing job's
+  `extraction_updated_at` onto it while that job is still decided, unleased, and was
+  decided for the extraction being replaced and the same original, so no dispatch finds
+  the mail stale. The job's state, outcome and `updated_at` stay as they were. A mail
+  without a job keeps none; a job already stale stays stale and is routed as it would
+  have been anyway;
+- leaves the complete extraction in place when it cannot finish (a blocked extraction is
+  not recorded over it), and its failure step reads the mark itself and dispatches no
+  routing, even when the attempt failed before the Workflow read the mark: the mail
+  stays readable and its failure notifies nothing;
+- writes no `email.ready` or `email.processing_failed` event;
+- runs, after completion, the preview and code, reply-link, correspondent and lexical
+  index steps, each repaired by Cron like a new mail's. It runs no routing, owner offer,
+  push, sign-in link, remote image or BIMI step: the mail is not new.
+
+Attachment conversions and semantic search follow the new `manifest_key` through their
+own repair paths: each attachment is converted again (a provider call per attachment).
+The retry route keeps an attempt's mark, so a failed re-extraction retried there still
+keeps the routing. Do not roll the Worker back past this change while a re-extraction is
+pending: an earlier Worker processes it as a new mail and routes it.
+
 ## Production rollout
 
 The initial catalog rollout is complete. MIME rollout additionally requires

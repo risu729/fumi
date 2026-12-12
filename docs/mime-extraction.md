@@ -173,7 +173,8 @@ character keeps its set. The owner offer at ingress parses with the same wrapper
 offers the same text. Headers, parts without a declared charset and text parts kept as
 bytes are not changed: an encoded word with such a pair inside still reads U+FFFD, and
 kept parts are stored as sent. `mime-v1` is unchanged, so mail extracted earlier keeps
-its U+FFFD until it is extracted again.
+its U+FFFD until it is extracted again, through the
+[operator re-extraction](processing-workflows.md#operator-re-extraction).
 
 ### Large text parts
 

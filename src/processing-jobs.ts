@@ -22,7 +22,8 @@ function processingEvent(
       occurredAt: new Date(now).toISOString(),
     },
     {
-      sql: `EXISTS (SELECT 1 FROM processing_jobs j JOIN archive_sources s ON s.raw_key=j.raw_key WHERE j.raw_key=? AND j.instance_id=? AND j.state=? AND s.notify_events=1)
+      // A re-extraction (`keep_routing`) is not a new mail: it writes no lifecycle event.
+      sql: `EXISTS (SELECT 1 FROM processing_jobs j JOIN archive_sources s ON s.raw_key=j.raw_key WHERE j.raw_key=? AND j.instance_id=? AND j.state=? AND j.keep_routing=0 AND s.notify_events=1)
       ${name === "email.ready" ? "AND EXISTS (SELECT 1 FROM mail_extractions WHERE raw_key=? AND extractor_version='mime-v1' AND status='complete')" : ""}`,
       bindings: [rawKey, instanceId, state, ...(name === "email.ready" ? [rawKey] : [])],
     },
@@ -68,6 +69,8 @@ export interface ProcessingJob {
   dispatched_at: number | null;
   completed_at: number | null;
   failure_code: string | null;
+  /** 1 for an operator re-extraction, which keeps the mail's routing (migration 0051). */
+  keep_routing: number;
 }
 
 type WorkflowBinding = Pick<Workflow<ProcessingParams>, "createBatch" | "get">;
@@ -498,6 +501,61 @@ export async function retryFailedProcessing(
     .run();
   if (!updated.meta.changes) return false;
   await dispatchJob(session, workflow, rawKey, now, pipelineVersion);
+  return true;
+}
+
+/** Routing that a re-extraction leaves as it is: none, or a job that decided (`complete`,
+ * `ignored`, `dead`) and is not leased, with no offer or notification under way. An
+ * undecided job (`waiting`, `held`) is routed again at its next attempt, with the
+ * extraction it then finds, and a dispatch under way holds the extraction it read. */
+const ROUTING_AT_REST_SQL = `NOT EXISTS (SELECT 1 FROM routing_dispatch_jobs r
+    WHERE r.raw_key = ? AND (r.state NOT IN ('complete', 'ignored', 'dead') OR r.lease_until > ?))
+  AND NOT EXISTS (SELECT 1 FROM routing_dispatch_outbox o
+    WHERE o.raw_key = ? AND o.state IN ('ready', 'sending', 'retry', 'uncertain'))`;
+
+/**
+ * Internal operator primitive (docs/processing-workflows.md#operator-re-extraction);
+ * callers must authorize it. Extracts a complete `mime-v1` mail again under a new attempt
+ * marked `keep_routing`: its Workflow rebuilds the extraction and what is read from it,
+ * moves the routing job onto the new extraction in the same write, and runs no routing,
+ * offer, push, sign-in link, remote image or BIMI step. Only a mail whose current
+ * extraction is complete and whose routing has decided and is at rest is accepted.
+ */
+export async function reextractProcessing(
+  db: D1Database,
+  workflow: WorkflowBinding,
+  rawKey: string,
+  expectedAttempt: number,
+  now = Date.now(),
+): Promise<boolean> {
+  const session = db.withSession("first-primary");
+  const job = await readProcessingJob(session, rawKey, PIPELINE_VERSION);
+  if (!job || job.state !== "complete" || job.attempt !== expectedAttempt) return false;
+  const instanceId = processingInstanceId(rawKey, job.attempt + 1, PIPELINE_VERSION);
+  const updated = await session
+    .prepare(`UPDATE processing_jobs SET attempt = attempt + 1, keep_routing = 1,
+    instance_id = ?, state = 'pending', created_at = ?, updated_at = ?, next_check_at = 0,
+    dispatched_at = NULL, completed_at = NULL, failure_code = NULL
+    WHERE raw_key = ? AND pipeline_version = ? AND attempt = ? AND state = 'complete'
+      AND EXISTS (SELECT 1 FROM mail_extractions e JOIN archive_sources s ON s.raw_key = e.raw_key
+        WHERE e.raw_key = ? AND e.extractor_version = 'mime-v1' AND e.status = 'complete'
+          AND e.raw_sha256 = s.raw_sha256 AND s.raw_state = 'present')
+      AND ${ROUTING_AT_REST_SQL}`)
+    .bind(
+      instanceId,
+      now,
+      now,
+      rawKey,
+      PIPELINE_VERSION,
+      expectedAttempt,
+      rawKey,
+      rawKey,
+      now,
+      rawKey,
+    )
+    .run();
+  if (!updated.meta.changes) return false;
+  await dispatchJob(session, workflow, rawKey, now, PIPELINE_VERSION);
   return true;
 }
 

@@ -14,6 +14,7 @@ import {
   repairProcessing,
   requestProcessing,
   retryFailedProcessing,
+  reextractProcessing,
   completeProcessing,
   failProcessing,
   parseProcessingParams,
@@ -25,6 +26,7 @@ import { commitPage, readCheckpoint } from "../src/catalog.ts";
 import worker from "../src/index.ts";
 import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
 import { readMail } from "../src/mail-read.ts";
+import { extractArchiveMail } from "../src/mime-extraction.ts";
 
 const receivedAt = "2026-11-10T00:00:00.000Z";
 const bytes = new TextEncoder().encode("Subject: Synthetic workflow\r\n\r\nBody\r\n");
@@ -630,6 +632,160 @@ describe("mail processing Workflows in workerd", () => {
     ).rejects.toThrow("fenced");
     await second.waitForStatus("complete");
     expect(await job(source.key)).toMatchObject({ state: "complete", attempt: 1 });
+  });
+
+  it("extracts a complete mail again and keeps its routing (operator re-extraction)", async () => {
+    const source = await putSource(true);
+    await notifyingSource(source);
+    await using first = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await first.waitForStatus("complete");
+    const extraction = () =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT instance_id,manifest_key,updated_at FROM mail_extractions WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first<{ instance_id: string; manifest_key: string; updated_at: number }>();
+    const before = (await extraction())!;
+    // Routing decided this mail for that extraction.
+    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs (raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,updated_at)
+      VALUES (?,?,?,1,'ignored','received_before_cutoff',7)`)
+      .bind(source.key, source.sha256, before.updated_at)
+      .run();
+    const routing = () =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code,extraction_updated_at,updated_at FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first();
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_previews").run();
+    await using second = await introspectWorkflowInstance(
+      env.MAIL_PROCESSING,
+      processingInstanceId(source.key, 1),
+    );
+    // Not before it is complete, and once for its attempt.
+    expect(await reextractProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key, 1)).toBe(
+      false,
+    );
+    expect(await reextractProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key, 0)).toBe(
+      true,
+    );
+    expect(await reextractProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key, 0)).toBe(
+      false,
+    );
+    await second.waitForStatus("complete");
+    expect(await second.getOutput()).toMatchObject({ status: "reextracted", attachmentCount: 0 });
+    expect(await job(source.key)).toMatchObject({ state: "complete", attempt: 1, keep_routing: 1 });
+    const after = (await extraction())!;
+    expect(after.instance_id).toBe(processingInstanceId(source.key, 1));
+    expect(after.updated_at).toBeGreaterThan(before.updated_at);
+    // The routing job moved onto the new extraction with its decision as it was, so no
+    // dispatch finds it stale.
+    expect(await routing()).toEqual({
+      state: "ignored",
+      failure_code: "received_before_cutoff",
+      extraction_updated_at: after.updated_at,
+      updated_at: 7,
+    });
+    // What is read from the extraction was built again.
+    expect(await second.waitForStepResult({ name: "extract-preview-v1" })).toEqual({
+      status: "built",
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT preview FROM mail_previews WHERE raw_key=?")
+        .bind(source.key)
+        .first("preview"),
+    ).toBe("Body");
+    // Its headers did not change, so its reply links are still current.
+    expect(await second.waitForStepResult({ name: "link-replies-v1" })).toMatchObject({
+      status: "current",
+    });
+    // The mail is not new: only the first attempt wrote its ready event.
+    expect(await processingEvents(source)).toBe(1);
+  });
+
+  it("routes nothing when a re-extraction fails before its mark is read", async () => {
+    const source = await putSource(true);
+    await notifyingSource(source);
+    await using first = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await first.waitForStatus("complete");
+    await using second = await introspectWorkflowInstance(
+      env.MAIL_PROCESSING,
+      processingInstanceId(source.key, 1),
+    );
+    await second.modify(async (modifier) => {
+      await modifier.disableRetryDelays();
+      await modifier.mockStepError({ name: "index-mime-v1" }, new Error("Synthetic failure"));
+    });
+    expect(await reextractProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key, 0)).toBe(
+      true,
+    );
+    await second.waitForStatus("errored");
+    // The failure hook finds the mark itself and leaves routing alone.
+    expect(await second.waitForStepResult({ name: "dispatch-routing-failure-v1" })).toEqual({
+      status: "kept",
+    });
+    expect(await job(source.key)).toMatchObject({ state: "failed", attempt: 1, keep_routing: 1 });
+    // The mail stays readable from its complete extraction, and no event was written.
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT status,instance_id FROM mail_extractions WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first(),
+    ).toEqual({ status: "complete", instance_id: source.instanceId });
+    expect(await processingEvents(source)).toBe(1);
+  });
+
+  it("leaves the complete extraction when a re-extraction is blocked", async () => {
+    const source = await putSource(true);
+    await notifyingSource(source);
+    await using first = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await first.waitForStatus("complete");
+    const before = await env.MAIL_CATALOG.prepare("SELECT * FROM mail_extractions WHERE raw_key=?")
+      .bind(source.key)
+      .first();
+    // A running re-extraction finds other bytes than the extraction was made from.
+    const instanceId = processingInstanceId(source.key, 1);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE processing_jobs SET attempt=1,instance_id=?,state='running',completed_at=NULL,keep_routing=1 WHERE raw_key=?",
+    )
+      .bind(instanceId, source.key)
+      .run();
+    const other = new TextEncoder().encode("Subject: Other\r\n\r\nOther\r\n");
+    const digest = await crypto.subtle.digest("SHA-256", other);
+    const head = (await env.MAIL_ARCHIVE.head(source.key))!;
+    await env.MAIL_ARCHIVE.put(source.key, other, {
+      sha256: digest,
+      customMetadata: {
+        ...head.customMetadata,
+        sha256: Array.from(new Uint8Array(digest), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join(""),
+      },
+    });
+    expect(
+      await extractArchiveMail(env.MAIL_ARCHIVE, env.MAIL_CATALOG, source.key, instanceId),
+    ).toMatchObject({ status: "blocked" });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT * FROM mail_extractions WHERE raw_key=?")
+        .bind(source.key)
+        .first(),
+    ).toEqual(before);
+    // A normal attempt records the block, as before.
+    await env.MAIL_CATALOG.prepare("UPDATE processing_jobs SET keep_routing=0 WHERE raw_key=?")
+      .bind(source.key)
+      .run();
+    expect(
+      await extractArchiveMail(env.MAIL_ARCHIVE, env.MAIL_CATALOG, source.key, instanceId),
+    ).toMatchObject({ status: "blocked", code: "source_changed" });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT status FROM mail_extractions WHERE raw_key=?")
+        .bind(source.key)
+        .first("status"),
+    ).toBe("blocked");
   });
 
   it("recovers a lost creation response without a second instance or regressing completion", async () => {
