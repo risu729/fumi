@@ -105,7 +105,12 @@ classifier `ignore` only where an authenticated sender's note allows it.
   the classifier to `spam`. The batch check, the switch, and the flag shown in search
   (`is:spam`) keep that visible and reversible: a wrongly closed mail is reopened with
   `set_mail_state`.
-- A live mail shows no remote images until routing decides it, usually within a minute.
+- A live mail shows no remote images until routing decides it, usually within a minute,
+  and none while routing is turned off or has no configuration. Receipt fetching runs
+  once, right after routing: a mail routing has not decided by then (an owner still
+  answering, a classifier error) is not fetched at receipt, and loads from its senders
+  at opening once decided, as before ADR 0019. Fetching at receipt also skips live
+  captures that do not notify, which opening still loads (agents, 2026-12-12).
 
 ## Alternatives
 

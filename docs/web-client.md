@@ -1192,18 +1192,18 @@ the page's own HTML.
   `mayLoadRemoteImages` (`src/remote-image-gate.ts`) decides it for the frame route, the
   image route and the mail page, from the routing job of the mail's current bytes
   ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 6): held when the decision has
-  `spam` 1, and while routing has not decided (no job, or a job `waiting` or `held`
-  without an outcome); loaded once a decision is stored without the flag, for a job held
-  before outcomes were stored (migration 0048, such as the backlog held while no
-  destination was configured), for imported mail and for a live capture that does not
-  notify. For a held mail the cleaner gives remote images no path (`none` in CSS),
-  the frame's policy is `img-src data:` plus the mail's own `inline/` path, and the
-  image route answers 403 `images_held`. The mail page (`remoteImagesHeld`) shows a
-  "Show images" button beside "Text only"; it loads the frame again from
-  `/api/web/mail/<id>/html?images=shown`, whose image paths end in `?shown`, the only
-  image requests the route serves for that mail. The choice lasts for that viewing:
-  opening the mail again, or another mail, starts held. Images attached to the mail
-  (`cid:`) still show, since they reach no sender.
+  `spam` 1, and while routing has not decided (no job, a job for other bytes, a job
+  `waiting` without an outcome, or `held` with outcome `unknown`); loaded once a
+  decision is stored without the flag, for a job held before outcomes were stored
+  (migration 0048, such as the backlog held while no destination was configured), for
+  imported mail and for a live capture that does not notify. For a held mail the cleaner
+  gives remote images no path (`none` in CSS), the frame's policy is `img-src data:`
+  plus the mail's own `inline/` path, and the image route answers 403 `images_held`. The
+  mail page (`remoteImagesHeld`) shows a "Show images" button beside "Text only"; it
+  loads the frame again from `/api/web/mail/<id>/html?images=shown`, whose image paths
+  end in `?shown`, the only image requests the route serves for that mail. The choice
+  lasts for that viewing: opening the mail again, or another mail, starts held. Images
+  attached to the mail (`cid:`) still show, since they reach no sender.
 
 - **Attached images.** As decided in ADR 0013, with the path changed to name the part by
   its index (see the note in ADR 0013's status). A `cid:` address in an image's `src`, a

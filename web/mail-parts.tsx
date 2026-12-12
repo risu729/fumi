@@ -125,8 +125,11 @@ export function reasonOf(outcome: MailOutcome): string | null {
   // A decision that marked the mail as spam says so first (ADR 0021 decision 4); the
   // classifier's own reason `spam` is not said twice.
   if (outcome.spam) {
-    const why = reasonOf({ ...outcome, spam: false });
-    return why === null || why === "spam" ? "Spam" : `Spam · ${why}`;
+    const why =
+      outcome.by === "model" && outcome.reason === "spam"
+        ? null
+        : reasonOf({ ...outcome, spam: false });
+    return why === null ? "Spam" : `Spam · ${why}`;
   }
   if (outcome.owner) return outcome.owner;
   if (outcome.category) return words(outcome.category);
@@ -177,7 +180,7 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
       {/* The decision marked it as spam (ADR 0021 decision 4). */}
       {outcome.spam ? <span className="font-medium text-warn"> Spam</span> : null}
       {outcome.owner ? (
-        <span className="font-medium text-accent">{` ${outcome.owner}`}</span>
+        <span className="font-medium text-accent">{`${outcome.spam ? " ·" : ""} ${outcome.owner}`}</span>
       ) : null}
       {outcome.category === null ? null : (
         <span className="font-medium text-text">{`${outcome.spam ? " ·" : ""} ${words(outcome.category)}`}</span>

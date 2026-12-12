@@ -1,11 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  mayFetchAtReceipt,
-  mayLoadRemoteImages,
-  SPAM_BOOLEAN_READY,
-} from "../src/remote-image-gate.ts";
+import { mayFetchAtReceipt, mayLoadRemoteImages } from "../src/remote-image-gate.ts";
 
 const sha = "a".repeat(64);
 /** One catalogued original, and its routing job when `job` is given. */
@@ -56,8 +52,8 @@ beforeEach(async () => {
 
 describe("remote image gate (ADR 0019 decision 5, ADR 0021 decision 6)", () => {
   it("holds spam and undecided live mail, and loads the rest", async () => {
-    expect(SPAM_BOOLEAN_READY).toBe(true);
-    const cases: [string, Parameters<typeof mail>[1], boolean][] = [
+    // [ID, the mail, loads at opening, fetched at receipt]
+    const cases: [string, Parameters<typeof mail>[1], boolean, boolean?][] = [
       ["spam-ignored", { job: { state: "ignored", outcome: "ignore", spam: 1 } }, false],
       ["spam-left", { job: { state: "ignored", outcome: "leave", spam: 1 } }, false],
       ["spam-notified", { job: { state: "complete", outcome: "notify", spam: 1 } }, false],
@@ -78,17 +74,18 @@ describe("remote image gate (ADR 0019 decision 5, ADR 0021 decision 6)", () => {
       ["before-flag", { job: { state: "ignored", outcome: null, spam: null } }, true],
       ["before-flag-complete", { job: { state: "complete", outcome: null, spam: null } }, true],
       // Held before outcomes were stored: routing will not decide it.
-      ["legacy-held", { job: { state: "held", outcome: null, spam: null } }, true],
-      ["not-notifying", { notify: 0 }, true],
-      ["imported", { kind: "gmail", notify: 0 }, true],
+      ["legacy-held", { job: { state: "held", outcome: null, spam: null } }, true, false],
+      // Mail routing never sees loads at opening, but only a decided mail is fetched.
+      ["not-notifying", { notify: 0 }, true, false],
+      ["imported", { kind: "gmail", notify: 0 }, true, false],
     ];
-    for (const [id, options, load] of cases) {
+    for (const [id, options, load, fetch = load] of cases) {
       // oxlint-disable-next-line no-await-in-loop -- One synthetic mail at a time.
       const mailId = await mail(id, options);
       // oxlint-disable-next-line no-await-in-loop -- Checked in order, named on failure.
       expect([id, await mayLoadRemoteImages(env, mailId)]).toEqual([id, load]);
       // oxlint-disable-next-line no-await-in-loop -- The receipt side answers alike.
-      expect([id, await mayFetchAtReceipt(env, mailId)]).toEqual([id, load]);
+      expect([id, await mayFetchAtReceipt(env, mailId)]).toEqual([id, fetch]);
     }
   });
   it("answers no for an ID it cannot read as exactly one mail", async () => {

@@ -722,8 +722,9 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
   if (tokens.length > MAX_SEARCH_FILTERS) throw new MailReadError("query_too_long");
   return tokens.map((token): SearchFilter => {
     // The one negated operator: mail whose decision is not marked as spam.
-    // Its value in any case, as is: takes it.
-    if (/^-is:[Ss][Pp][Aa][Mm]$/.test(token)) return { kind: "spam", value: false };
+    // Like is:, its value may be quoted and in any case.
+    if (/^-is:(?:[Ss][Pp][Aa][Mm]|"[Ss][Pp][Aa][Mm]")$/.test(token))
+      return { kind: "spam", value: false };
     const match = /^(from|to|subject|after|before|has|in|is|outcome|rfc822msgid):(.+)$/.exec(token);
     if (!match) throw new MailReadError("unsupported_query");
     const [, operator, raw] = match;

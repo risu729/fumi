@@ -312,6 +312,8 @@ describe("searching by routing outcome", () => {
     expect(rest).not.toContain(DONE);
     expect(rest).toEqual(expect.arrayContaining([KEPT, UNDECIDED, OLD, IMPORTED]));
     expect(await search("-is:Spam", { archive_source: "gmail" })).toEqual([IMPORTED]);
+    expect(await search('-is:"spam"')).toEqual(rest);
+    expect(await search("in:sent is:spam")).toEqual([]);
     await expect(search("-is:done")).rejects.toMatchObject({ code: "unsupported_query" });
     await expect(search("-IS:spam")).rejects.toMatchObject({ code: "unsupported_query" });
   });
