@@ -279,7 +279,8 @@ one may have used another version of it. For a decision without a stored rule, i
 reports it as `rule` or `default` only when a current shadow decision exists under the
 active configuration's SHA-256, was evaluated on the same extraction as the dispatch
 job, and the job's revision is the active revision; otherwise a static-rule decision is
-`rule_or_default` with a `null` rule ID. Since 2026-12-12 a decided job stays at the revision that decided it
+`rule_or_default` with a `null` rule ID. Since 2026-12-12 a decided job stays at the
+revision that decided it
 ([decided mail under a new revision](routing-dispatch.md#decided-mail-under-a-new-revision)),
 so such a decision from before migration 0035 stays `rule_or_default` once the revision
 changes. A handled owner lane reports `plugin`, a

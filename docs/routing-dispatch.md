@@ -446,10 +446,10 @@ that already has a decided outcome is not routed again. A job that is `ignored`,
 routes new sources and jobs that are still `waiting` or `held`; a changed original or a
 new extraction routes a source again, as before. The owner chose this so that rule
 changes, which are to be made often over MCP, neither restart a re-route of every past
-source nor notify mail that a rule ignored days earlier once that rule turns to
-`review` (the reason the card gave). Before this, every revision routed every job again, three per five-minute
-pass: on 2026-12-12 03:45 UTC, with revision 9 active since 02:06 UTC, about 2,350 jobs
-still sat at revisions 2 to 8.
+source nor notify mail that a rule ignored days earlier once that rule turns to `review`
+(the reason the card gave). Before this, every revision routed every job again, three
+per five-minute pass: on 2026-12-12 03:45 UTC, with revision 9 active since 02:06 UTC,
+about 2,350 jobs still sat at revisions 2 to 8.
 
 - **Owners.** A newly adopted owner, or one whose manifest now matches more mail, is
   offered new and undecided mail only, not past mail
