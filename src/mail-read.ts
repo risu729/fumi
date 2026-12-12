@@ -1427,6 +1427,21 @@ export async function readMailSender(
 }
 
 /**
+ * The object key of the HTML part `readMailHtml` would read, without reading it: null
+ * when the mail has no current extraction or no HTML part. One D1 read, under
+ * `mail:read`, for a request that only needs to know which version of the HTML it serves.
+ */
+export async function readMailHtmlKey(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+): Promise<string | null> {
+  requireRead(principal);
+  const row = await mailRow(env, id);
+  return extractionCurrent(row) && row.body_html_key ? row.body_html_key : null;
+}
+
+/**
  * The HTML part of one mail for the mail page's frame, and its text for when the HTML
  * cannot be cleaned: the text part, or else the HTML read as text. Null while no
  * current extraction exists, the mail has no HTML part or its stored part is missing.
@@ -1463,6 +1478,8 @@ export async function readMailHtml(
   if (html === null) return null;
   return {
     html: html.text,
+    /** The HTML part's object key: content-addressed, so a new extraction changes it. */
+    htmlKey: row.body_html_key,
     inline,
     text: async () => {
       const part = row.body_text_key

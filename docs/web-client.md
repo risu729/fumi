@@ -1051,11 +1051,18 @@ the page's own HTML.
   images other than `data:` become `none`; a `width="600" height="1"` divider loads.
 
   The route answers `GET` and `HEAD` only with `Sec-Fetch-Dest: image` and
-  `Sec-Fetch-Site: same-origin` (403), under `mail:read` (403). It reads the mail's HTML
-  as the frame route does, cleans it again and takes the address of the matching key
-  (404 when there is none, also for a mail shown as text and for an image inside a
-  removed element such as `object`), so the address is never in a request path, where
-  Workers Logs would keep it, and only addresses a readable mail names can be fetched.
+  `Sec-Fetch-Site: same-origin` (403), under `mail:read` (403). It reads the mail's row
+  on every request (404 when the mail does not exist, has no current extraction or no
+  HTML part) and takes the address of the matching key from the cleaned map of that HTML
+  part (404 when there is none, also for a mail shown as text, a stored HTML part that
+  is missing and an image inside a removed element such as `object`), so the address is
+  never in a request path, where Workers Logs would keep it, and only addresses a
+  readable mail names can be fetched. The map is the one the frame route made, kept in
+  the isolate's memory under the mail, the HTML part's object key and the host (16
+  entries, least recently used first out); when the isolate has none, the image requests
+  share one read and clean, which is then kept, instead of cleaning once each
+  ([ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decision 1, so a mail
+  with 22 images no longer queues 22 cleans: 3.9 s measured on 2026-12-11).
   The Worker fetches it with `src/link-fetch.ts`: `Accept` for the image types below and
   no cookie, referrer or other request header, at most 5 redirects, each checked by the
   policy, 10 s and 4 MiB (`MAIL_IMAGE_LIMITS`). It serves the image only when its first
