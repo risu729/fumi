@@ -1,7 +1,12 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAIL_PUSH, pushMail, type MailPushEnvironment } from "../src/mail-push.ts";
+import {
+  MAIL_PUSH,
+  pushMail,
+  pushSecurityNotice,
+  type MailPushEnvironment,
+} from "../src/mail-push.ts";
 import { compileShadowRouter } from "../src/routing.ts";
 import { insertMail } from "./synthetic-live-mail.ts";
 
@@ -421,7 +426,7 @@ describe("mail push (ADR 0017 item 15)", () => {
       { title: "sender@example.invalid", body: "Code 482913", path: "/m/mail_muted-code" },
     ]);
     expect(new Headers(fetched.mock.calls[0]![1]?.headers).get("ttl")).toBe(
-      String(MAIL_PUSH.ruleTtlSeconds),
+      String(MAIL_PUSH.subjectTtlSeconds),
     );
     expect(
       await env.MAIL_CATALOG.prepare(
@@ -464,6 +469,85 @@ describe("mail push (ADR 0017 item 15)", () => {
     await ownerLane(failed, "dead");
     expect(await push(failed)).toEqual({ status: "none" });
     expect(fetched).toHaveBeenCalledTimes(1);
+  });
+
+  it("pushes a new security alert once, with its subject or its code", async () => {
+    const fetched = pushService();
+    const alert = await mail("alert", { subject: "New sign-in from an unknown device" });
+    const withCode = await mail("alert-code", {
+      subject: "Unusual sign-in",
+      code: { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE },
+    });
+    const old = await mail("alert-old", { ago: MAIL_PUSH.maxAgeMs + 1 });
+    const routine = await mail("routine", { subject: "Your weekly summary" });
+    const unseen = await mail("unseen", { subject: "New sign-in" });
+    /** The classifier's stored answer, as routing writes it. */
+    const stale = await mail("stale", { subject: "Password changed" });
+    const classified = (
+      rawKey: string,
+      evidenceCode: string,
+      {
+        state = "complete",
+        policy = sha256,
+        manifest = `synthetic/manifest/${rawKey}`,
+        at = NOW,
+      } = {},
+    ) =>
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,
+          state,result_json,updated_at) VALUES(?,?,?,?,?,?,?)`,
+      )
+        .bind(
+          rawKey,
+          policy,
+          sha256,
+          manifest,
+          state,
+          JSON.stringify({ outcome: "notify", category: "security", urgent: true, evidenceCode }),
+          at,
+        )
+        .run();
+    await Promise.all([
+      ...[alert, withCode, old].map((key) => classified(key, "model_security_alert")),
+      // An older policy's alert, answered otherwise under the newer one.
+      classified(routine, "model_security_alert", { policy: "b".repeat(64), at: NOW - MINUTE }),
+      classified(routine, "model_policy_exclusion"),
+      classified(unseen, "model_security_alert", { state: "pending" }),
+      // An answer for an earlier extraction of the mail.
+      classified(stale, "model_security_alert", { manifest: "synthetic/manifest/earlier" }),
+    ]);
+    // Not a security alert now, no answer yet, or an answer for other content: no push.
+    expect(await pushSecurityNotice(configured, routine, NOW)).toEqual({ status: "none" });
+    expect(await pushSecurityNotice(configured, unseen, NOW)).toEqual({ status: "none" });
+    expect(await pushSecurityNotice(configured, stale, NOW)).toEqual({ status: "none" });
+    expect((await pushSecurityNotice(configured, alert, NOW)).status).toBe("pushed");
+    expect(await pushSecurityNotice(configured, alert, NOW)).toEqual({ status: "already_pushed" });
+    expect((await pushSecurityNotice(configured, withCode, NOW)).status).toBe("pushed");
+    expect(await pushSecurityNotice(configured, old, NOW)).toEqual({ status: "none" });
+    // The code step already pushed this one: the alert adds nothing.
+    expect(await pushMail(configured, withCode, { final: true, now: NOW })).toEqual({
+      status: "already_pushed",
+    });
+    const sent = await Promise.all(
+      fetched.mock.calls.map(async ([, init]) =>
+        open(new Uint8Array(await new Response(init!.body).arrayBuffer()), phone),
+      ),
+    );
+    expect(sent).toEqual([
+      {
+        title: "sender@example.invalid",
+        body: "New sign-in from an unknown device",
+        path: "/m/mail_alert",
+      },
+      { title: "sender@example.invalid", body: "Code 482913", path: "/m/mail_alert-code" },
+    ]);
+    expect(new Headers(fetched.mock.calls[0]![1]?.headers).get("ttl")).toBe(
+      String(MAIL_PUSH.subjectTtlSeconds),
+    );
+    expect(
+      (await env.MAIL_CATALOG.prepare("SELECT reason FROM mail_pushes ORDER BY raw_key").all())
+        .results,
+    ).toEqual([{ reason: "code" }, { reason: "security_alert" }]);
   });
 
   it("pushes a copy of the same message once", async () => {
