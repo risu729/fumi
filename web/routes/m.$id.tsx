@@ -10,7 +10,7 @@ import { LoadFailed } from "../load-failed.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { darkenMail } from "../mail-dark.ts";
-import { fitWidth, wrapLongLines } from "../mail-fit.ts";
+import { cutSideways, fitWidth, wrapLongLines } from "../mail-fit.ts";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { SignInLinks } from "../sign-in-link.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
@@ -523,7 +523,7 @@ function MailFrame({ id }: { id: string }) {
       // scroll sideways by as much.
       if (content > FRAME_MAX) {
         root.style.removeProperty("overflow-y");
-        root.style.setProperty("overflow-x", "hidden", "important");
+        cutSideways(document);
       }
       // Set on the element, not as a `style` attribute: the page's policy refuses inline
       // styles in its HTML, but not a script's.

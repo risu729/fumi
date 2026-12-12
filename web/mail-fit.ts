@@ -26,21 +26,35 @@ export function wrapLongLines(document: Document, width: number): void {
   for (const element of long) element.style.setProperty("text-wrap-mode", "wrap", "important");
 }
 
+/** The properties `fitWidth` set on an element, so that it clears only its own. */
+const set = new WeakMap<HTMLElement, Set<string>>();
+
+function own(element: HTMLElement, property: string, value: string): void {
+  element.style.setProperty(property, value, "important");
+  set.set(element, (set.get(element) ?? new Set()).add(property));
+}
+
+function clear(element: HTMLElement, property: string): void {
+  if (!set.get(element)?.delete(property)) return;
+  element.style.removeProperty(property);
+}
+
 /**
  * Scales the document down (CSS `zoom` on its root) so that it is no wider than the
  * frame, `width` px (the frame element's own width: a scroll bar the frame shows while
  * it is still short does not count), and returns the scale: 1 when it fits as written.
  * What scaling cannot bring in, because it grows with the frame (a box of `width: 100%`
- * with padding beside it), is cut off at the frame's edge; when nothing else would
- * stick out, the mail is left unscaled. It measures the mail unscaled each time, so it
- * can be called again whenever the frame or the mail changes size.
+ * with padding beside it), is cut off at the frame's edge, and the scale fits only what
+ * does not grow; when nothing else would stick out, the mail is left unscaled. It
+ * measures the mail unscaled each time, so it can be called again whenever the frame or
+ * the mail changes size; it clears only what it set itself.
  */
 export function fitWidth(document: Document, width: number): number {
   const root = document.documentElement;
   const body = document.body;
-  root.style.removeProperty("zoom");
-  root.style.removeProperty("overflow-x");
-  body?.style.removeProperty("overflow-x");
+  clear(root, "zoom");
+  clear(root, "overflow-x");
+  if (body) clear(body, "overflow-x");
   // The body's own width is read unscaled. A mail that hides the overflow of its body
   // is measured by what it hides, not cut off.
   const wide = (zoom: number) =>
@@ -48,20 +62,32 @@ export function fitWidth(document: Document, width: number): number {
   const mail = wide(1);
   if (width <= 0 || mail <= width) return 1;
   let zoom = width / mail;
-  root.style.setProperty("zoom", String(zoom), "important");
+  own(root, "zoom", String(zoom));
+  // A pixel more is rounding: the scale was taken from the mail's own width.
   const left = wide(zoom) - width;
-  if (left <= 0) return zoom;
-  // What still sticks out grows with the frame, by `grows` px past it. Laid out in a
-  // root that much narrower, it fits; if the mail is still wider than the frame, the
-  // rest is fixed and needs the scale, else scaling would only make the text smaller.
+  if (left <= 1) {
+    if (left > 0) own(root, "overflow-x", "hidden");
+    return zoom;
+  }
+  // What still sticks out grows with the frame, by `grows` px past it. In a frame that
+  // much narrower it fits; what is still wider than the frame then is fixed and needs
+  // the scale, else scaling would only make the text smaller. The frame element itself
+  // is narrowed, so that boxes sized by the window shrink too.
   const grows = left / zoom;
-  root.style.removeProperty("zoom");
-  root.style.setProperty("width", `${Math.max(1, width - grows)}px`, "important");
-  const fixed = wide(1) > width + 1;
-  root.style.removeProperty("width");
-  if (fixed) root.style.setProperty("zoom", String(zoom), "important");
-  else zoom = 1;
-  root.style.setProperty("overflow-x", "hidden", "important");
+  clear(root, "zoom");
+  // The frame element is the page's, of another realm: no `instanceof` here.
+  const narrowed = (document.defaultView?.frameElement as HTMLElement | null) ?? null;
+  const before = narrowed?.style.width ?? "";
+  if (narrowed) narrowed.style.width = `${Math.max(1, width - grows)}px`;
+  else own(root, "width", `${Math.max(1, width - grows)}px`);
+  const rest = wide(1);
+  if (narrowed) narrowed.style.width = before;
+  else clear(root, "width");
+  if (rest > width + 1) {
+    zoom = width / rest;
+    own(root, "zoom", String(zoom));
+  } else zoom = 1;
+  own(root, "overflow-x", "hidden");
   // A body that scrolls by itself (`overflow: auto`) is cut off as well.
   const view = document.defaultView;
   if (
@@ -69,6 +95,11 @@ export function fitWidth(document: Document, width: number): number {
     view &&
     !["visible", "hidden", "clip"].includes(view.getComputedStyle(body).overflowX)
   )
-    body.style.setProperty("overflow-x", "hidden", "important");
+    own(body, "overflow-x", "hidden");
   return zoom;
+}
+
+/** Cuts the mail off at the frame's right edge: nothing in it scrolls sideways. */
+export function cutSideways(document: Document): void {
+  own(document.documentElement, "overflow-x", "hidden");
 }
