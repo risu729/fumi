@@ -482,7 +482,12 @@ interface ReceiptRow {
 /** The receipt only when it is tied to these exact original bytes. */
 function trustedReceipt(row: ReceiptRow) {
   if (!row.receipt_snapshot || row.receipt_snapshot.length > 16 * 1024) return null;
-  const receipt = parseReceipt(JSON.parse(row.receipt_snapshot) as unknown);
+  let receipt;
+  try {
+    receipt = parseReceipt(JSON.parse(row.receipt_snapshot) as unknown);
+  } catch {
+    return null;
+  }
   return receipt?.archive.status === "stored" &&
     receipt.archive.key === row.raw_key &&
     receipt.archive.sha256 === row.raw_sha256 &&

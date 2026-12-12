@@ -135,8 +135,10 @@ export function headerSignals(header: string): SenderSignals {
   const dmarcs = verdict?.results.filter((result) => result.method === "dmarc") ?? [];
   return {
     ...authentication,
-    // A second `dmarc` result is text that is not Cloudflare's: none is read.
-    dmarc: dmarcs.length === 1 ? dmarcs[0]!.result : "",
+    // A second `dmarc` result is text that is not Cloudflare's, and a field that ends
+    // Cloudflare's run may carry a sender's folded text: none is read. So a sender can
+    // make it empty, never `pass`.
+    dmarc: dmarcs.length === 1 && !verdict!.last ? dmarcs[0]!.result : "",
     spamScore: verdict?.spamScore ?? null,
   };
 }

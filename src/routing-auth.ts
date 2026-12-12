@@ -31,22 +31,11 @@ export interface RoutingSignals {
 }
 
 /**
- * The `authDomain` of a live original with these bytes. Throws
+ * The sender signals of a live original with these bytes. Throws
  * `AuthDomainUnavailableError` when the original is missing, has other bytes or cannot
  * be read, instead of answering "not authenticated": an empty value could change which
  * rule matches.
  */
-export async function routingAuthDomain(
-  env: RoutingAuthEnvironment,
-  rawKey: string,
-  rawSha256: string,
-  now = Date.now(),
-): Promise<string> {
-  return (await routingSignals(env, rawKey, rawSha256, now)).authDomain;
-}
-
-/** The sender signals of a live original with these bytes; throws as
- * {@link routingAuthDomain} does. */
 export async function routingSignals(
   env: RoutingAuthEnvironment,
   rawKey: string,

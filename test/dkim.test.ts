@@ -60,9 +60,14 @@ describe("headerSignals (ADR 0021 decision 1)", () => {
       dmarc: "pass",
       spamScore: 1,
     });
-    expect(
-      signals(mail({ results: "dkim=none; dmarc=fail header.from=example.com", score: false })),
-    ).toEqual({ domain: null, signed: false, dmarc: "fail", spamScore: null });
+    expect(signals(mail({ results: "dkim=none; dmarc=fail header.from=example.com" }))).toEqual({
+      domain: null,
+      signed: false,
+      dmarc: "fail",
+      spamScore: 1,
+    });
+    // A field that ends Cloudflare's run may carry a sender's folded text: no DMARC result.
+    expect(signals(mail({ score: false })).dmarc).toBe("");
   });
 
   it("reads no DMARC result from a doubled one, and no score from a doubled or odd field", () => {
@@ -79,8 +84,12 @@ describe("headerSignals (ADR 0021 decision 1)", () => {
     expect(scored("X-CF-SpamH-Score: 3")).toBe(3);
     expect(scored("X-CF-SpamH-Score: 3", "X-CF-SpamH-Score: 0")).toBe(null);
     expect(scored("X-CF-SpamH-Score: -1")).toBe(null);
-    // A sender's own field right below Cloudflare's joins its run: two fields, none read.
+    // A sender's own field right below Cloudflare's joins its run: two fields, none read;
+    // when Cloudflare wrote none, it is read (documented as a weak hint).
     expect(signals(mail({ sender: ["X-CF-SpamH-Score: 0", SIGNATURE] })).spamScore).toBe(null);
+    expect(
+      signals(mail({ score: false, sender: ["X-CF-SpamH-Score: 0", SIGNATURE] })).spamScore,
+    ).toBe(0);
     // Nothing without Cloudflare's block, or with a bare CR.
     expect(signals(mail({ top: ARC }))).toEqual({
       domain: null,

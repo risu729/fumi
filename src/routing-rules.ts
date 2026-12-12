@@ -32,7 +32,8 @@ import {
  */
 export interface RoutingRulesEnvironment {
   MAIL_CATALOG: D1Database;
-  /** Read for the `authDomain` of mail routing has not read yet (rule usage). */
+  /** Read for the signals (`authDomain`, `dmarc`) of mail routing has not read yet
+   * (rule usage). */
   MAIL_ARCHIVE?: R2Bucket;
 }
 
@@ -46,7 +47,7 @@ export const ROUTING_USAGE_LIMITS = {
   maxSamples: 10,
   defaultSamples: 3,
   explainRows: 16,
-  /** Originals one usage call reads for an `authDomain` routing has not stored yet. */
+  /** Originals one usage call reads for signals routing has not stored yet. */
   authReads: 50,
 } as const;
 
@@ -353,8 +354,8 @@ export async function routingRuleUsage(
   const plugins = counter<{ plugin_id: string; mode: string }>((value) =>
     JSON.stringify([value.plugin_id, value.mode]),
   );
-  // Mail decided before a rule named authDomain is never routed again, so its domain is
-  // read here, a bounded number per call, and stored as routing would (ADR 0017 item 9).
+  // Mail decided before a rule named authDomain or dmarc is never routed again, so its
+  // signals are read here, a bounded number per call, and stored as routing would.
   if (set.router?.readsSignals && env.MAIL_ARCHIVE) {
     const auth = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
     const missing = scanned
@@ -394,7 +395,7 @@ export async function routingRuleUsage(
       }
       continue;
     }
-    // authDomain as routing stored it; a rule that names it cannot be evaluated for mail
+    // The signals as routing stored them; a rule that names one cannot be evaluated for mail
     // routing has not read yet (ADR 0017 item 9).
     if (set.router!.readsSignals && row.auth_domain === null) {
       // It may match once routing reads it, like mail still being extracted.

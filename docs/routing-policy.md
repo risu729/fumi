@@ -48,7 +48,8 @@ it, `fumiChecks` carries fumi's own readings, never the mail's
 ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 3): `recipient` (the address the
 mail was delivered to, as rules read it), `authDomain`, `dmarc` (Cloudflare's DMARC
 result word) and `spamScore` (Cloudflare's `X-CF-SpamH-Score` when exactly one such
-field of digits is in its run, else null), with empty values when unknown; the system
+field of digits is in its run, else null; a weak hint, which a sender can write when
+Cloudflare wrote none, since its own field right below Cloudflare's joins the run), with empty values when unknown; the system
 prompt says so in one sentence. An SMS has none. The output is a
 strict schema of symbolic outcome, descriptive category, urgency, confidence and a
 fixed reason code. Validation rejects extra fields, refusal, partial output,

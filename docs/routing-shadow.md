@@ -76,12 +76,15 @@ from the original's header only when a rule names it, keeps it in
 sender should name `authDomain`, because `from` can be forged. A rule is evaluated for
 an SMS only when it names `channel`.
 
-The spam signals of [ADR 0021](adr/0021-flag-and-close-spam.md) (decision 2):
+The spam signals of [ADR 0021](adr/0021-flag-and-close-spam.md) (decisions 1 and 2):
 `recipient` is the address the mail was delivered to, lowercase, from the receipt tied
 to the original's bytes (the envelope recipient); it is empty for mail Gmail relayed
 back, whose envelope recipient is fumi's own, for an SMS and without a trusted receipt.
 `dmarc` is the result word of Cloudflare's single `dmarc` result (`pass`, `fail`,
-`none`, ...), empty when there is none or more than one. `dmarc` is read and kept with
+`none`, ...), empty when there is none or more than one, or when Cloudflare's field ends
+its run of fields (a sender's folded text could join it). A sender can therefore make
+`dmarc` empty, never `pass`: a rule should test `dmarc == "pass"` or `dmarc != "pass"`,
+not `dmarc == "fail"`. `dmarc` is read and kept with
 `authDomain` (migration 0053 adds `dmarc` and `spam_score` to `routing_auth_domains`; a
 row written before them is read again), so a rule naming either reads the original.
 No body, attachment bytes, headers, object references, secrets, tools or host

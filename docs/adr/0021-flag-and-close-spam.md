@@ -93,8 +93,11 @@ classifier `ignore` only where an authenticated sender's note allows it.
 
 ## Consequences
 
-- One more D1 row read per classified mail (the signals), and none more for rules
-  unless they name `dmarc`.
+- The first classification of a mail no rule read costs one R2 header read and one D1
+  write for its signals (rows written before them are read once more); later reads
+  are one D1 row. Rules read the original only when they name `authDomain` or `dmarc`.
+- A sender can make `dmarc` empty (never `pass`), and can write `spamScore` when
+  Cloudflare wrote none; both are hints, documented as such.
 - Genuine mail carrying third-party text (GitHub comments, support replies) can push
   the classifier to `spam`. The batch check, the switch, and the flag shown in search
   (`is:spam`) keep that visible and reversible: a wrongly closed mail is reopened with
