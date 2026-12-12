@@ -288,6 +288,7 @@ describe("routing configuration import", () => {
     await env.MAIL_CATALOG.prepare(
       "UPDATE routing_rule_sets SET destination_kind='synthetic-kind'",
     ).run();
+    await expect(readRuleSet(env.MAIL_CATALOG)).rejects.toThrow("Invalid destination kind");
     await expect(loadDispatchConfiguration(env)).rejects.toThrow();
   });
 
@@ -336,6 +337,23 @@ describe("routing configuration import", () => {
         policy_id: null,
       }),
     ]);
+  });
+
+  it("refuses text that D1 cannot store as it is", async () => {
+    await activate({
+      ...artifact,
+      routing: {
+        ...artifact.routing,
+        configJson: JSON.stringify({
+          ...routing,
+          rules: [{ ...routing.rules[0], label: "Synthetic \ud800 notice" }, routing.rules[1]],
+        }),
+      },
+    });
+    await expect(importRoutingConfiguration(env, operator)).rejects.toMatchObject({
+      code: "import_mismatch",
+    });
+    expect(await rowCount("routing_rule_sets")).toBe(0);
   });
 
   it("refuses a pinned manifest that no adoption names, which rows cannot hold", async () => {
@@ -447,6 +465,16 @@ describe("classifier policy in D1", () => {
       code: "configuration_invalid",
     });
     expect(await rowCount("routing_policies")).toBe(0);
+    expect(logs).toContainEqual([
+      JSON.stringify({
+        event: "routing_configuration_import",
+        principal_id: operator.id,
+        rule_set: null,
+        rule_set_id: null,
+        policy: "configuration_invalid",
+        policy_id: null,
+      }),
+    ]);
   });
 });
 

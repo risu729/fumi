@@ -91,6 +91,13 @@ async function planRuleSet(env: ImportEnvironment, principal: MailPrincipal, now
       ruleId: null,
       rolledBackTo: null,
     });
+    // D1 stores each column as UTF-8: text that does not survive it (an unpaired
+    // surrogate) would read back as other text under another hash.
+    JSON.stringify(set, (_key, value: unknown) => {
+      if (typeof value === "string" && !value.isWellFormed())
+        throw new Error("Text D1 cannot store");
+      return value;
+    });
     rows = await parseDispatchArtifact(artifactJson(set));
   } catch {
     // For example a pinned manifest that no adoption names, which rows cannot hold.
