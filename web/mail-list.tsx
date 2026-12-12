@@ -10,6 +10,7 @@ import { type DetailsKind, MailDetails, useMailDetails } from "./mail-details.ts
 import { Code, Glyph, RESULTS, TONES, reasonOf } from "./mail-parts.tsx";
 import { SignInLinkLine } from "./sign-in-link.tsx";
 import { receivedTime } from "./time.ts";
+import { SenderLogo } from "./sender-logo.tsx";
 
 /** A row of the list, or of search results with what the search found in it. */
 type Row = MailListRow & Partial<Pick<MailSearchRow, "excerpt" | "imported">>;
@@ -130,9 +131,10 @@ function Row(props: {
             onClick={() => props.onDetails("sender")}
             aria-haspopup="dialog"
             aria-label={`${mail.from ?? "Unknown sender"}, about the sender`}
-            className="relative z-[1] -my-1.5 -ml-1.5 min-w-0 truncate rounded-md px-1.5 py-1.5 text-left text-[15px] font-semibold hover:bg-black/5 dark:hover:bg-white/5"
+            className="relative z-[1] -my-1.5 -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[15px] font-semibold hover:bg-black/5 dark:hover:bg-white/5"
           >
-            {mail.from ?? "Unknown sender"}
+            <SenderLogo logo={mail.logo} />
+            <span className="truncate">{mail.from ?? "Unknown sender"}</span>
           </button>
         )}
         {marked ? (
@@ -280,7 +282,12 @@ export function MailList(props: {
         state={details}
         heading={{
           sender: {
-            title: tapped?.from ?? "Unknown sender",
+            title: (
+              <span className="flex items-center gap-2">
+                <SenderLogo logo={tapped?.logo ?? null} />
+                <span className="min-w-0">{tapped?.from ?? "Unknown sender"}</span>
+              </span>
+            ),
             label: "About the sender",
             sub: tapped?.subject || "(no subject)",
           },

@@ -4,6 +4,7 @@
 // folded behind one tap on its page (2026-12-11 17:13 UTC), but the addresses and the
 // outcome line as the list shows it on the page (2026-12-12 03:15 UTC).
 import AtSign from "lucide-react/icons/at-sign";
+import BadgeCheck from "lucide-react/icons/badge-check";
 import CircleAlert from "lucide-react/icons/circle-alert";
 import CircleCheck from "lucide-react/icons/circle-check";
 import CircleMinus from "lucide-react/icons/circle-minus";
@@ -14,9 +15,11 @@ import Server from "lucide-react/icons/server";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import X from "lucide-react/icons/x";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { MailAuth, MailDetailsResult, MailSender } from "../src/web-context.ts";
+import type { MailAuth, MailBimi, MailDetailsResult, MailSender } from "../src/web-context.ts";
 import { HandlingRows, ROWS, Row } from "./mail-handling.tsx";
 import { getMailDetails } from "./mail.ts";
+import { SenderLogo } from "./sender-logo.tsx";
+import { receivedTime } from "./time.ts";
 
 export type DetailsKind = "sender" | "handling";
 
@@ -144,7 +147,7 @@ export function MailInfo(props: { id: string; state: ReturnType<typeof useMailDe
           </div>
           <div>
             <h2 className="mb-3 text-[13px] font-semibold text-muted">How it arrived</h2>
-            <Sender sender={ready.sender} withFrom={false} />
+            <Sender sender={ready.sender} withFrom={false} at={ready} />
           </div>
         </>
       ) : (
@@ -192,7 +195,7 @@ function Content(props: {
             : "The details could not be loaded. Close and open them to try again."}
       </p>
     );
-  if (kind === "sender") return <Sender sender={details.sender} />;
+  if (kind === "sender") return <Sender sender={details.sender} at={details} />;
   return details.handling ? (
     <HandlingRows handling={details.handling} now={details.now} timeZone={details.timeZone} />
   ) : (
@@ -211,8 +214,19 @@ const named = (from: MailSender["from"]) =>
       ? `${from.name} <${from.address}>`
       : (from.name ?? from.address ?? "Unknown");
 
-/** Who sent the mail: the header fields, the envelope, the server and Cloudflare's verdict. */
-function Sender({ sender, withFrom = true }: { sender: MailSender; withFrom?: boolean }) {
+/**
+ * Who sent the mail: the header fields, the envelope, the server, Cloudflare's verdict and
+ * the BIMI check. `at`: the time and zone the details were read in, for the check's time.
+ */
+function Sender({
+  sender,
+  withFrom = true,
+  at,
+}: {
+  sender: MailSender;
+  withFrom?: boolean;
+  at: { now: number; timeZone: string };
+}) {
   const { auth } = sender;
   return (
     <>
@@ -253,6 +267,7 @@ function Sender({ sender, withFrom = true }: { sender: MailSender; withFrom?: bo
           </Row>
         ) : null}
         {auth ? <Verdict auth={auth} /> : null}
+        {sender.bimi ? <Bimi bimi={sender.bimi} at={at} /> : null}
       </dl>
       <p className="mt-4 text-[13px] text-muted">
         {auth === null
@@ -346,4 +361,130 @@ function Verdict({ auth }: { auth: MailAuth }) {
       </Row>
     );
   });
+}
+
+/** Why a certificate did not count, after "the certificate". */
+const CERTIFICATE_FAILURES: Record<string, string> = {
+  certificate_unavailable: "could not be fetched",
+  certificate_unreadable: "could not be read",
+  certificate_untrusted: "does not lead to a BIMI root",
+  certificate_expired: "has expired",
+  certificate_not_yet_valid: "is not valid yet",
+  certificate_constraints: "breaks its issuers' constraints",
+  certificate_algorithm: "uses a key or signature BIMI does not allow",
+  certificate_usage: "is not issued for BIMI",
+  certificate_critical_extension: "has an extension fumi does not know",
+  certificate_mark_type: "names no known mark type",
+  certificate_domain: "is for other domains",
+  certificate_not_logged: "is not logged (no SCTs)",
+  certificate_logo: "holds a logo that does not check",
+};
+
+/** Why no logo shows, as one line. */
+const NO_LOGO: Record<string, string> = {
+  forwarded: "Gmail forwarded it, so Cloudflare checked Gmail's delivery, not the sender's.",
+  no_authentication: "The mail holds no result from Cloudflare.",
+  from_unusable: "The From field does not name exactly one sender.",
+  dmarc_not_pass: "DMARC did not pass for the From domain.",
+  not_aligned: "No DKIM signature or SPF result of the From domain passed.",
+  dmarc_not_enforced: "The From domain's DMARC policy is not quarantine or reject.",
+  no_record: "The sender publishes no BIMI record.",
+  declined: "The sender's BIMI record declines to show a logo.",
+  ambiguous_record: "The sender publishes more than one BIMI record.",
+  no_logo: "The BIMI record names no logo fumi could use.",
+  certificate_revoked: "Its issuer revoked the mark certificate.",
+  logo_unavailable: "The logo could not be fetched.",
+  logo_not_svg: "The logo is not an SVG image.",
+  logo_not_tiny_ps: "The logo is not SVG Tiny PS, the format BIMI asks for.",
+  logo_unsafe: "The logo holds a script, a link or an animation.",
+  logo_too_complex: "The logo is too complex to draw.",
+  logo_render: "The logo could not be drawn.",
+};
+
+/** What the logo rests on, as the first line of the BIMI row. */
+function bimiKind(bimi: MailBimi) {
+  if (bimi.kind === "vmc") return "Verified mark (VMC)";
+  if (bimi.kind === "cmc") return "Common mark (CMC)";
+  if (bimi.kind === "self_asserted")
+    return bimi.certificateFailure
+      ? `Self-asserted: the certificate ${CERTIFICATE_FAILURES[bimi.certificateFailure] ?? "did not check"}`
+      : "Self-asserted, no certificate";
+  return null;
+}
+
+/**
+ * The sender's BIMI logo and what it rests on (ADR 0018 decision 4), as fumi checked it:
+ * the logo at 64 px, its kind, the record's domain and the time of the check, then the
+ * mark certificate's facts. Without a logo, one line with the reason.
+ */
+function Bimi({ bimi, at }: { bimi: MailBimi; at: { now: number; timeZone: string } }) {
+  const kind = bimiKind(bimi);
+  const checked = receivedTime(bimi.checkedAt, at.now, at.timeZone);
+  const certificate = bimi.certificate;
+  const note = "block text-[13px] text-muted";
+  return (
+    <Row icon={BadgeCheck} word="BIMI">
+      {kind ? (
+        <span className="flex items-start gap-3">
+          <SenderLogo logo={bimi.logo} large />
+          <span className="min-w-0">
+            <span className="block font-medium">{kind}</span>
+            {bimi.recordDomain ? (
+              <span className={note}>{`Record of ${bimi.recordDomain}`}</span>
+            ) : null}
+          </span>
+        </span>
+      ) : (
+        <span className="text-muted">{NO_LOGO[bimi.result] ?? "No logo."}</span>
+      )}
+      {certificate ? (
+        <span className="mt-2 block">
+          {certificate.holder ? (
+            <span className="block">
+              {certificate.country
+                ? `${certificate.holder}, ${certificate.country}`
+                : certificate.holder}
+            </span>
+          ) : null}
+          <span className={note}>
+            {[
+              certificate.markType,
+              certificate.trademarkOffice,
+              certificate.trademarkNumber ? `No. ${certificate.trademarkNumber}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          {certificate.priorUseEvidence ? (
+            // Shown as text, never as a link: the certificate's own words.
+            <span className={note}>{`Prior use: ${certificate.priorUseEvidence}`}</span>
+          ) : null}
+          <span className={note}>{`Issued by ${certificate.issuer} · ${certificate.root}`}</span>
+          <span className={note}>
+            {`Valid until ${receivedTime(certificate.notAfter, at.now, at.timeZone)?.full ?? certificate.notAfter}`}
+          </span>
+          <span className={note}>
+            {certificate.moreDomains > 0
+              ? `For ${certificate.domains.join(", ")} and ${certificate.moreDomains} more`
+              : `For ${certificate.domains.join(", ")}`}
+          </span>
+          <span className={note}>
+            {bimi.revocation === "good"
+              ? "Not revoked (its CRLs checked)"
+              : bimi.revocation === "revoked"
+                ? "Revoked"
+                : "Revocation not checked: a CRL could not be read"}
+          </span>
+          <span className={note}>Logged (SCTs present; not verified)</span>
+        </span>
+      ) : null}
+      {checked ? (
+        <span className={`${note} mt-2`}>
+          {bimi.afterReceipt
+            ? `Checked ${checked.full}, after the mail arrived`
+            : `Checked ${checked.full}, on arrival`}
+        </span>
+      ) : null}
+    </Row>
+  );
 }

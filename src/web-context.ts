@@ -121,6 +121,49 @@ export interface MailListRow {
    * start time that nobody marked.
    */
   state: "new" | "kept" | "done" | null;
+  /**
+   * The path of the sender's BIMI logo (docs/bimi.md), when the check at receipt showed
+   * one: a verified mark, a common mark or a self-asserted logo. Null otherwise and for
+   * an SMS.
+   */
+  logo: string | null;
+}
+
+/**
+ * The BIMI check of one live mail as it held when checked (docs/bimi.md, ADR 0018).
+ * `kind` is null when no logo shows, `result` then saying why (`no_record`,
+ * `dmarc_not_enforced`, ...). `certificate` is the mark certificate's summary when one
+ * was read and passed its checks (also beside a revoked one); every text field in it is
+ * the certificate's. `certificateFailure` is why a certificate did not count, beside a
+ * self-asserted logo or none. `afterReceipt`: checked later than the mail arrived, with
+ * that day's DNS and certificates.
+ */
+export interface MailBimi {
+  result: string;
+  kind: "vmc" | "cmc" | "self_asserted" | null;
+  logo: string | null;
+  recordDomain: string | null;
+  checkedAt: string;
+  afterReceipt: boolean;
+  certificateFailure: string | null;
+  revocation: "good" | "revoked" | "unchecked" | null;
+  certificate: {
+    kind: "vmc" | "cmc";
+    markType: string;
+    holder: string | null;
+    country: string | null;
+    trademarkOffice: string | null;
+    trademarkCountry: string | null;
+    trademarkNumber: string | null;
+    /** A CMC's prior-use evidence URL, shown as text, never as a link. */
+    priorUseEvidence: string | null;
+    issuer: string;
+    root: string;
+    notAfter: string;
+    /** The first ten domains it names; `moreDomains` counts the rest. */
+    domains: string[];
+    moreDomains: number;
+  } | null;
 }
 
 /**
@@ -280,6 +323,8 @@ export interface MailSender {
   envelopeFrom: string | null;
   relayed: boolean;
   auth: MailAuth | null;
+  /** Null for imported mail and a mail not checked yet. */
+  bimi: MailBimi | null;
 }
 
 /**
@@ -336,6 +381,8 @@ export interface MailPage {
     expired: boolean;
   } | null;
   outcome: MailOutcome | null;
+  /** As the list row's. */
+  logo: string | null;
   /** Null for imported mail and for mail before the state start time nobody marked. */
   state: WebMailState | null;
   /**

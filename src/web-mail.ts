@@ -179,6 +179,7 @@ function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailLis
     files: mail.files,
     sms: null,
     state: mail.state,
+    logo: mail.logo,
   };
 }
 
@@ -209,6 +210,7 @@ function smsListRow(sms: ListedSms, labels: Map<string, string>): MailListRow {
     files: 0,
     sms: { line: sms.line_number },
     state: sms.state,
+    logo: null,
   };
 }
 
@@ -338,6 +340,7 @@ async function mailDetails(
             : [...sender.envelope_from].slice(0, ENVELOPE_CHARACTERS).join(""),
       relayed: sender.relayed,
       auth: auth && { found: auth.found, results: auth.results, server: auth.server },
+      bimi: sender.bimi,
     },
     handling,
     now: now(),
@@ -455,6 +458,7 @@ async function read(
         expired: mail.sign_in.expired,
       },
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
+      logo: mail.logo,
       state: webState(state, hasScope(principal, "mail:read") && hasScope(principal, "mail:state")),
       body: mail.body,
       html: mail.html,

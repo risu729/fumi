@@ -9,6 +9,7 @@ import type { SignInLinkRow } from "./sign-in-link-view.ts";
 import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
+import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { readRuleLabels } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./object-prefix.ts";
@@ -276,8 +277,16 @@ function copyFields(row: MailRow): { group_id?: string | null; copies?: number }
  * its verdict with the server it took the mail from. For mail Gmail forwarded
  * (provenance.via), both are of that delivery. Null for imported mail.
  */
-async function receipt(row: MailRow, authentication: Promise<MailAuth | null>) {
-  return { envelope_from: row.envelope_from, authentication: await authentication };
+async function receipt(
+  row: MailRow,
+  authentication: Promise<MailAuth | null>,
+  bimi: Promise<ReturnType<typeof bimiForMcp>>,
+) {
+  return {
+    envelope_from: row.envelope_from,
+    authentication: await authentication,
+    bimi: await bimi,
+  };
 }
 /**
  * The active rules' labels, read at most once for all the mail of one request, and only
@@ -299,6 +308,12 @@ async function routingOutcome(row: RoutingRow, labels: RuleLabels) {
   const outcome = record ? mailOutcome(record) : null;
   // The labels are read only for an outcome a rule decided.
   return outcome?.rule ? labelled(outcome, await labels()) : outcome;
+}
+/** The BIMI record of a live mail (docs/bimi.md); null for imports. Never rejects. */
+function mailBimi(env: MailReadEnvironment, row: MailRow) {
+  return row.source_kind === "email_routing"
+    ? readMailBimi(env.MAIL_CATALOG, row.raw_key).catch(() => null)
+    : Promise.resolve(null);
 }
 export async function readMail(
   env: MailReadEnvironment,
@@ -324,11 +339,12 @@ export async function readMail(
   const data = summary(row);
   // Read beside the body; they never reject.
   const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
+  const bimi = mailBimi(env, row).then(bimiForMcp);
   const outcome = routingOutcome(row, labels);
   if (format === "metadata")
     return {
       ...data,
-      ...(await receipt(row, authentication)),
+      ...(await receipt(row, authentication, bimi)),
       routing_outcome: await outcome,
     };
   const attachmentRows = row.attachments_json
@@ -355,7 +371,7 @@ export async function readMail(
   if (!extractionCurrent(row) || !row.body_json_key)
     return {
       ...data,
-      ...(await receipt(row, authentication)),
+      ...(await receipt(row, authentication, bimi)),
       routing_outcome: await outcome,
       attachments: attachmentsWithCoverage,
       content: null,
@@ -375,7 +391,7 @@ export async function readMail(
   const truncated = (body.text?.length ?? 0) > LIMIT || (body.html?.length ?? 0) > LIMIT;
   return {
     ...data,
-    ...(await receipt(row, authentication)),
+    ...(await receipt(row, authentication, bimi)),
     routing_outcome: await outcome,
     attachments: attachmentsWithCoverage,
     content,
@@ -1117,7 +1133,8 @@ export const listStateSql = (alias: string, live: string) =>
       THEN 'new' END) END`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
        pv.code_display AS list_code_display,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS},
-       ${listStateSql("s", "s.source_kind='email_routing'")} AS list_state`;
+       ${listStateSql("s", "s.source_kind='email_routing'")} AS list_state,
+       ${bimiLogoSql("s")} AS list_logo`;
 const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
        AND ${CURRENT_EXTRACTION_SQL}
      ${ROUTING_JOINS}
@@ -1128,6 +1145,7 @@ type WebRow = RoutingRow & {
   list_code_value: string | null;
   list_code_display: string | null;
   list_state: "new" | "kept" | "done" | null;
+  list_logo: string | null;
 } & SignInLinkRow;
 /**
  * The attachments a reader sees as files: the extraction's parts but the body's own
@@ -1171,6 +1189,7 @@ function webFields(row: WebRow) {
     sign_in_link: signInLinkView(row),
     routing: routingRecord(row),
     state: row.list_state,
+    logo: row.list_logo && bimiLogoPath(row.list_logo),
   };
 }
 
@@ -1442,6 +1461,7 @@ export async function readMailSender(
     envelope_from: row.envelope_from,
     relayed: row.forward_reason === "gmail_relay",
     authentication: await readMailAuth(env.MAIL_ARCHIVE, row),
+    bimi: await mailBimi(env, row),
   };
 }
 
