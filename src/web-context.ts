@@ -347,6 +347,11 @@ export interface MailPage {
   /** The mail has an HTML part, shown in a frame from `/api/web/mail/<id>/html`. */
   html: boolean;
   /**
+   * The frame shows no remote images until the owner presses "Show images": the mail is
+   * treated as spam (ADR 0019 decision 5).
+   */
+  remoteImagesHeld: boolean;
+  /**
    * `download`: the path that downloads it, or null while it cannot be downloaded.
    * `image`: the path that shows it as an image, for a part declared as one. `pdf`: the
    * path a script of the page reads it from to draw it with PDF.js, for a part declared

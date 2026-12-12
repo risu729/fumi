@@ -399,6 +399,11 @@ describe("mail processing Workflows in workerd", () => {
         .bind(source.key)
         .first(),
     ).toEqual({ preview: "Body", code_value: null });
+    // Remote images are not fetched at receipt while the spam boolean does not exist
+    // (ADR 0019), and this synthetic receipt is too old anyway.
+    expect(await instance.waitForStepResult({ name: "plan-remote-images-v1" })).toMatchObject({
+      keys: [],
+    });
     // The reply-link step records the extraction it parsed, also for mail naming no ID.
     expect(await instance.waitForStepResult({ name: "link-replies-v1" })).toEqual({
       status: "linked",

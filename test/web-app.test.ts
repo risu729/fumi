@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
 import { digest } from "../src/attachment-conversion-io.ts";
 import { imageKey } from "../src/mail-image.ts";
+import { clearImageMaps } from "../src/mail-image-map.ts";
 import { MAIL_PAGE_LIMITS } from "../src/mail-read.ts";
 import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
@@ -13,6 +14,11 @@ import { getSession } from "../web/session.ts";
 import { suggestionsFor } from "../web/suggestions.ts";
 import { newestFirst } from "../src/list-order.ts";
 import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
+
+// Whether a mail may load its remote images by itself; the spam boolean that decides it
+// in production does not exist yet (ADR 0019 decision 5).
+const gate = vi.hoisted(() => ({ load: true }));
+vi.mock("../src/remote-image-gate.ts", () => ({ mayLoadRemoteImages: async () => gate.load }));
 
 const origin = "https://mail.example.invalid";
 const issuer = "https://synthetic.cloudflareaccess.com";
@@ -1091,6 +1097,137 @@ describe("web client", () => {
       ).toBe(404);
     } finally {
       reads.mockRestore();
+      fetched.mockImplementation(certs);
+    }
+  });
+
+  it("serves images fetched at receipt from R2, and asks no sender for a failed one", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    const kept = "https://img.example.com/kept.png";
+    const failed = "https://img.example.com/failed.png";
+    const fresh = "https://img.example.com/fresh.png";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/receipt-html",
+      `<p><img src="${kept}"><img src="${failed}"><img src="${fresh}"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-receipt", {
+      bodyHtmlKey: "synthetic/web-app/receipt-html",
+    });
+    const rawKey = "ingest/2026-12-11/synthetic-receipt/raw.eml";
+    const gif = new TextEncoder().encode("GIF89a synthetic");
+    const keptKey = await imageKey(kept);
+    await env.MAIL_ARCHIVE.put(`mail-images/${rawKey}/${keptKey}`, gif);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_remote_images(raw_key,image_key,outcome,type,size,fetched_at) VALUES(?,?,'stored','image/gif',16,0),(?,?,'http_404',NULL,NULL,0)",
+    )
+      .bind(rawKey, keptKey, rawKey, await imageKey(failed))
+      .run();
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const path = async (address: string) =>
+      `/api/web/mail/mail_synthetic-receipt/image/${await imageKey(address)}`;
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    const asked: string[] = [];
+    fetched.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
+      asked.push(String(url));
+      return new Response(png, { headers: { "Content-Type": "image/png" } });
+    });
+    try {
+      const stored = await send(await path(kept), { as: "reader", headers: asImage });
+      expect([stored.response.status, stored.response.headers.get("content-type")]).toEqual([
+        200,
+        "image/gif",
+      ]);
+      expect(stored.response.headers.get("cache-control")).toBe("private, max-age=86400");
+      expect(
+        (await send(await path(failed), { as: "reader", headers: asImage })).response.status,
+      ).toBe(502);
+      expect(asked).toEqual([]);
+      // Nothing fetched at receipt: fetched now, as before.
+      expect(
+        (await send(await path(fresh), { as: "reader", headers: asImage })).response.status,
+      ).toBe(200);
+      expect(asked).toEqual([fresh]);
+    } finally {
+      fetched.mockImplementation(certs);
+      await env.MAIL_ARCHIVE.delete(`mail-images/${rawKey}/${keptKey}`);
+    }
+  });
+
+  it("holds a spam mail's remote images until the owner asks (ADR 0019)", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const image = "https://img.example.com/spam.png";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/held-html",
+      `<p style="background:url(${image})">Offer <img src="${image}" alt="Offer"><img src="data:image/png;base64,iVBORw0KGgo=" alt="Written"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-held", {
+      bodyHtmlKey: "synthetic/web-app/held-html",
+    });
+    const frame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const key = await imageKey(image);
+    const path = `/api/web/mail/mail_synthetic-held/image/${key}`;
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    const asked: string[] = [];
+    fetched.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
+      asked.push(String(url));
+      return new Response(png, { headers: { "Content-Type": "image/png" } });
+    });
+    gate.load = false;
+    try {
+      // The frame names no remote image and its policy allows none.
+      const held = await send("/api/web/mail/mail_synthetic-held/html", {
+        as: "reader",
+        headers: frame,
+      });
+      expect(held.response.status).toBe(200);
+      expect(held.text).not.toContain("/image/");
+      expect(held.text).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+      expect(held.response.headers.get("content-security-policy")).toContain(
+        `img-src data: ${origin}/api/web/mail/mail_synthetic-held/inline/;`,
+      );
+      // The route refuses its images, also one a sender computed the key of.
+      expect((await send(path, { as: "reader", headers: asImage })).response.status).toBe(403);
+      expect(asked).toEqual([]);
+
+      // "Show images" loads the frame again with marked paths, which the route serves.
+      const shown = await send("/api/web/mail/mail_synthetic-held/html?images=shown", {
+        as: "reader",
+        headers: frame,
+      });
+      expect(shown.text).toContain(`<img src="${path}?shown" alt="Offer" loading="lazy">`);
+      expect(shown.text).toContain(`url(&quot;${path}?shown&quot;)`);
+      expect(shown.response.headers.get("content-security-policy")).toContain(
+        `img-src data: ${origin}/api/web/mail/mail_synthetic-held/image/ `,
+      );
+      const served = await send(`${path}?shown`, { as: "reader", headers: asImage });
+      expect(served.response.status).toBe(200);
+      expect(asked).toEqual([image]);
+      // Also from an isolate that did not serve the frame: it cleans for the addresses.
+      clearImageMaps();
+      const again = await send(`${path}?shown`, { as: "reader", headers: asImage });
+      expect(again.response.status).toBe(200);
+
+      // The mail page offers the button.
+      const page = await send("/m/mail_synthetic-held", { as: "reader" });
+      expect(page.text).toContain("Show images");
+
+      // A mail that may load names its images as ADR 0016 does.
+      gate.load = true;
+      const loads = await send("/api/web/mail/mail_synthetic-held/html", {
+        as: "reader",
+        headers: frame,
+      });
+      expect(loads.text).toContain(`<img src="${path}" alt="Offer" loading="lazy">`);
+    } finally {
+      gate.load = true;
       fetched.mockImplementation(certs);
     }
   });

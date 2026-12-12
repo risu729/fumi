@@ -1091,6 +1091,40 @@ the page's own HTML.
   ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)). The size and hiding rules
   look at `img` only: a 1 px `div` with a background image loads through fumi.
 
+- **Images fetched at receipt.** A live mail's remote images are fetched once, right
+  after routing, and kept in R2 (owner, 2026-12-12 04:52 UTC,
+  [ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decisions 2-4,
+  `src/mail-image-prefetch.ts`): only by the first processing within 30 minutes of
+  receipt, never for imported mail or a mail that may not load remote images by itself.
+  Until routing stores the spam boolean, nothing is fetched at receipt:
+  `mayFetchAtReceipt` (`src/remote-image-gate.ts`) fails closed while
+  `SPAM_BOOLEAN_READY` is false, since fetching spam's images would tell its sender the
+  address is live. The age and the gate are checked again by every fetch step. A plan
+  step cleans the HTML as the frame does and returns the image keys still to fetch
+  (never addresses); each fetch step takes 8 keys, 4 at a time, with the fetcher and
+  limits above, stores a served image at `mail-images/<raw key>/<image key>` and records
+  every outcome in `mail_remote_images` (`stored`, the fetch outcome, or `mail_cap` past
+  16 MiB of stored images per mail), so a retried step skips what it did. The image
+  route, after its checks and with the key still in the current cleaned map, serves the
+  stored bytes (typed again by their first bytes), answers 502 without asking the sender
+  when the fetch at receipt failed or the stored bytes no longer pass as an image
+  (asking now would report the opening), and fetches as before when nothing was fetched
+  at receipt. Stored images are kept with no end date for now.
+
+- **Held images (spam).** A mail treated as spam loads no remote image until the owner
+  asks (owner, 2026-12-12 04:51 UTC,
+  [ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decision 5).
+  `mayLoadRemoteImages` (`src/remote-image-gate.ts`) decides it for the frame route, the
+  image route and the mail page; it answers true for every mail until routing stores the
+  spam boolean. For a held mail the cleaner gives remote images no path (`none` in CSS),
+  the frame's policy is `img-src data:` plus the mail's own `inline/` path, and the
+  image route answers 403 `images_held`. The mail page (`remoteImagesHeld`) shows a
+  "Show images" button beside "Text only"; it loads the frame again from
+  `/api/web/mail/<id>/html?images=shown`, whose image paths end in `?shown`, the only
+  image requests the route serves for that mail. The choice lasts for that viewing:
+  opening the mail again, or another mail, starts held. Images attached to the mail
+  (`cid:`) still show, since they reach no sender.
+
 - **Attached images.** As decided in ADR 0013, with the path changed to name the part by
   its index (see the note in ADR 0013's status). A `cid:` address in an image's `src`, a
   `background` attribute or an inline style's `url(…)` names a part of the mail by its

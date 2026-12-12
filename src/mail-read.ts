@@ -1446,18 +1446,20 @@ export async function readMailSender(
 }
 
 /**
- * The object key of the HTML part `readMailHtml` would read, without reading it: null
- * when the mail has no current extraction or no HTML part. One D1 read, under
+ * The object key of the HTML part `readMailHtml` would read, without reading it, and the
+ * mail's original: null when the mail has no current extraction or no HTML part. One D1 read, under
  * `mail:read`, for a request that only needs to know which version of the HTML it serves.
  */
 export async function readMailHtmlKey(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   id: string,
-): Promise<string | null> {
+): Promise<{ htmlKey: string; rawKey: string } | null> {
   requireRead(principal);
   const row = await mailRow(env, id);
-  return extractionCurrent(row) && row.body_html_key ? row.body_html_key : null;
+  return extractionCurrent(row) && row.body_html_key
+    ? { htmlKey: row.body_html_key, rawKey: row.raw_key }
+    : null;
 }
 
 /**
