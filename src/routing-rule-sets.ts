@@ -7,7 +7,8 @@ import {
   type StoredRule,
   type StoredRuleSet,
 } from "./routing-config-store.ts";
-import { parseDispatchArtifact } from "./routing-dispatch-config.ts";
+import * as v from "valibot";
+import { instant, parseDispatchArtifact } from "./routing-dispatch-config.ts";
 import {
   observeRoutingDispatch,
   type RoutingDispatchEnvironment,
@@ -55,8 +56,26 @@ const publicRule = (rule: StoredRule): RoutingRule => {
   return normalized(fields);
 };
 
-/** The next rule set: `current` with the change applied, as id `current.id + 1`. */
+/** The next rule set: `current` with the change applied, as id `current.id + 1`, with
+ * rules in the order `readRuleSet` returns them (priority, then ID), so its hash is the
+ * hash of the stored rows. IDs are ASCII, where JavaScript and SQLite order alike. */
 async function nextRuleSet(
+  database: D1Database,
+  current: StoredRuleSet,
+  change: RuleSetChange,
+  principal: MailPrincipal,
+  now: number,
+): Promise<StoredRuleSet> {
+  const next = await buildRuleSet(database, current, change, principal, now);
+  return {
+    ...next,
+    rules: [...next.rules].sort(
+      (a, b) => a.priority - b.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    ),
+  };
+}
+
+async function buildRuleSet(
   database: D1Database,
   current: StoredRuleSet,
   change: RuleSetChange,
@@ -113,14 +132,24 @@ async function nextRuleSet(
         JSON.stringify([current.rules.map(publicRule), current.fallback])
       )
         throw new RuleChangeError("configuration_unchanged", "to_rule_set_id");
+      // A rule the rollback changes or brings back counts as changed (and added) now.
+      const liveRules = new Map(current.rules.map((rule) => [rule.id, rule]));
       return {
         ...next,
         rolledBackTo: target.id,
         fallback: target.fallback,
-        rules: target.rules.map((rule) => ({ ...rule })),
+        rules: target.rules.map((rule) => {
+          const live = liveRules.get(rule.id);
+          if (!live) return { ...rule, addedAt: now, changedAt: now };
+          if (JSON.stringify(publicRule(live)) === JSON.stringify(publicRule(rule)))
+            return { ...live };
+          return { ...rule, addedAt: live.addedAt, changedAt: now };
+        }),
       };
     }
     case "settings": {
+      if (change.notifyReceivedAfter !== undefined && !v.is(instant, change.notifyReceivedAfter))
+        throw new RuleChangeError("invalid_arguments", "notify_received_after");
       const settings = {
         enabled: change.enabled ?? current.enabled,
         fallback: change.fallback ?? current.fallback,
@@ -135,6 +164,49 @@ async function nextRuleSet(
       return { ...next, ...settings };
     }
   }
+}
+
+/** Tell why the insert failed. Returns when it committed after all (an error after the
+ * commit); otherwise throws the matching code. */
+async function failedInsert(
+  database: D1Database,
+  current: StoredRuleSet,
+  next: StoredRuleSet,
+  principal: MailPrincipal,
+  now: number,
+) {
+  let row, uncertain;
+  try {
+    const db = database.withSession("first-primary");
+    row = await db
+      .prepare(
+        "SELECT id,created_by,created_at,operation,rule_id FROM routing_rule_sets WHERE id=(SELECT max(id) FROM routing_rule_sets)",
+      )
+      .first<{
+        id: number;
+        created_by: string;
+        created_at: number;
+        operation: string;
+        rule_id: string | null;
+      }>();
+    uncertain = await db
+      .prepare("SELECT count(*) AS n FROM routing_dispatch_outbox WHERE state='uncertain'")
+      .first<{ n: number }>();
+  } catch {
+    throw new RuleChangeError("configuration_unavailable");
+  }
+  if (
+    row?.id === next.id &&
+    row.created_by === principal.id &&
+    row.created_at === now &&
+    row.operation === next.operation &&
+    row.rule_id === next.ruleId
+  )
+    return;
+  if (row?.id !== current.id)
+    throw new RuleChangeError("configuration_conflict", "expected_rule_set_id");
+  if ((uncertain?.n ?? 0) > 0) throw new RuleChangeError("dispatch_uncertain");
+  throw new RuleChangeError("configuration_unavailable");
 }
 
 export async function changeRuleSet(
@@ -159,8 +231,14 @@ export async function changeRuleSet(
   if (current.id !== change.expectedRuleSetId)
     throw new RuleChangeError("configuration_conflict", "expected_rule_set_id");
   // Moving to a new set waits until no row is in flight, and an uncertain row waits for
-  // a manual receipt: a change now would leave dispatch closed behind it.
-  if ((uncertain?.n ?? 0) > 0) throw new RuleChangeError("dispatch_uncertain");
+  // a manual receipt: a change now would leave dispatch closed behind it. Turning
+  // dispatch off moves nothing, so it stays possible.
+  const disableOnly =
+    change.operation === "settings" &&
+    change.enabled === false &&
+    change.fallback === undefined &&
+    change.notifyReceivedAfter === undefined;
+  if ((uncertain?.n ?? 0) > 0 && !disableOnly) throw new RuleChangeError("dispatch_uncertain");
   let next;
   try {
     next = await nextRuleSet(env.MAIL_CATALOG, current, change, principal, now);
@@ -177,12 +255,18 @@ export async function changeRuleSet(
   } catch {
     throw new RuleChangeError("configuration_invalid");
   }
+  // The same condition holds at the insert: a row that turned uncertain since the check
+  // fails the batch.
+  const fence = disableOnly
+    ? undefined
+    : {
+        sql: "NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox WHERE state='uncertain')",
+        binds: [],
+      };
   try {
-    await db.batch(ruleSetStatements(db, next, current.id));
+    await db.batch(ruleSetStatements(db, next, current.id, fence));
   } catch {
-    // Another writer took the id first (or storage failed): calling list_routing_rules
-    // shows which set is newest.
-    throw new RuleChangeError("configuration_conflict", "expected_rule_set_id");
+    await failedInsert(env.MAIL_CATALOG, current, next, principal, now);
   }
   let dispatch: Awaited<ReturnType<typeof observeRoutingDispatch>> | "unknown";
   try {
@@ -208,7 +292,8 @@ export async function changeRuleSet(
     rule_set_id: next.id,
     previous_rule_set_id: current.id,
     rolled_back_to: next.rolledBackTo,
-    configuration_sha256: parsed.configurationSha256,
+    // The router's hash, as list_routing_rules shows it.
+    configuration_sha256: parsed.router.configurationSha256,
     changed_by: principal.id,
     changed_at: new Date(now).toISOString(),
     rule_count: next.rules.length,

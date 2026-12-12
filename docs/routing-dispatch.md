@@ -300,11 +300,19 @@ change is a new rule set whose principal and time are kept.
   pass (`dispatch` in the result): with the same generation and destination it moves
   dispatch to the new set at once (`active`), or closes acceptance until no outbox row
   is `sending` (`draining`, finished by the next pass). It never calls the activation
-  route, so an operator's drain stays (`paused`). Mail already decided is not routed
-  again ([decided mail under a new revision](#decided-mail-under-a-new-revision)).
+  route, so an operator's drain stays (`paused`); a set with `enabled: false` closes
+  acceptance (`disabled`), fenced so that a pass holding an older disabled set cannot
+  close a newer enabled one. The rules are stored in evaluation order (priority, then
+  ID), and `configuration_sha256` in the result is the router's hash that
+  `list_routing_rules` shows. Moving `notify_received_after` earlier lets mail that is
+  still `held` or `waiting` be notified when it is routed again. Mail already decided is
+  not routed again
+  ([decided mail under a new revision](#decided-mail-under-a-new-revision)).
 - **Refused while uncertain.** A row that is `uncertain` waits for a manual receipt and
   would keep dispatch closed behind a new set, so every change is refused with
-  `dispatch_uncertain` while one exists. ADR 0020 allowed either this or a switch
+  `dispatch_uncertain` while one exists, checked again in the insert itself.
+  `update_routing_settings` with only `enabled: false` stays possible, since turning
+  dispatch off moves nothing. ADR 0020 allowed either this or a switch
   without the drain; this refusal was chosen because it leaves the drain logic as it
   is.
 - **Not yet.** The destination is not changed by a tool (a generation change keeps the
@@ -334,11 +342,16 @@ change is a new rule set whose principal and time are kept.
 | `configuration_conflict` | `expected_rule_set_id` is not the newest, or another write won the race |
 | `dispatch_uncertain` | An outbox row is `uncertain` |
 
-A committed change logs `event: "routing_rule_set_change"`, `operation`,
-`principal_id`, `rule_set_id`, `previous_rule_set_id` and `dispatch`; rule IDs,
-expressions and addresses are never logged. After `configuration_unavailable` or
-`configuration_conflict`, call `list_routing_rules` again: a set that already shows
-the change committed.
+A rollback keeps each rule's times when it equals the live one, and marks a rule it
+changes as changed now (and one it brings back as added now).
+
+A committed change logs `event: "routing_rule_set_change"`, `operation`, `principal_id`,
+`rule_set_id`, `previous_rule_set_id` and `dispatch`; rule IDs, expressions and
+addresses are never logged. When the insert fails, the tool reads the newest set again:
+if its own set is there (the error came after the commit) it carries on; otherwise it
+reports `configuration_conflict` (another set is newest), `dispatch_uncertain`, or
+`configuration_unavailable`, after which `list_routing_rules` shows whether the change
+committed.
 
 ### Owner manifest updates
 

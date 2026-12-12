@@ -660,7 +660,12 @@ async function observe(
   const current = seeded?.results[0];
   if (!current) throw new Error("Dispatch control unavailable");
   if (!a.enabled) {
-    await db.prepare("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1").run();
+    // Fenced on the revision: a pass that loaded an older disabled set must not close a
+    // newer one that is enabled.
+    await db
+      .prepare("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND revision<=?")
+      .bind(a.revision)
+      .run();
     return "paused";
   }
   if (staleAgainst(config, current)) return "stale";
@@ -732,7 +737,9 @@ export async function observeRoutingDispatch(
   const config = await loadDispatchConfiguration(env);
   if (!config) return "disabled";
   await bindDestinationIdentity(config, transportFor(env, snapshotRuntime(env, runtime)));
-  return observe(env.MAIL_CATALOG.withSession("first-primary"), config);
+  const state = await observe(env.MAIL_CATALOG.withSession("first-primary"), config);
+  // A disabled set closes acceptance; that is not an operator's pause.
+  return config.artifact.enabled ? state : "disabled";
 }
 
 export async function drainRoutingDispatch(database: D1Database): Promise<void> {

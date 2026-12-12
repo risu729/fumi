@@ -58,8 +58,8 @@ category and the owner plugin's ID, but no rule's expression and no policy text 
 2026-12-09 16:44 UTC). The MCP `read_email`, `batch_read_email` and `read_email_thread`
 tools return the same outcome as `routing_outcome` to any `mail:read` principal, service
 principals included (2026-12-11, with the owner's ask that the MCP read show what the
-mail page shows). The candidate rule change tools need `mail:routing:write` in addition
-to `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants only the
+mail page shows). The live rule change tools need `mail:routing:write` in addition to
+`mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants only the
 [SMS](sms.md) tools and the last SMS time in `get_profile`; no mail scope grants SMS,
 and `sms:read` grants no mail. `mail:state` adds `set_mail_state` to `mail:read`
 ([mail state](mail-state.md)); setting an SMS's state also needs `sms:read`. Deploy a

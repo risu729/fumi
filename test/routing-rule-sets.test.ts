@@ -14,7 +14,9 @@ import {
   drainRoutingDispatch,
   repairRoutingDispatch,
 } from "../src/routing-dispatch.ts";
-import { routingLabelSchema } from "../src/routing.ts";
+import { compileShadowRouter, routingLabelSchema } from "../src/routing.ts";
+import { RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
+import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
 import { listRoutingRules } from "../src/routing-rules.ts";
 import { changeRuleSet } from "../src/routing-rule-sets.ts";
 
@@ -87,6 +89,22 @@ async function control() {
   return env.MAIL_CATALOG.prepare(
     "SELECT revision,accepting,paused FROM routing_dispatch_control WHERE id=1",
   ).first<{ revision: number; accepting: number; paused: number }>();
+}
+/** One outbox row of rule set 3 in `state`. */
+function outbox(state: string) {
+  return env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,
+    generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,
+    request_sha256,grant_fields_json,state,created_at,updated_at)
+    VALUES (?,?,'action',3,1,?,1,?,'synthetic-target','{}','{}',?,'[]',?,1,1)`)
+    .bind(
+      crypto.randomUUID().replaceAll("-", "").padEnd(64, "0"),
+      "ingest/2026-12-12/synthetic/raw.eml",
+      "a".repeat(64),
+      "ingest/2026-12-12/synthetic/raw.eml.manifest",
+      "d".repeat(64),
+      state,
+    )
+    .run();
 }
 const call = (name: WriteTool, input: unknown, principal = operator) =>
   dispatchMailTool(name, input, env as never, principal, BASE);
@@ -237,7 +255,7 @@ describe("live rule set changes", () => {
       rule_set_id: 4,
       previous_rule_set_id: 3,
       rolled_back_to: null,
-      configuration_sha256: (await loadDispatchConfiguration(env))!.configurationSha256,
+      configuration_sha256: (await listRoutingRules(env)).active.configuration_sha256,
       changed_by: operator.id,
       changed_at: "2026-12-12T10:00:00.000Z",
       rule_count: 3,
@@ -377,7 +395,7 @@ describe("live rule set changes", () => {
     await seed();
     expect(
       await call("update_routing_settings", { expected_rule_set_id: 3, enabled: false }),
-    ).toMatchObject({ rule_set_id: 4, dispatch: "paused" });
+    ).toMatchObject({ rule_set_id: 4, dispatch: "disabled" });
     expect(await control()).toMatchObject({ accepting: 0 });
     expect(
       await call("update_routing_settings", { expected_rule_set_id: 4, enabled: true }),
@@ -385,22 +403,167 @@ describe("live rule set changes", () => {
     expect(await control()).toMatchObject({ revision: 5, accepting: 1 });
   });
 
+  it("keeps a newer enabled set open against a pass that loaded the older disabled one", async () => {
+    await seed();
+    await call("update_routing_settings", { expected_rule_set_id: 3, enabled: false });
+    const disabled = (await loadDispatchConfiguration(env))!;
+    expect(disabled.artifact.enabled).toBe(false);
+    await call("update_routing_settings", { expected_rule_set_id: 4, enabled: true });
+    expect(await control()).toMatchObject({ revision: 5, accepting: 1 });
+    // A pass holding rule set 4 observes late: the fenced disable leaves set 5 open.
+    await env.MAIL_CATALOG.withSession("first-primary")
+      .prepare("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND revision<=?")
+      .bind(disabled.artifact.revision)
+      .run();
+    expect(await control()).toMatchObject({ revision: 5, accepting: 1 });
+    expect((await repairRoutingDispatch(env, {})).status).not.toBe("draining");
+  });
+
+  it("stores rules in evaluation order and returns the router hash list shows", async () => {
+    await seed();
+    const result = (await call("propose_routing_rule", {
+      expected_rule_set_id: 3,
+      rule: { ...secretRule, priority: 1 },
+    })) as { configuration_sha256: string };
+    expect(await ruleIds()).toEqual(["synthetic-secret", "synthetic-alpha", "synthetic-beta"]);
+    const listed = await listRoutingRules(env);
+    expect(result.configuration_sha256).toBe(listed.active.configuration_sha256);
+    // Control and the loader agree on the stored set, so dispatch is active on it.
+    expect(listed.active.activated).toBe(true);
+    const moved = (await call("update_routing_rule", {
+      expected_rule_set_id: 4,
+      rule_id: "synthetic-beta",
+      rule: { priority: 0, match: 'subject.contains("beta")', outcome: "ignore" },
+    })) as { configuration_sha256: string };
+    expect(await ruleIds()).toEqual(["synthetic-beta", "synthetic-secret", "synthetic-alpha"]);
+    expect(moved.configuration_sha256).toBe(
+      (
+        await compileShadowRouter(
+          JSON.stringify({
+            schemaVersion: 1,
+            adoptions: [],
+            rules: (await listRoutingRules(env)).active.rules.map((rule) => ({
+              id: rule.id,
+              priority: rule.priority,
+              match: rule.match,
+              outcome: rule.outcome,
+              ...(rule.category === null ? {} : { category: rule.category }),
+              ...(rule.urgent === null ? {} : { urgent: rule.urgent }),
+            })),
+            fallback: "unresolved",
+          }),
+          [],
+        )
+      ).configurationSha256,
+    );
+    expect((await listRoutingRules(env)).active.activated).toBe(true);
+  });
+
+  it("marks the rules a rollback changes or brings back as changed now", async () => {
+    await seed();
+    const at = (hour: number) => Date.UTC(2026, 11, 12, hour);
+    await changeRuleSet(
+      env,
+      operator,
+      { operation: "retire", expectedRuleSetId: 3, ruleId: "synthetic-alpha" },
+      at(1),
+    );
+    await changeRuleSet(
+      env,
+      operator,
+      {
+        operation: "update",
+        expectedRuleSetId: 4,
+        ruleId: "synthetic-beta",
+        rule: { priority: 20, match: 'subject.contains("b")', outcome: "ignore" },
+      },
+      at(2),
+    );
+    await changeRuleSet(
+      env,
+      operator,
+      { operation: "rollback", expectedRuleSetId: 5, toRuleSetId: 3 },
+      at(3),
+    );
+    expect((await newest()).rules.map((rule) => [rule.id, rule.addedAt, rule.changedAt])).toEqual([
+      ["synthetic-alpha", at(3), at(3)],
+      ["synthetic-beta", null, at(3)],
+    ]);
+  });
+
+  it("reports draining while a notification is being sent, and moves at the next pass", async () => {
+    await seed();
+    await outbox("sending");
+    expect(
+      await call("propose_routing_rule", { expected_rule_set_id: 3, rule: secretRule }),
+    ).toMatchObject({ rule_set_id: 4, dispatch: "draining" });
+    expect(await control()).toMatchObject({ revision: 3, accepting: 0 });
+    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET state='handled'").run();
+    await repairRoutingDispatch(env, {});
+    expect(await control()).toMatchObject({ revision: 4, accepting: 1 });
+  });
+
+  it("still turns dispatch off while a notification is uncertain", async () => {
+    await seed();
+    await outbox("uncertain");
+    expect(
+      await rejected(
+        call("update_routing_settings", {
+          expected_rule_set_id: 3,
+          enabled: false,
+          fallback: "ignore",
+        }),
+      ),
+    ).toMatchObject({ code: "dispatch_uncertain" });
+    expect(
+      await call("update_routing_settings", { expected_rule_set_id: 3, enabled: false }),
+    ).toMatchObject({ rule_set_id: 4, dispatch: "disabled" });
+    expect(await control()).toMatchObject({ accepting: 0 });
+  });
+
   it("refuses while a notification is uncertain, writing nothing", async () => {
     await seed();
-    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,
-      generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,
-      request_sha256,grant_fields_json,state,created_at,updated_at)
-      VALUES (?,?,'action',3,1,?,1,?,'synthetic-target','{}','{}',?,'[]','uncertain',1,1)`)
-      .bind(
-        "e".repeat(64),
-        "ingest/2026-12-12/synthetic/raw.eml",
-        "a".repeat(64),
-        "ingest/2026-12-12/synthetic/raw.eml.manifest",
-        "d".repeat(64),
-      )
-      .run();
+    await outbox("uncertain");
     expect(
       await rejected(call("propose_routing_rule", { expected_rule_set_id: 3, rule: secretRule })),
+    ).toMatchObject({ code: "dispatch_uncertain" });
+    expect(await setCount()).toBe(1);
+  });
+
+  it("refuses a row that turns uncertain between the check and the insert", async () => {
+    await seed();
+    let batches = 0;
+    const catalog = new Proxy(env.MAIL_CATALOG, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target) as unknown;
+        if (property !== "withSession")
+          return typeof value === "function" ? value.bind(target) : value;
+        return (constraint?: string) => {
+          const session = target.withSession(constraint as never);
+          return new Proxy(session, {
+            get(inner, key) {
+              const member = Reflect.get(inner, key, inner) as unknown;
+              if (key !== "batch")
+                return typeof member === "function" ? member.bind(inner) : member;
+              return async (statements: D1PreparedStatement[]) => {
+                // The first batch reads the rule set; the second is the insert.
+                batches += 1;
+                if (batches === 2) await outbox("uncertain");
+                return inner.batch(statements);
+              };
+            },
+          });
+        };
+      },
+    });
+    expect(
+      await rejected(
+        changeRuleSet({ ...env, MAIL_CATALOG: catalog }, operator, {
+          operation: "propose",
+          expectedRuleSetId: 3,
+          rule: secretRule as never,
+        }),
+      ),
     ).toMatchObject({ code: "dispatch_uncertain" });
     expect(await setCount()).toBe(1);
   });
@@ -502,6 +665,10 @@ describe("live rule set change validation", () => {
     for (const [input, path] of [
       [{ expected_rule_set_id: 3, fallback: "forward" }, "fallback"],
       [{ expected_rule_set_id: 3, notify_received_after: "2026-12-01" }, "notify_received_after"],
+      [
+        { expected_rule_set_id: 3, notify_received_after: "2026-02-30T00:00:00.000Z" },
+        "notify_received_after",
+      ],
       [{ expected_rule_set_id: 0, enabled: true }, "expected_rule_set_id"],
     ] as const) {
       // oxlint-disable-next-line no-await-in-loop -- Each input is checked independently.
@@ -769,5 +936,98 @@ describe("live rule set change boundaries", () => {
     await repairRoutingDispatch(env, {});
     expect(await setCount()).toBe(1);
     expect(await ruleIds()).toEqual(["synthetic-alpha", "synthetic-beta"]);
+  });
+});
+
+describe("candidate history in list_routing_rules", () => {
+  // The candidate and its records stay until they are removed; only the manifest pass
+  // writes them now.
+  async function candidateWithRecord() {
+    const configJson = JSON.stringify(baseConfig);
+    const artifact = JSON.stringify({ schemaVersion: 1, configJson, manifests: [] });
+    const sha256 = (await compileShadowRouter(configJson, [])).configurationSha256;
+    const revisionId = "00000000-0000-4000-8000-000000000042";
+    await env.MAIL_ARCHIVE.put(
+      `${RULE_REVISION_PREFIX}${revisionId}.json`,
+      JSON.stringify({
+        schemaVersion: 1,
+        revisionId,
+        previousRevisionId: null,
+        previousConfigurationSha256: "0".repeat(64),
+        configurationSha256: sha256,
+        operation: "manifest",
+        ruleId: "synthetic-owner",
+        principalId: "system:owner-manifest",
+        createdAt: "2026-12-12T01:00:00.000Z",
+        ruleTimes: [
+          {
+            id: "synthetic-alpha",
+            addedAt: "2026-12-01T00:00:00.000Z",
+            changedAt: "2026-12-02T00:00:00.000Z",
+          },
+          { id: "synthetic-beta", addedAt: null, changedAt: null },
+        ],
+        artifactJson: artifact,
+      }),
+    );
+    await env.MAIL_ARCHIVE.put(ROUTING_CONFIG_KEY, artifact, {
+      customMetadata: { revision_id: revisionId, configuration_sha256: sha256 },
+    });
+    return revisionId;
+  }
+  afterEach(async () => {
+    const records = await env.MAIL_ARCHIVE.list({ prefix: RULE_REVISION_PREFIX });
+    await env.MAIL_ARCHIVE.delete([ROUTING_CONFIG_KEY, ...records.objects.map((o) => o.key)]);
+  });
+
+  it("reports the record behind the candidate and its rule times", async () => {
+    const revisionId = await candidateWithRecord();
+    const listed = await listRoutingRules(env);
+    expect(listed.history).toMatchObject({
+      available: true,
+      revision_id: revisionId,
+      operation: "manifest",
+      changed_by: "system:owner-manifest",
+    });
+    expect(listed.candidate.rules.map((rule) => [rule.id, rule.added_at, rule.changed_at])).toEqual(
+      [
+        ["synthetic-alpha", "2026-12-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z"],
+        ["synthetic-beta", null, null],
+      ],
+    );
+  });
+
+  it("fails closed when the named record cannot be read", async () => {
+    await candidateWithRecord();
+    const flaky = {
+      ...env,
+      MAIL_ARCHIVE: new Proxy(env.MAIL_ARCHIVE, {
+        get(target, property) {
+          if (property === "get")
+            return async (key: string) => {
+              if (key.startsWith(RULE_REVISION_PREFIX)) throw new Error("synthetic R2 outage");
+              return target.get(key);
+            };
+          const value = Reflect.get(target, property) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    };
+    expect((await listRoutingRules(flaky)).candidate.status).toBe("unavailable");
+  });
+
+  it("reports no history once the candidate is replaced outside fumi", async () => {
+    await candidateWithRecord();
+    await env.MAIL_ARCHIVE.put(
+      ROUTING_CONFIG_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        configJson: JSON.stringify({ ...baseConfig, fallback: "review" }),
+        manifests: [],
+      }),
+    );
+    const listed = await listRoutingRules(env);
+    expect(listed.history).toMatchObject({ available: false, revision_id: null });
+    expect(listed.candidate.rules.every((rule) => rule.added_at === null)).toBe(true);
   });
 });

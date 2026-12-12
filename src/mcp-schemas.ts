@@ -206,7 +206,8 @@ export const toolSchemas = {
     expected_rule_set_id: ruleSetId,
     enabled: v.optional(v.boolean()),
     fallback: v.optional(routingFallbackSchema),
-    // A UTC instant in toISOString form, the form of received_at.
+    // A UTC instant in toISOString form, the form of received_at; the writer also checks
+    // that it is a real date.
     notify_received_after: v.optional(
       v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
     ),
