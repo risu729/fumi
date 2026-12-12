@@ -943,8 +943,12 @@ the page's own HTML.
   shares fumi's origin so the page can fit its height to the mail (on load and whenever
   the mail's body changes size), up to 20,000 px, past which the frame scrolls. The
   height is set by script, because the page's policy refuses inline `style` attributes
-  in its HTML. In the dark colour scheme the page's script recolours the frame's
-  document as mail apps do (owner, 2026-12-11 15:10 UTC: "htmlを先でいいか、
+  in its HTML. The frame is inset by 20 px on each side, as the text is, so the mail is
+  no wider than the text and its lines start under the subject (owner, 2026-12-12
+  03:29 UTC: "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して",
+  HTML spans the full width; limit it as the text is). In the dark colour scheme the
+  page's script recolours the frame's document as mail apps do (owner, 2026-12-11
+  15:10 UTC: "htmlを先でいいか、
   でも背景の色をテーマに揃えたい", HTML first, but the background should follow the
   theme; `web/mail-dark.ts`). It reads each element's colours as the browser computed
   them for the mail as written, all before writing any, then sets with `!important`:
