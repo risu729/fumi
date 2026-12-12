@@ -12,8 +12,8 @@ optional OCR and model classification have separately configured pipelines. See
 [agent mail](agent-mail.md) for outbound sending and delivery evidence. After routing,
 a live mail received in the last 30 minutes has its remote images fetched into R2
 (`plan-remote-images-v1`, then `fetch-remote-images-v1-<n>` per 8 images; see
-[web client: images fetched at receipt](web-client.md#mail-html)); nothing repairs
-these steps.
+[web client: images fetched at receipt](web-client.md#mail-html)), last of its steps
+and only once routing stores the spam boolean; nothing repairs these steps.
 
 ## Ownership and identity
 

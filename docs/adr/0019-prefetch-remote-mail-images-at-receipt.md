@@ -16,7 +16,8 @@ and are not confirmed by the owner. Implemented on 2026-12-12: decision 1 in
 [fumi#428](https://github.com/risu729/fumi/pull/428), decision 5's hold and button in
 [fumi#430](https://github.com/risu729/fumi/pull/430), decisions 2-4 in the change that
 added `src/mail-image-prefetch.ts`; the predicate answers true until routing stores the
-spam boolean. Amends
+spam boolean, and nothing is fetched at receipt until then (amendment of 2026-12-12
+below). Amends
 [ADR 0016](0016-remote-mail-images-through-fumi.md).
 
 Date: 2026-12-12
@@ -111,3 +112,16 @@ Date: 2026-12-12
   of the addresses must be rebuilt whenever the cleaner changes.
 - **Gating on DMARC pass instead of the spam boolean**: much wanted mail lacks DMARC;
   left open as a further narrowing.
+
+## Amendment 2026-12-12 (agents, not confirmed by the owner)
+
+- Until routing stores the spam boolean, decision 2 fetches nothing: the receipt side
+  asks its own predicate (`mayFetchAtReceipt`), which fails closed while the boolean
+  does not exist, because the owner's words for decision 5 forbid opening spam's images
+  and an always-true predicate would fetch every live mail, spam included, at receipt
+  (found in review). The page and the image route keep loading images at opening as
+  ADR 0016 does until then.
+- Stored images are kept under the mail's original
+  (`mail-images/<raw key>/<image key>`), not its id: the receipt workflow knows the
+  original's key, and it is unique per mail. Stored bytes that no longer pass as an
+  image are answered with 502, not fetched again.

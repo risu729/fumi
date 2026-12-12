@@ -213,8 +213,11 @@ async function mailImage(
   const receipt = await receiptImage(env, rawKey, key);
   if (receipt.kind === "stored") {
     const stored = storedImageResponse(receipt.bytes, request.method === "HEAD");
-    if (stored) return stored;
-  } else if (receipt.kind === "failed") throw new HttpError(502, "image_unavailable");
+    // Stored bytes that no longer pass as an image are not fetched again either.
+    if (stored === null) throw new HttpError(502, "image_unavailable");
+    return stored;
+  }
+  if (receipt.kind === "failed") throw new HttpError(502, "image_unavailable");
   return remoteImageResponse(address, request.method === "HEAD");
 }
 

@@ -13,7 +13,7 @@ import { cleanMailHtml } from "./mail-html.ts";
 import { fetchRemoteImage, type MailImageOptions } from "./mail-image.ts";
 import { CURRENT_EXTRACTION_SQL, MAIL_PAGE_LIMITS, type MailReadEnvironment } from "./mail-read.ts";
 import { objectPrefix } from "./object-prefix.ts";
-import { mayLoadRemoteImages } from "./remote-image-gate.ts";
+import { mayFetchAtReceipt } from "./remote-image-gate.ts";
 
 export const IMAGE_PREFETCH = {
   /** Fetched only this soon after receipt; later runs of the Workflow fetch nothing. */
@@ -69,6 +69,17 @@ async function cleanedImages(
   }
 }
 
+/** Why a mail is not fetched now: received too long ago, or it may not load by itself. */
+async function receiptRefusal(
+  env: MailReadEnvironment,
+  source: Source,
+  now: number,
+): Promise<"late" | "held" | null> {
+  const received = Date.parse(source.received_at ?? "");
+  if (!Number.isFinite(received) || now - received > IMAGE_PREFETCH.maxAgeMs) return "late";
+  return (await mayFetchAtReceipt(env, `mail_${source.external_id}`)) ? null : "held";
+}
+
 async function recordedKeys(env: MailReadEnvironment, rawKey: string): Promise<Set<string>> {
   const rows = await env.MAIL_CATALOG.prepare(
     "SELECT image_key FROM mail_remote_images WHERE raw_key=?",
@@ -90,11 +101,8 @@ export async function planImagePrefetch(
 ): Promise<{ status: string; keys: string[] }> {
   const source = await liveSource(env, rawKey);
   if (!source) return { status: "skipped", keys: [] };
-  const received = Date.parse(source.received_at ?? "");
-  if (!Number.isFinite(received) || now - received > IMAGE_PREFETCH.maxAgeMs)
-    return { status: "late", keys: [] };
-  if (!(await mayLoadRemoteImages(env, `mail_${source.external_id}`)))
-    return { status: "held", keys: [] };
+  const refusal = await receiptRefusal(env, source, now);
+  if (refusal) return { status: refusal, keys: [] };
   const images = await cleanedImages(env, source);
   if (!images || images.size === 0) return { status: "none", keys: [] };
   const recorded = await recordedKeys(env, rawKey);
@@ -115,8 +123,11 @@ export async function prefetchImages(
   const now = options.now ?? Date.now;
   const counts = { stored: 0, failed: 0, skipped: 0 };
   const source = await liveSource(env, rawKey);
-  const images = source ? await cleanedImages(env, source) : null;
-  if (!source || !images) return { ...counts, skipped: keys.length };
+  // Checked again for each batch: a resumed or retried instance may run past the window.
+  if (!source || (await receiptRefusal(env, source, now())))
+    return { ...counts, skipped: keys.length };
+  const images = await cleanedImages(env, source);
+  if (!images) return { ...counts, skipped: keys.length };
   const recorded = await recordedKeys(env, rawKey);
   const total = await env.MAIL_CATALOG.prepare(
     "SELECT COALESCE(SUM(size),0) AS bytes FROM mail_remote_images WHERE raw_key=? AND outcome='stored'",

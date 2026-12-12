@@ -12,7 +12,8 @@ import {
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
 
 const gate = vi.hoisted(() => ({ load: true }));
-vi.mock("../src/remote-image-gate.ts", () => ({ mayLoadRemoteImages: async () => gate.load }));
+// The real receipt gate stays closed until routing stores the spam boolean.
+vi.mock("../src/remote-image-gate.ts", () => ({ mayFetchAtReceipt: async () => gate.load }));
 
 const settings = { ...env, API_ORIGIN: "https://mail.example.invalid" };
 const received = Date.parse("2026-12-11T03:00:00.000Z");
@@ -98,14 +99,33 @@ describe("remote images fetched at receipt (ADR 0019)", () => {
     const { asked, fetch } = sender((url) =>
       url.endsWith("/b.png") ? new Response(null, { status: 404 }) : new Response(png()),
     );
-    expect(await prefetchImages(settings, rawKey, [a!, b!], { fetch, now: () => 1 })).toEqual({
+    expect(
+      await prefetchImages(settings, rawKey, [a!, b!], { fetch, now: () => received + 1 }),
+    ).toEqual({
       stored: 1,
       failed: 1,
       skipped: 0,
     });
+    // A batch that runs past the window, or for a held mail, fetches nothing.
+    expect(
+      await prefetchImages(settings, rawKey, [c!], {
+        fetch,
+        now: () => received + IMAGE_PREFETCH.maxAgeMs + 1,
+      }),
+    ).toEqual({ stored: 0, failed: 0, skipped: 1 });
+    gate.load = false;
+    expect(await prefetchImages(settings, rawKey, [c!], { fetch, now: () => received })).toEqual({
+      stored: 0,
+      failed: 0,
+      skipped: 1,
+    });
+    gate.load = true;
     // A retried step skips what is recorded; a key the mail does not name is skipped.
     expect(
-      await prefetchImages(settings, rawKey, [a!, b!, "f".repeat(32)], { fetch, now: () => 2 }),
+      await prefetchImages(settings, rawKey, [a!, b!, "f".repeat(32)], {
+        fetch,
+        now: () => received + 2,
+      }),
     ).toEqual({ stored: 0, failed: 0, skipped: 3 });
     expect(asked).toEqual([address("a"), address("b")]);
     const rows = await env.MAIL_CATALOG.prepare(
@@ -129,7 +149,7 @@ describe("remote images fetched at receipt (ADR 0019)", () => {
     await mail(names);
     const keys = await Promise.all(names.map((name) => imageKey(address(name))));
     const { fetch } = sender(() => new Response(png(MAIL_IMAGE_LIMITS.maxBytes - 16)));
-    const counts = await prefetchImages(settings, rawKey, keys, { fetch });
+    const counts = await prefetchImages(settings, rawKey, keys, { fetch, now: () => received });
     const fit = Math.floor(IMAGE_PREFETCH.mailBytes / (MAIL_IMAGE_LIMITS.maxBytes - 16));
     expect(counts).toEqual({ stored: fit, failed: names.length - fit, skipped: 0 });
     const capped = await env.MAIL_CATALOG.prepare(
