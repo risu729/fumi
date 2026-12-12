@@ -228,6 +228,18 @@ export function webPush(
     },
     save: async (subscription) =>
       allowed ? save(env, principal, subscription, now) : { saved: false, reason: "not_allowed" },
+    registered: async (endpoint) => {
+      // Not allowed or not set up: nothing to repair, so the page does not subscribe.
+      if (!allowed || !vapidKeys(env)) return true;
+      const stored = typeof endpoint === "string" ? pushEndpoint(endpoint) : null;
+      if (!stored) return true;
+      const row = await env.MAIL_CATALOG.prepare(
+        "SELECT 1 FROM web_push_subscriptions WHERE endpoint = ? AND principal_id = ?",
+      )
+        .bind(stored, principal.id)
+        .first();
+      return row !== null;
+    },
     sendTest: async () =>
       allowed
         ? pushToPrincipal(

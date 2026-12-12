@@ -14,6 +14,9 @@ export interface PushSubscriptionInput {
 export interface WebPush {
   state(): Promise<PushState>;
   save(subscription: PushSubscriptionInput): Promise<PushSaveResult>;
+  /** Whether this browser's endpoint is still stored for the principal: false once the
+   * push service answered 404 or 410 for it, so the page subscribes again. */
+  registered(endpoint: string): Promise<boolean>;
   /** Sends one test notification to each device and counts what the push service accepted. */
   sendTest(): Promise<{ devices: number; accepted: number }>;
 }

@@ -156,6 +156,23 @@ describe("web push", () => {
     expect(await webPush(configured, owner).state()).toMatchObject({ devices: 1 });
   });
 
+  it("tells the page whether its subscription is still stored, so it subscribes again", async () => {
+    const { subscription } = await device("synthetic-kept");
+    await webPush(configured, owner).save(subscription);
+    expect(await webPush(configured, owner).registered(subscription.endpoint)).toBe(true);
+    // Deleted after a 404 or 410, never stored, or stored for another principal: false.
+    const missing = (await device("synthetic-missing")).subscription.endpoint;
+    expect(await webPush(configured, owner).registered(missing)).toBe(false);
+    expect(await webPush(configured, other).registered(subscription.endpoint)).toBe(false);
+    // Nothing to repair: not allowed, not set up, or not an endpoint fumi would store.
+    const limited: MailPrincipal = { id: owner.id, scopes: ["mail:events"], fromAddresses: [] };
+    expect(await webPush(configured, limited).registered(missing)).toBe(true);
+    expect(await webPush(unconfigured, owner).registered(missing)).toBe(true);
+    expect(await webPush(configured, owner).registered("https://push.example.invalid/x")).toBe(
+      true,
+    );
+  });
+
   it("reports the section as unavailable when the device count cannot be read", async () => {
     const failing = {
       ...configured,
