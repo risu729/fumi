@@ -494,7 +494,12 @@ const routingOutputs = {
       default_matches: count,
       not_evaluated: v.array(
         v.strictObject({
-          reason: v.picklist(["extraction_pending", "extraction_blocked", "invalid_metadata"]),
+          reason: v.picklist([
+            "extraction_pending",
+            "extraction_blocked",
+            "invalid_metadata",
+            "evaluation_error",
+          ]),
           count,
         }),
       ),

@@ -186,10 +186,12 @@ window (`email_routing`, `notify_events = 1`, raw object present), as dispatch w
 that mail: `from`, `to`, `subject` and attachment presence from the current `mime-v1`
 extraction, bounded the same way. A rule never applied to that mail, such as one just
 added or one of an older rule set, is counted as well. Historical and imported mail is
-never counted, nor SMS. Matched times are the messages' `received_at`. A message with
-no rule match counts as `default_matches`. Mail without a complete current extraction is
-listed under `not_evaluated` as `extraction_pending` or `extraction_blocked`, and stored
-metadata the router refuses as `invalid_metadata`. Classifier outcomes come from
+never counted, nor SMS. Matched times are the messages' `received_at`. A message with no
+rule match counts as `default_matches`. Under `not_evaluated`, `extraction_blocked`
+counts mail whose extraction is blocked (dispatch notifies it as a failure, never by a
+rule), `extraction_pending` mail with no complete extraction of its current bytes yet,
+and `invalid_metadata` or `evaluation_error` stored metadata the router refuses
+(dispatch holds such mail). Classifier outcomes come from
 `routing_classifications.result_json`, grouped by state, outcome, category and evidence
 code, one row per message and policy. Dispatch states come from `routing_dispatch_jobs`
 and the outbox lanes.
@@ -207,7 +209,8 @@ UTC day the index orders rows by ID, not by time. When `truncated` is true, the 
 cover only the scanned rows, `oldest_scanned_received_at` says how far they reach (rows
 of that oldest day may be left out), and `unmatched_covers_window` is `false`: an
 unmatched rule then had no match among the scanned mail, not necessarily in the whole
-window. A test checks `EXPLAIN QUERY PLAN` for every scan.
+window. It is also `false` while any mail counts as `extraction_pending`, since that
+mail may match a rule once extracted. A test checks `EXPLAIN QUERY PLAN` for every scan.
 
 Explanation. Since migration 0035 (2026-12-11) dispatch stores the rule that decided a
 source: on the job for an outcome without a notification, on the `action` lane for one

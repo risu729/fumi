@@ -315,6 +315,8 @@ describe("list_routing_rules", () => {
       configuration_sha256: await routerHash(config),
     });
     expect(older.rule_set.rules[0]).toMatchObject({ id: "synthetic-alpha", label: "Alpha notice" });
+    // The newest set named by its id is the same set as without one.
+    expect((await listRoutingRules(env, 4)).rule_set).toMatchObject({ id: 4, activated: true });
     const missing = await listRoutingRules(env, 9);
     expect(v.is(toolOutputSchemas.list_routing_rules, missing)).toBe(true);
     expect(missing.rule_set).toMatchObject({ status: "not_found", id: null, rules: [] });
@@ -478,6 +480,48 @@ describe("routing_rule_usage", () => {
       unmatched_covers_window: false,
     });
     expect(report.evaluation.rules.map((rule) => rule.matches)).toEqual([1, 1, 0]);
+  });
+
+  it("does not claim the window is covered while mail waits for its extraction", async () => {
+    await configure();
+    await source(day(0), "alpha");
+    const waiting = await source(day(1), "beta waiting");
+    const replaced = await source(day(1), "beta replaced");
+    const blocked = await source(day(2), "beta blocked");
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(waiting.rawKey),
+      // New bytes under the same key: the old extraction no longer describes the mail.
+      env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_sha256=? WHERE raw_key=?").bind(
+        "e".repeat(64),
+        replaced.rawKey,
+      ),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE mail_extractions SET status='blocked',failure_code='input_too_large' WHERE raw_key=?",
+      ).bind(blocked.rawKey),
+    ]);
+    const lagging = await usage();
+    expect(v.is(toolOutputSchemas.routing_rule_usage, lagging)).toBe(true);
+    expect(lagging.evaluation).toMatchObject({
+      scanned: 4,
+      truncated: false,
+      not_evaluated: [
+        { reason: "extraction_pending", count: 2 },
+        { reason: "extraction_blocked", count: 1 },
+      ],
+      unmatched_covers_window: false,
+    });
+    // The mail that matches synthetic-beta is not extracted yet.
+    expect(lagging.evaluation.unmatched_rule_ids).toContain("synthetic-beta");
+    // Blocked mail cannot match a rule (dispatch notifies it as a failure), so it does not
+    // hold coverage back.
+    await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources WHERE raw_key IN (?,?)")
+      .bind(waiting.rawKey, replaced.rawKey)
+      .run();
+    expect((await usage()).evaluation).toMatchObject({
+      scanned: 2,
+      unmatched_covers_window: true,
+      unmatched_rule_ids: ["synthetic-beta", "synthetic-stale"],
+    });
   });
 
   it("evaluates the requested rule set, newest or older, on the same mail", async () => {

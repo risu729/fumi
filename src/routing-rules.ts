@@ -61,9 +61,9 @@ export interface RuleSet {
    * accepts its revision and digest. null when it could not be read. */
   activated: boolean | null;
 }
-const empty = (status: RuleSet["status"], stored: StoredRuleSet | null = null): RuleSet => ({
+const empty = (status: RuleSet["status"]): RuleSet => ({
   status,
-  stored,
+  stored: null,
   configurationSha256: null,
   config: null,
   adoptions: [],
@@ -85,11 +85,8 @@ export async function loadRuleSet(env: RoutingRulesEnvironment, id?: number): Pr
         throw new DispatchConfigurationUnavailableError();
       }
       if (!stored) return empty("not_found");
-      try {
-        loaded = { ...(await parseDispatchArtifact(artifactJson(stored))), stored };
-      } catch {
-        return empty("unreadable", stored);
-      }
+      // Invalid rows read as unreadable, without any of their fields, as for the newest.
+      loaded = { ...(await parseDispatchArtifact(artifactJson(stored))), stored };
     }
   } catch (error) {
     return empty(
@@ -250,11 +247,12 @@ function counter<K>(key: (value: K) => string) {
  * with raw_key, so the newest receipt days come first without a sort. The row cap
  * bounds what is returned. Exported for the query-plan test. */
 export const USAGE_SQL = {
-  // Live sources of the window with their current extraction, if any. Unary + keeps the
-  // planner on the raw_key range, not the primary key's source_kind.
-  sources: `SELECT s.raw_key,s.external_id,s.received_at,e.status,e.metadata_json,e.attachment_count
+  // Live sources of the window with their `mime-v1` extraction, if any. Unary + keeps
+  // the planner on the raw_key range, not the primary key's source_kind.
+  sources: `SELECT s.raw_key,s.external_id,s.received_at,e.status,e.metadata_json,e.attachment_count,
+    e.raw_sha256 IS s.raw_sha256 AS current
     FROM archive_sources s LEFT JOIN mail_extractions e
-    ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1' AND e.raw_sha256=s.raw_sha256
+    ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
     WHERE s.raw_key>=? AND s.raw_key<? AND +s.source_kind='email_routing' AND s.notify_events=1
     AND s.raw_state='present'
     ORDER BY s.raw_key DESC LIMIT ?`,
@@ -294,6 +292,7 @@ export async function routingRuleUsage(
             status: string | null;
             metadata_json: string | null;
             attachment_count: number | null;
+            current: number;
           }>()
           .then((rows) => rows.results),
     db
@@ -321,6 +320,8 @@ export async function routingRuleUsage(
     ]),
   );
   let defaultMatches = 0;
+  // Mail still waiting for its extraction, which a rule may match once it is done.
+  let pending = 0;
   let oldest: string | null = null;
   const notEvaluated = counter<{ reason: string }>((value) => value.reason);
   const plugins = counter<{ plugin_id: string; mode: string }>((value) =>
@@ -329,10 +330,20 @@ export async function routingRuleUsage(
   for (const row of scanned) {
     const time = receivedAt(row.received_at, row.raw_key);
     if (oldest === null || time < oldest) oldest = time;
-    if (row.status !== "complete" || row.metadata_json === null || row.attachment_count === null) {
-      notEvaluated.add({
-        reason: row.status === "blocked" ? "extraction_blocked" : "extraction_pending",
-      });
+    // A blocked extraction is routed by dispatch as a failure, never by a rule. An
+    // extraction of other bytes than the catalog's waits for the new one, as dispatch does.
+    if (row.status === "blocked") {
+      notEvaluated.add({ reason: "extraction_blocked" });
+      continue;
+    }
+    if (
+      row.status !== "complete" ||
+      row.current !== 1 ||
+      row.metadata_json === null ||
+      row.attachment_count === null
+    ) {
+      pending++;
+      notEvaluated.add({ reason: "extraction_pending" });
       continue;
     }
     const metadata = routingMetadata({
@@ -341,7 +352,9 @@ export async function routingRuleUsage(
     });
     const decision = metadata ? set.router!.evaluate(metadata, "live") : null;
     if (!decision || decision.status !== "shadow") {
-      notEvaluated.add({ reason: "invalid_metadata" });
+      notEvaluated.add({
+        reason: decision?.status === "evaluation_error" ? "evaluation_error" : "invalid_metadata",
+      });
       continue;
     }
     for (const candidate of decision.candidates)
@@ -411,11 +424,12 @@ export async function routingRuleUsage(
       default_matches: defaultMatches,
       not_evaluated: notEvaluated.list(),
       rules: ruleUsage,
-      // "No match" covers the window only when no source was cut by the row cap.
+      // "No match" covers the window only when no source was cut by the row cap and none
+      // waits for its extraction. Blocked or invalid mail cannot match a rule.
       unmatched_rule_ids: ruleUsage
         .filter((rule) => rule.matches === 0)
         .map((rule) => rule.rule_id),
-      unmatched_covers_window: set.router !== null && !truncated,
+      unmatched_covers_window: set.router !== null && !truncated && pending === 0,
       plugin_candidates: plugins.list(),
     },
     classifier: {
@@ -475,11 +489,16 @@ interface JobEvidence {
 
 /** `explain_routing`: stored evidence for one message, newest first. */
 export async function explainRouting(env: RoutingRulesEnvironment, messageId: string) {
-  return (await routingEvidence(env, messageId)).explanation;
+  return explanation(env, messageId);
 }
 
 /** `explain_routing`'s answer and the newest rule set, for the mail page. */
 export async function routingEvidence(env: RoutingRulesEnvironment, messageId: string) {
+  const [answer, ruleSet] = await Promise.all([explanation(env, messageId), loadRuleSet(env)]);
+  return { explanation: answer, ruleSet };
+}
+
+async function explanation(env: RoutingRulesEnvironment, messageId: string) {
   const db = env.MAIL_CATALOG;
   // The same lookup and conflict rule as read_email.
   const sources = (
@@ -499,8 +518,7 @@ export async function routingEvidence(env: RoutingRulesEnvironment, messageId: s
   if (sources.length > 1) throw new MailReadError("message_conflict");
   const source = sources[0]!;
   const limit = ROUTING_USAGE_LIMITS.explainRows;
-  const [ruleSet, job, offerRows, classificationRows] = await Promise.all([
-    loadRuleSet(env),
+  const [job, offerRows, classificationRows] = await Promise.all([
     db
       .prepare(`SELECT state,failure_code,rule_id,revision,updated_at
         FROM routing_dispatch_jobs WHERE raw_key=?`)
@@ -590,7 +608,7 @@ export async function routingEvidence(env: RoutingRulesEnvironment, messageId: s
       }
     : null;
 
-  const explanation = {
+  return {
     message_id: `mail_${source.external_id}`,
     received_at: source.received_at,
     provenance:
@@ -603,7 +621,6 @@ export async function routingEvidence(env: RoutingRulesEnvironment, messageId: s
     classifications_truncated: classificationRows.length > limit,
     rule_id_note: RULE_ID_NOTE,
   };
-  return { explanation, ruleSet };
 }
 
 /** Exported for the MCP tool's description. */
