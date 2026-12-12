@@ -4,22 +4,15 @@ import {
   loadShadowConfiguration,
   parseShadowArtifact,
   ROUTING_CONFIG_KEY,
-  ShadowConfigurationUnavailableError,
 } from "./routing-shadow-runtime.ts";
 import { readDispatchBytes } from "./plugin-offer.ts";
-import type { MailPrincipal } from "./principal.ts";
 
 /**
- * Rule changes over MCP write only the candidate: the shadow artifact
- * `config/routing-shadow-v1.json`, which produces shadow decisions and never
- * dispatches. Activation reads the separate dispatch artifact and stays an
- * administrator action outside MCP.
- *
- * Every change is a full new artifact, checked by the same validator as the
- * scheduled reader (`parseShadowArtifact`), and committed with an R2 conditional
- * write on the etag that was read. Each committed change also writes an immutable
- * revision record; the candidate's custom metadata names the record. Errors are
- * fixed codes with a key path. Rule text is never logged.
+ * The candidate (shadow) configuration `config/routing-shadow-v1.json` and its revision
+ * records. Since ADR 0020 the MCP rule tools write the live rule set in D1
+ * (`routing-rule-sets.ts`); only the owner manifest pass still pins manifests here, until
+ * the candidate is removed. The rule checks and error codes are shared with the live
+ * writer. Errors are fixed codes with a key path. Rule text is never logged.
  */
 export const RULE_REVISION_PREFIX = "config/routing-shadow-revisions/";
 const ARTIFACT_BYTES = 256 * 1024;
@@ -68,7 +61,10 @@ export type RuleChangeCode =
   | "rule_unchanged"
   | "rule_limit_exceeded"
   | "rule_match_invalid"
-  | "rule_category_not_allowed";
+  | "rule_category_not_allowed"
+  | "rule_set_not_found"
+  | "configuration_unchanged"
+  | "dispatch_uncertain";
 
 /** A fixed code and the key path of the input it concerns, never a value. */
 export class RuleChangeError extends Error {
@@ -80,12 +76,6 @@ export class RuleChangeError extends Error {
     this.path = path;
   }
 }
-
-type RuleFields = Omit<RoutingRule, "id">;
-export type RuleChange =
-  | { operation: "propose"; expectedSha256: string; rule: RoutingRule }
-  | { operation: "update"; expectedSha256: string; ruleId: string; rule: RuleFields }
-  | { operation: "retire"; expectedSha256: string; ruleId: string };
 
 /** Read the committed revision record the candidate names. No named record, an
  * absent object, or a record that is invalid or describes another revision or
@@ -126,7 +116,7 @@ export async function readRuleRevision(
   return parsed.output;
 }
 
-function normalized(rule: RoutingRule): RoutingRule {
+export function normalized(rule: RoutingRule): RoutingRule {
   return {
     id: rule.id,
     priority: rule.priority,
@@ -138,7 +128,7 @@ function normalized(rule: RoutingRule): RoutingRule {
   };
 }
 
-function checkRule(rule: RoutingRule) {
+export function checkRule(rule: RoutingRule) {
   if (rule.outcome !== "review") {
     if (rule.category !== undefined)
       throw new RuleChangeError("rule_category_not_allowed", "rule.category");
@@ -147,115 +137,6 @@ function checkRule(rule: RoutingRule) {
   }
   if (!isValidRoutingRuleMatch(rule.match))
     throw new RuleChangeError("rule_match_invalid", "rule.match");
-}
-
-/** Apply one change to the candidate rule set. Activation is not reachable here. */
-export async function changeRoutingRule(
-  env: { MAIL_ARCHIVE: R2Bucket },
-  principal: MailPrincipal,
-  change: RuleChange,
-  now = new Date(),
-) {
-  const bucket = env.MAIL_ARCHIVE;
-  let loaded;
-  try {
-    loaded = await loadShadowConfiguration(bucket);
-  } catch (error) {
-    throw new RuleChangeError(
-      error instanceof ShadowConfigurationUnavailableError
-        ? "configuration_unavailable"
-        : "configuration_unreadable",
-    );
-  }
-  if (!loaded) throw new RuleChangeError("configuration_absent");
-  const previousSha256 = loaded.router.configurationSha256;
-  if (previousSha256 !== change.expectedSha256)
-    throw new RuleChangeError("configuration_conflict", "expected_configuration_sha256");
-
-  // Keep the stored order and every other configuration field; only rules change.
-  const config = JSON.parse(loaded.artifact.configJson) as Record<string, unknown> & {
-    rules: RoutingRule[];
-  };
-  const rules = [...config.rules];
-  const id = change.operation === "propose" ? change.rule.id : change.ruleId;
-  const index = rules.findIndex((rule) => rule.id === id);
-  if (change.operation === "propose") {
-    if (index >= 0) throw new RuleChangeError("rule_id_exists", "rule.id");
-    if (rules.length >= ROUTING_LIMITS.rules)
-      throw new RuleChangeError("rule_limit_exceeded", "rule");
-    const rule = normalized(change.rule);
-    checkRule(rule);
-    rules.push(rule);
-  } else if (index < 0) throw new RuleChangeError("rule_not_found", "rule_id");
-  else if (change.operation === "update") {
-    const rule = normalized({ ...change.rule, id });
-    checkRule(rule);
-    if (JSON.stringify(rule) === JSON.stringify(normalized(rules[index]!)))
-      throw new RuleChangeError("rule_unchanged", "rule");
-    rules[index] = rule;
-  } else rules.splice(index, 1);
-
-  const configJson = JSON.stringify({ ...config, rules });
-  if (new TextEncoder().encode(configJson).byteLength > ROUTING_LIMITS.configBytes)
-    throw new RuleChangeError("configuration_too_large", "rule");
-  const artifactJson = JSON.stringify({ ...loaded.artifact, configJson });
-  if (new TextEncoder().encode(artifactJson).byteLength > ARTIFACT_BYTES)
-    throw new RuleChangeError("configuration_too_large", "rule");
-  let next;
-  try {
-    next = await parseShadowArtifact(artifactJson);
-  } catch {
-    throw new RuleChangeError("configuration_invalid");
-  }
-  const nextSha256 = next.router.configurationSha256;
-
-  const at = now.toISOString();
-  const { revisionId, record } = await commitCandidate(bucket, loaded, {
-    previousSha256,
-    nextSha256,
-    artifactJson,
-    operation: change.operation,
-    id,
-    principalId: principal.id,
-    at,
-    ruleTimes: (times) =>
-      rules.map((rule) => {
-        const known = times.get(rule.id);
-        if (rule.id !== id)
-          return {
-            id: rule.id,
-            addedAt: known?.addedAt ?? null,
-            changedAt: known?.changedAt ?? null,
-          };
-        return change.operation === "propose"
-          ? { id, addedAt: at, changedAt: at }
-          : { id, addedAt: known?.addedAt ?? null, changedAt: at };
-      }),
-  });
-  // Who changed which revision and when; never the rule, its ID or its expression.
-  console.log(
-    JSON.stringify({
-      event: "routing_rule_change",
-      operation: change.operation,
-      principal_id: principal.id,
-      revision_id: revisionId,
-      previous_configuration_sha256: previousSha256,
-      configuration_sha256: nextSha256,
-    }),
-  );
-  return {
-    configuration: "candidate" as const,
-    operation: change.operation,
-    rule_id: id,
-    previous_configuration_sha256: previousSha256,
-    configuration_sha256: nextSha256,
-    revision_id: revisionId,
-    previous_revision_id: record.previousRevisionId,
-    changed_by: principal.id,
-    changed_at: at,
-    rule_count: rules.length,
-    activated: false as const,
-  };
 }
 
 type LoadedCandidate = NonNullable<Awaited<ReturnType<typeof loadShadowConfiguration>>>;

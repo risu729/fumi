@@ -217,9 +217,9 @@ endpoint details and credentials outside Git.
 ### Rule sets in D1
 
 [ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moves this configuration into
-D1 tables (migration 0044). Implementation status on 2026-12-12: the tables, the readers
-and the one-time import exist; the rule tools still write only the shadow candidate.
-Two details differ from the ADR's sketch: the import is the MCP tool alone (no
+D1 tables (migration 0044). Implementation status on 2026-12-12: the tables, the
+readers, the one-time import and the rule tools below exist; the policy tools do not
+yet. Two details differ from the ADR's sketch: the import is the MCP tool alone (no
 `/api/admin/routing/import` route), and the destination's `offerFields` are rows of
 their own table rather than one column.
 
@@ -270,6 +270,75 @@ their own table rather than one column.
 - A Worker version from before migration 0044's readers, deployed again after the
   import, reads the R2 object, finds the control row under the D1 hash and pauses as
   stale; nothing is lost, and dispatch resumes once a current version is back.
+
+### Changing rules over MCP
+
+Implemented 2026-12-12 ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md)
+decision 2, owner's choice at 03:37 UTC). The tools write the live rule set; each
+change is a new rule set whose principal and time are kept.
+
+| Tool | Change |
+| --- | --- |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome`, optional `category`, `urgent` and `label` |
+| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent` and `label` of `rule_id`; omitted `category`, `urgent` and `label` are removed |
+| `retire_routing_rule` | Remove `rule_id` |
+| `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, destination, cutoff, `enabled` and generation stay |
+| `update_routing_settings` | Change `enabled`, `fallback` or `notify_received_after`; omitted fields stay |
+
+- **Input and conflict check.** Every tool takes `expected_rule_set_id`, the newest id
+  the caller read (`list_routing_rules` `active.revision`; `rule_sets` lists the newest
+  20). A different newest id fails with `configuration_conflict` and writes nothing;
+  the new set is inserted as id `expected + 1` behind the newest-id condition and the
+  primary key, so of two concurrent changes exactly one commits, including against the
+  manifest pass.
+- **Validation.** The whole next set is built from the newest rows plus the change and
+  checked with the dispatch loader (at most 32 rules, the bounded CEL subset over
+  `subject`, `from`, `to` and `hasAttachments`, labels as below). Errors are
+  `{"error": {"code", "path"}}` with an input key path such as `rule.match`, never a
+  value; for a key the caller added, the path stops at the parent.
+- **Taking effect.** After the insert the tool runs the observation step of a dispatch
+  pass (`dispatch` in the result): with the same generation and destination it moves
+  dispatch to the new set at once (`active`), or closes acceptance until no outbox row
+  is `sending` (`draining`, finished by the next pass). It never calls the activation
+  route, so an operator's drain stays (`paused`). Mail already decided is not routed
+  again ([decided mail under a new revision](#decided-mail-under-a-new-revision)).
+- **Refused while uncertain.** A row that is `uncertain` waits for a manual receipt and
+  would keep dispatch closed behind a new set, so every change is refused with
+  `dispatch_uncertain` while one exists. ADR 0020 allowed either this or a switch
+  without the drain; this refusal was chosen because it leaves the drain logic as it
+  is.
+- **Not yet.** The destination is not changed by a tool (a generation change keeps the
+  administrator's steps), a rollback does not route again the mail ignored in between,
+  and a `waiting` job whose notification was attempted is still evaluated again (ADR
+  0020 decision 3).
+- **Authorization** is unchanged: `mail:routing` and `mail:routing:write`, hidden from
+  and refused for any other principal; the HTTP admin routes still need only
+  `mail:routing`. The descriptions ask for the owner's explicit instruction and the
+  tools are annotated destructive. A change takes effect at once, so an injected
+  instruction read in the same session could hide alerts; the MCP Portal can turn the
+  write tools off for a client that reads untrusted mail (ADR 0020, Consequences).
+- **Labels.** A rule's optional `label` is its readable name shown in the web client in
+  place of the ID ([web client: outcome](web-client.md#outcome); owner, 2026-12-11 16:15
+  UTC): 1 to 80 UTF-16 code units, no control, direction or invisible characters, no
+  space at either end. It is shown to `mail:read` principals, so it never holds an
+  address or a match term.
+
+| Code | Meaning |
+| --- | --- |
+| `invalid_arguments` | The input does not match the tool schema |
+| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset; `category` or `urgent` on a rule that is not `review` |
+| `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 32 rules already |
+| `rule_set_not_found`, `configuration_unchanged` | Unknown `to_rule_set_id`; a rollback or settings change with no effect |
+| `configuration_too_large`, `configuration_invalid` | The new set exceeds a byte bound or fails the loader |
+| `configuration_absent`, `configuration_unavailable` | No rule set in D1 yet (before the import), or D1 unreachable |
+| `configuration_conflict` | `expected_rule_set_id` is not the newest, or another write won the race |
+| `dispatch_uncertain` | An outbox row is `uncertain` |
+
+A committed change logs `event: "routing_rule_set_change"`, `operation`,
+`principal_id`, `rule_set_id`, `previous_rule_set_id` and `dispatch`; rule IDs,
+expressions and addresses are never logged. After `configuration_unavailable` or
+`configuration_conflict`, call `list_routing_rules` again: a set that already shows
+the change committed.
 
 ### Owner manifest updates
 

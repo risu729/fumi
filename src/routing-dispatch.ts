@@ -719,6 +719,22 @@ async function observe(
     : "draining";
 }
 
+/**
+ * The observation step of a dispatch pass alone, for a writer of a new rule set (ADR
+ * 0020): it moves dispatch to the newest set as a pass would, closing acceptance until no
+ * row is in flight, and never clears an operator's drain or pause (the activation route
+ * does).
+ */
+export async function observeRoutingDispatch(
+  env: RoutingDispatchEnvironment,
+  runtime: RoutingDispatchRuntime = {},
+): Promise<"active" | "draining" | "paused" | "stale" | "disabled"> {
+  const config = await loadDispatchConfiguration(env);
+  if (!config) return "disabled";
+  await bindDestinationIdentity(config, transportFor(env, snapshotRuntime(env, runtime)));
+  return observe(env.MAIL_CATALOG.withSession("first-primary"), config);
+}
+
 export async function drainRoutingDispatch(database: D1Database): Promise<void> {
   await database
     .withSession("first-primary")
