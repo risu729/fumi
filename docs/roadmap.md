@@ -550,6 +550,15 @@ is Android and verification codes arrive by Web Push.
       show `code` with a copy button on rows, the mail page and SMS rows, and push code
       mail once D exists. Done so far: the storage, the fill and the backfill, and the
       code with its copy button on the list's rows and the mail page.
+- [ ] Mail state and routing outcomes
+      ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md), owner 2026-12-12
+      03:38 UTC): (a) `new` / `kept` / `done` per live mail and SMS with
+      `set_mail_state`, `is:` and `rfc822msgid:` operators, state in `read_email` and
+      `read_sms`, health counts and the web client's "To do", Done, Keep and Reopen;
+      (b) after the routing configuration moves to D1, the outcomes `notify`, `leave`,
+      `ignore` and `unknown`, `authDomain`, per-sender classifier notes and push from
+      rules and for code and sign-in-link mail; (c) the new rules and prompt live and
+      the state start time set; (d) mark the Gmail INBOX threads `kept`.
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 
