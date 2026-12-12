@@ -72,6 +72,9 @@ export interface MailOutcome {
   category: string | null;
   /** The owner plugin that took the mail. */
   owner: string | null;
+  /** The decision marked the mail as spam: a spam rule or the classifier's spam answer
+   * (ADR 0021 decision 4). False for any other decision, and while there is none. */
+  spam: boolean;
   /** The symbolic reason otherwise, such as `body_not_supported` or `policy_exclusion`. */
   reason: string | null;
 }

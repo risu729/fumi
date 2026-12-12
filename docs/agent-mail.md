@@ -124,7 +124,7 @@ Metadata search supports AND combinations of `from:`, `to:`, `subject:`,
 `after:YYYY-MM-DD` (inclusive), `before:YYYY-MM-DD` (exclusive), `has:attachment` and,
 in `search_emails` and `search_email_ids` only, `in:inbox` and `in:sent` (see
 [searching sent mail](#searching-sent-mail)), plus `is:new`, `is:kept`, `is:todo`,
-`is:done`, `outcome:` and `rfc822msgid:`
+`is:done`, `is:spam`, `-is:spam`, `outcome:` and `rfc822msgid:`
 ([mail state](mail-state.md#searching-by-state)). Quote values containing spaces.
 `from:`, `to:` and `subject:` match literal substrings of any length within the query
 limit, through SQLite `instr()` rather than `LIKE`, whose patterns D1 caps at 50 bytes;

@@ -67,13 +67,16 @@ async function mailHtml(
   )
     throw new HttpError(403, "cross_site_request");
   if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
-  const mail = await readMailHtml(env, principal, id);
+  const [mail, load] = await Promise.all([
+    readMailHtml(env, principal, id),
+    mayLoadRemoteImages(env, id),
+  ]);
   if (mail === null) throw new HttpError(404, "not_found");
   const url = new URL(request.url);
   const host = url.host;
   // A mail treated as spam names no remote image until the owner presses "Show images",
   // which loads the frame again with `?images=shown` (ADR 0019 decision 5).
-  const remote: RemoteImages = (await mayLoadRemoteImages(env, id))
+  const remote: RemoteImages = load
     ? "load"
     : url.searchParams.get("images") === SHOWN_IMAGE
       ? "shown"
@@ -186,15 +189,18 @@ async function mailImage(
   key: string,
 ): Promise<Response> {
   imageRequest(request, principal);
-  // Read on every request: a mail that is no longer readable serves nothing.
-  const read = await readMailHtmlKey(env, principal, id);
+  const url = new URL(request.url);
+  // Read on every request: a mail that is no longer readable serves nothing. A mail
+  // treated as spam loads an image only from a frame the owner asked to show, whose paths
+  // say so (ADR 0019 decision 5); its held frame's policy refuses every other one. Both
+  // reads run at once.
+  const [read, load] = await Promise.all([
+    readMailHtmlKey(env, principal, id),
+    url.searchParams.has(SHOWN_IMAGE) ? true : mayLoadRemoteImages(env, id),
+  ]);
   if (read === null) throw new HttpError(404, "not_found");
   const { htmlKey, rawKey } = read;
-  const url = new URL(request.url);
-  // A mail treated as spam loads an image only from a frame the owner asked to show, whose
-  // paths say so (ADR 0019 decision 5); its held frame's policy refuses every other one.
-  if (!url.searchParams.has(SHOWN_IMAGE) && !(await mayLoadRemoteImages(env, id)))
-    throw new HttpError(403, "images_held");
+  if (!load) throw new HttpError(403, "images_held");
   const host = url.host;
   const images = await imageMap(imageMapKey(id, htmlKey, host), async () => {
     const mail = await readMailHtml(env, principal, id);

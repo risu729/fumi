@@ -1,10 +1,11 @@
 # ADR 0021: Flag spam, close it, and give rules and the classifier the signals
 
-Status: accepted by the owner on 2026-12-12 (the request below). Implemented: the
-signals (decisions 1 to 3), the rule's `spam: true`, the reason code `spam`, the stored
-flag `routing_dispatch_jobs.spam` and the switch `allowSpamIgnore` (decisions 2 to 5).
-Not yet: showing the flag (decision 4's `routing_outcome.spam`, web line and
-`is:spam`), the image hold (decision 6) and the batch check (decision 7).
+Status: accepted by the owner on 2026-12-12 (the request below). Decisions 1 to 6 are
+implemented; the batch check (decision 7) is not done yet, so the switch is off and the
+live prompt has no spam paragraph. Agents chose, unconfirmed by the owner, that
+`-is:spam` also lists imported and sent mail, and that decision 6 loads images for a
+job held before outcomes were stored (the backlog held while no destination was
+configured).
 Amends [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) (a new reason code
 and a flag on the routing decision) and
 [ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) (decision 5's spam boolean is
@@ -104,7 +105,12 @@ classifier `ignore` only where an authenticated sender's note allows it.
   the classifier to `spam`. The batch check, the switch, and the flag shown in search
   (`is:spam`) keep that visible and reversible: a wrongly closed mail is reopened with
   `set_mail_state`.
-- A live mail shows no remote images until routing decides it, usually within a minute.
+- A live mail shows no remote images until routing decides it, usually within a minute,
+  and none while routing is turned off or has no configuration. Receipt fetching runs
+  once, right after routing: a mail routing has not decided by then (an owner still
+  answering, a classifier error) is not fetched at receipt, and loads from its senders
+  at opening once decided, as before ADR 0019. Fetching at receipt also skips live
+  captures that do not notify, which opening still loads (agents, 2026-12-12).
 
 ## Alternatives
 

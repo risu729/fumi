@@ -13,7 +13,8 @@ See [MIME extraction](mime-extraction.md) for limits and rollout, and
 live mail received in the last 30 minutes has its remote images fetched into R2
 (`plan-remote-images-v1`, then `fetch-remote-images-v1-<n>` per 8 images; see
 [web client: images fetched at receipt](web-client.md#mail-html)), last of its steps and
-only once routing stores the spam boolean; nothing repairs these steps.
+only when routing decided it and did not mark it as spam (ADR 0021 decision 6);
+nothing repairs these steps.
 
 ## Ownership and identity
 
