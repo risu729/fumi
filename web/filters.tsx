@@ -4,6 +4,7 @@ import Calendar from "lucide-react/icons/calendar";
 import Check from "lucide-react/icons/check";
 import ListTodo from "lucide-react/icons/list-todo";
 import Route from "lucide-react/icons/route";
+import ShieldAlert from "lucide-react/icons/shield-alert";
 import MailIcon from "lucide-react/icons/mail";
 import MessageSquareText from "lucide-react/icons/message-square-text";
 import ChevronDown from "lucide-react/icons/chevron-down";
@@ -28,7 +29,7 @@ type Icon = ComponentType<{
 }>;
 
 /** The parts of a filter a chip takes off. */
-type FilterKey = "from" | "to" | "date" | "attachment" | "state" | "outcome";
+type FilterKey = "from" | "to" | "date" | "attachment" | "state" | "outcome" | "spam";
 
 /** The words of the state filter (docs/mail-state.md#searching-by-state). */
 export const STATE_FILTER_WORDS: Record<MailStateFilter, string> = {
@@ -47,6 +48,10 @@ export const OUTCOME_FILTER_WORDS: Record<OutcomeFilter, string> = {
   pending: "Pending",
   failed: "Failed",
 };
+/** The words of the spam filter (ADR 0021): `is:spam` and `-is:spam`. */
+export const SPAM_FILTER_WORDS = { spam: "Spam", "not-spam": "Not spam" } as const;
+const spamWords = (spam: boolean | null) =>
+  spam === null ? null : SPAM_FILTER_WORDS[spam ? "spam" : "not-spam"];
 /** How the list itself is narrowed: mail nobody was told about, or mail still to do. */
 export type ListShow = "not-notified" | "todo";
 
@@ -133,8 +138,8 @@ export function FilterChips(props: {
   onChange: (filters: Filters) => void;
   /** Chips before these, such as the list's "Not notified". */
   children?: ReactNode;
-  /** Only on the search: the Status and Outcome chips (the list has "To do" and "Not
-   * notified" instead). */
+  /** Only on the search: the Status, Outcome and Spam chips (the list has "To do" and
+   * "Not notified" instead). */
   withState?: boolean;
 }) {
   const { filters, onOpen, onChange } = props;
@@ -196,6 +201,16 @@ export function FilterChips(props: {
               onRemove={() => onChange(without(filters, "outcome"))}
             />
           ) : null}
+          {props.withState ? (
+            <Chip
+              icon={ShieldAlert}
+              label="Spam"
+              value={spamWords(filters.spam)}
+              opens
+              onSet={onOpen}
+              onRemove={() => onChange(without(filters, "spam"))}
+            />
+          ) : null}
         </>
       )}
     </fieldset>
@@ -230,6 +245,7 @@ function without(filters: Filters, key: FilterKey): Filters {
   if (key === "attachment") return { ...filters, attachment: false };
   if (key === "state") return { ...filters, state: null };
   if (key === "outcome") return { ...filters, outcome: null };
+  if (key === "spam") return { ...filters, spam: null };
   return { ...filters, [key]: null };
 }
 
@@ -522,6 +538,27 @@ export function FilterSheet(props: {
                         onClick={() => setDraft((current) => ({ ...current, outcome }))}
                       />
                     ))}
+                  </Section>
+                )}
+                {/* The spam flag (ADR 0021): Spam is live mail only; Not spam is every other
+                    mail, imported and sent mail included. */}
+                {list ? null : (
+                  <Section title="Spam">
+                    <Option
+                      on={draft.spam === null}
+                      label="Any"
+                      onClick={() => setDraft((current) => ({ ...current, spam: null }))}
+                    />
+                    <Option
+                      on={draft.spam === true}
+                      label={SPAM_FILTER_WORDS.spam}
+                      onClick={() => setDraft((current) => ({ ...current, spam: true }))}
+                    />
+                    <Option
+                      on={draft.spam === false}
+                      label={SPAM_FILTER_WORDS["not-spam"]}
+                      onClick={() => setDraft((current) => ({ ...current, spam: false }))}
+                    />
                   </Section>
                 )}
               </>
