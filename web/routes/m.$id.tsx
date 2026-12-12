@@ -519,7 +519,12 @@ function MailFrame({ id }: { id: string }) {
         Math.ceil(root.getBoundingClientRect().height),
         Math.ceil(body.scrollHeight * zoom),
       );
-      if (content > FRAME_MAX) root.style.removeProperty("overflow-y");
+      // Taller than the frame grows: it scrolls down, and its scroll bar would make it
+      // scroll sideways by as much.
+      if (content > FRAME_MAX) {
+        root.style.removeProperty("overflow-y");
+        root.style.setProperty("overflow-x", "hidden", "important");
+      }
       // Set on the element, not as a `style` attribute: the page's policy refuses inline
       // styles in its HTML, but not a script's.
       element.style.height = `${Math.min(FRAME_MAX, Math.max(content, 80))}px`;

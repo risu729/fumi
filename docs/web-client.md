@@ -960,10 +960,12 @@ the page's own HTML.
   (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap. A mail
   still wider than the frame, such as a 600 px newsletter table on a phone, is scaled
   down to the frame's width with CSS `zoom` on its root, as mail apps do; the scale is
-  measured again whenever the frame or the mail changes size, with the frame's own
-  scroll bar hidden, at the next frame. What scaling cannot bring in, because it grows
-  with the frame (a `width: 100%` box with padding beside it), is cut off at the
-  frame's edge, and when that is all that sticks out the mail is not scaled. In the
+  measured again whenever the frame or the mail changes size, at the next frame, with
+  the frame's own scroll bar hidden (it shows only for a mail taller than 20,000 px,
+  which is then also cut off at the right). What scaling cannot bring in, because it
+  grows with the frame (a `width: 100%` box with padding beside it, also in a body that
+  scrolls by itself), is cut off at the frame's edge, and when nothing else would stick
+  out the mail is not scaled. In the
   dark colour scheme the page's script recolours the frame's document as mail apps do
   (owner, 2026-12-11 15:10 UTC: "htmlを先でいいか、
   でも背景の色をテーマに揃えたい", HTML first, but the background should follow the

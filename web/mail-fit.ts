@@ -31,31 +31,44 @@ export function wrapLongLines(document: Document, width: number): void {
  * frame, `width` px (the frame element's own width: a scroll bar the frame shows while
  * it is still short does not count), and returns the scale: 1 when it fits as written.
  * What scaling cannot bring in, because it grows with the frame (a box of `width: 100%`
- * with padding beside it), is cut off at the frame's edge; when that is all that sticks
- * out, the mail is left unscaled. It measures the mail unscaled each time, so it can be
- * called again whenever the frame or the mail changes size.
+ * with padding beside it), is cut off at the frame's edge; when nothing else would
+ * stick out, the mail is left unscaled. It measures the mail unscaled each time, so it
+ * can be called again whenever the frame or the mail changes size.
  */
 export function fitWidth(document: Document, width: number): number {
   const root = document.documentElement;
+  const body = document.body;
   root.style.removeProperty("zoom");
   root.style.removeProperty("overflow-x");
+  body?.style.removeProperty("overflow-x");
   // The body's own width is read unscaled. A mail that hides the overflow of its body
   // is measured by what it hides, not cut off.
   const wide = (zoom: number) =>
-    Math.max(root.scrollWidth, Math.ceil((document.body?.scrollWidth ?? 0) * zoom));
+    Math.max(root.scrollWidth, Math.ceil((body?.scrollWidth ?? 0) * zoom));
   const mail = wide(1);
   if (width <= 0 || mail <= width) return 1;
   let zoom = width / mail;
   root.style.setProperty("zoom", String(zoom), "important");
   const left = wide(zoom) - width;
-  if (left > 0) {
-    // As much still sticks out as scaling took off what stuck out: it grows with the
-    // frame, and scaling only makes the text smaller.
-    if (left >= (mail - width) * zoom - 1) {
-      zoom = 1;
-      root.style.removeProperty("zoom");
-    }
-    root.style.setProperty("overflow-x", "hidden", "important");
-  }
+  if (left <= 0) return zoom;
+  // What still sticks out grows with the frame, by `grows` px past it. Laid out in a
+  // root that much narrower, it fits; if the mail is still wider than the frame, the
+  // rest is fixed and needs the scale, else scaling would only make the text smaller.
+  const grows = left / zoom;
+  root.style.removeProperty("zoom");
+  root.style.setProperty("width", `${Math.max(1, width - grows)}px`, "important");
+  const fixed = wide(1) > width + 1;
+  root.style.removeProperty("width");
+  if (fixed) root.style.setProperty("zoom", String(zoom), "important");
+  else zoom = 1;
+  root.style.setProperty("overflow-x", "hidden", "important");
+  // A body that scrolls by itself (`overflow: auto`) is cut off as well.
+  const view = document.defaultView;
+  if (
+    body &&
+    view &&
+    !["visible", "hidden", "clip"].includes(view.getComputedStyle(body).overflowX)
+  )
+    body.style.setProperty("overflow-x", "hidden", "important");
   return zoom;
 }
