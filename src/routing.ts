@@ -16,6 +16,14 @@ export const ROUTING_LIMITS = {
 
 const fieldSchema = v.picklist(["subject", "from", "to", "hasAttachments", "channel"]);
 type Field = v.InferOutput<typeof fieldSchema>;
+/**
+ * What an ordinary rule may read (ADR 0017 item 9): the owner fields, and `authDomain`,
+ * the From domain when Cloudflare's verdict at receipt authenticates it (the value owners
+ * get as `authenticatedDomain`), else empty. A rule is evaluated for an SMS only when it
+ * names `channel`, so a mail rule never decides an SMS by accident.
+ */
+const RULE_FIELDS = ["subject", "from", "to", "hasAttachments", "channel", "authDomain"] as const;
+type RuleField = (typeof RULE_FIELDS)[number];
 const idSchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const versionSchema = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/));
 const fieldsSchema = v.pipe(v.array(fieldSchema), v.maxLength(5));
@@ -147,18 +155,21 @@ const metadataSchema = v.strictObject({
   hasAttachments: v.boolean(),
   /** `"sms"` for an SMS (ADR 0014); mail may leave it out. */
   channel: v.optional(v.picklist(["mail", "sms"]), "mail"),
+  /** The authenticated From domain for rules (ADR 0017 item 9); empty when none. */
+  authDomain: v.optional(v.string(), ""),
 });
 export type RoutingMetadata = v.InferInput<typeof metadataSchema>;
 type ParsedMetadata = v.InferOutput<typeof metadataSchema>;
 type Expr = ReturnType<typeof parse>["expr"];
 type ValueType = "string" | "bool";
 const encoder = new TextEncoder();
-const fieldTypes: Record<Field, ValueType> = {
+const fieldTypes: Record<RuleField, ValueType> = {
   subject: "string",
   from: "string",
   to: "string",
   hasAttachments: "bool",
   channel: "string",
+  authDomain: "string",
 };
 
 export class RoutingConfigError extends Error {
@@ -220,6 +231,7 @@ function preflight(expression: string) {
         "to",
         "hasAttachments",
         "channel",
+        "authDomain",
         "true",
         "false",
         "contains",
@@ -243,7 +255,12 @@ function preflight(expression: string) {
   if (depth !== 0) throw new RoutingConfigError();
 }
 
-function compilePredicate(expression: string, allowed: readonly Field[]) {
+function compilePredicate(
+  expression: string,
+  allowed: readonly RuleField[],
+  /** Collects the fields the expression names. */
+  used?: Set<RuleField>,
+) {
   preflight(expression);
   const ast = parse(expression);
   let count = 0;
@@ -259,7 +276,8 @@ function compilePredicate(expression: string, allowed: readonly Field[]) {
     if (node.case === "identExpr") {
       const name = node.value.name;
       if (!allowed.some((field) => field === name)) throw new RoutingConfigError();
-      return fieldTypes[name as Field];
+      used?.add(name as RuleField);
+      return fieldTypes[name as RuleField];
     }
     if (node.case === "callExpr") {
       const call = node.value;
@@ -307,6 +325,7 @@ function compilePredicate(expression: string, allowed: readonly Field[]) {
         to: CelScalar.STRING,
         hasAttachments: CelScalar.BOOL,
         channel: CelScalar.STRING,
+        authDomain: CelScalar.STRING,
       },
     }),
     ast,
@@ -354,6 +373,8 @@ export interface ShadowRouter {
   configurationSha256: string;
   /** The adoptions in configuration order, as the router reads them. */
   adoptions: readonly RoutingAdoption[];
+  /** Whether any rule names `authDomain`, so a reader must supply it. */
+  readsAuthDomain: boolean;
   evaluate(metadata: unknown, provenance: "live" | "historical"): ShadowDecision;
 }
 
@@ -450,11 +471,14 @@ export async function compileShadowRouter(
       )
     )
       throw new RoutingConfigError();
+    const ruleFields = new Set<RuleField>();
     const rules = config.rules
-      .map((rule) => ({
-        ...rule,
-        matches: compilePredicate(rule.match, ["subject", "from", "to", "hasAttachments"]),
-      }))
+      .map((rule) => {
+        const used = new Set<RuleField>();
+        const matches = compilePredicate(rule.match, RULE_FIELDS, used);
+        for (const field of used) ruleFields.add(field);
+        return { ...rule, sms: used.has("channel"), matches };
+      })
       .sort(order);
     // Include the evaluator version and deterministic parsed configuration. The
     // pinned manifest digests include owner rule bytes; whitespace in config is immaterial.
@@ -472,6 +496,7 @@ export async function compileShadowRouter(
     return Object.freeze({
       configurationSha256,
       adoptions: Object.freeze(adoptions.map((adoption) => Object.freeze(adoption))),
+      readsAuthDomain: ruleFields.has("authDomain"),
       evaluate(metadata: unknown, provenance: "live" | "historical"): ShadowDecision {
         const decision: ShadowDecision = {
           version: ROUTING_VERSION,
@@ -486,7 +511,12 @@ export async function compileShadowRouter(
         const parsed = v.safeParse(metadataSchema, metadata);
         if (
           !parsed.success ||
-          [parsed.output.subject, parsed.output.from, parsed.output.to].some(
+          [
+            parsed.output.subject,
+            parsed.output.from,
+            parsed.output.to,
+            parsed.output.authDomain,
+          ].some(
             (value) =>
               value.length > ROUTING_LIMITS.fieldBytes ||
               encoder.encode(value).byteLength > ROUTING_LIMITS.fieldBytes,
@@ -501,7 +531,9 @@ export async function compileShadowRouter(
                 plugin.matches(parsed.output),
             )
             .map((plugin) => ({ ...plugin.candidate }));
-          const rule = rules.find((item) => item.matches(parsed.output));
+          const rule = rules.find(
+            (item) => (parsed.output.channel === "mail" || item.sms) && item.matches(parsed.output),
+          );
           if (rule)
             decision.fallback = {
               outcome: outcomeName(rule.outcome),
@@ -539,7 +571,7 @@ export function readRoutingConfig(configJson: string): RoutingConfig {
  * bounds, checked by the same compiler as the whole configuration. */
 export function isValidRoutingRuleMatch(expression: string): boolean {
   try {
-    compilePredicate(expression, ["subject", "from", "to", "hasAttachments"]);
+    compilePredicate(expression, RULE_FIELDS);
     return true;
   } catch {
     return false;

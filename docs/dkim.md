@@ -5,7 +5,11 @@ synthetic headers. It gives the `authenticatedDomain` offer field of an exclusiv
 offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), decision 7 and
 its amendment of 2026-12-12; [sign-in offers](routing-dispatch.md#sign-in-offers)) and
 decides whether the web client's mail list offers a [sign-in link](sign-in-links.md).
-Owners `pateat` and `kogane-login-notice` are granted the field in production.
+Owners `pateat` and `kogane-login-notice` are granted the field in production. Its
+domain is also the `authDomain` input of ordinary routing rules
+([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9,
+[routing rules](routing-shadow.md#cel-implementation-and-bounds)), so rules and owners
+agree.
 
 Until 2026-12-12 fumi verified DKIM signatures itself (RSA and Ed25519 keys looked up
 over DNS over HTTPS). The owner asked to drop that ("fumi 自身の DKIM

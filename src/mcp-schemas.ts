@@ -516,6 +516,7 @@ const routingOutputs = {
             "processing_failed",
             "invalid_metadata",
             "evaluation_error",
+            "auth_domain_unread",
           ]),
           count,
         }),

@@ -252,6 +252,14 @@ Date: 2026-12-12
   time is set). An `ignore` fallback has no rule and closes nothing. An owner's
   `handled` closes the mail at ingress or in the routing pass; one that arrives later (a
   receipt or a lookup) closes it on the next pass only while the job is still due.
+- Implementation of item 9 (agent): `channel` was not a rule input before, only an
+  owner input, so rules gained both `authDomain` and `channel`. A rule is evaluated for
+  an SMS only when it names `channel`, as an owner manifest is (no rule in production
+  named an SMS sender then). Routing reads `authDomain` only when some rule names it,
+  keeps it per original bytes in `routing_auth_domains` (migration 0049), and holds the
+  mail (`auth_domain_unavailable`) when the original cannot be read, rather than
+  evaluate with an empty value. Rule usage counts mail whose domain routing has not
+  read as `auth_domain_unread`.
 
 ## Alternatives
 

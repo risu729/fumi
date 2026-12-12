@@ -7,6 +7,7 @@ import {
   routingRuleSchema,
 } from "./routing.ts";
 import { classifierOutcome, jobOutcome, type RoutingOutcome } from "./routing-outcome.ts";
+import { AuthDomainUnavailableError, routingAuthDomain } from "./routing-auth.ts";
 import {
   DispatchConfigurationUnavailableError,
   loadDispatchConfiguration,
@@ -31,6 +32,8 @@ import {
  */
 export interface RoutingRulesEnvironment {
   MAIL_CATALOG: D1Database;
+  /** Read for the `authDomain` of mail routing has not read yet (rule usage). */
+  MAIL_ARCHIVE?: R2Bucket;
 }
 
 /** Live and imported raw keys are `ingest/<UTC day>/<uuid>/raw.eml`; '0' follows '/'. */
@@ -43,6 +46,8 @@ export const ROUTING_USAGE_LIMITS = {
   maxSamples: 10,
   defaultSamples: 3,
   explainRows: 16,
+  /** Originals one usage call reads for an `authDomain` routing has not stored yet. */
+  authReads: 50,
 } as const;
 
 /** A rule outcome by its ADR 0017 name: a stored `review` reads as `notify`. */
@@ -258,10 +263,11 @@ export const USAGE_SQL = {
   // Live sources of the window with their `mime-v1` extraction and processing job, if
   // any. Unary + keeps the planner on the raw_key range, not the primary key's source_kind.
   sources: `SELECT s.raw_key,s.external_id,s.received_at,e.status,e.metadata_json,e.attachment_count,
-    e.raw_sha256 IS s.raw_sha256 AS current,p.state AS job_state
+    e.raw_sha256 IS s.raw_sha256 AS current,p.state AS job_state,s.raw_sha256,a.auth_domain
     FROM archive_sources s LEFT JOIN mail_extractions e
     ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
     LEFT JOIN processing_jobs p ON p.raw_key=s.raw_key AND p.pipeline_version='mime-v1'
+    LEFT JOIN routing_auth_domains a ON a.raw_key=s.raw_key AND a.raw_sha256=s.raw_sha256
     WHERE s.raw_key>=? AND s.raw_key<? AND +s.source_kind='email_routing' AND s.notify_events=1
     AND s.raw_state='present'
     ORDER BY s.raw_key DESC LIMIT ?`,
@@ -303,6 +309,8 @@ export async function routingRuleUsage(
             attachment_count: number | null;
             current: number;
             job_state: string | null;
+            raw_sha256: string;
+            auth_domain: string | null;
           }>()
           .then((rows) => rows.results),
     db
@@ -337,6 +345,26 @@ export async function routingRuleUsage(
   const plugins = counter<{ plugin_id: string; mode: string }>((value) =>
     JSON.stringify([value.plugin_id, value.mode]),
   );
+  // Mail decided before a rule named authDomain is never routed again, so its domain is
+  // read here, a bounded number per call, and stored as routing would (ADR 0017 item 9).
+  if (set.router?.readsAuthDomain && env.MAIL_ARCHIVE) {
+    const auth = { MAIL_ARCHIVE: env.MAIL_ARCHIVE, MAIL_CATALOG: env.MAIL_CATALOG };
+    const missing = scanned
+      .filter((row) => row.auth_domain === null && row.status === "complete" && row.current === 1)
+      .slice(0, ROUTING_USAGE_LIMITS.authReads);
+    for (let index = 0; index < missing.length; index += 5)
+      // oxlint-disable-next-line no-await-in-loop -- At most five originals read at once.
+      await Promise.all(
+        missing.slice(index, index + 5).map(async (row) => {
+          try {
+            row.auth_domain = await routingAuthDomain(auth, row.raw_key, row.raw_sha256, now);
+          } catch (error) {
+            // Left unread: counted as auth_domain_unread.
+            if (!(error instanceof AuthDomainUnavailableError)) throw error;
+          }
+        }),
+      );
+  }
   for (const row of scanned) {
     const time = receivedAt(row.received_at, row.raw_key);
     if (oldest === null || time < oldest) oldest = time;
@@ -356,11 +384,21 @@ export async function routingRuleUsage(
       }
       continue;
     }
+    // authDomain as routing stored it; a rule that names it cannot be evaluated for mail
+    // routing has not read yet (ADR 0017 item 9).
+    if (set.router!.readsAuthDomain && row.auth_domain === null) {
+      // It may match once routing reads it, like mail still being extracted.
+      pending++;
+      notEvaluated.add({ reason: "auth_domain_unread" });
+      continue;
+    }
     const metadata = routingMetadata({
       metadata_json: row.metadata_json,
       attachment_count: row.attachment_count,
     });
-    const decision = metadata ? set.router!.evaluate(metadata, "live") : null;
+    const decision = metadata
+      ? set.router!.evaluate({ ...metadata, authDomain: row.auth_domain ?? "" }, "live")
+      : null;
     if (!decision || decision.status !== "shadow") {
       notEvaluated.add({
         reason: decision?.status === "evaluation_error" ? "evaluation_error" : "invalid_metadata",

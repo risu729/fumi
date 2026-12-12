@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   compileShadowRouter,
+  isValidRoutingRuleMatch,
   ROUTING_LIMITS,
   RoutingConfigError,
   shadowClaimState,
@@ -97,7 +98,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         )
       ).router(),
     ).rejects.toThrow(RoutingConfigError);
-    // Ordinary rules cannot read `channel`.
+    // Ordinary rules may read `channel` too (ADR 0017 item 9).
     await expect(
       compileShadowRouter(
         JSON.stringify({
@@ -106,7 +107,55 @@ describe("bounded shadow CEL routing in workerd", () => {
         }),
         [],
       ),
-    ).rejects.toThrow(RoutingConfigError);
+    ).resolves.toBeDefined();
+  });
+  it("lets rules read authDomain and channel, and evaluates only channel rules for an SMS (ADR 0017 item 9)", async () => {
+    const sms = {
+      subject: "",
+      from: "+81000000009",
+      to: "+817000000001",
+      hasAttachments: false,
+      channel: "sms",
+    };
+    const router = await compileShadowRouter(
+      JSON.stringify({
+        ...baseConfig,
+        rules: [
+          { id: "by-domain", priority: 1, match: 'authDomain == "example.com"', outcome: "ignore" },
+          { id: "catch-all", priority: 2, match: "true", outcome: "leave" },
+          {
+            id: "sms-sender",
+            priority: 3,
+            match: 'channel == "sms" && from == "+81000000009"',
+            outcome: "notify",
+          },
+        ],
+      }),
+      [],
+    );
+    expect(router.readsAuthDomain).toBe(true);
+    // Without a value, authDomain is empty and a domain rule does not match.
+    expect(router.evaluate(mail, "live").fallback.ruleId).toBe("catch-all");
+    expect(router.evaluate({ ...mail, authDomain: "example.com" }, "live").fallback).toEqual({
+      outcome: "ignore",
+      ruleId: "by-domain",
+    });
+    // A mail rule, even a catch-all, never decides an SMS.
+    expect(router.evaluate(sms, "live").fallback.ruleId).toBe("sms-sender");
+    expect(router.evaluate({ ...sms, from: "+81000000008" }, "live").fallback).toEqual({
+      outcome: "unresolved",
+      ruleId: null,
+    });
+    expect(
+      router.evaluate({ ...mail, authDomain: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) }, "live")
+        .status,
+    ).toBe("invalid_metadata");
+    expect((await compileShadowRouter(JSON.stringify(baseConfig), [])).readsAuthDomain).toBe(false);
+    expect(isValidRoutingRuleMatch('authDomain.endsWith(".example.com")')).toBe(true);
+    // An owner manifest still cannot read authDomain: owners are offered authenticatedDomain.
+    await expect(
+      (await adopted({}, { inputFields: ["subject"], match: 'authDomain == "x"' })).router(),
+    ).rejects.toBeInstanceOf(RoutingConfigError);
   });
   it("reads a legacy review rule as notify and supports explicit generic categories and urgency", async () => {
     const legacy = await compileShadowRouter(JSON.stringify(baseConfig), []);

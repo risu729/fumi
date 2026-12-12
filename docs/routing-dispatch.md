@@ -319,7 +319,8 @@ change is a new rule set whose principal and time are kept.
   including against the manifest pass.
 - **Validation.** The whole next set is built from the newest rows plus the change and
   checked with the dispatch loader (at most 32 rules, the bounded CEL subset over
-  `subject`, `from`, `to` and `hasAttachments`, labels as below). Errors are
+  `subject`, `from`, `to`, `hasAttachments`, `channel` and `authDomain`, labels as
+  below). Errors are
   `{"error": {"code", "path"}}` with an input key path such as `rule.match`, never a
   value; for a key the caller added, the path stops at the parent.
 - **Taking effect.** After the insert the tool runs the observation step of a dispatch
@@ -805,10 +806,11 @@ mail.
 - **Source.** A row of `sms_messages` (its R2 key `sms/<day>/<uuid>/raw.json` is the
   routing key). The router sees `subject: ""`, `from` = the sender as the phone
   reported it, `to` = the owner's `line_number` (empty when unknown) and
-  `hasAttachments: false`. A rule that requires a mail address or a subject therefore
-  does not match an SMS, but a negated or catch-all rule (`!from.endsWith(...)`,
-  `true`) does. A rule for SMS names a sender number, such as
-  `from == "+81..." && subject == ""`.
+  `hasAttachments: false`, `channel: "sms"` and `authDomain: ""`. A rule is evaluated
+  for an SMS only when it names `channel`
+  ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 9), so a mail
+  rule, even a negated or catch-all one, never decides an SMS. A rule for SMS names
+  the channel and a sender number, such as `channel == "sms" && from == "+81..."`.
 - **Owners** ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). An SMS
   is evaluated only against owner manifests whose `inputFields` list `channel`; a
   manifest without it (Kogane's OTP owner today) never sees an SMS, even when its

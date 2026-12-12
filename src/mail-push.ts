@@ -17,6 +17,7 @@ import { inboundMessageId, CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
 import { hasScope } from "./principal.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import { liveRoutingMetadata } from "./routing-dispatch.ts";
+import { AuthDomainUnavailableError } from "./routing-auth.ts";
 import { signInLinkView, SIGN_IN_LINK_COLUMNS, SIGN_IN_LINK_JOIN } from "./sign-in-link-view.ts";
 import type { SignInLinkRow } from "./sign-in-link-view.ts";
 import type { ShadowRouter } from "./routing.ts";
@@ -81,7 +82,7 @@ interface PushSource extends SignInLinkRow {
 export interface GateConfiguration {
   artifact: { enabled: boolean };
   owners: readonly { pluginId: string }[];
-  router: Pick<ShadowRouter, "evaluate">;
+  router: Pick<ShadowRouter, "evaluate" | "readsAuthDomain">;
 }
 
 /** Owner lane states that settle the mail as routeOne reads them. */
@@ -159,7 +160,20 @@ async function routingGate(
     return { status: "push", rulePush: false };
   }
   if (!config?.artifact.enabled) return { status: "push", rulePush: false };
-  const metadata = await liveRoutingMetadata(db, rawKey);
+  let metadata;
+  try {
+    // A rule that names authDomain needs it, read as routing reads it (ADR 0017 item 9).
+    metadata = await liveRoutingMetadata(
+      db,
+      rawKey,
+      config.router.readsAuthDomain ? env : undefined,
+    );
+  } catch (error) {
+    // The original cannot be read: routing holds the mail too, so it pushes. Any other
+    // error fails the step, which is retried, as before.
+    if (!(error instanceof AuthDomainUnavailableError)) throw error;
+    return { status: "push", rulePush: false };
+  }
   if (!metadata) return { status: "push", rulePush: false };
   const decision = config.router.evaluate(metadata, "live");
   if (decision.status !== "shadow") return { status: "push", rulePush: false };
