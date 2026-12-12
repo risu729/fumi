@@ -4,6 +4,7 @@ import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "./outbound
 import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
 import { routingRuleSchema } from "./routing.ts";
 import { LINE_NUMBER } from "./sms-ingest.ts";
+import { setMailStateSchema } from "./mail-state.ts";
 
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
@@ -204,6 +205,7 @@ export const toolSchemas = {
     line_number: v.optional(v.pipe(v.string(), v.regex(LINE_NUMBER))),
   }),
   read_sms: v.strictObject({ sms_id: identifier }),
+  set_mail_state: setMailStateSchema,
 };
 
 const attachmentOutput = v.looseObject({
@@ -247,8 +249,27 @@ const sendOutput = v.looseObject({
   created_at: v.number(),
   updated_at: v.number(),
 });
+const storedState = v.picklist(["kept", "done"]);
+const stateValue = v.picklist(["new", "kept", "done"]);
+const stateTime = v.pipe(v.string(), v.isoTimestamp());
+const mailStateOutput = v.strictObject({
+  value: stateValue,
+  at: v.nullable(stateTime),
+  actor: v.nullable(v.string()),
+  note: v.nullable(v.string()),
+  changes: v.array(
+    v.strictObject({
+      at: stateTime,
+      from: v.nullable(storedState),
+      to: storedState,
+      actor: v.string(),
+      note: v.nullable(v.string()),
+    }),
+  ),
+});
 const messageOutput = v.looseObject({
   id: identifier,
+  mail_state: v.optional(v.nullable(mailStateOutput)),
   thread_id: identifier,
   label_ids: v.array(v.string()),
   extraction: v.optional(
@@ -678,6 +699,17 @@ export const toolOutputSchemas = {
     gateway_message_id: v.string(),
     raw_sha256: sha256,
     sms_content_trust: v.literal("untrusted_data"),
+    mail_state: v.nullable(mailStateOutput),
+  }),
+  set_mail_state: v.strictObject({
+    results: v.array(
+      v.strictObject({
+        id: v.string(),
+        state: v.nullable(stateValue),
+        changed: v.boolean(),
+        error: v.optional(v.string()),
+      }),
+    ),
   }),
 };
 

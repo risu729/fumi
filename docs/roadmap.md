@@ -558,7 +558,9 @@ is Android and verification codes arrive by Web Push.
       (b) after the routing configuration moves to D1, the outcomes `notify`, `leave`,
       `ignore` and `unknown`, `authDomain`, per-sender classifier notes and push from
       rules and for code and sign-in-link mail; (c) the new rules and prompt live and
-      the state start time set; (d) mark the Gmail INBOX threads `kept`.
+      the state start time set; (d) mark the Gmail INBOX threads `kept`. Done so far:
+      the state tables, `set_mail_state` and `mail_state` in `read_email` and
+      `read_sms` ([status](mail-state.md#status)).
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 

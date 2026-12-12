@@ -205,7 +205,7 @@ Date: 2026-12-12
     that, an agent marks `kept` the newest live message of each thread then in Gmail
     INBOX, found with `rfc822msgid:`.
 19. **Storage** (agent):
-    `mail_states(item_id, kind, state, received_at, changed_at, actor, principal, note)`
+    `mail_states(raw_key, kind, state, received_at, changed_at, actor, principal, note)`
     holds only decisions (`new` = no row after the start time), indexed for the to-do
     list; history in `mail_state_changes`. The state is never part of an owner offer or
     a notification payload.
