@@ -14,6 +14,7 @@ INBOX label as the Grok inbox bot's to-do list.
 | `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
+| `outcome:` search operator and the search's Outcome filter | [done](#searching-by-state) |
 | Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
 | Routing writes `done` (`ignore` rule, owner `handled`) | [implemented](#routing-closes-mail) |
 | Classifier `ignore` writes `done` when a sender note allows it (item 12) | [implemented](#routing-closes-mail) |
@@ -151,8 +152,10 @@ when it has none); `read_sms` has no `copies`.
 | `is:todo` | `is:new` or `is:kept`: what is still to do |
 | `is:done` | live mail marked `done`, unless another live copy of it is still to do |
 | `rfc822msgid:<id>` | mail whose extracted `Message-ID` header is `<id>`, with or without angle brackets |
+| `outcome:<result>` | live mail whose routing result is `notified`, `left`, `ignored`, `owner`, `unknown`, `pending` or `failed`: `routing_outcome.result` of `read_email` and the list's outcome line |
 
-They select archived mail only, never `sent_` records. `is:` matches live mail only;
+They select archived mail only, never `sent_` records. `is:` and `outcome:` match live
+mail only;
 imported mail has no state. With copies collapsed, each original is matched first and
 then grouped, so a message is listed by `is:todo` while any live copy is to do, and the
 copy returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail
@@ -160,9 +163,14 @@ copy returned is a to-do one. `in:inbox` keeps its meaning (every live mail and 
 nothing and `is:todo` matches only `kept` mail. `rfc822msgid:` reads the header from the
 MIME extraction, so mail whose extraction is pending or blocked is not found yet.
 
-A search with `is:` walks only live captures (since the start time for `is:new`); one
-with `rfc822msgid:` or `is:kept` reads its few matches through their own indexes instead
-of walking the page order.
+`outcome:` reads the same records as the outcome line (`outcomeResultSql` in
+`src/mail-read.ts` mirrors `mailOutcome`): a delivered notification, then an owner that
+handled the mail, then the job's outcome, then its state. Its value takes any case. The
+owner asked for it on 2026-12-12 at 04:53 UTC, with the state and, later, spam.
+
+A search with `is:` or `outcome:` walks only live captures (since the start time for
+`is:new`); one with `rfc822msgid:` or `is:kept` reads its few matches through their own
+indexes instead of walking the page order.
 
 `search_sms` takes `state` (`new`, `kept`, `todo` or `done`) with the same meaning.
 `get_mail_health` reports

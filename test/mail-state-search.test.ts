@@ -5,7 +5,13 @@ import { getMailHealth } from "../src/mail-health.ts";
 import { setMailStates } from "../src/mail-state.ts";
 import { dispatchMailTool, type McpEnvironment } from "../src/mcp.ts";
 import type { MailPrincipal } from "../src/principal.ts";
-import { clearMail, insertMail, insertManyMail, insertSms } from "./synthetic-live-mail.ts";
+import {
+  clearMail,
+  insertMail,
+  insertManyMail,
+  insertOutcome,
+  insertSms,
+} from "./synthetic-live-mail.ts";
 
 // Synthetic rows only.
 const base = "https://fumi.example.invalid";
@@ -237,5 +243,45 @@ describe("searching by mail state", () => {
     expect(after.sections.mail_state).toMatchObject({
       counts: { start_set: 1, new: 2, new_over_1_day: 1, kept: 1, kept_over_7_days: 1 },
     });
+  });
+});
+
+describe("searching by routing outcome", () => {
+  beforeEach(async () => {
+    await env.MAIL_CATALOG.exec(
+      "DELETE FROM routing_dispatch_outbox; DELETE FROM routing_dispatch_jobs;",
+    );
+  });
+
+  it("selects live mail by the result its outcome line shows", async () => {
+    await insertOutcome(env.MAIL_CATALOG, rawKey(KEPT), {
+      state: "complete",
+      action: { state: "accepted", evidence: "static_rule" },
+    });
+    await insertOutcome(env.MAIL_CATALOG, rawKey(DONE), {
+      state: "ignored",
+      failureCode: "static_rule",
+      ruleId: "synthetic-drop",
+      outcome: "ignore",
+    });
+    await insertOutcome(env.MAIL_CATALOG, rawKey(UNDECIDED), {
+      state: "ignored",
+      failureCode: "model_policy_exclusion",
+      outcome: "leave",
+    });
+    await insertOutcome(env.MAIL_CATALOG, rawKey(OLD), {
+      state: "held",
+      failureCode: "body_not_supported",
+    });
+    expect(await search("outcome:notified")).toEqual([KEPT]);
+    expect(await search("outcome:ignored")).toEqual([DONE]);
+    expect(await search("outcome:Left")).toEqual([UNDECIDED]);
+    expect(await search("outcome:unknown")).toEqual([OLD]);
+    expect(await search("outcome:owner")).toEqual([]);
+    // With the other filters, and never an imported mail or a sent record.
+    expect(await search("outcome:ignored is:done")).toEqual([DONE]);
+    expect(await search("outcome:ignored is:kept")).toEqual([]);
+    expect(await search("outcome:notified", { archive_source: "gmail" })).toEqual([]);
+    await expect(search("outcome:review")).rejects.toMatchObject({ code: "unsupported_query" });
   });
 });

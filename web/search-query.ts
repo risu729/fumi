@@ -1,7 +1,8 @@
 /**
  * The filters of the search box as the operators of the search tools (docs/web-client.md,
- * "Filters"): `from:`, `to:`, `after:`, `before:`, `has:attachment` and `is:` (the mail
- * state, docs/mail-state.md#searching-by-state). A filter chip or
+ * "Filters"): `from:`, `to:`, `after:`, `before:`, `has:attachment`, `is:` (the mail
+ * state, docs/mail-state.md#searching-by-state) and `outcome:` (the routing result). A
+ * filter chip or
  * the filter sheet changes these tokens of the query and leaves the rest as typed.
  */
 export interface Filters {
@@ -13,8 +14,25 @@ export interface Filters {
   attachment: boolean;
   /** The mail state, `is:<state>`: `todo` is new or kept. Live mail only. */
   state: MailStateFilter | null;
+  /** The routing result, `outcome:<result>`, as the outcome line shows it. Live mail only. */
+  outcome: OutcomeFilter | null;
 }
 export type MailStateFilter = "todo" | "new" | "kept" | "done";
+export type OutcomeFilter =
+  | "notified"
+  | "left"
+  | "ignored"
+  | "owner"
+  | "unknown"
+  | "pending"
+  | "failed";
+const OUTCOMES = new Set(["notified", "left", "ignored", "owner", "unknown", "pending", "failed"]);
+/** As the search reads it: the operator in lower case, its value in any case. */
+const outcomeOf = (token: string): OutcomeFilter | undefined => {
+  if (!token.startsWith("outcome:")) return undefined;
+  const value = token.slice(8).toLowerCase();
+  return OUTCOMES.has(value) ? (value as OutcomeFilter) : undefined;
+};
 /** As the search reads it: the operator in lower case, its value in any case. */
 const stateOf = (token: string): MailStateFilter | undefined => {
   if (!token.startsWith("is:")) return undefined;
@@ -30,6 +48,7 @@ export const NO_FILTERS: Filters = {
   before: null,
   attachment: false,
   state: null,
+  outcome: null,
 };
 
 /** The search tools' own tokens: runs of characters, where quotes keep spaces in a value. */
@@ -58,7 +77,9 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
       ? "attachment"
       : stateOf(token) !== undefined
         ? "state"
-        : (FIELD.exec(token)?.[1] ?? null);
+        : outcomeOf(token) !== undefined
+          ? "outcome"
+          : (FIELD.exec(token)?.[1] ?? null);
   const counts = new Map<string, number>();
   for (const token of tokens) {
     const key = operatorOf(token);
@@ -74,8 +95,10 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
     const typed = match?.[2] ?? "";
     const value = isPlain(typed) ? typed.replace(/^"(.*)"$/, "$1") : "";
     const state = stateOf(token);
+    const outcome = outcomeOf(token);
     if (token === "has:attachment" && !filters.attachment) filters.attachment = true;
     else if (state !== undefined && filters.state === null) filters.state = state;
+    else if (outcome !== undefined && filters.outcome === null) filters.outcome = outcome;
     else if (
       operator &&
       filters[operator] === null &&
@@ -104,6 +127,7 @@ export function writeQuery(rest: string, filters: Filters): string {
     filters.before !== null && isDay(filters.before) ? `before:${filters.before}` : null,
     filters.attachment ? "has:attachment" : null,
     filters.state === null ? null : `is:${filters.state}`,
+    filters.outcome === null ? null : `outcome:${filters.outcome}`,
   ].filter((part): part is string => part !== null);
   return [rest.trim(), ...operators].filter((part) => part !== "").join(" ");
 }
@@ -123,6 +147,7 @@ export function withTyped(text: string, filters: Filters): string {
       : { after: filters.after, before: filters.before }),
     attachment: typed.filters.attachment || filters.attachment,
     state: typed.filters.state ?? filters.state,
+    outcome: typed.filters.outcome ?? filters.outcome,
   };
   return writeQuery(typed.rest, merged);
 }
@@ -133,7 +158,8 @@ export const hasFilters = (filters: Filters) =>
   filters.after !== null ||
   filters.before !== null ||
   filters.attachment ||
-  filters.state !== null;
+  filters.state !== null ||
+  filters.outcome !== null;
 
 /** The UTC day `days` before `now`, as `after:` takes it. */
 export function daysBefore(now: number, days: number): string {

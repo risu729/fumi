@@ -124,36 +124,36 @@ Metadata search supports AND combinations of `from:`, `to:`, `subject:`,
 `after:YYYY-MM-DD` (inclusive), `before:YYYY-MM-DD` (exclusive), `has:attachment` and,
 in `search_emails` and `search_email_ids` only, `in:inbox` and `in:sent` (see
 [searching sent mail](#searching-sent-mail)), plus `is:new`, `is:kept`, `is:todo`,
-`is:done` and `rfc822msgid:` ([mail state](mail-state.md#searching-by-state)). Quote
-values containing spaces. `from:`, `to:` and `subject:` match literal substrings of any
-length within the query limit, through SQLite `instr()` rather than `LIKE`, whose
-patterns D1 caps at 50 bytes; `%`, `_` and `\` have no special meaning. They ignore
-ASCII letter case. Other characters, such as full-width `ＰＤＦ` or `Ä`, match stored
-text as written in the filter or in lowercase: `subject:Änderung` matches `Änderung` and
-`änderung`, but `subject:änderung` does not match `Änderung`. A query has at most 1,000
-characters and 33 operators, counting repeated ones; a longer query or more operators
-fail with `query_too_long`, and `get_profile` reports the operator cap as
-`limits.search_filters`. The cap keeps every search, including the `filters` of
-`search_mail_content` and `search_mail_semantic`, within D1's 100 bound parameters per
-statement: a `from:`, `to:` or `subject:` value with uppercase non-ASCII binds two
-values (in the archive and the sent statement alike), `rfc822msgid:` two (the value
-with and without angle brackets), and `in:` and `is:` none, and
-`search_mail_semantic` binds up to 33 of its own (item key, policy, ten approved
-sources, archive source and two per label). Operators join as a balanced `AND` tree, so
-33 of them nest six levels deep instead of 33 and stay within D1's expression depth
-limit of 100. It searches extracted metadata, not full bodies or attachments. Without a
-source filter it includes live and imported archive sources and the caller's own sent
-mail. `archive_source` can be `all`, `gmail`, `email_routing` or `mailbox_export`;
-giving it searches only those archive sources. A `mailbox_export` original
-([Outlook PST import](outlook-pst-import.md)) has no labels, so `label_ids` and
-`in:inbox` never select it (`in:sent` does in a sent folder, below); its `provenance`
-carries the mailbox `folder` (the PST's own, possibly localized names), `item_kind`,
-`headers` (`synthesized` when the converter built them from item properties) and
-`mime_rebuilt: true`. Its thread read follows header links among the PST originals of
-the same mailbox (every export of one mailbox shares its namespace). Up to ten
-`label_ids` combine with AND: imported messages retain provider label IDs; live ingress
-has `INBOX` and a `sent_` record `SENT`. Gmail SENT messages imported through the Gmail
-API carry `SENT`; `in:sent` finds them together with fumi-sent mail; `SENT` in
+`is:done`, `outcome:` and `rfc822msgid:`
+([mail state](mail-state.md#searching-by-state)). Quote values containing spaces.
+`from:`, `to:` and `subject:` match literal substrings of any length within the query
+limit, through SQLite `instr()` rather than `LIKE`, whose patterns D1 caps at 50 bytes;
+`%`, `_` and `\` have no special meaning. They ignore ASCII letter case. Other
+characters, such as full-width `ＰＤＦ` or `Ä`, match stored text as written in the
+filter or in lowercase: `subject:Änderung` matches `Änderung` and `änderung`, but
+`subject:änderung` does not match `Änderung`. A query has at most 1,000 characters and
+33 operators, counting repeated ones; a longer query or more operators fail with
+`query_too_long`, and `get_profile` reports the operator cap as `limits.search_filters`.
+The cap keeps every search, including the `filters` of `search_mail_content` and
+`search_mail_semantic`, within D1's 100 bound parameters per statement: a `from:`, `to:`
+or `subject:` value with uppercase non-ASCII binds two values (in the archive and the
+sent statement alike), `rfc822msgid:` two (the value with and without angle brackets),
+and `in:`, `is:` and `outcome:` none, and `search_mail_semantic` binds up to 33 of its
+own (item key, policy, ten approved sources, archive source and two per label).
+Operators join as a balanced `AND` tree, so 33 of them nest six levels deep instead of
+33 and stay within D1's expression depth limit of 100. It searches extracted metadata,
+not full bodies or attachments. Without a source filter it includes live and imported
+archive sources and the caller's own sent mail. `archive_source` can be `all`, `gmail`,
+`email_routing` or `mailbox_export`; giving it searches only those archive sources. A
+`mailbox_export` original ([Outlook PST import](outlook-pst-import.md)) has no labels,
+so `label_ids` and `in:inbox` never select it (`in:sent` does in a sent folder, below);
+its `provenance` carries the mailbox `folder` (the PST's own, possibly localized names),
+`item_kind`, `headers` (`synthesized` when the converter built them from item
+properties) and `mime_rebuilt: true`. Its thread read follows header links among the PST
+originals of the same mailbox (every export of one mailbox shares its namespace). Up to
+ten `label_ids` combine with AND: imported messages retain provider label IDs; live
+ingress has `INBOX` and a `sent_` record `SENT`. Gmail SENT messages imported through
+the Gmail API carry `SENT`; `in:sent` finds them together with fumi-sent mail; `SENT` in
 `label_ids` still means the Gmail API label only. For compatibility, `SENT` in
 `label_ids` without `archive_source` still lists every outgoing operation of the caller
 over MCP and accepts only an empty query. Continuation tokens bind query, source, labels

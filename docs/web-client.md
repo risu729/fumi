@@ -437,13 +437,14 @@ search's own operators, so a filter and a typed operator are the same thing, the
 address says what is shown, and the MCP tools take the same query
 (`web/search-query.ts`):
 
-| Chip   | Sheet                                             | Operator                                  |
-| ------ | ------------------------------------------------- | ----------------------------------------- |
-| From   | From, a name or address                           | `from:x`, `from:"x y"`                    |
-| To     | To, an address                                    | `to:x`                                    |
-| Date   | Received: Any time, 7 days, 30 days, dates        | `after:` and `before:` days               |
-| Files  | Has: Files                                        | `has:attachment`                          |
-| Status | Status: Any, To do, New, Kept, Done (search only) | `is:todo`, `is:new`, `is:kept`, `is:done` |
+| Chip    | Sheet                                                                                                     | Operator                                  |
+| ------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| From    | From, a name or address                                                                                   | `from:x`, `from:"x y"`                    |
+| To      | To, an address                                                                                            | `to:x`                                    |
+| Date    | Received: Any time, 7 days, 30 days, dates                                                                | `after:` and `before:` days               |
+| Files   | Has: Files                                                                                                | `has:attachment`                          |
+| Status  | Status: Any, To do, New, Kept, Done (search only)                                                         | `is:todo`, `is:new`, `is:kept`, `is:done` |
+| Outcome | Outcome: Any, Notified, Not notified, Ignored, Handled by owner, Undecided, Pending, Failed (search only) | `outcome:notified`, `outcome:left`, …     |
 
 - **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
   value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec
@@ -464,7 +465,8 @@ address says what is shown, and the MCP tools take the same query
   Mail alone, the "Mail" chip comes before the others.
 - **On the search.** The box shows the words and the chips the filters: the first
   `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day), `has:attachment` and
-  `is:todo`, `is:new`, `is:kept` or `is:done` of the query. An operator given more than
+  `is:todo`, `is:new`, `is:kept` or `is:done` and `outcome:` of the query. An operator
+  given more than
   once (every copy of it), a day not on the calendar, a value quoted only in part,
   `subject:` and `in:` stay in the box as typed. A search, a chip or the sheet writes
   the box's words followed by the filters' operators, and starts at the first page; a
@@ -512,9 +514,11 @@ address says what is shown, and the MCP tools take the same query
   mail alone, so the sheet hides them while it is chosen; Mail goes with them, and then
   opens the search. It goes with "Not notified" both ways. Each narrowing has a chip
   ("SMS", "Mail", "Not notified") that takes it off and keeps the other.
-- **Later.** The other outcomes of "How fumi handled it" (Notified, Handled by an owner,
-  Ignored, Undecided, Failed) and "Has: Code" are later changes; they need the search to
-  know them, as SMS on the search does.
+- **Later.** The other outcomes of "How fumi handled it" on the list itself (Notified,
+  Handled by an owner, Ignored, Undecided, Failed) and "Has: Code" are later changes.
+  The search's Outcome filter (`outcome:`) already selects each of them, but the list
+  has no such filter yet. The list's "Not notified" is neither notified nor handled by
+  an owner; the search's Outcome "Not notified" is `outcome:left` alone.
 
 ## SMS
 
@@ -576,10 +580,10 @@ within the app. The router reads the other values of an address as JSON where it
 `?q=12345678901234567890` and `?q="subject:x y"` stay as typed.
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
-  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `in:`, `is:` or
-  `rfc822msgid:` and has a value is an operator ([content search](content-search.md) has
-  their meaning); every other token is a word. Quotes group words and are not searched
-  for, so `"subject:x y"` is the phrase `subject:x y`.
+  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `in:`, `is:`, `outcome:`
+  or `rfc822msgid:` and has a value is an operator ([content search](content-search.md)
+  has their meaning); every other token is a word. Quotes group words and are not
+  searched for, so `"subject:x y"` is the phrase `subject:x y`.
 - With words, the words joined by one space are searched as one phrase, as typed, in
   bodies and text attachments (`searchMailContent`, at least 3 characters, at most 200),
   and the operators narrow it. Each row shows the mail's first match on the page as an
