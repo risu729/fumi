@@ -74,6 +74,17 @@ describe("authenticated routing controls", () => {
       404,
     );
   });
+  it("no longer serves the removed case context routes", async () => {
+    for (const method of ["GET", "PUT"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Each method is an independent request.
+      const response = await handleRoutingAdmin(
+        request("context/mail_synthetic", method),
+        env,
+        operator,
+      );
+      expect(response.status).toBe(404);
+    }
+  });
   it("mounts the same-origin and JWT guard before administrator handlers", async () => {
     expect((await handleHttp(request("drain"), env)).status).toBe(401);
     const cross = new Request(request("drain"), {

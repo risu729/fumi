@@ -78,15 +78,14 @@ parent HTTP handler enforces origin and JWT authentication before this route:
 The notification gate holds a notification whose mail original changed after it
 was resolved (`source_changed`) and otherwise allows it (`current_source`).
 
-Case and acknowledgement context was removed on 2026-12-12 (risu's decision).
-Migration 0012 had added a `routing_context`
-table, written through `GET`/`PUT /api/admin/routing/context/<mail_id>`, so that an
-outside case system could suppress repeat notifications
-(`source_already_notified`, `acknowledged_case`). No system ever wrote it, and
-production held 0 rows, so those checks never ran. The per-mail state proposal
-(new, kept, done) takes over the job of recording that nothing is left to do.
-The empty table stays until a later migration drops it, after the Worker that no
-longer reads it is live, because a migration must work with the running Worker.
+Case and acknowledgement context was removed on 2026-12-12 at 02:33 UTC (risu's
+decision). Migration 0012 had added a `routing_context` table, written through
+`GET`/`PUT /api/admin/routing/context/<mail_id>`, so that an outside case system could
+suppress repeat notifications (`source_already_notified`, `acknowledged_case`). No
+system ever wrote it, and production held 0 rows, so those checks never ran. The
+per-mail state proposal (new, kept, done) takes over the job of recording that nothing
+is left to do. The empty table stays until a later migration drops it, after the Worker
+that no longer reads it is live, because a migration must work with the running Worker.
 
 ## Validation and activation
 

@@ -164,7 +164,7 @@ category or urgency. Unresolved mail invokes the trusted optional
 and again after the final source/configuration read, immediately before the atomic
 sending claim. It holds a notification whose mail original changed since it was
 resolved; absent gating holds notifications. Case and acknowledgement context was
-removed on 2026-12-12
+removed on 2026-12-12 02:33 UTC
 ([routing policy](routing-policy.md#operator-status-and-the-notification-gate)).
 Mail/model content cannot configure the callback, grant itself authority, or choose an
 endpoint or credential.
@@ -875,12 +875,12 @@ an uncertain operation.
 The application mounts these controls after same-origin and Access JWT validation:
 `GET /api/admin/routing/status`, and bodyless `POST` requests to
 `/api/admin/routing/activate`, `/drain`, `/reconcile`, and `/retry/<mail_id>` under
-the same routing prefix. Retry deliberately re-evaluates one current source after
-an operator context update; it cannot reset accepted or uncertain operations.
+the same routing prefix. Retry deliberately re-evaluates one current source, such as
+after a configuration change; it cannot reset accepted or uncertain operations.
 `POST /api/admin/routing/receipt` accepts only the strict receipt JSON backed by
 independently verified evidence. These controls require `mail:routing`; normal
-mail read/send permissions do not grant them. Context routes are documented in
-[private policy](routing-policy.md).
+mail read/send permissions do not grant them. The classification status route is
+documented in [private policy](routing-policy.md).
 
 Synthetic tests cover owner fallthrough/claims/timeouts, expiry, concurrent repairs,
 generation drain, upgrades, revocation, source and body integrity, input grants,
