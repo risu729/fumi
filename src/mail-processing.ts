@@ -15,7 +15,7 @@ import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
-import { MAIL_PUSH, pushMailCode } from "./mail-push.ts";
+import { MAIL_PUSH, pushMail } from "./mail-push.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
 import { checkMailBimi } from "./bimi.ts";
@@ -69,13 +69,13 @@ async function redacted<T>(operation: () => Promise<T>): Promise<T> {
 export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
   /** Asks again after each wait while an exclusive owner has not answered; the last
    * round pushes anyway. Each round returns only a status. */
-  private async pushCode(step: WorkflowStep, rawKey: string) {
+  private async pushSteps(step: WorkflowStep, rawKey: string) {
     for (let round = 0; ; round++) {
       const final = round === MAIL_PUSH.ownerWaitsMs.length;
       // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
-      const result = await step.do(`push-code-v1-${round}`, pushRetry, () =>
+      const result = await step.do(`push-mail-v1-${round}`, pushRetry, () =>
         redacted(async () => ({
-          status: (await pushMailCode(this.env, rawKey, { final })).status,
+          status: (await pushMail(this.env, rawKey, { final })).status,
         })),
       );
       if (result.status !== "owner_pending" || final) return;
@@ -190,12 +190,13 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       .catch(() => {
         console.error(JSON.stringify({ event: "mail_sign_in_link", status: "deferred" }));
       });
-    // The code or sign-in link pushed to the owner's devices (ADR 0017 item 15), once
+    // The code or sign-in link, or the mail of a rule with `push`, pushed to the owner's
+    // devices (ADR 0017 items 15 and 16), once
     // both are stored, beside routing and the steps below: it waits for an exclusive
     // owner's answer, never for the classifier, and nothing else waits for it until the
     // end. Not repaired by Cron: a push is worth only minutes.
     const pushing = Promise.all([preview, signIn]).then(() =>
-      this.pushCode(step, params.rawKey).catch(() => {
+      this.pushSteps(step, params.rawKey).catch(() => {
         console.error(JSON.stringify({ event: "mail_push", status: "deferred" }));
       }),
     );

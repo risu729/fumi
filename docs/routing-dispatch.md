@@ -237,7 +237,8 @@ than one column, unlike the ADR's sketch.
   `destination_timeout_ms`). `routing_destination_fields` keeps the destination's
   `offerFields` in order.
 - `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
-  `outcome`, `category`, `urgent`, `label`, `added_at`, `changed_at`), and
+  `outcome`, `category`, `urgent`, `label`, `push` (migration 0047), `added_at`,
+  `changed_at`), and
   `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`, `ref`,
   `priority`, `enabled`, `manifest_json`).
 - The tables check structure only. The decision-relevant values (outcomes, fallback,
@@ -274,8 +275,8 @@ change is a new rule set whose principal and time are kept.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome`, optional `category`, `urgent` and `label` |
-| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent` and `label` of `rule_id`; omitted `category`, `urgent` and `label` are removed |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome`, optional `category`, `urgent`, `label` and `push` |
+| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label` and `push` of `rule_id`; omitted `category`, `urgent`, `label` and `push` are removed |
 | `retire_routing_rule` | Remove `rule_id` |
 | `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, destination, cutoff, `enabled` and generation stay |
 | `update_routing_settings` | Change `enabled`, `fallback` or `notify_received_after`; omitted fields stay |
@@ -325,6 +326,17 @@ change is a new rule set whose principal and time are kept.
   UTC): 1 to 80 UTF-16 code units, no control, direction or invisible characters, no
   space at either end. It is shown to `mail:read` principals, so it never holds an
   address or a match term.
+- **Push.** A rule's optional `push: true` sends new mail the rule decides to the
+  owner's devices by Web Push, with any outcome, `ignore` and `unresolved` included
+  (ADR 0017 item 16; owner, 2026-12-11 17:18 UTC, for example one personal sender's
+  mail without waking the bot). It is read by the push step, not by dispatch, so it
+  changes no outcome and no notification
+  ([verification codes: push](verification-codes.md#push)). An unset `push` is stored
+  as NULL and left out of the rule, so rules without it keep their configuration hash;
+  `push: false` is stored the same way. Once a rule has `push: true`, a Worker older
+  than this field reads that rule set with another hash (dispatch reports `stale`) and
+  drops `push` from any rule set it writes: roll the Worker back no further than this
+  change while such a rule exists, or remove `push` first.
 
 | Code | Meaning |
 | --- | --- |

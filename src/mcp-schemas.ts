@@ -371,6 +371,7 @@ const ruleSetOutput = {
       category: routingCategory,
       urgent: v.nullable(v.boolean()),
       label: v.nullable(v.string()),
+      push: v.nullable(v.boolean()),
       added_at: v.nullable(isoTime),
       changed_at: v.nullable(isoTime),
       compared_to_other: v.nullable(v.picklist(["same", "changed", "only_here"])),

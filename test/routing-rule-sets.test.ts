@@ -830,6 +830,60 @@ describe("live rule set change validation", () => {
     expect((await listRoutingRules(env)).active.rules.at(-1)).toMatchObject({ label: null });
   });
 
+  it("stores a rule's push, reads it back into the router, and removes it when omitted", async () => {
+    await seed();
+    const pushed = {
+      id: secretRule.id,
+      priority: secretRule.priority,
+      match: secretRule.match,
+      outcome: "ignore",
+      push: true,
+    };
+    await call("propose_routing_rule", { expected_rule_set_id: 3, rule: pushed });
+    expect((await listRoutingRules(env)).active.rules.at(-1)).toMatchObject({
+      id: "synthetic-secret",
+      push: true,
+    });
+    // The stored row holds it, and the router built from the stored set reports it.
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT push FROM routing_rules WHERE rule_set_id=4 AND rule_id='synthetic-secret'",
+      ).first(),
+    ).toEqual({ push: 1 });
+    const config = await loadDispatchConfiguration(env);
+    expect(
+      config?.router.evaluate({ subject: "", from: SECRET, to: "", hasAttachments: false }, "live")
+        .fallback,
+    ).toEqual({ outcome: "ignore", ruleId: "synthetic-secret", push: true });
+    expect(config?.artifact.routing.configJson).toContain('"push":true');
+    // Rules without it keep the hash they had: an unset push is not written as false.
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM routing_rules WHERE rule_set_id=4 AND push IS NOT NULL",
+      ).first(),
+    ).toEqual({ n: 1 });
+    const { id: _id, push: _push, ...fields } = pushed;
+    await call("update_routing_rule", {
+      expected_rule_set_id: 4,
+      rule_id: "synthetic-secret",
+      rule: fields,
+    });
+    expect((await listRoutingRules(env)).active.rules.at(-1)).toMatchObject({ push: null });
+    // push: false is no push: stored as NULL, so it is no change from the rule without it.
+    expect(
+      await rejected(
+        call("update_routing_rule", {
+          expected_rule_set_id: 5,
+          rule_id: "synthetic-secret",
+          rule: { ...fields, push: false },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_unchanged" });
+    expect((await loadDispatchConfiguration(env))?.artifact.routing.configJson).not.toContain(
+      "push",
+    );
+  });
+
   it("rejects unknown and unchanged rules on update and retire", async () => {
     await seed();
     expect(

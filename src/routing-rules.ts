@@ -184,6 +184,7 @@ function ruleKey(rule: RoutingConfig["rules"][number]) {
     rule.category ?? null,
     rule.urgent ?? null,
     rule.label ?? null,
+    rule.push ?? null,
   ]);
 }
 
@@ -203,6 +204,7 @@ function publicRuleSet(set: RuleSet, other: RuleSet) {
       category: rule.category ?? null,
       urgent: rule.urgent ?? null,
       label: rule.label ?? null,
+      push: rule.push ?? null,
       // Known from a committed revision record (candidate) or the rule set rows
       // (active, ADR 0020); null when the rule was last changed outside the tools.
       added_at: times.get(rule.id)?.addedAt ?? null,
