@@ -405,6 +405,9 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM routing_rules"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_owners"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_sets"),
+    env.MAIL_CATALOG.prepare("DELETE FROM mail_states"),
+    env.MAIL_CATALOG.prepare("DELETE FROM mail_state_changes"),
+    env.MAIL_CATALOG.prepare("DELETE FROM mail_state_start"),
   ]);
 });
 
@@ -790,7 +793,14 @@ describe("durable routing dispatch in workerd", () => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
     await configure(config);
-    await source();
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_state_start(id,start_at) VALUES(1,'2026-11-11T00:00:00.000Z')",
+    ).run();
+    const item = await source();
+    const state = () =>
+      env.MAIL_CATALOG.prepare("SELECT state,actor FROM mail_states WHERE raw_key=?")
+        .bind(item.rawKey)
+        .first();
     const owner = service("uncertain"),
       run = runtime({ owner: owner.binding });
     await repairRoutingDispatch(env, run);
@@ -801,12 +811,18 @@ describe("durable routing dispatch in workerd", () => {
     expect((await repairRoutingDispatch(env, run)).status).toBe("draining");
     expect(owner.requests).toHaveLength(1);
     expect((await rows())[0]!.state).toBe("uncertain");
+    // An uncertain answer leaves the mail new.
+    expect(await state()).toBeNull();
     owner.setStatus("handled");
     await advance();
     await repairRoutingDispatch(env, run);
     expect(owner.requests).toHaveLength(1);
     expect((await rows())[0]!.state).toBe("handled");
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).mode).toBe("owner_only");
+    // The handled answer that came later closes it (ADR 0017 item 7).
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(await state()).toEqual({ state: "done", actor: "owner:synthetic-owner" });
   });
   it("does not hand a prior uncertain notification to an owner when removing the destination", async () => {
     const config: Artifact = artifact();
@@ -1044,6 +1060,167 @@ describe("durable routing dispatch in workerd", () => {
     await pass();
     expect((await jobs()).at(-1)).toEqual(["held", "notification_not_configured", null, "unknown"]);
     expect(destination.requests).toHaveLength(2);
+  });
+  it("closes mail only for an ignore rule or an owner that handled it, while it is new (ADR 0017 item 7)", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [
+        {
+          id: "synthetic-drop",
+          priority: 1,
+          match: 'subject.startsWith("Drop")',
+          outcome: "ignore",
+        },
+        { id: "synthetic-leave", priority: 2, match: 'subject == "Leave"', outcome: "leave" },
+        { id: "synthetic-notify", priority: 3, match: 'subject == "Notify"', outcome: "notify" },
+      ],
+      fallback: "unresolved",
+    });
+    await configure(config);
+    const at = (minute: number) => `2026-11-12T00:${String(minute).padStart(2, "0")}:00.000Z`;
+    await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind(at(10))
+      .run();
+    const dropped = await source(1, { subject: "Drop", receivedAt: at(11) });
+    await source(2, { subject: "Drop early", receivedAt: at(9) });
+    const kept = await source(3, { subject: "Drop kept", receivedAt: at(12) });
+    await source(4, { subject: "Leave", receivedAt: at(13) });
+    await source(5, { subject: "Notify", receivedAt: at(14) });
+    await source(6, { subject: "Other", receivedAt: at(15) });
+    const owned = await source(7, { subject: "合成の確認", receivedAt: at(16) });
+    // An agent's decision is never overridden.
+    await env.MAIL_CATALOG.prepare(`INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+      VALUES(?,'mail','kept',?,1,'synthetic-agent','synthetic-principal','still owed')`)
+      .bind(kept.rawKey, at(12))
+      .run();
+    const owner = service("handled"),
+      destination = service(),
+      run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    // Even an ignore that no rule decided leaves the mail open: the classifier closes
+    // nothing until sender notes allow it (item 12).
+    run.resolveFallback = async () => ({
+      outcome: "ignore",
+      category: null,
+      urgent: false,
+      evidenceCode: "synthetic_model",
+    });
+    for (let pass = 0; pass < 3; pass++) {
+      // oxlint-disable-next-line no-await-in-loop -- Each pass routes the next sources.
+      await repairRoutingDispatch(env, run);
+      // oxlint-disable-next-line no-await-in-loop -- Lets the next pass take new leases.
+      await advance();
+    }
+    const states = async () =>
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT raw_key,kind,state,actor,principal,note FROM mail_states ORDER BY raw_key",
+        ).all()
+      ).results;
+    // Mail received before the start time, left, notified or decided by the classifier
+    // has no row.
+    expect(await states()).toEqual([
+      {
+        raw_key: dropped.rawKey,
+        kind: "mail",
+        state: "done",
+        actor: "rule:synthetic-drop",
+        principal: "fumi:routing",
+        note: null,
+      },
+      {
+        raw_key: kept.rawKey,
+        kind: "mail",
+        state: "kept",
+        actor: "synthetic-agent",
+        principal: "synthetic-principal",
+        note: "still owed",
+      },
+      {
+        raw_key: owned.rawKey,
+        kind: "mail",
+        state: "done",
+        actor: "owner:synthetic-owner",
+        principal: "fumi:routing",
+        note: null,
+      },
+    ]);
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT raw_key,from_state,to_state,actor FROM mail_state_changes ORDER BY raw_key",
+        ).all()
+      ).results,
+    ).toEqual([
+      { raw_key: dropped.rawKey, from_state: null, to_state: "done", actor: "rule:synthetic-drop" },
+      { raw_key: owned.rawKey, from_state: null, to_state: "done", actor: "owner:synthetic-owner" },
+    ]);
+    expect(owner.requests.length).toBeGreaterThan(0);
+  });
+  it("closes an SMS that an ignore rule matched as kind sms", async () => {
+    const config = artifact();
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [
+        {
+          id: "synthetic-sms-drop",
+          priority: 1,
+          match: 'from == "+81000000009"',
+          outcome: "ignore",
+        },
+      ],
+      fallback: "leave",
+    });
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    config.notifyReceivedAfter = new Date(clock - 60_000).toISOString();
+    await configure(config);
+    await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind(new Date(clock - 60_000).toISOString())
+      .run();
+    const dropped = await sms("Synthetic notice");
+    const other = await sms("Synthetic other", undefined, "+81000000008");
+    const base = webhookRuntime(
+      { synthetic: signingSecret },
+      async () => new Response(null, { status: 202 }),
+    );
+    await repairRoutingDispatch(env, base, undefined, true);
+    await advance();
+    await repairRoutingDispatch(env, base, undefined, true);
+    expect(
+      (await env.MAIL_CATALOG.prepare("SELECT raw_key,kind,state,actor FROM mail_states").all())
+        .results,
+    ).toEqual([
+      { raw_key: dropped.rawKey, kind: "sms", state: "done", actor: "rule:synthetic-sms-drop" },
+    ]);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,outcome FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(other.rawKey)
+        .first(),
+    ).toEqual({ state: "ignored", outcome: "leave" });
+  });
+  it("writes no state before the state start time is set", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [{ id: "synthetic-drop", priority: 1, match: "true", outcome: "ignore" }],
+      fallback: "unresolved",
+    });
+    await configure(config);
+    await source(1);
+    await repairRoutingDispatch(env, runtime({ "active-a": service().binding }));
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,rule_id,outcome FROM routing_dispatch_jobs",
+      ).first(),
+    ).toEqual({ state: "ignored", rule_id: "synthetic-drop", outcome: "ignore" });
+    expect(await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM mail_states").first()).toEqual(
+      {
+        n: 0,
+      },
+    );
   });
   it("ignores the held backlog once a destination arrives with a cutoff, but notifies newer mail", async () => {
     const config: Artifact = await withOwner(artifact());
@@ -3812,6 +3989,9 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
         { ...signIn, offerFields: ["channel", "envelope", "text", "from"] },
       ]),
     );
+    await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind(new Date(clock - 60_000).toISOString())
+      .run();
     const message = await sms("Synthetic code 000000");
     const first = service("handled"),
       second = service("handled"),
@@ -3838,6 +4018,13 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
       text: "Synthetic code 000000",
       from: "+81000000009",
     });
+    // The owner's handled answer closes it at once: a completed SMS job is not routed
+    // again (ADR 0017 item 7).
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT kind,state,actor FROM mail_states WHERE raw_key=?")
+        .bind(message.rawKey)
+        .first(),
+    ).toEqual({ kind: "sms", state: "done", actor: "owner:synthetic-sign-in" });
     // The scheduled pass finds it handled and notifies nothing.
     await advance();
     await repairRoutingDispatch(env, run, undefined, true);

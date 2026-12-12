@@ -246,6 +246,12 @@ Date: 2026-12-12
   which read only `category` and `urgent`, need no change. The policy's
   `allowModelIgnore` is still accepted but has no effect: until sender notes (item 12)
   exist, a classifier `ignore` is `leave`.
+- Implementation of routing's `done` (agent): written in the same D1 batch as the job
+  update that holds the lease, with principal `fumi:routing`, as an insert that does
+  nothing when a row exists or the item was received before the start time (or no start
+  time is set). An `ignore` fallback has no rule and closes nothing. An owner's
+  `handled` closes the mail at ingress or in the routing pass; one that arrives later (a
+  receipt or a lookup) closes it on the next pass only while the job is still due.
 
 ## Alternatives
 
