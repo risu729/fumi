@@ -120,7 +120,7 @@ sender.
 }
 ```
 
-`code_expires_at` (migration `0044`, epoch milliseconds) is receipt plus the stated
+`code_expires_at` (migration `0045`, epoch milliseconds) is receipt plus the stated
 lifetime, or plus 30 minutes with `code_lifetime_stated` 0; both are null without a
 code, and on rows built before the migration, which readers take as receipt plus 30
 minutes. Nothing clears a stored code at expiry: the text and the preview hold it
