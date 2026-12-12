@@ -82,7 +82,10 @@ export function mailHandling(
               : rules !== undefined || ruleSet.status === "absent"
                 ? "removed"
                 : "unreadable",
-          changed: rule !== undefined && !sameRules,
+          ruleSets:
+            rule !== undefined && !sameRules
+              ? { decided: decided.revision, newest: ruleSet.stored?.id ?? null }
+              : null,
         }
       : null,
     notification: action && lane(action),

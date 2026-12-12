@@ -149,7 +149,7 @@ describe("mail handling", () => {
         category: "security",
         urgent: true,
         found: "configured",
-        changed: false,
+        ruleSets: null,
       },
       notification: {
         state: "accepted",
@@ -189,11 +189,11 @@ describe("mail handling", () => {
     // The mail fields an owner was offered are never read.
     expect(JSON.stringify(handling)).not.toContain("subject");
 
-    // A newer dispatch revision may hold another version of the rule; a rule gone from
-    // the configuration has no expression.
+    // A newer rule set may hold another version of the rule, and the line says which set
+    // decided and which is newest; a rule gone from the configuration has no expression.
     await activate(2);
     expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toMatchObject({
-      changed: true,
+      ruleSets: { decided: 1, newest: 2 },
       match: `from == "${SECRET}"`,
     });
     await activate(1, { ...rules, rules: [] });
@@ -206,7 +206,7 @@ describe("mail handling", () => {
       category: null,
       urgent: false,
       found: "removed",
-      changed: false,
+      ruleSets: null,
     });
     // Rules that cannot be read are not said to be gone.
     await env.MAIL_CATALOG.prepare(
@@ -232,7 +232,7 @@ describe("mail handling", () => {
     });
     expect(await readMailHandling(env, owner, "mail_synthetic-quiet")).toMatchObject({
       job: { state: "ignored", reason: "static_rule", outcome: "ignore", revision: 1 },
-      rule: { id: "synthetic-quiet", match: "true", outcome: "ignore", changed: false },
+      rule: { id: "synthetic-quiet", match: "true", outcome: "ignore", ruleSets: null },
       notification: null,
       owners: [],
     });
