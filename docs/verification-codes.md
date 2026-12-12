@@ -93,8 +93,8 @@ HTML-only mail, the HTML's text), with fixed patterns:
 
 The earliest wins, at most 24 hours after receipt. When the text states none, the code
 is taken to expire 30 minutes after receipt and the page says it has likely expired
-(grey, not red): this, and the same for sign-in links without a stated lifetime, is
-the agent's reading, pending the owner's answer.
+(grey, not red), for the same 12 hours, as are sign-in links without a stated lifetime
+(owner, 2026-12-12 09:51 UTC).
 
 Measured 2026-12-12 on the 188 stored codes (live mail of 2026-11-11 to 2026-12-12): 135
 state an expiry (2 minutes to 48 hours, read as 24), 53 do not (X, Slack, Luma,

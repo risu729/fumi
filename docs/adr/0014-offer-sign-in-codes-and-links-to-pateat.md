@@ -288,7 +288,7 @@ links:
   30 minutes after receipt (owner, 16:20 UTC). The time since receipt is shown small.
   Changed 2026-12-12 05:34 UTC: the expired line stays 12 hours instead of 15 minutes
   (owner), and a link without a stated expiry is shown as likely expired for the same
-  12 hours (agent's reading, pending the owner); see
+  12 hours (owner, 09:51 UTC); see
   [sign-in links](../sign-in-links.md#in-the-web-client).
 - Shown whether or not an owner lane handled the mail: an owner's use may have failed
   (owner, 16:18 UTC).

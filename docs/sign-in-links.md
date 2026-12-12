@@ -195,8 +195,8 @@ its markup. The page shows a link until then, then for 12 hours as expired witho
 or Copy, then not at all; with no lifetime, the link is taken to expire 30 minutes after
 receipt and is then shown as likely expired for the same 12 hours (owner, 2026-12-11
 16:20 UTC; on 2026-12-12 05:34 UTC the owner asked for 12 hours of the expired line, for
-codes and links alike, instead of 15 minutes; showing it for links without a stated
-lifetime too is the agent's reading, pending the owner's answer).
+codes and links alike, instead of 15 minutes, and at 09:51 UTC chose to show it for
+links without a stated lifetime too).
 
 ### Storage
 
