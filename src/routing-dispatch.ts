@@ -481,6 +481,26 @@ function trustedEnvelope(row: {
     : null;
 }
 
+/** The metadata the router reads from a complete extraction's stored row; null when the
+ * stored metadata is over its bound or invalid. Also used by `routing_rule_usage`. */
+export function routingMetadata(row: {
+  metadata_json: string;
+  attachment_count: number;
+}): RoutingMetadata | null {
+  if (row.metadata_json.length > 32 * 1024) return null;
+  try {
+    const parsed = v.parse(metadataSchema, JSON.parse(row.metadata_json) as unknown);
+    return {
+      subject: parsed.subject ?? "",
+      from: boundedAddress(parsed.from?.address),
+      to: boundedRecipients(addressList(parsed.to)),
+      hasAttachments: row.attachment_count > 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function source(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
   if (rawKey.startsWith(SMS_PREFIX)) return smsSource(db, rawKey);
   const row = await db
@@ -491,33 +511,23 @@ async function source(db: Session, rawKey: string): Promise<RoutingDispatchSourc
     .bind(rawKey)
     .first<SourceRow>();
   if (!row) return failedSource(db, rawKey);
-  if (row.metadata_json.length > 32 * 1024) return null;
-  try {
-    const parsed = v.parse(metadataSchema, JSON.parse(row.metadata_json) as unknown);
-    const metadata: RoutingMetadata = {
-      subject: parsed.subject ?? "",
-      from: boundedAddress(parsed.from?.address),
-      to: boundedRecipients(addressList(parsed.to)),
-      hasAttachments: row.attachment_count > 0,
-    };
-    return {
-      basis: "mime",
-      rawKey: row.raw_key,
-      messageId: inboundMessageId(row.external_id),
-      rawSha256: row.raw_sha256,
-      extractionUpdatedAt: row.updated_at,
-      receivedAt: row.received_at,
-      metadata,
-      metadataJson: row.metadata_json,
-      bodyJsonKey: row.body_json_key,
-      bodyTextKey: row.body_text_key,
-      bodyHtmlKey: row.body_html_key,
-      manifestKey: row.manifest_key,
-      envelope: trustedEnvelope(row),
-    };
-  } catch {
-    return null;
-  }
+  const metadata = routingMetadata(row);
+  if (!metadata) return null;
+  return {
+    basis: "mime",
+    rawKey: row.raw_key,
+    messageId: inboundMessageId(row.external_id),
+    rawSha256: row.raw_sha256,
+    extractionUpdatedAt: row.updated_at,
+    receivedAt: row.received_at,
+    metadata,
+    metadataJson: row.metadata_json,
+    bodyJsonKey: row.body_json_key,
+    bodyTextKey: row.body_text_key,
+    bodyHtmlKey: row.body_html_key,
+    manifestKey: row.manifest_key,
+    envelope: trustedEnvelope(row),
+  };
 }
 
 /** A stored SMS. The router sees `from` = the sender as the phone reported it and

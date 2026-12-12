@@ -1,7 +1,7 @@
 # Owner-maintained integration plugins
 
 Status: strict owner manifest/adoption contracts have a
-[bounded CEL shadow implementation](routing-shadow.md) and a private-configured
+[bounded CEL router](routing-shadow.md) and a private-configured
 [durable offer and dispatch runtime](routing-dispatch.md). Production endpoint
 configuration, specialist-owner activation and real acceptance remain separate.
 No plugin is called without explicit private configuration and capability grants.

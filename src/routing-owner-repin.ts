@@ -1,7 +1,6 @@
 import { loadDispatchConfiguration, parseDispatchArtifact } from "./routing-dispatch-config.ts";
 import { fetchOwnerManifest, ownerBinding } from "./routing-owner-manifest.ts";
 import { ruleSetFromArtifact, ruleSetStatements } from "./routing-config-store.ts";
-import { pinCandidateManifest } from "./routing-rule-changes.ts";
 
 /**
  * fumi applies an owner's manifest update by itself (ADR 0015 decisions 4 and 5).
@@ -18,7 +17,6 @@ import { pinCandidateManifest } from "./routing-rule-changes.ts";
  * next repair moves to it as for any revision. An unreadable owner keeps its pinned copy.
  */
 export interface OwnerRepinEnvironment {
-  MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
 }
 
@@ -144,8 +142,6 @@ export async function repinOwnerManifests(
     if (publication.json === current) {
       // oxlint-disable-next-line no-await-in-loop -- One small statement per owner.
       await forget(adoption.pluginId);
-      // oxlint-disable-next-line no-await-in-loop -- Keeps the candidate on the same bytes.
-      await syncCandidate(env.MAIL_ARCHIVE, adoption.pluginId, current, now);
       owners.push({ pluginId: adoption.pluginId, outcome: "unchanged" });
       continue;
     }
@@ -211,9 +207,6 @@ export async function repinOwnerManifests(
       db.prepare("DELETE FROM routing_owner_manifest_sightings WHERE plugin_id=?").bind(pluginId),
     ),
   );
-  for (const [pluginId, json] of confirmed)
-    // oxlint-disable-next-line no-await-in-loop -- The candidate is one object.
-    await syncCandidate(env.MAIL_ARCHIVE, pluginId, json, now);
   return { status: "pinned", owners };
 }
 
@@ -319,13 +312,4 @@ async function holdReason(db: D1DatabaseSession, config: LoadedDispatch): Promis
     )
     .first<{ busy: number }>();
   return busy ? "in_flight" : null;
-}
-
-/** The candidate follows the bytes the dispatch artifact pins; it never dispatches. */
-async function syncCandidate(bucket: R2Bucket, pluginId: string, json: string, now: number) {
-  try {
-    await pinCandidateManifest(bucket, pluginId, json, new Date(now));
-  } catch {
-    // A conflict or an outage: the next pass tries again.
-  }
 }

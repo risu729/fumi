@@ -9,7 +9,6 @@ import { dispatchMailTool } from "../src/mcp.ts";
 import { handleHttp } from "../src/http.ts";
 import { resolveGrant } from "../src/auth.ts";
 import { searchMailContent } from "../src/content-search.ts";
-import { repairRoutingShadow, ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
 
 const reader = {
   id: "synthetic-owner",
@@ -78,7 +77,7 @@ afterEach(() => {
 });
 
 describe("historical Gmail retrieval integration", () => {
-  it("indexes imported MIME with verifiable citations while routing stays historically suppressed", async () => {
+  it("indexes imported MIME with verifiable citations and no mail events", async () => {
     const imported = await source("combined123", ["SENT"], "account-a", true);
     // Import dispatch and Workflow indexing finish without scheduled repair.
     expect(
@@ -108,41 +107,6 @@ describe("historical Gmail retrieval integration", () => {
     ).join("");
     expect(hash).toBe(match.citation.sha256);
     expect(new TextDecoder().decode(bytes)).toContain("Historical content");
-    await env.MAIL_ARCHIVE.put(
-      ROUTING_CONFIG_KEY,
-      JSON.stringify({
-        schemaVersion: 1,
-        configJson: JSON.stringify({
-          schemaVersion: 1,
-          adoptions: [],
-          rules: [{ id: "synthetic-review", priority: 1, match: "true", outcome: "review" }],
-          fallback: "unresolved",
-        }),
-        manifests: [],
-      }),
-    );
-    expect(await repairRoutingShadow(env)).toMatchObject({
-      status: "complete",
-      examined: 1,
-      written: 1,
-      blocked: 0,
-      failed: 0,
-    });
-    const row = await env.MAIL_CATALOG.prepare(
-      "SELECT source_kind,notify_events,state,decision_json FROM routing_shadow_decisions WHERE raw_key=?",
-    )
-      .bind(imported.rawKey)
-      .first<{
-        source_kind: string;
-        notify_events: number;
-        state: string;
-        decision_json: string;
-      }>();
-    expect(row).toMatchObject({ source_kind: "gmail", notify_events: 0, state: "complete" });
-    expect(JSON.parse(row!.decision_json)).toMatchObject({
-      status: "historical_suppressed",
-      dispatchAllowed: false,
-    });
     expect(await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM mail_events").first("n")).toBe(
       0,
     );

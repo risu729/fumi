@@ -292,13 +292,6 @@ export interface MailHandling {
     hold: string | null;
     at: string;
   }[];
-  /** What the candidate rules would do, while they differ from the active ones. */
-  candidate: {
-    rule: string | null;
-    outcome: string | null;
-    category: string | null;
-    owner: string | null;
-  } | null;
 }
 
 /**
