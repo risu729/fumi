@@ -404,6 +404,7 @@ const ruleSetOutput = v.strictObject({
       category: routingCategory,
       urgent: v.nullable(v.boolean()),
       label: v.nullable(v.string()),
+      push: v.nullable(v.boolean()),
       added_at: v.nullable(isoTime),
       changed_at: v.nullable(isoTime),
     }),

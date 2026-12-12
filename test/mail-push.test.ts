@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAIL_PUSH, pushMailCode, type MailPushEnvironment } from "../src/mail-push.ts";
+import { MAIL_PUSH, pushMail, type MailPushEnvironment } from "../src/mail-push.ts";
 import { compileShadowRouter } from "../src/routing.ts";
 import { insertMail } from "./synthetic-live-mail.ts";
 
@@ -94,6 +94,7 @@ async function mail(
     code?: { value: string; display: string; expiresAt?: number };
     messageId?: string;
     subject?: string;
+    from?: string;
   } = {},
 ) {
   const receivedAt = new Date(NOW - (options.ago ?? MINUTE)).toISOString();
@@ -103,7 +104,7 @@ async function mail(
     ...(options.code ? { code: options.code } : {}),
     metadata: {
       subject: options.subject ?? `Subject ${id}`,
-      from: { name: "", address: "sender@example.invalid" },
+      from: { name: "", address: options.from ?? "sender@example.invalid" },
       to: [{ name: "", address: "owner@example.invalid" }],
       ...(options.messageId ? { messageId: options.messageId } : {}),
     },
@@ -138,8 +139,9 @@ async function ownerLane(rawKey: string, state: string, plugin = "synthetic-owne
     .run();
 }
 
-/** A dispatch configuration: one exclusive owner of mail whose subject has "確認", and
- * one ignore rule for mail whose subject starts with "Noise". */
+/** A dispatch configuration: one exclusive owner of mail whose subject has "確認", an
+ * ignore rule for subjects starting with "Noise", and two rules with push: one sender's
+ * mail (to the classifier) and subjects starting with "Muted" (ignored). */
 async function configuration(enabled = true) {
   const manifest = JSON.stringify({
     schemaVersion: 1,
@@ -161,6 +163,20 @@ async function configuration(enabled = true) {
           priority: 10,
           match: 'subject.startsWith("Noise")',
           outcome: "ignore",
+        },
+        {
+          id: "synthetic-family",
+          priority: 20,
+          match: 'from == "family@example.invalid"',
+          outcome: "unresolved",
+          push: true,
+        },
+        {
+          id: "synthetic-muted",
+          priority: 30,
+          match: 'subject.startsWith("Muted")',
+          outcome: "ignore",
+          push: true,
         },
       ],
       fallback: "unresolved",
@@ -211,10 +227,11 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 const push = async (rawKey: string, options: { final?: boolean; enabled?: boolean } = {}) =>
-  pushMailCode(configured, rawKey, {
+  pushMail(configured, rawKey, {
     final: options.final ?? false,
     now: NOW,
     configuration: await configuration(options.enabled ?? true),
+    rulePushStored: async () => true,
   });
 
 describe("mail push (ADR 0017 item 15)", () => {
@@ -344,7 +361,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     await ownerLane(inFlight, "uncertain");
     const removed = async () => ({ ...(await (await configuration())()), owners: [] });
     expect(
-      await pushMailCode(configured, inFlight, { final: false, now: NOW, configuration: removed }),
+      await pushMail(configured, inFlight, { final: false, now: NOW, configuration: removed }),
     ).toEqual({ status: "owner_pending" });
     // A failed lane of an owner that is no longer a candidate is still notified, not ignored.
     const failedElsewhere = await mail("failed-elsewhere", { code, subject: "Noise" });
@@ -361,13 +378,92 @@ describe("mail push (ADR 0017 item 15)", () => {
     const missing = await mail("missing", { code, subject: "Noise" });
     expect(
       (
-        await pushMailCode(configured, missing, {
+        await pushMail(configured, missing, {
           final: false,
           now: NOW,
           configuration: async () => null,
         })
       ).status,
     ).toBe("pushed");
+  });
+
+  it("pushes mail a rule with push decides, with any outcome (ADR 0017 item 16)", async () => {
+    const fetched = pushService();
+    const family = await mail("family", {
+      from: "family@example.invalid",
+      subject: "  週末の\n予定  ",
+    });
+    const muted = await mail("muted", { subject: "Muted digest" });
+    const mutedCode = await mail("muted-code", {
+      subject: "Muted 482913",
+      code: { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE },
+    });
+    const plain = await mail("plain-rule", { subject: "Noise only" });
+    const old = await mail("old-family", {
+      from: "family@example.invalid",
+      ago: MAIL_PUSH.maxAgeMs + 1,
+    });
+    expect((await push(family)).status).toBe("pushed");
+    expect((await push(muted)).status).toBe("pushed");
+    expect((await push(mutedCode)).status).toBe("pushed");
+    // Without push, a rule pushes nothing for mail with no code or link; old mail neither.
+    expect(await push(plain)).toEqual({ status: "none" });
+    expect(await push(old)).toEqual({ status: "none" });
+    const sent = await Promise.all(
+      fetched.mock.calls.map(async ([, init]) =>
+        open(new Uint8Array(await new Response(init!.body).arrayBuffer()), phone),
+      ),
+    );
+    expect(sent).toEqual([
+      { title: "family@example.invalid", body: "週末の 予定", path: "/m/mail_family" },
+      { title: "sender@example.invalid", body: "Muted digest", path: "/m/mail_muted" },
+      // A code goes in the text whoever asked for the push.
+      { title: "sender@example.invalid", body: "Code 482913", path: "/m/mail_muted-code" },
+    ]);
+    expect(new Headers(fetched.mock.calls[0]![1]?.headers).get("ttl")).toBe(
+      String(MAIL_PUSH.ruleTtlSeconds),
+    );
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT reason FROM mail_pushes ORDER BY created_at, raw_key",
+      ).all(),
+    ).toMatchObject({ results: expect.arrayContaining([{ reason: "rule" }, { reason: "code" }]) });
+  });
+
+  it("reads no configuration for mail without a code or link unless a stored rule pushes", async () => {
+    const fetched = pushService();
+    const plain = await mail("plain-stored", { from: "family@example.invalid" });
+    const load = vi.fn(await configuration());
+    // No stored rule set has a rule with push (none is stored here at all).
+    expect(
+      await pushMail(configured, plain, { final: true, now: NOW, configuration: load }),
+    ).toEqual({ status: "none" });
+    expect(load).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("does not push a rule's mail an owner handled, and waits for a pending owner", async () => {
+    const fetched = pushService();
+    const handled = await mail("handled-family", {
+      from: "family@example.invalid",
+      subject: "確認",
+    });
+    await ownerLane(handled, "handled");
+    expect(await push(handled, { final: true })).toEqual({ status: "owner_handled" });
+    const pending = await mail("pending-family", {
+      from: "family@example.invalid",
+      subject: "確認",
+    });
+    expect(await push(pending)).toEqual({ status: "owner_pending" });
+    expect((await push(pending, { final: true })).status).toBe("pushed");
+    // An owner that failed is notified instead of the rule: no rule push.
+    const failed = await mail("failed-family", {
+      from: "family@example.invalid",
+      subject: "確認",
+    });
+    await ownerLane(failed, "dead");
+    expect(await push(failed)).toEqual({ status: "none" });
+    expect(fetched).toHaveBeenCalledTimes(1);
   });
 
   it("pushes a copy of the same message once", async () => {
@@ -394,7 +490,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     });
     const limited = { ...configured, MAIL_GRANTS: grants(["mail:events"]) };
     expect(
-      await pushMailCode(limited, rawKey, {
+      await pushMail(limited, rawKey, {
         final: false,
         now: NOW,
         configuration: await configuration(),

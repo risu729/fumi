@@ -1354,11 +1354,14 @@ link ([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
   still includes `mail:read`, once, unless an owner handled it or an `ignore` rule
   decides it ([verification codes: push](verification-codes.md#push)). A tap opens the
   mail page.
+- **Rules.** A routing rule with `push: true` pushes the new mail it decides, with the
+  subject as the text when the mail has no code or link
+  ([verification codes: push](verification-codes.md#push)).
 
-Not implemented: a control to remove a device, and pushes from rules and the classifier
-(ADR 0017 item 16, roadmap step D). A real subscription and delivery through
-Chrome's push service cannot be checked from the cloud; the owner did it on the phone
-on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
+Not implemented: a control to remove a device, and the classifier's push for a security
+notice (ADR 0017 item 16, roadmap step D). A real subscription and delivery through
+Chrome's push service cannot be checked from the cloud; the owner did it on the phone on
+2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 ## Files
 

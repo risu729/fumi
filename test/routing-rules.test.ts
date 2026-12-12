@@ -296,6 +296,7 @@ describe("list_routing_rules", () => {
       category: null,
       urgent: null,
       label: null,
+      push: null,
       added_at: null,
       changed_at: null,
     });
