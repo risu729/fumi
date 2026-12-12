@@ -7,6 +7,7 @@ import { readRuleLabels } from "./routing-dispatch-config.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { cleanFileName } from "./mail-download.ts";
 import { partsShownInFrame } from "./mail-html.ts";
+import { mayLoadRemoteImages } from "./remote-image-gate.ts";
 import { readMailHandling } from "./mail-handling.ts";
 import {
   listLiveMail,
@@ -341,11 +342,13 @@ async function read(
   let mail: Awaited<ReturnType<typeof readMailPage>>;
   let labels: Map<string, string>;
   let html: Awaited<ReturnType<typeof readMailHtml>>;
+  let remoteImages: boolean;
   try {
-    [mail, labels, html] = await Promise.all([
+    [mail, labels, html, remoteImages] = await Promise.all([
       readMailPage(env, principal, id),
       readRuleLabels(env.MAIL_ARCHIVE),
       readMailHtml(env, principal, id, { withImagePartsOnly: true }),
+      mayLoadRemoteImages(env, id),
     ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };
@@ -388,6 +391,7 @@ async function read(
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
       body: mail.body,
       html: mail.html,
+      remoteImagesHeld: mail.html && !remoteImages,
       attachments: mail.attachments.flatMap((entry) => {
         const {
           index,
