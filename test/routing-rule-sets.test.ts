@@ -882,6 +882,50 @@ describe("live rule set change validation", () => {
     );
   });
 
+  it("stores a push-only rule without an outcome and refuses one without push", async () => {
+    await seed();
+    const pushOnly = { id: "synthetic-code", priority: 1, match: "hasCode", push: true };
+    await call("propose_routing_rule", { expected_rule_set_id: 3, rule: pushOnly });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT outcome,push FROM routing_rules WHERE rule_set_id=4 AND rule_id='synthetic-code'",
+      ).first(),
+    ).toEqual({ outcome: null, push: 1 });
+    expect((await listRoutingRules(env)).rule_set.rules[0]).toMatchObject({
+      id: "synthetic-code",
+      outcome: null,
+      push: true,
+    });
+    const config = await loadDispatchConfiguration(env);
+    const metadata = { subject: "alpha", from: "", to: "", hasAttachments: false };
+    // The next rule decides; the push-only rule adds the push.
+    expect(config?.router.evaluate({ ...metadata, hasCode: true }, "live").fallback).toEqual({
+      outcome: "notify",
+      ruleId: "synthetic-alpha",
+      push: true,
+    });
+    expect(config?.router.evaluate(metadata, "live").fallback).toEqual({
+      outcome: "notify",
+      ruleId: "synthetic-alpha",
+    });
+    expect(
+      await rejected(
+        call("propose_routing_rule", {
+          expected_rule_set_id: 4,
+          rule: { id: "synthetic-bare", priority: 2, match: "hasCode" },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_outcome_required", path: "rule.outcome" });
+    expect(
+      await rejected(
+        call("propose_routing_rule", {
+          expected_rule_set_id: 4,
+          rule: { id: "synthetic-bare", priority: 2, match: "hasCode", outcome: "leave" },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_match_invalid", path: "rule.match" });
+  });
+
   it("rejects unknown and unchanged rules on update and retire", async () => {
     await seed();
     expect(

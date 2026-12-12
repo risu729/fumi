@@ -23,7 +23,15 @@ type Field = v.InferOutput<typeof fieldSchema>;
  * names `channel`, so a mail rule never decides an SMS by accident.
  */
 const RULE_FIELDS = ["subject", "from", "to", "hasAttachments", "channel", "authDomain"] as const;
-type RuleField = (typeof RULE_FIELDS)[number];
+/**
+ * What a push-only rule (no outcome, `push: true`) may read besides: `hasCode`, an
+ * unexpired verification code the mail list shows, and `hasSignInLink`, the sign-in link
+ * the mail list shows (ADR 0017 item 15, as amended). Only the push step knows them, after the
+ * code and sign-in link steps; routing reads them as `false`, which is why a rule that
+ * decides an outcome may not name them.
+ */
+const PUSH_RULE_FIELDS = [...RULE_FIELDS, "hasCode", "hasSignInLink"] as const;
+type RuleField = (typeof PUSH_RULE_FIELDS)[number];
 const idSchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const versionSchema = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/));
 const fieldsSchema = v.pipe(v.array(fieldSchema), v.maxLength(5));
@@ -134,7 +142,9 @@ export const routingRuleSchema = v.strictObject({
   id: idSchema,
   priority: prioritySchema,
   match: matchSchema,
-  outcome: outcomeSchema,
+  /** Left out by a push-only rule: it decides no outcome, so the next rule does
+   * (ADR 0017 item 15, as amended). */
+  outcome: v.optional(outcomeSchema),
   category: v.optional(routingCategorySchema),
   urgent: v.optional(v.boolean()),
   label: v.optional(routingLabelSchema),
@@ -157,6 +167,9 @@ const metadataSchema = v.strictObject({
   channel: v.optional(v.picklist(["mail", "sms"]), "mail"),
   /** The authenticated From domain for rules (ADR 0017 item 9); empty when none. */
   authDomain: v.optional(v.string(), ""),
+  /** For push-only rules: only the push step supplies them. */
+  hasCode: v.optional(v.boolean(), false),
+  hasSignInLink: v.optional(v.boolean(), false),
 });
 export type RoutingMetadata = v.InferInput<typeof metadataSchema>;
 type ParsedMetadata = v.InferOutput<typeof metadataSchema>;
@@ -170,6 +183,8 @@ const fieldTypes: Record<RuleField, ValueType> = {
   hasAttachments: "bool",
   channel: "string",
   authDomain: "string",
+  hasCode: "bool",
+  hasSignInLink: "bool",
 };
 
 export class RoutingConfigError extends Error {
@@ -232,6 +247,8 @@ function preflight(expression: string) {
         "hasAttachments",
         "channel",
         "authDomain",
+        "hasCode",
+        "hasSignInLink",
         "true",
         "false",
         "contains",
@@ -326,6 +343,8 @@ function compilePredicate(
         hasAttachments: CelScalar.BOOL,
         channel: CelScalar.STRING,
         authDomain: CelScalar.STRING,
+        hasCode: CelScalar.BOOL,
+        hasSignInLink: CelScalar.BOOL,
       },
     }),
     ast,
@@ -364,7 +383,8 @@ export interface ShadowDecision {
     ruleId: string | null;
     category?: string;
     urgent?: boolean;
-    /** The rule asks for a Web Push (ADR 0017 item 16). */
+    /** The deciding rule or a push-only rule asks for a Web Push (ADR 0017 item 16):
+     * present only when true. */
     push?: boolean;
   };
 }
@@ -464,22 +484,33 @@ export async function compileShadowRouter(
     }
     plugins.sort(order);
     if (
-      config.rules.some(
-        (rule) =>
-          outcomeName(rule.outcome) !== "notify" &&
-          (rule.category !== undefined || rule.urgent !== undefined),
+      config.rules.some((rule) =>
+        rule.outcome === undefined
+          ? // A push-only rule only pushes: nothing else to say.
+            rule.push !== true || rule.category !== undefined || rule.urgent !== undefined
+          : outcomeName(rule.outcome) !== "notify" &&
+            (rule.category !== undefined || rule.urgent !== undefined),
       )
     )
       throw new RoutingConfigError();
     const ruleFields = new Set<RuleField>();
-    const rules = config.rules
+    const compiled = config.rules
       .map((rule) => {
         const used = new Set<RuleField>();
-        const matches = compilePredicate(rule.match, RULE_FIELDS, used);
+        const matches = compilePredicate(
+          rule.match,
+          rule.outcome === undefined ? PUSH_RULE_FIELDS : RULE_FIELDS,
+          used,
+        );
         for (const field of used) ruleFields.add(field);
         return { ...rule, sms: used.has("channel"), matches };
       })
       .sort(order);
+    const rules = compiled.flatMap((rule) =>
+      rule.outcome === undefined ? [] : [{ ...rule, outcome: rule.outcome }],
+    );
+    // Push only, and only for mail: the phone shows an SMS already.
+    const pushRules = compiled.filter((rule) => rule.outcome === undefined);
     // Include the evaluator version and deterministic parsed configuration. The
     // pinned manifest digests include owner rule bytes; whitespace in config is immaterial.
     // The configuration names owners only, so their manifests' digests are added.
@@ -540,8 +571,22 @@ export async function compileShadowRouter(
               ruleId: rule.id,
               ...(rule.category !== undefined ? { category: rule.category } : {}),
               ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
-              ...(rule.push !== undefined ? { push: rule.push } : {}),
             };
+          // A push-only rule pushes whatever decided the outcome, except `ignore` without
+          // `push`, a rule's or the fallback's: noise is not woken (ADR 0017 item 17).
+          // Its own error is no match: it never holds the decision.
+          const push =
+            rule?.push === true ||
+            (parsed.output.channel === "mail" &&
+              decision.fallback.outcome !== "ignore" &&
+              pushRules.some((item) => {
+                try {
+                  return item.matches(parsed.output);
+                } catch {
+                  return false;
+                }
+              }));
+          if (push) decision.fallback.push = true;
           return decision;
         } catch {
           return { ...decision, status: "evaluation_error", candidates: [] };
@@ -568,10 +613,11 @@ export function readRoutingConfig(configJson: string): RoutingConfig {
 }
 
 /** Whether one ordinary rule expression is inside the supported CEL subset and its
- * bounds, checked by the same compiler as the whole configuration. */
-export function isValidRoutingRuleMatch(expression: string): boolean {
+ * bounds, checked by the same compiler as the whole configuration. A push-only rule may
+ * also read `hasCode` and `hasSignInLink`. */
+export function isValidRoutingRuleMatch(expression: string, pushOnly = false): boolean {
   try {
-    compilePredicate(expression, RULE_FIELDS);
+    compilePredicate(expression, pushOnly ? PUSH_RULE_FIELDS : RULE_FIELDS);
     return true;
   } catch {
     return false;

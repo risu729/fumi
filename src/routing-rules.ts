@@ -167,7 +167,8 @@ function publicRuleSet(set: RuleSet) {
       id: rule.id,
       priority: rule.priority,
       match: rule.match,
-      outcome: outcomeName(rule.outcome),
+      // null for a push-only rule (ADR 0017 item 15).
+      outcome: rule.outcome === undefined ? null : outcomeName(rule.outcome),
       category: rule.category ?? null,
       urgent: rule.urgent ?? null,
       label: rule.label ?? null,
@@ -474,8 +475,14 @@ export async function routingRuleUsage(
       rules: ruleUsage,
       // "No match" covers the window only when no source was cut by the row cap and none
       // waits for its extraction. Failed or invalid mail cannot match a rule.
+      // A push-only rule never decides a mail, so it never counts a match: it is not
+      // left unmatched (ADR 0017 item 15).
       unmatched_rule_ids: ruleUsage
-        .filter((rule) => rule.matches === 0)
+        .filter(
+          (rule) =>
+            rule.matches === 0 &&
+            set.config?.rules.find((item) => item.id === rule.rule_id)?.outcome !== undefined,
+        )
         .map((rule) => rule.rule_id),
       unmatched_covers_window: set.router !== null && !truncated && pending === 0,
       plugin_candidates: plugins.list(),

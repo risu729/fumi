@@ -217,6 +217,16 @@ D1 `mail_pushes` (migration `0046`).
   message key then hashes the Message-ID, `subject` and the subject. A mail with no code
   or link reads the configuration only when the newest rule set has a rule with
   `push`.
+- **Push-only rules.** A rule with `push: true` and no outcome pushes the mail it
+  matches without deciding its outcome, unless `ignore` without `push` decided it (a
+  rule's or the fallback's)
+  ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)). It may read
+  `hasCode` (the mail has an unexpired code, as the list shows it) and `hasSignInLink`
+  (the mail has the sign-in link the list shows), which the push step sets from what it
+  loaded. The owner decided on 2026-12-12 at 11:10–11:20 UTC that codes and links push
+  through such a rule rather than the fixed push above (ADR 0017 item 15 as amended);
+  until the live rule `hasCode || hasSignInLink` is stored and the fixed push removed,
+  both apply, and the once-per-mail record keeps them to one push.
 - **No classifier push.** The classifier's `security_alert` does not push: it is
   always `notify` and urgent, so the Grok bot already warns the owner (owner,
   2026-12-12 11:10 UTC, amending ADR 0017 item 16).

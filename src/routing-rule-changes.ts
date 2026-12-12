@@ -19,6 +19,7 @@ export type RuleChangeCode =
   | "rule_limit_exceeded"
   | "rule_match_invalid"
   | "rule_category_not_allowed"
+  | "rule_outcome_required"
   | "rule_set_not_found"
   | "policy_not_found"
   | "configuration_unchanged"
@@ -40,7 +41,7 @@ export function normalized(rule: RoutingRule): RoutingRule {
     id: rule.id,
     priority: rule.priority,
     match: rule.match,
-    outcome: rule.outcome,
+    ...(rule.outcome !== undefined ? { outcome: rule.outcome } : {}),
     ...(rule.category !== undefined ? { category: rule.category } : {}),
     ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
     ...(rule.label !== undefined ? { label: rule.label } : {}),
@@ -50,12 +51,15 @@ export function normalized(rule: RoutingRule): RoutingRule {
 }
 
 export function checkRule(rule: RoutingRule) {
-  if (outcomeName(rule.outcome) !== "notify") {
+  // A rule without an outcome is push-only (ADR 0017 item 15): it needs `push`.
+  if (rule.outcome === undefined && rule.push !== true)
+    throw new RuleChangeError("rule_outcome_required", "rule.outcome");
+  if (rule.outcome === undefined || outcomeName(rule.outcome) !== "notify") {
     if (rule.category !== undefined)
       throw new RuleChangeError("rule_category_not_allowed", "rule.category");
     if (rule.urgent !== undefined)
       throw new RuleChangeError("rule_category_not_allowed", "rule.urgent");
   }
-  if (!isValidRoutingRuleMatch(rule.match))
+  if (!isValidRoutingRuleMatch(rule.match, rule.outcome === undefined))
     throw new RuleChangeError("rule_match_invalid", "rule.match");
 }

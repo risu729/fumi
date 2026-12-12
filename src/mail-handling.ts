@@ -72,7 +72,7 @@ export function mailHandling(
           id: ruleId,
           label: rule?.label ?? null,
           match: rule?.match ?? null,
-          outcome: rule ? outcomeName(rule.outcome) : null,
+          outcome: rule?.outcome !== undefined ? outcomeName(rule.outcome) : null,
           category: rule?.category ?? null,
           urgent: rule?.urgent === true,
           // No active configuration at all has no rules either.

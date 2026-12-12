@@ -11,7 +11,7 @@ import { setMailStateSchema } from "./mail-state.ts";
 /** A rule as the tools take it: the validator's own shape with ADR 0017 outcome names. */
 const ruleInput = v.strictObject({
   ...routingRuleSchema.entries,
-  outcome: routingOutcomeInputSchema,
+  outcome: v.optional(routingOutcomeInputSchema),
 });
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
@@ -416,7 +416,7 @@ const ruleSetOutput = v.strictObject({
       id: routingId,
       priority: count,
       match: v.string(),
-      outcome: ruleOutcome,
+      outcome: v.nullable(ruleOutcome),
       category: routingCategory,
       urgent: v.nullable(v.boolean()),
       label: v.nullable(v.string()),

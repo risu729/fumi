@@ -178,6 +178,8 @@ async function configuration(enabled = true) {
           outcome: "ignore",
           push: true,
         },
+        // Push only: decides nothing, pushes unless an ignore rule without push decided.
+        { id: "synthetic-alert", priority: 40, match: 'subject.endsWith("Alert")', push: true },
       ],
       fallback: "unresolved",
     }),
@@ -469,6 +471,18 @@ describe("mail push (ADR 0017 item 15)", () => {
         "SELECT reason FROM mail_pushes ORDER BY created_at, raw_key",
       ).all(),
     ).toMatchObject({ results: expect.arrayContaining([{ reason: "rule" }, { reason: "code" }]) });
+  });
+
+  it("pushes mail a push-only rule matches, unless an ignore rule without push decided it", async () => {
+    const fetched = pushService();
+    const alert = await mail("alert", { subject: "Account Alert" });
+    const noise = await mail("noise-alert", { subject: "Noise Alert" });
+    expect((await push(alert)).status).toBe("pushed");
+    expect(await push(noise)).toEqual({ status: "none" });
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT raw_key,reason FROM mail_pushes").all(),
+    ).toMatchObject({ results: [{ raw_key: alert, reason: "rule" }] });
   });
 
   it("reads no configuration for mail without a code or link unless a stored rule pushes", async () => {
