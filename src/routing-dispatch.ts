@@ -482,6 +482,26 @@ function trustedEnvelope(row: {
     : null;
 }
 
+/** The metadata the router reads from a complete extraction's stored row; null when the
+ * stored metadata is over its bound or invalid. Also used by `routing_rule_usage`. */
+export function routingMetadata(row: {
+  metadata_json: string;
+  attachment_count: number;
+}): RoutingMetadata | null {
+  if (row.metadata_json.length > 32 * 1024) return null;
+  try {
+    const parsed = v.parse(metadataSchema, JSON.parse(row.metadata_json) as unknown);
+    return {
+      subject: parsed.subject ?? "",
+      from: boundedAddress(parsed.from?.address),
+      to: boundedRecipients(addressList(parsed.to)),
+      hasAttachments: row.attachment_count > 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function source(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
   if (rawKey.startsWith(SMS_PREFIX)) return smsSource(db, rawKey);
   const row = await db
@@ -492,33 +512,23 @@ async function source(db: Session, rawKey: string): Promise<RoutingDispatchSourc
     .bind(rawKey)
     .first<SourceRow>();
   if (!row) return failedSource(db, rawKey);
-  if (row.metadata_json.length > 32 * 1024) return null;
-  try {
-    const parsed = v.parse(metadataSchema, JSON.parse(row.metadata_json) as unknown);
-    const metadata: RoutingMetadata = {
-      subject: parsed.subject ?? "",
-      from: boundedAddress(parsed.from?.address),
-      to: boundedRecipients(addressList(parsed.to)),
-      hasAttachments: row.attachment_count > 0,
-    };
-    return {
-      basis: "mime",
-      rawKey: row.raw_key,
-      messageId: inboundMessageId(row.external_id),
-      rawSha256: row.raw_sha256,
-      extractionUpdatedAt: row.updated_at,
-      receivedAt: row.received_at,
-      metadata,
-      metadataJson: row.metadata_json,
-      bodyJsonKey: row.body_json_key,
-      bodyTextKey: row.body_text_key,
-      bodyHtmlKey: row.body_html_key,
-      manifestKey: row.manifest_key,
-      envelope: trustedEnvelope(row),
-    };
-  } catch {
-    return null;
-  }
+  const metadata = routingMetadata(row);
+  if (!metadata) return null;
+  return {
+    basis: "mime",
+    rawKey: row.raw_key,
+    messageId: inboundMessageId(row.external_id),
+    rawSha256: row.raw_sha256,
+    extractionUpdatedAt: row.updated_at,
+    receivedAt: row.received_at,
+    metadata,
+    metadataJson: row.metadata_json,
+    bodyJsonKey: row.body_json_key,
+    bodyTextKey: row.body_text_key,
+    bodyHtmlKey: row.body_html_key,
+    manifestKey: row.manifest_key,
+    envelope: trustedEnvelope(row),
+  };
 }
 
 /** A stored SMS. The router sees `from` = the sender as the phone reported it and
@@ -1238,33 +1248,26 @@ function signInSource(
 }
 
 async function currentFence(
-  env: RoutingDispatchEnvironment,
   db: Session,
   config: DispatchConfiguration,
   token: string,
   item: RoutingDispatchSource,
 ) {
   // A stored rule set is never changed, so it is still current while no newer one exists,
-  // which the statement below checks (ADR 0020); the R2 artifact is read again.
-  if (!config.stored) {
-    const current = await loadDispatchConfiguration(env);
-    if (!current?.artifact.enabled || current.configurationSha256 !== config.configurationSha256)
-      return false;
-  }
+  // which the statement below checks (ADR 0020).
   const fence = sourceFence(item);
   return !!(await db
     .prepare(`SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
     WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0
     AND c.configuration_sha256=? AND j.lease_token=? AND j.lease_until>?
-    AND (? IS NULL OR (SELECT max(id) FROM routing_rule_sets)=?)`)
+    AND (SELECT max(id) FROM routing_rule_sets)=?`)
     .bind(
       item.rawKey,
       ...fence.binds,
       config.configurationSha256,
       token,
       Date.now(),
-      config.stored?.id ?? null,
-      config.stored?.id ?? null,
+      config.stored.id,
     )
     .first());
 }
@@ -1622,8 +1625,7 @@ async function attempt(
     if (gate.outcome === "ignore") return ignore(gate.evidenceCode);
     if (gate.outcome !== "allow") return "held";
   }
-  if (budget.remaining <= 0 || !(await currentFence(env, db, config, globalToken, item)))
-    return "held";
+  if (budget.remaining <= 0 || !(await currentFence(db, config, globalToken, item))) return "held";
   if (lane === "action" && gated && resolution && runtime.gateNotification) {
     const gate = v.parse(
       gateSchema,
@@ -2471,6 +2473,14 @@ export async function dispatchRoutingSource(
     result = await repairRoutingDispatch(env, runtime, rawKey);
   }
   return result;
+}
+
+/** The metadata the router reads for a live mail, or null when it is not a complete
+ * current live mail that may notify (src/mail-push.ts). */
+export async function liveRoutingMetadata(db: Session, rawKey: string) {
+  if (rawKey.startsWith(SMS_PREFIX)) return null;
+  const item = await source(db, rawKey);
+  return item?.basis === "mime" ? item.metadata : null;
 }
 
 /** The exclusive owners this live metadata would be offered to, in CEL priority order:

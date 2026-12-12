@@ -15,6 +15,7 @@ import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
+import { MAIL_PUSH, pushMail } from "./mail-push.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
 import { checkMailBimi } from "./bimi.ts";
@@ -44,6 +45,12 @@ const signInRetry: WorkflowStepConfig = {
   retries: { limit: 4, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
+// A push is claimed before it is sent, so a retry never sends it twice; one that
+// failed is not worth more than a brief retry.
+const pushRetry: WorkflowStepConfig = {
+  retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
+  timeout: "1 minute",
+};
 
 // Service errors may contain SQL parameters or object metadata. Persist/log only
 // fixed diagnostics in Workflows, while its engine owns retries and checkpoints.
@@ -60,6 +67,23 @@ async function redacted<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
+  /** Asks again after each wait while an exclusive owner has not answered; the last
+   * round pushes anyway. Each round returns only a status. */
+  private async pushSteps(step: WorkflowStep, rawKey: string) {
+    for (let round = 0; ; round++) {
+      const final = round === MAIL_PUSH.ownerWaitsMs.length;
+      // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
+      const result = await step.do(`push-mail-v1-${round}`, pushRetry, () =>
+        redacted(async () => ({
+          status: (await pushMail(this.env, rawKey, { final })).status,
+        })),
+      );
+      if (result.status !== "owner_pending" || final) return;
+      // oxlint-disable-next-line no-await-in-loop -- The wait is the point of the loop.
+      await step.sleep(`push-wait-v1-${round}`, MAIL_PUSH.ownerWaitsMs[round]!);
+    }
+  }
+
   override async run(event: WorkflowEvent<ProcessingParams>, step: WorkflowStep) {
     const params = parseProcessingParams(event.payload);
     if (
@@ -150,6 +174,32 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // reads what the other writes, so the code shows without waiting for the classifier
     // and the notification webhook, and each step's failure stays its own. Both return
     // only a status.
+    const preview = step
+      .do("extract-preview-v1", previewRetry, () =>
+        redacted(() => buildMailPreview(this.env, params.rawKey)),
+      )
+      .catch(() => {
+        console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
+      });
+    // The sign-in link the web client shows (docs/sign-in-links.md#in-the-web-client).
+    // Not repaired by Cron: a link is shown for minutes, so a failed step leaves none.
+    const signIn = step
+      .do("sign-in-link-v1", signInRetry, () =>
+        redacted(() => buildMailSignInLink(this.env, params.rawKey)),
+      )
+      .catch(() => {
+        console.error(JSON.stringify({ event: "mail_sign_in_link", status: "deferred" }));
+      });
+    // The code or sign-in link, or the mail of a rule with `push`, pushed to the owner's
+    // devices (ADR 0017 items 15 and 16), once
+    // both are stored, beside routing and the steps below: it waits for an exclusive
+    // owner's answer, never for the classifier, and nothing else waits for it until the
+    // end. Not repaired by Cron: a push is worth only minutes.
+    const pushing = Promise.all([preview, signIn]).then(() =>
+      this.pushSteps(step, params.rawKey).catch(() => {
+        console.error(JSON.stringify({ event: "mail_push", status: "deferred" }));
+      }),
+    );
     await Promise.all([
       step
         .do("dispatch-routing-v1", { ...retry, timeout: "3 minutes" }, () =>
@@ -158,22 +208,8 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
         .catch(() => {
           console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
         }),
-      step
-        .do("extract-preview-v1", previewRetry, () =>
-          redacted(() => buildMailPreview(this.env, params.rawKey)),
-        )
-        .catch(() => {
-          console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
-        }),
-      // The sign-in link the web client shows (docs/sign-in-links.md#in-the-web-client).
-      // Not repaired by Cron: a link is shown for minutes, so a failed step leaves none.
-      step
-        .do("sign-in-link-v1", signInRetry, () =>
-          redacted(() => buildMailSignInLink(this.env, params.rawKey)),
-        )
-        .catch(() => {
-          console.error(JSON.stringify({ event: "mail_sign_in_link", status: "deferred" }));
-        }),
+      preview,
+      signIn,
     ]);
     // Reply links for the mail page's conversation; a failure is repaired by Cron.
     try {
@@ -230,6 +266,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     } catch {
       console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
     }
+    await pushing;
     return extracted;
   }
 }

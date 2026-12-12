@@ -256,7 +256,8 @@ which extracted candidates download a file. No per-sender allowlist exists (owne
 Configuration is an implementation default from 2026-11-22 08:24 UTC that awaits
 the owner's choice in [open decision 1](#open-decisions-for-the-owner). It reuses
 the optional Claude classifier of [routing policy](routing-policy.md). The model
-comes from `config/routing-policy-v1.json`, the key from the optional
+comes from the classifier policy (D1 `routing_policies` since 2026-12-12, once
+`config/routing-policy-v1.json`), the key from the optional
 `ROUTING_ANTHROPIC_API_KEY` secret, and each call reserves one call in the same
 UTC-day budget (`routing_model_budget`, capped by `maxCallsPerDay`). Selection has
 its own opt-in in that object, independent of routing's `enabled`:
@@ -375,7 +376,7 @@ full URL (which can hold a token) is an open decision below.
 ## Open decisions for the owner
 
 1. Model and key for part B. Options: reuse the optional Claude classifier
-   configuration (`config/routing-policy-v1.json` and `ROUTING_ANTHROPIC_API_KEY`,
+   configuration (the classifier policy and `ROUTING_ANTHROPIC_API_KEY`,
    sharing its daily call budget), or a separate private configuration with its
    own model, key and budget. Part B implements the first option as a default
    that awaits this decision, with its own `linkSelection.enabled` opt-in. Related:

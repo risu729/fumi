@@ -22,7 +22,6 @@ import type { MailPrincipal } from "../src/principal.ts";
 import type { MailListResult, MailSearchResult } from "../src/web-context.ts";
 import { mailOutcome } from "../src/mail-outcome.ts";
 import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
-import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { receivedTime } from "../web/time.ts";
 import {
   clearMail,
@@ -31,6 +30,7 @@ import {
   insertOutcome,
   insertSms,
 } from "./synthetic-live-mail.ts";
+import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
 const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
 const now = Date.parse("2026-12-11T07:00:00.000Z");
@@ -529,7 +529,7 @@ describe("web mail list", () => {
         routing: { configJson, manifests: [] },
         destination: null,
       });
-    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, artifact(JSON.stringify(config)));
+    await storeRuleSet(artifact(JSON.stringify(config)));
     try {
       const cases = [
         ["labelled", "synthetic-sign-in", "Sign-in code"],
@@ -583,13 +583,27 @@ describe("web mail list", () => {
           await readMail(env, reader, "mail_synthetic-labelled", format),
         ).not.toHaveProperty("routing_outcome");
       // One request reads the rules' labels once, whatever number of mail it reads.
-      const reads = vi.spyOn(env.MAIL_ARCHIVE, "get");
-      const labels = ruleLabelReader(env);
+      let reads = 0;
+      const counted = (database: D1Database | D1DatabaseSession): D1Database =>
+        new Proxy(database, {
+          get(inner, key) {
+            const member = Reflect.get(inner, key, inner) as unknown;
+            if (key === "withSession")
+              return (constraint?: string) =>
+                counted((inner as D1Database).withSession(constraint as never));
+            if (key === "prepare")
+              return (query: string) => {
+                if (query.startsWith("SELECT * FROM routing_rule_sets")) reads += 1;
+                return inner.prepare(query);
+              };
+            return typeof member === "function" ? member.bind(inner) : member;
+          },
+        }) as D1Database;
+      const labels = ruleLabelReader({ MAIL_CATALOG: counted(env.MAIL_CATALOG) });
       for (const id of ["mail_synthetic-labelled", "mail_synthetic-removed"])
         // oxlint-disable-next-line no-await-in-loop -- Two mail of one request.
         await readMail(env, reader, id, "metadata", undefined, labels);
-      expect(reads.mock.calls.filter(([key]) => key === DISPATCH_CONFIG_KEY)).toHaveLength(1);
-      reads.mockRestore();
+      expect(reads).toBe(1);
       // Imported mail has none, whatever its key's records say.
       const imported = await insertMail(env.MAIL_CATALOG, "synthetic-imported", {
         sourceKind: "gmail",
@@ -608,7 +622,9 @@ describe("web mail list", () => {
       });
       // Rules that cannot be read name nothing; the list still shows.
       const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-      await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, artifact("{"));
+      await env.MAIL_CATALOG.prepare(
+        "UPDATE routing_rule_sets SET fallback='synthetic-invalid'",
+      ).run();
       expect(ready(await mail().list(null)).rows.map((row) => row.outcome?.label ?? null)).toEqual([
         null,
         null,
@@ -626,7 +642,8 @@ describe("web mail list", () => {
         routing_outcome: null,
       });
     } finally {
-      await env.MAIL_ARCHIVE.delete([DISPATCH_CONFIG_KEY, "synthetic/body-json"]);
+      await env.MAIL_ARCHIVE.delete("synthetic/body-json");
+      await clearRoutingConfiguration();
     }
   });
 

@@ -2,10 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchDigest } from "../src/plugin-offer.ts";
-import type { MailPrincipal } from "../src/principal.ts";
-import { importRoutingConfiguration } from "../src/routing-config-import.ts";
 import { readRuleSet } from "../src/routing-config-store.ts";
-import { DISPATCH_CONFIG_KEY, loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
+import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
@@ -17,8 +15,7 @@ import {
   repinOwnerManifests,
   SIGHTING_MAX_AGE_MS,
 } from "../src/routing-owner-repin.ts";
-import { OWNER_MANIFEST_PRINCIPAL, RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
-import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
+import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic owners only.
 const PLUGIN = "synthetic-owner";
@@ -82,7 +79,7 @@ function environment(binding: unknown, bucket: R2Bucket = env.MAIL_ARCHIVE) {
   return value;
 }
 async function configure(config: unknown = artifact(), activate = true) {
-  await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(config));
+  await storeRuleSet(config);
   if (activate) expect(await activateRoutingDispatch(env, {})).toBe("active");
 }
 async function stored() {
@@ -98,10 +95,6 @@ async function sightings() {
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete([DISPATCH_CONFIG_KEY, ROUTING_CONFIG_KEY]);
-  const revisions = await env.MAIL_ARCHIVE.list({ prefix: RULE_REVISION_PREFIX });
-  if (revisions.objects.length)
-    await env.MAIL_ARCHIVE.delete(revisions.objects.map((object) => object.key));
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
@@ -154,7 +147,7 @@ describe("owner manifest re-pin", () => {
       status: "checked",
       owners: [{ pluginId: PLUGIN, outcome: "unchanged" }],
     });
-    expect((await stored()).etag).toBe(before.etag);
+    expect((await stored()).stored.id).toBe(before.stored.id);
     expect(await sightings()).toEqual([]);
   });
 
@@ -197,15 +190,8 @@ describe("owner manifest re-pin", () => {
     ]);
   });
 
-  it("pins new bytes as a new rule set once the configuration lives in D1", async () => {
+  it("stores the pinned bytes as a new rule set written by fumi", async () => {
     await configure();
-    const operator: MailPrincipal = {
-      id: "service:synthetic-operator",
-      scopes: ["mail:routing", "mail:routing:write"],
-      fromAddresses: [],
-    };
-    expect((await importRoutingConfiguration(env, operator)).rule_set.status).toBe("imported");
-    const r2 = await (await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY))!.text();
     const before = await stored();
     const run = environment(owner(NEXT));
     await repinOwnerManifests(run);
@@ -221,20 +207,12 @@ describe("owner manifest re-pin", () => {
     const after = await stored();
     expect(after.artifact.routing.configJson).toBe(before.artifact.routing.configJson);
     expect(after.destinationSha256).toBe(before.destinationSha256);
-    // The R2 object is no longer written.
-    expect(await (await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY))!.text()).toBe(r2);
     await repairRoutingDispatch(env, {}, undefined, true);
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(5);
   });
 
   it("holds when another rule set was written after the read", async () => {
     await configure();
-    const operator: MailPrincipal = {
-      id: "service:synthetic-operator",
-      scopes: ["mail:routing", "mail:routing:write"],
-      fromAddresses: [],
-    };
-    await importRoutingConfiguration(env, operator);
     let armed = false;
     const catalog = new Proxy(env.MAIL_CATALOG, {
       get(target, property) {
@@ -255,11 +233,21 @@ describe("owner manifest re-pin", () => {
                 // condition, not the primary key, stops the pass's write of id 5.
                 if (armed) {
                   armed = false;
-                  await target
-                    .prepare(
-                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback) VALUES(6,1,'synthetic','settings',1,2,'unresolved')",
-                    )
-                    .run();
+                  // A settings change that keeps set 4's content, owners included.
+                  await target.batch([
+                    target.prepare(
+                      "INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_offer_url,destination_status_url,destination_auth_ref,destination_service_ref,destination_timeout_ms) SELECT 6,created_at,'synthetic','settings',rule_id,rolled_back_to,enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,destination_offer_url,destination_status_url,destination_auth_ref,destination_service_ref,destination_timeout_ms FROM routing_rule_sets WHERE id=4",
+                    ),
+                    target.prepare(
+                      "INSERT INTO routing_destination_fields(rule_set_id,position,field) SELECT 6,position,field FROM routing_destination_fields WHERE rule_set_id=4",
+                    ),
+                    target.prepare(
+                      "INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,added_at,changed_at) SELECT 6,rule_id,priority,match,outcome,category,urgent,label,added_at,changed_at FROM routing_rules WHERE rule_set_id=4",
+                    ),
+                    target.prepare(
+                      "INSERT INTO routing_owners(rule_set_id,plugin_id,ref,priority,enabled,manifest_json) SELECT 6,plugin_id,ref,priority,enabled,manifest_json FROM routing_owners WHERE rule_set_id=4",
+                    ),
+                  ]);
                 }
                 return results;
               };
@@ -273,7 +261,8 @@ describe("owner manifest re-pin", () => {
     armed = true;
     expect(await repinOwnerManifests(run)).toMatchObject({ status: "held", hold: "conflict" });
     const set = (await readRuleSet(env.MAIL_CATALOG))!;
-    expect(set).toMatchObject({ id: 6, operation: "settings", owners: [] });
+    expect(set).toMatchObject({ id: 6, operation: "settings" });
+    expect(set.owners.map((entry) => entry.manifestJson)).toEqual([PINNED]);
     // The failed batch left no child rows of id 5 behind.
     for (const table of ["routing_rule_sets", "routing_rules", "routing_owners"])
       expect(
@@ -282,6 +271,14 @@ describe("owner manifest re-pin", () => {
           `SELECT count(*) AS n FROM ${table} WHERE ${table === "routing_rule_sets" ? "id" : "rule_set_id"}=5`,
         ).first(),
       ).toEqual({ n: 0 });
+    // The sighting survives the lost race: once dispatch runs set 6, the next pass pins
+    // on it without waiting for another sighting window.
+    await repairRoutingDispatch(env, {}, undefined, true);
+    expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(6);
+    expect(await repinOwnerManifests(run)).toMatchObject({ status: "pinned" });
+    const pinned = (await readRuleSet(env.MAIL_CATALOG))!;
+    expect(pinned).toMatchObject({ id: 7, operation: "manifest" });
+    expect(pinned.owners[0]?.manifestJson).toBe(NEXT);
   });
 
   it("reads a named owner through the binding its adoption names", async () => {
@@ -322,7 +319,7 @@ describe("owner manifest re-pin", () => {
     expect((await repinOwnerManifests(run)).owners).toEqual([
       { pluginId: PLUGIN, outcome: "unreadable" },
     ]);
-    expect((await stored()).etag).toBe(before.etag);
+    expect((await stored()).stored.id).toBe(before.stored.id);
     // A read in between does not count against the sighting.
     expect((await repinOwnerManifests(run)).status).toBe("pinned");
   });
@@ -349,7 +346,7 @@ describe("owner manifest re-pin", () => {
     for (let pass = 0; pass < 2; pass++)
       // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
       expect((await repinOwnerManifests(run)).owners).toEqual([{ pluginId: PLUGIN, outcome }]);
-    expect((await stored()).etag).toBe(before.etag);
+    expect((await stored()).stored.id).toBe(before.stored.id);
     expect(await sightings()).toEqual([]);
   });
 
@@ -486,77 +483,5 @@ describe("owner manifest re-pin", () => {
     await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).hold).toBe("in_flight");
     expect((await stored()).artifact.revision).toBe(4);
-  });
-
-  it("writes nothing when the artifact changed after it was read", async () => {
-    await configure();
-    const original = await (await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY))!.text();
-    const bucket = new Proxy(env.MAIL_ARCHIVE, {
-      get(target, property) {
-        if (property !== "put") {
-          const value = Reflect.get(target, property, target) as unknown;
-          return typeof value === "function" ? value.bind(target) : value;
-        }
-        return async (key: string, value: string, options?: R2PutOptions) => {
-          // An administrator's write lands between the read and the conditional write.
-          if (key === DISPATCH_CONFIG_KEY && options?.onlyIf)
-            await target.put(key, `${original}\n`);
-          return target.put(key, value, options);
-        };
-      },
-    });
-    const run = environment(owner(NEXT), bucket);
-    await repinOwnerManifests(run);
-    expect(await repinOwnerManifests(run)).toMatchObject({ status: "held", hold: "conflict" });
-    expect(await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY).then((object) => object!.text())).toBe(
-      `${original}\n`,
-    );
-    // The sighting stays, so the next pass writes on the new etag.
-    expect(await repinOwnerManifests(environment(owner(NEXT)))).toMatchObject({
-      status: "pinned",
-    });
-  });
-
-  it("moves the shadow candidate to the pinned bytes with a manifest revision record", async () => {
-    await configure();
-    const candidate = (json: string) =>
-      env.MAIL_ARCHIVE.put(
-        ROUTING_CONFIG_KEY,
-        JSON.stringify({ schemaVersion: 1, configJson: rules("default"), manifests: [{ json }] }),
-      );
-    await candidate(PINNED);
-    const run = environment(owner(NEXT));
-    await repinOwnerManifests(run);
-    const unchanged = await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY);
-    expect(JSON.parse(await unchanged!.text())).toMatchObject({ manifests: [{ json: PINNED }] });
-    expect((await repinOwnerManifests(run)).status).toBe("pinned");
-    const moved = await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY);
-    expect(JSON.parse(await moved!.text())).toMatchObject({ manifests: [{ json: NEXT }] });
-    const record = await env.MAIL_ARCHIVE.get(
-      `${RULE_REVISION_PREFIX}${moved!.customMetadata!["revision_id"]}.json`,
-    );
-    expect(JSON.parse(await record!.text())).toMatchObject({
-      operation: "manifest",
-      ruleId: PLUGIN,
-      principalId: OWNER_MANIFEST_PRINCIPAL,
-      configurationSha256: moved!.customMetadata!["configuration_sha256"],
-      ruleTimes: [{ id: "synthetic-review", addedAt: null, changedAt: null }],
-    });
-
-    // A candidate that does not adopt the owner is left alone.
-    const other = JSON.stringify({
-      schemaVersion: 1,
-      configJson: JSON.stringify({ ...JSON.parse(rules("default")), adoptions: [] }),
-      manifests: [],
-    });
-    await env.MAIL_ARCHIVE.put(ROUTING_CONFIG_KEY, other);
-    expect((await repinOwnerManifests(run)).owners[0]!.outcome).toBe("unchanged");
-    expect(await (await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY))!.text()).toBe(other);
-
-    // A candidate left behind catches up on a pass that finds the owner unchanged.
-    await candidate(PINNED);
-    expect((await repinOwnerManifests(run)).owners[0]!.outcome).toBe("unchanged");
-    const caught = await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY);
-    expect(JSON.parse(await caught!.text())).toMatchObject({ manifests: [{ json: NEXT }] });
   });
 });

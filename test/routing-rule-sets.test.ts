@@ -6,9 +6,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/principal.ts";
-import { importRoutingConfiguration } from "../src/routing-config-import.ts";
 import { readRuleSet } from "../src/routing-config-store.ts";
-import { DISPATCH_CONFIG_KEY, loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
+import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
@@ -16,10 +15,9 @@ import {
   repairRoutingDispatch,
 } from "../src/routing-dispatch.ts";
 import { compileShadowRouter, routingLabelSchema } from "../src/routing.ts";
-import { RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
-import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
 import { listRoutingRules } from "../src/routing-rules.ts";
 import { changeRuleSet } from "../src/routing-rule-sets.ts";
+import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.
 const SECRET = "rule-secret-marker@example.invalid";
@@ -64,19 +62,15 @@ type WriteTool = (typeof WRITE_TOOLS)[number];
 
 /** A live configuration in D1 at rule set 3, with dispatch active on it. */
 async function seed(config: unknown = baseConfig) {
-  await env.MAIL_ARCHIVE.put(
-    DISPATCH_CONFIG_KEY,
-    JSON.stringify({
-      schemaVersion: 1,
-      revision: 3,
-      generation: 1,
-      enabled: true,
-      routing: { configJson: JSON.stringify(config), manifests: [] },
-      destination: null,
-    }),
-  );
+  await storeRuleSet({
+    schemaVersion: 1,
+    revision: 3,
+    generation: 1,
+    enabled: true,
+    routing: { configJson: JSON.stringify(config), manifests: [] },
+    destination: null,
+  });
   expect(await activateRoutingDispatch(env, {})).toBe("active");
-  expect((await importRoutingConfiguration(env, operator)).rule_set.status).toBe("imported");
   logs.length = 0;
 }
 const newest = async () => (await readRuleSet(env.MAIL_CATALOG))!;
@@ -147,7 +141,6 @@ async function rejected(promise: Promise<unknown>) {
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete(DISPATCH_CONFIG_KEY);
   await env.MAIL_CATALOG.batch(
     [
       "routing_destination_fields",
@@ -283,7 +276,7 @@ describe("live rule set changes", () => {
       rule_set_id: 4,
       previous_rule_set_id: 3,
       rolled_back_to: null,
-      configuration_sha256: (await listRoutingRules(env)).active.configuration_sha256,
+      configuration_sha256: (await listRoutingRules(env)).rule_set.configuration_sha256,
       changed_by: operator.id,
       changed_at: "2026-12-12T10:00:00.000Z",
       rule_count: 3,
@@ -331,8 +324,8 @@ describe("live rule set changes", () => {
 
     let listed = await listRoutingRules(env);
     expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
-    expect(listed.active).toMatchObject({ revision: 6, activated: true });
-    expect(listed.active.rules.map((rule) => [rule.id, rule.added_at, rule.changed_at])).toEqual([
+    expect(listed.rule_set).toMatchObject({ id: 6, activated: true });
+    expect(listed.rule_set.rules.map((rule) => [rule.id, rule.added_at, rule.changed_at])).toEqual([
       ["synthetic-secret", "2026-12-12T10:00:00.000Z", "2026-12-12T11:00:00.000Z"],
       ["synthetic-beta", null, null],
     ]);
@@ -455,9 +448,9 @@ describe("live rule set changes", () => {
     })) as { configuration_sha256: string };
     expect(await ruleIds()).toEqual(["synthetic-secret", "synthetic-alpha", "synthetic-beta"]);
     const listed = await listRoutingRules(env);
-    expect(result.configuration_sha256).toBe(listed.active.configuration_sha256);
+    expect(result.configuration_sha256).toBe(listed.rule_set.configuration_sha256);
     // Control and the loader agree on the stored set, so dispatch is active on it.
-    expect(listed.active.activated).toBe(true);
+    expect(listed.rule_set.activated).toBe(true);
     const moved = (await call("update_routing_rule", {
       expected_rule_set_id: 4,
       rule_id: "synthetic-beta",
@@ -470,7 +463,7 @@ describe("live rule set changes", () => {
           JSON.stringify({
             schemaVersion: 1,
             adoptions: [],
-            rules: (await listRoutingRules(env)).active.rules.map((rule) => ({
+            rules: (await listRoutingRules(env)).rule_set.rules.map((rule) => ({
               id: rule.id,
               priority: rule.priority,
               match: rule.match,
@@ -484,7 +477,7 @@ describe("live rule set changes", () => {
         )
       ).configurationSha256,
     );
-    expect((await listRoutingRules(env)).active.activated).toBe(true);
+    expect((await listRoutingRules(env)).rule_set.activated).toBe(true);
   });
 
   it("marks the rules a rollback changes or brings back as changed now", async () => {
@@ -579,7 +572,7 @@ describe("live rule set changes", () => {
     expect(await setCount()).toBe(1);
   });
 
-  it("refuses before the configuration is imported", async () => {
+  it("refuses while no rule set is stored", async () => {
     expect(
       await rejected(call("propose_routing_rule", { expected_rule_set_id: 1, rule: secretRule })),
     ).toMatchObject({ code: "configuration_absent" });
@@ -821,7 +814,7 @@ describe("live rule set change validation", () => {
     ).toMatchObject({ code: "rule_unchanged" });
     // 80 characters is the most a label holds.
     expect(v.is(routingLabelSchema, "あ".repeat(80))).toBe(true);
-    expect((await listRoutingRules(env)).active.rules.at(-1)).toMatchObject({
+    expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({
       id: "synthetic-secret",
       label: "Sign-in code",
     });
@@ -832,7 +825,61 @@ describe("live rule set change validation", () => {
       rule_id: "synthetic-secret",
       rule: unlabelled,
     });
-    expect((await listRoutingRules(env)).active.rules.at(-1)).toMatchObject({ label: null });
+    expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({ label: null });
+  });
+
+  it("stores a rule's push, reads it back into the router, and removes it when omitted", async () => {
+    await seed();
+    const pushed = {
+      id: secretRule.id,
+      priority: secretRule.priority,
+      match: secretRule.match,
+      outcome: "ignore",
+      push: true,
+    };
+    await call("propose_routing_rule", { expected_rule_set_id: 3, rule: pushed });
+    expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({
+      id: "synthetic-secret",
+      push: true,
+    });
+    // The stored row holds it, and the router built from the stored set reports it.
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT push FROM routing_rules WHERE rule_set_id=4 AND rule_id='synthetic-secret'",
+      ).first(),
+    ).toEqual({ push: 1 });
+    const config = await loadDispatchConfiguration(env);
+    expect(
+      config?.router.evaluate({ subject: "", from: SECRET, to: "", hasAttachments: false }, "live")
+        .fallback,
+    ).toEqual({ outcome: "ignore", ruleId: "synthetic-secret", push: true });
+    expect(config?.artifact.routing.configJson).toContain('"push":true');
+    // Rules without it keep the hash they had: an unset push is not written as false.
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM routing_rules WHERE rule_set_id=4 AND push IS NOT NULL",
+      ).first(),
+    ).toEqual({ n: 1 });
+    const { id: _id, push: _push, ...fields } = pushed;
+    await call("update_routing_rule", {
+      expected_rule_set_id: 4,
+      rule_id: "synthetic-secret",
+      rule: fields,
+    });
+    expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({ push: null });
+    // push: false is no push: stored as NULL, so it is no change from the rule without it.
+    expect(
+      await rejected(
+        call("update_routing_rule", {
+          expected_rule_set_id: 5,
+          rule_id: "synthetic-secret",
+          rule: { ...fields, push: false },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_unchanged" });
+    expect((await loadDispatchConfiguration(env))?.artifact.routing.configJson).not.toContain(
+      "push",
+    );
   });
 
   it("rejects unknown and unchanged rules on update and retire", async () => {
@@ -870,8 +917,8 @@ describe("live rule set change validation", () => {
       fallback: "review",
     });
     const listed = await listRoutingRules(env);
-    expect(listed.active.rules[0]).toMatchObject({ id: "synthetic-alpha", outcome: "notify" });
-    expect(listed.active.fallback).toBe("notify");
+    expect(listed.rule_set.rules[0]).toMatchObject({ id: "synthetic-alpha", outcome: "notify" });
+    expect(listed.rule_set.fallback).toBe("notify");
     // The same fields under the new name are a change: the stored name is rewritten.
     await call("update_routing_rule", {
       expected_rule_set_id: 3,
@@ -895,7 +942,7 @@ describe("live rule set change validation", () => {
       ),
     ).toMatchObject({ code: "invalid_arguments" });
     await call("update_routing_settings", { expected_rule_set_id: 4, fallback: "leave" });
-    expect((await listRoutingRules(env)).active.fallback).toBe("leave");
+    expect((await listRoutingRules(env)).rule_set.fallback).toBe("leave");
   });
 
   it("enforces the 32-rule cap and accepts a proposal after a retirement", async () => {
@@ -983,7 +1030,7 @@ describe("live rule set change concurrency", () => {
       configuration_sha256: string;
     };
     expect(won.configuration_sha256).toBe(
-      (await listRoutingRules(env)).active.configuration_sha256,
+      (await listRoutingRules(env)).rule_set.configuration_sha256,
     );
     expect(stored.id).toBe(4);
   });
@@ -1084,98 +1131,5 @@ describe("live rule set change boundaries", () => {
     await repairRoutingDispatch(env, {});
     expect(await setCount()).toBe(1);
     expect(await ruleIds()).toEqual(["synthetic-alpha", "synthetic-beta"]);
-  });
-});
-
-describe("candidate history in list_routing_rules", () => {
-  // The candidate and its records stay until they are removed; only the manifest pass
-  // writes them now.
-  async function candidateWithRecord() {
-    const configJson = JSON.stringify(baseConfig);
-    const artifact = JSON.stringify({ schemaVersion: 1, configJson, manifests: [] });
-    const sha256 = (await compileShadowRouter(configJson, [])).configurationSha256;
-    const revisionId = "00000000-0000-4000-8000-000000000042";
-    await env.MAIL_ARCHIVE.put(
-      `${RULE_REVISION_PREFIX}${revisionId}.json`,
-      JSON.stringify({
-        schemaVersion: 1,
-        revisionId,
-        previousRevisionId: null,
-        previousConfigurationSha256: "0".repeat(64),
-        configurationSha256: sha256,
-        operation: "manifest",
-        ruleId: "synthetic-owner",
-        principalId: "system:owner-manifest",
-        createdAt: "2026-12-12T01:00:00.000Z",
-        ruleTimes: [
-          {
-            id: "synthetic-alpha",
-            addedAt: "2026-12-01T00:00:00.000Z",
-            changedAt: "2026-12-02T00:00:00.000Z",
-          },
-          { id: "synthetic-beta", addedAt: null, changedAt: null },
-        ],
-        artifactJson: artifact,
-      }),
-    );
-    await env.MAIL_ARCHIVE.put(ROUTING_CONFIG_KEY, artifact, {
-      customMetadata: { revision_id: revisionId, configuration_sha256: sha256 },
-    });
-    return revisionId;
-  }
-  afterEach(async () => {
-    const records = await env.MAIL_ARCHIVE.list({ prefix: RULE_REVISION_PREFIX });
-    await env.MAIL_ARCHIVE.delete([ROUTING_CONFIG_KEY, ...records.objects.map((o) => o.key)]);
-  });
-
-  it("reports the record behind the candidate and its rule times", async () => {
-    const revisionId = await candidateWithRecord();
-    const listed = await listRoutingRules(env);
-    expect(listed.history).toMatchObject({
-      available: true,
-      revision_id: revisionId,
-      operation: "manifest",
-      changed_by: "system:owner-manifest",
-    });
-    expect(listed.candidate.rules.map((rule) => [rule.id, rule.added_at, rule.changed_at])).toEqual(
-      [
-        ["synthetic-alpha", "2026-12-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z"],
-        ["synthetic-beta", null, null],
-      ],
-    );
-  });
-
-  it("fails closed when the named record cannot be read", async () => {
-    await candidateWithRecord();
-    const flaky = {
-      ...env,
-      MAIL_ARCHIVE: new Proxy(env.MAIL_ARCHIVE, {
-        get(target, property) {
-          if (property === "get")
-            return async (key: string) => {
-              if (key.startsWith(RULE_REVISION_PREFIX)) throw new Error("synthetic R2 outage");
-              return target.get(key);
-            };
-          const value = Reflect.get(target, property) as unknown;
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      }),
-    };
-    expect((await listRoutingRules(flaky)).candidate.status).toBe("unavailable");
-  });
-
-  it("reports no history once the candidate is replaced outside fumi", async () => {
-    await candidateWithRecord();
-    await env.MAIL_ARCHIVE.put(
-      ROUTING_CONFIG_KEY,
-      JSON.stringify({
-        schemaVersion: 1,
-        configJson: JSON.stringify({ ...baseConfig, fallback: "review" }),
-        manifests: [],
-      }),
-    );
-    const listed = await listRoutingRules(env);
-    expect(listed.history).toMatchObject({ available: false, revision_id: null });
-    expect(listed.candidate.rules.every((rule) => rule.added_at === null)).toBe(true);
   });
 });

@@ -47,6 +47,7 @@ function stored(rule: RoutingRule, addedAt: number | null, changedAt: number | n
     ...(rule.category !== undefined ? { category: rule.category } : {}),
     ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
     ...(rule.label !== undefined ? { label: rule.label } : {}),
+    ...(rule.push ? { push: true } : {}),
     addedAt,
     changedAt,
   };
@@ -222,7 +223,7 @@ export async function changeRuleSet(
   } catch {
     throw new RuleChangeError("configuration_unavailable");
   }
-  // Before the one-time import, the configuration is still the R2 object.
+  // No rule set is stored: nothing is dispatched and there is nothing to change.
   if (!current) throw new RuleChangeError("configuration_absent");
   if (current.id !== change.expectedRuleSetId)
     throw new RuleChangeError("configuration_conflict", "expected_rule_set_id");

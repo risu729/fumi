@@ -168,9 +168,9 @@ export const toolSchemas = {
     attachment_id: v.pipe(v.string(), v.regex(/^part_(0|[1-9][0-9]?)$/)),
     sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
   }),
-  list_routing_rules: v.strictObject({}),
+  list_routing_rules: v.strictObject({ rule_set_id: v.optional(ruleSetId) }),
   routing_rule_usage: v.strictObject({
-    configuration: v.optional(v.picklist(["candidate", "active"]), "candidate"),
+    rule_set_id: v.optional(ruleSetId),
     window_days: v.optional(
       v.pipe(
         v.number(),
@@ -220,7 +220,6 @@ export const toolSchemas = {
       v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
     ),
   }),
-  import_routing_configuration: v.strictObject({}),
   get_routing_policy: v.strictObject({ policy_id: v.optional(ruleSetId) }),
   // Each field is the classifier policy validator's own schema.
   update_routing_policy: v.strictObject({
@@ -373,11 +372,44 @@ const ruleOutcome = v.picklist(["notify", "leave", "ignore", "unresolved"]);
 const routingOutcome = v.picklist(["notify", "leave", "ignore", "unknown"]);
 const isoTime = v.pipe(v.string(), v.isoTimestamp());
 const count = v.pipe(v.number(), v.integer(), v.minValue(0));
-const ruleSetStatus = v.picklist(["configured", "absent", "unreadable", "unavailable"]);
-const ruleSetOutput = {
+const ruleSetStatus = v.picklist([
+  "configured",
+  "absent",
+  "not_found",
+  "unreadable",
+  "unavailable",
+]);
+const ruleSetOperation = v.picklist([
+  "import",
+  "propose",
+  "update",
+  "retire",
+  "rollback",
+  "settings",
+  "manifest",
+]);
+const ruleSetEntry = {
+  id: v.pipe(count, v.minValue(1)),
+  created_at: isoTime,
+  created_by: v.string(),
+  operation: ruleSetOperation,
+  rule_id: v.nullable(routingId),
+  rolled_back_to: v.nullable(v.pipe(count, v.minValue(1))),
+};
+const ruleSetOutput = v.strictObject({
   status: ruleSetStatus,
+  id: v.nullable(ruleSetEntry.id),
+  created_at: v.nullable(isoTime),
+  created_by: v.nullable(v.string()),
+  operation: v.nullable(ruleSetOperation),
+  rule_id: v.nullable(routingId),
+  rolled_back_to: ruleSetEntry.rolled_back_to,
+  generation: v.nullable(v.pipe(count, v.minValue(1))),
+  enabled: v.nullable(v.boolean()),
+  activated: v.nullable(v.boolean()),
+  notify_received_after: v.nullable(isoTime),
+  destination_id: v.nullable(v.string()),
   configuration_sha256: v.nullable(sha256),
-  uploaded_at: v.nullable(isoTime),
   fallback: v.nullable(ruleOutcome),
   rules: v.array(
     v.strictObject({
@@ -388,9 +420,9 @@ const ruleSetOutput = {
       category: routingCategory,
       urgent: v.nullable(v.boolean()),
       label: v.nullable(v.string()),
+      push: v.nullable(v.boolean()),
       added_at: v.nullable(isoTime),
       changed_at: v.nullable(isoTime),
-      compared_to_other: v.nullable(v.picklist(["same", "changed", "only_here"])),
     }),
   ),
   adoptions: v.array(
@@ -403,10 +435,8 @@ const ruleSetOutput = {
       input_fields: v.array(v.picklist(["subject", "from", "to", "hasAttachments", "channel"])),
     }),
   ),
-};
+});
 const ruleOperation = v.picklist(["propose", "update", "retire", "rollback", "settings"]);
-/** A candidate revision is also written when fumi pins an owner's manifest (ADR 0015). */
-const revisionOperation = v.picklist(["propose", "update", "retire", "manifest"]);
 const ruleChangeOutput = v.strictObject({
   operation: ruleOperation,
   rule_id: v.nullable(routingId),
@@ -418,24 +448,6 @@ const ruleChangeOutput = v.strictObject({
   changed_at: isoTime,
   rule_count: count,
   dispatch: v.picklist(["active", "draining", "paused", "stale", "disabled", "unknown"]),
-});
-const importOutput = v.strictObject({
-  rule_set: v.variant("status", [
-    v.strictObject({
-      status: v.literal("imported"),
-      rule_set_id: count,
-      previous_configuration_sha256: sha256,
-      configuration_sha256: sha256,
-    }),
-    v.strictObject({ status: v.literal("already_imported"), rule_set_id: count }),
-    v.strictObject({ status: v.literal("absent"), rule_set_id: v.null() }),
-  ]),
-  policy: v.variant("status", [
-    v.strictObject({ status: v.picklist(["imported", "already_imported"]), policy_id: count }),
-    v.strictObject({ status: v.literal("absent"), policy_id: v.null() }),
-  ]),
-  imported_by: v.string(),
-  imported_at: isoTime,
 });
 const policyEntry = v.strictObject({
   id: v.pipe(count, v.minValue(1)),
@@ -471,75 +483,42 @@ const getPolicyOutput = v.strictObject({
   ),
   policies: v.nullable(v.array(policyEntry)),
 });
-const configurationLabel = v.picklist(["candidate_and_active", "candidate", "active", "other"]);
 const routingOutputs = {
   propose_routing_rule: ruleChangeOutput,
   update_routing_rule: ruleChangeOutput,
   retire_routing_rule: ruleChangeOutput,
   rollback_routing_rules: ruleChangeOutput,
   update_routing_settings: ruleChangeOutput,
-  import_routing_configuration: importOutput,
   get_routing_policy: getPolicyOutput,
   update_routing_policy: policyChangeOutput,
   rollback_routing_policy: policyChangeOutput,
   list_routing_rules: v.strictObject({
-    candidate: v.strictObject(ruleSetOutput),
-    active: v.strictObject({
-      ...ruleSetOutput,
-      revision: v.nullable(count),
-      generation: v.nullable(count),
-      enabled: v.nullable(v.boolean()),
-      activated: v.nullable(v.boolean()),
-    }),
-    same_configuration: v.boolean(),
-    history: v.strictObject({
-      available: v.boolean(),
-      revision_id: v.nullable(v.string()),
-      previous_revision_id: v.nullable(v.string()),
-      previous_configuration_sha256: v.nullable(sha256),
-      operation: v.nullable(revisionOperation),
-      rule_id: v.nullable(routingId),
-      changed_by: v.nullable(v.string()),
-      changed_at: v.nullable(isoTime),
-      note: v.string(),
-    }),
-    rule_sets: v.nullable(
-      v.array(
-        v.strictObject({
-          id: v.pipe(count, v.minValue(1)),
-          created_at: isoTime,
-          created_by: v.string(),
-          operation: v.picklist([
-            "import",
-            "propose",
-            "update",
-            "retire",
-            "rollback",
-            "settings",
-            "manifest",
-          ]),
-          rule_id: v.nullable(routingId),
-          rolled_back_to: v.nullable(v.pipe(count, v.minValue(1))),
-        }),
-      ),
-    ),
+    rule_set: ruleSetOutput,
+    rule_sets: v.nullable(v.array(v.strictObject(ruleSetEntry))),
   }),
   routing_rule_usage: v.strictObject({
-    configuration: v.picklist(["candidate", "active"]),
+    rule_set_id: v.nullable(v.pipe(count, v.minValue(1))),
     status: ruleSetStatus,
     configuration_sha256: v.nullable(sha256),
     window: v.strictObject({ days: count, start: isoTime, end: isoTime }),
-    decisions: v.strictObject({
-      source: v.literal("routing_shadow_decisions"),
+    evaluation: v.strictObject({
+      source: v.literal("mail_extractions"),
       max_rows: count,
       scanned: count,
       truncated: v.boolean(),
       oldest_scanned_received_at: v.nullable(v.string()),
       default_outcome: v.nullable(ruleOutcome),
       default_matches: count,
-      unreadable: count,
       not_evaluated: v.array(
-        v.strictObject({ failure_code: routingCode, status: v.nullable(v.string()), count }),
+        v.strictObject({
+          reason: v.picklist([
+            "extraction_pending",
+            "processing_failed",
+            "invalid_metadata",
+            "evaluation_error",
+          ]),
+          count,
+        }),
       ),
       rules: v.array(
         v.strictObject({
@@ -551,7 +530,6 @@ const routingOutputs = {
         }),
       ),
       unmatched_rule_ids: v.array(routingId),
-      not_yet_evaluated: v.pipe(count, v.maxValue(ROUTING_USAGE_LIMITS.maxNotYetEvaluated)),
       unmatched_covers_window: v.boolean(),
       plugin_candidates: v.array(
         v.strictObject({
@@ -594,50 +572,19 @@ const routingOutputs = {
     decided_by: v.strictObject({
       kind: v.picklist([
         "plugin",
-        "plugin_offer",
         "rule",
-        "default",
         "rule_or_default",
         "classifier",
         "unresolved",
-        "suppressed",
-        "blocked",
         "not_evaluated",
       ]),
-      source: v.nullable(v.picklist(["dispatch", "shadow"])),
       plugin_id: v.nullable(routingId),
       rule_id: v.nullable(routingId),
       outcome: v.nullable(v.picklist(["notify", "leave", "ignore", "unknown", "unresolved"])),
       category: routingCategory,
       evidence_code: routingCode,
-      configuration_sha256: v.nullable(sha256),
       revision: v.nullable(count),
     }),
-    shadow: v.array(
-      v.strictObject({
-        configuration_sha256: sha256,
-        configuration: configurationLabel,
-        state: v.picklist(["complete", "unreadable", "blocked"]),
-        failure_code: routingCode,
-        status: v.nullable(
-          v.picklist(["shadow", "historical_suppressed", "invalid_metadata", "evaluation_error"]),
-        ),
-        rule_id: v.nullable(routingId),
-        outcome: v.nullable(ruleOutcome),
-        category: routingCategory,
-        urgent: v.nullable(v.boolean()),
-        plugin_candidates: v.array(
-          v.strictObject({
-            plugin_id: routingId,
-            mode: v.picklist(["exclusive", "observer"]),
-            manifest_version: v.string(),
-          }),
-        ),
-        evaluated_at: isoTime,
-        current: v.boolean(),
-      }),
-    ),
-    shadow_truncated: v.boolean(),
     dispatch: v.strictObject({
       job: v.nullable(
         v.strictObject({

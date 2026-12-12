@@ -6,8 +6,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp.ts";
 import { toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/principal.ts";
-import { ROUTING_CONFIG_KEY, repairRoutingShadow } from "../src/routing-shadow-runtime.ts";
-import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { dispatchDigest } from "../src/plugin-offer.ts";
 import { compileShadowRouter } from "../src/routing.ts";
 import {
@@ -16,14 +14,16 @@ import {
   routingRuleUsage,
   USAGE_SQL,
 } from "../src/routing-rules.ts";
+import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.
 const SECRET = "rule-secret-marker@example.invalid";
-const candidateConfig = {
+const config = {
   schemaVersion: 1,
   adoptions: [],
+  // In priority order, as the rule set rows return them, so the router hash of this
+  // object is the stored set's.
   rules: [
-    { id: "synthetic-stale", priority: 30, match: `from == "${SECRET}"`, outcome: "ignore" },
     {
       id: "synthetic-alpha",
       priority: 10,
@@ -34,14 +34,15 @@ const candidateConfig = {
       label: "Alpha notice",
     },
     { id: "synthetic-beta", priority: 20, match: 'subject.contains("beta")', outcome: "ignore" },
+    { id: "synthetic-stale", priority: 30, match: `from == "${SECRET}"`, outcome: "ignore" },
   ],
   fallback: "unresolved",
 };
-const activeConfig = {
-  ...candidateConfig,
+const newerConfig = {
+  ...config,
   rules: [
-    { ...candidateConfig.rules[1], match: 'subject.contains("alpha") || hasAttachments' },
-    candidateConfig.rules[2],
+    { ...config.rules[0], match: 'subject.contains("alpha") || hasAttachments' },
+    config.rules[1],
     { id: "synthetic-retired", priority: 40, match: "false", outcome: "review" },
   ],
 };
@@ -58,33 +59,49 @@ const reader: MailPrincipal = {
 const BASE = "https://fumi.example.invalid";
 const NOW = Date.parse("2026-11-22T12:00:00.000Z");
 const ROUTING_TOOLS = ["list_routing_rules", "routing_rule_usage", "explain_routing"] as const;
+const OWNER_MANIFEST = JSON.stringify({
+  schemaVersion: 1,
+  pluginId: "synthetic-owner",
+  version: "3.1.0",
+  protocol: "fumi-offer-v1",
+  mode: "exclusive",
+  inputFields: ["subject"],
+  offerInputFields: ["subject", "signIn"],
+  capabilities: ["offer"],
+  match: 'subject.contains("owned")',
+});
+const ownedConfig = {
+  ...config,
+  adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
+};
 
-async function configureCandidate(config: unknown = candidateConfig) {
-  await env.MAIL_ARCHIVE.put(
-    ROUTING_CONFIG_KEY,
-    JSON.stringify({ schemaVersion: 1, configJson: JSON.stringify(config), manifests: [] }),
-  );
-}
-async function configureActive(config: unknown = activeConfig, activate = true) {
-  const artifact = {
+function artifact(routing: unknown = config, revision = 3) {
+  return {
     schemaVersion: 1,
-    revision: 3,
+    revision,
     generation: 1,
     enabled: true,
-    routing: { configJson: JSON.stringify(config), manifests: [] },
+    routing: {
+      configJson: JSON.stringify(routing),
+      manifests: routing === ownedConfig ? [{ json: OWNER_MANIFEST }] : [],
+    },
     destination: null,
   };
-  await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(artifact));
+}
+/** Store `routing` as rule set `revision`; with `activate`, the control row accepts it. */
+async function configure(routing: unknown = config, revision = 3, activate = true) {
+  const value = artifact(routing, revision);
+  await storeRuleSet(value);
   if (activate)
     await env.MAIL_CATALOG.prepare(
-      `INSERT INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting,paused)
-      VALUES (1,3,1,?,?,1,0)`,
+      `INSERT OR REPLACE INTO routing_dispatch_control(id,revision,generation,configuration_sha256,destination_sha256,accepting,paused)
+      VALUES (1,?,1,?,?,1,0)`,
     )
-      .bind(await dispatchDigest(JSON.stringify(artifact)), await dispatchDigest("null"))
+      .bind(revision, await dispatchDigest(JSON.stringify(value)), await dispatchDigest("null"))
       .run();
 }
-const routerHash = async (config: unknown) =>
-  (await compileShadowRouter(JSON.stringify(config), [])).configurationSha256;
+const routerHash = async (routing: unknown) =>
+  (await compileShadowRouter(JSON.stringify(routing), [])).configurationSha256;
 
 let serial = 0;
 async function source(
@@ -126,39 +143,25 @@ async function source(
   ]);
   return { rawKey, messageId: `mail_${id}` };
 }
-async function evaluateAll() {
-  for (let i = 0; i < 20; i++) {
-    // oxlint-disable-next-line no-await-in-loop -- Each bounded repair pass evaluates five sources.
-    const result = await repairRoutingShadow(env);
-    if (result.examined === 0) return;
-  }
-}
 const day = (offset: number, from = NOW) =>
   new Date(from - offset * 86_400_000).toISOString().slice(0, 10);
 const usage = (input: Partial<Parameters<typeof routingRuleUsage>[1]> = {}, now = NOW) =>
   routingRuleUsage(
     env,
-    {
-      configuration: "candidate",
-      window_days: 30,
-      max_decisions: 2000,
-      samples_per_rule: 3,
-      ...input,
-    },
+    { window_days: 30, max_decisions: 2000, samples_per_rule: 3, ...input },
     now,
   );
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete([ROUTING_CONFIG_KEY, DISPATCH_CONFIG_KEY]);
+  await clearRoutingConfiguration();
   await env.MAIL_CATALOG.batch(
     [
-      "routing_shadow_decisions",
-      "routing_shadow_scan",
       "routing_classifications",
       "routing_dispatch_outbox",
       "routing_dispatch_jobs",
       "routing_dispatch_control",
+      "processing_jobs",
       "mail_extractions",
       "archive_sources",
     ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
@@ -197,7 +200,7 @@ describe("routing rule tools authorization", () => {
   });
 
   it("are listed as read-only tools for a mail:routing principal", async () => {
-    await configureCandidate();
+    await configure();
     const client = await clientFor(routingPrincipal);
     try {
       const tools = (await client.listTools()).tools;
@@ -211,7 +214,7 @@ describe("routing rule tools authorization", () => {
       expect(tools.map((tool) => tool.name)).not.toContain("read_email");
       const listed = await client.callTool({ name: "list_routing_rules", arguments: {} });
       expect(listed.isError).not.toBe(true);
-      expect(listed.structuredContent).toMatchObject({ candidate: { status: "configured" } });
+      expect(listed.structuredContent).toMatchObject({ rule_set: { status: "configured", id: 3 } });
       const unknown = await client.callTool({
         name: "routing_rule_usage",
         arguments: { window_days: 91 },
@@ -250,100 +253,94 @@ async function toolNames(principal: MailPrincipal) {
 describe("list_routing_rules", () => {
   it("reports absent configuration without inventing rules", async () => {
     const listed = await listRoutingRules(env);
-    expect(listed.candidate).toMatchObject({ status: "absent", rules: [], fallback: null });
-    expect(listed.active).toMatchObject({ status: "absent", revision: null, activated: null });
-    expect(listed.same_configuration).toBe(false);
-    expect(listed.history.available).toBe(false);
-  });
-
-  it("compares a rule stored as review with the same rule stored as notify as the same", async () => {
-    await configureCandidate();
-    await configureActive({
-      ...candidateConfig,
-      rules: candidateConfig.rules.map((rule) =>
-        rule.outcome === "review" ? { ...rule, outcome: "notify" } : rule,
-      ),
+    expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
+    expect(listed.rule_set).toMatchObject({
+      status: "absent",
+      id: null,
+      rules: [],
+      fallback: null,
+      activated: null,
     });
-    const listed = await listRoutingRules(env);
-    expect(listed.candidate.rules.map((rule) => [rule.id, rule.compared_to_other])).toEqual([
-      ["synthetic-alpha", "same"],
-      ["synthetic-beta", "same"],
-      ["synthetic-stale", "same"],
-    ]);
+    expect(listed.rule_sets).toEqual([]);
   });
 
-  it("lists candidate and active rules in evaluation order with hashes and revision", async () => {
-    await configureCandidate();
-    await configureActive();
+  it("lists the newest rule set in evaluation order with its hash, history and state", async () => {
+    await configure(config, 3);
+    await configure(newerConfig, 4);
     const listed = await listRoutingRules(env);
     expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
-    expect(listed.candidate.configuration_sha256).toBe(await routerHash(candidateConfig));
-    expect(listed.active.configuration_sha256).toBe(await routerHash(activeConfig));
-    expect(listed.candidate.uploaded_at).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
-    expect(listed.candidate.rules.map((rule) => [rule.id, rule.compared_to_other])).toEqual([
-      ["synthetic-alpha", "changed"],
-      ["synthetic-beta", "same"],
-      ["synthetic-stale", "only_here"],
-    ]);
-    expect(listed.candidate.rules[0]).toEqual({
-      id: "synthetic-alpha",
-      priority: 10,
-      match: 'subject.contains("alpha")',
-      outcome: "notify",
-      category: "notice",
-      urgent: false,
-      label: "Alpha notice",
-      added_at: null,
-      changed_at: null,
-      compared_to_other: "changed",
-    });
-    expect(listed.active).toMatchObject({
+    expect(listed.rule_set).toMatchObject({
       status: "configured",
-      revision: 3,
+      id: 4,
+      created_by: "service:synthetic-operator",
+      operation: "import",
       generation: 1,
       enabled: true,
       activated: true,
+      destination_id: null,
+      notify_received_after: null,
+      configuration_sha256: await routerHash(newerConfig),
+      fallback: "unresolved",
     });
-    expect(listed.active.rules.map((rule) => rule.id)).toEqual([
+    expect(listed.rule_set.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
+    expect(listed.rule_set.rules.map((rule) => rule.id)).toEqual([
       "synthetic-alpha",
       "synthetic-beta",
       "synthetic-retired",
     ]);
-    // The dispatch artifact's destination and owner adapters are never returned.
-    expect(Object.keys(listed.active)).not.toContain("destination");
+    expect(listed.rule_set.rules[1]).toEqual({
+      id: "synthetic-beta",
+      priority: 20,
+      match: 'subject.contains("beta")',
+      outcome: "ignore",
+      category: null,
+      urgent: null,
+      label: null,
+      push: null,
+      added_at: null,
+      changed_at: null,
+    });
+    expect(listed.rule_sets?.map((entry) => entry.id)).toEqual([4, 3]);
+    // The destination's adapter is never returned.
+    expect(Object.keys(listed.rule_set)).not.toContain("destination");
+  });
+
+  it("shows an older rule set by id, never as activated, and not_found for an unknown id", async () => {
+    await configure(config, 3);
+    await configure(newerConfig, 4);
+    const older = await listRoutingRules(env, 3);
+    expect(v.is(toolOutputSchemas.list_routing_rules, older)).toBe(true);
+    expect(older.rule_set).toMatchObject({
+      status: "configured",
+      id: 3,
+      activated: false,
+      configuration_sha256: await routerHash(config),
+    });
+    expect(older.rule_set.rules[0]).toMatchObject({ id: "synthetic-alpha", label: "Alpha notice" });
+    // The newest set named by its id is the same set as without one.
+    expect((await listRoutingRules(env, 4)).rule_set).toMatchObject({ id: 4, activated: true });
+    const missing = await listRoutingRules(env, 9);
+    expect(v.is(toolOutputSchemas.list_routing_rules, missing)).toBe(true);
+    expect(missing.rule_set).toMatchObject({ status: "not_found", id: null, rules: [] });
+    const viaTool = await dispatchMailTool(
+      "list_routing_rules",
+      { rule_set_id: 3 },
+      env as never,
+      routingPrincipal,
+      BASE,
+    );
+    expect(viaTool).toMatchObject({ rule_set: { id: 3 } });
   });
 
   it("lists an owner named once with the version and fields of its pinned manifest", async () => {
-    const json = JSON.stringify({
-      schemaVersion: 1,
-      pluginId: "synthetic-owner",
-      version: "3.1.0",
-      protocol: "fumi-offer-v1",
-      mode: "exclusive",
-      inputFields: ["subject"],
-      offerInputFields: ["subject", "signIn"],
-      capabilities: ["offer"],
-      match: 'subject.contains("alpha")',
-    });
-    const config = {
-      ...candidateConfig,
-      adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
-    };
-    await env.MAIL_ARCHIVE.put(
-      ROUTING_CONFIG_KEY,
-      JSON.stringify({
-        schemaVersion: 1,
-        configJson: JSON.stringify(config),
-        manifests: [{ json }],
-      }),
-    );
+    await configure(ownedConfig);
     const listed = await listRoutingRules(env);
     expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
-    expect(listed.candidate.adoptions).toEqual([
+    expect(listed.rule_set.adoptions).toEqual([
       {
         plugin_id: "synthetic-owner",
         version: "3.1.0",
-        manifest_sha256: await dispatchDigest(json),
+        manifest_sha256: await dispatchDigest(OWNER_MANIFEST),
         enabled: true,
         priority: 1,
         input_fields: ["subject"],
@@ -351,60 +348,59 @@ describe("list_routing_rules", () => {
     ]);
   });
 
-  it("does not report an artifact as activated before the control row accepts it", async () => {
-    await configureActive(activeConfig, false);
-    expect((await listRoutingRules(env)).active.activated).toBe(false);
+  it("does not report a rule set as activated before the control row accepts it", async () => {
+    await configure(config, 3, false);
+    expect((await listRoutingRules(env)).rule_set.activated).toBe(false);
   });
 
   it("reports unreadable configuration without echoing it", async () => {
-    await env.MAIL_ARCHIVE.put(ROUTING_CONFIG_KEY, `{"configJson": "${SECRET}"`);
-    const listed = await listRoutingRules(env);
-    expect(listed.candidate).toMatchObject({ status: "unreadable", configuration_sha256: null });
-    expect(JSON.stringify(listed)).not.toContain(SECRET);
+    await configure();
+    await env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET fallback=?").bind(SECRET).run();
+    for (const id of [undefined, 3]) {
+      // oxlint-disable-next-line no-await-in-loop -- Each read is checked independently.
+      const listed = await listRoutingRules(env, id);
+      expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
+      expect(listed.rule_set).toMatchObject({ status: "unreadable", configuration_sha256: null });
+      expect(JSON.stringify(listed)).not.toContain(SECRET);
+    }
   });
 
   it("reports storage failures as unavailable, distinct from invalid configuration", async () => {
-    await configureCandidate();
-    await configureActive();
-    const failingR2 = {
-      ...env,
-      MAIL_ARCHIVE: {
-        get: async () => {
-          throw new Error("synthetic R2 outage");
-        },
-      } as unknown as R2Bucket,
-    };
-    const listed = await listRoutingRules(failingR2);
-    expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
-    expect(listed.candidate).toMatchObject({ status: "unavailable", configuration_sha256: null });
-    expect(listed.active).toMatchObject({ status: "unavailable", activated: null });
-    // A D1 failure reading the activation state is also unavailable, not unreadable.
-    const failingD1 = {
-      ...env,
-      MAIL_CATALOG: {
+    await configure();
+    const failing = (table: string) => {
+      const catalog = {
         prepare: (sql: string) => {
-          if (sql.includes("routing_dispatch_control")) throw new Error("synthetic D1 outage");
+          if (sql.includes(table)) throw new Error("synthetic D1 outage");
           return env.MAIL_CATALOG.prepare(sql);
         },
-      } as unknown as D1Database,
+        batch: (statements: D1PreparedStatement[]) => env.MAIL_CATALOG.batch(statements),
+        withSession: () => catalog,
+      };
+      return { ...env, MAIL_CATALOG: catalog as unknown as D1Database };
     };
-    const partial = await listRoutingRules(failingD1);
-    expect(partial.candidate.status).toBe("configured");
-    expect(partial.active).toMatchObject({ status: "unavailable", rules: [], revision: null });
-    const report = await routingRuleUsage(failingD1, {
-      configuration: "active",
+    // A D1 failure reading the rule set is unavailable, not unreadable.
+    const listed = await listRoutingRules(failing("routing_rule_sets"));
+    expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
+    expect(listed).toMatchObject({
+      rule_set: { status: "unavailable", rules: [], id: null },
+      rule_sets: null,
+    });
+    const report = await routingRuleUsage(failing("routing_rule_sets"), {
       window_days: 1,
       max_decisions: 10,
       samples_per_rule: 0,
     });
     expect(v.is(toolOutputSchemas.routing_rule_usage, report)).toBe(true);
     expect(report).toMatchObject({ status: "unavailable", configuration_sha256: null });
+    // An unreadable activation state leaves the rule set readable, without a claim.
+    const partial = await listRoutingRules(failing("routing_dispatch_control"));
+    expect(partial.rule_set).toMatchObject({ status: "configured", activated: null });
   });
 });
 
 describe("routing_rule_usage", () => {
   it("counts matches per rule over a UTC-day window with times, samples and unmatched rules", async () => {
-    await configureCandidate();
+    await configure();
     const today = await source(day(0), "alpha today", { hour: "08" });
     const later = await source(day(0), "alpha later", { hour: "11" });
     const tenDays = await source(day(10), "alpha old");
@@ -412,25 +408,31 @@ describe("routing_rule_usage", () => {
     await source(day(40), "beta outside");
     await source(day(1), "neither");
     await source(day(1), "alpha historical", { notify: 0 });
-    await evaluateAll();
 
     const report = await usage({ samples_per_rule: 2 });
     expect(v.is(toolOutputSchemas.routing_rule_usage, report)).toBe(true);
+    expect(report).toMatchObject({
+      rule_set_id: 3,
+      status: "configured",
+      configuration_sha256: await routerHash(config),
+    });
     expect(report.window).toEqual({
       days: 30,
       start: `${day(29)}T00:00:00.000Z`,
       end: new Date(NOW).toISOString(),
     });
-    expect(report.decisions).toMatchObject({
+    expect(report.evaluation).toMatchObject({
+      source: "mail_extractions",
       scanned: 5,
       truncated: false,
       default_outcome: "unresolved",
       default_matches: 1,
+      not_evaluated: [],
       unmatched_rule_ids: ["synthetic-stale"],
       unmatched_covers_window: true,
       oldest_scanned_received_at: `${day(10)}T09:00:00.000Z`,
     });
-    expect(report.decisions.rules).toEqual([
+    expect(report.evaluation.rules).toEqual([
       {
         rule_id: "synthetic-alpha",
         matches: 3,
@@ -453,130 +455,147 @@ describe("routing_rule_usage", () => {
         sample_message_ids: [],
       },
     ]);
-    expect(report.decisions.rules[0]?.sample_message_ids).not.toContain(tenDays.messageId);
+    expect(report.evaluation.rules[0]?.sample_message_ids).not.toContain(tenDays.messageId);
 
     const wide = await usage({ window_days: 60, samples_per_rule: 0 });
-    expect(wide.decisions.rules.find((rule) => rule.rule_id === "synthetic-beta")).toMatchObject({
+    expect(wide.evaluation.rules.find((rule) => rule.rule_id === "synthetic-beta")).toMatchObject({
       matches: 2,
       first_matched_at: `${day(40)}T09:00:00.000Z`,
       sample_message_ids: [],
     });
     const narrow = await usage({ window_days: 1 });
-    expect(narrow.decisions.rules.map((rule) => rule.matches)).toEqual([2, 0, 0]);
-    expect(narrow.decisions.unmatched_rule_ids).toEqual(["synthetic-beta", "synthetic-stale"]);
+    expect(narrow.evaluation.rules.map((rule) => rule.matches)).toEqual([2, 0, 0]);
+    expect(narrow.evaluation.unmatched_rule_ids).toEqual(["synthetic-beta", "synthetic-stale"]);
   });
 
   it("reports truncation at the row cap, scanning the newest days first", async () => {
-    await configureCandidate();
+    await configure();
     await source(day(0), "alpha newest");
     await source(day(2), "beta middle");
     await source(day(4), "alpha oldest");
-    await evaluateAll();
     const report = await usage({ max_decisions: 2 });
-    expect(report.decisions).toMatchObject({
+    expect(report.evaluation).toMatchObject({
       max_rows: 2,
       scanned: 2,
       truncated: true,
       oldest_scanned_received_at: `${day(2)}T09:00:00.000Z`,
       unmatched_covers_window: false,
     });
-    expect(report.decisions.rules.map((rule) => rule.matches)).toEqual([1, 1, 0]);
+    expect(report.evaluation.rules.map((rule) => rule.matches)).toEqual([1, 1, 0]);
   });
 
-  it("separates configurations by SHA-256 and counts nothing for an unevaluated one", async () => {
-    await configureCandidate();
-    await configureActive();
+  it("does not claim the window is covered while mail waits for its extraction", async () => {
+    await configure();
     await source(day(0), "alpha");
-    await evaluateAll();
-    expect((await usage()).decisions).toMatchObject({
-      scanned: 1,
-      not_yet_evaluated: 0,
-      unmatched_covers_window: true,
-    });
-    const active = await usage({ configuration: "active" });
-    // The live message has no decision under the active configuration, so the
-    // unmatched rules do not cover the window.
-    expect(active).toMatchObject({
-      configuration: "active",
-      status: "configured",
-      configuration_sha256: await routerHash(activeConfig),
-      decisions: { scanned: 0, not_yet_evaluated: 1, unmatched_covers_window: false },
-    });
-    expect(active.decisions.unmatched_rule_ids).toEqual([
-      "synthetic-alpha",
-      "synthetic-beta",
-      "synthetic-retired",
+    const waiting = await source(day(1), "beta waiting");
+    const replaced = await source(day(1), "beta replaced");
+    const retried = await source(day(1), "beta retried");
+    const failed = await source(day(2), "beta failed");
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(waiting.rawKey),
+      // New bytes under the same key: the old extraction no longer describes the mail.
+      env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_sha256=? WHERE raw_key=?").bind(
+        "e".repeat(64),
+        replaced.rawKey,
+      ),
+      // A blocked extraction whose job was retried: the retry may still complete it.
+      env.MAIL_CATALOG.prepare(
+        "UPDATE mail_extractions SET status='blocked',failure_code='input_too_large' WHERE raw_key IN (?,?)",
+      ).bind(retried.rawKey, failed.rawKey),
+      processingJob(retried.rawKey, "pending"),
+      // A failed job without a complete current extraction: dispatch notifies a failure.
+      processingJob(failed.rawKey, "failed"),
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(failed.rawKey),
     ]);
-  });
-
-  it("does not claim the window is covered while the shadow repair lags a new configuration", async () => {
-    // The repair evaluates the oldest raw keys first, five per pass.
-    for (let offset = 6; offset >= 0; offset--)
-      // oxlint-disable-next-line no-await-in-loop -- Sources are inserted in order.
-      await source(day(offset), offset === 0 ? "beta newest" : "neither");
-    await configureCandidate();
-    await repairRoutingShadow(env);
     const lagging = await usage();
     expect(v.is(toolOutputSchemas.routing_rule_usage, lagging)).toBe(true);
-    expect(lagging.decisions).toMatchObject({
+    expect(lagging.evaluation).toMatchObject({
       scanned: 5,
       truncated: false,
-      not_yet_evaluated: 2,
+      not_evaluated: [
+        { reason: "extraction_pending", count: 3 },
+        { reason: "processing_failed", count: 1 },
+      ],
       unmatched_covers_window: false,
     });
-    // The newest message, which matches synthetic-beta, is not evaluated yet.
-    expect(lagging.decisions.unmatched_rule_ids).toContain("synthetic-beta");
-    // Historical mail is never evaluated for live usage and does not hold coverage back.
-    await source(day(0), "beta historical", { notify: 0 });
-    // Neither does live mail that the repair can never evaluate: a blocked extraction or a
-    // raw object that is no longer present. Dispatch cannot route those either.
-    const blocked = await source(day(0), "beta blocked");
-    await env.MAIL_CATALOG.prepare(
-      "UPDATE mail_extractions SET status='blocked',failure_code='input_too_large' WHERE raw_key=?",
-    )
-      .bind(blocked.rawKey)
+    // The mail that matches synthetic-beta is not extracted yet.
+    expect(lagging.evaluation.unmatched_rule_ids).toContain("synthetic-beta");
+    // Mail whose processing failed cannot match a rule (dispatch notifies it as a
+    // failure), so it does not hold coverage back.
+    await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources WHERE raw_key IN (?,?,?)")
+      .bind(waiting.rawKey, replaced.rawKey, retried.rawKey)
       .run();
-    const missing = await source(day(0), "beta missing");
-    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?")
-      .bind(missing.rawKey)
-      .run();
-    await evaluateAll();
-    const settled = await usage();
-    expect(settled.decisions).toMatchObject({
-      scanned: 7,
-      not_yet_evaluated: 0,
+    expect((await usage()).evaluation).toMatchObject({
+      scanned: 2,
       unmatched_covers_window: true,
-      unmatched_rule_ids: ["synthetic-alpha", "synthetic-stale"],
+      unmatched_rule_ids: ["synthetic-beta", "synthetic-stale"],
+    });
+    // A failed job whose retry completed the extraction is evaluated as usual.
+    const recovered = await source(day(3), "beta recovered");
+    await processingJob(recovered.rawKey, "failed").run();
+    expect((await usage()).evaluation).toMatchObject({
+      scanned: 3,
+      not_evaluated: [{ reason: "processing_failed", count: 1 }],
+      unmatched_rule_ids: ["synthetic-stale"],
     });
   });
 
-  it("counts blocked decisions, plugin candidates, classifier outcomes and dispatch states", async () => {
-    await configureCandidate();
-    const hash = await routerHash(candidateConfig);
-    const a = await source(day(0), "one");
+  it("evaluates the requested rule set, newest or older, on the same mail", async () => {
+    await configure(config, 3);
+    await configure(newerConfig, 4);
+    const attached = await source(day(0), "neither");
+    await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET attachment_count=1 WHERE raw_key=?")
+      .bind(attached.rawKey)
+      .run();
+    const newest = await usage();
+    expect(newest).toMatchObject({
+      rule_set_id: 4,
+      configuration_sha256: await routerHash(newerConfig),
+    });
+    // The newer alpha rule also matches mail with an attachment.
+    expect(newest.evaluation.rules.map((rule) => [rule.rule_id, rule.matches])).toEqual([
+      ["synthetic-alpha", 1],
+      ["synthetic-beta", 0],
+      ["synthetic-retired", 0],
+    ]);
+    const older = await usage({ rule_set_id: 3 });
+    expect(older).toMatchObject({ rule_set_id: 3, configuration_sha256: await routerHash(config) });
+    expect(older.evaluation).toMatchObject({ default_matches: 1, unmatched_covers_window: true });
+    expect(older.evaluation.unmatched_rule_ids).toEqual([
+      "synthetic-alpha",
+      "synthetic-beta",
+      "synthetic-stale",
+    ]);
+    const missing = await usage({ rule_set_id: 9 });
+    expect(v.is(toolOutputSchemas.routing_rule_usage, missing)).toBe(true);
+    expect(missing).toMatchObject({
+      rule_set_id: null,
+      status: "not_found",
+      evaluation: { scanned: 0, rules: [], unmatched_covers_window: false },
+    });
+  });
+
+  it("counts mail it cannot evaluate, plugin candidates, classifier outcomes and dispatch states", async () => {
+    await configure(ownedConfig);
+    const a = await source(day(0), "owned");
     const b = await source(day(1), "two");
     const c = await source(day(2), "three");
-    const insert = (rawKey: string, state: string, failure: string | null, decision: unknown) =>
-      env.MAIL_CATALOG.prepare(`INSERT INTO routing_shadow_decisions(raw_key,configuration_sha256,source_sha256,
-        catalog_sha256,extraction_updated_at,source_kind,notify_events,state,failure_code,decision_json,updated_at)
-        VALUES (?,?,?,?,1,'email_routing',1,?,?,?,?)`).bind(
-        rawKey,
-        hash,
-        "a".repeat(64),
-        "a".repeat(64),
-        state,
-        failure,
-        decision === null ? null : JSON.stringify(decision),
-        NOW,
-      );
-    const decision = (ruleId: string | null, candidates: unknown[] = []) => ({
-      version: "shadow-cel-v1",
-      configurationSha256: hash,
-      dispatchAllowed: false,
-      status: "shadow",
-      candidates,
-      fallback: { outcome: ruleId ? "review" : "unresolved", ruleId },
-    });
+    const d = await source(day(3), "four");
+    // A raw object that is gone is not live mail that can notify: it is not scanned.
+    const gone = await source(day(3), "alpha gone");
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(
+        "UPDATE mail_extractions SET status='blocked',failure_code='input_too_large' WHERE raw_key=?",
+      ).bind(b.rawKey),
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(c.rawKey),
+      env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET metadata_json=? WHERE raw_key=?").bind(
+        JSON.stringify({ injected: SECRET }),
+        d.rawKey,
+      ),
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?",
+      ).bind(gone.rawKey),
+    ]);
     const classification = (
       rawKey: string,
       state: string,
@@ -595,21 +614,6 @@ describe("routing_rule_usage", () => {
         NOW,
       );
     await env.MAIL_CATALOG.batch([
-      insert(
-        a.rawKey,
-        "complete",
-        null,
-        decision(null, [
-          {
-            pluginId: "synthetic-owner",
-            manifestVersion: "1.0.0",
-            manifestSha256: "c".repeat(64),
-            mode: "exclusive",
-          },
-        ]),
-      ),
-      insert(b.rawKey, "blocked", "invalid_metadata", null),
-      insert(c.rawKey, "complete", null, { injected: SECRET }),
       classification(a.rawKey, "complete", null, {
         outcome: "review",
         category: "billing",
@@ -639,13 +643,18 @@ describe("routing_rule_usage", () => {
         NOW,
       ),
       offer(b.rawKey, "owner:synthetic-owner", "handled", { input: { subject: SECRET } }),
+      processingJob(b.rawKey, "failed"),
     ]);
     const report = await usage();
-    expect(report.decisions).toMatchObject({
-      scanned: 3,
+    expect(v.is(toolOutputSchemas.routing_rule_usage, report)).toBe(true);
+    expect(report.evaluation).toMatchObject({
+      scanned: 4,
       default_matches: 1,
-      unreadable: 1,
-      not_evaluated: [{ failure_code: "invalid_metadata", status: null, count: 1 }],
+      not_evaluated: [
+        { reason: "extraction_pending", count: 1 },
+        { reason: "invalid_metadata", count: 1 },
+        { reason: "processing_failed", count: 1 },
+      ],
       plugin_candidates: [{ plugin_id: "synthetic-owner", mode: "exclusive", count: 1 }],
     });
     expect(report.classifier).toMatchObject({
@@ -683,9 +692,8 @@ describe("routing_rule_usage", () => {
   });
 
   it("returns a schema-valid report through MCP with the default window", async () => {
-    await configureCandidate();
+    await configure();
     await source(day(0, Date.now()), "alpha now");
-    await evaluateAll();
     const result = await dispatchMailTool(
       "routing_rule_usage",
       {},
@@ -694,9 +702,11 @@ describe("routing_rule_usage", () => {
       BASE,
     );
     expect(v.is(toolOutputSchemas.routing_rule_usage, result)).toBe(true);
-    expect(result).toMatchObject({ window: { days: 30 }, decisions: { max_rows: 2000 } });
+    expect(result).toMatchObject({
+      window: { days: 30 },
+      evaluation: { max_rows: 2000, scanned: 1 },
+    });
     expect(v.parse(toolSchemas.routing_rule_usage, {})).toEqual({
-      configuration: "candidate",
       window_days: 30,
       max_decisions: 2000,
       samples_per_rule: 3,
@@ -707,9 +717,7 @@ describe("routing_rule_usage", () => {
     for (const [name, sql] of Object.entries(USAGE_SQL)) {
       // oxlint-disable-next-line no-await-in-loop -- One plan per query.
       const rows = await env.MAIL_CATALOG.prepare(`EXPLAIN QUERY PLAN ${sql}`)
-        .bind(
-          ...(["decisions", "notYetEvaluated"].includes(name) ? ["a", "b", "c", 1] : ["a", "b", 1]),
-        )
+        .bind("a", "b", 1)
         .all<{ detail: string }>();
       const plan = rows.results.map((row) => row.detail);
       expect(plan[0], name).toMatch(
@@ -719,6 +727,18 @@ describe("routing_rule_usage", () => {
     }
   });
 });
+
+/** The `mime-v1` processing job of `rawKey` in `state`. */
+function processingJob(rawKey: string, state: "pending" | "failed") {
+  return env.MAIL_CATALOG.prepare(`INSERT INTO processing_jobs(raw_key,pipeline_version,attempt,
+    instance_id,state,created_at,updated_at,next_check_at,failure_code)
+    VALUES (?,'mime-v1',1,?,?,0,0,0,?)`).bind(
+    rawKey,
+    crypto.randomUUID(),
+    state,
+    state === "failed" ? "workflow_failed" : null,
+  );
+}
 
 function offer(rawKey: string, lane: string, state: string, payload: unknown) {
   return env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,
@@ -754,108 +774,24 @@ describe("explain_routing", () => {
     ).rejects.toMatchObject({ code: "invalid_arguments" });
   });
 
-  it("reports not_evaluated for a message without stored decisions", async () => {
+  it("reports not_evaluated for a message without a dispatch job", async () => {
+    await configure();
     const message = await source(day(0), "alpha");
     const explained = await explainRouting(env, message.messageId);
     expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
     expect(explained).toMatchObject({
       provenance: "live",
-      decided_by: { kind: "not_evaluated", source: null },
-      shadow: [],
+      decided_by: { kind: "not_evaluated", revision: null },
       dispatch: { job: null, offers: [] },
       classifications: [],
     });
-  });
-
-  it("explains a shadow-only decision with the deciding rule and configuration", async () => {
-    await configureCandidate();
-    const message = await source(day(0), "beta");
     const historical = await source(day(0), "alpha", { notify: 0 });
-    await evaluateAll();
-    const explained = await explainRouting(env, message.messageId);
-    expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
-    const hash = await routerHash(candidateConfig);
-    expect(explained.decided_by).toEqual({
-      kind: "rule",
-      source: "shadow",
-      plugin_id: null,
-      rule_id: "synthetic-beta",
-      outcome: "ignore",
-      category: null,
-      evidence_code: null,
-      configuration_sha256: hash,
-      revision: null,
-    });
-    expect(explained.shadow).toEqual([
-      expect.objectContaining({
-        configuration: "candidate",
-        current: true,
-        rule_id: "synthetic-beta",
-      }),
-    ]);
-    expect((await explainRouting(env, historical.messageId)).decided_by).toMatchObject({
-      kind: "suppressed",
-      evidence_code: "historical_suppressed",
-    });
-    // A changed extraction makes the stored decision stale rather than current.
-    await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET updated_at=2 WHERE raw_key=?")
-      .bind(message.rawKey)
-      .run();
-    const stale = await explainRouting(env, message.messageId);
-    expect(stale.shadow[0]?.current).toBe(false);
-    expect(stale.decided_by.kind).toBe("not_evaluated");
+    expect((await explainRouting(env, historical.messageId)).provenance).toBe("historical");
   });
 
-  it("does not treat a decision as current once the catalog no longer matches its extraction", async () => {
-    await configureCandidate();
-    const replaced = await source(day(0), "beta replaced");
-    const missing = await source(day(0), "beta missing");
-    await evaluateAll();
-    for (const message of [replaced, missing])
-      // oxlint-disable-next-line no-await-in-loop -- Each message is checked independently.
-      expect((await explainRouting(env, message.messageId)).decided_by.kind).toBe("rule");
-    // A replaced raw object or a missing one leaves the old extraction behind; it is
-    // no longer the current extraction, as for read_email.
-    await env.MAIL_CATALOG.batch([
-      env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_sha256=? WHERE raw_key=?").bind(
-        "e".repeat(64),
-        replaced.rawKey,
-      ),
-      env.MAIL_CATALOG.prepare(
-        "UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?",
-      ).bind(missing.rawKey),
-    ]);
-    for (const message of [replaced, missing]) {
-      // oxlint-disable-next-line no-await-in-loop -- Each message is checked independently.
-      const explained = await explainRouting(env, message.messageId);
-      expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
-      expect(explained.shadow[0]?.current).toBe(false);
-      expect(explained.decided_by).toMatchObject({ kind: "not_evaluated", rule_id: null });
-    }
-    // The shadow repair then records the replaced source as blocked and leaves it
-    // settled; that decision describes the present catalog state, so it is current.
-    // A missing raw object is not re-evaluated and stays not current.
-    await evaluateAll();
-    const blocked = await explainRouting(env, replaced.messageId);
-    expect(v.is(toolOutputSchemas.explain_routing, blocked)).toBe(true);
-    expect(blocked.shadow).toEqual([
-      expect.objectContaining({ state: "blocked", failure_code: "source_changed", current: true }),
-    ]);
-    expect(blocked.decided_by).toMatchObject({
-      kind: "blocked",
-      source: "shadow",
-      rule_id: null,
-      evidence_code: "source_changed",
-    });
-    expect((await explainRouting(env, missing.messageId)).shadow[0]?.current).toBe(false);
-  });
-
-  it("attributes a live static-rule decision to a rule only under the active configuration", async () => {
-    await configureActive();
-    // The shadow evaluates the same configuration as dispatch, so hashes agree.
-    await configureCandidate(activeConfig);
+  it("names no rule for a static-rule decision stored without one", async () => {
+    await configure();
     const message = await source(day(0), "alpha");
-    await evaluateAll();
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
         revision,state,failure_code,updated_at) VALUES (?,?,1,3,'complete',NULL,?)`).bind(
@@ -875,60 +811,19 @@ describe("explain_routing", () => {
     ]);
     const explained = await explainRouting(env, message.messageId);
     expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
+    // Decided before dispatch stored the rule: the rules are not evaluated again.
     expect(explained.decided_by).toEqual({
-      kind: "rule",
-      source: "dispatch",
+      kind: "rule_or_default",
       plugin_id: null,
-      rule_id: "synthetic-alpha",
+      rule_id: null,
       outcome: "notify",
       category: "notice",
       evidence_code: "static_rule",
-      configuration_sha256: await routerHash(activeConfig),
       revision: 3,
-    });
-    expect(explained.shadow[0]?.configuration).toBe("candidate_and_active");
-    expect(explained.dispatch.offers).toEqual([
-      expect.objectContaining({
-        lane: "action",
-        state: "accepted",
-        category: "notice",
-        urgent: false,
-      }),
-    ]);
-
-    // A re-extracted source is re-evaluated by the shadow before dispatch re-runs:
-    // the current shadow row then describes other metadata than the job decided on.
-    await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET updated_at=2 WHERE raw_key=?")
-      .bind(message.rawKey)
-      .run();
-    await evaluateAll();
-    const pending = await explainRouting(env, message.messageId);
-    expect(pending.shadow[0]).toMatchObject({ current: true, rule_id: "synthetic-alpha" });
-    expect(pending.decided_by).toMatchObject({
-      kind: "rule_or_default",
-      rule_id: null,
-      configuration_sha256: null,
-      revision: 3,
-    });
-    await env.MAIL_CATALOG.prepare(
-      "UPDATE routing_dispatch_jobs SET extraction_updated_at=2",
-    ).run();
-    expect((await explainRouting(env, message.messageId)).decided_by).toMatchObject({
-      kind: "rule",
-      rule_id: "synthetic-alpha",
-    });
-
-    // A job decided under another revision gets no rule attribution.
-    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_jobs SET revision=2").run();
-    expect((await explainRouting(env, message.messageId)).decided_by).toMatchObject({
-      kind: "rule_or_default",
-      rule_id: null,
-      revision: 2,
     });
   });
-
   it("reports the rule dispatch stored with its decision, and each lane's attempts and manifest", async () => {
-    await configureActive();
+    await configure();
     const notified = await source(day(0), "notified");
     const quiet = await source(day(0), "quiet");
     await env.MAIL_CATALOG.batch([
@@ -963,18 +858,16 @@ describe("explain_routing", () => {
         "UPDATE routing_dispatch_outbox SET rule_id='Not An ID' WHERE raw_key=? AND lane!='action'",
       ).bind(notified.rawKey),
     ]);
-    // No shadow decision exists: the stored rule decides, under an older revision too.
+    // The stored rule decides, under an older revision too.
     const explained = await explainRouting(env, notified.messageId);
     expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
     expect(explained.decided_by).toEqual({
       kind: "rule",
-      source: "dispatch",
       plugin_id: null,
       rule_id: "synthetic-alpha",
       outcome: "notify",
       category: "notice",
       evidence_code: "static_rule",
-      configuration_sha256: null,
       revision: 2,
     });
     expect(explained.dispatch.offers).toEqual([
@@ -999,64 +892,6 @@ describe("explain_routing", () => {
       kind: "rule",
       rule_id: "synthetic-beta",
       outcome: "ignore",
-    });
-  });
-
-  it("keeps the candidate and active decisions after more than explainRows later configurations", async () => {
-    await configureActive();
-    await configureCandidate(activeConfig);
-    const message = await source(day(0), "alpha");
-    await evaluateAll();
-    await configureCandidate();
-    await evaluateAll();
-    const others = Array.from({ length: 20 }, (_, index) =>
-      env.MAIL_CATALOG.prepare(`INSERT INTO routing_shadow_decisions(raw_key,configuration_sha256,source_sha256,
-        catalog_sha256,extraction_updated_at,source_kind,notify_events,state,failure_code,decision_json,updated_at)
-        VALUES (?,?,?,?,1,'email_routing',1,'blocked','evaluation_error',NULL,?)`).bind(
-        message.rawKey,
-        index.toString(16).padStart(64, "f"),
-        "a".repeat(64),
-        "a".repeat(64),
-        Date.now() + 60_000 + index,
-      ),
-    );
-    await env.MAIL_CATALOG.batch([
-      ...others,
-      env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
-        revision,state,failure_code,updated_at) VALUES (?,?,1,3,'complete',NULL,?)`).bind(
-        message.rawKey,
-        "a".repeat(64),
-        NOW,
-      ),
-      offer(message.rawKey, "action", "accepted", {
-        input: {},
-        classification: {
-          outcome: "review",
-          category: "notice",
-          urgent: false,
-          evidenceCode: "static_rule",
-        },
-      }),
-    ]);
-    const explained = await explainRouting(env, message.messageId);
-    expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
-    expect(explained.shadow_truncated).toBe(true);
-    expect(explained.shadow).toHaveLength(18);
-    expect(
-      explained.shadow
-        .filter((row) => row.configuration !== "other")
-        .map((row) => [row.configuration, row.rule_id])
-        .sort(),
-    ).toEqual([
-      ["active", "synthetic-alpha"],
-      ["candidate", "synthetic-alpha"],
-    ]);
-    // Newest first: the later configurations' rows come before the pinned ones.
-    expect(explained.shadow[0]?.configuration).toBe("other");
-    expect(explained.decided_by).toMatchObject({
-      kind: "rule",
-      rule_id: "synthetic-alpha",
-      configuration_sha256: await routerHash(activeConfig),
     });
   });
 
@@ -1095,7 +930,7 @@ describe("explain_routing", () => {
     expect(plugin.decided_by).toMatchObject({
       kind: "plugin",
       plugin_id: "synthetic-owner",
-      source: "dispatch",
+      revision: 3,
     });
     expect(JSON.stringify(plugin)).not.toContain(SECRET);
     const model = await dispatchMailTool(

@@ -13,7 +13,6 @@ import { policyJson, readPolicy } from "./routing-config-store.ts";
 import type { RoutingMetadata } from "./routing.ts";
 import { classifierOutcome, type RoutingOutcome } from "./routing-outcome.ts";
 
-export const ROUTING_POLICY_KEY = "config/routing-policy-v1.json";
 /** Also the model, key and budget source for link selection (`link-selection.ts`). */
 export const routingPolicyConfigSchema = v.strictObject({
   schemaVersion: v.literal(1),
@@ -29,25 +28,20 @@ export const routingPolicyConfigSchema = v.strictObject({
   /** Separate opt-in for link selection. Routing classification ignores it. */
   linkSelection: v.optional(v.strictObject({ enabled: v.boolean() })),
 });
-/** Where the policy is read from: D1 once a policy is stored there (ADR 0020), and
- * until then the R2 object. */
+/** Where the policy is read from: the D1 `routing_policies` table (ADR 0020). */
 export interface RoutingPolicySource {
-  MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
 }
 export const POLICY_BYTES = 64 * 1024;
 /**
  * The policy in force as text, in the shape `boundedObjectText` returns: the newest D1
- * row in the R2 object's form, else the R2 object. `object.etag` names the version for
- * `routingPolicyVersion`; it is `d1:<id>` for a row. Throws as `boundedObjectText` does
- * (`BoundedObjectReadError` for an invalid object).
+ * row in the policy object's form, or null when none is stored. `object.etag` is
+ * `d1:<id>`, the version `routingPolicyVersion` names. Throws `BoundedObjectReadError`
+ * for a policy over the bound.
  */
 export async function loadRoutingPolicy(env: RoutingPolicySource) {
   const stored = await readPolicy(env.MAIL_CATALOG);
-  if (!stored) {
-    const loaded = await boundedObjectText(env.MAIL_ARCHIVE, ROUTING_POLICY_KEY, POLICY_BYTES);
-    return loaded && { object: { etag: `r2:${loaded.object.etag}` }, input: loaded.input };
-  }
+  if (!stored) return null;
   const text = policyJson(stored);
   const bytes = new TextEncoder().encode(text);
   if (bytes.byteLength > POLICY_BYTES) throw new BoundedObjectReadError("Policy exceeds bound");
@@ -58,9 +52,7 @@ export async function routingPolicyVersion(env: RoutingPolicySource) {
   const stored = await env.MAIL_CATALOG.withSession("first-primary")
     .prepare("SELECT max(id) AS id FROM routing_policies")
     .first<{ id: number | null }>();
-  if (typeof stored?.id === "number") return { etag: `d1:${stored.id}` };
-  const head = await env.MAIL_ARCHIVE.head(ROUTING_POLICY_KEY);
-  return head && { etag: `r2:${head.etag}` };
+  return typeof stored?.id === "number" ? { etag: `d1:${stored.id}` } : null;
 }
 const decisionSchema = v.strictObject({
   outcome: v.picklist(["review", "ignore"]),

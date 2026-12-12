@@ -239,7 +239,7 @@ Date: 2026-12-12
   a stored rule or fallback still named `review` reads as `notify`, and is rewritten
   only when that rule is next changed. `routing_dispatch_jobs.state` keeps its values
   (`held` and `ignored` drive retries and the due index); a nullable `outcome` column
-  (migration 0046) holds the outcome, and a job written before it is read by its state
+  (migration 0048) holds the outcome, and a job written before it is read by its state
   and code (`ignored` by `static_rule` → `ignore`, any other `ignored` → `leave`, `held`
   → `unknown`). The notification payload keeps `classification.outcome: "review"` on
   the wire, so payloads already built keep their bytes and tayori and the Grok bot,

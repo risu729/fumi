@@ -45,41 +45,20 @@ function lane(offer: Offer): MailHandlingLane {
 
 /** Exported for its test: the page's view of `explain_routing`'s evidence. */
 export function mailHandling(
-  { explanation, sets }: Evidence,
+  { explanation, ruleSet }: Evidence,
   policy: { sha256: string; model: string | null } | null,
 ): MailHandling | null {
-  const { dispatch, classifications, shadow } = explanation;
+  const { dispatch, classifications } = explanation;
   const job = dispatch.job;
   const action = dispatch.offers.find((offer) => offer.lane === "action") ?? null;
   const decided = explanation.decided_by;
-  // A rule dispatch decided by, or else one the shadow attributed under the active
-  // configuration itself (mail dispatch never handled). A shadow row of another
-  // configuration names a rule of that one, not of the active rules.
-  const ruleId =
-    decided.kind === "rule" &&
-    (decided.source === "dispatch" ||
-      (decided.configuration_sha256 !== null &&
-        decided.configuration_sha256 === sets.active.configurationSha256))
-      ? decided.rule_id
-      : (job?.rule_id ?? null);
-  // The rule as the active configuration has it now. Rules are edited in place, so a
-  // decision under another revision may have used another version of it.
-  const rules = sets.active.config?.rules;
+  const ruleId = decided.kind === "rule" ? decided.rule_id : (job?.rule_id ?? null);
+  // The rule as the newest rule set has it now. A decision under another rule set may
+  // have used another version of it.
+  const rules = ruleSet.config?.rules;
   const rule = ruleId ? rules?.find((item) => item.id === ruleId) : undefined;
-  // A shadow decision under the active configuration's SHA-256 used these very rules.
   const sameRules =
-    decided.source === "shadow" ||
-    (decided.revision !== null &&
-      sets.active.revision !== null &&
-      decided.revision === sets.active.revision);
-  // What the candidate rules would do, when they are not the active ones.
-  const candidate =
-    sets.candidate.configurationSha256 !== null &&
-    sets.candidate.configurationSha256 !== sets.active.configurationSha256
-      ? shadow.find(
-          (row) => row.configuration === "candidate" && row.current && row.state === "complete",
-        )
-      : undefined;
+    decided.revision !== null && ruleSet.stored !== null && decided.revision === ruleSet.stored.id;
   const handling: MailHandling = {
     job: job && {
       state: job.state,
@@ -100,7 +79,7 @@ export function mailHandling(
           found:
             rule !== undefined
               ? "configured"
-              : rules !== undefined || sets.active.status === "absent"
+              : rules !== undefined || ruleSet.status === "absent"
                 ? "removed"
                 : "unreadable",
           changed: rule !== undefined && !sameRules,
@@ -129,24 +108,13 @@ export function mailHandling(
         at: row.updated_at,
       };
     }),
-    candidate: candidate
-      ? {
-          rule: candidate.rule_id,
-          outcome: candidate.outcome,
-          category: candidate.category,
-          owner:
-            candidate.plugin_candidates.find((item) => item.mode === "exclusive")?.plugin_id ??
-            null,
-        }
-      : null,
   };
   // Mail no routing ever looked at, such as an imported one.
   return handling.job === null &&
     handling.rule === null &&
     handling.owners.length === 0 &&
     handling.notification === null &&
-    handling.classifications.length === 0 &&
-    handling.candidate === null
+    handling.classifications.length === 0
     ? null
     : handling;
 }

@@ -43,6 +43,13 @@ INSERT INTO mail_state_start(id, start_at) VALUES (1, '2026-12-20T00:00:00.000Z'
 checked per ID (mail scopes grant no SMS). Deploy before adding `mail:state` to
 `MAIL_GRANTS` ([agent mail](agent-mail.md#authentication-and-sender-policy)).
 
+Production: on 2026-12-12 at 09:53 UTC an agent added `mail:state` to the owner's
+grant, keeping its other scopes and sender domains (owner, decision card at 09:52 UTC).
+The secret is write-only, so it was rebuilt from `get_profile`; only the owner's
+principal can pass the Access policy of `fumi.takuk.me`, so the grant holds no other
+principal. The Portal server was synced at 09:54 UTC so `set_mail_state` is listed. The
+web page's buttons appear once mail has a state, that is after the start time is set.
+
 ```json
 {
   "ids": ["mail_866a22c0-…", "sms_3f1c…"],

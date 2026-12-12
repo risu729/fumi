@@ -314,27 +314,7 @@ try {
     2,
   );
   assert.equal((await catalog.prepare("SELECT pass FROM archive_scan").first()).pass, 1);
-  await bucket.put(
-    "config/routing-shadow-v1.json",
-    JSON.stringify({
-      schemaVersion: 1,
-      configJson: JSON.stringify({
-        schemaVersion: 1,
-        adoptions: [],
-        rules: [
-          {
-            id: "synthetic",
-            priority: 1,
-            match: 'subject.startsWith("Native")',
-            outcome: "review",
-          },
-        ],
-        fallback: "unresolved",
-      }),
-      manifests: [],
-    }),
-  );
-  const eventsBeforeShadow = await catalog
+  const eventsBeforeScan = await catalog
     .prepare("SELECT COUNT(*) AS count FROM mail_events")
     .first();
   const searchScan = await runtime.dispatchFetch(
@@ -355,47 +335,20 @@ try {
     .bind('"Synthetic body"')
     .first();
   assert.equal(contentMatches.count, 2);
-  const shadow = await catalog
-    .prepare("SELECT state,decision_json FROM routing_shadow_decisions")
-    .all();
-  assert.equal(shadow.results.length, 2);
-  for (const row of shadow.results) {
-    assert.equal(row.state, "complete");
-    const decision = JSON.parse(row.decision_json);
-    assert.equal(decision.dispatchAllowed, false);
-    assert.equal(decision.status, "shadow");
-    assert.equal(decision.fallback.outcome, "review");
-  }
   assert.deepEqual(
     await catalog.prepare("SELECT COUNT(*) AS count FROM mail_events").first(),
-    eventsBeforeShadow,
+    eventsBeforeScan,
   );
   // A disabled private artifact still records its control generation. This proves
   // the post-MIME Workflow hook runs before Cron without creating any external call.
-  await bucket.put(
-    "config/routing-dispatch-v1.json",
-    JSON.stringify({
-      schemaVersion: 1,
-      revision: 1,
-      generation: 1,
-      enabled: false,
-      routing: {
-        configJson: JSON.stringify({
-          schemaVersion: 1,
-          adoptions: [],
-          rules: [],
-          fallback: "unresolved",
-        }),
-        manifests: [],
-      },
-      destination: {
-        id: "synthetic",
-        adapter: { kind: "rpc", serviceRef: "default", timeoutMs: 5000 },
-        offerFields: [],
-      },
-      notifyReceivedAfter: "2026-01-01T00:00:00.000Z",
-    }),
-  );
+  // Stored as the D1 rule set dispatch reads (ADR 0020).
+  await catalog
+    .prepare(
+      `INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback,
+       notify_received_after,destination_id,destination_kind,destination_service_ref,destination_timeout_ms)
+       VALUES(1,0,'synthetic','import',0,1,'unresolved','2026-01-01T00:00:00.000Z','synthetic','rpc','default',5000)`,
+    )
+    .run();
   assert.equal(
     (await catalog.prepare("SELECT COUNT(*) count FROM routing_dispatch_control").first()).count,
     0,
@@ -459,7 +412,7 @@ try {
     pdfEvents,
   );
   console.log(
-    "Native Email/Cron/Workflow events, MIME, search, routing shadow, isolated encrypted PDF, R2/D1 and built artifact: passed",
+    "Native Email/Cron/Workflow events, MIME, search, isolated encrypted PDF, R2/D1 and built artifact: passed",
   );
 } finally {
   await runtime.dispose();

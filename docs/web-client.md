@@ -382,7 +382,7 @@ is restated only on the next routing pass.
   agent for the owner to approve, with the ID in words for a rule without one
   (2026-12-11 16:15 UTC). The answer carries both (`rule` and `label`). The label is the
   active configuration's at the time of reading (`readRuleLabels` in
-  `src/routing-dispatch-config.ts`, one read of the dispatch artifact per list page,
+  `src/routing-dispatch-config.ts`, one read of the D1 rule set per list page,
   search page or mail page, without compiling the rules, given up after 1 s); a rule no
   longer among the active ones, or rules that cannot be read (the log has
   `rule_labels_read_failed`), name it by its ID in words. The
@@ -901,12 +901,11 @@ starts with an icon and its word, both on screen:
 
 | Line | Icon (lucide) | What it says |
 | --- | --- | --- |
-| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), named by its label, else its ID in words, with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
-| "Classifier" | `sparkles` | One line per policy it ran under: the answer by its [outcome](routing-dispatch.md#outcomes) ("notify", "not notified", "ignored", "undecided", "pending"; an answer stored before ADR 0017 by its new name), its category, urgency and evidence code as words, the hold code, "current policy" or "earlier policy" (told apart by the policy's SHA-256, which is not shown: owner, 2026-12-11 16:05 UTC), and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
+| "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035), named by its label, else its ID in words, with its outcome, category, urgency and match expression as the newest rule set has them. When the decision's rule set (its dispatch revision) is not the newest one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and a rule set that cannot be read "The rules could not be read." |
+| "Classifier" | `sparkles` | One line per policy it ran under: the answer by its [outcome](routing-dispatch.md#outcomes) ("notify", "not notified", "ignored", "undecided", "pending"; an answer stored before ADR 0017 by its new name), its category, urgency and evidence code as words, the hold code, "current policy" or "earlier policy" (told apart by the policy's SHA-256, which is not shown: owner, 2026-12-11 16:05 UTC), and the model of the current policy. Only the newest policy (D1 `routing_policies`) is looked up, so an earlier policy's model is shown as unknown; that row is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
 | "Notification" | `bell` | The `action` lane: its state ("accepted", "declined", "withdrawn", "gave up", …), the classification it carried, its failure code (such as "http acceptance only"), its attempts and when it last changed. |
 | "Owner" | `user-check` | One line per owner lane: the plugin ID, the manifest version its offer was built under, its state, failure code, attempts and time. fumi's own decline (`no_sign_in`, nothing sent) and a lane ended because its granted text could not be built (`input_unavailable`, nothing sent; see [grants a source cannot supply](routing-dispatch.md#grants-a-source-cannot-supply)) read "not offered". The mail fields an offer granted are never read. |
 | "Routing" | `route` | The dispatch job: its outcome when it ended without a notification ("not notified", "ignored", "undecided"), else its state ("done", "waiting", "gave up"), its reason code as words, the dispatch revision and when it last changed. |
-| "Candidate rules" | `flask-conical` | While the candidate (shadow) configuration differs from the active one: what its current decision would do. |
 
 Times are in the request's time zone like the rest of the page. When the evidence
 cannot be read, the details show without it and the log has `web_mail_handling_failed`
@@ -1299,8 +1298,9 @@ same members ([agent mail: conversation](agent-mail.md#conversation)).
 
 ## Notifications
 
-Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser and
-sending one test notification. Nothing about mail is pushed yet.
+Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser,
+sending one test notification, and pushing a new mail's verification code or sign-in
+link ([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
 
 - **Scope.** The three server functions (state, store a subscription, send the test)
   need `mail:read`, because notifications will carry mail content. A principal without
@@ -1349,11 +1349,21 @@ sending one test notification. Nothing about mail is pushed yet.
   the address anew.
 - **Logs** (`web_push_refused` with the status, `web_push_failed` with the error's
   name) name no endpoint: its path is the device's push address.
+- **Code and sign-in-link mail.** A new live mail with a code or a sign-in link the
+  list shows pushes
+  `{"title":"<From address>","body":"Code 482 913","path":"/m/mail_<id>"}` (or
+  `"body":"Sign-in link · <host>"`) to the devices of every principal whose grant
+  still includes `mail:read`, once, unless an owner handled it or an `ignore` rule
+  decides it ([verification codes: push](verification-codes.md#push)). A tap opens the
+  mail page.
+- **Rules.** A routing rule with `push: true` pushes the new mail it decides, with the
+  subject as the text when the mail has no code or link
+  ([verification codes: push](verification-codes.md#push)).
 
-Not implemented: a control to remove a device, and pushes for mail (roadmap step D and
-[verification codes](verification-codes.md)). A real subscription and delivery through
-Chrome's push service cannot be checked from the cloud; the owner did it on the phone
-on 2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
+Not implemented: a control to remove a device, and the classifier's push for a security
+notice (ADR 0017 item 16, roadmap step D). A real subscription and delivery through
+Chrome's push service cannot be checked from the cloud; the owner did it on the phone on
+2026-12-11 at 07:57 UTC ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 ## Files
 

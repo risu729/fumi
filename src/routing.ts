@@ -130,6 +130,9 @@ export const routingRuleSchema = v.strictObject({
   category: v.optional(routingCategorySchema),
   urgent: v.optional(v.boolean()),
   label: v.optional(routingLabelSchema),
+  /** Web Push to the owner's devices for new mail this rule decides, with any outcome
+   * (ADR 0017 item 16, src/mail-push.ts). */
+  push: v.optional(v.boolean()),
 });
 const configSchema = v.strictObject({
   schemaVersion: v.literal(1),
@@ -342,6 +345,8 @@ export interface ShadowDecision {
     ruleId: string | null;
     category?: string;
     urgent?: boolean;
+    /** The rule asks for a Web Push (ADR 0017 item 16). */
+    push?: boolean;
   };
 }
 
@@ -503,6 +508,7 @@ export async function compileShadowRouter(
               ruleId: rule.id,
               ...(rule.category !== undefined ? { category: rule.category } : {}),
               ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
+              ...(rule.push !== undefined ? { push: rule.push } : {}),
             };
           return decision;
         } catch {

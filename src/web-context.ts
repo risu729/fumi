@@ -262,12 +262,11 @@ export interface MailHandling {
     at: string;
   } | null;
   /**
-   * The static rule that decided, as the active configuration has it now. `found`:
-   * `configured`, `removed` (no rule of this ID any more) or `unreadable` (the active
-   * configuration could not be read); `match` and `outcome` are null unless configured.
-   * `changed`: a configured rule whose dispatch decision has another revision than the
-   * active one, which may hold another version of it; never for a shadow decision, made
-   * under the active configuration itself. The revision is the latest pass's, so a lane
+   * The static rule that decided, as the newest rule set has it. `found`: `configured`,
+   * `removed` (no rule of this ID any more) or `unreadable` (the rule set could not be
+   * read); `match` and `outcome` are null unless configured. `changed`: a configured rule
+   * whose dispatch decision has another revision (rule set id) than the newest set,
+   * which may hold another version of it. The revision is the latest pass's, so a lane
    * retried under a newer revision reads as decided under it.
    */
   rule: {
@@ -302,13 +301,6 @@ export interface MailHandling {
     hold: string | null;
     at: string;
   }[];
-  /** What the candidate rules would do, while they differ from the active ones. */
-  candidate: {
-    rule: string | null;
-    outcome: string | null;
-    category: string | null;
-    owner: string | null;
-  } | null;
 }
 
 /**

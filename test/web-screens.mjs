@@ -303,36 +303,20 @@ const outcomes = [
   { state: "ignored", failureCode: "static_rule" },
 ];
 const archive = await worker.getR2Bucket("MAIL_ARCHIVE", config.name);
-// The active rules the mail page names (synthetic, like every mail here).
-await archive.put(
-  "config/routing-dispatch-v1.json",
-  JSON.stringify({
-    schemaVersion: 1,
-    revision: 1,
-    generation: 1,
-    enabled: true,
-    routing: {
-      configJson: JSON.stringify({
-        schemaVersion: 1,
-        adoptions: [],
-        rules: [
-          {
-            id: "synthetic-sign-in",
-            priority: 10,
-            match: 'from.endsWith("@example.invalid") && subject.contains("verify")',
-            outcome: "review",
-            category: "security",
-            urgent: true,
-            label: "Device sign-in",
-          },
-        ],
-        fallback: "unresolved",
-      }),
-      manifests: [],
-    },
-    destination: null,
-  }),
-);
+// The active rules the mail page names (synthetic, like every mail here), as the D1
+// rule set dispatch reads (ADR 0020).
+await catalog.batch([
+  catalog.prepare(
+    `INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback)
+     VALUES(1,0,'synthetic','import',1,1,'unresolved')`,
+  ),
+  catalog
+    .prepare(
+      `INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label)
+       VALUES(1,'synthetic-sign-in',10,?,'review','security',1,'Device sign-in')`,
+    )
+    .bind('from.endsWith("@example.invalid") && subject.contains("verify")'),
+]);
 async function insertMail(id, receivedAt, [name, to, subject, preview, code, body], outcome) {
   const rawKey = `ingest/2026-12-11/${id}/raw.eml`;
   const part = async (kind, content) => {
@@ -540,7 +524,14 @@ const policyText = JSON.stringify({
   minimumConfidence: 0.7,
   allowModelIgnore: true,
 });
-await archive.put("config/routing-policy-v1.json", policyText);
+// Stored as the policy row; fumi hashes the same text it rebuilds from the columns.
+await catalog
+  .prepare(
+    `INSERT INTO routing_policies(id,created_at,created_by,operation,enabled,provider,model,
+     instructions,minimum_confidence,max_calls_per_day,allow_model_ignore)
+     VALUES(1,0,'synthetic','import',1,'anthropic','claude-synthetic-model','Synthetic policy.',0.7,10,1)`,
+  )
+  .run();
 const policySha = createHash("sha256").update(policyText).digest("hex");
 await catalog
   .prepare(

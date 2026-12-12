@@ -19,7 +19,7 @@ authentication, classification or ordinary webhook delivery. See
 `dispatchRoutingSource(env, rawKey, runtime)` is the immediate post-MIME hook. The
 application Workflow calls it after successful extraction; specialist OTP messages must
 not wait for the five-minute scheduled sweep. This targeted path evaluates the bounded
-CEL router against the current source directly, independently of shadow-row persistence.
+CEL router against the current source directly.
 It reads that one source by its key, so a hook call costs a few D1 rows whatever the
 catalog size; a filter of the form `? IS NULL OR e.raw_key=?` could not use the key and
 read every extraction for each call. It uses the same durable leases and outbox as
@@ -162,7 +162,7 @@ Observer matches remain shadow-only; this executor implements exclusive owner cl
 
 Each source ends in one of four outcomes
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 7), kept in
-`routing_dispatch_jobs.outcome` (migration 0046) beside the job's state:
+`routing_dispatch_jobs.outcome` (migration 0048) beside the job's state:
 
 | Outcome | Job state | Written when |
 | --- | --- | --- |
@@ -174,7 +174,7 @@ Each source ends in one of four outcomes
 A job whose notification is already out keeps `notify` when a later pass finds that lane
 (`prior_routing_outcome`), even while it is `held` waiting for the receipt to settle. A
 job an owner ended (`complete` after `handled`) or that died before any decision has no
-outcome. A job written before migration 0046 has none either; readers derive it from the
+outcome. A job written before migration 0048 has none either; readers derive it from the
 state and code (`ignored` by `static_rule` → `ignore`, any other `ignored` → `leave`,
 `held` → `unknown`). Rules and settings take `notify`, `leave`, `ignore` and
 `unresolved`; a stored rule or fallback still named `review` reads as `notify`. The
@@ -206,8 +206,10 @@ uncertain operations stay protected.
 
 ## Private administrator artifact
 
-The only configuration object is `config/routing-dispatch-v1.json` in private R2.
-Its strict v1 fields are:
+The configuration is the newest rule set in D1 ([rule sets in D1](#rule-sets-in-d1)).
+The reader rebuilds it from the rows into one strict v1 object, the shape that was once
+the private R2 object `config/routing-dispatch-v1.json`, and checks it with the same
+loader. Its fields are:
 
 - `schemaVersion: 1`, positive integer `revision` and `generation`, and `enabled`.
 - `routing: {configJson, manifests}`: the strict CEL configuration, whose adoptions
@@ -228,26 +230,28 @@ Its strict v1 fields are:
   and optional with `destination: null`. See
   [notification cutoff](#notification-cutoff).
 
-Configuration is bounded to 256 KiB. A revision is immutable: changing bytes requires a
-larger revision. A destination change requires a larger generation as well. Lower/stale
-revisions, generation rollback and same-generation destination changes are rejected. The
-D1 statements that close acceptance before activation and then activate a revision
-repeat the revision, generation and destination check against the stored control row.
-Two Workers holding different artifacts cannot both activate one generation with
-different destinations, and a Worker that finds the row already at its revision or
+Configuration is bounded to 256 KiB. A revision is immutable: a change is a new rule set
+with a larger revision. A destination change requires a larger generation as well.
+Lower/stale revisions, generation rollback and same-generation destination changes are
+rejected. The D1 statements that close acceptance before activation and then activate a
+revision repeat the revision, generation and destination check against the stored
+control row. Two Workers holding different artifacts cannot both activate one generation
+with different destinations, and a Worker that finds the row already at its revision or
 replaced by a competing activation leaves that row's acceptance open. Missing, disabled,
 invalid or uncredentialed configuration cannot send. Keep private rule sets, real
 endpoint details and credentials outside Git.
 
 ### Rule sets in D1
 
-[ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moves this configuration into
+[ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moved this configuration into
 D1 tables (migration 0044). Implementation status on 2026-12-12: the tables, the
-readers, the one-time import, the rule tools below and the
-[policy tools](routing-policy.md#changing-the-policy-over-mcp) exist. Two details differ
-from the ADR's sketch: the import is the MCP tool alone (no `/api/admin/routing/import`
-route), and the destination's `offerFields` are rows of their own table rather than one
-column.
+readers, the rule tools below and the
+[policy tools](routing-policy.md#changing-the-policy-over-mcp) exist, and the R2
+objects are no longer read. A one-time MCP tool, `import_routing_configuration`, copied
+the live R2 objects into rule set 10 and policy 1 at 07:47 UTC, moving the dispatch
+control row to the hash of the rows in the same batch; it was removed with the R2
+readers afterwards. The destination's `offerFields` are rows of their own table rather
+than one column, unlike the ADR's sketch.
 
 - `routing_rule_sets` holds one row per revision: `id` is the revision, with
   `created_at`, `created_by`, `operation` (`import`, `propose`, `update`, `retire`,
@@ -258,44 +262,34 @@ column.
   `destination_timeout_ms`). `routing_destination_fields` keeps the destination's
   `offerFields` in order.
 - `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
-  `outcome`, `category`, `urgent`, `label`, `added_at`, `changed_at`), and
+  `outcome`, `category`, `urgent`, `label`, `push` (migration 0047), `added_at`,
+  `changed_at`), and
   `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`, `ref`,
   `priority`, `enabled`, `manifest_json`).
 - The tables check structure only. The decision-relevant values (outcomes, fallback,
   destination kinds and fields, priorities, labels, policy ranges) are checked by the
-  same validator as the R2 objects whenever they are read, so renaming a value later
-  needs no table rebuild. `operation` and the times are records only and decide
+  same validator as the R2 objects were, whenever they are read, so renaming a value
+  later needs no table rebuild. `operation` and the times are records only and decide
   nothing.
 - A write inserts a new set and never changes an old one; the set with the largest `id`
   is in force. The insert puts `created_at` behind a condition that the largest stored
   `id` is still the one the writer read, so a lost race fails the whole batch on the
   NOT NULL constraint (or on the primary key) and writes nothing.
-- While a set exists, dispatch, owner offers, rule labels and the manifest pass read
-  only D1, and edits to the R2 object have no effect. The reader rebuilds the artifact
+- Dispatch, owner offers, rule labels and the manifest pass read only D1. Without any
+  rule set, nothing is dispatched and the rule tools refuse with
+  `configuration_absent`; there is no tool that creates the first set, so a new
+  deployment inserts it with SQL. The reader rebuilds the artifact
   shape above from the rows, with rules ordered by `priority` then `rule_id` and owners
   by `priority` then `plugin_id` (the order the router evaluates them in), and checks it
   with the same loader, so the configuration SHA-256 is a hash of the rows. Before a
   claim, the pass checks in one statement that the control row still has that hash and
   that no newer set exists; a newer set cannot take effect without closing acceptance
-  first, which the claim itself checks. `list_routing_rules` reports the set's
-  `created_at` as the active configuration's upload time.
-- `import_routing_configuration` copies the R2 artifact once, keeping its `revision` as
-  the set `id`. It checks the rule set and the policy before writing either, and writes
-  nothing unless the rows rebuild the same decisions (rules, owners, manifests,
-  destination and cutoff; a pinned manifest that no adoption names is refused as
-  `import_mismatch`) and dispatch is active on that artifact: the control row at its
-  revision with the R2 hash. The same batch moves the control row to the hash of the
-  rows, so dispatch carries on without a drain. A control row that is absent or at an
-  older revision is refused (`import_conflict`): a pass that read the R2 object before
-  the import could otherwise seed or activate it under the R2 hash afterwards, and every
-  later pass would find the D1 configuration stale.
-- The rows' order can differ from the order in the R2 object, so the active router's
-  SHA-256 after the import can differ from the shadow candidate's even with the same
-  rules (`list_routing_rules` `same_configuration`); the candidate goes away with the
-  R2 object.
-- A Worker version from before migration 0044's readers, deployed again after the
-  import, reads the R2 object, finds the control row under the D1 hash and pauses as
-  stale; nothing is lost, and dispatch resumes once a current version is back.
+  first, which the claim itself checks. `list_routing_rules` shows any stored set by id
+  ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)).
+- A Worker version from before migration 0044's readers, deployed again, would read the
+  R2 object, which was deleted on 2026-12-12 at 09:00 UTC once D1 was checked to hold
+  the same rule set 10 and policy 1: it finds no configuration and sends nothing.
+  Nothing is lost, and dispatch resumes once a current version is back.
 
 ### Changing rules over MCP
 
@@ -305,18 +299,18 @@ change is a new rule set whose principal and time are kept.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`), optional `category`, `urgent` and `label` |
-| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent` and `label` of `rule_id`; omitted `category`, `urgent` and `label` are removed |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`), optional `category`, `urgent`, `label` and `push` |
+| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label` and `push` of `rule_id`; omitted `category`, `urgent`, `label` and `push` are removed |
 | `retire_routing_rule` | Remove `rule_id` |
 | `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, destination, cutoff, `enabled` and generation stay |
 | `update_routing_settings` | Change `enabled`, `fallback` (one of the rule outcomes) or `notify_received_after`; omitted fields stay |
 
 - **Input and conflict check.** Every tool takes `expected_rule_set_id`, the newest id
-  the caller read (`list_routing_rules` `active.revision`; `rule_sets` lists the newest
-  20). A different newest id fails with `configuration_conflict` and writes nothing;
-  the new set is inserted as id `expected + 1` behind the newest-id condition and the
-  primary key, so of two concurrent changes exactly one commits, including against the
-  manifest pass.
+  the caller read (`list_routing_rules` `rule_set.id` without `rule_set_id`; `rule_sets`
+  lists the newest 20). A different newest id fails with `configuration_conflict` and
+  writes nothing; the new set is inserted as id `expected + 1` behind the newest-id
+  condition and the primary key, so of two concurrent changes exactly one commits,
+  including against the manifest pass.
 - **Validation.** The whole next set is built from the newest rows plus the change and
   checked with the dispatch loader (at most 32 rules, the bounded CEL subset over
   `subject`, `from`, `to` and `hasAttachments`, labels as below). Errors are
@@ -356,6 +350,17 @@ change is a new rule set whose principal and time are kept.
   UTC): 1 to 80 UTF-16 code units, no control, direction or invisible characters, no
   space at either end. It is shown to `mail:read` principals, so it never holds an
   address or a match term.
+- **Push.** A rule's optional `push: true` sends new mail the rule decides to the
+  owner's devices by Web Push, with any outcome, `ignore` and `unresolved` included
+  (ADR 0017 item 16; owner, 2026-12-11 17:18 UTC, for example one personal sender's
+  mail without waking the bot). It is read by the push step, not by dispatch, so it
+  changes no outcome and no notification
+  ([verification codes: push](verification-codes.md#push)). An unset `push` is stored
+  as NULL and left out of the rule, so rules without it keep their configuration hash;
+  `push: false` is stored the same way. Once a rule has `push: true`, a Worker older
+  than this field reads that rule set with another hash (dispatch reports `stale`) and
+  drops `push` from any rule set it writes: roll the Worker back no further than this
+  change while such a rule exists, or remove `push` first.
 
 | Code | Meaning |
 | --- | --- |
@@ -420,13 +425,11 @@ paused, and no outbox row is `sending` or `uncertain`. Otherwise the pass report
 `held` with `not_active` or `in_flight`, and a later pass writes without a new sighting.
 The write takes the stored artifact bytes, raises `revision` by one, replaces only the
 confirmed owners' snapshots, checks the result with the loader (same generation and
-destination), and writes it as a new rule set in D1 (operation `manifest`, by `fumi`),
-or before the import to R2 with the etag that was read; a lost race reports `held` with
+destination), and writes it as a new rule set in D1 (operation `manifest`, by `fumi`);
+a lost race reports `held` with
 `conflict` and the next pass reads again. The pass never activates: the dispatch repair
 right after it takes up the new revision as for any revision, and a revision taken up
-during an operator's drain stays paused and sends nothing. The shadow candidate follows
-the pinned bytes with a revision record whose `operation` is `manifest` (see
-[routing shadow](routing-shadow.md#scheduled-persistence-and-private-configuration)).
+during an operator's drain stays paused and sends nothing.
 
 The pass logs `event: "owner_manifest_repin"` with `status` (`disabled`,
 `invalid_config`, `checked`, `held`, `pinned`), `hold` and each owner's `pluginId` and
