@@ -1144,6 +1144,14 @@ async function visit(size, colorScheme) {
     [[securityUrl, securityUrl, "_blank", "noopener noreferrer"]],
     name,
   );
+  // The same when the Worker renders the page, which the browser then takes over.
+  await page.reload();
+  await page.getByText("Device: Chromium on Linux").waitFor();
+  assert.deepEqual(
+    await page.locator("main p a").evaluateAll((links) => links.map((a) => a.href)),
+    [securityUrl],
+    name,
+  );
   // The code copies here as on the row.
   await page.evaluate(() => navigator.clipboard.writeText(""));
   await page.getByRole("button", { name: "Copy code 482913" }).click();

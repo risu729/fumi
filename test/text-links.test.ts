@@ -73,6 +73,20 @@ describe("textLinks", () => {
     });
   });
 
+  it("takes time in step with the text, and links no address longer than 2,048", () => {
+    // Closing brackets and punctuation are characters an address may hold, so one address
+    // can run on for the whole text.
+    const started = performance.now();
+    for (const tail of [")", "]", ".)", "!"]) {
+      const text = `See https://a.example/${tail.repeat(200_000)}x ${tail.repeat(200_000)}`;
+      expect(textLinks(text, HOST).join("").length).toBeGreaterThan(0);
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+    const long = `https://a.example/${"a".repeat(2_048 - 18)}`;
+    expect(textLinks(long, HOST)).toEqual([{ text: long, href: long }]);
+    expect(textLinks(`${long}a`, HOST)).toEqual([`${long}a`]);
+  });
+
   it("does not start an address inside a word", () => {
     expect(textLinks("xhttps://example.com", HOST)).toEqual(["xhttps://example.com"]);
   });

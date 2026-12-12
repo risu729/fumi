@@ -710,8 +710,9 @@ that mail has no code or outcome.
   2026-12-12 10:22 UTC: "Text onlyでリンクがリンクになるようにして"): `http` and
   `https` only, none to fumi's own host (a link followed from fumi's page counts as
   same-origin there, as for the frame), an address ending at a character a URL does not
-  hold (a space, a quote, `<`, a Japanese word), at final punctuation and at a `)` or
-  `]` it did not open (`web/text-links.ts`). At most 256 KiB of the text part and
+  hold (a space, a double quote, `<`, a Japanese word, so a host written in Japanese is
+  not linked), at final punctuation and at a `)` or `]` it did not open, and none longer
+  than 2,048 characters (`web/text-links.ts`). At most 256 KiB of the text part and
   512 KiB of the HTML part are read (`MAIL_PAGE_LIMITS`), from the start of the stored
   object, and a longer mail says "The mail is longer than what is shown here." Mail
   without a current extraction, or whose stored part is missing, says "The body of this

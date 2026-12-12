@@ -492,7 +492,6 @@ function PdfPages({ path, name }: { path: string; name: string }) {
   );
 }
 
-/** The body as text: the text part, or the HTML part read as text. */
 // fumi's own host, the same in the server's render and the browser's.
 const pageHost = createIsomorphicFn()
   .server(() => requestContext().host)
@@ -522,6 +521,7 @@ function LinkedText({ text }: { text: string }) {
   );
 }
 
+/** The body as text: the text part, or the HTML part read as text. */
 function Body({ body }: { body: Loaded["mail"]["body"] }) {
   if (body === null)
     return <p className="px-5 py-6 text-sm text-muted">The body of this mail is not available.</p>;
