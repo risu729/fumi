@@ -409,6 +409,10 @@ describe("mail processing Workflows in workerd", () => {
     expect(await instance.waitForStepResult({ name: "push-mail-v1-0" })).toEqual({
       status: "none",
     });
+    // The security push (ADR 0017 item 16) runs after routing: no classifier answer here.
+    expect(await instance.waitForStepResult({ name: "push-security-v1" })).toEqual({
+      status: "none",
+    });
     // The reply-link step records the extraction it parsed, also for mail naming no ID.
     expect(await instance.waitForStepResult({ name: "link-replies-v1" })).toEqual({
       status: "linked",

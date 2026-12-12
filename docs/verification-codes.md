@@ -15,7 +15,7 @@ and pushes code mail to the owner's devices
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
 | Code expiry: read from the text, shown, hidden 12 hours later ([below](#expiry)) | implemented |
 | `code` on SMS rows and the SMS page | implemented, read from the text at each request |
-| Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way, and so does mail a rule with `push` decides (item 16) |
+| Push for code mail ([below](#push)) | implemented (ADR 0017 item 15); sign-in links push the same way, and so do mail a rule with `push` decides and the classifier's security alerts (item 16) |
 | `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); Pateat's adopted manifest requests it in production since 2026-12-11 15:21 UTC |
 
 ## Extractor
@@ -196,14 +196,15 @@ D1 `mail_pushes` (migration `0046`).
   push of a code too, and nothing else in the Workflow waits for the push until its
   end.
 - **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code`,
-  `sign_in_link` or `rule`, `created_at`) before sending, so a retry, a later round or a
-  new processing attempt never pushes it again; then it records how many subscriptions
-  it sent to (`devices`) and how many the push service accepted (`accepted`). A copy of
-  the same message (the same Message-ID with the same code or link, for example one
-  delivered to two addresses, or relayed from Gmail) is pushed once: `message_key` is
-  the SHA-256 of the Message-ID, the reason and the code or link, unique when present.
-  The table holds no sender, and the code or link only inside that hash (a code could be
-  found from it by trying every value, as from `mail_previews` directly).
+  `sign_in_link`, `rule` or `security_alert`, `created_at`) before sending, so a retry,
+  a later round or a new processing attempt never pushes it again; then it records how
+  many subscriptions it sent to (`devices`) and how many the push service accepted
+  (`accepted`). A copy of the same message (the same Message-ID with the same code or
+  link, for example one delivered to two addresses, or relayed from Gmail) is pushed
+  once: `message_key` is the SHA-256 of the Message-ID, the kind (`code`, `sign_in_link`
+  or `subject`) and the code, link or subject, unique when present. The table holds no
+  sender, and the code or link only inside that hash (a code could be found from it by
+  trying every value, as from `mail_previews` directly).
 - **Rules with `push`.** A rule with `push: true`
   ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)) pushes the new mail
   it decides, with any outcome, `ignore` included, under the same steps, owner order,
@@ -213,9 +214,28 @@ D1 `mail_pushes` (migration `0046`).
   the mail has one, with its lifetime as below; otherwise the subject (whitespace
   collapsed, control, direction and invisible characters removed, at most 120
   characters, `(no subject)` when empty), kept by the push service for an hour. The
-  message key then hashes the Message-ID, `rule` and the subject. A mail with no code
+  message key then hashes the Message-ID, `subject` and the subject. A mail with no code
   or link reads the configuration only when the newest rule set has a rule with
   `push`.
+- **Security alerts.** A mail the classifier answered with the reason `security_alert`
+  pushes too, apart from its outcome. ADR 0017 item 16 says the classifier "sets push
+  only for a security notice the owner may not have caused". Using this reason as that
+  notice is the agent's reading (2026-12-12), not yet confirmed by the owner: the
+  built-in prompt only says security alerts need urgent review, and whether routine
+  notices the owner caused stay out depends on the private policy text. No prompt or
+  schema change. The Workflow step `push-security-v1` runs once routing and the code and
+  sign-in link steps are done (a push before them would claim the mail without its
+  code), and outside routing, so the notification never waits for it. It reads the
+  classifier's newest stored answer for the mail's current extraction
+  (`routing_classifications`, `state` `complete`), so only mail that reached the
+  classifier pushes: no owner handled it and no rule decided it (a rule with the outcome
+  `unresolved` passes it on). An answer written after the step read the table, for
+  example by a classifier call that outlived routing's 45-second limit, pushes nothing.
+  At most 10 minutes old, once per mail (`reason` `security_alert`, or `code` /
+  `sign_in_link` when the mail has one, whichever step claims it first); SMS do not
+  push. The text is the code or link when the mail has one, otherwise the subject, kept
+  for an hour. A login notice a static rule decides never reaches the classifier: it
+  pushes only when that rule has `push`.
 - **Notification.**
   `{"title":"sender@example.com","body":"Code 482 913","path":"/m/mail_<id>"}` for a
   code (the From address, at most 120 characters, and the code as the list displays

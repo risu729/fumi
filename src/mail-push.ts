@@ -46,8 +46,8 @@ export const MAIL_PUSH = {
   hostCharacters: 100,
   /** Characters of the subject in the text of a rule's push. */
   subjectCharacters: 120,
-  /** How long the push service keeps a rule's push (a mail with no code or link). */
-  ruleTtlSeconds: 60 * 60,
+  /** How long the push service keeps a push that carries the subject (no code or link). */
+  subjectTtlSeconds: 60 * 60,
 } as const;
 
 export type MailPushStatus =
@@ -204,39 +204,9 @@ export async function pushMail(
 ): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
   const now = options.now ?? Date.now();
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  const row = await db
-    .prepare(`SELECT s.external_id,s.received_at,
-      json_extract(e.metadata_json,'$.from.address') AS from_address,
-      json_extract(e.metadata_json,'$.messageId') AS message_id,
-      json_extract(e.metadata_json,'$.subject') AS subject,
-      pv.code_value,pv.code_display,pv.code_expires_at,pv.code_lifetime_stated,
-      ${SIGN_IN_LINK_COLUMNS}
-    FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
-    LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
-    ${SIGN_IN_LINK_JOIN}
-    WHERE s.raw_key=? AND s.source_kind='email_routing' AND s.notify_events=1
-      AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`)
-    .bind(rawKey)
-    .first<PushSource>();
-  if (!row) return { status: "none" };
-  const received = Date.parse(row.received_at ?? "");
-  // A mail without a receipt time cannot be shown to be new.
-  if (!Number.isFinite(received) || now - received > MAIL_PUSH.maxAgeMs || received > now + 60_000)
-    return { status: "none" };
-  const code =
-    row.code_value === null || row.code_display === null
-      ? null
-      : codeView(
-          { value: row.code_value, display: row.code_display },
-          row.code_expires_at,
-          row.code_lifetime_stated === 1,
-          row.received_at,
-          now,
-        );
-  const link = signInLinkView(row, now);
-  // An expired code or link is not pushed (docs/verification-codes.md#expiry).
-  const pushCode = code && !code.expired ? code : null;
-  const pushLink = link?.url ? link : null;
+  const loaded = await loadPush(db, rawKey, now);
+  if (!loaded) return { status: "none" };
+  const { pushCode, pushLink } = loaded;
   // Mail with no code or link pushes only for a rule with push: unless the newest rule
   // set has one, the configuration is not read and compiled for it.
   if (!pushCode && !pushLink) {
@@ -257,23 +227,123 @@ export async function pushMail(
   if (gate.status === "ignore_rule" && !gate.rulePush) return { status: "ignore_rule" };
 
   // The notification carries the code or link when there is one, whoever asked for it.
-  const reason = pushCode ? "code" : pushLink ? "sign_in_link" : "rule";
+  return deliver(
+    env,
+    db,
+    rawKey,
+    loaded,
+    now,
+    pushCode ? "code" : pushLink ? "sign_in_link" : "rule",
+  );
+}
+
+/**
+ * Pushes a new live mail the classifier marked a security alert: a sign-in, password or
+ * 2-step change, lock or fraud warning the owner may not have caused (ADR 0017 item 16).
+ * Reads the classifier's stored answer, so only mail that reached the classifier pushes:
+ * no owner handled it and no rule decided it. Called by mail processing once routing and
+ * the code and sign-in link steps are done. Once, like every push.
+ */
+export async function pushSecurityNotice(
+  env: MailPushEnvironment,
+  rawKey: string,
+  now = Date.now(),
+): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
+  const db = env.MAIL_CATALOG.withSession("first-primary");
+  // The classifier's newest stored answer for the mail's current extraction; a mail it
+  // never saw (an owner or a rule decided it) has none.
+  const answer = await db
+    .prepare(`SELECT json_extract(c.result_json,'$.evidenceCode') AS evidence
+      FROM routing_classifications c
+      JOIN archive_sources s ON s.raw_key=c.raw_key AND s.raw_sha256=c.source_sha256
+      JOIN mail_extractions e ON e.raw_key=c.raw_key AND e.manifest_key=c.manifest_key
+      WHERE c.raw_key=? AND c.state='complete' AND e.extractor_version='mime-v1'
+        AND ${CURRENT_EXTRACTION_SQL}
+      ORDER BY c.updated_at DESC LIMIT 1`)
+    .bind(rawKey)
+    .first<{ evidence: string | null }>();
+  if (answer?.evidence !== "model_security_alert") return { status: "none" };
+  const loaded = await loadPush(db, rawKey, now);
+  if (!loaded) return { status: "none" };
+  const { pushCode, pushLink } = loaded;
+  return deliver(
+    env,
+    db,
+    rawKey,
+    loaded,
+    now,
+    pushCode ? "code" : pushLink ? "sign_in_link" : "security_alert",
+  );
+}
+
+type Loaded = NonNullable<Awaited<ReturnType<typeof loadPush>>>;
+type PushReason = "code" | "sign_in_link" | "rule" | "security_alert";
+
+/** A live mail that may notify, received at most 10 minutes ago, with its unexpired code
+ * and link; null otherwise. */
+async function loadPush(db: D1DatabaseSession, rawKey: string, now: number) {
+  const row = await db
+    .prepare(`SELECT s.external_id,s.received_at,
+      json_extract(e.metadata_json,'$.from.address') AS from_address,
+      json_extract(e.metadata_json,'$.messageId') AS message_id,
+      json_extract(e.metadata_json,'$.subject') AS subject,
+      pv.code_value,pv.code_display,pv.code_expires_at,pv.code_lifetime_stated,
+      ${SIGN_IN_LINK_COLUMNS}
+    FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
+    LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
+    ${SIGN_IN_LINK_JOIN}
+    WHERE s.raw_key=? AND s.source_kind='email_routing' AND s.notify_events=1
+      AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`)
+    .bind(rawKey)
+    .first<PushSource>();
+  if (!row) return null;
+  const received = Date.parse(row.received_at ?? "");
+  // A mail without a receipt time cannot be shown to be new.
+  if (!Number.isFinite(received) || now - received > MAIL_PUSH.maxAgeMs || received > now + 60_000)
+    return null;
+  const code =
+    row.code_value === null || row.code_display === null
+      ? null
+      : codeView(
+          { value: row.code_value, display: row.code_display },
+          row.code_expires_at,
+          row.code_lifetime_stated === 1,
+          row.received_at,
+          now,
+        );
+  const link = signInLinkView(row, now);
+  // An expired code or link is not pushed (docs/verification-codes.md#expiry).
+  const pushCode = code && !code.expired ? code : null;
+  const pushLink = link?.url ? link : null;
+  return { row, pushCode, pushLink };
+}
+
+/** Claims the mail in `mail_pushes` and sends one notification to the owner's devices. */
+async function deliver(
+  env: MailPushEnvironment,
+  db: D1DatabaseSession,
+  rawKey: string,
+  { row, pushCode, pushLink }: Loaded,
+  now: number,
+  reason: PushReason,
+): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
   const expiresAt = pushCode
     ? Date.parse(pushCode.expires_at)
     : pushLink
       ? Date.parse(pushLink.expires_at)
-      : now + MAIL_PUSH.ruleTtlSeconds * 1000;
+      : now + MAIL_PUSH.subjectTtlSeconds * 1000;
   // A copy of the same message (the same Message-ID) delivered to another address, or
   // relayed from Gmail, carries the same code or link and is not pushed again. The key
-  // includes the code or link, so another mail reusing a Message-ID suppresses nothing
-  // but its own duplicate.
+  // includes the code or link (else the subject), so another mail reusing a Message-ID
+  // suppresses nothing but its own duplicate. Not the reason: a copy pushed for a rule
+  // and one pushed as a security alert are the same push.
   const messageKey =
     typeof row.message_id === "string" && row.message_id
       ? hex(
           await crypto.subtle.digest(
             "SHA-256",
             new TextEncoder().encode(
-              `${row.message_id}\n${reason}\n${pushCode ? pushCode.value : (pushLink?.url ?? subjectText(row.subject))}`,
+              `${row.message_id}\n${pushCode ? `code\n${pushCode.value}` : pushLink ? `sign_in_link\n${pushLink.url}` : `subject\n${subjectText(row.subject)}`}`,
             ),
           ),
         )
@@ -299,7 +369,7 @@ export async function pushMail(
     path: `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`,
   };
   const ttl = Math.min(
-    reason === "rule" ? MAIL_PUSH.ruleTtlSeconds : MAIL_PUSH.ttlMaxSeconds,
+    pushCode || pushLink ? MAIL_PUSH.ttlMaxSeconds : MAIL_PUSH.subjectTtlSeconds,
     Math.max(MAIL_PUSH.ttlMinSeconds, Math.floor((expiresAt - now) / 1000)),
   );
   // The owner's devices: every principal with a subscription whose grant still reads
