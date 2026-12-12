@@ -13,6 +13,7 @@ and pushes code mail to the owner's devices
 | Scheduled fill and backfill since 2026-11-11 | implemented; the backfill runs through the scheduled fill (owner approved it, 2026-12-11 03:34 UTC) |
 | `code` on web client list rows | implemented ([web client: mail list](web-client.md#mail-list)) |
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
+| Code expiry: read from the text, shown, hidden 12 hours later ([below](#expiry)) | implemented |
 | `code` on SMS rows | not yet (phase 4) |
 | Push for code mail | not yet (needs Web Push, phase 4 D) |
 | `signIn.codes` of an exclusive owner offer ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)) | implemented ([sign-in offers](routing-dispatch.md#sign-in-offers)); Pateat's adopted manifest requests it in production since 2026-12-11 15:21 UTC |
@@ -57,7 +58,47 @@ call stays far below a second even on long text.
    (one bank's mail says to type the digits only; for other senders' prefixes, such as
    `M-` or four lower-case letters, this is unverified).
 
-`VERIFICATION_CODE_VERSION` changes with the patterns.
+`VERIFICATION_CODE_VERSION` changes with the patterns, the expiry patterns
+([below](#expiry)) included; 2 added them.
+
+## Expiry
+
+The owner asked on 2026-12-12 05:33 UTC that codes expire like sign-in links, and at
+05:34 UTC that an expired code or link stay shown as expired for 12 hours. The web
+client shows a code until it stops working, then for 12 hours as expired without Copy,
+then not at all. The mail keeps its text: only the code's chip and line go.
+
+`codeExpiresAt(subject, text, receivedAt)` (`src/code-expiry.ts`) reads when the code
+stops working from the first 8,000 characters of the subject and the text (for
+HTML-only mail, the HTML's text), with fixed patterns:
+
+- A lifetime, by the sign-in link patterns
+  ([sign-in links](sign-in-links.md#in-the-web-client)): "Your code will expire in 10
+  minutes", "It expires in 15 minutes.", "The code will only work for 10 minutes",
+  "valid within 5 minutes", `有効期限は10分です`, `有効期限は発行から2分間です`,
+  `このワンタイム パスワードは 10 分後に使えなくなります`,
+  `10分間の有効期限を設けています`, `30分以内にご入力ください`. Unlike a link's, the
+  sentence need not name the code, since code mail often says "It expires in 15
+  minutes." alone; a sentence that names a link, a coupon, an offer, points or a
+  delivery is skipped, and so is a clause about another period (`if`, `場合`, `再発行`,
+  a new code). "This code expires after 10 minutes or if you request a new code" ends
+  its clause at "or".
+- A time of day after a Japanese expiry label, read as Japan time:
+  `有効期限：2026/11/12 18:49:37`, `有効期間： 11月12日17時19分まで`,
+  `[有効期限] 12/07 04:56`, or the label alone on its line with the time on the next.
+  Without a year, the year of receipt, or the next one for a date already past. A time
+  more than 10 minutes before receipt is a misreading and is skipped.
+
+The earliest wins, at most 24 hours after receipt. When the text states none, the code
+is taken to expire 30 minutes after receipt and the page says it has likely expired
+(grey, not red): this, and the same for sign-in links without a stated lifetime, is
+the agent's reading, pending the owner's answer.
+
+Measured 2026-12-12 on the 188 stored codes (live mail of 2026-11-11 to 2026-12-12): 139
+state an expiry (2 minutes to 48 hours, read as 24), 49 do not (X, Slack, Luma,
+ゆうちょ銀行's `一定時間経過後`, and others). No reading was wrong when checked against
+the texts; the time-of-day forms are from MUFG, JR West, NTT docomo and one more
+sender.
 
 ## Storage
 
@@ -71,9 +112,17 @@ call stays far below a second even on long text.
   "extractor_version": 1,
   "preview": "Your verification code is 482913. It expires in 10 minutes.",
   "code_value": "482913",
-  "code_display": "482913"
+  "code_display": "482913",
+  "code_expires_at": 1796972760000,
+  "code_lifetime_stated": 1
 }
 ```
+
+`code_expires_at` (migration `0043`, epoch milliseconds) is receipt plus the stated
+lifetime, or plus 30 minutes with `code_lifetime_stated` 0; both are null without a
+code, and on rows built before the migration, which readers take as receipt plus 30
+minutes. Nothing clears a stored code at expiry: the text and the preview hold it
+anyway, and readers apply the time themselves.
 
 - **Source.** The first 21,000 bytes of the text part (the 7,000 UTF-16 units the
   extractor reads before normalizing, at up to 3 bytes each), or, for HTML-only mail,
@@ -104,7 +153,9 @@ call stays far below a second even on long text.
   keeps the scan open. It reads only stored derivatives and sends nothing.
 - **Readers.** The web client's list rows read `preview` and `code`
   ([web client](web-client.md#mail-list)), and the mail page reads `code`
-  ([web client](web-client.md#mail-page)). A reader needs
+  ([web client](web-client.md#mail-page)), each with `expiresAt`, `stated` and
+  `expired` as of the request and no code once 12 hours past its expiry. An SMS's code
+  and expiry are read from its text at the time of the request. A reader needs
   `mail:read` and takes only a row whose `manifest_key` names the current extraction
   (`CURRENT_EXTRACTION_SQL`): a row stays behind when its extraction later stops being
   current. MCP tools do not return them.

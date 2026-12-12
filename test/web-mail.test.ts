@@ -107,11 +107,27 @@ describe("web mail list", () => {
         ],
       },
       preview: "Your sign-in code is L-236213.",
-      code: { value: "236213", display: "L-236213" },
+      // A stated lifetime, not yet past.
+      code: {
+        value: "236213",
+        display: "L-236213",
+        expiresAt: Date.parse("2026-12-11T07:10:00.000Z"),
+      },
     });
     await insertMail(env.MAIL_CATALOG, "synthetic-newer", {
       receivedAt: "2026-12-11T06:30:00.000Z",
       metadata: { subject: "Newer", from: { name: "", address: "plain@example.invalid" } },
+    });
+    // More than 12 hours past its expiry: the row shows no code any more.
+    await insertMail(env.MAIL_CATALOG, "synthetic-oldest", {
+      receivedAt: "2026-12-10T18:00:00.000Z",
+      metadata: { subject: "Oldest", from: { name: "", address: "plain@example.invalid" } },
+      preview: "Your code is 111222.",
+      code: {
+        value: "111222",
+        display: "111222",
+        expiresAt: Date.parse("2026-12-10T18:05:00.000Z"),
+      },
     });
     // Imported mail is not live mail.
     await insertMail(env.MAIL_CATALOG, "synthetic-import", {
@@ -145,7 +161,26 @@ describe("web mail list", () => {
           to: { address: "first@example.invalid", others: 1 },
           subject: "Older",
           preview: "Your sign-in code is L-236213.",
-          code: { value: "236213", display: "L-236213" },
+          code: {
+            value: "236213",
+            display: "L-236213",
+            expiresAt: "2026-12-11T07:10:00.000Z",
+            stated: true,
+            expired: false,
+          },
+          signInLink: null,
+          outcome: null,
+          files: 0,
+          sms: null,
+        },
+        {
+          id: "mail_synthetic-oldest",
+          receivedAt: "2026-12-10T18:00:00.000Z",
+          from: "plain@example.invalid",
+          to: null,
+          subject: "Oldest",
+          preview: "Your code is 111222.",
+          code: null,
           signInLink: null,
           outcome: null,
           files: 0,
@@ -998,7 +1033,13 @@ describe("web mail list", () => {
         // A received mail seldom has a Bcc; this one has none.
         bcc: [],
         subject: "Your sign-in code",
-        code: { value: "236213", display: "L-236213" },
+        code: {
+          value: "236213",
+          display: "L-236213",
+          expiresAt: "2026-12-11T07:00:00.000Z",
+          stated: false,
+          expired: true,
+        },
         signIn: null,
         outcome: {
           result: "notified",
@@ -1597,7 +1638,13 @@ describe("web mail list with SMS", () => {
       to: null,
       subject: null,
       preview: "Your verification code is 482913. Do not share it.",
-      code: { value: "482913", display: "482913" },
+      code: {
+        value: "482913",
+        display: "482913",
+        expiresAt: "2026-12-11T07:29:00.000Z",
+        stated: false,
+        expired: false,
+      },
       signInLink: null,
       outcome: expect.objectContaining({ result: "notified", by: "model", reason: "security" }),
       files: 0,
@@ -1736,7 +1783,13 @@ describe("web mail list with SMS", () => {
         receivedAt: "2026-12-11T06:30:00.000Z",
         // The whole text, as it came.
         text: "Your verification code is 482913.\n\nDo not share it.",
-        code: { value: "482913", display: "482913" },
+        code: {
+          value: "482913",
+          display: "482913",
+          expiresAt: "2026-12-11T07:00:00.000Z",
+          stated: false,
+          expired: true,
+        },
         outcome: expect.objectContaining({ result: "not_notified", reason: "policy_exclusion" }),
       },
       now,
@@ -1872,7 +1925,13 @@ describe("web mail search", () => {
         to: null,
         subject: "Invoice",
         preview: "Thank you.",
-        code: { value: "4821", display: "4821" },
+        code: {
+          value: "4821",
+          display: "4821",
+          expiresAt: "2026-12-11T05:30:00.000Z",
+          stated: false,
+          expired: true,
+        },
         signInLink: null,
         outcome: expect.objectContaining({ result: "notified", by: "rule" }),
         files: 1,
@@ -1920,7 +1979,13 @@ describe("web mail search", () => {
       expect.objectContaining({
         id: "mail_synthetic-copy-live",
         imported: false,
-        code: { value: "77120", display: "77120" },
+        code: {
+          value: "77120",
+          display: "77120",
+          expiresAt: "2026-12-11T05:30:00.000Z",
+          stated: false,
+          expired: true,
+        },
         excerpt: "Shipping notice 77120 for your order.",
       }),
     ]);

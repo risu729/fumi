@@ -190,9 +190,12 @@ link below. It expires in 10 minutes." also states none, since the second senten
 not name the link, and the link is then shown for 30 minutes.
 The shortest stated wins, capped at 24 hours; `null` when the mail states none. It reads
 plain text: for a mail with only an HTML part, the caller passes the HTML's text, not
-its markup. The page shows a link until then,
-then for 15 minutes as expired without Open or Copy, then not at all; with no lifetime,
-for 30 minutes after receipt and then not at all (owner, 16:20 UTC).
+its markup. The page shows a link until then, then for 12 hours as expired without Open
+or Copy, then not at all; with no lifetime, the link is taken to expire 30 minutes after
+receipt and is then shown as likely expired for the same 12 hours (owner, 2026-12-11
+16:20 UTC; on 2026-12-12 05:34 UTC the owner asked for 12 hours of the expired line, for
+codes and links alike, instead of 15 minutes; showing it for links without a stated
+lifetime too is the agent's reading, pending the owner's answer).
 
 ### Storage
 
@@ -225,7 +228,7 @@ it at the same time as `extract-preview-v1`:
 The row also keeps the verified `domain` (or `NULL`), the candidates with their URLs,
 the same without URLs for the expired line, and the cross-device word. The scheduled
 pass (`scrubMailSignInLinks`, every five minutes) clears the URLs at `expires_at` and
-deletes the row 15 minutes later, or at `expires_at` when no lifetime was stated.
+deletes the row 12 hours later.
 Readers (`src/sign-in-link-view.ts`) apply the same times and use a row only while its
 `raw_sha256` is the source's, so nothing waits for the pass. They also show a URL only
 when it starts with `https://`.

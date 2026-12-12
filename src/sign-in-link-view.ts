@@ -5,10 +5,14 @@
  */
 import type { SignInCandidate } from "./sign-in-link.ts";
 
-/** Minutes a link is shown when the mail states no lifetime (owner, 16:20 UTC). */
-export const SIGN_IN_LINK_DEFAULT_MINUTES = 30;
-/** How long an expired link stays as an "Expired" line (owner, 16:20 UTC). */
-export const SIGN_IN_LINK_EXPIRED_MS = 15 * 60_000;
+import { DEFAULT_LIFETIME_MINUTES, EXPIRED_SHOWN_MS, expiryPhase } from "./expiry.ts";
+
+/** Minutes a link is taken to be valid when the mail states no lifetime (owner,
+ * 2026-12-11 16:20 UTC). */
+export const SIGN_IN_LINK_DEFAULT_MINUTES = DEFAULT_LIFETIME_MINUTES;
+/** How long an expired link stays as an expired line, whether or not the mail stated its
+ * lifetime (owner, 2026-12-12 05:34 UTC; 15 minutes, stated only, before). */
+export const SIGN_IN_LINK_EXPIRED_MS = EXPIRED_SHOWN_MS;
 
 /** The columns of a row the list reads. */
 export const SIGN_IN_LINK_COLUMNS = `sl.link_url AS sign_in_url,sl.link_host AS sign_in_host,
@@ -32,8 +36,9 @@ export interface SignInLinkView {
   host: string;
   domain: string;
   expires_at: string;
-  /** The mail states the lifetime: only then is the link shown as expired, for 15
-   * minutes after `expires_at`; otherwise it disappears at `expires_at`. */
+  /** The mail states the lifetime; otherwise `expires_at` is receipt plus 30 minutes
+   * and the page says the link has likely expired. Either way it is shown as expired
+   * for 12 hours after `expires_at`. */
   stated: boolean;
   expired: boolean;
 }
@@ -44,9 +49,9 @@ export function signInLinkView(row: SignInLinkRow, now = Date.now()): SignInLink
   const domain = row.sign_in_domain;
   const expiresAt = row.sign_in_expires_at;
   if (host === null || domain === null || expiresAt === null) return null;
-  const expired = now >= expiresAt;
-  if (expired && (row.sign_in_lifetime_stated !== 1 || now >= expiresAt + SIGN_IN_LINK_EXPIRED_MS))
-    return null;
+  const phase = expiryPhase(expiresAt, now);
+  if (phase === "gone") return null;
+  const expired = phase === "expired";
   // Re-checked before a page renders it as a link.
   const url = !expired && row.sign_in_url?.startsWith("https://") ? row.sign_in_url : null;
   if (!expired && url === null) return null;
@@ -74,8 +79,9 @@ export interface SignInCandidatesView {
    * `domain` is then null without fumi having found the signature wrong. */
   checked: boolean;
   expires_at: string;
-  /** The mail states the lifetime: only then is the link shown as expired, for 15
-   * minutes after `expires_at`; otherwise it disappears at `expires_at`. */
+  /** The mail states the lifetime; otherwise `expires_at` is receipt plus 30 minutes
+   * and the page says the link has likely expired. Either way it is shown as expired
+   * for 12 hours after `expires_at`. */
   stated: boolean;
   expired: boolean;
 }
@@ -103,9 +109,9 @@ export async function readMailSignInCandidates(
         lifetime_stated: number;
       }>();
   if (!row) return null;
-  const expired = now >= row.expires_at;
-  if (expired && (row.lifetime_stated !== 1 || now >= row.expires_at + SIGN_IN_LINK_EXPIRED_MS))
-    return null;
+  const phase = expiryPhase(row.expires_at, now);
+  if (phase === "gone") return null;
+  const expired = phase === "expired";
   let candidates: SignInCandidatesView["candidates"];
   if (expired || row.candidates_json === null) {
     if (!expired) return null;

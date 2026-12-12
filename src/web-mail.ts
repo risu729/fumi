@@ -27,6 +27,7 @@ import { hasScope, type MailPrincipal } from "./principal.ts";
 import { newestFirst } from "./list-order.ts";
 import { listSmsRows, readSms } from "./sms-read.ts";
 import { extractVerificationCode } from "./verification-code.ts";
+import { codeExpiresAt, codeView, type CodeView } from "./code-expiry.ts";
 import type {
   ConversationResult,
   ConversationRow,
@@ -146,7 +147,7 @@ function position(page: string): { time: string; id: string } | null {
 
 type Listed = Awaited<ReturnType<typeof listLiveMail>>[number];
 /** A mail as a row of the list or of search results shows it. */
-function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailListRow {
+function listRow(mail: Listed, at: number, labels: Map<string, string> = new Map()): MailListRow {
   const metadata = v.parse(metadataSchema, mail.metadata);
   const to = addresses(metadata.to);
   return {
@@ -156,7 +157,7 @@ function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailLis
     to: to[0] === undefined ? null : { address: to[0], others: to.length - 1 },
     subject: metadata.subject,
     preview: mail.preview,
-    code: mail.code,
+    code: webCode(mail.code, mail.received_at, at),
     signInLink: mail.sign_in_link && {
       url: mail.sign_in_link.url,
       host: mail.sign_in_link.host,
@@ -172,15 +173,57 @@ function listRow(mail: Listed, labels: Map<string, string> = new Map()): MailLis
 }
 
 type ListedSms = Awaited<ReturnType<typeof listSmsRows>>[number];
-/** The code an SMS asks to type, by the same patterns as a mail's (no subject). */
-function smsCode(body: string) {
+/** A stored code as the page reads it at `now`: null once 12 hours past its expiry. */
+function webCode(
+  code: { value: string; display: string; expires_at: number | null; stated: boolean } | null,
+  receivedAt: string | null,
+  now: number,
+) {
+  return viewed(
+    code &&
+      codeView(
+        { value: code.value, display: code.display },
+        code.expires_at,
+        code.stated,
+        receivedAt,
+        now,
+      ),
+  );
+}
+function viewed(code: CodeView | null) {
+  return (
+    code && {
+      value: code.value,
+      display: code.display,
+      expiresAt: code.expires_at,
+      stated: code.stated,
+      expired: code.expired,
+    }
+  );
+}
+/**
+ * The code an SMS asks to type, by the same patterns as a mail's (no subject), with the
+ * expiry its text states, read at the time of the request.
+ */
+function smsCode(body: string, receivedAt: string, now: number) {
   const code = extractVerificationCode("", body);
-  return code && { value: code.value, display: code.display };
+  if (code === null) return null;
+  const received = Date.parse(receivedAt);
+  const stated = Number.isFinite(received) ? codeExpiresAt("", body, received) : null;
+  return viewed(
+    codeView(
+      { value: code.value, display: code.display },
+      stated,
+      stated !== null,
+      receivedAt,
+      now,
+    ),
+  );
 }
 /** Characters of an SMS's text a row shows; it holds two lines. */
 const SMS_PREVIEW_CHARACTERS = 300;
 /** An SMS as a row of the list shows it: its sender, its text and how it was handled. */
-function smsListRow(sms: ListedSms, labels: Map<string, string>): MailListRow {
+function smsListRow(sms: ListedSms, at: number, labels: Map<string, string>): MailListRow {
   // By code points, so that no surrogate pair is cut in half.
   const preview = Array.from(sms.text.replace(/\s+/g, " ").trim())
     .slice(0, SMS_PREVIEW_CHARACTERS)
@@ -192,7 +235,7 @@ function smsListRow(sms: ListedSms, labels: Map<string, string>): MailListRow {
     to: null,
     subject: null,
     preview,
-    code: smsCode(sms.text),
+    code: smsCode(sms.text, sms.received_at, at),
     signInLink: null,
     outcome: labelled(sms.routing ? mailOutcome(sms.routing) : null, labels),
     files: 0,
@@ -244,12 +287,12 @@ async function list(
     ...mailRows.map((row) => ({
       received_at: row.received_at,
       id: row.id,
-      row: listRow(row, labels),
+      row: listRow(row, now(), labels),
     })),
     ...smsRows.map((row) => ({
       received_at: row.received_at,
       id: row.id,
-      row: smsListRow(row, labels),
+      row: smsListRow(row, now(), labels),
     })),
   ].toSorted((a, b) =>
     newestFirst({ time: a.received_at, id: a.id }, { time: b.received_at, id: b.id }),
@@ -371,7 +414,7 @@ async function read(
       cc: addresses(metadata.cc),
       bcc: addresses(metadata.bcc),
       subject: metadata.subject,
-      code: mail.code,
+      code: webCode(mail.code, mail.received_at, now()),
       signIn: mail.sign_in && {
         candidates: mail.sign_in.candidates.map(({ url, host, label, words, offered }) => ({
           url,
@@ -546,7 +589,7 @@ async function search(
       return mail
         ? [
             {
-              ...listRow(mail, labels),
+              ...listRow(mail, now(), labels),
               excerpt,
               imported: mail.provenance.source_kind !== "email_routing",
             },
@@ -692,7 +735,7 @@ async function sent(
     }
     const row = imported.get(mail.id);
     if (!row) return [];
-    const listed = listRow(row);
+    const listed = listRow(row, now());
     return [
       {
         id: listed.id,
@@ -737,7 +780,7 @@ async function smsPage(
       line: sms.line_number,
       receivedAt: sms.received_at,
       text: sms.text,
-      code: smsCode(sms.text),
+      code: smsCode(sms.text, sms.received_at, now()),
       outcome: labelled(listed?.routing ? mailOutcome(listed.routing) : null, labels),
     },
     now: now(),
@@ -875,7 +918,7 @@ async function conversation(
       ];
     const row = mail.get(member.id);
     if (!row) return [];
-    const listed = listRow(row);
+    const listed = listRow(row, now());
     return [
       {
         id: member.id,

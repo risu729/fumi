@@ -1106,7 +1106,8 @@ export const ROUTING_COLUMNS = `j.state AS job_state,
 export const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
      LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
-       pv.code_display AS list_code_display,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS}`;
+       pv.code_display AS list_code_display,pv.code_expires_at AS list_code_expires_at,
+       pv.code_lifetime_stated AS list_code_lifetime_stated,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS}`;
 const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
        AND ${CURRENT_EXTRACTION_SQL}
      ${ROUTING_JOINS}
@@ -1116,6 +1117,8 @@ type WebRow = RoutingRow & {
   list_preview: string | null;
   list_code_value: string | null;
   list_code_display: string | null;
+  list_code_expires_at: number | null;
+  list_code_lifetime_stated: number | null;
 } & SignInLinkRow;
 /**
  * The attachments a reader sees as files: the extraction's parts but the body's own
@@ -1150,11 +1153,17 @@ function webFields(row: WebRow) {
   return {
     preview: row.list_preview,
     files: fileCount(row),
-    // Both or neither (a check of `mail_previews`).
+    // Both or neither (a check of `mail_previews`). The web client applies the expiry
+    // (docs/verification-codes.md#expiry, `codeView`).
     code:
       row.list_code_value === null || row.list_code_display === null
         ? null
-        : { value: row.list_code_value, display: row.list_code_display },
+        : {
+            value: row.list_code_value,
+            display: row.list_code_display,
+            expires_at: row.list_code_expires_at,
+            stated: row.list_code_lifetime_stated === 1,
+          },
     // The one sign-in link the list shows (docs/sign-in-links.md#in-the-web-client).
     sign_in_link: signInLinkView(row),
     routing: routingRecord(row),

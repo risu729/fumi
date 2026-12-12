@@ -56,7 +56,7 @@ async function insert(
 
 async function row(rawKey: string) {
   return env.MAIL_CATALOG.prepare(
-    "SELECT manifest_key,extractor_version,preview,code_value,code_display FROM mail_previews WHERE raw_key=?",
+    "SELECT manifest_key,extractor_version,preview,code_value,code_display,code_expires_at,code_lifetime_stated FROM mail_previews WHERE raw_key=?",
   )
     .bind(rawKey)
     .first<Record<string, unknown>>();
@@ -80,10 +80,13 @@ describe("mail previews", () => {
     expect(await buildMailPreview(env, rawKey, 1)).toEqual({ status: "built" });
     expect(await row(rawKey)).toEqual({
       manifest_key: "synthetic/manifest/text",
-      extractor_version: 1,
+      extractor_version: 2,
       preview: "Hi, Your verification code is 482913. It expires in 10 minutes.",
       code_value: "482913",
       code_display: "482913",
+      // Receipt plus the 10 minutes the mail states.
+      code_expires_at: Date.parse("2026-12-11T03:10:00.000Z"),
+      code_lifetime_stated: 1,
     });
     expect(await buildMailPreview(env, rawKey, 2)).toEqual({ status: "current" });
   });
@@ -98,6 +101,9 @@ describe("mail previews", () => {
       preview: "認証コード L-518204",
       code_value: "518204",
       code_display: "L-518204",
+      // No lifetime stated: receipt plus 30 minutes.
+      code_expires_at: Date.parse("2026-12-11T03:30:00.000Z"),
+      code_lifetime_stated: 0,
     });
   });
 
@@ -238,7 +244,7 @@ describe("mail previews", () => {
       built: 1,
       full: true,
     });
-    expect(await row(recent)).toMatchObject({ extractor_version: 1 });
+    expect(await row(recent)).toMatchObject({ extractor_version: 2 });
     expect(await row(older)).toMatchObject({ extractor_version: 0 });
   });
 

@@ -7,6 +7,8 @@
  * Only the row's status leaves this module: the preview and the code never enter
  * Workflow step state or logs.
  */
+import { codeExpiresAt } from "./code-expiry.ts";
+import { DEFAULT_LIFETIME_MINUTES } from "./expiry.ts";
 import { htmlToText } from "./html-text.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
@@ -52,10 +54,11 @@ interface PreviewSource {
   body_text_key: string | null;
   body_html_key: string | null;
   subject: string | null;
+  received_at: string | null;
 }
 
 const SOURCE_COLUMNS = `e.raw_key,e.manifest_key,e.body_text_key,e.body_html_key,
-  json_extract(e.metadata_json,'$.subject') AS subject`;
+  json_extract(e.metadata_json,'$.subject') AS subject,s.received_at`;
 /**
  * Driven from `archive_sources`, so a query reads email_routing sources through their
  * rowid window or kind index and never the extractions of imported mail.
@@ -87,14 +90,24 @@ async function build(env: PreviewEnvironment, source: PreviewSource, now: number
   // A missing body object is a lasting outcome, stored as a row without a preview so
   // that no pass selects it again until the extraction or the patterns change.
   const code = text === null ? null : extractVerificationCode(source.subject ?? "", text);
+  // Receipt plus the lifetime the mail states, or plus 30 minutes.
+  const received = Date.parse(source.received_at ?? "");
+  const receivedAt = Number.isFinite(received) ? received : now;
+  const stated =
+    code === null || text === null ? null : codeExpiresAt(source.subject ?? "", text, receivedAt);
+  const expiresAt =
+    code === null ? null : (stated ?? receivedAt + DEFAULT_LIFETIME_MINUTES * 60_000);
   // Written only while the extraction it was built from is still current.
   const saved = await env.MAIL_CATALOG.prepare(`INSERT INTO mail_previews
-    (raw_key,manifest_key,extractor_version,preview,code_value,code_display,updated_at)
-    SELECT ?,?,?,?,?,?,? FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
+    (raw_key,manifest_key,extractor_version,preview,code_value,code_display,code_expires_at,
+      code_lifetime_stated,updated_at)
+    SELECT ?,?,?,?,?,?,?,?,? FROM archive_sources s CROSS JOIN mail_extractions e ON e.raw_key=s.raw_key
     WHERE s.raw_key=? AND e.manifest_key=? AND ${LIVE_SQL}
     ON CONFLICT(raw_key) DO UPDATE SET manifest_key=excluded.manifest_key,
       extractor_version=excluded.extractor_version,preview=excluded.preview,
-      code_value=excluded.code_value,code_display=excluded.code_display,updated_at=excluded.updated_at
+      code_value=excluded.code_value,code_display=excluded.code_display,
+      code_expires_at=excluded.code_expires_at,code_lifetime_stated=excluded.code_lifetime_stated,
+      updated_at=excluded.updated_at
     WHERE mail_previews.manifest_key!=excluded.manifest_key
       OR mail_previews.extractor_version<excluded.extractor_version`)
     .bind(
@@ -104,6 +117,8 @@ async function build(env: PreviewEnvironment, source: PreviewSource, now: number
       text === null ? null : previewText(text),
       code?.value ?? null,
       code?.display ?? null,
+      expiresAt,
+      code === null ? null : stated === null ? 0 : 1,
       now,
       source.raw_key,
       source.manifest_key,

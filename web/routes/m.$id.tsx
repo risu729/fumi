@@ -156,7 +156,7 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           </p>
         ) : null}
         {details.open === null ? null : <MailInfo id={infoId} state={details} />}
-        {mail.code ? <Code code={mail.code} /> : null}
+        {mail.code ? <Code code={mail.code} now={now} /> : null}
         {mail.signIn ? (
           <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
         ) : null}

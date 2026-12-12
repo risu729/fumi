@@ -101,7 +101,7 @@ function Sms({ sms, now, timeZone }: { sms: SmsPage; now: number; timeZone: stri
             <Outcome outcome={sms.outcome} />
           </p>
         ) : null}
-        {sms.code ? <Code code={sms.code} /> : null}
+        {sms.code ? <Code code={sms.code} now={now} /> : null}
       </div>
       <div className="px-5 py-5">
         {sms.text.trim() === "" ? (
