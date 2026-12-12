@@ -254,11 +254,12 @@ export async function handleWeb(
   env: Pick<Env, "ASSETS"> & MailReadEnvironment & WebPushEnvironment,
   principal: MailPrincipal,
 ): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const { pathname, host } = new URL(request.url);
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const context: WebContext = {
     principal,
     nonce,
+    host,
     mail: webMail(env, principal, requestTimeZone(request)),
     push: webPush(env, principal),
   };
