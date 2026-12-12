@@ -185,29 +185,53 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
   );
 }
 
+/** Addresses of one field shown before "and N more": a mail to hundreds keeps its body near. */
+const ADDRESSES_SHOWN = 10;
+
 /**
  * The header's addresses, as a mail client shows them: the sender's address when its name
- * is the one above (the name alone is not who sent it), then every To, Cc and Bcc address.
+ * is the one above (the name alone is not who sent it), then every To, Cc and Bcc address,
+ * the first ten of a field until its "and N more" is tapped.
  */
 function Addresses({ mail }: { mail: Loaded["mail"] }) {
-  const rows: [string, string][] = [
-    ...(mail.from?.name && mail.from.address
-      ? [["From", mail.from.address] as [string, string]]
-      : []),
-    ...(mail.to.length ? [["To", mail.to.join(", ")] as [string, string]] : []),
-    ...(mail.cc.length ? [["Cc", mail.cc.join(", ")] as [string, string]] : []),
-    ...(mail.bcc.length ? [["Bcc", mail.bcc.join(", ")] as [string, string]] : []),
+  const from = mail.from;
+  const rows: [string, string[]][] = [
+    ["From", from?.name && from.address && from.name !== from.address ? [from.address] : []],
+    ["To", mail.to],
+    ["Cc", mail.cc],
+    ["Bcc", mail.bcc],
   ];
-  return rows.length ? (
+  const shown = rows.filter(([, addresses]) => addresses.length > 0);
+  return shown.length ? (
     <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
-      {rows.map(([word, value]) => (
+      {shown.map(([word, addresses]) => (
         <div key={word} className="contents">
           <dt className="text-muted">{word}</dt>
-          <dd className="min-w-0 wrap-anywhere">{value}</dd>
+          <dd className="min-w-0 wrap-anywhere">
+            <AddressList addresses={addresses} />
+          </dd>
         </div>
       ))}
     </dl>
   ) : null;
+}
+
+function AddressList({ addresses }: { addresses: string[] }) {
+  const [all, setAll] = useState(false);
+  const more = addresses.length - ADDRESSES_SHOWN;
+  if (all || more <= 0) return addresses.join(", ");
+  return (
+    <>
+      {`${addresses.slice(0, ADDRESSES_SHOWN).join(", ")} `}
+      <button
+        type="button"
+        onClick={() => setAll(true)}
+        className="-my-3 inline-flex h-11 items-center rounded-full px-1 font-medium text-accent hover:bg-hover"
+      >
+        {`and ${more} more`}
+      </button>
+    </>
+  );
 }
 
 type Attachment = Loaded["mail"]["attachments"][number];

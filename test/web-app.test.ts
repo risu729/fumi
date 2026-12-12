@@ -708,6 +708,24 @@ describe("web client", () => {
       /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
     );
 
+    // A sender without a name shows its address once, and a field of many addresses its
+    // first ten until "and N more" is tapped.
+    await insertMail(env.MAIL_CATALOG, "synthetic-many", {
+      metadata: {
+        subject: "To many",
+        from: { name: "", address: "nameless@example.invalid" },
+        to: Array.from({ length: 12 }, (_, index) => ({
+          name: "",
+          address: `to${index}@example.invalid`,
+        })),
+      },
+    });
+    const many = await spoken((await send("/m/mail_synthetic-many", { as: "reader" })).text);
+    expect(many).toContain("nameless@example.invalid, about this mail");
+    expect(many).not.toContain("From");
+    expect(many).toContain("to9@example.invalid and 2 more");
+    expect(many).not.toContain("to10@example.invalid");
+
     // A mail with HTML shows it in a frame that runs no scripts, with a switch to text.
     await env.MAIL_ARCHIVE.put(
       "synthetic/web-app/html",

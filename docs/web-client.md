@@ -429,10 +429,10 @@ address says what is shown, and the MCP tools take the same query
   sliders button at the end of the box opens the sheet, with a dot while a filter is
   set.
 - **Sheet.** A bottom sheet on a phone and a box in the middle of a wider window, like
-  the mail page's details. "Show results" applies it; "Clear" empties it. On the list it
-  also has "Type" (below) and "How fumi handled it": Any or Not notified. Not notified
-  narrows the list itself (`/?show=not-notified`) and goes with no other filter, so the
-  sheet hides the others while it is chosen.
+  the sheets the list opens from a row. "Show results" applies it; "Clear" empties it.
+  On the list it also has "Type" (below) and "How fumi handled it": Any or Not notified.
+  Not notified narrows the list itself (`/?show=not-notified`) and goes with no other
+  filter, so the sheet hides the others while it is chosen.
 - **From the list.** The list's own filters are Not notified and the type: a chip or the
   sheet with any other filter opens the search with that query
   (`/search?q=has:attachment`), with the box empty. While the list is narrowed to Not
@@ -646,13 +646,14 @@ downloaded there yet. Sending and replying are part C.
 `/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`, `web/routes/m.$id.tsx`):
 its subject, the sender's name (its address when it has none), which opens the
 [details](#details), the full time, the header's addresses (the sender's address when
-its name is shown above, then every To, Cc and Bcc address, one line per field with its
-word), the [outcome](#outcome) line as the list shows it (imported mail has none), the
-verification code with its copy button, the body (its
-[HTML](#mail-html) in a frame, or
-its text), the attachments' names and sizes, each a link that downloads it, and at its
-foot the mail's ID with a copy button. The window's title is the subject. The page reads
-any mail ID the MCP tools read, imported mail too; that mail has no code or outcome.
+its name is shown above and is not the address itself, then the To, Cc and Bcc
+addresses, one row per field with its word, the first ten of a field until its "and N
+more" is tapped), the [outcome](#outcome) line as the list shows it (imported mail has
+none), the verification code with its copy button, the body (its [HTML](#mail-html) in a
+frame, or its text), the attachments' names and sizes, each a link that downloads it,
+and at its foot the mail's ID with a copy button. The window's title is the subject. The
+page reads any mail ID the MCP tools read, imported mail too; that mail has no code or
+outcome.
 
 - **Sign-in links** (`SignInLinks` in `web/sign-in-link.tsx`), below the code, outside
   the folded details, since opening a link is an action like copying the code. A framed
@@ -1415,15 +1416,15 @@ those sizes; nothing in the build generates them.
   targets, and once expired the row's red line and the page's struck hosts with nothing
   to open or copy. On the mail page it checks that a click below a row's icon opens it,
   that the sender's address, the To address and the outcome line show on the page, the
-  details a tap on the sender opens in place (the envelope, the server, Cloudflare's
-  verdict, the rule's label, classifier, notification and job, no policy hash) and folds
-  again without a second read, the body, the copy button, the marked place, the back
-  arrow, a mail in HTML only (its frame, fitted to the mail's height, its link opening
-  outside the frame, its logo loaded through fumi from a stand-in image host, its
-  attached stamp image (`cid:`) drawn from the mail, its tracking image gone and never
-  asked for, the title and the page variable its script would have changed, "Text only"
-  and back, its Cc address on the page, its attachments, and a tap on one saving it
-  under its Japanese name with its bytes while the page stays), a reload, an ID that
+  details a tap on the sender opens in place (the rule's label, classifier, notification
+  and job, then the envelope, the server and Cloudflare's verdict, no policy hash) and
+  folds again without a second read, the body, the copy button, the marked place, the
+  back arrow, a mail in HTML only (its frame, fitted to the mail's height, its link
+  opening outside the frame, its logo loaded through fumi from a stand-in image host,
+  its attached stamp image (`cid:`) drawn from the mail, its tracking image gone and
+  never asked for, the title and the page variable its script would have changed, "Text
+  only" and back, its Cc address on the page, its attachments, and a tap on one saving
+  it under its Japanese name with its bytes while the page stays), a reload, an ID that
   names no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
   attribute the browser parses in the frame is on the allow-list, its only links are the
   allowed ones, its images come only from `data:`, fumi's image route or its attached
