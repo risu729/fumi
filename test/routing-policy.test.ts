@@ -700,6 +700,11 @@ describe("bounded private routing policy in workerd", () => {
         })
       ).status,
     ).toBe(403);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name='routing_context'",
+      ).first(),
+    ).toBeNull();
   });
   it("limits invalid provider attempts and rejects a late completion after lease expiry", async () => {
     await configure({ maxCallsPerDay: 10 });
