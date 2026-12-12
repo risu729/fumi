@@ -55,8 +55,8 @@ Date: 2026-12-12
    1. Live mail received by Email Routing directly: not mail Gmail forwarded (Cloudflare
       judged Gmail's delivery) and not imported mail (no Cloudflare record).
    2. The raw header has exactly one `From` field with exactly one mailbox, read on the
-      raw bytes as fumi's header reader ([`src/dkim.ts`](../dkim.md)) reads it, not on the MIME parser's
-      result.
+      raw bytes as fumi's header reader ([`src/dkim.ts`](../dkim.md)) reads it, not on
+      the MIME parser's result.
    3. Cloudflare's `Authentication-Results` (the field fumi already finds by position)
       says `dmarc=pass` with `header.from` equal to that From domain, and has an aligned
       `dkim=pass` or `spf=pass` (`header.d` or the `smtp.mailfrom` domain under the From
