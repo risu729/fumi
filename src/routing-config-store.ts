@@ -192,6 +192,32 @@ export async function readRuleSet(
   };
 }
 
+/** The newest `limit` rule sets as history entries, newest first. */
+export async function listRuleSets(database: D1Database, limit: number) {
+  const rows = await database
+    .withSession("first-primary")
+    .prepare(
+      "SELECT id,created_at,created_by,operation,rule_id,rolled_back_to FROM routing_rule_sets ORDER BY id DESC LIMIT ?",
+    )
+    .bind(limit)
+    .all<{
+      id: number;
+      created_at: number;
+      created_by: string;
+      operation: RuleSetOperation;
+      rule_id: string | null;
+      rolled_back_to: number | null;
+    }>();
+  return rows.results.map((row) => ({
+    id: row.id,
+    created_at: new Date(row.created_at).toISOString(),
+    created_by: row.created_by,
+    operation: row.operation,
+    rule_id: row.rule_id,
+    rolled_back_to: row.rolled_back_to,
+  }));
+}
+
 /** The rule set in the R2 artifact's shape: the input of `parseDispatchArtifact`. */
 export function artifactJson(set: StoredRuleSet): string {
   const configJson = JSON.stringify({

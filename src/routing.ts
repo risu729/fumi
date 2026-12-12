@@ -50,6 +50,8 @@ const offerFieldsSchema = v.pipe(
 const prioritySchema = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 const matchSchema = v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.expressionBytes));
 const outcomeSchema = v.picklist(["review", "ignore", "unresolved"]);
+/** The outcome of mail no rule or owner decides. */
+export const routingFallbackSchema = outcomeSchema;
 type Outcome = v.InferOutput<typeof outcomeSchema>;
 const manifestSchema = v.strictObject({
   schemaVersion: v.literal(1),

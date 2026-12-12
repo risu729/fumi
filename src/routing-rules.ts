@@ -14,6 +14,7 @@ import {
   loadDispatchConfiguration,
 } from "./routing-dispatch-config.ts";
 import { MailReadError } from "./mail-read.ts";
+import { listRuleSets } from "./routing-config-store.ts";
 import { readRuleRevision, RuleChangeError, type RuleRevision } from "./routing-rule-changes.ts";
 
 /**
@@ -55,6 +56,9 @@ interface RuleSet {
   adoptions: readonly RoutingAdoption[];
   /** The committed revision record behind the candidate; always null for active. */
   history: RuleRevision | null;
+  /** When each rule was added and last changed: from the candidate's revision record, or
+   * from the active rule set's rows in D1 (ADR 0020). */
+  times: ReadonlyMap<string, { addedAt: string | null; changedAt: string | null }>;
 }
 interface ActiveRuleSet extends RuleSet {
   revision: number | null;
@@ -73,6 +77,7 @@ const empty = (status: RuleSet["status"]): RuleSet => ({
   config: null,
   adoptions: [],
   history: null,
+  times: new Map(),
 });
 
 /** Read both private artifacts. Unreadable or unavailable configuration is reported,
@@ -88,13 +93,22 @@ export async function loadRoutingRuleSets(env: RoutingRulesEnvironment): Promise
           uploadedAt: loaded.uploaded.toISOString(),
           config: readRoutingConfig(loaded.artifact.configJson),
           adoptions: loaded.router.adoptions,
-          history: await readRuleRevision(
-            env.MAIL_ARCHIVE,
-            loaded.customMetadata,
-            loaded.router.configurationSha256,
-          ),
+          history: null,
+          times: new Map(),
         }
       : empty("absent");
+    if (loaded) {
+      const history = await readRuleRevision(
+        env.MAIL_ARCHIVE,
+        loaded.customMetadata,
+        loaded.router.configurationSha256,
+      );
+      candidate = {
+        ...candidate,
+        history,
+        times: new Map((history?.ruleTimes ?? []).map((entry) => [entry.id, entry])),
+      };
+    }
   } catch (error) {
     // The revision record behind the candidate is storage too.
     candidate = empty(
@@ -131,6 +145,15 @@ export async function loadRoutingRuleSets(env: RoutingRulesEnvironment): Promise
         config: readRoutingConfig(artifact.routing.configJson),
         adoptions: loaded.router.adoptions,
         history: null,
+        times: new Map(
+          (loaded.stored?.rules ?? []).map((rule) => [
+            rule.id,
+            {
+              addedAt: rule.addedAt === null ? null : new Date(rule.addedAt).toISOString(),
+              changedAt: rule.changedAt === null ? null : new Date(rule.changedAt).toISOString(),
+            },
+          ]),
+        ),
         revision: artifact.revision,
         generation: artifact.generation,
         enabled: artifact.enabled,
@@ -166,7 +189,7 @@ function ruleKey(rule: RoutingConfig["rules"][number]) {
 
 function publicRuleSet(set: RuleSet, other: RuleSet) {
   const others = new Map((other.config?.rules ?? []).map((rule) => [rule.id, ruleKey(rule)]));
-  const times = new Map((set.history?.ruleTimes ?? []).map((entry) => [entry.id, entry]));
+  const times = set.times;
   return {
     status: set.status,
     configuration_sha256: set.configurationSha256,
@@ -180,8 +203,8 @@ function publicRuleSet(set: RuleSet, other: RuleSet) {
       category: rule.category ?? null,
       urgent: rule.urgent ?? null,
       label: rule.label ?? null,
-      // Known only from a committed revision record; null when the rule was last
-      // changed outside the MCP rule tools.
+      // Known from a committed revision record (candidate) or the rule set rows
+      // (active, ADR 0020); null when the rule was last changed outside the tools.
       added_at: times.get(rule.id)?.addedAt ?? null,
       changed_at: times.get(rule.id)?.changedAt ?? null,
       compared_to_other:
@@ -207,6 +230,12 @@ function publicRuleSet(set: RuleSet, other: RuleSet) {
 /** `list_routing_rules`: current candidate (shadow) and active (dispatch) rules. */
 export async function listRoutingRules(env: RoutingRulesEnvironment) {
   const sets = await loadRoutingRuleSets(env);
+  let ruleSets: Awaited<ReturnType<typeof listRuleSets>> | null;
+  try {
+    ruleSets = await listRuleSets(env.MAIL_CATALOG, ROUTING_RULE_SET_HISTORY);
+  } catch {
+    ruleSets = null;
+  }
   const { active } = sets;
   return {
     candidate: publicRuleSet(sets.candidate, active),
@@ -221,8 +250,12 @@ export async function listRoutingRules(env: RoutingRulesEnvironment) {
       sets.candidate.configurationSha256 !== null &&
       sets.candidate.configurationSha256 === active.configurationSha256,
     history: candidateHistory(sets.candidate.history),
+    // The live rule sets in D1, newest first (ADR 0020); empty before the import, null
+    // when storage could not be read.
+    rule_sets: ruleSets,
   };
 }
+const ROUTING_RULE_SET_HISTORY = 20;
 
 function candidateHistory(record: RuleRevision | null) {
   return record

@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "./outbound.ts";
 import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
-import { routingRuleSchema } from "./routing.ts";
+import { routingFallbackSchema, routingRuleSchema } from "./routing.ts";
 import { LINE_NUMBER } from "./sms-ingest.ts";
 import { setMailStateSchema } from "./mail-state.ts";
 
@@ -55,7 +55,8 @@ export const mailInputEntries = {
 };
 export const mailInputSchema = v.strictObject(mailInputEntries);
 const { quote: _quote, ...forwardInputEntries } = mailInputEntries;
-const expectedSha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
+/** A rule set id: the dispatch revision (ADR 0020). */
+const ruleSetId = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 export const toolSchemas = {
   get_mail_health: v.strictObject({}),
   search_mail_semantic: v.strictObject({
@@ -185,17 +186,31 @@ export const toolSchemas = {
   }),
   // The rule shape is the configuration validator's own schema.
   propose_routing_rule: v.strictObject({
-    expected_configuration_sha256: expectedSha256,
+    expected_rule_set_id: ruleSetId,
     rule: routingRuleSchema,
   }),
   update_routing_rule: v.strictObject({
-    expected_configuration_sha256: expectedSha256,
+    expected_rule_set_id: ruleSetId,
     rule_id: routingRuleSchema.entries.id,
     rule: v.omit(routingRuleSchema, ["id"]),
   }),
   retire_routing_rule: v.strictObject({
-    expected_configuration_sha256: expectedSha256,
+    expected_rule_set_id: ruleSetId,
     rule_id: routingRuleSchema.entries.id,
+  }),
+  rollback_routing_rules: v.strictObject({
+    expected_rule_set_id: ruleSetId,
+    to_rule_set_id: ruleSetId,
+  }),
+  update_routing_settings: v.strictObject({
+    expected_rule_set_id: ruleSetId,
+    enabled: v.optional(v.boolean()),
+    fallback: v.optional(routingFallbackSchema),
+    // A UTC instant in toISOString form, the form of received_at; the writer also checks
+    // that it is a real date.
+    notify_received_after: v.optional(
+      v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
+    ),
   }),
   import_routing_configuration: v.strictObject({}),
   search_sms: v.strictObject({
@@ -355,21 +370,20 @@ const ruleSetOutput = {
     }),
   ),
 };
-const ruleOperation = v.picklist(["propose", "update", "retire"]);
+const ruleOperation = v.picklist(["propose", "update", "retire", "rollback", "settings"]);
 /** A candidate revision is also written when fumi pins an owner's manifest (ADR 0015). */
 const revisionOperation = v.picklist(["propose", "update", "retire", "manifest"]);
 const ruleChangeOutput = v.strictObject({
-  configuration: v.literal("candidate"),
   operation: ruleOperation,
-  rule_id: routingId,
-  previous_configuration_sha256: sha256,
+  rule_id: v.nullable(routingId),
+  rule_set_id: v.pipe(count, v.minValue(1)),
+  previous_rule_set_id: v.pipe(count, v.minValue(1)),
+  rolled_back_to: v.nullable(v.pipe(count, v.minValue(1))),
   configuration_sha256: sha256,
-  revision_id: v.string(),
-  previous_revision_id: v.nullable(v.string()),
   changed_by: v.string(),
   changed_at: isoTime,
   rule_count: count,
-  activated: v.literal(false),
+  dispatch: v.picklist(["active", "draining", "paused", "stale", "disabled", "unknown"]),
 });
 const importOutput = v.strictObject({
   rule_set: v.variant("status", [
@@ -394,6 +408,8 @@ const routingOutputs = {
   propose_routing_rule: ruleChangeOutput,
   update_routing_rule: ruleChangeOutput,
   retire_routing_rule: ruleChangeOutput,
+  rollback_routing_rules: ruleChangeOutput,
+  update_routing_settings: ruleChangeOutput,
   import_routing_configuration: importOutput,
   list_routing_rules: v.strictObject({
     candidate: v.strictObject(ruleSetOutput),
@@ -416,6 +432,26 @@ const routingOutputs = {
       changed_at: v.nullable(isoTime),
       note: v.string(),
     }),
+    rule_sets: v.nullable(
+      v.array(
+        v.strictObject({
+          id: v.pipe(count, v.minValue(1)),
+          created_at: isoTime,
+          created_by: v.string(),
+          operation: v.picklist([
+            "import",
+            "propose",
+            "update",
+            "retire",
+            "rollback",
+            "settings",
+            "manifest",
+          ]),
+          rule_id: v.nullable(routingId),
+          rolled_back_to: v.nullable(v.pipe(count, v.minValue(1))),
+        }),
+      ),
+    ),
   }),
   routing_rule_usage: v.strictObject({
     configuration: v.picklist(["candidate", "active"]),

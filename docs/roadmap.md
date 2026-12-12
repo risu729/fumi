@@ -275,6 +275,15 @@ establish production delivery.
       available ([#145](https://github.com/risu729/fumi/issues/145) item 2). Activation
       stays a separate administrator action. See
       [routing shadow](routing-shadow.md#changing-candidate-rules-over-mcp).
+- [x] Change the live rules over MCP from D1 rule sets: propose, update, retire,
+      roll back and change settings as a new rule set with `expected_rule_set_id`, taken
+      up by dispatch at once
+      ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md); replaces the
+      candidate-only tools). See
+      [changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp).
+- [ ] Read and change the classifier policy over MCP (`get_routing_policy`,
+      `update_routing_policy`, `rollback_routing_policy`), then import the R2 objects
+      into D1 and remove the R2 fallback and the candidate (ADR 0020 steps 2 and 3).
 
 ## Phase 2C: outbound email through MCP
 

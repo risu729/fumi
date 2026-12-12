@@ -58,8 +58,8 @@ category and the owner plugin's ID, but no rule's expression and no policy text 
 2026-12-09 16:44 UTC). The MCP `read_email`, `batch_read_email` and `read_email_thread`
 tools return the same outcome as `routing_outcome` to any `mail:read` principal, service
 principals included (2026-12-11, with the owner's ask that the MCP read show what the
-mail page shows). The candidate rule change tools need `mail:routing:write` in addition
-to `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants only the
+mail page shows). The live rule change tools need `mail:routing:write` in addition to
+`mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants only the
 [SMS](sms.md) tools and the last SMS time in `get_profile`; no mail scope grants SMS,
 and `sms:read` grants no mail. `mail:state` adds `set_mail_state` to `mail:read`
 ([mail state](mail-state.md)); setting an SMS's state also needs `sms:read`. Deploy a
@@ -110,7 +110,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `get_send_status` | Submission state plus per-recipient delivery evidence |
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([routing shadow](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
-| `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule` | `mail:routing` and `mail:routing:write`: change one candidate rule as a new revision with an expected SHA-256; never activates ([routing shadow](routing-shadow.md#changing-candidate-rules-over-mcp)) |
+| `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule`, `rollback_routing_rules`, `update_routing_settings` | `mail:routing` and `mail:routing:write`: change the live rule set as a new rule set with `expected_rule_set_id` ([changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp)) |
 | `import_routing_configuration` | `mail:routing` and `mail:routing:write`: copy the R2 dispatch artifact and classifier policy into D1 once; dispatch then reads only D1 ([rule sets in D1](routing-dispatch.md#rule-sets-in-d1)) |
 | `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters ([SMS](sms.md#reading)) |
 | `set_mail_state` | `mail:read` and `mail:state` (an `sms_` ID also `sms:read`): set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |

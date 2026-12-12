@@ -660,11 +660,16 @@ async function observe(
   const current = seeded?.results[0];
   if (!current) throw new Error("Dispatch control unavailable");
   if (!a.enabled) {
-    await db.prepare("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1").run();
+    // Fenced on the revision: a pass that loaded an older disabled set must not close a
+    // newer one that is enabled.
+    await db
+      .prepare("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND revision<=?")
+      .bind(a.revision)
+      .run();
     return "paused";
   }
   if (staleAgainst(config, current)) return "stale";
-  if (a.revision > current.revision || !a.enabled) {
+  if (a.revision > current.revision) {
     // Both control statements carry the same fence: a Worker that lost a race to
     // another activation must not close acceptance on the revision now active.
     const replaceable = "revision<? AND (generation<? OR (generation=? AND destination_sha256=?))";
@@ -717,6 +722,24 @@ async function observe(
     a.enabled
     ? "active"
     : "draining";
+}
+
+/**
+ * The observation step of a dispatch pass alone, for a writer of a new rule set (ADR
+ * 0020): it moves dispatch to the newest set as a pass would, closing acceptance until no
+ * row is in flight, and never clears an operator's drain or pause (the activation route
+ * does).
+ */
+export async function observeRoutingDispatch(
+  env: RoutingDispatchEnvironment,
+  runtime: RoutingDispatchRuntime = {},
+): Promise<"active" | "draining" | "paused" | "stale" | "disabled"> {
+  const config = await loadDispatchConfiguration(env);
+  if (!config) return "disabled";
+  await bindDestinationIdentity(config, transportFor(env, snapshotRuntime(env, runtime)));
+  const state = await observe(env.MAIL_CATALOG.withSession("first-primary"), config);
+  // A disabled set closes acceptance; that is not an operator's pause.
+  return config.artifact.enabled ? state : "disabled";
 }
 
 export async function drainRoutingDispatch(database: D1Database): Promise<void> {

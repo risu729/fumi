@@ -26,7 +26,7 @@ const grant = v.pipe(
   v.check((fields) => new Set(fields).size === fields.length),
 );
 /** A UTC instant in `Date.prototype.toISOString` form, the form of `received_at`. */
-const instant = v.pipe(
+export const instant = v.pipe(
   v.string(),
   v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
   v.check((value) => {
