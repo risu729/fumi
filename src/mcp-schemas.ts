@@ -203,6 +203,7 @@ export const toolSchemas = {
     sender: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128))),
     text: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(200))),
     line_number: v.optional(v.pipe(v.string(), v.regex(LINE_NUMBER))),
+    state: v.optional(v.picklist(["new", "kept", "todo", "done"])),
   }),
   read_sms: v.strictObject({ sms_id: identifier }),
   set_mail_state: setMailStateSchema,
@@ -269,7 +270,15 @@ const mailStateOutput = v.strictObject({
 });
 const messageOutput = v.looseObject({
   id: identifier,
-  mail_state: v.optional(v.nullable(mailStateOutput)),
+  mail_state: v.optional(
+    v.nullable(
+      v.strictObject({
+        ...mailStateOutput.entries,
+        copies: v.array(v.strictObject({ id: identifier, value: v.nullable(stateValue) })),
+        copies_truncated: v.boolean(),
+      }),
+    ),
+  ),
   thread_id: identifier,
   label_ids: v.array(v.string()),
   extraction: v.optional(

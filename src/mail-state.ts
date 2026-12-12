@@ -4,6 +4,7 @@
 // set_mail_state reports its own `actor`; the verified principal ID is stored beside it,
 // because every Portal client shares one principal.
 import * as v from "valibot";
+import { IDENTITY_VERSION } from "./mail-identity.ts";
 import { MailReadError } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 
@@ -15,6 +16,7 @@ export const MAIL_STATE_LIMITS = {
   ids: 50,
   note: 500,
   history: 10,
+  copies: 10,
 } as const;
 
 export type StoredState = "kept" | "done";
@@ -58,6 +60,13 @@ export interface MailState {
   actor: string | null;
   note: string | null;
   changes: MailStateChange[];
+}
+
+/** A mail's state with the states of its other live copies (copy grouping). */
+export interface MailStateWithCopies extends MailState {
+  /** Other live originals of the same message, at most MAIL_STATE_LIMITS.copies. */
+  copies: { id: string; value: StateValue | null }[];
+  copies_truncated: boolean;
 }
 
 interface Item {
@@ -285,7 +294,10 @@ export async function readMailState(
 }
 
 /** The state of a `mail_` ID for read_email: null for imported mail and when it has none. */
-export async function stateOfMail(env: MailStateEnvironment, id: string) {
+export async function stateOfMail(
+  env: MailStateEnvironment,
+  id: string,
+): Promise<MailStateWithCopies | null> {
   if (!MAIL_ID.test(id)) return null;
   const row = await db(env)
     .prepare(
@@ -294,7 +306,56 @@ export async function stateOfMail(env: MailStateEnvironment, id: string) {
     .bind(id.slice(5))
     .all<{ raw_key: string; received_at: string | null }>();
   if (row.results.length !== 1) return null;
-  return readMailState(env, row.results[0]!.raw_key, row.results[0]!.received_at);
+  const { raw_key: rawKey, received_at: receivedAt } = row.results[0]!;
+  const [state, copies, start] = await Promise.all([
+    readMailState(env, rawKey, receivedAt),
+    // Other live originals that copy grouping links with this one, as collapsed reads link
+    // them: current identity rows written for the SHA-256 of a present original.
+    db(env)
+      .prepare(
+        `SELECT s.external_id,s.received_at,m.state,m.changed_at,m.actor,m.note
+         FROM mail_identity a
+         JOIN mail_identity b ON b.group_id=a.group_id AND b.raw_key<>a.raw_key
+           AND b.identity_version=?2 AND b.status='complete'
+         JOIN archive_sources s ON s.raw_key=b.raw_key AND s.source_kind='email_routing'
+           AND s.raw_state='present' AND s.raw_sha256=b.raw_sha256
+         JOIN archive_sources o ON o.raw_key=a.raw_key AND o.raw_state='present'
+           AND o.raw_sha256=a.raw_sha256
+         LEFT JOIN mail_states m ON m.raw_key=b.raw_key
+         WHERE a.raw_key=?1 AND a.identity_version=?2 AND a.status='complete'
+         ORDER BY COALESCE(s.received_at,''),s.external_id LIMIT ?3`,
+      )
+      .bind(rawKey, IDENTITY_VERSION, MAIL_STATE_LIMITS.copies + 1)
+      .all<{
+        external_id: string;
+        received_at: string | null;
+        state: StoredState | null;
+        changed_at: number | null;
+        actor: string | null;
+        note: string | null;
+      }>(),
+    stateStart(env),
+  ]);
+  if (state === null) return null;
+  return {
+    ...state,
+    copies: copies.results.slice(0, MAIL_STATE_LIMITS.copies).map((copy) => ({
+      id: `mail_${copy.external_id}`,
+      value: currentValue(
+        copy.state === null
+          ? null
+          : {
+              state: copy.state,
+              changed_at: copy.changed_at!,
+              actor: copy.actor!,
+              note: copy.note,
+            },
+        copy.received_at ?? "",
+        start,
+      ),
+    })),
+    copies_truncated: copies.results.length > MAIL_STATE_LIMITS.copies,
+  };
 }
 
 /** The state of an `sms_` ID for read_sms. */

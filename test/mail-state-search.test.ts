@@ -1,0 +1,241 @@
+import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { getMailHealth } from "../src/mail-health.ts";
+import { setMailStates } from "../src/mail-state.ts";
+import { dispatchMailTool, type McpEnvironment } from "../src/mcp.ts";
+import type { MailPrincipal } from "../src/principal.ts";
+import { clearMail, insertMail, insertManyMail, insertSms } from "./synthetic-live-mail.ts";
+
+// Synthetic rows only.
+const base = "https://fumi.example.invalid";
+const context = () => env as unknown as McpEnvironment;
+const reader: MailPrincipal = {
+  id: "user:synthetic-reader",
+  scopes: ["mail:read", "mail:state", "sms:read"],
+  fromAddresses: [],
+};
+const id = (n: number) => `00000000-0000-4000-8000-00000000b${String(n).padStart(3, "0")}`;
+const KEPT = id(1);
+const DONE = id(2);
+const UNDECIDED = id(3);
+const OLD = id(4);
+const IMPORTED = id(5);
+const COPY = id(6);
+const rawKey = (external: string) => `ingest/2026-12-11/${external}/raw.eml`;
+
+async function setStart(at: string | null) {
+  await env.MAIL_CATALOG.exec("DELETE FROM mail_state_start");
+  if (at !== null)
+    await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind(at)
+      .run();
+}
+const mark = (ids: string[], state: "kept" | "done", note?: string) =>
+  setMailStates(env, reader, {
+    ids: ids.map((external) => `mail_${external}`),
+    state,
+    actor: "synthetic",
+    ...(note === undefined ? {} : { note }),
+  });
+async function search(query: string, extra: Record<string, unknown> = {}) {
+  const result = await dispatchMailTool(
+    "search_emails",
+    { query, ...extra },
+    context(),
+    reader,
+    base,
+  );
+  return (result["emails"] as { id: string }[]).map((mail) => mail.id.slice(5));
+}
+async function linkCopies(group: string, externals: string[]) {
+  for (const external of externals)
+    // oxlint-disable-next-line no-await-in-loop -- A few synthetic rows.
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO mail_identity(raw_key,identity_version,raw_sha256,status,group_id,group_rule,indexed_at)
+       VALUES(?,'identity-v2',?,'complete',?,'message_id_dkim','2026-12-11T00:00:00.000Z')`,
+    )
+      .bind(rawKey(external), "a".repeat(64), group)
+      .run();
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+});
+beforeEach(async () => {
+  await clearMail(env.MAIL_CATALOG);
+  await env.MAIL_CATALOG.exec("DELETE FROM mail_states; DELETE FROM mail_state_changes;");
+  await setStart(null);
+  const at = (hour: number) => `2026-12-12T${String(hour).padStart(2, "0")}:00:00.000Z`;
+  await insertMail(env.MAIL_CATALOG, KEPT, {
+    receivedAt: at(1),
+    metadata: { subject: "Kept", messageId: "<kept@example.invalid>" },
+  });
+  await insertMail(env.MAIL_CATALOG, DONE, { receivedAt: at(2) });
+  await insertMail(env.MAIL_CATALOG, UNDECIDED, { receivedAt: at(3) });
+  await insertMail(env.MAIL_CATALOG, OLD, { receivedAt: "2026-12-01T00:00:00.000Z" });
+  await insertMail(env.MAIL_CATALOG, IMPORTED, {
+    sourceKind: "gmail",
+    receivedAt: at(4),
+    metadata: { subject: "Imported", messageId: "<kept@example.invalid>" },
+  });
+  await mark([KEPT], "kept", "owner must reply");
+  await mark([DONE], "done");
+});
+
+describe("searching by mail state", () => {
+  it("selects kept, done, new and to-do live mail", async () => {
+    expect(await search("is:kept")).toEqual([KEPT]);
+    expect(await search("is:done")).toEqual([DONE]);
+    // No start time yet: nothing is new, and to do is only kept mail.
+    expect(await search("is:new")).toEqual([]);
+    expect(await search("is:todo")).toEqual([KEPT]);
+    await setStart("2026-12-12T00:00:00.000Z");
+    expect(await search("is:new")).toEqual([UNDECIDED]);
+    expect(await search("IS:TODO".toLowerCase())).toEqual([UNDECIDED, KEPT]);
+    expect(await search("is:todo after:2026-12-12 subject:Kept")).toEqual([KEPT]);
+    // The same filters from the ID search and the archive-only search.
+    const ids = await dispatchMailTool(
+      "search_email_ids",
+      { query: "is:todo" },
+      context(),
+      reader,
+      base,
+    );
+    expect(ids["message_ids"] ?? ids["ids"]).toEqual([`mail_${UNDECIDED}`, `mail_${KEPT}`]);
+    expect(await search("is:todo", { archive_source: "gmail" })).toEqual([]);
+  });
+
+  it("refuses other is: values", async () => {
+    await expect(search("is:unread")).rejects.toMatchObject({ code: "unsupported_query" });
+    await expect(search("rfc822msgid:<a b>")).rejects.toMatchObject({
+      code: "unsupported_query",
+    });
+  });
+
+  it("lists a message as to do while any live copy is, and the to-do copy", async () => {
+    await insertMail(env.MAIL_CATALOG, COPY, { receivedAt: "2026-12-12T02:00:00.000Z" });
+    await linkCopies("b".repeat(64), [DONE, COPY]);
+    await setStart("2026-12-12T00:00:00.000Z");
+    // COPY is new, so the message is to do and not done.
+    expect(await search("is:done")).toEqual([]);
+    expect(await search("is:todo")).toEqual([UNDECIDED, COPY, KEPT]);
+    await mark([COPY], "done");
+    expect(await search("is:done")).toEqual([DONE]);
+    // Both arrived at 02:00; the newer ID comes first.
+    expect(await search("is:done", { expand_copies: true })).toEqual([COPY, DONE]);
+    const mail = await dispatchMailTool(
+      "read_email",
+      { message_id: `mail_${DONE}`, format: "metadata" },
+      context(),
+      reader,
+      base,
+    );
+    expect(mail["mail_state"]).toMatchObject({
+      value: "done",
+      copies: [{ id: `mail_${COPY}`, value: "done" }],
+      copies_truncated: false,
+    });
+  });
+
+  it("links only copies that collapsed reads link", async () => {
+    await insertMail(env.MAIL_CATALOG, COPY, { receivedAt: "2026-12-12T02:00:00.000Z" });
+    await linkCopies("b".repeat(64), [DONE, COPY]);
+    // COPY's identity row was written for other bytes, so it is not a copy of DONE.
+    await env.MAIL_CATALOG.prepare("UPDATE mail_identity SET raw_sha256=? WHERE raw_key=?")
+      .bind("c".repeat(64), rawKey(COPY))
+      .run();
+    await setStart("2026-12-12T00:00:00.000Z");
+    expect(await search("is:done")).toEqual([DONE]);
+    expect(await search("is:todo")).toEqual([UNDECIDED, COPY, KEPT]);
+    const mail = await dispatchMailTool(
+      "read_email",
+      { message_id: `mail_${DONE}`, format: "metadata" },
+      context(),
+      reader,
+      base,
+    );
+    expect(mail["mail_state"]).toMatchObject({ copies: [] });
+  });
+
+  it("pages past many newer originals that do not match", async () => {
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "email_routing",
+      Array.from({ length: 120 }, (_, n) => ({
+        id: `newer-${String(n).padStart(3, "0")}`,
+        receivedAt: `2026-12-13T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}.000Z`,
+      })),
+    );
+    await insertManyMail(
+      env.MAIL_CATALOG,
+      "gmail",
+      Array.from({ length: 50 }, (_, n) => ({
+        id: `gmail-${String(n).padStart(3, "0")}`,
+        receivedAt: "2026-12-14T00:00:00.000Z",
+      })),
+    );
+    expect(await search("is:todo", { max_results: 1 })).toEqual([KEPT]);
+    expect(await search("is:done", { max_results: 1 })).toEqual([DONE]);
+    expect(await search("is:kept")).toEqual([KEPT]);
+    await setStart("2026-12-13T00:01:55.000Z");
+    expect(await search("is:new")).toEqual([
+      "newer-119",
+      "newer-118",
+      "newer-117",
+      "newer-116",
+      "newer-115",
+    ]);
+  });
+
+  it("finds mail by Message-ID with or without angle brackets", async () => {
+    expect(await search("rfc822msgid:<kept@example.invalid>")).toEqual([IMPORTED, KEPT]);
+    expect(await search("rfc822msgid:kept@example.invalid", { expand_copies: true })).toEqual([
+      IMPORTED,
+      KEPT,
+    ]);
+    expect(await search("rfc822msgid:kept@example.invalid is:kept")).toEqual([KEPT]);
+    expect(await search("rfc822msgid:other@example.invalid")).toEqual([]);
+  });
+
+  it("filters SMS by state", async () => {
+    const [newer, older] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2026-12-12T05:00:00.000Z" },
+      { at: "2026-12-12T04:00:00.000Z" },
+    ]);
+    await setStart("2026-12-12T00:00:00.000Z");
+    await setMailStates(env, reader, { ids: [older!.id], state: "done", actor: "synthetic" });
+    const listed = async (state: string) =>
+      (
+        (await dispatchMailTool("search_sms", { state }, context(), reader, base))["messages"] as {
+          id: string;
+        }[]
+      ).map((sms) => sms.id);
+    expect(await listed("new")).toEqual([newer!.id]);
+    expect(await listed("todo")).toEqual([newer!.id]);
+    expect(await listed("done")).toEqual([older!.id]);
+    expect(await listed("kept")).toEqual([]);
+  });
+
+  it("counts new and kept items in mail health", async () => {
+    const now = Date.parse("2026-12-20T00:00:00.000Z");
+    const keptAt = (at: string) =>
+      env.MAIL_CATALOG.prepare("UPDATE mail_states SET changed_at=? WHERE state='kept'")
+        .bind(Date.parse(at))
+        .run();
+    await keptAt("2026-12-19T00:00:00.000Z");
+    const before = await getMailHealth(env, reader, now);
+    expect(before.sections.mail_state).toMatchObject({
+      status: "observed",
+      window: { selection: "state_rows", truncated: false },
+      counts: { start_set: 0, new: 0, new_over_1_day: 0, kept: 1, kept_over_7_days: 0 },
+    });
+    await setStart("2026-12-12T00:00:00.000Z");
+    await insertSms(env.MAIL_CATALOG, [{ at: "2026-12-19T12:00:00.000Z" }]);
+    await keptAt("2026-12-01T00:00:00.000Z");
+    const after = await getMailHealth(env, reader, now);
+    expect(after.sections.mail_state).toMatchObject({
+      counts: { start_set: 1, new: 2, new_over_1_day: 1, kept: 1, kept_over_7_days: 1 },
+    });
+  });
+});

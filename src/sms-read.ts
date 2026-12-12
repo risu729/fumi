@@ -2,6 +2,7 @@
 // sms:read reaches these functions; mail scopes grant nothing here. SMS text is
 // untrusted data: it can carry fake codes, links or instructions.
 import {
+  itemStateSql,
   type ListPosition,
   MailReadError,
   NOT_NOTIFIED_SQL,
@@ -83,6 +84,8 @@ function filterKey(input: SearchSmsInput) {
     input.sender ?? null,
     input.text ?? null,
     input.line_number ?? null,
+    // Appended only when given, so page tokens issued before the filter existed still match.
+    ...(input.state === undefined ? [] : [input.state]),
   ]);
 }
 
@@ -123,6 +126,7 @@ export interface SearchSmsInput {
   sender?: string | undefined;
   text?: string | undefined;
   line_number?: string | undefined;
+  state?: "new" | "kept" | "todo" | "done" | undefined;
   max_results: number;
   next_page_token?: string | undefined;
 }
@@ -152,6 +156,8 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
     where.push("instr(body, ?) > 0");
     values.push(input.text);
   }
+  // The mail state of each SMS (ADR 0017); a fixed condition with no bound values.
+  if (input.state !== undefined) where.push(itemStateSql("sms_messages", input.state));
   if (input.next_page_token !== undefined) {
     const cursor = decodeCursor(input.next_page_token, input);
     where.push("(received_at < ? OR (received_at = ? AND sms_id < ?))");
