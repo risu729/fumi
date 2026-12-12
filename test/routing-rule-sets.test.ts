@@ -110,7 +110,8 @@ function outbox(state: string) {
 const call = (name: WriteTool, input: unknown, principal = operator) =>
   dispatchMailTool(name, input, env as never, principal, BASE);
 /** MAIL_CATALOG whose sessions pass each batch, numbered from 1, through `batch` and
- * each statement's SQL through `sql`. */
+ * each statement's SQL through `sql`. Batches are counted over the whole call: the
+ * insert is batch 2 for most changes, but a rollback reads its target first. */
 function catalogWith(hooks: {
   batch?: (run: () => Promise<unknown>, n: number) => Promise<unknown>;
   sql?: (query: string) => string;
@@ -912,15 +913,27 @@ describe("live rule set change concurrency", () => {
   it("reports a conflict for a same-millisecond change by the same principal", async () => {
     await seed();
     const now = Date.now();
+    // Both calls read rule set 3 before either inserts, so the loser fails at the insert.
+    let release!: () => void;
+    const bothRead = new Promise<void>((resolve) => (release = resolve));
+    const catalog = catalogWith({
+      batch: async (run, n) => {
+        const result = await run();
+        if (n === 2) release();
+        if (n <= 2) await bothRead;
+        return result;
+      },
+    });
+    const racing = { ...env, MAIL_CATALOG: catalog };
     const results = await Promise.allSettled([
       changeRuleSet(
-        env,
+        racing,
         operator,
         { operation: "settings", expectedRuleSetId: 3, fallback: "review" } as never,
         now,
       ),
       changeRuleSet(
-        env,
+        racing,
         operator,
         { operation: "settings", expectedRuleSetId: 3, enabled: false } as never,
         now,
