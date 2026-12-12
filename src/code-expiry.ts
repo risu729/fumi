@@ -9,7 +9,9 @@
  *
  * Unlike a sign-in link's, the sentence need not name the code: code mail often says
  * "It expires in 15 minutes." or `有効期限は発行から2分間です。` alone. A sentence that
- * names something else (a link, a coupon, a delivery) says nothing about the code.
+ * names something else (a link, a coupon, a delivery, support hours) says nothing about
+ * the code, and a time of day more than 25 hours after receipt (a gift card's, a
+ * password's) is skipped rather than read as 24 hours.
  */
 import { DEFAULT_LIFETIME_MINUTES, expiryPhase, LIFETIME_MAX_MINUTES } from "./expiry.ts";
 import {
@@ -24,7 +26,7 @@ import {
 const TEXT_CHARACTERS = 8_000;
 /** A sentence about something other than the code. */
 const NAMES_OTHER =
-  /\b(?:coupons?|offers?|deals?|sales?|points?|campaigns?|trials?|subscriptions?|deliver(?:y|ed)|shipp(?:ing|ed))\b|クーポン|キャンペーン|ポイント|特典|セール|配送|発送|お届け|営業|受付/iu;
+  /\b(?:coupons?|offers?|deals?|sales?|points?|campaigns?|trials?|subscriptions?|deliver(?:y|ed)|shipp(?:ing|ed)|support|available|a day)\b|クーポン|キャンペーン|ポイント|特典|セール|配送|発送|お届け|営業|受付|窓口|サポート|問い?合わ?せ|ギフト/iu;
 /** "This code expires after 10 minutes or if you request a new code": the clause ends
  * at "or". */
 const CODE_CLAUSE_BREAK = new RegExp(String.raw`${CLAUSE_BREAK.source}|\bor\b`, "iu");
@@ -34,13 +36,16 @@ const CODE_CLAUSE_BREAK = new RegExp(String.raw`${CLAUSE_BREAK.source}|\bor\b`, 
  * so the time zone is Japan's.
  */
 const AT_TIME =
-  /(?:有効期限|有効期間|有効時間)[^\d\n]{0,6}?(?:(\d{4})[/年-])?(\d{1,2})[/月-](\d{1,2})日?\s*(\d{1,2})[:時](\d{2})/gu;
+  /(?:有効期限|有効期間|有効時間)[^\d\n]{0,6}?(?:(\d{4})[/年-])?(\d{1,2})[/月-](\d{1,2})日?(?:\([^)\n]{1,3}\))?\s*(\d{1,2})[:時](\d{2})/gu;
 /** An expiry label alone on its line, its time on the next: `■有効期限\n2026年11月29日 03:26`. */
-const LABEL_LINE = /(有効期限|有効期間|有効時間)[^\S\n]*\n\s*(?=\d)/gu;
+const LABEL_LINE = /(有効期限|有効期間|有効時間)[^\S\n]*:?[^\S\n]*\n\s*(?=\d)/gu;
 const JST_OFFSET_MS = 9 * 60 * 60_000;
-/** A stated time this long before receipt is a misreading (a wrong year), not a code
- * that had expired on arrival. */
+/** A stated time this long before receipt is a misreading, not a code that had expired
+ * on arrival. */
 const EARLY_LIMIT_MS = 10 * 60_000;
+/** A time of day later than this after receipt is about something else (a gift card, a
+ * password), not the code: skipped rather than read as 24 hours. */
+const LATE_LIMIT_MS = (LIFETIME_MAX_MINUTES + 60) * 60_000;
 
 /** The time an `AT_TIME` match names, near `receivedAt`, or `null`. */
 function atTime(match: RegExpMatchArray, receivedAt: number): number | null {
@@ -54,12 +59,20 @@ function atTime(match: RegExpMatchArray, receivedAt: number): number | null {
     return new Date(time + JST_OFFSET_MS).getUTCDate() === day ? time : null;
   };
   if (year !== undefined) return at(year);
-  // No year: the year of receipt in Japan, or the next one for a date that has passed
-  // (a mail of 31 December saying `1月1日 00時10分`).
+  // No year: the year nearest receipt, so that a mail of 31 December saying
+  // `1月1日 00時10分` means the next year and one of 1 January saying `12月31日 23時58分`
+  // the year before; a past time is then skipped like any other.
   const receivedYear = new Date(receivedAt + JST_OFFSET_MS).getUTCFullYear();
-  const thisYear = at(receivedYear);
-  if (thisYear !== null && thisYear >= receivedAt - EARLY_LIMIT_MS) return thisYear;
-  return at(receivedYear + 1);
+  let nearest: number | null = null;
+  for (const inYear of [receivedYear - 1, receivedYear, receivedYear + 1]) {
+    const time = at(inYear);
+    if (
+      time !== null &&
+      (nearest === null || Math.abs(time - receivedAt) < Math.abs(nearest - receivedAt))
+    )
+      nearest = time;
+  }
+  return nearest;
 }
 
 /**
@@ -82,7 +95,10 @@ export function codeExpiresAt(subject: string, text: string, receivedAt: number)
   };
   for (const [sentence] of plain.matchAll(SENTENCE)) {
     if (NAMES_LINK.test(sentence) || NAMES_OTHER.test(sentence)) continue;
-    for (const match of sentence.matchAll(AT_TIME)) consider(atTime(match, receivedAt));
+    for (const match of sentence.matchAll(AT_TIME)) {
+      const time = atTime(match, receivedAt);
+      if (time !== null && time <= receivedAt + LATE_LIMIT_MS) consider(time);
+    }
     for (const clause of sentence.split(CODE_CLAUSE_BREAK)) {
       if (OTHER_PERIOD.test(clause)) continue;
       const minutes = clauseLifetimeMinutes(clause);

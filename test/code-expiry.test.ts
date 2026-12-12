@@ -20,6 +20,7 @@ describe("code expiry", () => {
     ["please enter your One-Time Password abcd-123456, before it expires in 3 minutes.", 3],
     ["このワンタイム パスワードは 10 分後に使えなくなります。", 10],
     ["認証コードの有効期間は2時間です。", 120],
+    ["ワンタイムパスワードの有効期限は10分です。", 10],
     ["有効期限は発行から2分間です。", 2],
     ["このコードは10分間有効です。", 10],
     ["以下の認証コードを30分以内にご入力ください。", 30],
@@ -58,12 +59,30 @@ describe("code expiry", () => {
     );
   });
 
-  it("refuses times that are no date, long past or far ahead", () => {
+  it("takes the year before for a date without one read just after New Year", () => {
+    const newYear = Date.parse("2026-12-31T15:05:00.000Z"); // 00:05 on 1 January in Japan
+    // Expired 15 minutes before it arrived: skipped, not read as next year's.
+    expect(codeExpiresAt("", "有効期限：12/31 23:50", newYear)).toBeNull();
+    // A few minutes before is taken as it is (clocks differ): already expired.
+    expect(codeExpiresAt("", "有効期限：12/31 23:58", newYear)).toBe(newYear - 7 * MINUTE);
+    expect(codeExpiresAt("", "有効期限：12/31 23:59", newYear + 5 * MINUTE)).toBeNull();
+  });
+
+  it("refuses times that are no date, past or far ahead", () => {
     expect(codeExpiresAt("", "有効期限：2/31 12:00", RECEIVED)).toBeNull();
     expect(codeExpiresAt("", "有効期限：2026/12/10 12:00", RECEIVED)).toBeNull();
-    // A year ahead is capped at 24 hours like any long lifetime.
-    expect(codeExpiresAt("", "有効期限：2027/06/01 12:00", RECEIVED)).toBe(after(24 * 60));
+    // Without a year too: an hour before receipt, or the day before.
+    expect(codeExpiresAt("", "有効期限：12/11 11:00", RECEIVED)).toBeNull();
+    expect(codeExpiresAt("", "有効期限：12/10 18:00", RECEIVED)).toBeNull();
+    // A time more than 25 hours ahead is about something else: skipped, not capped.
+    expect(codeExpiresAt("", "有効期限：2027/06/01 12:00", RECEIVED)).toBeNull();
+    expect(codeExpiresAt("", "パスワードの有効期限：2027/03/12 10:00", RECEIVED)).toBeNull();
     expect(codeExpiresAt("", "有効期限：25:00", RECEIVED)).toBeNull();
+  });
+
+  it("reads a weekday after the date and a colon before a line break", () => {
+    expect(codeExpiresAt("", "有効期限：2026年12月11日(金) 12:10", RECEIVED)).toBe(after(10));
+    expect(codeExpiresAt("", "有効期限：\n2026/12/11 12:20", RECEIVED)).toBe(after(20));
   });
 
   it("reads the earliest when the text states several", () => {
@@ -90,6 +109,8 @@ describe("code expiry", () => {
       "Offer valid for 24 hours.",
       "受付時間 9:00-18:00",
       "18時30分に有効になります",
+      "Our support team works for 24 hours a day.",
+      "お問い合わせ窓口は24時間以内に回答します。",
     ])
       expect(codeExpiresAt("", `482913\n${text}`, RECEIVED), text).toBeNull();
   });
