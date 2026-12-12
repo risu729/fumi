@@ -138,7 +138,11 @@ done), `backfilled_at` is set and the pass stops looking for them. The log has
   that passed, its holder and country, mark type, trademark office and number, a CMC's
   prior-use evidence as text, issuer and root, the end of validity, the first ten
   domains, the revocation state and "Logged (SCTs present; not verified)"; then when it
-  was checked, on arrival or after. Without a logo, one line with the reason. A mail
+  was checked, on arrival or after. A certificate's facts show only when it counted for
+  this mail: a failing one (another domain's, one expired by then) shows none, though a
+  passing read elsewhere filled its summary. Without a logo, one line with the reason,
+  and why a certificate did not count when one was read. The row stands below
+  Cloudflare's record, as fumi's own check. A mail
   whose check still fails for now, or that was not checked yet, shows no row.
 - **MCP.** `read_email` (`full` and `metadata`, and the tools that read mail as it does)
   carries `bimi` for live mail: `result`, `kind`, `record_domain`,

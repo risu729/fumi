@@ -42,6 +42,7 @@ to the web client:
 | --- | --- |
 | `/api/web/fn/…` | A TanStack Start server function. `GET` or `POST` only (`405 method_not_allowed`). `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and `X-Requested-With: XMLHttpRequest` are all required, and a `POST` also needs an `Origin` header that names the API origin (`403 cross_site_request`). `Cache-Control: no-store`. |
 | `/api/web/mail/<id>/html`, `…/image/<key>`, `…/inline/<index>`, `…/attachment/<index>`, `…/pdf/<index>` | A mail's cleaned HTML for its frame, its remote images, its attached images, its attachments and the bytes of its PDFs for PDF.js: see [Mail HTML](#mail-html) and [Mail page](#mail-page). |
+| `/api/web/bimi/<sha256>.png` | A sender's BIMI logo, `GET` or `HEAD`, only for `Sec-Fetch-Dest: image` from the same origin under `mail:read`: see [BIMI logos](bimi.md#showing-it). |
 | another `/api/web/…` path | `404 not_found` |
 | not `GET` or `HEAD` | `405 method_not_allowed` |
 | a file of the build | The file from the `ASSETS` binding. `/assets/…` (named by content): `Cache-Control: private, max-age=31536000, immutable` and `Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'`, the policy of PDF.js's worker, which a worker takes from its own response and not from the page. Other files (`/sw.js`, `/manifest.webmanifest`, the icons): `Cache-Control: no-cache`. |
@@ -858,7 +859,9 @@ own ID, so a slow answer for a mail tapped earlier never stands for another.
   is of the delivery Gmail forwarded (the envelope sender and the server are then
   Gmail's). Imported mail has neither envelope nor record: "fumi did not receive this
   mail itself, so it holds no record of its delivery." A live mail whose original cannot
-  be read says so instead. At most 10 Reply-To addresses show.
+  be read says so instead. At most 10 Reply-To addresses show. Below that line, apart
+  from Cloudflare's record, fumi's own BIMI check of the sender
+  ([BIMI logos](bimi.md#showing-it)).
 - **"How fumi handled it"**: the [handling](#handling) lines; on the mail page the
   outcome line itself is above, on the page. Without `mail:routing`, and for mail no
   routing looked at, it says that fumi recorded nothing more, or that the sign-in may

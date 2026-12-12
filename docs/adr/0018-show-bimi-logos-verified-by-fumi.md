@@ -6,12 +6,13 @@ details in the expanded details ("bimi, vmc, cmc
 fumiで対応して。bimiはUIで小さくアイコン表示される
 くらいでいい。展開した詳細にはそれぞれ認証情報みたいなの表示されるべきだが"). Shown a
 reviewed proposal that showed logos only with a valid certificate, the owner chose at
-04:29 UTC to show logos without a certificate too ("証明書なしのロゴも表示する").
-At 04:42 UTC the owner approved checking live mail received before the change too ("live
-mailはやっていいよ"). The check order, the limits, the storage and the
-rasterization below were chosen by agents and are not confirmed by the owner. Not
-implemented yet. Amends [ADR 0016](0016-remote-mail-images-through-fumi.md) (the link
-fetcher gains a BIMI policy and a `User-Agent`) and the "shown, never trusted" rule of
+04:29 UTC to show logos without a certificate too ("証明書なしのロゴも表示する"). At
+04:42 UTC the owner approved checking live mail received before the change too ("live
+mailはやっていいよ"). The check order, the limits, the storage and the rasterization
+below were chosen by agents and are not confirmed by the owner. Implemented:
+[docs/bimi.md](../bimi.md) describes the check and what shows it. Amends
+[ADR 0016](0016-remote-mail-images-through-fumi.md) (the link fetcher gains a BIMI
+policy and a `User-Agent`) and the "shown, never trusted" rule of
 [web client: authentication](../web-client.md#authentication).
 
 Date: 2026-12-12

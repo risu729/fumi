@@ -4,6 +4,7 @@
 // loads the certificate or SVG code.
 
 import { HttpError } from "./auth.ts";
+import type { CertificateSummary } from "./bimi-certificate.ts";
 import type { MailBimi } from "./web-context.ts";
 
 /** `/api/web/bimi/<sha256>.png`: a logo drawn by the check, by its PNG's SHA-256. */
@@ -58,40 +59,28 @@ interface BimiRow {
   summary_json: string | null;
 }
 
-interface StoredSummary {
-  kind: "vmc" | "cmc";
-  markType: string;
-  holder: string | null;
-  country: string | null;
-  trademarkOffice: string | null;
-  trademarkCountry: string | null;
-  trademarkNumber: string | null;
-  priorUseEvidence: string | null;
-  issuer: string;
-  root: string;
-  notAfter: string;
-  domains: string[];
-}
-
 const KINDS = new Set(["vmc", "cmc", "self_asserted"]);
 
 /**
- * The BIMI record of one mail as it was checked, with its certificate's summary when one
- * was read and passed; null when the mail has none (imported, not checked yet, or a check
- * still failing for now, which says nothing).
+ * The BIMI record of one mail as it was checked, with its certificate's summary only when
+ * that certificate counted for this mail (a failing one, such as another domain's
+ * certificate or one expired by then, shows none of its facts: the summary is kept per
+ * leaf, filled by any passing read); null when the mail has none (imported, not checked
+ * yet, or a check still failing for now, which says nothing).
  */
 export async function readMailBimi(db: D1Database, rawKey: string): Promise<MailBimi | null> {
   const row = await db
     .prepare(
       `SELECT mb.result,mb.record_domain,mb.certificate_failure,mb.logo_sha256,mb.revocation,
          mb.checked_at,mb.after_receipt,c.summary_json
-       FROM mail_bimi mb LEFT JOIN bimi_certificates c ON c.sha256=mb.certificate_sha256
+       FROM mail_bimi mb LEFT JOIN bimi_certificates c
+         ON c.sha256=mb.certificate_sha256 AND mb.certificate_failure IS NULL
        WHERE mb.raw_key=? AND mb.result<>'check_failed'`,
     )
     .bind(rawKey)
     .first<BimiRow>();
   if (!row) return null;
-  const summary = row.summary_json ? (JSON.parse(row.summary_json) as StoredSummary) : null;
+  const summary = row.summary_json ? (JSON.parse(row.summary_json) as CertificateSummary) : null;
   return {
     result: row.result,
     kind: KINDS.has(row.result) ? (row.result as MailBimi["kind"]) : null,

@@ -30,17 +30,23 @@ const summary = {
   serial: "01",
 };
 
-async function insertBimi(rawKey: string, result: string, options: { logo?: boolean } = {}) {
+async function insertBimi(
+  rawKey: string,
+  result: string,
+  options: { logo?: boolean; failure?: string } = {},
+) {
   const shows = options.logo ?? ["vmc", "cmc", "self_asserted"].includes(result);
+  const read = result === "vmc" || options.failure !== undefined;
   await env.MAIL_CATALOG.prepare(
     `INSERT INTO mail_bimi (raw_key,result,from_domain,record_domain,certificate_sha256,
        certificate_failure,logo_sha256,revocation,checked_at,after_receipt,attempts)
-     VALUES (?,?,'example.com','example.com',?,NULL,?,?,?,0,1)`,
+     VALUES (?,?,'example.com','example.com',?,?,?,?,?,0,1)`,
   )
     .bind(
       rawKey,
       result,
-      result === "vmc" ? certificate : null,
+      read ? certificate : null,
+      options.failure ?? null,
       shows ? logo : null,
       result === "vmc" ? "good" : null,
       Date.parse("2026-12-12T06:00:00.000Z"),
@@ -99,6 +105,21 @@ describe("BIMI view", () => {
     await insertBimi("ingest/failing/raw.eml", "check_failed");
     expect(await readMailBimi(env.MAIL_CATALOG, "ingest/failing/raw.eml")).toBeNull();
     expect(await readMailBimi(env.MAIL_CATALOG, "ingest/none/raw.eml")).toBeNull();
+  });
+
+  it("shows none of a certificate's facts when it did not count for the mail", async () => {
+    // A look-alike domain naming another brand's certificate, whose summary a passing
+    // read of that brand's mail stored.
+    await insertBimi("ingest/lookalike/raw.eml", "self_asserted", {
+      failure: "certificate_domain",
+    });
+    const bimi = await readMailBimi(env.MAIL_CATALOG, "ingest/lookalike/raw.eml");
+    expect(bimi).toMatchObject({
+      kind: "self_asserted",
+      certificateFailure: "certificate_domain",
+      certificate: null,
+    });
+    expect(bimiForMcp(bimi)).toMatchObject({ holder: null, mark_type: null, trademark: null });
   });
 
   it("puts the logo on the list row, the page and the details, and bimi in read_email", async () => {

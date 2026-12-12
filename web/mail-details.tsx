@@ -267,7 +267,6 @@ function Sender({
           </Row>
         ) : null}
         {auth ? <Verdict auth={auth} /> : null}
-        {sender.bimi ? <Bimi bimi={sender.bimi} at={at} /> : null}
       </dl>
       <p className="mt-4 text-[13px] text-muted">
         {auth === null
@@ -278,6 +277,12 @@ function Sender({
             ? "Cloudflare's record at receipt, of the delivery Gmail forwarded, not the sender's own."
             : "Cloudflare's record at receipt."}
       </p>
+      {sender.bimi ? (
+        // fumi's own check, apart from Cloudflare's record above.
+        <dl className={`${ROWS} mt-4`}>
+          <Bimi bimi={sender.bimi} at={at} />
+        </dl>
+      ) : null}
     </>
   );
 }
@@ -435,7 +440,13 @@ function Bimi({ bimi, at }: { bimi: MailBimi; at: { now: number; timeZone: strin
           </span>
         </span>
       ) : (
-        <span className="text-muted">{NO_LOGO[bimi.result] ?? "No logo."}</span>
+        <span className="text-muted">
+          {NO_LOGO[bimi.result] ?? "No logo."}
+          {/* Why the certificate, which would have given the logo, did not count. */}
+          {bimi.certificateFailure && bimi.result !== "certificate_revoked"
+            ? ` The certificate ${CERTIFICATE_FAILURES[bimi.certificateFailure] ?? "did not check"}.`
+            : null}
+        </span>
       )}
       {certificate ? (
         <span className="mt-2 block">
@@ -468,13 +479,15 @@ function Bimi({ bimi, at }: { bimi: MailBimi; at: { now: number; timeZone: strin
               ? `For ${certificate.domains.join(", ")} and ${certificate.moreDomains} more`
               : `For ${certificate.domains.join(", ")}`}
           </span>
-          <span className={note}>
-            {bimi.revocation === "good"
-              ? "Not revoked (its CRLs checked)"
-              : bimi.revocation === "revoked"
-                ? "Revoked"
-                : "Revocation not checked: a CRL could not be read"}
-          </span>
+          {bimi.revocation ? (
+            <span className={note}>
+              {bimi.revocation === "good"
+                ? "Not revoked (its CRLs checked)"
+                : bimi.revocation === "revoked"
+                  ? "Revoked"
+                  : "Revocation not checked: a CRL could not be read"}
+            </span>
+          ) : null}
           <span className={note}>Logged (SCTs present; not verified)</span>
         </span>
       ) : null}

@@ -309,10 +309,21 @@ async function routingOutcome(row: RoutingRow, labels: RuleLabels) {
   // The labels are read only for an outcome a rule decided.
   return outcome?.rule ? labelled(outcome, await labels()) : outcome;
 }
-/** The BIMI record of a live mail (docs/bimi.md); null for imports. Never rejects. */
+/**
+ * The BIMI record of a live mail (docs/bimi.md); null for imports. Never rejects: the mail
+ * reads without it, and the log gets the error's name only.
+ */
 function mailBimi(env: MailReadEnvironment, row: MailRow) {
   return row.source_kind === "email_routing"
-    ? readMailBimi(env.MAIL_CATALOG, row.raw_key).catch(() => null)
+    ? readMailBimi(env.MAIL_CATALOG, row.raw_key).catch((error: unknown) => {
+        console.error(
+          JSON.stringify({
+            event: "mail_bimi_read_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        return null;
+      })
     : Promise.resolve(null);
 }
 export async function readMail(
@@ -1454,14 +1465,18 @@ export async function readMailSender(
 ) {
   requireRead(principal);
   const row = await mailRow(env, id);
+  const [authentication, bimi] = await Promise.all([
+    readMailAuth(env.MAIL_ARCHIVE, row),
+    mailBimi(env, row),
+  ]);
   return {
     ...metadata(row),
     /** fumi received it itself (Email Routing), not from an import. */
     live: row.source_kind === "email_routing",
     envelope_from: row.envelope_from,
     relayed: row.forward_reason === "gmail_relay",
-    authentication: await readMailAuth(env.MAIL_ARCHIVE, row),
-    bimi: await mailBimi(env, row),
+    authentication,
+    bimi,
   };
 }
 
