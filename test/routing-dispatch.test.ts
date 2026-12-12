@@ -1515,6 +1515,78 @@ describe("durable routing dispatch in workerd", () => {
     expect(classify).not.toHaveBeenCalled();
     expect(destination.requests).toHaveLength(0);
   });
+  it("leaves mail before the cutoff whose authDomain cannot be read, instead of holding it", async () => {
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [
+        {
+          id: "synthetic-domain",
+          priority: 1,
+          match: 'authDomain == "example.com"',
+          outcome: "ignore",
+        },
+      ],
+      fallback: "unresolved",
+    });
+    config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
+    await configure(config);
+    // No original stored at its key.
+    const missing = await source(1, { receivedAt: "2026-11-19T00:00:00.000Z" });
+    await repairRoutingDispatch(env, runtime({ "active-a": service().binding }));
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code,outcome FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(missing.rawKey)
+        .first(),
+    ).toEqual({ state: "ignored", failure_code: "received_before_cutoff", outcome: "leave" });
+  });
+  it("revokes a pending notification when an ignore rule decides mail before the cutoff", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    const item = await source();
+    const sent: globalThis.Request[] = [];
+    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(request);
+      return new Response(null, { status: 503 });
+    });
+    await repairRoutingDispatch(env, run);
+    expect((await rows())[0]).toMatchObject({ state: "retry", attempts: 1 });
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [{ id: "synthetic-noise", priority: 1, match: 'channel != ""', outcome: "ignore" }],
+      fallback: "unresolved",
+    });
+    config.notifyReceivedAfter = "2026-11-13T00:00:00.000Z";
+    config.revision = 2;
+    await configure(config);
+    clock += 3_600_000;
+    await repairRoutingDispatch(env, run);
+    clock += 3_600_000;
+    await repairRoutingDispatch(env, run, item.rawKey);
+    expect(sent).toHaveLength(1);
+    expect((await rows())[0]).toMatchObject({
+      state: "revoked",
+      failure_code: "received_before_cutoff",
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code,outcome,rule_id FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(item.rawKey)
+        .first(),
+    ).toEqual({
+      state: "ignored",
+      failure_code: "static_rule",
+      outcome: "ignore",
+      rule_id: "synthetic-noise",
+    });
+  });
   it("holds mail before the cutoff without a destination, as other mail", async () => {
     const config: Artifact = artifact();
     config.destination = null;

@@ -672,15 +672,18 @@ classifier call for each unresolved one.
   terminal job state `ignored` with `failure_code: "received_before_cutoff"` and
   outcome `leave`, unless an `ignore` rule decided it: that rule's decision stands
   (ADR 0017 item 17, since 2026-12-12; before, the cutoff came before every rule). A
-  `notify` rule's mail before the cutoff is left too. A source received exactly at the
-  cutoff or later is routed as before. A source
+  `notify` rule's mail before the cutoff is left too, and so is one that would otherwise
+  be held for a reason only a rule or a notification waits out: an `authDomain` that
+  cannot be read, invalid metadata after reading it, or an SMS for a destination that
+  is not a webhook. A source received exactly at the cutoff or later is routed as
+  before. A source
   without `received_at` cannot be shown to be newer and is ignored too; on
   2026-11-28 no live source lacked one.
 - **What stays.** Owner offers (such as the OTP owner) run before the check and are
   unchanged. A notification that already reached `sending`, `uncertain` or
-  `accepted` keeps its outcome. A `ready` or `retry` notification row for an
-  ignored source, attempted webhook rows included, is revoked with the same code,
-  as a gate `ignore` revokes it.
+  `accepted` keeps its outcome. A `ready` or `retry` notification row for a source
+  before the cutoff, attempted webhook rows included, is revoked with the same code,
+  as a gate `ignore` revokes it, also when an `ignore` rule decides the source.
 - **No classifier or gate call** is made for an ignored source. Cron does not
   select `ignored` jobs again; a targeted hook or admin retry re-checks one and
   ignores it again.
