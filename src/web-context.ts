@@ -638,6 +638,8 @@ export type MailListKind = "all" | "mail" | "sms";
 export interface WebContext {
   principal: MailPrincipal;
   nonce: string;
+  /** The host of the request, fumi's own: links in mail text to it stay text. */
+  host: string;
   mail: WebMail;
   push: WebPush;
 }

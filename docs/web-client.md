@@ -705,7 +705,14 @@ that mail has no code or outcome.
   part, or, for mail with only an HTML part, that part
   read as text by `htmlToText` (the reader of the list's preview), with the note "Shown
   as text; the mail is written in HTML." The text is the sender's and is written as
-  text, never as markup: links in it are not links. At most 256 KiB of the text part and
+  text, never as markup. Its web addresses are links that open in a new tab
+  (`target="_blank"`, `rel="noopener noreferrer"`), as the frame's are (owner,
+  2026-12-12 10:22 UTC: "Text onlyでリンクがリンクになるようにして"): `http` and
+  `https` only, none to fumi's own host (a link followed from fumi's page counts as
+  same-origin there, as for the frame), an address ending at a character a URL does not
+  hold (a space, a double quote, `<`, a Japanese word, so a host written in Japanese is
+  not linked), at final punctuation and at a `)` or `]` it did not open, and none longer
+  than 2,048 characters (`web/text-links.ts`). At most 256 KiB of the text part and
   512 KiB of the HTML part are read (`MAIL_PAGE_LIMITS`), from the start of the stored
   object, and a longer mail says "The mail is longer than what is shown here." Mail
   without a current extraction, or whose stored part is missing, says "The body of this

@@ -1131,6 +1131,22 @@ async function visit(size, colorScheme) {
   await info.waitFor({ state: "detached" });
   await page.getByText("Device: Chromium on Linux").waitFor();
   assert.equal(await page.getByText("the mail is written in HTML").count(), 0, name);
+  // A web address in the text is a link that opens in a new tab (the owner, 2026-12-12
+  // 10:22 UTC), ending where the sentence goes on; the same when the Worker renders the
+  // page, which the browser then takes over.
+  const securityUrl =
+    "https://codehost.example.invalid/settings/security?device=4f1c2a7e9b3d4c5f8a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f";
+  const textLinks = () =>
+    page
+      .locator("main p a")
+      .evaluateAll((links) =>
+        links.map((a) => [a.textContent, a.getAttribute("href"), a.target, a.rel]),
+      );
+  const linked = [[securityUrl, securityUrl, "_blank", "noopener noreferrer"]];
+  assert.deepEqual(await textLinks(), linked, name);
+  await page.reload();
+  await page.getByText("Device: Chromium on Linux").waitFor();
+  assert.deepEqual(await textLinks(), linked, name);
   // The code copies here as on the row.
   await page.evaluate(() => navigator.clipboard.writeText(""));
   await page.getByRole("button", { name: "Copy code 482913" }).click();

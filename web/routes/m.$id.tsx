@@ -1,4 +1,5 @@
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import { createIsomorphicFn } from "@tanstack/react-start";
 import ArrowLeft from "lucide-react/icons/arrow-left";
 import ChevronDown from "lucide-react/icons/chevron-down";
 import Download from "lucide-react/icons/download";
@@ -20,6 +21,8 @@ import { getConversation, getMail } from "../mail.ts";
 import { Shell } from "../shell.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
+import { requestContext } from "../request-context.ts";
+import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
 
 export const Route = createFileRoute("/m/$id")({
@@ -489,6 +492,35 @@ function PdfPages({ path, name }: { path: string; name: string }) {
   );
 }
 
+// fumi's own host, the same in the server's render and the browser's.
+const pageHost = createIsomorphicFn()
+  .server(() => requestContext().host)
+  .client(() => location.host);
+
+/**
+ * The mail's text, with its web addresses as links that open in a new tab (owner,
+ * 2026-12-12 10:22 UTC), like the links of the frame.
+ */
+function LinkedText({ text }: { text: string }) {
+  return textLinks(text, pageHost()).map((part, index) =>
+    typeof part === "string" ? (
+      part
+    ) : (
+      <a
+        // The parts never move: their place is their identity.
+        // oxlint-disable-next-line react/no-array-index-key
+        key={index}
+        href={part.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-accent underline decoration-1 underline-offset-2"
+      >
+        {part.text}
+      </a>
+    ),
+  );
+}
+
 /** The body as text: the text part, or the HTML part read as text. */
 function Body({ body }: { body: Loaded["mail"]["body"] }) {
   if (body === null)
@@ -500,7 +532,9 @@ function Body({ body }: { body: Loaded["mail"]["body"] }) {
           <p className="text-sm text-muted">This mail has no text.</p>
         )
       ) : (
-        <p className="text-[15px] leading-relaxed wrap-anywhere whitespace-pre-wrap">{body.text}</p>
+        <p className="text-[15px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
+          <LinkedText text={body.text} />
+        </p>
       )}
       {body.truncated ? (
         <p className="mt-4 text-sm text-muted">The mail is longer than what is shown here.</p>
