@@ -98,6 +98,10 @@ export const RESULTS = {
 } as const;
 /** `body_not_supported` as words. The codes are symbols the Worker checked. */
 const words = (code: string) => code.replaceAll("_", " ");
+/** A result's word and icon. A result this page does not know, such as one a newer
+ * Worker sends to a tab opened before it was deployed, shows as its own words. */
+export const resultOf = (result: string) =>
+  RESULTS[result as keyof typeof RESULTS] ?? { word: words(result), icon: CirclePause };
 /** `security-alert-a` as words, for a rule with no label. */
 export const ruleWords = (id: string) => id.replaceAll("-", " ");
 
@@ -134,7 +138,7 @@ export function reasonOf(outcome: MailOutcome): string | null {
  * result, "rule" and "model" are icons: a bell, a funnel and sparkles.
  */
 export function Outcome({ outcome }: { outcome: MailOutcome }) {
-  const result = RESULTS[outcome.result];
+  const result = resultOf(outcome.result);
   const done = outcome.result === "notified" || outcome.result === "owner";
   const decided: ReactNode =
     outcome.by === "rule" ? (

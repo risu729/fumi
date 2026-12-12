@@ -570,12 +570,26 @@ describe("bounded private routing policy in workerd", () => {
         output({ ...ignore, confidence: 0.2 }),
         { outcome: "leave", evidenceCode: "model_uncertain" },
       ],
+      // An ignore never notifies, even one marked urgent.
+      [
+        output({ ...ignore, urgent: true }),
+        { outcome: "leave", evidenceCode: "model_policy_exclusion" },
+      ],
       // An urgent answer beats low confidence.
       [
         output({ ...review, urgent: true, confidence: 0.2 }),
         { outcome: "notify", category: "action", urgent: true },
       ],
     ] as const;
+    // allowModelIgnore has no effect either way: an ignore stays leave without it.
+    await configure({ allowModelIgnore: false, maxCallsPerDay: 10 });
+    expect(
+      await resolveRoutingPolicy(modelEnv(), await source("ignore-not-allowed"), {
+        fetch: vi.fn<typeof fetch>().mockResolvedValueOnce(output(ignore)),
+        now: () => now,
+      }),
+    ).toMatchObject({ outcome: "leave", evidenceCode: "model_policy_exclusion" });
+    await configure({ allowModelIgnore: true, maxCallsPerDay: 10 });
     for (let index = 0; index < cases.length; index++) {
       // oxlint-disable-next-line no-await-in-loop -- Isolated synthetic source for each model result.
       const input = await source(`invalid-${index}`);

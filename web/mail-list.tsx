@@ -7,7 +7,7 @@ import Paperclip from "lucide-react/icons/paperclip";
 import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
 import { useState } from "react";
 import { type DetailsKind, MailDetails, useMailDetails } from "./mail-details.tsx";
-import { Code, Glyph, RESULTS, TONES, reasonOf } from "./mail-parts.tsx";
+import { Code, Glyph, TONES, reasonOf, resultOf } from "./mail-parts.tsx";
 import { SignInLinkLine } from "./sign-in-link.tsx";
 import { receivedTime } from "./time.ts";
 import { SenderLogo } from "./sender-logo.tsx";
@@ -67,9 +67,9 @@ function Row(props: {
   const { mail } = props;
   const received = receivedTime(mail.receivedAt, props.now, props.timeZone);
   const outcome = mail.outcome;
-  const result = outcome ? RESULTS[outcome.result] : null;
+  const result = outcome ? resultOf(outcome.result) : null;
   const reason = outcome ? reasonOf(outcome) : null;
-  const tone = outcome ? TONES[outcome.result] : "text-muted";
+  const tone = outcome ? (TONES[outcome.result] ?? "text-muted") : "text-muted";
   const marked = mail.state === "kept" || mail.state === "done";
   return (
     <li
@@ -292,7 +292,7 @@ export function MailList(props: {
             sub: tapped?.subject || "(no subject)",
           },
           handling: {
-            title: outcome ? RESULTS[outcome.result].word : "How fumi handled it",
+            title: outcome ? resultOf(outcome.result).word : "How fumi handled it",
             label: "How fumi handled it",
             sub: outcome ? (reasonOf(outcome) ?? undefined) : undefined,
           },

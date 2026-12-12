@@ -171,10 +171,12 @@ Each source ends in one of four outcomes
 | `ignore` | `ignored` | an `ignore` rule or fallback |
 | `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, no destination, a source not readable yet |
 
-A job an owner ended (`complete` after `handled`) or that died before any decision has
-no outcome. A job written before migration 0046 has none either; readers derive it from
-the state and code (`ignored` by `static_rule` → `ignore`, any other `ignored` →
-`leave`, `held` → `unknown`). Rules and settings take `notify`, `leave`, `ignore` and
+A job whose notification is already out keeps `notify` when a later pass finds that lane
+(`prior_routing_outcome`), even while it is `held` waiting for the receipt to settle. A
+job an owner ended (`complete` after `handled`) or that died before any decision has no
+outcome. A job written before migration 0046 has none either; readers derive it from the
+state and code (`ignored` by `static_rule` → `ignore`, any other `ignored` → `leave`,
+`held` → `unknown`). Rules and settings take `notify`, `leave`, `ignore` and
 `unresolved`; a stored rule or fallback still named `review` reads as `notify`. The
 notification payload still says `classification.outcome: "review"`, so a payload built
 earlier keeps its bytes on retry. `leave` and `ignore` look the same to dispatch today;

@@ -1794,7 +1794,7 @@ async function routeOne(
       )
       .bind(action),
     db
-      .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
+      .prepare(`SELECT state,lane FROM routing_dispatch_outbox WHERE raw_key=?
     AND (state IN ('handled','accepted','sending','uncertain') OR (NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
       WHERE operation_id=? AND attempts>0) AND lane!='action' AND state IN ('rejected','dead')))
     ORDER BY CASE WHEN state IN ('handled','accepted') THEN 0 ELSE 1 END LIMIT 1`)
@@ -1818,7 +1818,7 @@ async function routeOne(
     !!sentAction &&
     (JSON.parse(sentAction.payload_json) as { classification?: { evidenceCode?: string } })
       .classification?.evidenceCode === OWNER_FAILURE_RESOLUTION.evidenceCode;
-  const prior = priorRows.results[0] as { state: string } | undefined;
+  const prior = priorRows.results[0] as { state: string; lane: string } | undefined;
   // An owner that failed is notified once, Kogane included (owner, 2026-12-11 04:38 UTC,
   // ADR 0014); before that, its rejection, exhaustion and unknown results held the source.
   const settled = ["handled", "accepted"].includes(prior?.state ?? "");
@@ -1833,6 +1833,14 @@ async function routeOne(
       "prior_routing_outcome",
       now,
       token,
+      null,
+      // A notification already sent keeps its outcome; an owner's lane has none, and one
+      // still open has no decision yet.
+      prior.lane === "action"
+        ? "notify"
+        : ["handled", "accepted"].includes(prior.state)
+          ? null
+          : "unknown",
     );
     return;
   }
@@ -2351,10 +2359,10 @@ export async function repairRoutingDispatch(
     if (!item) {
       // oxlint-disable-next-line no-await-in-loop -- Persist fixed failures so malformed metadata cannot starve later sources.
       await db
-        .prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,next_attempt_at,updated_at)
-          VALUES(?,?,?,?,'held','invalid_source',?,?) ON CONFLICT(raw_key) DO UPDATE SET
+        .prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,outcome,next_attempt_at,updated_at)
+          VALUES(?,?,?,?,'held','invalid_source','unknown',?,?) ON CONFLICT(raw_key) DO UPDATE SET
           source_sha256=excluded.source_sha256,extraction_updated_at=excluded.extraction_updated_at,
-          revision=excluded.revision,state='held',failure_code='invalid_source',rule_id=NULL,
+          revision=excluded.revision,state='held',failure_code='invalid_source',rule_id=NULL,outcome='unknown',
           next_attempt_at=excluded.next_attempt_at,updated_at=excluded.updated_at
           WHERE routing_dispatch_jobs.lease_until<=?`)
         .bind(

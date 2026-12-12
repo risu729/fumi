@@ -2595,15 +2595,17 @@ describe("durable routing dispatch in workerd", () => {
       .run();
     const job = async () =>
       env.MAIL_CATALOG.prepare(
-        "SELECT source_sha256,extraction_updated_at,revision,state,failure_code,updated_at FROM routing_dispatch_jobs",
+        "SELECT source_sha256,extraction_updated_at,revision,state,failure_code,outcome,updated_at FROM routing_dispatch_jobs",
       ).first();
     await repairRoutingDispatch(env, run);
+    // The job that notified loses its outcome too: nothing is decided for the new bytes.
     const held = {
       source_sha256: rawSha,
       extraction_updated_at: 2,
       revision: 1,
       state: "held",
       failure_code: "invalid_source",
+      outcome: "unknown",
       updated_at: clock,
     };
     expect(await job()).toEqual(held);
@@ -3041,7 +3043,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
     }
     async function jobRow(rawKey: string) {
       return env.MAIL_CATALOG.prepare(
-        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+        "SELECT state,failure_code,outcome FROM routing_dispatch_jobs WHERE raw_key=?",
       )
         .bind(rawKey)
         .first();
@@ -3077,7 +3079,11 @@ describe("authenticated fixed adapter protocol in workerd", () => {
         expect(owner.requests).toHaveLength(0);
         expect(setup.gate).not.toHaveBeenCalled();
         expect(setup.classify).not.toHaveBeenCalled();
-        expect(await jobRow(item.rawKey)).toEqual({ state: "complete", failure_code: null });
+        expect(await jobRow(item.rawKey)).toEqual({
+          state: "complete",
+          failure_code: null,
+          outcome: "notify",
+        });
         // A later scheduled pass and a completed retry of the extraction send nothing more.
         await repairRoutingDispatch(env, run, undefined, true);
         clock += 1000;
@@ -3086,9 +3092,11 @@ describe("authenticated fixed adapter protocol in workerd", () => {
         await dispatchRoutingSource(env, item.rawKey, run);
         expect(setup.sent).toHaveLength(1);
         expect(owner.requests).toHaveLength(0);
+        // The notification already sent keeps the job's outcome.
         expect(await jobRow(item.rawKey)).toEqual({
           state: "complete",
           failure_code: "prior_routing_outcome",
+          outcome: "notify",
         });
       },
     );
@@ -3138,7 +3146,11 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       expect(setup.sent[1]).toEqual(setup.sent[0]);
       expect((await rows())[0]).toMatchObject({ state: "accepted", attempts: 2 });
       expect(owner.requests).toHaveLength(0);
-      expect(await jobRow(item.rawKey)).toEqual({ state: "complete", failure_code: null });
+      expect(await jobRow(item.rawKey)).toEqual({
+        state: "complete",
+        failure_code: null,
+        outcome: "notify",
+      });
     });
     it("routes a completed retry normally when the failure notification was never sent", async () => {
       const config = await failureConfig();
@@ -3156,6 +3168,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       expect(await jobRow(item.rawKey)).toEqual({
         state: "held",
         failure_code: "notification_not_configured",
+        outcome: "unknown",
       });
       expect(owner.requests).toHaveLength(0);
       clock += 1000;
@@ -3163,7 +3176,12 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       await dispatchRoutingSource(env, item.rawKey, run);
       // The extracted mail now follows its rules: the owner claims it.
       expect(owner.requests).toHaveLength(1);
-      expect(await jobRow(item.rawKey)).toEqual({ state: "complete", failure_code: null });
+      // An owner's handling is no routing outcome (ADR 0017 sets `done` for it instead).
+      expect(await jobRow(item.rawKey)).toEqual({
+        state: "complete",
+        failure_code: null,
+        outcome: null,
+      });
     });
     it("follows the received-after cutoff", async () => {
       const config = await failureConfig();
@@ -3177,6 +3195,7 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       expect(await jobRow(item.rawKey)).toEqual({
         state: "ignored",
         failure_code: "received_before_cutoff",
+        outcome: "leave",
       });
     });
     it("does not send a failure notification once a retry has completed the extraction", async () => {

@@ -5,14 +5,14 @@ import { routingPolicyConfigSchema } from "./routing-policy.ts";
 import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
 import { routingOutcomeInputSchema, routingRuleSchema } from "./routing.ts";
 
+import { LINE_NUMBER } from "./sms-ingest.ts";
+import { setMailStateSchema } from "./mail-state.ts";
+
 /** A rule as the tools take it: the validator's own shape with ADR 0017 outcome names. */
 const ruleInput = v.strictObject({
   ...routingRuleSchema.entries,
   outcome: routingOutcomeInputSchema,
 });
-import { LINE_NUMBER } from "./sms-ingest.ts";
-import { setMailStateSchema } from "./mail-state.ts";
-
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
 const address = v.pipe(v.string(), v.minLength(3), v.maxLength(254));

@@ -183,7 +183,8 @@ function ruleKey(rule: RoutingConfig["rules"][number]) {
   return JSON.stringify([
     rule.priority,
     rule.match,
-    rule.outcome,
+    // A rule stored as `review` is the same rule as one stored as `notify`.
+    outcomeName(rule.outcome),
     rule.category ?? null,
     rule.urgent ?? null,
     rule.label ?? null,
@@ -620,8 +621,8 @@ interface ClassificationEvidence {
 interface JobEvidence {
   state: string;
   reason: string | null;
-  /** ADR 0017's outcome of the job: null while it waits, and for a job that an owner
-   * ended or that died. */
+  /** ADR 0017's outcome of the job: null for a job an owner ended, one that died before
+   * any decision, and one written before migration 0046 that its state cannot name. */
   outcome: RoutingOutcome | null;
   /** The rule that ended the routing without a notification (migration 0035). */
   rule_id: string | null;
