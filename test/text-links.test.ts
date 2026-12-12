@@ -78,8 +78,12 @@ describe("textLinks", () => {
     // can run on for the whole text.
     const started = performance.now();
     for (const tail of [")", "]", ".)", "!"]) {
-      const text = `See https://a.example/${tail.repeat(200_000)}x ${tail.repeat(200_000)}`;
-      expect(textLinks(text, HOST).join("").length).toBeGreaterThan(0);
+      // A run that ends the address is trimmed; one before its end is not.
+      for (const text of [
+        `See https://a.example/x${tail.repeat(200_000)}`,
+        `See https://a.example/${tail.repeat(200_000)}x ${tail.repeat(200_000)}`,
+      ])
+        expect(textLinks(text, HOST).length).toBeGreaterThan(0);
     }
     expect(performance.now() - started).toBeLessThan(2_000);
     const long = `https://a.example/${"a".repeat(2_048 - 18)}`;
