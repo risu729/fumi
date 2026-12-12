@@ -3,10 +3,16 @@ import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "./outbound.ts";
 import { routingPolicyConfigSchema } from "./routing-policy.ts";
 import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
-import { routingFallbackSchema, routingRuleSchema } from "./routing.ts";
+import { routingOutcomeInputSchema, routingRuleSchema } from "./routing.ts";
+
 import { LINE_NUMBER } from "./sms-ingest.ts";
 import { setMailStateSchema } from "./mail-state.ts";
 
+/** A rule as the tools take it: the validator's own shape with ADR 0017 outcome names. */
+const ruleInput = v.strictObject({
+  ...routingRuleSchema.entries,
+  outcome: routingOutcomeInputSchema,
+});
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
 const address = v.pipe(v.string(), v.minLength(3), v.maxLength(254));
@@ -189,12 +195,12 @@ export const toolSchemas = {
   // The rule shape is the configuration validator's own schema.
   propose_routing_rule: v.strictObject({
     expected_rule_set_id: ruleSetId,
-    rule: routingRuleSchema,
+    rule: ruleInput,
   }),
   update_routing_rule: v.strictObject({
     expected_rule_set_id: ruleSetId,
     rule_id: routingRuleSchema.entries.id,
-    rule: v.omit(routingRuleSchema, ["id"]),
+    rule: v.omit(ruleInput, ["id"]),
   }),
   retire_routing_rule: v.strictObject({
     expected_rule_set_id: ruleSetId,
@@ -207,7 +213,7 @@ export const toolSchemas = {
   update_routing_settings: v.strictObject({
     expected_rule_set_id: ruleSetId,
     enabled: v.optional(v.boolean()),
-    fallback: v.optional(routingFallbackSchema),
+    fallback: v.optional(routingOutcomeInputSchema),
     // A UTC instant in toISOString form, the form of received_at; the writer also checks
     // that it is a real date.
     notify_received_after: v.optional(
@@ -325,7 +331,15 @@ const messageOutput = v.looseObject({
   routing_outcome: v.optional(
     v.nullable(
       v.looseObject({
-        result: v.picklist(["notified", "not_notified", "owner", "held", "pending", "failed"]),
+        result: v.picklist([
+          "notified",
+          "left",
+          "ignored",
+          "owner",
+          "unknown",
+          "pending",
+          "failed",
+        ]),
         by: v.nullable(v.picklist(["rule", "model"])),
         rule: v.nullable(v.string()),
         label: v.nullable(v.string()),
@@ -353,7 +367,9 @@ const sha256 = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const routingId = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const routingCode = v.nullable(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_]{0,63}$/)));
 const routingCategory = v.nullable(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_-]{0,63}$/)));
-const ruleOutcome = v.picklist(["review", "ignore", "unresolved"]);
+// Rule outcomes by their ADR 0017 names; a stored `review` is shown as `notify`.
+const ruleOutcome = v.picklist(["notify", "leave", "ignore", "unresolved"]);
+const routingOutcome = v.picklist(["notify", "leave", "ignore", "unknown"]);
 const isoTime = v.pipe(v.string(), v.isoTimestamp());
 const count = v.pipe(v.number(), v.integer(), v.minValue(0));
 const ruleSetStatus = v.picklist([
@@ -531,7 +547,7 @@ const routingOutputs = {
       outcomes: v.array(
         v.strictObject({
           state: v.picklist(["pending", "complete", "held", "unknown"]),
-          outcome: v.nullable(v.picklist(["review", "ignore", "hold"])),
+          outcome: v.nullable(routingOutcome),
           category: routingCategory,
           evidence_code: routingCode,
           count,
@@ -564,7 +580,7 @@ const routingOutputs = {
       ]),
       plugin_id: v.nullable(routingId),
       rule_id: v.nullable(routingId),
-      outcome: v.nullable(v.picklist(["review", "ignore", "unresolved", "hold"])),
+      outcome: v.nullable(v.picklist(["notify", "leave", "ignore", "unknown", "unresolved"])),
       category: routingCategory,
       evidence_code: routingCode,
       revision: v.nullable(count),
@@ -574,6 +590,7 @@ const routingOutputs = {
         v.strictObject({
           state: v.string(),
           reason: routingCode,
+          outcome: v.nullable(routingOutcome),
           rule_id: v.nullable(routingId),
           revision: count,
           updated_at: isoTime,
@@ -601,7 +618,7 @@ const routingOutputs = {
       v.strictObject({
         policy_sha256: v.string(),
         state: v.string(),
-        outcome: v.nullable(v.picklist(["review", "ignore", "hold"])),
+        outcome: v.nullable(routingOutcome),
         category: routingCategory,
         urgent: v.nullable(v.boolean()),
         evidence_code: routingCode,

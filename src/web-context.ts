@@ -40,12 +40,14 @@ export type PushSaveResult =
  */
 export interface MailOutcome {
   /**
-   * `notified`: the notification was accepted by its destination. `not_notified`: a
-   * rule, the classifier or a gate decided against one. `owner`: an owner plugin took
-   * the mail. `held`: nothing is sent until something changes. `pending`: an offer or
-   * notification is still under way. `failed`: the notification was refused for good.
+   * `notified`: the notification was accepted by its destination (outcome `notify`).
+   * `left`: nobody was woken; the inbox sweep reads it (`leave`: a rule, the classifier,
+   * the cutoff or a gate). `ignored`: a rule decided nothing is owed (`ignore`). `owner`:
+   * an owner plugin took the mail. `unknown`: no decision yet, retried as things change.
+   * `pending`: an offer or notification is still under way. `failed`: the notification
+   * was refused for good (ADR 0017 item 7).
    */
-  result: "notified" | "not_notified" | "owner" | "held" | "pending" | "failed";
+  result: "notified" | "left" | "ignored" | "owner" | "unknown" | "pending" | "failed";
   /**
    * Where the outcome came from: a static rule, the classifier step (also when it gave
    * no answer, such as `reason: "budget_exhausted"`), or neither of them.
@@ -250,7 +252,15 @@ export interface MailHandlingLane {
  */
 export interface MailHandling {
   /** The dispatch job: `complete`, `ignored`, `held`, `waiting` or `dead`, and why. */
-  job: { state: string; reason: string | null; revision: number; at: string } | null;
+  /** `outcome`: ADR 0017's `notify`, `leave`, `ignore` or `unknown`; null for a job an
+   * owner ended, or one with no decision of its own. */
+  job: {
+    state: string;
+    outcome: "notify" | "leave" | "ignore" | "unknown" | null;
+    reason: string | null;
+    revision: number;
+    at: string;
+  } | null;
   /**
    * The static rule that decided, as the newest rule set has it. `found`: `configured`,
    * `removed` (no rule of this ID any more) or `unreadable` (the rule set could not be

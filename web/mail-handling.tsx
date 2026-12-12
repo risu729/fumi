@@ -28,9 +28,16 @@ const LANE_STATES: Record<string, string> = {
 const JOB_STATES: Record<string, string> = {
   complete: "done",
   ignored: "not notified",
-  held: "held",
+  held: "undecided",
   waiting: "waiting",
   dead: "gave up",
+};
+/** ADR 0017's outcomes, for a job that ended with no notification and for answers. */
+const OUTCOMES: Record<string, string> = {
+  notify: "notify",
+  leave: "not notified",
+  ignore: "ignored",
+  unknown: "undecided",
 };
 
 type Part = string | null | false | undefined;
@@ -135,9 +142,11 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
           <span className="font-medium">
             {row.state === "pending"
               ? "pending"
-              : row.outcome === "hold" || row.state === "held"
-                ? "held"
-                : (row.outcome ?? "no answer")}
+              : row.outcome === "unknown" || row.state === "held"
+                ? "undecided"
+                : row.outcome
+                  ? (OUTCOMES[row.outcome] ?? words(row.outcome))
+                  : "no answer"}
           </span>
           {after([
             row.category,
@@ -175,7 +184,9 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
       {handling.job ? (
         <Row icon={Route} word="Routing">
           <span className="font-medium">
-            {JOB_STATES[handling.job.state] ?? words(handling.job.state)}
+            {(handling.job.outcome && handling.job.outcome !== "notify"
+              ? OUTCOMES[handling.job.outcome]
+              : JOB_STATES[handling.job.state]) ?? words(handling.job.state)}
           </span>
           {after([
             handling.job.reason && words(handling.job.reason),

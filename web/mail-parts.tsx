@@ -3,6 +3,7 @@ import Bell from "lucide-react/icons/bell";
 import BellOff from "lucide-react/icons/bell-off";
 import Check from "lucide-react/icons/check";
 import CirclePause from "lucide-react/icons/circle-pause";
+import EyeOff from "lucide-react/icons/eye-off";
 import Clock from "lucide-react/icons/clock";
 import Copy from "lucide-react/icons/copy";
 import Funnel from "lucide-react/icons/funnel";
@@ -85,14 +86,22 @@ function followRowLink(event: MouseEvent<HTMLSpanElement>) {
 /** The result of the routing, as the icon that stands for its word. */
 export const RESULTS = {
   notified: { word: "Notified", icon: Bell },
-  not_notified: { word: "Not notified", icon: BellOff },
+  // `leave` (ADR 0017): nobody was woken; the inbox sweep reads it.
+  left: { word: "Not notified", icon: BellOff },
+  // `ignore`: a rule decided nothing is owed.
+  ignored: { word: "Ignored", icon: EyeOff },
   owner: { word: "Handled by", icon: UserCheck },
-  held: { word: "Held", icon: CirclePause },
+  // `unknown`: no decision yet.
+  unknown: { word: "Undecided", icon: CirclePause },
   pending: { word: "Pending", icon: Clock },
   failed: { word: "Failed", icon: TriangleAlert },
 } as const;
 /** `body_not_supported` as words. The codes are symbols the Worker checked. */
 const words = (code: string) => code.replaceAll("_", " ");
+/** A result's word and icon. A result this page does not know, such as one a newer
+ * Worker sends to a tab opened before it was deployed, shows as its own words. */
+export const resultOf = (result: string) =>
+  RESULTS[result as keyof typeof RESULTS] ?? { word: words(result), icon: CirclePause };
 /** `security-alert-a` as words, for a rule with no label. */
 export const ruleWords = (id: string) => id.replaceAll("-", " ");
 
@@ -100,9 +109,10 @@ export const ruleWords = (id: string) => id.replaceAll("-", " ");
 export const TONES: Record<MailOutcome["result"], string> = {
   notified: "text-accent",
   owner: "text-accent",
-  not_notified: "text-muted",
+  left: "text-muted",
+  ignored: "text-muted",
   pending: "text-muted",
-  held: "text-warn",
+  unknown: "text-warn",
   failed: "text-bad",
 };
 
@@ -128,7 +138,7 @@ export function reasonOf(outcome: MailOutcome): string | null {
  * result, "rule" and "model" are icons: a bell, a funnel and sparkles.
  */
 export function Outcome({ outcome }: { outcome: MailOutcome }) {
-  const result = RESULTS[outcome.result];
+  const result = resultOf(outcome.result);
   const done = outcome.result === "notified" || outcome.result === "owner";
   const decided: ReactNode =
     outcome.by === "rule" ? (

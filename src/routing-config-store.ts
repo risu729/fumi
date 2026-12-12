@@ -10,7 +10,8 @@ import type { NotificationAdapter } from "./plugin-offer.ts";
  * shape.
  */
 
-type Outcome = "review" | "ignore" | "unresolved";
+/** As stored; `review` is `notify` from before ADR 0017 (`outcomeName`). */
+type Outcome = "notify" | "leave" | "ignore" | "unresolved" | "review";
 export interface StoredRule {
   id: string;
   priority: number;

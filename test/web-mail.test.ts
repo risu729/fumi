@@ -342,18 +342,34 @@ describe("web mail list", () => {
           failureCode: "model_policy_exclusion",
           owner: { id: "synthetic-owner", state: "not_applicable" },
         },
-        { ...none, result: "not_notified", by: "model", reason: "policy_exclusion" },
+        // A classifier's ignore from before ADR 0017 closed nothing: it reads as left.
+        { ...none, result: "left", by: "model", reason: "policy_exclusion" },
       ],
       [
         "ignored-rule",
         { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-drop" },
-        { ...none, result: "not_notified", by: "rule", rule: "synthetic-drop" },
+        { ...none, result: "ignored", by: "rule", rule: "synthetic-drop" },
+      ],
+      [
+        "left-rule",
+        {
+          state: "ignored",
+          failureCode: "static_rule",
+          ruleId: "synthetic-later",
+          outcome: "leave",
+        },
+        { ...none, result: "left", by: "rule", rule: "synthetic-later" },
+      ],
+      [
+        "left-cutoff",
+        { state: "ignored", failureCode: "received_before_cutoff", outcome: "leave" },
+        { ...none, result: "left", reason: "received_before_cutoff" },
       ],
       // The configuration's default, or a job written before the rule was kept.
       [
         "ignored-default",
         { state: "ignored", failureCode: "static_rule" },
-        { ...none, result: "not_notified", by: "rule" },
+        { ...none, result: "ignored", by: "rule" },
       ],
       [
         "ignored-gate",
@@ -362,17 +378,28 @@ describe("web mail list", () => {
           failureCode: "source_already_notified",
           action: { state: "revoked", ruleId: "synthetic-alerts", category: "security" },
         },
-        { ...none, result: "not_notified", reason: "source_already_notified" },
+        { ...none, result: "left", reason: "source_already_notified" },
       ],
       [
         "held",
         { state: "held", failureCode: "body_not_supported" },
-        { ...none, result: "held", reason: "body_not_supported" },
+        { ...none, result: "unknown", reason: "body_not_supported" },
       ],
       [
         "held-model",
         { state: "held", failureCode: "model_uncertain" },
-        { ...none, result: "held", by: "model", reason: "uncertain" },
+        { ...none, result: "unknown", by: "model", reason: "uncertain" },
+      ],
+      // A later pass found the notification still on its way.
+      [
+        "pending-held",
+        {
+          state: "held",
+          failureCode: "prior_routing_outcome",
+          outcome: "notify",
+          action: { state: "uncertain" },
+        },
+        { ...none, result: "pending", reason: "prior_routing_outcome" },
       ],
       [
         "pending",
@@ -415,7 +442,7 @@ describe("web mail list", () => {
       [
         "hostile-rule",
         { state: "ignored", failureCode: "static_rule", ruleId: "<b>Rule</b>" },
-        { ...none, result: "not_notified", by: "rule" },
+        { ...none, result: "ignored", by: "rule" },
       ],
       [
         "hostile-owner",
@@ -466,6 +493,7 @@ describe("web mail list", () => {
         state: "synthetic",
         job_failure_code: null,
         job_rule_id: null,
+        job_outcome: null,
         action_state: null,
         action_rule_id: null,
         action_category: null,
@@ -532,7 +560,7 @@ describe("web mail list", () => {
       expect(searched.rows.map((row) => row.outcome?.label)).toEqual(["Sign-in code"]);
       // The MCP read says the same in full and metadata, to `mail:read` alone.
       const outcome = {
-        result: "not_notified",
+        result: "ignored",
         by: "rule",
         rule: "synthetic-sign-in",
         label: "Sign-in code",
@@ -1826,7 +1854,7 @@ describe("web mail list with SMS", () => {
           stated: false,
           expired: true,
         },
-        outcome: expect.objectContaining({ result: "not_notified", reason: "policy_exclusion" }),
+        outcome: expect.objectContaining({ result: "left", reason: "policy_exclusion" }),
         state: null,
       },
       now,

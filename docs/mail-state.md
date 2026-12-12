@@ -14,7 +14,9 @@ INBOX label as the Grok inbox bot's to-do list.
 | `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
-| Routing writes `done` (rule or classifier `ignore`, owner `handled`) | not yet: after the routing configuration moves to D1 |
+| Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
+| Routing writes `done` (rule or classifier `ignore`, owner `handled`) | not yet |
+| `authDomain`, `channel`, sender notes, classifier `ignore` allowed by a note (items 9–12) | not yet |
 | State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
 
 ## Storage
@@ -40,6 +42,13 @@ INSERT INTO mail_state_start(id, start_at) VALUES (1, '2026-12-20T00:00:00.000Z'
 `set_mail_state` needs `mail:read` and `mail:state`; an `sms_` ID also needs `sms:read`,
 checked per ID (mail scopes grant no SMS). Deploy before adding `mail:state` to
 `MAIL_GRANTS` ([agent mail](agent-mail.md#authentication-and-sender-policy)).
+
+Production: on 2026-12-12 at 09:53 UTC an agent added `mail:state` to the owner's
+grant, keeping its other scopes and sender domains (owner, decision card at 09:52 UTC).
+The secret is write-only, so it was rebuilt from `get_profile`; only the owner's
+principal can pass the Access policy of `fumi.takuk.me`, so the grant holds no other
+principal. The Portal server was synced at 09:54 UTC so `set_mail_state` is listed. The
+web page's buttons appear once mail has a state, that is after the start time is set.
 
 ```json
 {

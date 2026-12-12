@@ -108,10 +108,10 @@ describe("bounded shadow CEL routing in workerd", () => {
       ),
     ).rejects.toThrow(RoutingConfigError);
   });
-  it("supports explicit generic review categories and urgency without changing legacy defaults", async () => {
+  it("reads a legacy review rule as notify and supports explicit generic categories and urgency", async () => {
     const legacy = await compileShadowRouter(JSON.stringify(baseConfig), []);
     expect(legacy.evaluate(mail, "live").fallback).toEqual({
-      outcome: "review",
+      outcome: "notify",
       ruleId: "synthetic-review",
     });
     const router = await compileShadowRouter(
@@ -122,17 +122,39 @@ describe("bounded shadow CEL routing in workerd", () => {
       [],
     );
     expect(router.evaluate(mail, "live").fallback).toEqual({
-      outcome: "review",
+      outcome: "notify",
       ruleId: "synthetic-review",
       category: "security",
       urgent: true,
+    });
+  });
+  it("decides leave and notify rules by their own names", async () => {
+    const router = await compileShadowRouter(
+      JSON.stringify({
+        ...baseConfig,
+        rules: [
+          { id: "synthetic-leave", priority: 1, match: "hasAttachments", outcome: "leave" },
+          { id: "synthetic-notify", priority: 2, match: "true", outcome: "notify" },
+        ],
+        fallback: "leave",
+      }),
+      [],
+    );
+    expect(router.evaluate(mail, "live").fallback).toEqual({
+      outcome: "leave",
+      ruleId: "synthetic-leave",
+    });
+    expect(router.evaluate({ ...mail, hasAttachments: false }, "live").fallback).toEqual({
+      outcome: "notify",
+      ruleId: "synthetic-notify",
     });
   });
   it.each([
     { outcome: "ignore", category: "action_required" },
     { outcome: "unresolved", urgent: true },
     { outcome: "ignore", urgent: false },
-  ])("rejects notification category/urgency on non-review rules %#", async (overrides) => {
+    { outcome: "leave", category: "notice" },
+  ])("rejects notification category/urgency on non-notify rules %#", async (overrides) => {
     await expect(
       compileShadowRouter(
         JSON.stringify({ ...baseConfig, rules: [{ ...baseConfig.rules[0], ...overrides }] }),
@@ -174,7 +196,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       [],
     );
     expect(router.evaluate(mail, "live").fallback).toEqual({
-      outcome: "review",
+      outcome: "notify",
       ruleId: "synthetic-subset",
     });
   });
@@ -191,7 +213,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         status: "shadow",
         dispatchAllowed: false,
         candidates: [{ pluginId: manifest.pluginId, manifestVersion: "1.0.0" }],
-        fallback: { outcome: "review", ruleId: "synthetic-review" },
+        fallback: { outcome: "notify", ruleId: "synthetic-review" },
       });
       expect(decision.configurationSha256).toMatch(/^[a-f0-9]{64}$/);
       expect(shadowClaimState(decision, [])).toEqual({
@@ -223,7 +245,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     ];
     const router = await compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []);
     expect(router.evaluate(mail, "live").fallback).toEqual({
-      outcome: "review",
+      outcome: "notify",
       ruleId: "a-first",
     });
   });

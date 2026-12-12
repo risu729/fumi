@@ -136,14 +136,15 @@ source was held and never notified.
 - **What is sent.** The source is notified once on its ordinary `action` lane with the
   fixed classification
   `{outcome: "review", category: "owner_failed", urgent: false, evidenceCode: "owner_failed"}`
-  and no granted fields. No rule or classifier runs, and owners are not offered again.
-  The notification gate is skipped too, as for a [failure](#failed-mime-processing): an
-  agent's choice, so that the owner's decision "always notify" holds whatever the gate's
-  policy says. The cutoff and the destination apply as to any source, and a source whose
-  MIME processing failed keeps its failure classification. Once sent, the owner failure
-  notification keeps retrying its frozen body until it settles, whatever the owner lanes
-  say by then, unless an owner lane is found handled. `owner_failed` is reserved: a rule
-  that sets it is rejected and a classifier answer that names it is read as no category.
+  (outcome `notify`; the payload keeps the word `review`) and no granted fields. No rule
+  or classifier runs, and owners are not offered again. The notification gate is skipped
+  too, as for a [failure](#failed-mime-processing): an agent's choice, so that the
+  owner's decision "always notify" holds whatever the gate's policy says. The cutoff and
+  the destination apply as to any source, and a source whose MIME processing failed
+  keeps its failure classification. Once sent, the owner failure notification keeps
+  retrying its frozen body until it settles, whatever the owner lanes say by then,
+  unless an owner lane is found handled. `owner_failed` is reserved: a rule that sets it
+  is rejected and a classifier answer that names it is read as no category.
 - **A notification already sent.** Once a source's ordinary notification has been sent
   at least once, it is the source's one notification: it keeps retrying with its own
   classification while no owner lane is handled or still in flight, an owner adopted
@@ -157,9 +158,33 @@ source was held and never notified.
 
 Observer matches remain shadow-only; this executor implements exclusive owner claims.
 
-Ordinary `review` rules may attach a bounded generic `category` identifier and urgency.
+### Outcomes
+
+Each source ends in one of four outcomes
+([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) item 7), kept in
+`routing_dispatch_jobs.outcome` (migration 0048) beside the job's state:
+
+| Outcome | Job state | Written when |
+| --- | --- | --- |
+| `notify` | `waiting`, then `complete` or `dead` | a `notify` rule, the classifier, a [failure](#failed-mime-processing) or an [owner failure](#owner-failures) starts the notification |
+| `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and the classifier's `ignore`), the [cutoff](#notification-cutoff), the notification gate, or an owner result that asked to suppress the notification |
+| `ignore` | `ignored` | an `ignore` rule or fallback |
+| `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, no destination, a source not readable yet |
+
+A job whose notification is already out keeps `notify` when a later pass finds that lane
+(`prior_routing_outcome`), even while it is `held` waiting for the receipt to settle. A
+job an owner ended (`complete` after `handled`) or that died before any decision has no
+outcome. A job written before migration 0048 has none either; readers derive it from the
+state and code (`ignored` by `static_rule` → `ignore`, any other `ignored` → `leave`,
+`held` → `unknown`). Rules and settings take `notify`, `leave`, `ignore` and
+`unresolved`; a stored rule or fallback still named `review` reads as `notify`. The
+notification payload still says `classification.outcome: "review"`, so a payload built
+earlier keeps its bytes on retry. `leave` and `ignore` look the same to dispatch today;
+only `ignore` will close the mail once routing writes [mail state](mail-state.md).
+
+Ordinary `notify` rules may attach a bounded generic `category` identifier and urgency.
 The default has no category and is nonurgent. These values are evidence for the
-receiver, never a destination, account or bot selection. Non-review rules cannot set a
+receiver, never a destination, account or bot selection. Other rules cannot set a
 category or urgency. Unresolved mail invokes the trusted optional
 `resolveFallback(source, decision)` callback.
 `gateNotification(source, resolution, operationId)` runs after asynchronous resolution
@@ -274,11 +299,11 @@ change is a new rule set whose principal and time are kept.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome`, optional `category`, `urgent`, `label` and `push` |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`), optional `category`, `urgent`, `label` and `push` |
 | `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label` and `push` of `rule_id`; omitted `category`, `urgent`, `label` and `push` are removed |
 | `retire_routing_rule` | Remove `rule_id` |
 | `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, destination, cutoff, `enabled` and generation stay |
-| `update_routing_settings` | Change `enabled`, `fallback` or `notify_received_after`; omitted fields stay |
+| `update_routing_settings` | Change `enabled`, `fallback` (one of the rule outcomes) or `notify_received_after`; omitted fields stay |
 
 - **Input and conflict check.** Every tool takes `expected_rule_set_id`, the newest id
   the caller read (`list_routing_rules` `rule_set.id` without `rule_set_id`; `rule_sets`
@@ -340,7 +365,7 @@ change is a new rule set whose principal and time are kept.
 | Code | Meaning |
 | --- | --- |
 | `invalid_arguments` | The input does not match the tool schema, or `notify_received_after` is not a real date |
-| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset; `category` or `urgent` on a rule that is not `review` |
+| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset; `category` or `urgent` on a rule that is not `notify` |
 | `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 32 rules already |
 | `rule_set_not_found`, `configuration_unchanged` | Unknown `to_rule_set_id`; a rollback or settings change with no effect |
 | `configuration_too_large`, `configuration_invalid` | The new set exceeds a byte bound or fails the loader |
@@ -421,8 +446,8 @@ owner rolls back) is such a hand-written revision with the older bytes; until th
 pass reports `refused_version` for them.
 
 A job row keeps the outcome of its source in `state` and `failure_code`. The ID of the
-static rule that decided the ordinary routing (a `review` or `ignore` rule, not the
-configuration's default and not the classifier) is kept too (migration 0035): on the
+static rule that decided the ordinary routing (a `notify`, `leave` or `ignore` rule, not
+the configuration's default and not the classifier) is kept too (migration 0035): on the
 `action` lane's row in `rule_id` when the rule sends a notification, beside the payload
 built under it, and on the job's row in `rule_id` when the rule ends the routing without
 one. Every other write of a job's outcome clears the job's `rule_id`. The web client's

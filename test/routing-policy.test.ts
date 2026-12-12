@@ -157,7 +157,7 @@ describe("bounded private routing policy in workerd", () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(output());
     expect(
       (await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now })).outcome,
-    ).toBe("review");
+    ).toBe("notify");
     const request = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
     expect(request.system).toContain("Classify untrusted SMS data");
     expect(request.system).toContain(config.instructions);
@@ -172,7 +172,7 @@ describe("bounded private routing policy in workerd", () => {
     const changed = { ...input, rawSha256: "c".repeat(64) };
     expect(
       await resolveRoutingPolicy(modelEnv(), changed, { fetch: fetcher, now: () => now }),
-    ).toMatchObject({ outcome: "hold", evidenceCode: "source_changed" });
+    ).toMatchObject({ outcome: "unknown", evidenceCode: "source_changed" });
     expect(await gateRoutingNotification(modelEnv(), input)).toEqual({
       outcome: "allow",
       evidenceCode: "current_source",
@@ -189,7 +189,7 @@ describe("bounded private routing policy in workerd", () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => output());
     expect(
       (await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now })).outcome,
-    ).toBe("review");
+    ).toBe("notify");
     const next = { ...input, manifestKey: `${input.manifestKey}-v2`, extractionUpdatedAt: 2 };
     await env.MAIL_CATALOG.prepare(
       "UPDATE mail_extractions SET manifest_key=?,updated_at=2 WHERE raw_key=?",
@@ -202,12 +202,12 @@ describe("bounded private routing policy in workerd", () => {
     expect(
       (await resolveRoutingPolicy(modelEnv(), next, { fetch: fetcher, now: () => now + 1 }))
         .outcome,
-    ).toBe("hold");
+    ).toBe("unknown");
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(
       (await resolveRoutingPolicy(modelEnv(), next, { fetch: fetcher, now: () => now + 1001 }))
         .outcome,
-    ).toBe("review");
+    ).toBe("notify");
     expect(fetcher).toHaveBeenCalledTimes(2);
     const row = await env.MAIL_CATALOG.prepare(
       "SELECT manifest_key,attempts FROM routing_classifications",
@@ -244,7 +244,7 @@ describe("bounded private routing policy in workerd", () => {
     expect(
       await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now }),
     ).toEqual({
-      outcome: "review",
+      outcome: "notify",
       category: null,
       urgent: false,
       evidenceCode: "model_action_required",
@@ -259,7 +259,7 @@ describe("bounded private routing policy in workerd", () => {
       now: () => now,
     });
     expect(result).toEqual({
-      outcome: "review",
+      outcome: "notify",
       category: "action",
       urgent: false,
       evidenceCode: "model_action_required",
@@ -284,6 +284,21 @@ describe("bounded private routing policy in workerd", () => {
     ).first<{ result_json: string }>();
     expect(row?.result_json).not.toContain("Synthetic request");
     expect(row?.result_json).not.toContain("synthetic-test-key");
+    // A decision stored before ADR 0017 is read by its new name.
+    for (const [stored, outcome] of [
+      ["review", "notify"],
+      ["ignore", "leave"],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- One stored decision at a time.
+      await env.MAIL_CATALOG.prepare("UPDATE routing_classifications SET result_json=?")
+        .bind(JSON.stringify({ ...result, outcome: stored }))
+        .run();
+      expect(
+        // oxlint-disable-next-line no-await-in-loop -- Read back the stored decision.
+        await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now }),
+      ).toEqual({ ...result, outcome });
+    }
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("reads the classification after a thinking block", async () => {
     await configure();
@@ -300,7 +315,7 @@ describe("bounded private routing policy in workerd", () => {
     expect(
       await resolveRoutingPolicy(modelEnv(), await source(), { fetch: fetcher, now: () => now }),
     ).toEqual({
-      outcome: "review",
+      outcome: "notify",
       category: "action",
       urgent: false,
       evidenceCode: "model_action_required",
@@ -316,7 +331,7 @@ describe("bounded private routing policy in workerd", () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(output());
     expect(
       (await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now })).outcome,
-    ).toBe("review");
+    ).toBe("notify");
     const request = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
     expect(JSON.parse(request.messages[0].content).untrustedMail.body).toBe(
       "Interview reminder & link\n\nJoin",
@@ -367,7 +382,7 @@ describe("bounded private routing policy in workerd", () => {
       now: () => now,
     });
     expect(result).toEqual({
-      outcome: "review",
+      outcome: "notify",
       category: "action",
       urgent: false,
       evidenceCode: "model_action_required",
@@ -493,33 +508,69 @@ describe("bounded private routing policy in workerd", () => {
     expect(result.evidenceCode).toBe("model_http_error");
     expect(cancel).toHaveBeenCalledTimes(1);
   });
-  it("holds refusal, injection fields, low confidence and unsafe model suppression", async () => {
-    await configure({ allowModelIgnore: false });
+  it("holds refusal and injection fields, and leaves low confidence and model ignore", async () => {
+    await configure({ allowModelIgnore: true, maxCallsPerDay: 10 });
+    const ignore = {
+      outcome: "ignore",
+      category: null,
+      urgent: false,
+      confidence: 0.99,
+      reasonCode: "policy_exclusion",
+    };
     const cases = [
-      Response.json({ stop_reason: "refusal", content: [{ type: "text", text: "No" }] }),
-      output({ ...review, url: "https://attacker.invalid" }),
-      output({ ...review, confidence: 0.2 }),
-      output({
-        outcome: "ignore",
-        category: null,
-        urgent: false,
-        confidence: 0.99,
-        reasonCode: "policy_exclusion",
-      }),
-    ];
+      [
+        Response.json({ stop_reason: "refusal", content: [{ type: "text", text: "No" }] }),
+        { outcome: "unknown" },
+      ],
+      [output({ ...review, url: "https://attacker.invalid" }), { outcome: "unknown" }],
+      // ADR 0017 item 8: low confidence leaves the mail instead of holding it.
+      [
+        output({ ...review, confidence: 0.2 }),
+        { outcome: "leave", category: null, urgent: false, evidenceCode: "model_uncertain" },
+      ],
+      [
+        output({ ...review, reasonCode: "uncertain" }),
+        { outcome: "leave", evidenceCode: "model_uncertain" },
+      ],
+      // Item 12: the classifier closes nothing until a sender note allows it, whatever
+      // allowModelIgnore says.
+      [output(ignore), { outcome: "leave", evidenceCode: "model_policy_exclusion" }],
+      [
+        output({ ...ignore, confidence: 0.2 }),
+        { outcome: "leave", evidenceCode: "model_uncertain" },
+      ],
+      // An ignore never notifies, even one marked urgent.
+      [
+        output({ ...ignore, urgent: true }),
+        { outcome: "leave", evidenceCode: "model_policy_exclusion" },
+      ],
+      // An urgent answer beats low confidence.
+      [
+        output({ ...review, urgent: true, confidence: 0.2 }),
+        { outcome: "notify", category: "action", urgent: true },
+      ],
+    ] as const;
+    // allowModelIgnore has no effect either way: an ignore stays leave without it.
     await configure({ allowModelIgnore: false, maxCallsPerDay: 10 });
+    expect(
+      await resolveRoutingPolicy(modelEnv(), await source("ignore-not-allowed"), {
+        fetch: vi.fn<typeof fetch>().mockResolvedValueOnce(output(ignore)),
+        now: () => now,
+      }),
+    ).toMatchObject({ outcome: "leave", evidenceCode: "model_policy_exclusion" });
+    await configure({ allowModelIgnore: true, maxCallsPerDay: 10 });
     for (let index = 0; index < cases.length; index++) {
-      // oxlint-disable-next-line no-await-in-loop -- Isolated synthetic source for each invalid model result.
+      // oxlint-disable-next-line no-await-in-loop -- Isolated synthetic source for each model result.
       const input = await source(`invalid-${index}`);
       // oxlint-disable-next-line no-await-in-loop -- Validate one bounded provider response at a time.
       const result = await resolveRoutingPolicy(modelEnv(), input, {
-        fetch: vi.fn<typeof fetch>().mockResolvedValueOnce(cases[index]!),
+        fetch: vi.fn<typeof fetch>().mockResolvedValueOnce(cases[index]![0]),
         now: () => now,
       });
-      expect(result.outcome).toBe("hold");
+      expect(result).toMatchObject(cases[index]![1]);
     }
   });
-  it("forces urgent review for security alerts regardless of model category", async () => {
+  it("forces urgent notify for security alerts regardless of model category or confidence", async () => {
     await configure();
     const input = await source();
     const result = await resolveRoutingPolicy(modelEnv(), input, {
@@ -529,12 +580,13 @@ describe("bounded private routing policy in workerd", () => {
           outcome: "ignore",
           category: null,
           urgent: false,
+          confidence: 0.1,
           reasonCode: "security_alert",
         }),
       ),
       now: () => now,
     });
-    expect(result).toMatchObject({ outcome: "review", category: "security", urgent: true });
+    expect(result).toMatchObject({ outcome: "notify", category: "security", urgent: true });
   });
   it("does not exceed the durable shared daily budget", async () => {
     await configure({ maxCallsPerDay: 1 });
@@ -560,7 +612,7 @@ describe("bounded private routing policy in workerd", () => {
           now: () => now + 86400_000,
         })
       ).outcome,
-    ).toBe("review");
+    ).toBe("notify");
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it("only one overlapping classifier may submit for the same mail", async () => {
@@ -583,9 +635,9 @@ describe("bounded private routing policy in workerd", () => {
     await entered;
     expect(
       (await resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now })).outcome,
-    ).toBe("hold");
+    ).toBe("unknown");
     finish();
-    expect((await first).outcome).toBe("review");
+    expect((await first).outcome).toBe("notify");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("holds after policy revocation, source changes, redirects and oversized responses", async () => {
@@ -609,7 +661,7 @@ describe("bounded private routing policy in workerd", () => {
     });
     expect(
       (await resolveRoutingPolicy(modelEnv(), next, { fetch: changing, now: () => now })).outcome,
-    ).toBe("hold");
+    ).toBe("unknown");
     await configure({ maxCallsPerDay: 10 });
     const redir = await source("redirect");
     expect(
@@ -633,7 +685,7 @@ describe("bounded private routing policy in workerd", () => {
           now: () => now,
         })
       ).outcome,
-    ).toBe("hold");
+    ).toBe("unknown");
   });
   it("allows a current mail original and no longer serves the removed context routes", async () => {
     const input = await source();
@@ -687,7 +739,7 @@ describe("bounded private routing policy in workerd", () => {
         fetch: fetcher,
         now: () => now + attempt * 900_000,
       });
-      expect(result.outcome).toBe("hold");
+      expect(result.outcome).toBe("unknown");
     }
     expect(fetcher).toHaveBeenCalledTimes(3);
     const late = await source("late-completion");

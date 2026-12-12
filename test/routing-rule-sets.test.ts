@@ -25,7 +25,7 @@ const baseConfig = {
   schemaVersion: 1,
   adoptions: [],
   rules: [
-    { id: "synthetic-alpha", priority: 10, match: 'subject.contains("alpha")', outcome: "review" },
+    { id: "synthetic-alpha", priority: 10, match: 'subject.contains("alpha")', outcome: "notify" },
     { id: "synthetic-beta", priority: 20, match: 'subject.contains("beta")', outcome: "ignore" },
   ],
   fallback: "unresolved",
@@ -34,7 +34,7 @@ const secretRule = {
   id: "synthetic-secret",
   priority: 30,
   match: `from == "${SECRET}"`,
-  outcome: "review",
+  outcome: "notify",
   category: "notice",
   urgent: true,
 };
@@ -894,7 +894,7 @@ describe("live rule set change validation", () => {
         call("update_routing_rule", {
           expected_rule_set_id: 3,
           rule_id: "synthetic-alpha",
-          rule: { priority: 10, match: 'subject.contains("alpha")', outcome: "review" },
+          rule: { priority: 10, match: 'subject.contains("alpha")', outcome: "notify" },
         }),
       ),
     ).toMatchObject({ code: "rule_unchanged", path: "rule" });
@@ -903,11 +903,46 @@ describe("live rule set change validation", () => {
         call("update_routing_rule", {
           expected_rule_set_id: 3,
           rule_id: "synthetic-alpha",
-          rule: { id: "synthetic-renamed", priority: 1, match: "true", outcome: "review" },
+          rule: { id: "synthetic-renamed", priority: 1, match: "true", outcome: "notify" },
         }),
       ),
     ).toMatchObject({ code: "invalid_arguments", path: "rule" });
     expect(await setCount()).toBe(1);
+  });
+
+  it("reads a stored review rule and fallback as notify, and rewrites the rule's name on update", async () => {
+    await seed({
+      ...baseConfig,
+      rules: [{ ...baseConfig.rules[0], outcome: "review" }, baseConfig.rules[1]],
+      fallback: "review",
+    });
+    const listed = await listRoutingRules(env);
+    expect(listed.rule_set.rules[0]).toMatchObject({ id: "synthetic-alpha", outcome: "notify" });
+    expect(listed.rule_set.fallback).toBe("notify");
+    // The same fields under the new name are a change: the stored name is rewritten.
+    await call("update_routing_rule", {
+      expected_rule_set_id: 3,
+      rule_id: "synthetic-alpha",
+      rule: { priority: 10, match: 'subject.contains("alpha")', outcome: "notify" },
+    });
+    expect((await newest()).rules[0]).toMatchObject({ id: "synthetic-alpha", outcome: "notify" });
+    // Tool inputs take only the new names.
+    expect(
+      await rejected(
+        call("update_routing_rule", {
+          expected_rule_set_id: 4,
+          rule_id: "synthetic-alpha",
+          rule: { priority: 10, match: 'subject.contains("alpha")', outcome: "review" },
+        }),
+      ),
+    ).toMatchObject({ code: "invalid_arguments" });
+    expect(
+      await rejected(
+        call("update_routing_settings", { expected_rule_set_id: 4, fallback: "review" }),
+      ),
+    ).toMatchObject({ code: "invalid_arguments" });
+    await call("update_routing_settings", { expected_rule_set_id: 4, fallback: "leave" });
+    expect((await listRoutingRules(env)).rule_set.fallback).toBe("leave");
   });
 
   it("enforces the 32-rule cap and accepts a proposal after a retirement", async () => {
@@ -917,7 +952,7 @@ describe("live rule set change validation", () => {
         id: `synthetic-${index}`,
         priority: index,
         match: `subject.contains("${index}")`,
-        outcome: "review",
+        outcome: "notify",
       })),
     });
     expect(
@@ -933,7 +968,7 @@ describe("live rule set change validation", () => {
 describe("live rule set change concurrency", () => {
   it("rejects a stale expected id and writes nothing", async () => {
     await seed();
-    await call("update_routing_settings", { expected_rule_set_id: 3, fallback: "review" });
+    await call("update_routing_settings", { expected_rule_set_id: 3, fallback: "notify" });
     expect(
       await rejected(call("propose_routing_rule", { expected_rule_set_id: 3, rule: secretRule })),
     ).toEqual(
@@ -976,7 +1011,7 @@ describe("live rule set change concurrency", () => {
       changeRuleSet(
         racing,
         operator,
-        { operation: "settings", expectedRuleSetId: 3, fallback: "review" } as never,
+        { operation: "settings", expectedRuleSetId: 3, fallback: "notify" } as never,
         now,
       ),
       changeRuleSet(

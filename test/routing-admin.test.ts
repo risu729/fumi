@@ -204,13 +204,13 @@ describe("authenticated routing controls", () => {
     };
     const runtime = routingRuntime(env);
     expect(await runtime.resolveFallback!(source, {} as never)).toMatchObject({
-      outcome: "hold",
+      outcome: "unknown",
       evidenceCode: "policy_not_configured",
     });
     expect(
       await runtime.gateNotification!(
         source,
-        { outcome: "review", category: null, urgent: false, evidenceCode: "synthetic" },
+        { outcome: "notify", category: null, urgent: false, evidenceCode: "synthetic" },
         "operation",
       ),
     ).toEqual({ outcome: "hold", evidenceCode: "source_changed" });

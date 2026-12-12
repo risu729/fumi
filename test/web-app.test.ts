@@ -374,9 +374,9 @@ describe("web client", () => {
     for (const [id, word, tone, reason] of [
       ["plain", "Notified", "text-accent", "security"],
       ["outcome-0", "Handled by", "text-accent", "synthetic-owner"],
-      ["outcome-1", "Held", "text-warn", "body not supported"],
+      ["outcome-1", "Undecided", "text-warn", "body not supported"],
       // A rule whose ID was not kept.
-      ["outcome-2", "Not notified", "text-muted", "Rule"],
+      ["outcome-2", "Ignored", "text-muted", "Rule"],
       ["outcome-3", "Not notified", "text-muted", "policy exclusion"],
       ["outcome-4", "Pending", "text-muted", "notification pending"],
       ["outcome-5", "Failed", "text-bad", null],
@@ -406,8 +406,9 @@ describe("web client", () => {
     const icons = {
       Notified: "bell",
       "Not notified": "bell-off",
+      Ignored: "eye-off",
       "Handled by": "user-check",
-      Held: "circle-pause",
+      Undecided: "circle-pause",
       Pending: "clock",
       Failed: "triangle-alert",
     };

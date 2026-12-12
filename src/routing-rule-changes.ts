@@ -1,4 +1,4 @@
-import { isValidRoutingRuleMatch, type RoutingRule } from "./routing.ts";
+import { isValidRoutingRuleMatch, outcomeName, type RoutingRule } from "./routing.ts";
 
 /**
  * The rule checks and error codes shared by the live rule set writer
@@ -50,7 +50,7 @@ export function normalized(rule: RoutingRule): RoutingRule {
 }
 
 export function checkRule(rule: RoutingRule) {
-  if (rule.outcome !== "review") {
+  if (outcomeName(rule.outcome) !== "notify") {
     if (rule.category !== undefined)
       throw new RuleChangeError("rule_category_not_allowed", "rule.category");
     if (rule.urgent !== undefined)
