@@ -166,11 +166,12 @@ an escape sequence that another escape sequence immediately follows. Some Japane
 senders switch to ASCII and straight back to JIS X 0208 between two runs of kanji
 (`ESC ( B ESC $ B`), which Python's `iso2022_jp` codec, iconv and mail clients read
 without a gap. For a body text or HTML part whose declared charset postal-mime reads as
-ISO-2022-JP, `isInlineTextNode` drops the first escape of each such pair from the
-decoded bytes before postal-mime turns them into a string (`src/iso-2022-jp.ts`). The
-dropped escape selects a set that no character uses, so every character keeps its set.
-Headers, parts without a declared charset and text parts kept as bytes are not changed:
-an encoded word that hits the rule is decoded again word by word by postal-mime, and
+ISO-2022-JP, a wrapper of `isInlineTextNode` drops the first escape of each such pair
+from the decoded bytes before postal-mime turns them into a string (`readEscapePairs` in
+`src/iso-2022-jp.ts`). The dropped escape selects a set that no character uses, so every
+character keeps its set. The owner offer at ingress parses with the same wrapper, so it
+offers the same text. Headers, parts without a declared charset and text parts kept as
+bytes are not changed: an encoded word with such a pair inside still reads U+FFFD, and
 kept parts are stored as sent. `mime-v1` is unchanged, so mail extracted earlier keeps
 its U+FFFD until it is extracted again.
 

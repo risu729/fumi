@@ -493,7 +493,7 @@ is Android and verification codes arrive by Web Push.
       PDFs drawn in the page by PDF.js, owner, 2026-12-11 15:16 UTC), hit targets of at
       least 44 px, and the mail frame's background following the app's light or dark
       scheme (owner, 2026-12-11 15:10 UTC). Server functions require the headers ADR
-      0013 lists. One PR per part; done so far: the live mail list with the verification
+      0013 lists. One PR per part, all done: the live mail list with the verification
       code and its copy button on each row
       ([web client: mail list](web-client.md#mail-list)), and the mail page with the
       body as text and the attachments' names

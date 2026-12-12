@@ -1,7 +1,7 @@
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
 import { archiveCandidate, validArchiveTime } from "./archive-key.ts";
-import { dropEmptyEscapes, isIso2022Jp } from "./iso-2022-jp.ts";
+import { readEscapePairs } from "./iso-2022-jp.ts";
 
 export const MIME_EXTRACTOR_VERSION = "mime-v1";
 export const MIME_LIMITS = {
@@ -328,9 +328,6 @@ function boundedTextParser(
       return false;
     }
     textBytes += size;
-    // postal-mime decodes the part right after this answer, from node.content.
-    if (node.content && isIso2022Jp(node.contentType.parsed.params["charset"]))
-      node.content = dropEmptyEscapes(node.content);
     return true;
   };
   sorting.collectAttachment = function (node, content, ...rest) {
@@ -347,6 +344,8 @@ function boundedTextParser(
       textParts.set(attachment, typeof charset === "string" ? charset : null);
     }
   };
+  // After the budget, so that parts kept as bytes stay as sent.
+  readEscapePairs(parser);
   return { parser, textParts };
 }
 
