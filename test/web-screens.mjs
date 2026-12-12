@@ -1673,7 +1673,8 @@ async function visit(size, colorScheme) {
     "",
     undefined,
     {
-      html: `<!DOCTYPE html><html><body><table width="100%"><tr><td width="1000" align="center">
+      // Queries that say nothing of a phone layout leave it a 600 px layout.
+      html: `<!DOCTYPE html><html><head><style>@media screen { p { margin: 0 0 8px } } @media (prefers-color-scheme: dark) { p { color: #ddd } }</style></head><body><table width="100%"><tr><td width="1000" align="center">
 <table width="100%"><tr><td width="600"><p id="plain">Your request has been completed. Thank you for using the service.</p>
 <img src="${dot}" width="600" height="60" alt="Banner"></td></tr></table></td></tr></table></body></html>`,
     },
@@ -1720,24 +1721,50 @@ async function visit(size, colorScheme) {
     undefined,
     {
       html: `<!DOCTYPE html><html><head><style>@media (max-width: 620px) { table.column { width: 100% !important } }</style></head><body>
-<table class="column" width="600"><tr><td><p id="reflowed">This column reflows on a phone, as its media query says.</p></td></tr></table>
-<table width="100%" style="max-width:600px"><tr><td width="600">Capped</td></tr></table>
-<div style="display:none;width:640px">Hidden</div></body></html>`,
+<table class="column" width="600"><tr><td><p>This column reflows on a phone, as its media query says.</p></td></tr></table></body></html>`,
     },
   ]);
-  await page.goto(`${access.origin}/m/mail_${responsiveId}`);
-  await page.frameLocator("iframe").getByText("This column reflows").waitFor();
-  await page.waitForFunction(() => document.querySelector("iframe")?.hasAttribute("data-ready"));
-  await page.waitForTimeout(300);
-  const responsive = await page.locator("iframe").evaluate((frame) => {
-    const root = frame.contentDocument.documentElement;
-    return { zoom: Number(root.style.zoom || 1), layout: root.style.minWidth };
-  });
-  assert.deepEqual(responsive, { zoom: 1, layout: "" }, name);
-  await catalog.batch([
-    catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(responsiveKey),
-    catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(responsiveKey),
+  // Without a media query: a 600 px cell in a table capped at 600 px, a hidden 640 px
+  // block, and a 700 px image (fitted to its box by the frame's style).
+  const cappedId = `synthetic-capped-${name}`;
+  const cappedKey = await insertMail(cappedId, start - 404 * 86_400_000, [
+    "Sample Notices",
+    "notice@example.invalid",
+    "Capped column",
+    "",
+    undefined,
+    {
+      html: `<!DOCTYPE html><html><body>
+<table width="100%" style="max-width:600px"><tr><td width="600">This column is capped and reflows.</td></tr></table>
+<div style="display:none;width:640px">Hidden</div><img src="${dot}" width="700" height="1" alt=""></body></html>`,
+    },
   ]);
+  const reflowed = async (id, text) => {
+    await page.goto(`${access.origin}/m/mail_${id}`);
+    await page.frameLocator("iframe").getByText(text).waitFor();
+    await page.waitForFunction(() => document.querySelector("iframe")?.hasAttribute("data-ready"));
+    await page.waitForTimeout(300);
+    return page.locator("iframe").evaluate((frame) => {
+      const root = frame.contentDocument.documentElement;
+      return { zoom: Number(root.style.zoom || 1), layout: root.style.minWidth };
+    });
+  };
+  assert.deepEqual(
+    await reflowed(responsiveId, "This column reflows"),
+    { zoom: 1, layout: "" },
+    name,
+  );
+  assert.deepEqual(
+    await reflowed(cappedId, "This column is capped"),
+    { zoom: 1, layout: "" },
+    name,
+  );
+  await catalog.batch(
+    [responsiveKey, cappedKey].flatMap((key) => [
+      catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(key),
+      catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(key),
+    ]),
+  );
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 

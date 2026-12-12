@@ -55,7 +55,7 @@ const DESIGN_MAX = 800;
 /** A width given in px: `600`, `600px`. */
 const PIXELS = /^\s*(\d+(?:\.\d+)?)(?:px)?\s*$/i;
 
-/** Whether a style sheet of the mail has a media query that the frame matches now. */
+/** Whether a style sheet of the mail has a query on the width that the frame matches now. */
 function respondsToFrame(document: Document): boolean {
   const view = document.defaultView;
   if (!view) return false;
@@ -63,7 +63,13 @@ function respondsToFrame(document: Document): boolean {
     for (const rule of rules) {
       // Rules of the frame's realm: no `instanceof` here.
       const media = (rule as CSSMediaRule).media as MediaList | undefined;
-      if (media && view.matchMedia(media.mediaText).matches) return true;
+      // Only a query on the width: `screen`, a dark scheme or a pixel ratio says
+      // nothing of a phone layout.
+      if (media)
+        for (let index = 0; index < media.length; index++) {
+          const query = media.item(index) ?? "";
+          if (/width/i.test(query) && view.matchMedia(query).matches) return true;
+        }
       const nested = (rule as CSSGroupingRule).cssRules as CSSRuleList | undefined;
       if (nested && matches(nested)) return true;
     }
@@ -83,21 +89,28 @@ function respondsToFrame(document: Document): boolean {
  * The width the mail was laid out for, in CSS px: the widest fixed width up to 800 px
  * that a shown table, cell or block names, as a `width` attribute or a `width` in px in
  * its own `style`, or 0 when none does. Mail written to reflow has none: one with a
- * media query that the frame matches (its phone layout), and a width that its own
- * style makes fluid (`width: 100%`, `auto`) or that it or a box around it caps with
- * `max-width` does not count. Images do not count either (the frame's style already
+ * query on the width that the frame matches (its phone layout), and a width that its
+ * own style makes fluid (`width: 100%`, `auto`), or that it or a box around it caps
+ * with a `max-width` no wider (or in %), does not count. Images do not count either (the frame's style already
  * fits each to its box), and wider than 800 px is taken for a page-wide box.
  */
 export function designWidth(document: Document): number {
   const view = document.defaultView;
   if (!view || respondsToFrame(document)) return 0;
-  const capped = new Map<Element, boolean>();
-  const inCap = (element: Element | null): boolean => {
-    if (!element || element === document.body) return false;
-    let known = capped.get(element);
+  // The narrowest cap on the element and the boxes around it, in px (a cap in % counts
+  // as 0: it follows the frame), or Infinity without one.
+  const caps = new Map<Element, number>();
+  const cap = (element: Element | null): number => {
+    if (!element || element === document.body) return Infinity;
+    let known = caps.get(element);
     if (known === undefined) {
-      known = view.getComputedStyle(element).maxWidth !== "none" || inCap(element.parentElement);
-      capped.set(element, known);
+      const value = view.getComputedStyle(element).maxWidth;
+      const pixels = value === "none" ? null : PIXELS.exec(value);
+      known = Math.min(
+        value === "none" ? Infinity : pixels ? Number(pixels[1]) : 0,
+        cap(element.parentElement),
+      );
+      caps.set(element, known);
     }
     return known;
   };
@@ -110,7 +123,7 @@ export function designWidth(document: Document): number {
     if (!pixels) continue;
     const width = Number(pixels[1]);
     if (width <= widest || width > DESIGN_MAX) continue;
-    if (element.getClientRects().length === 0 || inCap(element)) continue;
+    if (element.getClientRects().length === 0 || cap(element) <= width) continue;
     widest = width;
   }
   return Math.ceil(widest);
@@ -133,6 +146,7 @@ function clear(element: HTMLElement, property: string): void {
  * Scales the document down (CSS `zoom` on its root) so that it is no wider than the
  * frame, `width` px (the frame element's own width: a scroll bar the frame shows while
  * it is still short does not count), and returns the scale: 1 when it fits as written.
+ * Mail written for a fixed width (`designWidth`) is laid out at that width first.
  * What scaling cannot bring in, because it grows with the frame (a box of `width: 100%`
  * with padding beside it), is cut off at the frame's edge, and the scale fits only what
  * does not grow; when nothing else would stick out, the mail is left unscaled. It

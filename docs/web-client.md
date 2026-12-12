@@ -1004,9 +1004,10 @@ the page's own HTML.
   mail that fumi had squeezed to the phone's width): the widest `width` up to 800 px
   that a shown table, cell, `div` or `center` names in its attribute or in px in its
   own `style` sets the root's `min-width` when the frame is narrower. Mail written to
-  reflow is left as it is: one with a media query that the frame matches (its phone
-  layout), and a width that the element's own style makes fluid (`100%`, `auto`) or
-  that it or a box around it caps with `max-width`, does not count. Images do not count
+  reflow is left as it is: one with a media query on the width that the frame matches
+  (its phone layout; `screen` or a dark scheme says nothing of that), and a width that
+  the element's own style makes fluid (`100%`, `auto`), or that it or a box around it
+  caps with a `max-width` no wider (or in %), does not count. Images do not count
   (the frame's style fits each to its box), and a width over 800 px is taken for a
   page-wide box. Text is shown as Gmail shows it where the mail does not set it: in
   Arial, Helvetica or the system's sans-serif rather than the browser's default serif
