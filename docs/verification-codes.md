@@ -165,36 +165,40 @@ anyway, and readers apply the time themselves.
 
 ## Push
 
-A new live mail whose code or sign-in link the web client's list shows is pushed to the
-owner's devices ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items
-14 and 15, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 4
-and 5; [web client: notifications](web-client.md#notifications)). `src/mail-push.ts`,
-D1 `mail_pushes` (migration `0046`).
+A new live mail is pushed to the owner's devices when a routing rule asks for it: since
+2026-12-12 (owner, 11:10–11:20 UTC) the code and sign-in-link push is the live
+push-only rule `code-or-sign-in-link` (`hasCode || hasSignInLink`, rule set 11, added
+12:48 UTC), not fixed code
+([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16 as
+amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 4 and 5;
+[web client: notifications](web-client.md#notifications)). `src/mail-push.ts`, D1
+`mail_pushes` (migration `0046`). Without such a rule nothing pushes.
 
 - **When.** The Workflow steps `push-mail-v1-<round>` run once `extract-preview-v1`
-  and `sign-in-link-v1` have ended, beside `dispatch-routing-v1`. A mail is pushed when
-  it is a live (`email_routing`) original that may notify, it was received at most 10
-  minutes before the step, and it has a code that has not expired or a sign-in link of
-  the list's strict reading that has not expired
-  ([sign-in links](sign-in-links.md#in-the-web-client)). A mail with both pushes its
-  code. SMS do not push: the phone shows them already.
+  and `sign-in-link-v1` have ended, beside `dispatch-routing-v1`. A mail can push when
+  it is a live (`email_routing`) original that may notify and it was received at most
+  10 minutes before the step. The step sets `hasCode` (a code that has not expired) and
+  `hasSignInLink` (a sign-in link of the list's strict reading that has not expired,
+  [sign-in links](sign-in-links.md#in-the-web-client)) for push-only rules. A mail with
+  both pushes its code. SMS do not push: the phone shows them already.
 - **Routing.** The step reads the owner lanes routing has written and evaluates the
   current rule set for the mail itself, in routing's order: an owner lane that answered
   `handled` (or `accepted`; under any configuration, at ingress too) stops the push; an
   exclusive owner of the mail that has not answered yet (no lane, or `ready`,
   `sending`, `retry`, `uncertain` or `revoked`, which routing offers again) makes the
   step wait (3, 5, 10, 15 and 30 seconds) and ask again, and after the last wait the
-  mail is pushed anyway; so does an offer still in flight to an owner the configuration
-  no longer names; an owner that answered `not_applicable` passes the mail on; an owner
-  that failed (`rejected` or `dead`, a candidate or not) is notified instead of the
-  rule, so the mail pushes; then a rule with outcome `ignore` stops the push, and any
-  other rule, `unresolved` included, lets it through. The classifier is never consulted
-  or waited for, and an `ignore` by the classifier does not stop a push. Dispatch
-  switched off, or a configuration that cannot be read, pushes. Push never changes the
-  mail's state. The step starts only once the sign-in-link step has ended, so a link
-  step that keeps failing (up to about two and a half minutes of retries) delays the
-  push of a code too, and nothing else in the Workflow waits for the push until its
-  end.
+  rules decide as if no owner held it; so does an offer still in flight to an owner the
+  configuration no longer names; an owner that answered `not_applicable` passes the
+  mail on; an owner that failed (`rejected` or `dead`, a candidate or not) is notified
+  instead of the rule, so only a matching push-only rule pushes, whatever the deciding
+  rule says. Otherwise the deciding rule's `push`, or a matching push-only rule unless
+  `ignore` without `push` decided the mail, pushes. The classifier is never consulted or
+  waited for. Dispatch switched off routes nothing, so no owner holds the mail and the
+  rules still decide; a configuration or authenticated domain that cannot be read
+  pushes nothing. Push never changes the mail's state. The step starts only once the
+  sign-in-link step has ended, so a link step that keeps failing (up to about two and a
+  half minutes of retries) delays the push of a code too, and nothing else in the
+  Workflow waits for the push until its end.
 - **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code`,
   `sign_in_link` or `rule`, `created_at`) before sending, so a retry,
   a later round or a new processing attempt never pushes it again; then it records how
@@ -208,15 +212,14 @@ D1 `mail_pushes` (migration `0046`).
 - **Rules with `push`.** A rule with `push: true`
   ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)) pushes the new mail
   it decides, with any outcome, `ignore` included, under the same steps, owner order,
-  10-minute window and once-per-mail record (`reason` `rule`). An owner that handled the
-  mail, or failed (so routing notifies the failure, not the rule), stops it, and so does
-  dispatch switched off: no rule decides then. The text carries the code or link when
-  the mail has one, with its lifetime as below; otherwise the subject (whitespace
-  collapsed, control, direction and invisible characters removed, at most 120
-  characters, `(no subject)` when empty), kept by the push service for an hour. The
-  message key then hashes the Message-ID, `subject` and the subject. A mail with no code
-  or link reads the configuration only when the newest rule set has a rule with
-  `push`.
+  10-minute window and once-per-mail record (`reason` `rule`, or `code` / `sign_in_link`
+  when the mail has one). An owner that handled the mail, or failed (so routing notifies
+  the failure, not the rule), stops it. The text carries the code or link when the mail
+  has one, with its lifetime as below; otherwise the subject (whitespace collapsed,
+  control, direction and invisible characters removed, at most 120 characters,
+  `(no subject)` when empty), kept by the push service for an hour. The message key then
+  hashes the Message-ID, `subject` and the subject. The step reads the configuration
+  only when the newest rule set has a rule with `push`.
 - **Push-only rules.** A rule with `push: true` and no outcome pushes the mail it
   matches without deciding its outcome, unless `ignore` without `push` decided it (a
   rule's or the fallback's)
@@ -224,9 +227,8 @@ D1 `mail_pushes` (migration `0046`).
   `hasCode` (the mail has an unexpired code, as the list shows it) and `hasSignInLink`
   (the mail has the sign-in link the list shows), which the push step sets from what it
   loaded. The owner decided on 2026-12-12 at 11:10–11:20 UTC that codes and links push
-  through such a rule rather than the fixed push above (ADR 0017 item 15 as amended);
-  until the live rule `hasCode || hasSignInLink` is stored and the fixed push removed,
-  both apply, and the once-per-mail record keeps them to one push.
+  through such a rule rather than fixed code (ADR 0017 item 15 as amended);
+  the live rule `code-or-sign-in-link` (`hasCode || hasSignInLink`) is that rule.
 - **No classifier push.** The classifier's `security_alert` does not push: it is
   always `notify` and urgent, so the Grok bot already warns the owner (owner,
   2026-12-12 11:10 UTC, amending ADR 0017 item 16).

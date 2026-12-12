@@ -1322,8 +1322,9 @@ same members ([agent mail: conversation](agent-mail.md#conversation)).
 ## Notifications
 
 Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser,
-sending one test notification, and pushing a new mail's verification code or sign-in
-link ([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
+sending one test notification, and pushing a new mail a routing rule asks for, such as
+the owner's push-only rule for verification codes and sign-in links
+([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
 
 - **Scope.** The server functions (state, store a subscription, check it, send the test)
   need `mail:read`, because notifications will carry mail content. A principal without

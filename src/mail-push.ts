@@ -110,8 +110,8 @@ function clip(value: string, characters: number): string {
 
 interface Gate {
   status: "push" | "owner_handled" | "ignore_rule" | "owner_pending";
-  /** The rule routing applies sets `push: true` (ADR 0017 item 16). With
-   * `owner_pending`, it holds once no owner handles the mail. */
+  /** The deciding rule or a push-only rule asks for a push (ADR 0017 items 15, 16):
+   * nothing else pushes. With `owner_pending`, it holds once no owner handles the mail. */
   rulePush: boolean;
 }
 
@@ -158,10 +158,10 @@ async function routingGate(
   try {
     config = await load();
   } catch {
-    // No configuration can be read: routing cannot decide either, so the mail pushes.
+    // No configuration can be read: no rule says to push.
     return { status: "push", rulePush: false };
   }
-  if (!config?.artifact.enabled) return { status: "push", rulePush: false };
+  if (!config) return { status: "push", rulePush: false };
   let metadata;
   try {
     // A rule that names authDomain needs it, read as routing reads it (ADR 0017 item 9).
@@ -171,8 +171,8 @@ async function routingGate(
       config.router.readsAuthDomain ? env : undefined,
     );
   } catch (error) {
-    // The original cannot be read: routing holds the mail too, so it pushes. Any other
-    // error fails the step, which is retried, as before.
+    // The original cannot be read: routing holds the mail too, and no rule can be read
+    // for it. Any other error fails the step, which is retried, as before.
     if (!(error instanceof AuthDomainUnavailableError)) throw error;
     return { status: "push", rulePush: false };
   }
@@ -180,6 +180,10 @@ async function routingGate(
   const decision = config.router.evaluate({ ...metadata, ...pushInputs }, "live");
   if (decision.status !== "shadow") return { status: "push", rulePush: false };
   const rulePush = decision.fallback.push === true;
+  // Dispatch switched off routes nothing, so no owner holds the mail; the rules still say
+  // what pushes.
+  if (!config.artifact.enabled)
+    return { status: decision.fallback.outcome === "ignore" ? "ignore_rule" : "push", rulePush };
   for (const candidate of decision.candidates) {
     if (candidate.mode !== "exclusive") continue;
     const state = lanes.find((lane) => lane.lane === `owner:${candidate.pluginId}`)?.state;
@@ -193,18 +197,21 @@ async function routingGate(
     if (state === "not_applicable") continue;
     if (state === undefined || PENDING_LANE.has(state))
       return { status: "owner_pending", rulePush };
-    // rejected or dead: routing notifies the owner's failure, not the rule.
-    return { status: "push", rulePush: false };
+    // rejected or dead: routing notifies the owner's failure instead of the rule, so only
+    // a push-only rule, which needs no deciding rule, still pushes.
+    return { status: "push", rulePush: decision.pushOnlyMatched === true };
   }
   // A failed lane of any owner, a candidate or not, is notified as that owner's failure.
-  if (lanes.some((lane) => FAILED_LANE.has(lane.state))) return { status: "push", rulePush: false };
+  if (lanes.some((lane) => FAILED_LANE.has(lane.state)))
+    return { status: "push", rulePush: decision.pushOnlyMatched === true };
   return { status: decision.fallback.outcome === "ignore" ? "ignore_rule" : "push", rulePush };
 }
 
 /**
- * Pushes one live mail once: its code or sign-in link, or, for a rule with `push`, the
- * mail itself. `final` is the last call of the step: an owner that still has not
- * answered no longer holds the push.
+ * Pushes one live mail once when a rule asks for it (a rule with `push`, such as a
+ * push-only rule on `hasCode || hasSignInLink`), with its code or sign-in link if it
+ * has one, else its subject. `final` is the last call of the step: an owner that still
+ * has not answered no longer holds the push.
  */
 export async function pushMail(
   env: MailPushEnvironment,
@@ -223,12 +230,10 @@ export async function pushMail(
   const loaded = await loadPush(db, rawKey, now);
   if (!loaded) return { status: "none" };
   const { pushCode, pushLink } = loaded;
-  // Mail with no code or link pushes only for a rule with push: unless the newest rule
+  // Only a rule with push pushes (ADR 0017 item 15, as amended): unless the newest rule
   // set has one, the configuration is not read and compiled for it.
-  if (!pushCode && !pushLink) {
-    const stored = options.rulePushStored ?? (() => rulePushStored(db));
-    if (!(await stored())) return { status: "none" };
-  }
+  const stored = options.rulePushStored ?? (() => rulePushStored(db));
+  if (!(await stored())) return { status: "none" };
 
   const gate = await routingGate(
     env,
@@ -237,11 +242,10 @@ export async function pushMail(
     { hasCode: pushCode !== null, hasSignInLink: pushLink !== null },
   );
   if (gate.status === "owner_handled") return { status: "owner_handled" };
-  if (!pushCode && !pushLink && !gate.rulePush) return { status: "none" };
+  // No rule asks for it. A push-only rule's match is already vetoed by `ignore` without
+  // push (src/routing.ts), so `ignore_rule` only names why.
+  if (!gate.rulePush) return { status: gate.status === "ignore_rule" ? "ignore_rule" : "none" };
   if (gate.status === "owner_pending" && !options.final) return { status: "owner_pending" };
-  // A rule's push goes with any outcome, `ignore` included (ADR 0017 item 16); an
-  // `ignore` rule without it stops the code and link push (item 15).
-  if (gate.status === "ignore_rule" && !gate.rulePush) return { status: "ignore_rule" };
 
   // The notification carries the code or link when there is one, whoever asked for it.
   return deliver(
