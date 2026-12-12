@@ -15,7 +15,8 @@ INBOX label as the Grok inbox bot's to-do list.
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
 | Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
-| Routing writes `done` (rule or classifier `ignore`, owner `handled`) | not yet |
+| Routing writes `done` (`ignore` rule, owner `handled`) | [implemented](#routing-closes-mail) |
+| Classifier `ignore` writes `done` when a sender note allows it (item 12) | not yet |
 | `authDomain`, `channel`, sender notes, classifier `ignore` allowed by a note (items 9–12) | not yet |
 | State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
 
@@ -86,6 +87,24 @@ Each ID gets its own result, so one bad ID does not stop the others:
   ]
 }
 ```
+
+## Routing closes mail
+
+Routing writes `done` itself in two cases (ADR 0017 item 7):
+
+| Decision | Actor |
+| --- | --- |
+| A rule with outcome `ignore` matched | `rule:<rule id>` |
+| An owner answered `handled`, at once or by a later receipt or lookup | `owner:<pluginId>` |
+
+The row is written in the same D1 batch as the routing job, only when that job update
+held its lease, and only while the item is `new`: no stored decision, and `received_at`
+at or after the start time. So it never overrides an agent's or the owner's mark, and
+nothing is written while the start time is unset. The principal is `fumi:routing`, the
+note is empty, and `mail_state_changes` gets the matching row. A `leave` rule, a
+notification, a classifier answer (its `ignore` too, until sender notes), the cutoff,
+the notification gate, an `ignore` fallback, dead jobs and owner failures write nothing,
+so the mail stays `new`.
 
 ## Reading it
 

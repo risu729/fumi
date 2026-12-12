@@ -179,8 +179,14 @@ state and code (`ignored` by `static_rule` → `ignore`, any other `ignored` →
 `held` → `unknown`). Rules and settings take `notify`, `leave`, `ignore` and
 `unresolved`; a stored rule or fallback still named `review` reads as `notify`. The
 notification payload still says `classification.outcome: "review"`, so a payload built
-earlier keeps its bytes on retry. `leave` and `ignore` look the same to dispatch today;
-only `ignore` will close the mail once routing writes [mail state](mail-state.md).
+earlier keeps its bytes on retry.
+
+`leave` and `ignore` look the same to dispatch; they differ in the
+[mail state](mail-state.md#routing-closes-mail). An `ignore` rule writes `done` with
+actor `rule:<id>`, and an owner that answers `handled` writes `done` with actor
+`owner:<pluginId>`, in the same batch as the job update. Everything else leaves the
+state alone: `leave`, `notify`, `unknown`, an `ignore` fallback (no rule decided it),
+the cutoff, the gate, dead jobs and owner failures.
 
 Ordinary `notify` rules may attach a bounded generic `category` identifier and urgency.
 The default has no category and is nonurgent. These values are evidence for the

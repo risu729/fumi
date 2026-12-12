@@ -621,8 +621,12 @@ async function job(
   // The routing outcome (ADR 0017 item 7): by default `unknown` for a held job (no
   // decision yet) and none for any other, such as a job an owner ended.
   outcome: RoutingOutcome | null = state === "held" ? "unknown" : null,
+  // The actor that closes the mail with this decision (ADR 0017 item 7): `rule:<id>` for
+  // an ignore rule, `owner:<pluginId>` for an owner that handled it; null leaves its
+  // state alone.
+  closeAs: string | null = null,
 ) {
-  await db
+  const update = db
     .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
     failure_code=?,rule_id=?,outcome=?,next_attempt_at=?,updated_at=? WHERE raw_key=? AND lease_token=?`)
     .bind(
@@ -637,8 +641,45 @@ async function job(
       now,
       item.rawKey,
       token,
-    )
-    .run();
+    );
+  if (closeAs === null) {
+    await update.run();
+    return;
+  }
+  // One batch, so the mail is closed only with the decision this lease wrote.
+  await db.batch([update, ...closeStatements(db, item, closeAs, now)]);
+}
+
+/** The principal stored with a state routing writes (`mail_states.principal`). */
+export const ROUTING_STATE_PRINCIPAL = "fumi:routing";
+
+/**
+ * Writes `done` for a mail routing just decided, as the statements after the job update
+ * that must have changed one row (changes()=1). `done` is written only while the mail is
+ * `new`: no stored decision, and received at or after the state start time, so it never
+ * overrides an agent or the owner, and nothing is written before the start time is set
+ * (ADR 0017 items 7 and 18). The change history row follows only when the state did.
+ */
+function closeStatements(db: Session, item: RoutingDispatchSource, actor: string, now: number) {
+  return [
+    db
+      .prepare(`INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+      SELECT ?1,?2,'done',?3,?4,?5,?6,NULL WHERE changes()=1 AND ?3 IS NOT NULL
+        AND ?3>=(SELECT start_at FROM mail_state_start WHERE id=1)
+      ON CONFLICT(raw_key) DO NOTHING`)
+      .bind(
+        item.rawKey,
+        item.basis === "sms" ? "sms" : "mail",
+        item.receivedAt,
+        now,
+        actor,
+        ROUTING_STATE_PRINCIPAL,
+      ),
+    db
+      .prepare(`INSERT INTO mail_state_changes(raw_key,changed_at,from_state,to_state,actor,principal,note)
+      SELECT ?,?,NULL,'done',?,?,NULL WHERE changes()=1`)
+      .bind(item.rawKey, now, actor, ROUTING_STATE_PRINCIPAL),
+  ];
 }
 
 /** Lower revisions, generation rollback, changed bytes under one revision and a
@@ -1843,6 +1884,8 @@ async function routeOne(
         : ["handled", "accepted"].includes(prior.state)
           ? null
           : "unknown",
+      // An owner whose handled answer came after the attempt (a receipt or a lookup).
+      prior.state === "handled" && prior.lane.startsWith("owner:") ? prior.lane : null,
     );
     return;
   }
@@ -1904,6 +1947,9 @@ async function routeOne(
           "owner_revoked",
           now,
           token,
+          null,
+          undefined,
+          previous.state === "handled" ? `owner:${candidate.pluginId}` : null,
         );
         return;
       }
@@ -1971,6 +2017,10 @@ async function routeOne(
       state === "handled" ? null : state === "uncertain" ? "owner_uncertain" : "owner_pending",
       now,
       token,
+      null,
+      undefined,
+      // An owner that handled the mail closes it (ADR 0017 item 7).
+      state === "handled" ? `owner:${candidate.pluginId}` : null,
     );
     return;
   }
@@ -1978,10 +2028,10 @@ async function routeOne(
   const blocking = ownerFailed
     ? null
     : await db
-        .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
+        .prepare(`SELECT state,lane FROM routing_dispatch_outbox WHERE raw_key=? AND lane!='action'
     AND (state IN ('sending','uncertain','handled') OR (?=0 AND state IN ('rejected','dead'))) LIMIT 1`)
         .bind(item.rawKey, actionSent ? 1 : 0)
-        .first<{ state: string }>();
+        .first<{ state: string; lane: string }>();
   if (blocking) {
     await job(
       db,
@@ -1991,6 +2041,9 @@ async function routeOne(
       "prior_owner_claim",
       now,
       token,
+      null,
+      undefined,
+      blocking.state === "handled" && blocking.lane.startsWith("owner:") ? blocking.lane : null,
     );
     return;
   }
@@ -2092,6 +2145,13 @@ async function routeOne(
       token,
       ruleId,
       resolution.outcome,
+      // Only an ignore rule closes the mail; a classifier ignore is `leave` until sender
+      // notes allow it (ADR 0017 items 7 and 12).
+      resolution.outcome === "ignore" &&
+        ruleId !== null &&
+        resolution.evidenceCode === "static_rule"
+        ? `rule:${ruleId}`
+        : null,
     );
     return;
   }
