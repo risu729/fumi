@@ -12,15 +12,18 @@ authenticated and how long offered codes are stored. For owner failures the owne
 decided at 04:38 UTC: "失敗したときは常に通知でいい。kogane含む。ただ失敗したことが
 わかるように通知。基本無視していいので" ("always notify when it fails, Kogane included,
 but so that it is clear it failed; I can usually ignore those"). Implemented except
-decision 11's SMS latency record. Pateat is adopted in production since 2026-12-11
-15:21 UTC (after Kogane); it takes codes since its owner setting `FUMI_OWNER_ID` was set
-at 15:34 UTC (see the [roadmap](../roadmap.md)). Amends
+decision 11's SMS latency record. Pateat is adopted in production since 2026-12-11 15:21
+UTC (after Kogane); it takes codes since its owner setting `FUMI_OWNER_ID` was set at
+15:34 UTC (see the [roadmap](../roadmap.md)). Amends
 [ADR 0011](0011-verification-codes-in-the-web-client.md): codes are now offered to
 owners granted the new field, and fumi now records an authenticated sender domain.
-Amends [ADR 0012](0012-offer-exclusive-owners-at-ingress.md): an owner that exhausts
-its retries no longer holds the mail silently; it is a failure and is notified. Amended
-on 2026-12-11 by agents (not confirmed by the owner): a stricter sign-in link rule, and
-sign-in offers only for fresh mail with a recorded decline.
+Amends [ADR 0012](0012-offer-exclusive-owners-at-ingress.md): an owner that exhausts its
+retries no longer holds the mail silently; it is a failure and is notified. Amended on
+2026-12-11 by agents (not confirmed by the owner): a stricter sign-in link rule, and
+sign-in offers only for fresh mail with a recorded decline. Amended on 2026-12-12 by
+[ADR 0017](0017-track-what-is-still-owed-on-each-mail.md): routing rules read
+Cloudflare's DMARC result, by position, as the `authDomain` input; offers keep fumi's
+own DKIM check.
 
 Date: 2026-12-11
 

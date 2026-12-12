@@ -5,7 +5,10 @@ Status: accepted by the owner on 2026-11-29 at 15:49 UTC
 own client, but for now only update the roadmap; do not start the implementation"),
 choosing the recommended option of a subagent-reviewed proposal. Not implemented. Amends
 the target state of [ADR 0005](0005-capture-mail-delivered-directly-to-gmail.md): Gmail
-forwarding is no longer planned for retirement.
+forwarding is no longer planned for retirement. Amended on 2026-12-12 by
+[ADR 0017](0017-track-what-is-still-owed-on-each-mail.md): each live mail and SMS gets a
+`new` / `kept` / `done` state, so fumi now has that one piece of mailbox state (still no
+read/unread).
 
 Date: 2026-11-29
 

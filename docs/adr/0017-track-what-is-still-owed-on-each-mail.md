@@ -1,0 +1,245 @@
+# ADR 0017: Track what is still owed on each mail, and four routing outcomes
+
+Status: accepted by the owner on 2026-12-12 03:38 UTC ("outcome,
+stateはルール案と一緒に確定では？"), together with the owner-only rules page that lists
+every rule and the classifier prompt (private, like the rules themselves). The owner's
+earlier choices are quoted where they apply; choices marked "(agent)" were made by
+agents and are not confirmed by the owner. The draft was reviewed by an independent
+subagent against the code. Not implemented yet. Amends
+[ADR 0008](0008-owner-web-client-and-gmail-as-backup.md), which says fumi has no mailbox
+state; [ADR 0011](0011-verification-codes-in-the-web-client.md) decision 4 (push); and
+[ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md), whose alternatives rejected
+Cloudflare's `Authentication-Results` as a gate (item 9 says why routing reads it while
+owners keep fumi's own DKIM check).
+
+Date: 2026-12-12
+
+## Context
+
+- The owner, 2026-12-11 16:44 UTC:
+  "fumiに対応済みかどうかのタグあったほうがいいかな？これがないと
+  エージェントが対応してないメールを探すのが難しくなる…今まではgmailのinboxをこれに使っていたが".
+  The Grok inbox bot (risu729/techo) uses Gmail's INBOX label as that mark: its 1.5-hour
+  sweep hands each new thread on and removes INBOX when nothing is left for the owner,
+  and keeps mail the owner must answer (ack `mail:keep`). Fumi has no such mark, so once
+  the sweep moves to fumi nothing tells an agent "nobody dealt with this one".
+- This is not the reading position the owner dropped on 2026-12-09 16:39 UTC ("ここまで
+  見た、というの別にいらないのでは"). That asked whether the owner had looked; this asks
+  whether anything is still owed, by anyone, and is changed only by an explicit act.
+- SMS never reach Gmail, so today an SMS that is not notified is read by nobody.
+- The routing outcome `ignore` means two things today: the classifier's `ignore`, which
+  must carry the reason `policy_exclusion` (`src/routing-policy.ts`), means "can wait
+  for the sweep", while a rule `ignore` such as Kogane's scheduled login notices means
+  "nothing to do". The dispatch job state `ignored` also covers the notification cutoff
+  (`received_before_cutoff`), and `held` covers every case where no decision was
+  reached, low confidence included (the confidence check runs before the security
+  check).
+- `notify` (today `review`) wakes only the Grok bot through tayori. The owner asked for
+  a separate way to reach the phone (2026-12-11 17:15 UTC
+  "あと、私に通知送るかってどこ？", 17:16 UTC "web push機能はいる"). Web Push
+  subscriptions exist in the web client (`src/web-push.ts`); only its test button sends
+  today.
+
+## Decision
+
+### State of each mail
+
+1. Every live mail original (`email_routing`) and every SMS received after the start
+   time (item 18) has one of three states (owner, 2026-12-11, choosing the recommended
+   option of the proposal over a plain to-do/done):
+
+   | State | Meaning | Set by |
+   | --- | --- | --- |
+   | `new` | Nobody has decided anything yet | default: no stored decision |
+   | `kept` | Someone looked and something is still owed (Gmail's `mail:keep`) | an agent or the owner, with a note |
+   | `done` | Nothing is owed | an agent or the owner; or routing (item 7) |
+
+   "To do" is `new` or `kept`. A mail still `new` a day later is the oversight signal.
+   Imported mail and sent mail have no state. Threads are per message, as in Gmail: a
+   new reply in a done thread arrives `new`. A reply sent through fumi changes nothing.
+
+2. **Changing it over MCP** (agent): `set_mail_state` with up to 50 `mail_`/`sms_` IDs;
+   `state` `kept` or `done` (`new` cannot be set; a mistake is corrected by setting the
+   other); optional `expected_state`, refused per ID when the state differs, so an agent
+   acting on an old read cannot overwrite a newer decision; a self-reported `actor`
+   (`^[a-z][a-z0-9_-]{0,63}$`, not `web` or `model`, which only fumi writes; `rule:<id>`
+   and `owner:<pluginId>` cannot be given because of the colon); and a plain-text `note`
+   of at most 500 characters, required for `kept`. Every Portal client shares one
+   principal, so each stored change also records the verified principal ID beside the
+   actor. The web route sets `web` itself. Each ID changes only that original: the same
+   message delivered to two fumi addresses is two originals, and grouping relies on
+   untrusted headers. Setting the state a mail already has changes nothing.
+
+3. **Scopes** (agent): a new scope `mail:state` that adds to `mail:read` (as
+   `mail:routing:write` adds to `mail:routing`); `sms_` IDs also need `sms:read`, since
+   mail scopes grant no SMS. The Worker that knows the scope deploys before the scope is
+   added to `MAIL_GRANTS`.
+
+4. **Reading** (agent): search operators `is:new`, `is:kept`, `is:todo` and `is:done`
+   (live mail only; with copies collapsed a message is to do while any live copy is, and
+   the copy returned is a to-do one) and `rfc822msgid:<Message-ID>`; `read_email` and
+   `read_sms` return the state with its time, actor and note, the last 10 changes, and
+   for mail the states of the message's other copies; `search_sms` takes a `state`
+   filter; `get_mail_health` adds counts of mail `new` for over a day and `kept` for
+   over seven days. `in:inbox` keeps its meaning and its description says it is not the
+   to-do list. `is:` is refused as `unsupported_query` today, so no existing query
+   changes.
+
+5. **Web client** (agent): a "To do" choice in the list's filter sheet beside "Not
+   notified", a small mark for "Kept" and "Done" on rows, and "Done", "Keep" and
+   "Reopen" on the mail page with the last change.
+
+6. **Who closes `kept`** (owner, 2026-12-11 17:15 UTC
+   "これはちゃんとbotがdoneにするってことね？ 対応完了したら"): the bot that finished
+   the work, the owner's Done button, or the inbox sweep for leftovers its records show
+   as finished. Fumi never moves `kept` to `done`.
+
+### Routing outcomes
+
+7. Routing has four outcomes (owner, 2026-12-11 16:54 UTC
+   "notifyか、そのままか、無視か、に分ける べきか？あと不明状態もあるか"; the stored
+   names change too, 17:11 UTC "保存名変えていいんじゃない？"):
+
+   | Outcome | Wakes the bot | State | From |
+   | --- | --- | --- | --- |
+   | `notify` (was `review`) | now | stays `new` | a rule, the classifier, or fumi's own failure notifications (ADR 0007, owner failures) |
+   | `leave` (new) | no; the sweep reads it | stays `new` | a rule, the classifier, a low-confidence answer, the cutoff |
+   | `ignore` | no | `done`, actor `rule:<id>` or `model` | an `ignore` rule; the classifier only as item 12 allows |
+   | `unknown` (was `hold`/`held`) | no | stays `new` | no decision yet (model error, budget, size, configuration); retried as today |
+
+   The rule outcome `unresolved` stays: it sends the mail on to the classifier. An owner
+   answering `handled` sets `done` with actor `owner:<pluginId>`. `done` is written only
+   at the moment a rule or the classifier decides `ignore`, or an owner answers
+   `handled`, and only while the mail is `new`: it never overrides an agent or the
+   owner, and the cutoff never closes mail. Dead jobs, owner failures and pending jobs
+   stay `new`. A stored classifier `ignore` with `policy_exclusion` from before this
+   change means `leave` (agent).
+
+8. Low confidence (under the policy's minimum, or `uncertain`) becomes `leave` instead
+   of being held, since the sweep reads it anyway (agent). This changes the order: a
+   security alert, or `urgent: true`, now wins over low confidence and notifies; today
+   low confidence is checked first and holds it.
+
+9. Rules get an `authDomain` input: the From domain when the `Authentication-Results`
+   that Cloudflare's MX wrote reports `dmarc=pass` for that `header.from`, else empty
+   (owner, 2026-12-12 02:27 UTC, on the rules page). It is read by position exactly as
+   the mail page reads it
+   ([web client: authentication](../web-client.md#authentication)), which fails closed
+   when Cloudflare's block is missing, doubled or out of place. It is empty for mail
+   relayed through Gmail, whose DMARC result can rest on Google's ARC (agent). Fumi's
+   own DKIM check (`authenticatedDomain`, ADR 0014) stays for owners: it refuses a
+   signature whose `d=` is a subdomain of the From domain (for example
+   `d=mg.example.com` for `example.com`) and mail that passes DMARC by SPF alone, so
+   many senders the rules name would get no domain from it. ADR 0014's remaining reason,
+   that the result does not say whether `To` was signed, matters for owners that act on
+   a code for that address, not for a rule that decides by sender (agent). Every rule
+   that decides by sender names `authDomain`, because From can be forged. `channel`
+   (`"mail"` or `"sms"`, already a rule input) must be named by any rule meant for SMS,
+   so a mail rule cannot close an SMS by accident.
+
+10. With item 9, the statements that no fumi decision reads Cloudflare's result
+    (`src/mail-auth.ts`, the web client's and DKIM docs) change with the implementation.
+
+### The classifier
+
+11. **Prompt** (owner, 2026-12-11 17:26 UTC
+    "宛先、送信元でフィルターして対応するやつをだよね？"; 2026-12-12 03:18 UTC
+    "何もなければleaveだからわざわざプロンプトに書く必要あるの？",
+    "プロンプトから無駄なの消して"): common rules sent with every call and cached,
+    listing only the `notify` cases; then only the sender notes that match this mail. A
+    note is a closed list of what that sender's mail may be `ignore`d for, with the
+    reason code to use; anything it does not list follows the common rules. Everything
+    else is `leave` without listing it. The output shape is fixed by the
+    structured-output schema, not by prompt text.
+12. **What the classifier may close** (owner, 2026-12-11 16:55 UTC
+    "オフにできない広告だが 無価値なら無視していい…haikuだけでできるよね"): its `ignore`
+    closes mail only when a matched note allows it with that reason code; otherwise it
+    becomes `leave`. A note that allows `ignore` must match by `authDomain` (agent);
+    notes matched only by From, To or an SMS number may never allow it, since those are
+    not authenticated. So a crafted mail cannot close itself, SMS are never closed by
+    the classifier, and mail matching no note is never closed by the model. This
+    replaces the policy's single `allowModelIgnore` switch and needs new reason codes in
+    the output schema (today `ignore` allows only `policy_exclusion`).
+13. Kogane's login notices: the owner `kogane-login-notice` (thread "Let Kogane claim
+    its own login notices") answers `handled` for logins Kogane made, which closes them.
+    A login it does not claim is never closed by a rule: the owner chose (2026-12-12
+    02:27–02:29 UTC) to delete the per-sender login rules once Kogane claims its own, so
+    other logins reach the security rule and notify, and SBI Securities notices go to
+    the classifier with a sender note (app logins `ignore`, main site and others
+    `notify`; the channel is only in the body).
+
+### Push
+
+14. Separately from the outcome, a mail can push to the owner's subscribed devices
+    (owner, 2026-12-11 17:18 UTC "pushは欲しいがgrok bot起動は不要ってこと"). Push does
+    not change the state.
+15. Codes and sign-in links: a live mail with a verification code, or with the sign-in
+    link the mail list shows (ADR 0014's strict reading, with a verified domain), pushes
+    when it is at most 10 minutes old, whichever rule matched, unless an owner answered
+    `handled` or an `ignore` rule decided it. As ADR 0011 decided, a mail whose routing
+    has not decided yet pushes anyway; the classifier's answer never matters to it, and
+    the step does not wait for or pay for a classifier call (owner, 2026-12-12
+    02:30–02:33 UTC). The notification names the sender and carries the code as ADR 0011
+    says; for a link it says "Sign-in link" and the link's domain, not the URL (agent).
+    SMS still do not push. ADR 0011's "routing ended in an owner lane" means the same as
+    `handled`, because a lane that answers `not_applicable` passes the mail on.
+16. Other mail: a rule may set `push: true` with any outcome, for example one personal
+    sender's mail as `leave` with push (owner, 2026-12-11 17:18 UTC). The classifier
+    sets push only for a security notice the owner may not have caused (agent).
+
+### Order of the rules
+
+17. Owners first; then rules decided by sender (`authDomain`), including `ignore` rules,
+    before the urgent subject rules, so a sender known to be noise is not woken by a
+    word in its subject; then the urgent subject rules; then `leave` rules by sender or
+    recipient, kept to skip the classifier's cost (owner, 2026-12-12 02:19–02:24 UTC
+    "haiku通さないのは大事"); then the cutoff and the code and link push, both before
+    the classifier; then the classifier. This changes the order: today the cutoff is
+    checked before any rule.
+
+### Start, storage and rollout
+
+18. **Start** (agent): one setting, the state start time. Earlier mail and SMS have no
+    state, so the to-do list does not begin with every live mail. It is set when step
+    (c) of item 20 goes live, so routing already closes what it should. Right after
+    that, an agent marks `kept` the newest live message of each thread then in Gmail
+    INBOX, found with `rfc822msgid:`.
+19. **Storage** (agent):
+    `mail_states(item_id, kind, state, received_at, changed_at, actor, principal, note)`
+    holds only decisions (`new` = no row after the start time), indexed for the to-do
+    list; history in `mail_state_changes`. The state is never part of an owner offer or
+    a notification payload.
+20. **Rollout** (agent): (a) the state tables, MCP tools and web buttons, with no start
+    time yet, so no mail counts as `new` and only explicit marks exist; (b) after the
+    routing configuration moves to D1 tables (thread "Edit live routing rules and prompt
+    over MCP"; owner 2026-12-12 03:40 UTC), the outcome names, `leave`, `authDomain`,
+    the new reason codes and sender notes, and push, as migrations on those tables,
+    reading old and new names until stored rows are rewritten; (c) the new rules and
+    prompt go live and the start time is set; (d) the INBOX threads are marked `kept`.
+    Notification payloads already built keep their bytes on retry; tayori passes the
+    body through and the Grok bot reads only `category` and `urgent`.
+
+## Consequences
+
+- Agents and the owner can find mail nobody handled (`is:todo`, "To do"), including SMS.
+- A wrongly closed mail is the hardest mistake to notice, so only rules and
+  `authDomain`-matched sender notes close mail, the actor and reason are kept, and a
+  scheduled review can list yesterday's `is:done` mail closed by the model.
+- The Grok inbox bot must set states and later read `is:todo` instead of Gmail INBOX
+  (techo work, not fumi). Until it does, Gmail INBOX and fumi's state can disagree.
+- Every MCP tool output that names an outcome changes its enum (`review` → `notify`,
+  `held` → `unknown`, plus `leave`).
+
+## Alternatives
+
+- **To do / done only, like INBOX**: offered to the owner on 2026-12-11; it loses
+  "nobody has looked", and `kept` is what the sweep already uses (`mail:keep`).
+- **The classifier never closes mail**: offered on 2026-12-11; the owner wanted mail
+  whose handling the mail alone decides closed without a bot (item 12).
+- **One prompt with every sender's rules for every mail**: costs tokens and lets one
+  sender's note apply to another; replaced by matched notes (item 11).
+- **Use fumi's own DKIM check for rules** (agent): fails closed for senders whose
+  signing domain is a subdomain of From or who pass DMARC by SPF alone (item 9).
+- **Derive `done` from the dispatch job state**: would close mail ignored only by the
+  cutoff.
+- **Read/unread**: still dropped (2026-12-09).
