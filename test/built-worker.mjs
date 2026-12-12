@@ -2,7 +2,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 // The production build as Miniflare can run it: every module of the Worker bundle (the
-// web client is a separate chunk behind a dynamic import) and the web client's files.
+// web client is a separate chunk behind a dynamic import, the BIMI renderer a wasm
+// module) and the web client's files.
 export const output = ".cloudflare/output/v1/workers/default";
 
 export async function readBuiltWorker() {
@@ -19,6 +20,15 @@ export async function readBuiltWorker() {
           contents: await readFile(path, "utf8"),
         };
       }),
+  );
+  // Modules the build declares by type (the logo renderer's wasm), as built.
+  await Promise.all(
+    Object.entries(config.manifest?.modules ?? {}).map(async ([name, { type }]) => {
+      modules[name] = {
+        type,
+        contents: new Uint8Array(await readFile(`${output}/bundle/${name}`)),
+      };
+    }),
   );
   config.manifest = { mainModule: "index.js", modules };
   config.assets = { ...config.assets, directory: `${output}/assets`, hasUserWorker: true };
