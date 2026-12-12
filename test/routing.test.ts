@@ -133,7 +133,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       }),
       [],
     );
-    expect(router.readsAuthDomain).toBe(true);
+    expect(router.readsSignals).toBe(true);
     // Without a value, authDomain is empty and a domain rule does not match.
     expect(router.evaluate(mail, "live").fallback.ruleId).toBe("catch-all");
     expect(router.evaluate({ ...mail, authDomain: "example.com" }, "live").fallback).toEqual({
@@ -150,12 +150,53 @@ describe("bounded shadow CEL routing in workerd", () => {
       router.evaluate({ ...mail, authDomain: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) }, "live")
         .status,
     ).toBe("invalid_metadata");
-    expect((await compileShadowRouter(JSON.stringify(baseConfig), [])).readsAuthDomain).toBe(false);
+    expect((await compileShadowRouter(JSON.stringify(baseConfig), [])).readsSignals).toBe(false);
     expect(isValidRoutingRuleMatch('authDomain.endsWith(".example.com")')).toBe(true);
     // An owner manifest still cannot read authDomain: owners are offered authenticatedDomain.
     await expect(
       (await adopted({}, { inputFields: ["subject"], match: 'authDomain == "x"' })).router(),
     ).rejects.toBeInstanceOf(RoutingConfigError);
+  });
+  it("lets rules read recipient and dmarc (ADR 0021 decision 2)", async () => {
+    const router = await compileShadowRouter(
+      JSON.stringify({
+        ...baseConfig,
+        rules: [
+          {
+            id: "service-spam",
+            priority: 1,
+            match: 'recipient == "service@example.test" && dmarc != "pass"',
+            outcome: "ignore",
+          },
+        ],
+      }),
+      [],
+    );
+    expect(router.readsSignals).toBe(true);
+    const sent = { ...mail, recipient: "service@example.test" };
+    expect(router.evaluate({ ...sent, dmarc: "fail" }, "live").fallback.ruleId).toBe(
+      "service-spam",
+    );
+    expect(router.evaluate({ ...sent, dmarc: "pass" }, "live").fallback.ruleId).toBe(null);
+    // Without values both are empty.
+    expect(router.evaluate(mail, "live").fallback.ruleId).toBe(null);
+    // recipient alone needs no read of the original.
+    expect(
+      (
+        await compileShadowRouter(
+          JSON.stringify({
+            ...baseConfig,
+            rules: [{ id: "r", priority: 1, match: 'recipient.startsWith("a")', outcome: "leave" }],
+          }),
+          [],
+        )
+      ).readsSignals,
+    ).toBe(false);
+    expect(isValidRoutingRuleMatch('dmarc == "none"')).toBe(true);
+    expect(
+      router.evaluate({ ...mail, recipient: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) }, "live")
+        .status,
+    ).toBe("invalid_metadata");
   });
   it("pushes for push-only rules without letting them decide the outcome", async () => {
     const config = {

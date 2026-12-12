@@ -3,6 +3,7 @@ import {
   asciiDomain,
   createDohResolver,
   headerAuthentication,
+  headerSignals,
   senderAuthentication,
   singleMailboxDomain,
   txtData,
@@ -49,6 +50,47 @@ function mail({
 }
 const header = (text: string) => text.slice(0, text.indexOf("\r\n\r\n") + 2);
 const check = (text: string) => headerAuthentication(header(text));
+
+describe("headerSignals (ADR 0021 decision 1)", () => {
+  const signals = (text: string) => headerSignals(header(text));
+  it("reads Cloudflare's DMARC result word and spam score with the domain", () => {
+    expect(signals(mail())).toEqual({
+      domain: "example.com",
+      signed: true,
+      dmarc: "pass",
+      spamScore: 1,
+    });
+    expect(
+      signals(mail({ results: "dkim=none; dmarc=fail header.from=example.com", score: false })),
+    ).toEqual({ domain: null, signed: false, dmarc: "fail", spamScore: null });
+  });
+
+  it("reads no DMARC result from a doubled one, and no score from a doubled or odd field", () => {
+    expect(
+      signals(
+        mail({
+          results:
+            "dkim=pass header.d=example.com; dmarc=fail header.from=example.com; dmarc=pass header.from=example.com",
+        }),
+      ).dmarc,
+    ).toBe("");
+    const scored = (...fields: string[]) =>
+      signals(mail({ score: false, top: [RECEIVED, ...ARC, ...fields] })).spamScore;
+    expect(scored("X-CF-SpamH-Score: 3")).toBe(3);
+    expect(scored("X-CF-SpamH-Score: 3", "X-CF-SpamH-Score: 0")).toBe(null);
+    expect(scored("X-CF-SpamH-Score: -1")).toBe(null);
+    // A sender's own field right below Cloudflare's joins its run: two fields, none read.
+    expect(signals(mail({ sender: ["X-CF-SpamH-Score: 0", SIGNATURE] })).spamScore).toBe(null);
+    // Nothing without Cloudflare's block, or with a bare CR.
+    expect(signals(mail({ top: ARC }))).toEqual({
+      domain: null,
+      signed: false,
+      dmarc: "",
+      spamScore: null,
+    });
+    expect(signals(mail({ sender: ["X-Note: a\rb", SIGNATURE] })).dmarc).toBe("");
+  });
+});
 
 describe("senderAuthentication", () => {
   it("authenticates the From domain by an aligned DKIM pass, signed for links", async () => {

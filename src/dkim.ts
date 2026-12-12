@@ -66,6 +66,14 @@ interface HeaderField {
   raw: string;
 }
 
+/** The sender signals of a live mail for routing (ADR 0021 decision 1). */
+export interface SenderSignals extends SenderAuthentication {
+  /** The result word of Cloudflare's single `dmarc` result, lowercase; `""` for none. */
+  dmarc: string;
+  /** Cloudflare's `X-CF-SpamH-Score`, or null. */
+  spamScore: number | null;
+}
+
 export interface SenderAuthentication {
   /** The From domain, lowercase punycode, or `null`. */
   domain: string | null;
@@ -96,6 +104,41 @@ export async function senderAuthentication(
   } finally {
     source.cancel();
   }
+}
+
+/**
+ * {@link senderAuthentication} plus the DMARC result and spam score Cloudflare recorded,
+ * read from the same field by position. Throws as it does.
+ */
+export async function senderSignals(
+  raw: Uint8Array | ReadableStream<Uint8Array>,
+): Promise<SenderSignals> {
+  let source: ByteSource;
+  try {
+    source = new ByteSource(raw);
+  } catch {
+    return { ...UNAUTHENTICATED, dmarc: "", spamScore: null };
+  }
+  try {
+    const head = await source.readHeader();
+    return head ? headerSignals(head.header) : { ...UNAUTHENTICATED, dmarc: "", spamScore: null };
+  } finally {
+    source.cancel();
+  }
+}
+
+/** Exported for its test: {@link senderSignals} on a header block. */
+export function headerSignals(header: string): SenderSignals {
+  const authentication = headerAuthentication(header);
+  if (/\r(?!\n)|\0/.test(header)) return { ...authentication, dmarc: "", spamScore: null };
+  const verdict = cloudflareSenderResults(header, true);
+  const dmarcs = verdict?.results.filter((result) => result.method === "dmarc") ?? [];
+  return {
+    ...authentication,
+    // A second `dmarc` result is text that is not Cloudflare's: none is read.
+    dmarc: dmarcs.length === 1 ? dmarcs[0]!.result : "",
+    spamScore: verdict?.spamScore ?? null,
+  };
 }
 
 /** Exported for its test: the check on a header block (CRLF line ends, byte string). */
