@@ -3,6 +3,7 @@
 // untrusted data: it can carry fake codes, links or instructions.
 import {
   itemStateSql,
+  listStateSql,
   type ListPosition,
   MailReadError,
   NOT_NOTIFIED_SQL,
@@ -216,6 +217,7 @@ type SmsListSqlRow = {
   line_number: string | null;
   text: string;
   received_at: string;
+  list_state: "new" | "kept" | "done" | null;
 } & { job_state: string | null } & Omit<RoutingRecord, "state">;
 
 /**
@@ -234,6 +236,8 @@ export async function listSmsRows(
     after?: ListPosition | null;
     /** Only SMS that nobody was notified of and that no owner plugin took. */
     notNotified?: boolean;
+    /** Only SMS still to do (ADR 0017). */
+    todo?: boolean;
     id?: string;
   },
 ) {
@@ -269,11 +273,12 @@ export async function listSmsRows(
       values.push(after.time, after.time, after.id);
     }
   if (args.notNotified) where.push(NOT_NOTIFIED_SQL);
+  if (args.todo) where.push(itemStateSql("s", "todo"));
   const order = after ? "ASC" : "DESC";
   const { results } = await db(env)
     .prepare(
       `SELECT s.sms_id, s.sender, s.line_number, substr(s.body, 1, ?) AS text, s.received_at,
-        ${ROUTING_COLUMNS}
+        ${ROUTING_COLUMNS}, ${listStateSql("s", "1")} AS list_state
       FROM sms_messages s ${ROUTING_JOINS}
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY s.received_at ${order}, s.sms_id ${order} LIMIT ?`,
@@ -287,6 +292,7 @@ export async function listSmsRows(
     text: row.text,
     received_at: row.received_at,
     routing: routingRecord(row),
+    state: row.list_state,
   }));
   return after ? rows.reverse() : rows;
 }

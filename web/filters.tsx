@@ -2,6 +2,7 @@ import AtSign from "lucide-react/icons/at-sign";
 import BellOff from "lucide-react/icons/bell-off";
 import Calendar from "lucide-react/icons/calendar";
 import Check from "lucide-react/icons/check";
+import ListTodo from "lucide-react/icons/list-todo";
 import MailIcon from "lucide-react/icons/mail";
 import MessageSquareText from "lucide-react/icons/message-square-text";
 import ChevronDown from "lucide-react/icons/chevron-down";
@@ -10,7 +11,7 @@ import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
 import User from "lucide-react/icons/user";
 import X from "lucide-react/icons/x";
 import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { type Filters, NO_FILTERS, daysBefore } from "./search-query.ts";
+import { type Filters, type MailStateFilter, NO_FILTERS, daysBefore } from "./search-query.ts";
 import { SuggestInput, useCorrespondents } from "./suggest-input.tsx";
 
 type Icon = ComponentType<{
@@ -20,7 +21,17 @@ type Icon = ComponentType<{
 }>;
 
 /** The parts of a filter a chip takes off. */
-type FilterKey = "from" | "to" | "date" | "attachment";
+type FilterKey = "from" | "to" | "date" | "attachment" | "state";
+
+/** The words of the state filter (docs/mail-state.md#searching-by-state). */
+export const STATE_FILTER_WORDS: Record<MailStateFilter, string> = {
+  todo: "To do",
+  new: "New",
+  kept: "Kept",
+  done: "Done",
+};
+/** How the list itself is narrowed: mail nobody was told about, or mail still to do. */
+export type ListShow = "not-notified" | "todo";
 
 /** `2026-12-04` as `Dec 4`, with the year unless it is known to be this one. */
 function shortDate(day: string, now: number | null) {
@@ -145,6 +156,14 @@ export function FilterChips(props: {
             onSet={() => onChange({ ...filters, attachment: true })}
             onRemove={() => onChange(without(filters, "attachment"))}
           />
+          <Chip
+            icon={ListTodo}
+            label="Status"
+            value={filters.state === null ? null : STATE_FILTER_WORDS[filters.state]}
+            opens
+            onSet={onOpen}
+            onRemove={() => onChange(without(filters, "state"))}
+          />
         </>
       )}
     </fieldset>
@@ -177,6 +196,7 @@ export function FilterButton(props: { on: boolean; onOpen: () => void }) {
 function without(filters: Filters, key: FilterKey): Filters {
   if (key === "date") return { ...filters, after: null, before: null };
   if (key === "attachment") return { ...filters, attachment: false };
+  if (key === "state") return { ...filters, state: null };
   return { ...filters, [key]: null };
 }
 
@@ -225,27 +245,31 @@ const FIELD =
 
 /**
  * The filter sheet: a bottom sheet on a phone and a box in the middle of a wider window,
- * like the mail page's details. The list offers "Not notified" and the kind (Mail or SMS
- * alone) too, which narrow the list itself (the search finds mail alone and has neither).
- * "Not notified" and SMS go with no other filter: the others are the search's.
+ * like the mail page's details. The list offers "Not notified", "To do" and the kind (Mail
+ * or SMS alone) too, which narrow the list itself (the search finds mail alone and has
+ * neither; it has the status filter instead). These go with no other filter: the others
+ * are the search's.
  */
 export function FilterSheet(props: {
   open: boolean;
   onClose: () => void;
   filters: Filters;
   now: number;
-  /** Only on the list: whether it shows "Not notified" mail alone. */
-  notNotified?: boolean;
+  /**
+   * Only on the list: how it is narrowed ("Not notified" or "To do" alone), or null
+   * when it is not.
+   */
+  show?: ListShow | null;
   /** Only on the list: the kind it keeps alone, or null for both. */
   kind?: "mail" | "sms" | null;
-  onApply: (filters: Filters, notNotified: boolean, kind: "mail" | "sms" | null) => void;
+  onApply: (filters: Filters, show: ListShow | null, kind: "mail" | "sms" | null) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const senders = useCorrespondents("from", props.open);
   const recipients = useCorrespondents("to", props.open);
   const [draft, setDraft] = useState(props.filters);
   const [range, setRange] = useState<Range>(() => rangeOf(props.filters, props.now));
-  const [narrow, setNarrow] = useState(props.notNotified === true);
+  const [narrow, setNarrow] = useState<ListShow | null>(props.show ?? null);
   const [kind, setKind] = useState(props.kind ?? null);
   useEffect(() => {
     const element = dialog.current;
@@ -260,7 +284,7 @@ export function FilterSheet(props: {
     if (props.open) {
       setDraft(props.filters);
       setRange(rangeOf(props.filters, props.now));
-      setNarrow(props.notNotified === true);
+      setNarrow(props.show ?? null);
       setKind(props.kind ?? null);
     }
   }
@@ -272,9 +296,9 @@ export function FilterSheet(props: {
   };
   const text = (key: "from" | "to") => (value: string) =>
     setDraft((current) => ({ ...current, [key]: value.trim() === "" ? null : value }));
-  const list = props.notNotified !== undefined;
-  // "Not notified" and SMS narrow the list with no filter of the search's.
-  const others = list && (narrow || kind === "sms");
+  const list = props.show !== undefined;
+  // "Not notified", "To do" and SMS narrow the list with no filter of the search's.
+  const others = list && (narrow !== null || kind === "sms");
   return (
     <dialog
       ref={dialog}
@@ -290,7 +314,7 @@ export function FilterSheet(props: {
             event.preventDefault();
             // Shut first, so that the focus goes back to what opened the sheet.
             dialog.current?.close();
-            props.onApply(others ? NO_FILTERS : draft, list && narrow, list ? kind : null);
+            props.onApply(others ? NO_FILTERS : draft, list ? narrow : null, list ? kind : null);
           }}
           className="flex flex-col"
         >
@@ -325,20 +349,32 @@ export function FilterSheet(props: {
               </Section>
             ) : null}
             {list ? (
-              <Section title="How fumi handled it">
-                <Option on={!narrow} label="Any" onClick={() => setNarrow(false)} />
+              <Section title="Show">
+                <Option on={narrow === null} label="Any" onClick={() => setNarrow(null)} />
                 <Option
-                  on={narrow}
+                  on={narrow === "not-notified"}
                   icon={BellOff}
                   label="Not notified"
-                  onClick={() => setNarrow(true)}
+                  onClick={() => setNarrow("not-notified")}
+                />
+                <Option
+                  on={narrow === "todo"}
+                  icon={ListTodo}
+                  label="To do"
+                  onClick={() => setNarrow("todo")}
                 />
               </Section>
             ) : null}
             {others ? (
               <p className="text-sm text-muted">
-                {narrow ? <>&ldquo;Not notified&rdquo;</> : "SMS alone"} lists the newest and goes
-                with no other filter.
+                {narrow === "not-notified" ? (
+                  <>&ldquo;Not notified&rdquo;</>
+                ) : narrow === "todo" ? (
+                  <>&ldquo;To do&rdquo;</>
+                ) : (
+                  "SMS alone"
+                )}{" "}
+                lists the newest and goes with no other filter.
               </p>
             ) : (
               <>
@@ -418,6 +454,22 @@ export function FilterSheet(props: {
                     }
                   />
                 </Section>
+                {/* Live mail only (docs/mail-state.md#searching-by-state). */}
+                <Section title="Status">
+                  <Option
+                    on={draft.state === null}
+                    label="Any"
+                    onClick={() => setDraft((current) => ({ ...current, state: null }))}
+                  />
+                  {(Object.keys(STATE_FILTER_WORDS) as MailStateFilter[]).map((state) => (
+                    <Option
+                      key={state}
+                      on={draft.state === state}
+                      label={STATE_FILTER_WORDS[state]}
+                      onClick={() => setDraft((current) => ({ ...current, state }))}
+                    />
+                  ))}
+                </Section>
               </>
             )}
           </div>
@@ -427,7 +479,7 @@ export function FilterSheet(props: {
               onClick={() => {
                 setDraft(NO_FILTERS);
                 setRange("any");
-                setNarrow(false);
+                setNarrow(null);
                 setKind(null);
               }}
               className="min-h-12 rounded-xl border border-line px-5 font-semibold hover:bg-hover"

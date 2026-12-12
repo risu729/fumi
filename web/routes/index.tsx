@@ -1,5 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import BellOff from "lucide-react/icons/bell-off";
+import ListTodo from "lucide-react/icons/list-todo";
 import LoaderCircle from "lucide-react/icons/loader-circle";
 import MailIcon from "lucide-react/icons/mail";
 import MessageSquareText from "lucide-react/icons/message-square-text";
@@ -16,7 +17,7 @@ import {
 } from "react";
 import { newestFirst } from "../../src/list-order.ts";
 import type { MailListRow } from "../../src/web-context.ts";
-import { FilterButton, FilterChips, FilterSheet } from "../filters.tsx";
+import { FilterButton, FilterChips, FilterSheet, type ListShow } from "../filters.tsx";
 import { MailList } from "../mail-list.tsx";
 import { getMailList } from "../mail.ts";
 import { LoadFailed } from "../load-failed.tsx";
@@ -40,20 +41,22 @@ const PULL = 72;
 const position = (search: Record<string, unknown>) =>
   typeof search["before"] === "string" && search["before"] !== "" ? search["before"] : null;
 
-/** `?show=not-notified` narrows the list; any other value shows all of it. */
-const NOT_NOTIFIED = "not-notified" as const;
-const notNotified = (search: Record<string, unknown>) => search["show"] === NOT_NOTIFIED;
+/**
+ * `?show=not-notified` or `?show=todo` narrows the list (docs/mail-state.md for "To do");
+ * any other value shows all of it.
+ */
+const showOf = (search: Record<string, unknown>): ListShow | null =>
+  search["show"] === "not-notified" || search["show"] === "todo" ? search["show"] : null;
 /** `?type=mail` or `?type=sms` keeps that kind alone; any other value shows both. */
 type Kind = "mail" | "sms";
 const kindOf = (search: Record<string, unknown>): Kind | null =>
   search["type"] === "mail" || search["type"] === "sms" ? search["type"] : null;
 /** The address's narrowing of the list, as the list's own links carry it on. */
-const narrowing = (
-  search: Record<string, unknown>,
-): { show?: typeof NOT_NOTIFIED; type?: Kind } => {
+const narrowing = (search: Record<string, unknown>): { show?: ListShow; type?: Kind } => {
   const kind = kindOf(search);
+  const show = showOf(search);
   return {
-    ...(notNotified(search) ? { show: NOT_NOTIFIED } : {}),
+    ...(show === null ? {} : { show }),
     ...(kind === null ? {} : { type: kind }),
   };
 };
@@ -61,7 +64,7 @@ const narrowing = (
 export const Route = createFileRoute("/")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { before?: string; show?: typeof NOT_NOTIFIED; type?: Kind } => {
+  ): { before?: string; show?: ListShow; type?: Kind } => {
     const before = position(search);
     return { ...narrowing(search), ...(before === null ? {} : { before }) };
   },
@@ -69,12 +72,12 @@ export const Route = createFileRoute("/")({
   // value is taken with the same check everywhere it is read.
   loaderDeps: ({ search }) => ({
     before: position(search),
-    notNotified: notNotified(search),
+    show: showOf(search),
     kind: kindOf(search),
   }),
   loader: ({ deps }) =>
     getMailList({
-      data: { page: deps.before, notNotified: deps.notNotified, kind: deps.kind },
+      data: { page: deps.before, show: deps.show, kind: deps.kind },
     }),
   component: Mail,
   errorComponent: LoadFailed,
@@ -142,7 +145,7 @@ let kept: { key: string; shown: Shown; anchor: Anchor | null } | null = null;
  * with `search`, the narrowing that stays.
  */
 function Narrowing(props: {
-  search: { show?: typeof NOT_NOTIFIED; type?: Kind };
+  search: { show?: ListShow; type?: Kind };
   icon: ComponentType<{ "aria-hidden"?: "true"; size?: number; strokeWidth?: number }>;
   label: string;
   /** What the list shows once the chip is off, for a screen reader. */
@@ -168,7 +171,7 @@ function Narrowing(props: {
 function Mail() {
   const search = Route.useSearch();
   // One list for each starting position and narrowing; another one starts afresh.
-  const key = JSON.stringify([position(search), notNotified(search), kindOf(search)]);
+  const key = JSON.stringify([position(search), showOf(search), kindOf(search)]);
   return <List key={key} listKey={key} />;
 }
 
@@ -225,7 +228,7 @@ function nearEnd(top: HTMLElement | null, bottom: HTMLElement | null): "older" |
 function List({ listKey }: { listKey: string }) {
   const loaded = Route.useLoaderData();
   const search = Route.useSearch();
-  const narrowed = notNotified(search);
+  const narrowed = showOf(search);
   const kind = kindOf(search);
   const show = narrowing(search);
   // What the list's own words call its rows.
@@ -235,12 +238,12 @@ function List({ listKey }: { listKey: string }) {
   const [sheetAt, setSheetAt] = useState<number | null>(null);
   const openSheet = () => setSheetAt(Date.now());
   // Words or a filter search (the same as the search's own box and chips), which finds
-  // mail alone; "Not notified" and SMS alone narrow the list itself, and nothing at all
-  // is the whole list.
-  const go = (text: string, filters: Filters, notNotifiedOnly: boolean, only: Kind | null) => {
+  // mail alone; "Not notified", "To do" and SMS alone narrow the list itself, and nothing
+  // at all is the whole list.
+  const go = (text: string, filters: Filters, narrowTo: ListShow | null, only: Kind | null) => {
     const q = writeQuery(text, filters);
     const type = only === null ? {} : { type: only };
-    if (notNotifiedOnly) void navigate({ to: "/", search: { show: NOT_NOTIFIED, ...type } });
+    if (narrowTo !== null) void navigate({ to: "/", search: { show: narrowTo, ...type } });
     else if (only !== "sms" && q !== "") void navigate({ to: "/search", search: { q } });
     else void navigate({ to: "/", search: type });
   };
@@ -350,7 +353,7 @@ function List({ listKey }: { listKey: string }) {
     setFailed(null);
     try {
       const next = await getMailList({
-        data: { page, notNotified: narrowed, kind, newer: direction === "newer" },
+        data: { page, show: narrowed, kind, newer: direction === "newer" },
       });
       if (next?.status !== "ready") throw new Error(String(next?.status));
       change((current) => {
@@ -417,7 +420,7 @@ function List({ listKey }: { listKey: string }) {
     updatingRef.current = true;
     setUpdating(true);
     try {
-      const next = await getMailList({ data: { page: null, notNotified: narrowed, kind } });
+      const next = await getMailList({ data: { page: null, show: narrowed, kind } });
       // Anything that is not the function's own answer (another server's page under
       // this address) counts as a failed read.
       if (next?.status !== "ready") throw new Error(String(next?.status));
@@ -514,7 +517,7 @@ function List({ listKey }: { listKey: string }) {
                 void navigate({ to: "/search", search: text === "" ? {} : { q: text } })
               }
             >
-              <FilterButton on={narrowed || kind !== null} onOpen={openSheet} />
+              <FilterButton on={narrowed !== null || kind !== null} onOpen={openSheet} />
             </SearchBox>
           </div>
           {shown ? (
@@ -538,24 +541,24 @@ function List({ listKey }: { listKey: string }) {
               notified" go with no filter of the search's. */}
           <FilterChips
             filters={NO_FILTERS}
-            others={!narrowed && kind !== "sms"}
+            others={narrowed === null && kind !== "sms"}
             now={shown?.now ?? null}
             onOpen={openSheet}
-            onChange={(filters) => go("", filters, false, kind)}
+            onChange={(filters) => go("", filters, null, kind)}
           >
             {kind === null ? null : (
               <Narrowing
-                search={narrowed ? { show: NOT_NOTIFIED } : {}}
+                search={narrowed === null ? {} : { show: narrowed }}
                 icon={kind === "sms" ? MessageSquareText : MailIcon}
                 label={kind === "sms" ? "SMS" : "Mail"}
                 rest={kind === "sms" ? "show mail too" : "show SMS too"}
               />
             )}
-            {narrowed ? (
+            {narrowed !== null ? (
               <Narrowing
                 search={kind === null ? {} : { type: kind }}
-                icon={BellOff}
-                label="Not notified"
+                icon={narrowed === "todo" ? ListTodo : BellOff}
+                label={narrowed === "todo" ? "To do" : "Not notified"}
                 rest={kind === "sms" ? "show all SMS" : "show all mail"}
               />
             ) : null}
@@ -565,11 +568,11 @@ function List({ listKey }: { listKey: string }) {
             onClose={() => setSheetAt(null)}
             filters={NO_FILTERS}
             now={sheetAt ?? 0}
-            notNotified={narrowed}
+            show={narrowed}
             kind={kind}
-            onApply={(filters, notNotifiedOnly, only) => {
+            onApply={(filters, narrowTo, only) => {
               setSheetAt(null);
-              go("", filters, notNotifiedOnly, only);
+              go("", filters, narrowTo, only);
             }}
           />
           {shown ? (

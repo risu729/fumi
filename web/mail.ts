@@ -3,31 +3,32 @@ import { requestContext } from "./request-context.ts";
 
 /**
  * One page of live mail, newest first; `page` is the `older` value of the page below,
- * or with `newer` the `newer` value of the page above, and `notNotified` leaves out mail
- * that was notified or taken by an owner plugin.
+ * or with `newer` the `newer` value of the page above. `show` narrows it: `not-notified`
+ * leaves out mail that was notified or taken by an owner plugin, `todo` keeps mail and
+ * SMS still to do (docs/mail-state.md).
  */
 export const getMailList = createServerFn({ method: "GET" })
   // The Worker checks the position (src/web-mail.ts); this only keeps the types honest.
   .validator(
     (input: {
       page: string | null;
-      notNotified?: boolean;
+      show?: "not-notified" | "todo" | null;
       newer?: boolean;
       kind?: "mail" | "sms" | null;
     }) => ({
       page: typeof input?.page === "string" ? input.page : null,
-      notNotified: input?.notNotified === true,
+      show:
+        input?.show === "not-notified"
+          ? ("not_notified" as const)
+          : input?.show === "todo"
+            ? ("todo" as const)
+            : ("all" as const),
       newer: input?.newer === true,
       kind: input?.kind === "mail" || input?.kind === "sms" ? input.kind : ("all" as const),
     }),
   )
   .handler(({ data }) =>
-    requestContext().mail.list(
-      data.page,
-      data.notNotified ? "not_notified" : "all",
-      data.newer ? "newer" : "older",
-      data.kind,
-    ),
+    requestContext().mail.list(data.page, data.show, data.newer ? "newer" : "older", data.kind),
   );
 
 /** One mail for its page; `id` is the `mail_<id>` of the page's address. */
@@ -84,3 +85,29 @@ export const getSms = createServerFn({ method: "GET" })
   // The Worker checks the ID (src/sms-read.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.readSms(data.id));
+
+/**
+ * Done, Keep or Reopen on a mail or SMS page (docs/mail-state.md#the-web-client).
+ * `expected` is the state the page showed; `note` is required for `kept`.
+ */
+export const setMailState = createServerFn({ method: "POST" })
+  // The Worker checks every value (src/mail-state.ts); this only keeps the types honest.
+  .validator(
+    (input: {
+      id: string;
+      state: "kept" | "done";
+      expected: "new" | "kept" | "done";
+      note: string | null;
+    }) => ({
+      id: typeof input?.id === "string" ? input.id : "",
+      state: input?.state === "kept" ? ("kept" as const) : ("done" as const),
+      expected:
+        input?.expected === "kept" || input?.expected === "done"
+          ? input.expected
+          : ("new" as const),
+      note: typeof input?.note === "string" ? input.note : null,
+    }),
+  )
+  .handler(({ data }) =>
+    requestContext().mail.setState(data.id, data.state, data.expected, data.note),
+  );

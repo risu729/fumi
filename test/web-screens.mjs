@@ -41,7 +41,8 @@ const access = await syntheticAccess(
     "user:synthetic": {
       // mail:routing shows a mail page's "How fumi handled it" with the rule's expression.
       // sms:read shows SMS in the list, once the visit's last steps store one.
-      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "sms:read"],
+      // mail:state shows the Done, Keep and Reopen buttons on a page.
+      scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "mail:state", "sms:read"],
       fromAddresses: [],
     },
   },
@@ -2010,6 +2011,43 @@ async function visit(size, colorScheme) {
   await mailRows.first().waitFor();
   assert.equal(await smsRow.count(), 0, name);
   await catalog.prepare("DELETE FROM sms_messages").run();
+  // A kept mail is marked on its row and is the "To do" list (no start time is set, so no
+  // other mail is new); its page says what is owed, and Done records the owner's decision.
+  await catalog
+    .prepare(
+      `INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+       VALUES('ingest/2026-12-11/synthetic-1/raw.eml','mail','kept',?,?,'synthetic-agent','service:synthetic','The owner must reply.')`,
+    )
+    .bind(new Date(start - 47 * 60_000).toISOString(), Date.now() - 60_000)
+    .run();
+  await page.goto(`${access.origin}/?show=todo`);
+  await page.getByRole("link", { name: "To do: show all mail" }).waitFor();
+  assert.equal(await page.getByRole("listitem").count(), 1, name);
+  const keptRow = page.locator('li[data-mail="mail_synthetic-1"]');
+  await keptRow.getByRole("link", { name: /, kept, / }).waitFor();
+  await shot("todo");
+  await page.goto(`${access.origin}/m/mail_synthetic-1`);
+  const status = page.getByRole("region", { name: "Status" });
+  await status.getByText("The owner must reply.").waitFor();
+  await status.getByText("by synthetic-agent").waitFor();
+  assert.equal(await status.getByRole("button", { name: "Reopen" }).count(), 0, name);
+  await shot("mail-state");
+  await Promise.all([called(), status.getByRole("button", { name: "Done" }).click()]);
+  await status.getByText("by web").waitFor();
+  await status.getByRole("button", { name: "Reopen" }).waitFor();
+  assert.equal(await status.getByRole("button", { name: "Done" }).count(), 0, name);
+  // Reopen asks what is still owed before it keeps the mail again.
+  await status.getByRole("button", { name: "Reopen" }).click();
+  await status.getByRole("textbox", { name: "What is still owed?" }).fill("Pay the invoice.");
+  await Promise.all([
+    called(),
+    status.getByRole("button", { name: "Reopen", exact: true }).click(),
+  ]);
+  await status.getByText("Pay the invoice.", { exact: true }).waitFor();
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_states"),
+    catalog.prepare("DELETE FROM mail_state_changes"),
+  ]);
   // Before the context closes: closing ends a request still on its way, such as the
   // router reading ahead for a link the pointer passed over.
   assert.deepEqual(problems, [], name);

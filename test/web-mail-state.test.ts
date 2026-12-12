@@ -1,0 +1,194 @@
+import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setMailStates } from "../src/mail-state.ts";
+import type { MailPrincipal } from "../src/principal.ts";
+import type { MailListResult, MailPageResult, SmsPageResult } from "../src/web-context.ts";
+import { webMail } from "../src/web-mail.ts";
+import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";
+
+// The web client's To do list, row marks and Done/Keep/Reopen buttons
+// (docs/mail-state.md#the-web-client).
+const reader: MailPrincipal = { id: "user:synthetic", scopes: ["mail:read"], fromAddresses: [] };
+const owner: MailPrincipal = { ...reader, scopes: ["mail:read", "mail:state", "sms:read"] };
+const now = Date.parse("2026-12-20T07:00:00.000Z");
+const mail = (principal = owner) => webMail(env, principal, "Asia/Tokyo", () => now);
+const rows = (result: MailListResult) => {
+  if (result.status !== "ready") throw new Error(result.status);
+  return result.rows.map((row) => [row.id, row.state]);
+};
+const page = (result: MailPageResult) => {
+  if (result.status !== "ready") throw new Error(result.status);
+  return result.mail.state;
+};
+const smsPage = (result: SmsPageResult) => {
+  if (result.status !== "ready") throw new Error(result.status);
+  return result.sms.state;
+};
+
+async function setStart(at: string | null) {
+  await env.MAIL_CATALOG.exec("DELETE FROM mail_state_start");
+  if (at !== null)
+    await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind(at)
+      .run();
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+});
+beforeEach(async () => {
+  await clearMail(env.MAIL_CATALOG);
+  await env.MAIL_CATALOG.exec("DELETE FROM mail_states; DELETE FROM mail_state_changes");
+  await setStart(null);
+});
+
+async function fourMails() {
+  await insertMail(env.MAIL_CATALOG, "web-state-old", { receivedAt: "2026-12-18T00:00:00.000Z" });
+  await insertMail(env.MAIL_CATALOG, "web-state-kept", { receivedAt: "2026-12-19T01:00:00.000Z" });
+  await insertMail(env.MAIL_CATALOG, "web-state-done", { receivedAt: "2026-12-19T02:00:00.000Z" });
+  await insertMail(env.MAIL_CATALOG, "web-state-new", { receivedAt: "2026-12-19T03:00:00.000Z" });
+  await setMailStates(env, owner, {
+    ids: ["mail_web-state-kept"],
+    state: "kept",
+    actor: "synthetic",
+    note: "a reply is owed",
+  });
+  await setMailStates(env, owner, {
+    ids: ["mail_web-state-done"],
+    state: "done",
+    actor: "synthetic",
+  });
+}
+
+describe("web mail state", () => {
+  it("marks rows with their state and keeps new and kept mail in the To do list", async () => {
+    await fourMails();
+    // Before the start time, an unmarked mail has no state.
+    expect(rows(await mail().list(null))).toEqual([
+      ["mail_web-state-new", null],
+      ["mail_web-state-done", "done"],
+      ["mail_web-state-kept", "kept"],
+      ["mail_web-state-old", null],
+    ]);
+    expect(rows(await mail().list(null, "todo"))).toEqual([["mail_web-state-kept", "kept"]]);
+
+    await setStart("2026-12-19T00:00:00.000Z");
+    expect(rows(await mail().list(null))).toEqual([
+      ["mail_web-state-new", "new"],
+      ["mail_web-state-done", "done"],
+      ["mail_web-state-kept", "kept"],
+      ["mail_web-state-old", null],
+    ]);
+    expect(rows(await mail().list(null, "todo"))).toEqual([
+      ["mail_web-state-new", "new"],
+      ["mail_web-state-kept", "kept"],
+    ]);
+  });
+
+  it("keeps new and kept SMS in the To do list beside mail", async () => {
+    await setStart("2026-12-19T00:00:00.000Z");
+    const [early, late] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2026-12-18T05:00:00.000Z" },
+      { at: "2026-12-19T05:00:00.000Z" },
+    ]);
+    await insertMail(env.MAIL_CATALOG, "web-state-mail", {
+      receivedAt: "2026-12-19T04:00:00.000Z",
+    });
+    expect(rows(await mail().list(null))).toEqual([
+      [late!.id, "new"],
+      ["mail_web-state-mail", "new"],
+      [early!.id, null],
+    ]);
+    await setMailStates(env, owner, { ids: [late!.id], state: "done", actor: "synthetic" });
+    expect(rows(await mail().list(null, "todo"))).toEqual([["mail_web-state-mail", "new"]]);
+    expect(smsPage(await mail().readSms(late!.id))).toMatchObject({
+      value: "done",
+      actor: "synthetic",
+      canChange: true,
+    });
+  });
+
+  it("shows the state on the page, with buttons only to a sign-in with mail:state", async () => {
+    await fourMails();
+    expect(page(await mail().read("mail_web-state-kept"))).toEqual({
+      value: "kept",
+      at: expect.any(String),
+      actor: "synthetic",
+      note: "a reply is owed",
+      changes: [
+        {
+          at: expect.any(String),
+          from: null,
+          to: "kept",
+          actor: "synthetic",
+          note: "a reply is owed",
+        },
+      ],
+      canChange: true,
+    });
+    expect(page(await mail(reader).read("mail_web-state-kept"))).toMatchObject({
+      value: "kept",
+      canChange: false,
+    });
+    // No state before the start time, so no panel.
+    expect(page(await mail().read("mail_web-state-new"))).toBeNull();
+  });
+
+  it("records Done, Keep and Reopen with the actor web", async () => {
+    await fourMails();
+    await setStart("2026-12-19T00:00:00.000Z");
+    expect(await mail(reader).setState("mail_web-state-new", "done", "new", null)).toEqual({
+      status: "not_allowed",
+    });
+    // Keep needs a note.
+    expect(await mail().setState("mail_web-state-new", "kept", "new", null)).toEqual({
+      status: "invalid",
+    });
+    expect(await mail().setState("mail_web-state-new", "kept", "new", "call back")).toEqual({
+      status: "changed",
+      state: "kept",
+    });
+    // The page showed new; someone kept it since.
+    expect(await mail().setState("mail_web-state-new", "done", "new", null)).toEqual({
+      status: "mismatch",
+    });
+    expect(await mail().setState("mail_web-state-new", "done", "kept", null)).toEqual({
+      status: "changed",
+      state: "done",
+    });
+    // Reopen: kept again, with what is still owed.
+    expect(await mail().setState("mail_web-state-new", "kept", "done", "not paid yet")).toEqual({
+      status: "changed",
+      state: "kept",
+    });
+    expect(page(await mail().read("mail_web-state-new"))).toMatchObject({
+      value: "kept",
+      actor: "web",
+      note: "not paid yet",
+      changes: [
+        { from: "done", to: "kept", actor: "web" },
+        { from: "kept", to: "done", actor: "web" },
+        { from: null, to: "kept", actor: "web", note: "call back" },
+      ],
+    });
+    // Imported mail and unknown IDs.
+    await insertMail(env.MAIL_CATALOG, "web-state-import", { sourceKind: "gmail" });
+    expect(await mail().setState("mail_web-state-import", "done", "new", null)).toEqual({
+      status: "not_found",
+    });
+    expect(await mail().setState("sent_x", "done", "new", null)).toEqual({
+      status: "not_found",
+    });
+    // An SMS also needs sms:read.
+    const [sms] = await insertSms(env.MAIL_CATALOG, [{ at: "2026-12-19T05:00:00.000Z" }]);
+    const noSms = { ...owner, scopes: ["mail:read", "mail:state"] };
+    expect(await mail(noSms).setState(sms!.id, "done", "new", null)).toEqual({
+      status: "not_allowed",
+    });
+    expect(await mail().setState(sms!.id, "done", "new", null)).toEqual({
+      status: "changed",
+      state: "done",
+    });
+  });
+});
