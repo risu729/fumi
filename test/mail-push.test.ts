@@ -1,0 +1,381 @@
+import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIL_PUSH, pushMailCode, type MailPushEnvironment } from "../src/mail-push.ts";
+import { compileShadowRouter } from "../src/routing.ts";
+import { insertMail } from "./synthetic-live-mail.ts";
+
+// Synthetic live mail and subscriptions only.
+const NOW = Date.UTC(2026, 11, 12, 8, 30);
+const MINUTE = 60_000;
+const OWNER = "user:synthetic-owner";
+const sha256 = "a".repeat(64);
+
+const base64url = (bytes: ArrayBuffer | Uint8Array): string =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer)))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+
+let configured: MailPushEnvironment;
+const grants = (scopes: string[]) => JSON.stringify({ [OWNER]: { scopes, fromAddresses: [] } });
+
+/** One subscription of the owner, with keys a browser would send. */
+async function subscribe(principal = OWNER, path = "synthetic-phone") {
+  const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+    "deriveBits",
+  ])) as CryptoKeyPair;
+  const publicKey = new Uint8Array(
+    (await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer,
+  );
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  await env.MAIL_CATALOG.prepare(
+    "INSERT INTO web_push_subscriptions(endpoint,principal_id,p256dh,auth,created_at) VALUES(?,?,?,?,0)",
+  )
+    .bind(
+      `https://fcm.googleapis.com/fcm/send/${path}`,
+      principal,
+      base64url(publicKey),
+      base64url(auth),
+    )
+    .run();
+  return { pair, publicKey, auth };
+}
+let phone: Awaited<ReturnType<typeof subscribe>>;
+
+const hkdf = async (salt: Uint8Array, ikm: ArrayBuffer, info: Uint8Array, length: number) =>
+  crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt, info },
+    await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]),
+    length * 8,
+  );
+const text = (value: string) => new TextEncoder().encode(value);
+
+/** Opens an aes128gcm push body as the browser does (RFC 8291), as in web-push.test.ts. */
+async function open(body: Uint8Array, to: typeof phone): Promise<unknown> {
+  const salt = body.slice(0, 16);
+  const keyLength = body[20]!;
+  const serverKey = body.slice(21, 21 + keyLength);
+  const server = await crypto.subtle.importKey(
+    "raw",
+    serverKey,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+  const shared = await crypto.subtle.deriveBits(
+    { name: "ECDH", public: server } as unknown as SubtleCryptoDeriveKeyAlgorithm,
+    to.pair.privateKey,
+    256,
+  );
+  const ikm = await hkdf(
+    to.auth,
+    shared,
+    new Uint8Array([...text("WebPush: info\0"), ...to.publicKey, ...serverKey]),
+    32,
+  );
+  const key = await hkdf(salt, ikm, text("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdf(salt, ikm, text("Content-Encoding: nonce\0"), 12);
+  const plain = new Uint8Array(
+    await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: nonce },
+      await crypto.subtle.importKey("raw", key, "AES-GCM", false, ["decrypt"]),
+      body.slice(21 + keyLength),
+    ),
+  );
+  return JSON.parse(new TextDecoder().decode(plain.slice(0, plain.lastIndexOf(2))));
+}
+
+/** A new live mail that may notify, received `ago` before NOW. */
+async function mail(
+  id: string,
+  options: {
+    ago?: number;
+    code?: { value: string; display: string; expiresAt?: number };
+    messageId?: string;
+    subject?: string;
+  } = {},
+) {
+  const receivedAt = new Date(NOW - (options.ago ?? MINUTE)).toISOString();
+  const rawKey = await insertMail(env.MAIL_CATALOG, id, {
+    receivedAt,
+    preview: "Preview",
+    ...(options.code ? { code: options.code } : {}),
+    metadata: {
+      subject: options.subject ?? `Subject ${id}`,
+      from: { name: "", address: "sender@example.invalid" },
+      to: [{ name: "", address: "owner@example.invalid" }],
+      ...(options.messageId ? { messageId: options.messageId } : {}),
+    },
+  });
+  await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET notify_events=1 WHERE raw_key=?")
+    .bind(rawKey)
+    .run();
+  return rawKey;
+}
+
+async function signInLink(rawKey: string, expiresAt = NOW + 9 * MINUTE) {
+  await env.MAIL_CATALOG.prepare(`INSERT INTO mail_sign_in_links(raw_key,raw_sha256,link_url,link_host,
+      domain,addressed,candidates_json,hosts_json,expires_at,lifetime_stated,dkim_pending,updated_at)
+    VALUES(?,?,?,?,?,1,'[]','[]',?,1,0,0)`)
+    .bind(
+      rawKey,
+      sha256,
+      `https://app.example.invalid/login/${"b2".repeat(10)}`,
+      "app.example.invalid",
+      "example.invalid",
+      expiresAt,
+    )
+    .run();
+}
+
+async function ownerLane(rawKey: string, state: string, plugin = "synthetic-owner") {
+  await env.MAIL_CATALOG.prepare(
+    `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
+     VALUES(?,?,?,1,1,?,0,'synthetic/manifest',?,'{}','{}',?,'[]',?,0,0)`,
+  )
+    .bind(crypto.randomUUID(), rawKey, `owner:${plugin}`, sha256, plugin, sha256, state)
+    .run();
+}
+
+/** A dispatch configuration: one exclusive owner of mail whose subject has "確認", and
+ * one ignore rule for mail whose subject starts with "Noise". */
+async function configuration(enabled = true) {
+  const manifest = JSON.stringify({
+    schemaVersion: 1,
+    pluginId: "synthetic-owner",
+    version: "1.0.0",
+    protocol: "fumi-offer-v1",
+    mode: "exclusive",
+    inputFields: ["subject"],
+    capabilities: ["offer"],
+    match: 'subject.contains("確認")',
+  });
+  const router = await compileShadowRouter(
+    JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
+      rules: [
+        {
+          id: "synthetic-noise",
+          priority: 10,
+          match: 'subject.startsWith("Noise")',
+          outcome: "ignore",
+        },
+      ],
+      fallback: "unresolved",
+    }),
+    [{ json: manifest }],
+  );
+  return async () => ({ artifact: { enabled }, owners: [{ pluginId: "synthetic-owner" }], router });
+}
+
+/** The push service, answering every request with `status`. */
+function pushService(status = 201) {
+  return vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => new Response(null, { status }));
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+    "sign",
+  ])) as CryptoKeyPair;
+  const vapid = {
+    publicKey: base64url((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer),
+    privateKey: ((await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey).d!,
+  };
+  configured = {
+    MAIL_CATALOG: env.MAIL_CATALOG,
+    MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+    API_ORIGIN: "https://mail.example.invalid",
+    WEB_PUSH_VAPID: JSON.stringify(vapid),
+    MAIL_GRANTS: grants(["mail:read"]),
+  };
+});
+beforeEach(async () => {
+  await env.MAIL_CATALOG.batch(
+    [
+      "mail_pushes",
+      "web_push_subscriptions",
+      "routing_dispatch_outbox",
+      "mail_sign_in_links",
+      "mail_previews",
+      "mail_extractions",
+      "archive_sources",
+    ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
+  );
+  phone = await subscribe();
+});
+afterEach(() => vi.restoreAllMocks());
+
+const push = async (rawKey: string, options: { final?: boolean; enabled?: boolean } = {}) =>
+  pushMailCode(configured, rawKey, {
+    final: options.final ?? false,
+    now: NOW,
+    configuration: await configuration(options.enabled ?? true),
+  });
+
+describe("mail push (ADR 0017 item 15)", () => {
+  it("pushes a new code once, naming the sender and carrying the code", async () => {
+    const fetched = pushService();
+    const rawKey = await mail("code", {
+      code: { value: "482913", display: "482 913", expiresAt: NOW + 4 * MINUTE },
+    });
+    expect(await push(rawKey)).toEqual({ status: "pushed", devices: 1, accepted: 1 });
+    expect(fetched).toHaveBeenCalledTimes(1);
+    const [endpoint, init] = fetched.mock.calls[0]!;
+    expect(endpoint).toBe("https://fcm.googleapis.com/fcm/send/synthetic-phone");
+    // Kept by the push service until the code expires.
+    expect(new Headers(init?.headers).get("ttl")).toBe(String(4 * 60));
+    // A retry, another round or another attempt sends nothing more.
+    expect(await push(rawKey)).toEqual({ status: "already_pushed" });
+    expect(await push(rawKey, { final: true })).toEqual({ status: "already_pushed" });
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT raw_key,reason,message_key,devices,accepted FROM mail_pushes",
+      ).all(),
+    ).toMatchObject({
+      results: [{ raw_key: rawKey, reason: "code", message_key: null, devices: 1, accepted: 1 }],
+    });
+  });
+
+  it("builds the notification from the sender, the code or the link's host", async () => {
+    const fetched = pushService();
+    const code = await mail("code", {
+      code: { value: "482913", display: "482 913", expiresAt: NOW + 4 * MINUTE },
+    });
+    const link = await mail("link");
+    await signInLink(link);
+    expect((await push(code)).status).toBe("pushed");
+    expect((await push(link)).status).toBe("pushed");
+    const sent = await Promise.all(
+      fetched.mock.calls.map(async ([, init]) =>
+        open(new Uint8Array(await new Response(init!.body).arrayBuffer()), phone),
+      ),
+    );
+    expect(sent).toEqual([
+      { title: "sender@example.invalid", body: "Code 482 913", path: "/m/mail_code" },
+      {
+        title: "sender@example.invalid",
+        body: "Sign-in link · app.example.invalid",
+        path: "/m/mail_link",
+      },
+    ]);
+    // The URL itself never leaves fumi in a push.
+    expect(JSON.stringify(sent)).not.toContain("/login/");
+  });
+
+  it("pushes nothing for old mail, expired codes, or mail without a code or link", async () => {
+    const fetched = pushService();
+    const old = await mail("old", {
+      ago: MAIL_PUSH.maxAgeMs + 1,
+      code: { value: "482913", display: "482913", expiresAt: NOW + MINUTE },
+    });
+    const expired = await mail("expired", {
+      code: { value: "482913", display: "482913", expiresAt: NOW - 1 },
+    });
+    const expiredLink = await mail("expired-link");
+    await signInLink(expiredLink, NOW - 1);
+    const plain = await mail("plain");
+    const notLive = await mail("not-live", {
+      code: { value: "482913", display: "482913", expiresAt: NOW + MINUTE },
+    });
+    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET notify_events=0 WHERE raw_key=?")
+      .bind(notLive)
+      .run();
+    for (const rawKey of [old, expired, expiredLink, plain, notLive, "ingest/missing/raw.eml"])
+      // oxlint-disable-next-line no-await-in-loop -- One mail at a time.
+      expect(await push(rawKey, { final: true })).toEqual({ status: "none" });
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("does not push when an owner handled the mail or an ignore rule decides it", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const handled = await mail("handled", { code, subject: "確認コード" });
+    await ownerLane(handled, "handled");
+    // An owner the configuration no longer names, such as one at ingress, counts too.
+    const handledElsewhere = await mail("handled-elsewhere", { code });
+    await ownerLane(handledElsewhere, "handled", "synthetic-other");
+    const ignored = await mail("ignored", { code, subject: "Noise 482913" });
+    expect(await push(handled, { final: true })).toEqual({ status: "owner_handled" });
+    expect(await push(handledElsewhere, { final: true })).toEqual({ status: "owner_handled" });
+    expect(await push(ignored, { final: true })).toEqual({ status: "ignore_rule" });
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("waits for an owner that has not answered, then pushes anyway", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const pending = await mail("pending", { code, subject: "確認コード" });
+    expect(await push(pending)).toEqual({ status: "owner_pending" });
+    await ownerLane(pending, "sending");
+    expect(await push(pending)).toEqual({ status: "owner_pending" });
+    expect(fetched).not.toHaveBeenCalled();
+    expect((await push(pending, { final: true })).status).toBe("pushed");
+    // An owner that passes the mail on leaves the rule to decide; one that failed is
+    // notified instead of the rule, so the mail pushes.
+    const declined = await mail("declined", { code, subject: "確認 Noise" });
+    await ownerLane(declined, "not_applicable");
+    const declinedNoise = await mail("declined-noise", { code, subject: "Noise 確認" });
+    await ownerLane(declinedNoise, "not_applicable");
+    const failed = await mail("failed", { code, subject: "Noise 確認です" });
+    await ownerLane(failed, "dead");
+    expect((await push(declined)).status).toBe("pushed");
+    expect(await push(declinedNoise)).toEqual({ status: "ignore_rule" });
+    expect((await push(failed)).status).toBe("pushed");
+  });
+
+  it("pushes when routing cannot decide: dispatch disabled or no configuration", async () => {
+    pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const disabled = await mail("disabled", { code, subject: "Noise 確認" });
+    expect((await push(disabled, { enabled: false })).status).toBe("pushed");
+    const missing = await mail("missing", { code, subject: "Noise" });
+    expect(
+      (
+        await pushMailCode(configured, missing, {
+          final: false,
+          now: NOW,
+          configuration: async () => null,
+        })
+      ).status,
+    ).toBe("pushed");
+  });
+
+  it("pushes a copy of the same message once", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const first = await mail("first", { code, messageId: "<synthetic@example.invalid>" });
+    const copy = await mail("copy", { code, messageId: "<synthetic@example.invalid>" });
+    // Another mail reusing the Message-ID with another code is its own push.
+    const other = await mail("other", {
+      code: { ...code, value: "111222", display: "111222" },
+      messageId: "<synthetic@example.invalid>",
+    });
+    expect((await push(first)).status).toBe("pushed");
+    expect(await push(copy)).toEqual({ status: "already_pushed" });
+    expect((await push(other)).status).toBe("pushed");
+    expect(fetched).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends only to principals whose grant still reads mail", async () => {
+    const fetched = pushService();
+    await subscribe("user:synthetic-revoked", "synthetic-revoked");
+    const rawKey = await mail("code", {
+      code: { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE },
+    });
+    const limited = { ...configured, MAIL_GRANTS: grants(["mail:events"]) };
+    expect(
+      await pushMailCode(limited, rawKey, {
+        final: false,
+        now: NOW,
+        configuration: await configuration(),
+      }),
+    ).toEqual({ status: "pushed", devices: 0, accepted: 0 });
+    expect(fetched).not.toHaveBeenCalled();
+  });
+});

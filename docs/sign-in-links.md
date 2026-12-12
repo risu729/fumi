@@ -239,7 +239,8 @@ when it starts with `https://`.
 The web client's server functions return `signInLink` on list rows and `signIn` on the
 mail page ([web client](web-client.md#mail-list)). MCP tools never return these
 fields (they return the body, which holds the URL, as for any mail), and logs, Workflow
-step state and pushes never carry a link.
+step state and pushes never carry a link: a push names only its host
+([verification codes: push](verification-codes.md#push)).
 
 Status: extraction, lifetime, storage and the list and mail page UI
 ([web client](web-client.md#mail-list)) are implemented and tested.
