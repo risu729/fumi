@@ -357,7 +357,7 @@ carries the list's summary, not the `mail:routing` details:
 | otherwise the job's [outcome](routing-dispatch.md#outcomes) is `leave` | `left` | "Not notified", who decided or why |
 | the job's outcome is `ignore` | `ignored` | "Ignored", who decided |
 | the job's outcome is `unknown` (it is `held`) | `unknown` | "Undecided", who decided or why |
-| the job is `waiting` | `pending` | "Pending" and the job's code |
+| the job is `waiting`, or `held` with outcome `notify` (its notification is on its way) | `pending` | "Pending" and the job's code |
 | the job is `dead` | `failed` | "Failed" and the job's code, unless it is `notification_pending` |
 
 The lanes are read before the job's state: a receipt settles a lane at once, and the job

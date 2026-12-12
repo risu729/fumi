@@ -390,6 +390,17 @@ describe("web mail list", () => {
         { state: "held", failureCode: "model_uncertain" },
         { ...none, result: "unknown", by: "model", reason: "uncertain" },
       ],
+      // A later pass found the notification still on its way.
+      [
+        "pending-held",
+        {
+          state: "held",
+          failureCode: "prior_routing_outcome",
+          outcome: "notify",
+          action: { state: "uncertain" },
+        },
+        { ...none, result: "pending", reason: "prior_routing_outcome" },
+      ],
       [
         "pending",
         { state: "waiting", failureCode: "notification_pending", action: { state: "retry" } },

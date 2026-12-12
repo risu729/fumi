@@ -608,8 +608,8 @@ async function job(
   // The static rule that decided this outcome, when the outcome is the job's own
   // (ignored or held). A notification's rule is kept on its lane.
   ruleId: string | null = null,
-  // The routing outcome (ADR 0017 item 7). A held job has none yet; an owner's lane, a
-  // job that ended with no decision, has none at all.
+  // The routing outcome (ADR 0017 item 7): by default `unknown` for a held job (no
+  // decision yet) and none for any other, such as a job an owner ended.
   outcome: RoutingOutcome | null = state === "held" ? "unknown" : null,
 ) {
   await db
@@ -1834,9 +1834,9 @@ async function routeOne(
       now,
       token,
       null,
-      // A notification already sent keeps its outcome; an owner's lane has none, and one
-      // still open has no decision yet.
-      prior.lane === "action"
+      // A notification already sent keeps its outcome, whichever lane the read found
+      // first; an owner's finished lane has none, and one still open no decision yet.
+      actionSent || prior.lane === "action"
         ? "notify"
         : ["handled", "accepted"].includes(prior.state)
           ? null

@@ -256,6 +256,22 @@ describe("list_routing_rules", () => {
     expect(listed.history.available).toBe(false);
   });
 
+  it("compares a rule stored as review with the same rule stored as notify as the same", async () => {
+    await configureCandidate();
+    await configureActive({
+      ...candidateConfig,
+      rules: candidateConfig.rules.map((rule) =>
+        rule.outcome === "review" ? { ...rule, outcome: "notify" } : rule,
+      ),
+    });
+    const listed = await listRoutingRules(env);
+    expect(listed.candidate.rules.map((rule) => [rule.id, rule.compared_to_other])).toEqual([
+      ["synthetic-alpha", "same"],
+      ["synthetic-beta", "same"],
+      ["synthetic-stale", "same"],
+    ]);
+  });
+
   it("lists candidate and active rules in evaluation order with hashes and revision", async () => {
     await configureCandidate();
     await configureActive();

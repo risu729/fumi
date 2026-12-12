@@ -53,6 +53,8 @@ export function mailOutcome(row: RoutingRecord): MailOutcome | null {
     };
   switch (row.state) {
     case "waiting":
+    // `held` with `notify`: a later pass found the notification still on its way.
+    case "held":
       return { ...none, result: "pending", reason: symbol(row.job_failure_code) };
     case "dead":
       // A notification refused for good still carries the code of its last wait.
