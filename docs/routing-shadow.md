@@ -187,14 +187,14 @@ that mail: `from`, `to`, `subject` and attachment presence from the current `mim
 extraction, bounded the same way. A rule never applied to that mail, such as one just
 added or one of an older rule set, is counted as well. Historical and imported mail is
 never counted, nor SMS. Matched times are the messages' `received_at`. A message with no
-rule match counts as `default_matches`. Under `not_evaluated`, `extraction_blocked`
-counts mail whose extraction is blocked (dispatch notifies it as a failure, never by a
-rule), `extraction_pending` mail with no complete extraction of its current bytes yet,
-and `invalid_metadata` or `evaluation_error` stored metadata the router refuses
-(dispatch holds such mail). Classifier outcomes come from
-`routing_classifications.result_json`, grouped by state, outcome, category and evidence
-code, one row per message and policy. Dispatch states come from `routing_dispatch_jobs`
-and the outbox lanes.
+rule match counts as `default_matches`. Under `not_evaluated`, `processing_failed`
+counts mail whose `mime-v1` processing job failed without a complete current extraction
+(dispatch notifies it as a failure, never by a rule), `extraction_pending` other mail
+with no complete extraction of its current bytes yet, and `invalid_metadata` or
+`evaluation_error` stored metadata the router refuses (dispatch holds such mail).
+Classifier outcomes come from `routing_classifications.result_json`, grouped by state,
+outcome, category and evidence code, one row per message and policy. Dispatch states
+come from `routing_dispatch_jobs` and the outbox lanes.
 
 Bounds. Raw keys are `ingest/<UTC receipt day>/<id>/raw.eml` for live and imported mail,
 and every table read here has a primary-key or unique index that starts with `raw_key`.

@@ -247,12 +247,13 @@ function counter<K>(key: (value: K) => string) {
  * with raw_key, so the newest receipt days come first without a sort. The row cap
  * bounds what is returned. Exported for the query-plan test. */
 export const USAGE_SQL = {
-  // Live sources of the window with their `mime-v1` extraction, if any. Unary + keeps
-  // the planner on the raw_key range, not the primary key's source_kind.
+  // Live sources of the window with their `mime-v1` extraction and processing job, if
+  // any. Unary + keeps the planner on the raw_key range, not the primary key's source_kind.
   sources: `SELECT s.raw_key,s.external_id,s.received_at,e.status,e.metadata_json,e.attachment_count,
-    e.raw_sha256 IS s.raw_sha256 AS current
+    e.raw_sha256 IS s.raw_sha256 AS current,p.state AS job_state
     FROM archive_sources s LEFT JOIN mail_extractions e
     ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
+    LEFT JOIN processing_jobs p ON p.raw_key=s.raw_key AND p.pipeline_version='mime-v1'
     WHERE s.raw_key>=? AND s.raw_key<? AND +s.source_kind='email_routing' AND s.notify_events=1
     AND s.raw_state='present'
     ORDER BY s.raw_key DESC LIMIT ?`,
@@ -293,6 +294,7 @@ export async function routingRuleUsage(
             metadata_json: string | null;
             attachment_count: number | null;
             current: number;
+            job_state: string | null;
           }>()
           .then((rows) => rows.results),
     db
@@ -330,20 +332,20 @@ export async function routingRuleUsage(
   for (const row of scanned) {
     const time = receivedAt(row.received_at, row.raw_key);
     if (oldest === null || time < oldest) oldest = time;
-    // A blocked extraction is routed by dispatch as a failure, never by a rule. An
-    // extraction of other bytes than the catalog's waits for the new one, as dispatch does.
-    if (row.status === "blocked") {
-      notEvaluated.add({ reason: "extraction_blocked" });
-      continue;
-    }
     if (
       row.status !== "complete" ||
       row.current !== 1 ||
       row.metadata_json === null ||
       row.attachment_count === null
     ) {
-      pending++;
-      notEvaluated.add({ reason: "extraction_pending" });
+      // As dispatch decides (FAILED_SOURCE_SQL): a failed MIME job without a complete
+      // current extraction is notified as a failure, never by a rule. Anything else, a
+      // retried job included, may still produce metadata a rule matches.
+      if (row.job_state === "failed") notEvaluated.add({ reason: "processing_failed" });
+      else {
+        pending++;
+        notEvaluated.add({ reason: "extraction_pending" });
+      }
       continue;
     }
     const metadata = routingMetadata({
@@ -425,7 +427,7 @@ export async function routingRuleUsage(
       not_evaluated: notEvaluated.list(),
       rules: ruleUsage,
       // "No match" covers the window only when no source was cut by the row cap and none
-      // waits for its extraction. Blocked or invalid mail cannot match a rule.
+      // waits for its extraction. Failed or invalid mail cannot match a rule.
       unmatched_rule_ids: ruleUsage
         .filter((rule) => rule.matches === 0)
         .map((rule) => rule.rule_id),

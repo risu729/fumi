@@ -161,6 +161,7 @@ beforeEach(async () => {
       "routing_dispatch_outbox",
       "routing_dispatch_jobs",
       "routing_dispatch_control",
+      "processing_jobs",
       "mail_extractions",
       "archive_sources",
     ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
@@ -487,7 +488,8 @@ describe("routing_rule_usage", () => {
     await source(day(0), "alpha");
     const waiting = await source(day(1), "beta waiting");
     const replaced = await source(day(1), "beta replaced");
-    const blocked = await source(day(2), "beta blocked");
+    const retried = await source(day(1), "beta retried");
+    const failed = await source(day(2), "beta failed");
     await env.MAIL_CATALOG.batch([
       env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(waiting.rawKey),
       // New bytes under the same key: the old extraction no longer describes the mail.
@@ -495,27 +497,32 @@ describe("routing_rule_usage", () => {
         "e".repeat(64),
         replaced.rawKey,
       ),
+      // A blocked extraction whose job was retried: the retry may still complete it.
       env.MAIL_CATALOG.prepare(
-        "UPDATE mail_extractions SET status='blocked',failure_code='input_too_large' WHERE raw_key=?",
-      ).bind(blocked.rawKey),
+        "UPDATE mail_extractions SET status='blocked',failure_code='input_too_large' WHERE raw_key IN (?,?)",
+      ).bind(retried.rawKey, failed.rawKey),
+      processingJob(retried.rawKey, "pending"),
+      // A failed job without a complete current extraction: dispatch notifies a failure.
+      processingJob(failed.rawKey, "failed"),
+      env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(failed.rawKey),
     ]);
     const lagging = await usage();
     expect(v.is(toolOutputSchemas.routing_rule_usage, lagging)).toBe(true);
     expect(lagging.evaluation).toMatchObject({
-      scanned: 4,
+      scanned: 5,
       truncated: false,
       not_evaluated: [
-        { reason: "extraction_pending", count: 2 },
-        { reason: "extraction_blocked", count: 1 },
+        { reason: "extraction_pending", count: 3 },
+        { reason: "processing_failed", count: 1 },
       ],
       unmatched_covers_window: false,
     });
     // The mail that matches synthetic-beta is not extracted yet.
     expect(lagging.evaluation.unmatched_rule_ids).toContain("synthetic-beta");
-    // Blocked mail cannot match a rule (dispatch notifies it as a failure), so it does not
-    // hold coverage back.
-    await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources WHERE raw_key IN (?,?)")
-      .bind(waiting.rawKey, replaced.rawKey)
+    // Mail whose processing failed cannot match a rule (dispatch notifies it as a
+    // failure), so it does not hold coverage back.
+    await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources WHERE raw_key IN (?,?,?)")
+      .bind(waiting.rawKey, replaced.rawKey, retried.rawKey)
       .run();
     expect((await usage()).evaluation).toMatchObject({
       scanned: 2,
@@ -627,6 +634,7 @@ describe("routing_rule_usage", () => {
         NOW,
       ),
       offer(b.rawKey, "owner:synthetic-owner", "handled", { input: { subject: SECRET } }),
+      processingJob(b.rawKey, "failed"),
     ]);
     const report = await usage();
     expect(v.is(toolOutputSchemas.routing_rule_usage, report)).toBe(true);
@@ -634,9 +642,9 @@ describe("routing_rule_usage", () => {
       scanned: 4,
       default_matches: 1,
       not_evaluated: [
-        { reason: "extraction_blocked", count: 1 },
         { reason: "extraction_pending", count: 1 },
         { reason: "invalid_metadata", count: 1 },
+        { reason: "processing_failed", count: 1 },
       ],
       plugin_candidates: [{ plugin_id: "synthetic-owner", mode: "exclusive", count: 1 }],
     });
@@ -710,6 +718,18 @@ describe("routing_rule_usage", () => {
     }
   });
 });
+
+/** The `mime-v1` processing job of `rawKey` in `state`. */
+function processingJob(rawKey: string, state: "pending" | "failed") {
+  return env.MAIL_CATALOG.prepare(`INSERT INTO processing_jobs(raw_key,pipeline_version,attempt,
+    instance_id,state,created_at,updated_at,next_check_at,failure_code)
+    VALUES (?,'mime-v1',1,?,?,0,0,0,?)`).bind(
+    rawKey,
+    crypto.randomUUID(),
+    state,
+    state === "failed" ? "workflow_failed" : null,
+  );
+}
 
 function offer(rawKey: string, lane: string, state: string, payload: unknown) {
   return env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,

@@ -496,7 +496,7 @@ const routingOutputs = {
         v.strictObject({
           reason: v.picklist([
             "extraction_pending",
-            "extraction_blocked",
+            "processing_failed",
             "invalid_metadata",
             "evaluation_error",
           ]),
