@@ -1,0 +1,467 @@
+import { readRoutingConfig, type RoutingConfig } from "./routing.ts";
+import type { NotificationAdapter } from "./plugin-offer.ts";
+
+/**
+ * The routing configuration and the classifier policy as D1 rows (ADR 0020, migration
+ * 0042). Every write inserts a new rule set or policy and never changes an old one; the
+ * newest is in force. The readers turn the newest rows back into the shape the R2
+ * objects had, so one validator (`parseDispatchArtifact`, `routingPolicyConfigSchema`)
+ * checks both, and a configuration hash is a hash of that shape.
+ */
+
+type Outcome = "review" | "ignore" | "unresolved";
+export interface StoredRule {
+  id: string;
+  priority: number;
+  match: string;
+  outcome: Outcome;
+  category?: string;
+  urgent?: boolean;
+  label?: string;
+  /** Milliseconds; null when unknown (rules that existed before the import). */
+  addedAt: number | null;
+  changedAt: number | null;
+}
+export interface StoredOwner {
+  pluginId: string;
+  ref: string;
+  priority: number;
+  enabled: boolean;
+  manifestJson: string;
+}
+export interface StoredDestination {
+  id: string;
+  adapter: NotificationAdapter;
+  offerFields: string[];
+}
+export type RuleSetOperation =
+  | "import"
+  | "propose"
+  | "update"
+  | "retire"
+  | "rollback"
+  | "settings"
+  | "manifest";
+export interface StoredRuleSet {
+  id: number;
+  createdAt: number;
+  createdBy: string;
+  operation: RuleSetOperation;
+  ruleId: string | null;
+  rolledBackTo: number | null;
+  enabled: boolean;
+  generation: number;
+  fallback: Outcome;
+  notifyReceivedAfter: string | null;
+  destination: StoredDestination | null;
+  rules: StoredRule[];
+  owners: StoredOwner[];
+}
+
+interface RuleSetRow {
+  id: number;
+  created_at: number;
+  created_by: string;
+  operation: RuleSetOperation;
+  rule_id: string | null;
+  rolled_back_to: number | null;
+  enabled: number;
+  generation: number;
+  fallback: Outcome;
+  notify_received_after: string | null;
+  destination_id: string | null;
+  destination_kind: NotificationAdapter["kind"] | null;
+  destination_url: string | null;
+  destination_offer_url: string | null;
+  destination_status_url: string | null;
+  destination_auth_ref: string | null;
+  destination_service_ref: string | null;
+  destination_timeout_ms: number | null;
+}
+interface RuleRow {
+  rule_id: string;
+  priority: number;
+  match: string;
+  outcome: Outcome;
+  category: string | null;
+  urgent: number | null;
+  label: string | null;
+  added_at: number | null;
+  changed_at: number | null;
+}
+interface OwnerRow {
+  plugin_id: string;
+  ref: string;
+  priority: number;
+  enabled: number;
+  manifest_json: string;
+}
+
+function adapterFromRow(row: RuleSetRow): NotificationAdapter {
+  const timeoutMs = row.destination_timeout_ms ?? 0;
+  switch (row.destination_kind) {
+    case "webhook":
+      return {
+        kind: "webhook",
+        url: row.destination_url ?? "",
+        authRef: row.destination_auth_ref ?? "",
+        timeoutMs,
+      };
+    case "rpc":
+      return { kind: "rpc", serviceRef: row.destination_service_ref ?? "", timeoutMs };
+    default:
+      return {
+        kind: row.destination_kind === "service" ? "service" : "https",
+        offerUrl: row.destination_offer_url ?? "",
+        statusUrl: row.destination_status_url ?? "",
+        authRef: row.destination_auth_ref ?? "",
+        serviceRef: row.destination_service_ref,
+        timeoutMs,
+      };
+  }
+}
+
+/** The rule set with this id, or the newest one; null when none is stored. A storage
+ * error is thrown to the caller. The four reads are one batch, so they see one state. */
+export async function readRuleSet(
+  database: D1Database,
+  id?: number,
+): Promise<StoredRuleSet | null> {
+  const db = database.withSession("first-primary");
+  const which = id === undefined ? "(SELECT max(id) FROM routing_rule_sets)" : "?";
+  const bind = id === undefined ? [] : [id];
+  const [sets, fields, rules, owners] = await db.batch([
+    db.prepare(`SELECT * FROM routing_rule_sets WHERE id=${which}`).bind(...bind),
+    db
+      .prepare(
+        `SELECT field FROM routing_destination_fields WHERE rule_set_id=${which} ORDER BY position`,
+      )
+      .bind(...bind),
+    db
+      .prepare(`SELECT * FROM routing_rules WHERE rule_set_id=${which} ORDER BY priority,rule_id`)
+      .bind(...bind),
+    db
+      .prepare(
+        `SELECT * FROM routing_owners WHERE rule_set_id=${which} ORDER BY priority,plugin_id`,
+      )
+      .bind(...bind),
+  ]);
+  const row = (sets?.results as RuleSetRow[] | undefined)?.[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+    operation: row.operation,
+    ruleId: row.rule_id,
+    rolledBackTo: row.rolled_back_to,
+    enabled: row.enabled === 1,
+    generation: row.generation,
+    fallback: row.fallback,
+    notifyReceivedAfter: row.notify_received_after,
+    destination:
+      row.destination_id === null
+        ? null
+        : {
+            id: row.destination_id,
+            adapter: adapterFromRow(row),
+            offerFields: ((fields?.results ?? []) as { field: string }[]).map((f) => f.field),
+          },
+    rules: ((rules?.results ?? []) as RuleRow[]).map((rule) => ({
+      id: rule.rule_id,
+      priority: rule.priority,
+      match: rule.match,
+      outcome: rule.outcome,
+      ...(rule.category !== null ? { category: rule.category } : {}),
+      ...(rule.urgent !== null ? { urgent: rule.urgent === 1 } : {}),
+      ...(rule.label !== null ? { label: rule.label } : {}),
+      addedAt: rule.added_at,
+      changedAt: rule.changed_at,
+    })),
+    owners: ((owners?.results ?? []) as OwnerRow[]).map((owner) => ({
+      pluginId: owner.plugin_id,
+      ref: owner.ref,
+      priority: owner.priority,
+      enabled: owner.enabled === 1,
+      manifestJson: owner.manifest_json,
+    })),
+  };
+}
+
+/** The rule set in the R2 artifact's shape: the input of `parseDispatchArtifact`. */
+export function artifactJson(set: StoredRuleSet): string {
+  const configJson = JSON.stringify({
+    schemaVersion: 1,
+    adoptions: set.owners.map((owner) => ({
+      pluginId: owner.pluginId,
+      ref: owner.ref,
+      priority: owner.priority,
+      enabled: owner.enabled,
+    })),
+    rules: set.rules.map((rule) => ({
+      id: rule.id,
+      priority: rule.priority,
+      match: rule.match,
+      outcome: rule.outcome,
+      ...(rule.category !== undefined ? { category: rule.category } : {}),
+      ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
+      ...(rule.label !== undefined ? { label: rule.label } : {}),
+    })),
+    fallback: set.fallback,
+  });
+  return JSON.stringify({
+    schemaVersion: 1,
+    revision: set.id,
+    generation: set.generation,
+    enabled: set.enabled,
+    routing: { configJson, manifests: set.owners.map((owner) => ({ json: owner.manifestJson })) },
+    destination: set.destination,
+    ...(set.notifyReceivedAfter !== null ? { notifyReceivedAfter: set.notifyReceivedAfter } : {}),
+  });
+}
+
+/** A parsed artifact as rows. `times` carries rule times forward by rule ID. */
+export function ruleSetFromArtifact(
+  artifact: {
+    revision: number;
+    generation: number;
+    enabled: boolean;
+    routing: { configJson: string; manifests: { json: string }[] };
+    destination: StoredDestination | null;
+    notifyReceivedAfter?: string | undefined;
+  },
+  meta: Pick<StoredRuleSet, "createdAt" | "createdBy" | "operation" | "ruleId" | "rolledBackTo">,
+  times: ReadonlyMap<string, { addedAt: number | null; changedAt: number | null }> = new Map(),
+): StoredRuleSet {
+  const config: RoutingConfig = readRoutingConfig(artifact.routing.configJson);
+  const manifests = new Map(
+    artifact.routing.manifests.map((entry) => [
+      (JSON.parse(entry.json) as { pluginId: string }).pluginId,
+      entry.json,
+    ]),
+  );
+  return {
+    id: artifact.revision,
+    ...meta,
+    enabled: artifact.enabled,
+    generation: artifact.generation,
+    fallback: config.fallback,
+    notifyReceivedAfter: artifact.notifyReceivedAfter ?? null,
+    destination: artifact.destination
+      ? {
+          id: artifact.destination.id,
+          adapter: artifact.destination.adapter,
+          offerFields: [...artifact.destination.offerFields],
+        }
+      : null,
+    rules: config.rules.map((rule) => ({
+      id: rule.id,
+      priority: rule.priority,
+      match: rule.match,
+      outcome: rule.outcome,
+      ...(rule.category !== undefined ? { category: rule.category } : {}),
+      ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
+      ...(rule.label !== undefined ? { label: rule.label } : {}),
+      addedAt: times.get(rule.id)?.addedAt ?? null,
+      changedAt: times.get(rule.id)?.changedAt ?? null,
+    })),
+    owners: config.adoptions.map((adoption) => {
+      const manifestJson = manifests.get(adoption.pluginId);
+      if (manifestJson === undefined) throw new Error("Owner without a pinned manifest");
+      return { ...adoption, manifestJson };
+    }),
+  };
+}
+
+/**
+ * The statements that insert `set`, to run as one batch. `after` is the id the writer
+ * read as newest (null: no rule set may exist yet); the rule set row's `created_at` is
+ * NULL unless the newest stored id is still `after`, so the NOT NULL constraint aborts
+ * the whole batch, as does the primary key when another writer took `set.id`. `fence`
+ * adds a further SQL condition (with its parameters) that must hold for the same insert.
+ */
+export function ruleSetStatements(
+  database: D1Database | D1DatabaseSession,
+  set: StoredRuleSet,
+  after: number | null,
+  fence?: { sql: string; binds: unknown[] },
+): D1PreparedStatement[] {
+  const destination = set.destination;
+  const adapter = destination?.adapter;
+  const field = <K extends string>(key: K) =>
+    adapter && key in adapter ? ((adapter as Record<string, unknown>)[key] ?? null) : null;
+  const condition = `(SELECT max(id) FROM routing_rule_sets) IS ?${fence ? ` AND ${fence.sql}` : ""}`;
+  return [
+    database
+      .prepare(`INSERT INTO routing_rule_sets(id,created_at,created_by,operation,rule_id,rolled_back_to,
+      enabled,generation,fallback,notify_received_after,destination_id,destination_kind,destination_url,
+      destination_offer_url,destination_status_url,destination_auth_ref,destination_service_ref,destination_timeout_ms)
+      VALUES(?,CASE WHEN ${condition} THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(
+        set.id,
+        after,
+        ...(fence?.binds ?? []),
+        set.createdAt,
+        set.createdBy,
+        set.operation,
+        set.ruleId,
+        set.rolledBackTo,
+        set.enabled ? 1 : 0,
+        set.generation,
+        set.fallback,
+        set.notifyReceivedAfter,
+        destination?.id ?? null,
+        adapter?.kind ?? null,
+        field("url"),
+        field("offerUrl"),
+        field("statusUrl"),
+        field("authRef"),
+        field("serviceRef"),
+        field("timeoutMs"),
+      ),
+    ...(destination?.offerFields ?? []).map((name, position) =>
+      database
+        .prepare("INSERT INTO routing_destination_fields(rule_set_id,position,field) VALUES(?,?,?)")
+        .bind(set.id, position, name),
+    ),
+    ...set.rules.map((rule) =>
+      database
+        .prepare(`INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,
+        added_at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+        .bind(
+          set.id,
+          rule.id,
+          rule.priority,
+          rule.match,
+          rule.outcome,
+          rule.category ?? null,
+          rule.urgent === undefined ? null : rule.urgent ? 1 : 0,
+          rule.label ?? null,
+          rule.addedAt,
+          rule.changedAt,
+        ),
+    ),
+    ...set.owners.map((owner) =>
+      database
+        .prepare(`INSERT INTO routing_owners(rule_set_id,plugin_id,ref,priority,enabled,manifest_json)
+        VALUES(?,?,?,?,?,?)`)
+        .bind(
+          set.id,
+          owner.pluginId,
+          owner.ref,
+          owner.priority,
+          owner.enabled ? 1 : 0,
+          owner.manifestJson,
+        ),
+    ),
+  ];
+}
+
+// The classifier policy.
+
+export interface StoredPolicy {
+  id: number;
+  createdAt: number;
+  createdBy: string;
+  operation: "import" | "update" | "rollback";
+  rolledBackTo: number | null;
+  enabled: boolean;
+  provider: "anthropic";
+  model: string;
+  instructions: string;
+  minimumConfidence: number;
+  maxCallsPerDay: number;
+  allowModelIgnore: boolean;
+  linkSelectionEnabled: boolean | null;
+}
+interface PolicyRow {
+  id: number;
+  created_at: number;
+  created_by: string;
+  operation: StoredPolicy["operation"];
+  rolled_back_to: number | null;
+  enabled: number;
+  provider: "anthropic";
+  model: string;
+  instructions: string;
+  minimum_confidence: number;
+  max_calls_per_day: number;
+  allow_model_ignore: number;
+  link_selection_enabled: number | null;
+}
+
+/** The policy with this id, or the newest one; null when none is stored. */
+export async function readPolicy(database: D1Database, id?: number): Promise<StoredPolicy | null> {
+  const row = await database
+    .withSession("first-primary")
+    .prepare(
+      id === undefined
+        ? "SELECT * FROM routing_policies ORDER BY id DESC LIMIT 1"
+        : "SELECT * FROM routing_policies WHERE id=?",
+    )
+    .bind(...(id === undefined ? [] : [id]))
+    .first<PolicyRow>();
+  if (!row) return null;
+  return {
+    id: row.id,
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+    operation: row.operation,
+    rolledBackTo: row.rolled_back_to,
+    enabled: row.enabled === 1,
+    provider: row.provider,
+    model: row.model,
+    instructions: row.instructions,
+    minimumConfidence: row.minimum_confidence,
+    maxCallsPerDay: row.max_calls_per_day,
+    allowModelIgnore: row.allow_model_ignore === 1,
+    linkSelectionEnabled:
+      row.link_selection_enabled === null ? null : row.link_selection_enabled === 1,
+  };
+}
+
+/** The policy in the R2 object's shape, so `routingPolicyConfigSchema` checks it and its
+ * SHA-256 is a hash over the columns (ADR 0020). */
+export function policyJson(policy: StoredPolicy): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    enabled: policy.enabled,
+    provider: policy.provider,
+    model: policy.model,
+    instructions: policy.instructions,
+    maxCallsPerDay: policy.maxCallsPerDay,
+    minimumConfidence: policy.minimumConfidence,
+    allowModelIgnore: policy.allowModelIgnore,
+    ...(policy.linkSelectionEnabled === null
+      ? {}
+      : { linkSelection: { enabled: policy.linkSelectionEnabled } }),
+  });
+}
+
+/** The statement that inserts `policy` with the same newest-id fence as a rule set. */
+export function policyStatement(
+  database: D1Database | D1DatabaseSession,
+  policy: StoredPolicy,
+  after: number | null,
+): D1PreparedStatement {
+  return database
+    .prepare(`INSERT INTO routing_policies(id,created_at,created_by,operation,rolled_back_to,enabled,provider,
+    model,instructions,minimum_confidence,max_calls_per_day,allow_model_ignore,link_selection_enabled)
+    VALUES(?,CASE WHEN (SELECT max(id) FROM routing_policies) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(
+      policy.id,
+      after,
+      policy.createdAt,
+      policy.createdBy,
+      policy.operation,
+      policy.rolledBackTo,
+      policy.enabled ? 1 : 0,
+      policy.provider,
+      policy.model,
+      policy.instructions,
+      policy.minimumConfidence,
+      policy.maxCallsPerDay,
+      policy.allowModelIgnore ? 1 : 0,
+      policy.linkSelectionEnabled === null ? null : policy.linkSelectionEnabled ? 1 : 0,
+    );
+}

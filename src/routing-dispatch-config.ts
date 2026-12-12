@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { compileShadowRouter, readRoutingConfig } from "./routing.ts";
 import { notificationAdapterSchema, dispatchDigest, readDispatchBytes } from "./plugin-offer.ts";
+import { artifactJson, readRuleSet } from "./routing-config-store.ts";
 
 export const DISPATCH_CONFIG_KEY = "config/routing-dispatch-v1.json";
 export const offerFieldSchema = v.picklist([
@@ -61,7 +62,34 @@ export class DispatchConfigurationUnavailableError extends Error {
   }
 }
 
-export async function loadDispatchConfiguration(bucket: R2Bucket) {
+/** Where the dispatch configuration is read from: D1 once a rule set is stored there
+ * (ADR 0020), and until then the R2 object. */
+export interface DispatchConfigurationSource {
+  MAIL_ARCHIVE: R2Bucket;
+  MAIL_CATALOG: D1Database;
+}
+
+/** The newest rule set in D1, else the R2 artifact; null when neither exists. */
+export async function loadDispatchConfiguration(env: DispatchConfigurationSource) {
+  let stored;
+  try {
+    stored = await readRuleSet(env.MAIL_CATALOG);
+  } catch {
+    throw new DispatchConfigurationUnavailableError();
+  }
+  if (stored)
+    return {
+      ...(await parseDispatchArtifact(artifactJson(stored))),
+      uploaded: new Date(stored.createdAt),
+      /** D1: the next revision is written as a new rule set, never on an etag. */
+      etag: null,
+      stored,
+    };
+  return loadR2DispatchConfiguration(env.MAIL_ARCHIVE);
+}
+
+/** The R2 artifact alone: the source before the import, and the import's input. */
+export async function loadR2DispatchConfiguration(bucket: R2Bucket) {
   let object: R2ObjectBody | null;
   try {
     object = await bucket.get(DISPATCH_CONFIG_KEY);
@@ -78,7 +106,8 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
     ...(await parseDispatchArtifact(json)),
     uploaded: object.uploaded,
     /** For a conditional write of the next revision (ADR 0015). */
-    etag: object.etag,
+    etag: object.etag as string | null,
+    stored: null,
   };
 }
 
@@ -88,23 +117,30 @@ export async function loadDispatchConfiguration(bucket: R2Bucket) {
  * label decides nothing. A missing artifact, or one that cannot be read, gives none, and
  * the screens name those rules by their IDs.
  */
-export async function readRuleLabels(bucket: R2Bucket): Promise<Map<string, string>> {
+export async function readRuleLabels(
+  env: DispatchConfigurationSource,
+): Promise<Map<string, string>> {
   // The screens wait for it, so a slow read gives up and they show the IDs.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<Map<string, string>>((resolve) => {
     timer = setTimeout(() => resolve(new Map()), RULE_LABELS_WAIT_MS);
   });
   try {
-    return await Promise.race([readLabels(bucket), late]);
+    return await Promise.race([readLabels(env), late]);
   } finally {
     clearTimeout(timer);
   }
 }
 /** How long a screen waits for the rules' labels. */
 const RULE_LABELS_WAIT_MS = 1000;
-async function readLabels(bucket: R2Bucket): Promise<Map<string, string>> {
+async function readLabels(env: DispatchConfigurationSource): Promise<Map<string, string>> {
   try {
-    const object = await bucket.get(DISPATCH_CONFIG_KEY);
+    const stored = await readRuleSet(env.MAIL_CATALOG);
+    if (stored)
+      return new Map(
+        stored.rules.flatMap((rule) => (rule.label ? [[rule.id, rule.label] as const] : [])),
+      );
+    const object = await env.MAIL_ARCHIVE.get(DISPATCH_CONFIG_KEY);
     if (!object) return new Map();
     const json = await readDispatchBytes(object.body, 256 * 1024, 5000);
     const artifact = v.parse(artifactSchema, JSON.parse(json) as unknown);

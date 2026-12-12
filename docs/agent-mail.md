@@ -110,6 +110,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([routing shadow](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
 | `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule` | `mail:routing` and `mail:routing:write`: change one candidate rule as a new revision with an expected SHA-256; never activates ([routing shadow](routing-shadow.md#changing-candidate-rules-over-mcp)) |
+| `import_routing_configuration` | `mail:routing` and `mail:routing:write`: copy the R2 dispatch artifact and classifier policy into D1 once; dispatch then reads only D1 ([rule sets in D1](routing-dispatch.md#rule-sets-in-d1)) |
 | `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters ([SMS](sms.md#reading)) |
 | `set_mail_state` | `mail:read` and `mail:state` (an `sms_` ID also `sms:read`): set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |
 

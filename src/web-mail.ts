@@ -237,7 +237,7 @@ async function list(
           notNotified: show === "not_notified",
         })
       : [],
-    readRuleLabels(env.MAIL_ARCHIVE),
+    readRuleLabels(env),
   ]);
   const found = [
     ...mailRows.map((row) => ({
@@ -344,7 +344,7 @@ async function read(
   try {
     [mail, labels, html] = await Promise.all([
       readMailPage(env, principal, id),
-      readRuleLabels(env.MAIL_ARCHIVE),
+      readRuleLabels(env),
       readMailHtml(env, principal, id, { withImagePartsOnly: true }),
     ]);
   } catch (error) {
@@ -529,7 +529,7 @@ async function search(
       principal,
       found.flatMap((entry) => entry.ids),
     ),
-    readRuleLabels(env.MAIL_ARCHIVE),
+    readRuleLabels(env),
   ]);
   return {
     status: "ready",
@@ -719,7 +719,7 @@ async function smsPage(
     [sms, [listed], labels] = await Promise.all([
       readSms(env, principal, id),
       listSmsRows(env, principal, { limit: 1, id }),
-      readRuleLabels(env.MAIL_ARCHIVE),
+      readRuleLabels(env),
     ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };

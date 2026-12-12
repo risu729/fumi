@@ -30,6 +30,8 @@ import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
 import type { ResolveTxt } from "../src/dkim.ts";
 import { resolveRoutingPolicy, ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
 import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
+import { importRoutingConfiguration } from "../src/routing-config-import.ts";
+import { artifactJson, readRuleSet, ruleSetStatements } from "../src/routing-config-store.ts";
 
 type Artifact = DispatchConfiguration["artifact"];
 type Request = PluginOfferRequest & {
@@ -396,6 +398,10 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM processing_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM archive_sources"),
     env.MAIL_CATALOG.prepare("DELETE FROM sms_messages"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_destination_fields"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_rules"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_owners"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_rule_sets"),
   ]);
 });
 
@@ -528,7 +534,7 @@ describe("durable routing dispatch in workerd", () => {
     const config: Artifact = await withOwner(artifact(), ["subject", "envelope"]);
     config.destination = null;
     await configure(config);
-    const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    const loaded = await loadDispatchConfiguration(env);
     expect(loaded?.owners).toEqual([
       {
         pluginId: "synthetic-owner",
@@ -555,15 +561,13 @@ describe("durable routing dispatch in workerd", () => {
     config.revision = 2;
     await withOwner(config, ["subject"], "2.0.0");
     await configure(config);
-    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners[0]?.offerFields).toEqual([
-      "subject",
-    ]);
+    expect((await loadDispatchConfiguration(env))?.owners[0]?.offerFields).toEqual(["subject"]);
   });
   it("keeps the artifact digest that fences activation stable", async () => {
     // The control row stores this digest; a change in how the artifact is parsed would
     // make the stored revision stale and stop dispatch until a new revision.
     await configure(await withOwner(artifact()));
-    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.configurationSha256).toBe(
+    expect((await loadDispatchConfiguration(env))?.configurationSha256).toBe(
       "8828111f23c353270a6804793b260a877414477a6220968e989ee16e945479d4",
     );
   });
@@ -575,13 +579,13 @@ describe("durable routing dispatch in workerd", () => {
       { handlerRef: "synthetic-owner", adapter: rpcAdapter("owner"), offerFields: ["subject"] },
     ];
     await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify({ ...legacy, owners }));
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
     const attested = { ...legacy.routing.manifests[0]!, authenticatedOrigin: "https://x.invalid" };
     await env.MAIL_ARCHIVE.put(
       DISPATCH_CONFIG_KEY,
       JSON.stringify({ ...legacy, routing: { ...legacy.routing, manifests: [attested] } }),
     );
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
     const disabled: Artifact = await withOwner(artifact());
     disabled.destination = null;
     disabled.routing.configJson = disabled.routing.configJson.replace(
@@ -589,13 +593,13 @@ describe("durable routing dispatch in workerd", () => {
       '"enabled":false',
     );
     await configure(disabled);
-    const loaded = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    const loaded = await loadDispatchConfiguration(env);
     expect(loaded?.owners).toEqual([]);
     expect(loaded?.adoptions[0]?.enabled).toBe(false);
     // A disabled owner still needs its manifest.
     disabled.routing.manifests = [];
     await configure(disabled);
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
   });
   it("maps a named native RPC owner by its serviceRef and binding index", async () => {
     const config: Artifact = await withOwner(artifact());
@@ -853,12 +857,12 @@ describe("durable routing dispatch in workerd", () => {
   it("requires an explicit destination field instead of silently choosing owner-only mode", async () => {
     const { destination: _destination, ...missing } = artifact();
     await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(missing));
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
   });
   it("requires a well-formed notification cutoff whenever a destination is configured", async () => {
     const { notifyReceivedAfter: _cutoff, ...missing } = artifact();
     await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(missing));
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
     for (const value of ["2026-11-01T00:00:00Z", "2026-02-30T00:00:00.000Z", 1_795_000_000_000]) {
       // oxlint-disable-next-line no-await-in-loop -- Each malformed value replaces the one object.
       await env.MAIL_ARCHIVE.put(
@@ -866,11 +870,11 @@ describe("durable routing dispatch in workerd", () => {
         JSON.stringify({ ...artifact(), notifyReceivedAfter: value }),
       );
       // oxlint-disable-next-line no-await-in-loop -- Each malformed value replaces the one object.
-      await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+      await expect(loadDispatchConfiguration(env)).rejects.toThrow();
     }
     // Owner-only dispatch sends no notification, so it needs no cutoff.
     await configure({ ...missing, destination: null });
-    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.artifact.destination).toBeNull();
+    expect((await loadDispatchConfiguration(env))?.artifact.destination).toBeNull();
   });
   it("classifies live mail without a text part on the text of its HTML", async () => {
     const config = artifact();
@@ -1228,6 +1232,60 @@ describe("durable routing dispatch in workerd", () => {
       await routingOperationId(item.rawKey, "action"),
     ]);
   });
+  it("routes on without a drain after the import to D1, then follows a newer rule set", async () => {
+    const config: Artifact = artifact();
+    const rules = (outcome: "ignore" | "review") =>
+      JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [],
+        rules: [{ id: "synthetic-drop", priority: 1, match: 'subject == "Drop"', outcome }],
+        fallback: "ignore",
+      });
+    config.routing.configJson = rules("review");
+    await configure(config);
+    const destination = service(),
+      run = runtime({ "active-a": destination.binding });
+    const first = await source(1, { subject: "Drop" });
+    await repairRoutingDispatch(env, run);
+    const operator = {
+      id: "service:synthetic-operator",
+      scopes: ["mail:routing", "mail:routing:write"],
+      fromAddresses: [],
+    };
+    expect((await importRoutingConfiguration(env, operator)).rule_set.status).toBe("imported");
+    const second = await source(2, { subject: "Drop" });
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests.map((request) => request.operationId)).toEqual([
+      await routingOperationId(first.rawKey, "action"),
+      await routingOperationId(second.rawKey, "action"),
+    ]);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT revision,accepting FROM routing_dispatch_control WHERE id=1",
+      ).first(),
+    ).toEqual({ revision: 1, accepting: 1 });
+
+    // A newer rule set in D1 is the next revision: mail after it is decided under it.
+    const stored = (await readRuleSet(env.MAIL_CATALOG))!;
+    const next = {
+      ...stored,
+      id: 2,
+      operation: "update" as const,
+      rules: stored.rules.map((rule) => ({ ...rule, outcome: "ignore" as const })),
+    };
+    expect(JSON.parse(artifactJson(next)).revision).toBe(2);
+    await env.MAIL_CATALOG.batch(ruleSetStatements(env.MAIL_CATALOG, next, 1));
+    const third = await source(3, { subject: "Drop" });
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(2);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,revision FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(third.rawKey)
+        .first(),
+    ).toEqual({ state: "ignored", revision: 2 });
+  });
   it("ends a cutoff-revoked attempted webhook dead once a newer generation is active", async () => {
     const config = artifact();
     config.destination.adapter = webhookAdapter("https://old.example.com/notify");
@@ -1418,11 +1476,11 @@ describe("durable routing dispatch in workerd", () => {
     config.routing.configJson = JSON.stringify(routing);
     config.routing.manifests.push({ json });
     await configure(config);
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
     routing.adoptions[1]!["ref"] = "other";
     config.routing.configJson = JSON.stringify(routing);
     await configure(config);
-    expect((await loadDispatchConfiguration(env.MAIL_ARCHIVE))?.owners).toHaveLength(2);
+    expect((await loadDispatchConfiguration(env))?.owners).toHaveLength(2);
   });
   it("routes a notification in a bounded number of D1 round trips", async () => {
     const config = artifact();
@@ -1492,7 +1550,9 @@ describe("durable routing dispatch in workerd", () => {
     );
     expect(result).toMatchObject({ status: "complete", processed: 1 });
     expect((await rows())[0]?.state).toBe("accepted");
-    expect(trips).toBeLessThanOrEqual(16);
+    // 16 before ADR 0020: the dispatch configuration and the classifier policy are now
+    // looked up in D1 before the R2 objects that this test still uses.
+    expect(trips).toBeLessThanOrEqual(18);
   });
   it("signs one accepted webhook with identifiers and classification only", async () => {
     const config = artifact();
@@ -1860,7 +1920,7 @@ describe("durable routing dispatch in workerd", () => {
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.destination.offerFields = ["subject"];
     await configure(config);
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
   });
   it("holds a webhook whose secret is not a whsec signing secret", async () => {
     const config = artifact();
@@ -1943,7 +2003,7 @@ describe("durable routing dispatch in workerd", () => {
         "SELECT destination_sha256 FROM routing_dispatch_control",
       ).first(),
     ).toEqual({
-      destination_sha256: (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!.destinationSha256,
+      destination_sha256: (await loadDispatchConfiguration(env))!.destinationSha256,
     });
   });
   it("cannot reconcile old-endpoint uncertainty through a replaced credential reference", async () => {
@@ -2848,7 +2908,7 @@ describe("durable routing dispatch in workerd", () => {
   it("rejects an owner manifest asking for a field outside fumi's fixed list", async () => {
     const config = await withOwner(artifact(), ["subject", "body" as OfferField]);
     await configure(config);
-    await expect(loadDispatchConfiguration(env.MAIL_ARCHIVE)).rejects.toThrow();
+    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
   });
 });
 
@@ -3246,7 +3306,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     run: RoutingDispatchRuntime,
     options: { text?: string | null; deadline?: number } = {},
   ) {
-    const config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    const config = await loadDispatchConfiguration(env);
     return offerOwnerAtIngress(
       env,
       {
@@ -3378,7 +3438,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     const run = runtime({ owner: owner.binding });
     expect(await offer(live.rawKey, run, { text: null })).toEqual({ status: "input_unavailable" });
     expect(await offer(historical.rawKey, run)).toEqual({ status: "not_live" });
-    const config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    const config = await loadDispatchConfiguration(env);
     expect(
       await offerOwnerAtIngress(
         env,
@@ -3403,7 +3463,7 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     const item = await unextracted();
     const owner = service();
     const run = runtime({ owner: owner.binding });
-    const config = await loadDispatchConfiguration(env.MAIL_ARCHIVE);
+    const config = await loadDispatchConfiguration(env);
     expect(
       await offerOwnerAtIngress(
         env,
@@ -4593,7 +4653,7 @@ Joe.
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?")
       .bind(item.rawKey)
       .run();
-    const config = (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+    const config = (await loadDispatchConfiguration(env))!;
     const owner = service("handled");
     const run = signInRuntime({ owner: owner.binding });
     const offer = {
@@ -4667,7 +4727,7 @@ Joe.
     const item = await source(55, { ...atClock(), raw: signed });
     await env.MAIL_ARCHIVE.delete(item.rawKey);
     const owner = service("handled");
-    const config = (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+    const config = (await loadDispatchConfiguration(env))!;
     expect(
       await offerOwnerAtIngress(
         env,
@@ -4695,7 +4755,7 @@ Joe.
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions WHERE raw_key=?")
       .bind(item.rawKey)
       .run();
-    const config = (await loadDispatchConfiguration(env.MAIL_ARCHIVE))!;
+    const config = (await loadDispatchConfiguration(env))!;
     const owner = service("retryable_error");
     const run = signInRuntime({ owner: owner.binding });
     const offer = {

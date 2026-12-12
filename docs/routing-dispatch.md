@@ -214,6 +214,61 @@ replaced by a competing activation leaves that row's acceptance open. Missing, d
 invalid or uncredentialed configuration cannot send. Keep private rule sets, real
 endpoint details and credentials outside Git.
 
+### Rule sets in D1
+
+[ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moves this configuration into
+D1 tables (migration 0042). Implementation status on 2026-12-12: the tables, the readers
+and the one-time import exist; the rule tools still write only the shadow candidate.
+Two details differ from the ADR's sketch: the import is the MCP tool alone (no
+`/api/admin/routing/import` route), and the destination's `offerFields` are rows of
+their own table rather than one column.
+
+- `routing_rule_sets` holds one row per revision: `id` is the revision, with
+  `created_at`, `created_by`, `operation` (`import`, `propose`, `update`, `retire`,
+  `rollback`, `settings` or `manifest`), `rule_id`, `rolled_back_to`, `enabled`,
+  `generation`, `fallback`, `notify_received_after` and the destination as columns
+  (`destination_id`, `destination_kind`, `destination_url`, `destination_offer_url`,
+  `destination_status_url`, `destination_auth_ref`, `destination_service_ref`,
+  `destination_timeout_ms`). `routing_destination_fields` keeps the destination's
+  `offerFields` in order.
+- `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
+  `outcome`, `category`, `urgent`, `label`, `added_at`, `changed_at`), and
+  `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`, `ref`,
+  `priority`, `enabled`, `manifest_json`).
+- The tables check structure only. Value sets and bounds (outcomes, operations, adapter
+  kinds, priorities, policy ranges) are checked by the same validator as the R2 object,
+  on every read, so renaming a value later needs no table rebuild.
+- A write inserts a new set and never changes an old one; the set with the largest `id`
+  is in force. The insert puts `created_at` behind a condition that the largest stored
+  `id` is still the one the writer read, so a lost race fails the whole batch on the
+  NOT NULL constraint (or on the primary key) and writes nothing.
+- While a set exists, dispatch, owner offers, rule labels and the manifest pass read
+  only D1, and edits to the R2 object have no effect. The reader rebuilds the artifact
+  shape above from the rows, with rules ordered by `priority` then `rule_id` and owners
+  by `priority` then `plugin_id` (the order the router evaluates them in), and checks it
+  with the same loader, so the configuration SHA-256 is a hash of the rows. Before a
+  claim, the pass checks in one statement that the control row still has that hash and
+  that no newer set exists; a newer set cannot take effect without closing acceptance
+  first, which the claim itself checks. `list_routing_rules` reports the set's
+  `created_at` as the active configuration's upload time.
+- `import_routing_configuration` copies the R2 artifact once, keeping its `revision` as
+  the set `id`. It checks the rule set and the policy before writing either, and writes
+  nothing unless the rows rebuild the same decisions (rules, owners, manifests,
+  destination and cutoff; a pinned manifest that no adoption names is refused as
+  `import_mismatch`) and dispatch is active on that artifact: the control row at its
+  revision with the R2 hash. The same batch moves the control row to the hash of the
+  rows, so dispatch carries on without a drain. A control row that is absent or at an
+  older revision is refused (`import_conflict`): a pass that read the R2 object before
+  the import could otherwise seed or activate it under the R2 hash afterwards, and every
+  later pass would find the D1 configuration stale.
+- The rows' order can differ from the order in the R2 object, so the active router's
+  SHA-256 after the import can differ from the shadow candidate's even with the same
+  rules (`list_routing_rules` `same_configuration`); the candidate goes away with the
+  R2 object.
+- A Worker version from before migration 0042's readers, deployed again after the
+  import, reads the R2 object, finds the control row under the D1 hash and pauses as
+  stale; nothing is lost, and dispatch resumes once a current version is back.
+
 ### Owner manifest updates
 
 fumi pins an owner's new manifest by itself
@@ -253,7 +308,8 @@ paused, and no outbox row is `sending` or `uncertain`. Otherwise the pass report
 `held` with `not_active` or `in_flight`, and a later pass writes without a new sighting.
 The write takes the stored artifact bytes, raises `revision` by one, replaces only the
 confirmed owners' snapshots, checks the result with the loader (same generation and
-destination), and writes it with the etag that was read; a lost race reports `held` with
+destination), and writes it as a new rule set in D1 (operation `manifest`, by `fumi`),
+or before the import to R2 with the etag that was read; a lost race reports `held` with
 `conflict` and the next pass reads again. The pass never activates: the dispatch repair
 right after it takes up the new revision as for any revision, and a revision taken up
 during an operator's drain stays paused and sends nothing. The shadow candidate follows
