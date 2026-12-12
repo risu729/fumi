@@ -1,7 +1,8 @@
 // The details a tap opens on a mail (docs/web-client.md, "Details"): who sent it, and how
 // fumi handled it. The owner asked for these behind icons and the sender, not on the page
 // itself, and for no policy IDs (2026-12-11 16:05 UTC), then for all of a mail's metadata
-// folded behind one tap on its page (2026-12-11 17:13 UTC).
+// folded behind one tap on its page (2026-12-11 17:13 UTC), but the addresses and the
+// outcome line as the list shows it on the page (2026-12-12 03:15 UTC).
 import AtSign from "lucide-react/icons/at-sign";
 import CircleAlert from "lucide-react/icons/circle-alert";
 import CircleCheck from "lucide-react/icons/circle-check";
@@ -11,7 +12,6 @@ import Mail from "lucide-react/icons/mail";
 import Reply from "lucide-react/icons/reply";
 import Server from "lucide-react/icons/server";
 import ShieldCheck from "lucide-react/icons/shield-check";
-import Users from "lucide-react/icons/users";
 import X from "lucide-react/icons/x";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MailAuth, MailDetailsResult, MailSender } from "../src/web-context.ts";
@@ -123,19 +123,11 @@ export function MailDetails(props: {
 }
 
 /**
- * A mail's metadata, opened in place below its sender by a tap on the sender: its
- * addresses, how fumi handled it, and how it arrived. The addresses and the outcome come
- * with the page and show at once; the rest is read when first opened.
+ * What the page does not show of a mail, opened in place below its sender by a tap on the
+ * sender: how fumi handled it and how it arrived, read when first opened. The addresses
+ * and the outcome line are on the page itself.
  */
-export function MailInfo(props: {
-  id: string;
-  state: ReturnType<typeof useMailDetails>;
-  from: MailSender["from"];
-  to: string[];
-  cc: string[];
-  /** The outcome as the list shows it, or null when fumi recorded none. */
-  outcome: ReactNode;
-}) {
+export function MailInfo(props: { id: string; state: ReturnType<typeof useMailDetails> }) {
   const { details, show } = props.state;
   const ready = details?.status === "ready" ? details : null;
   return (
@@ -144,35 +136,19 @@ export function MailInfo(props: {
       aria-label="About this mail"
       className="mt-2 flex flex-col gap-5 rounded-xl border border-line px-4 py-4"
     >
-      <dl className={ROWS}>
-        <Row icon={AtSign} word="From">
-          {named(props.from)}
-        </Row>
-        {props.to.length > 0 ? (
-          <Row icon={Mail} word="To">
-            {props.to.join(", ")}
-          </Row>
-        ) : null}
-        {props.cc.length > 0 ? (
-          <Row icon={Users} word="Cc">
-            {props.cc.join(", ")}
-          </Row>
-        ) : null}
-      </dl>
-      {props.outcome || ready ? (
-        <div>
-          <h2 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h2>
-          {props.outcome ? <p className="mb-3 flex min-w-0 text-[14px]">{props.outcome}</p> : null}
-          {ready ? <Content kind="handling" details={ready} /> : null}
-        </div>
-      ) : null}
       {ready ? (
-        <div>
-          <h2 className="mb-3 text-[13px] font-semibold text-muted">How it arrived</h2>
-          <Sender sender={ready.sender} withFrom={false} />
-        </div>
+        <>
+          <div>
+            <h2 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h2>
+            <Content kind="handling" details={ready} />
+          </div>
+          <div>
+            <h2 className="mb-3 text-[13px] font-semibold text-muted">How it arrived</h2>
+            <Sender sender={ready.sender} withFrom={false} />
+          </div>
+        </>
       ) : (
-        // Loading, or why the rest could not be shown.
+        // Loading, or why it could not be shown.
         <Content kind="sender" details={details} retry={() => show("sender")} />
       )}
     </section>

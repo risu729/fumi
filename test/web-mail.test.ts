@@ -995,6 +995,8 @@ describe("web mail list", () => {
         from: { name: "Synthetic Sender", address: "sender@example.invalid" },
         to: ["first@example.invalid", "second@example.invalid"],
         cc: ["copy@example.invalid"],
+        // A received mail seldom has a Bcc; this one has none.
+        bcc: [],
         subject: "Your sign-in code",
         code: { value: "236213", display: "L-236213" },
         signIn: null,

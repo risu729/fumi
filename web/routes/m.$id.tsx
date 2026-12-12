@@ -105,7 +105,9 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
   const received = receivedTime(mail.receivedAt, now, timeZone);
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
-  // The metadata a tap on the sender opens in place (the owner, 2026-12-11 17:13 UTC).
+  // How fumi handled it and how it arrived, which a tap on the sender opens in place (the
+  // owner, 2026-12-11 17:13 UTC); the addresses and the outcome line stay on the page
+  // (2026-12-12 03:15 UTC).
   const details = useMailDetails(mail.id);
   const infoId = useId();
   const sender = mail.from?.name ?? mail.from?.address ?? "Unknown sender";
@@ -142,16 +144,13 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             </time>
           ) : null}
         </p>
-        {details.open === null ? null : (
-          <MailInfo
-            id={infoId}
-            state={details}
-            from={mail.from}
-            to={mail.to}
-            cc={mail.cc}
-            outcome={mail.outcome ? <Outcome outcome={mail.outcome} /> : null}
-          />
-        )}
+        <Addresses mail={mail} />
+        {mail.outcome ? (
+          <p className="mt-1.5 flex min-w-0 text-[14px]">
+            <Outcome outcome={mail.outcome} />
+          </p>
+        ) : null}
+        {details.open === null ? null : <MailInfo id={infoId} state={details} />}
         {mail.code ? <Code code={mail.code} /> : null}
         {mail.signIn ? (
           <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
@@ -183,6 +182,55 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
         </Copyable>
       </footer>
     </main>
+  );
+}
+
+/** Addresses of one field shown before "and N more": a mail to hundreds keeps its body near. */
+const ADDRESSES_SHOWN = 10;
+
+/**
+ * The header's addresses, as a mail client shows them: the sender's address when its name
+ * is the one above (the name alone is not who sent it), then every To, Cc and Bcc address,
+ * the first ten of a field until its "and N more" is tapped.
+ */
+function Addresses({ mail }: { mail: Loaded["mail"] }) {
+  const from = mail.from;
+  const rows: [string, string[]][] = [
+    ["From", from?.name && from.address && from.name !== from.address ? [from.address] : []],
+    ["To", mail.to],
+    ["Cc", mail.cc],
+    ["Bcc", mail.bcc],
+  ];
+  const shown = rows.filter(([, addresses]) => addresses.length > 0);
+  return shown.length ? (
+    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
+      {shown.map(([word, addresses]) => (
+        <div key={word} className="contents">
+          <dt className="text-muted">{word}</dt>
+          <dd className="min-w-0 wrap-anywhere">
+            <AddressList addresses={addresses} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  ) : null;
+}
+
+function AddressList({ addresses }: { addresses: string[] }) {
+  const [all, setAll] = useState(false);
+  const more = addresses.length - ADDRESSES_SHOWN;
+  if (all || more <= 0) return addresses.join(", ");
+  return (
+    <>
+      {`${addresses.slice(0, ADDRESSES_SHOWN).join(", ")} `}
+      <button
+        type="button"
+        onClick={() => setAll(true)}
+        className="-my-3 inline-flex h-11 items-center rounded-full px-1 font-medium text-accent hover:bg-hover"
+      >
+        {`and ${more} more`}
+      </button>
+    </>
   );
 }
 
