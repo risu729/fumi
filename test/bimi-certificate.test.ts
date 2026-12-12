@@ -199,7 +199,7 @@ describe("checkRevocation", () => {
   it("is good when both lists check and name neither certificate", async () => {
     const { path, lists } = await checked();
     const result = await checkRevocation(path, NOW, (address, issuer) =>
-      readCrl(lists.get(address)!, issuer),
+      readCrl(lists.get(address)!, issuer, NOW),
     );
     expect(result.revocation).toBe("good");
     expect(result.checkedAt).toBe("2026-12-11T00:00:00.000Z");
@@ -208,7 +208,7 @@ describe("checkRevocation", () => {
   it("is revoked when the issuing CA's list names the leaf", async () => {
     const { path, lists } = await checked({ revoked: true });
     const result = await checkRevocation(path, NOW, (address, issuer) =>
-      readCrl(lists.get(address)!, issuer),
+      readCrl(lists.get(address)!, issuer, NOW),
     );
     expect(result.revocation).toBe("revoked");
   });
@@ -216,15 +216,18 @@ describe("checkRevocation", () => {
   it("is unchecked when a list is missing, signed by another key, or stale", async () => {
     const { path, lists } = await checked({ caCrl: false });
     expect(
-      (await checkRevocation(path, NOW, (address, issuer) => readCrl(lists.get(address)!, issuer)))
-        .revocation,
+      (
+        await checkRevocation(path, NOW, (address, issuer) =>
+          readCrl(lists.get(address)!, issuer, NOW),
+        )
+      ).revocation,
     ).toBe("unchecked");
     const other = await checked();
     // The root's list read as if the issuing CA signed it.
     expect(
       (
         await checkRevocation(other.path, NOW, (_, issuer) =>
-          readCrl(other.lists.get("http://crl.example.com/root.crl")!, issuer),
+          readCrl(other.lists.get("http://crl.example.com/root.crl")!, issuer, NOW),
         )
       ).revocation,
     ).toBe("unchecked");
@@ -232,7 +235,7 @@ describe("checkRevocation", () => {
     expect(
       (
         await checkRevocation(other.path, later, (address, issuer) =>
-          readCrl(other.lists.get(address)!, issuer),
+          readCrl(other.lists.get(address)!, issuer, NOW),
         )
       ).revocation,
     ).toBe("unchecked");

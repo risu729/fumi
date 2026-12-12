@@ -61,11 +61,10 @@ const KNOWN_EXTENSIONS = new Set<string>([
   OID.cmcPilot,
 ]);
 
-/** sha256/384/512 with RSA, ECDSA with SHA-256/384. */
+/** RSA or ECDSA with SHA-256 or SHA-384 (ADR 0018). */
 const SIGNATURE_ALGORITHMS = new Set([
   "1.2.840.113549.1.1.11",
   "1.2.840.113549.1.1.12",
-  "1.2.840.113549.1.1.13",
   "1.2.840.10045.4.3.2",
   "1.2.840.10045.4.3.3",
 ]);
@@ -264,6 +263,51 @@ function canSignCertificates(certificate: pkijs.Certificate) {
   const usage = extension(certificate, OID.keyUsage)?.parsedValue as asn1js.BitString | undefined;
   const bytes = usage?.valueBlock.valueHexView;
   return bytes !== undefined && bytes.length > 0 && (bytes[0]! & 0x04) !== 0;
+}
+
+/** `cRLSign` is bit 6; an issuer without a key usage extension may sign CRLs. */
+function canSignCrls(certificate: pkijs.Certificate) {
+  const usage = extension(certificate, OID.keyUsage)?.parsedValue as asn1js.BitString | undefined;
+  if (!usage) return extension(certificate, OID.keyUsage) === undefined;
+  const bytes = usage.valueBlock.valueHexView;
+  return bytes.length > 0 && (bytes[0]! & 0x02) !== 0;
+}
+
+/** CRL extensions understood; a critical one outside them makes the CRL unusable. */
+const CRL_EXTENSIONS = new Set([
+  "2.5.29.20", // cRLNumber
+  "2.5.29.28", // issuingDistributionPoint, read below
+  "2.5.29.35", // authorityKeyIdentifier
+]);
+const DELTA_CRL_INDICATOR = "2.5.29.27";
+const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
+
+/**
+ * Whether a CRL lists every revoked certificate of its issuer: not a delta CRL, no
+ * critical extension fumi does not know (on the list or an entry), and an issuing
+ * distribution point, if any, that only names addresses (no scope, reasons or indirect
+ * issuers), so a missing serial means not revoked.
+ */
+function completeCrl(crl: pkijs.CertificateRevocationList) {
+  for (const item of crl.crlExtensions?.extensions ?? []) {
+    if (item.extnID === DELTA_CRL_INDICATOR) return false;
+    if (item.critical && !CRL_EXTENSIONS.has(item.extnID)) return false;
+    if (item.extnID === ISSUING_DISTRIBUTION_POINT) {
+      const point = item.parsedValue as pkijs.IssuingDistributionPoint | undefined;
+      if (
+        !point ||
+        point.onlyContainsUserCerts ||
+        point.onlyContainsCACerts ||
+        point.onlySomeReasons !== undefined ||
+        point.indirectCRL ||
+        point.onlyContainsAttributeCerts
+      )
+        return false;
+    }
+  }
+  for (const entry of crl.revokedCertificates ?? [])
+    for (const item of entry.crlEntryExtensions?.extensions ?? []) if (item.critical) return false;
+  return true;
 }
 
 function checkPath(path: pkijs.Certificate[], rootCertificate: pkijs.Certificate, now: Date) {
@@ -539,10 +583,14 @@ export interface CheckedCrl {
   nextUpdate: string;
 }
 
-/** Reads and checks a CRL (DER or PEM) signed by `issuer`; null when it does not check. */
+/**
+ * Reads and checks a CRL (DER or PEM) signed by `issuer`, complete and issued by `now`;
+ * null when it does not check.
+ */
 export async function readCrl(
   bytes: Uint8Array,
   issuer: pkijs.Certificate,
+  now: Date,
 ): Promise<CheckedCrl | null> {
   try {
     const text = new TextDecoder().decode(bytes.subarray(0, 64));
@@ -551,9 +599,9 @@ export async function readCrl(
       : bytes;
     if (!der) return null;
     const crl = pkijs.CertificateRevocationList.fromBER(der);
-    if (!crl.issuer.isEqual(issuer.subject)) return null;
+    if (!crl.issuer.isEqual(issuer.subject) || !canSignCrls(issuer)) return null;
     if (!(await crl.verify({ issuerCertificate: issuer }))) return null;
-    if (!crl.nextUpdate) return null;
+    if (!crl.nextUpdate || crl.thisUpdate.value > now || !completeCrl(crl)) return null;
     return {
       issuer: await certificateSha256(issuer),
       serials: (crl.revokedCertificates ?? []).map((entry) =>

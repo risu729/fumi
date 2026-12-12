@@ -102,6 +102,32 @@ describe("dmarcFacts", () => {
     expect(facts).toMatchObject({ organizationalDomain: "shop.example.com", enforced: true });
   });
 
+  it("passes over psd=y on the From domain and finds one label below a PSD", async () => {
+    const own = await dmarcFacts(
+      resolver({
+        "_dmarc.a.shop.example.com": ["v=DMARC1; p=reject; psd=y"],
+        "_dmarc.shop.example.com": ["v=DMARC1; p=reject; psd=n"],
+        "_dmarc.example.com": ["v=DMARC1; p=reject"],
+      }),
+      "a.shop.example.com",
+    );
+    expect(own).toMatchObject({ organizationalDomain: "shop.example.com" });
+    const long = "a.b.c.d.e.f.g.h.brand.psd.example";
+    const facts = await dmarcFacts(
+      resolver({
+        "_dmarc.psd.example": ["v=DMARC1; p=reject; psd=y"],
+        "_dmarc.brand.psd.example": ["v=DMARC1; p=reject"],
+        [`_dmarc.${long}`]: ["v=DMARC1; p=quarantine"],
+      }),
+      long,
+    );
+    expect(facts).toMatchObject({
+      organizationalDomain: "brand.psd.example",
+      organizationalPolicy: "reject",
+      enforced: true,
+    });
+  });
+
   it("is null without any record, and throws when a lookup fails", async () => {
     expect(await dmarcFacts(resolver({}), "example.com")).toBeNull();
     await expect(dmarcFacts(resolver({}, ["_dmarc.example.com"]), "example.com")).rejects.toThrow();

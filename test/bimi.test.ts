@@ -10,6 +10,7 @@ import {
   createAuthority,
   createCrl,
   createLeaf,
+  toPem,
 } from "./bimi-fixtures.ts";
 
 // Synthetic domains and addresses only.
@@ -262,6 +263,113 @@ describe("checkMailBimi", () => {
       backfilled_at: string | null;
     }>();
     expect(settings?.backfilled_at).toBe(NOW.toISOString());
+  });
+
+  it("falls back to the record's logo when the certificate file is not base64", async () => {
+    const run = runtime(
+      {
+        "_dmarc.example.com": ["v=DMARC1; p=reject"],
+        "default._bimi.example.com": [
+          "v=BIMI1; l=https://example.com/logo.svg; a=https://example.com/vmc.pem",
+        ],
+      },
+      {
+        "https://example.com/logo.svg": TINY_PS_LOGO,
+        "https://example.com/vmc.pem":
+          "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+      },
+      [],
+    );
+    const rawKey = await insertMail(header());
+    expect(await checkMailBimi(env, rawKey, run)).toBe("self_asserted");
+    expect(await row(rawKey)).toMatchObject({
+      certificate_failure: "certificate_unreadable",
+      attempts: 1,
+    });
+  });
+
+  it("lets a passing read fill the summary a failing copy of the leaf left empty", async () => {
+    const authority = await createAuthority();
+    const leaf = await createLeaf(authority, { domains: ["example.com", "example.org"] });
+    const records = {
+      "_dmarc.example.com": ["v=DMARC1; p=reject"],
+      "default._bimi.example.com": ["v=BIMI1; l=; a=https://example.com/vmc.pem"],
+      "_dmarc.example.org": ["v=DMARC1; p=reject"],
+      "default._bimi.example.org": ["v=BIMI1; l=; a=https://example.org/vmc.pem"],
+    };
+    const roots = [{ name: "Synthetic Mark Root", pem: authority.rootPem }];
+    // The same leaf without its chain first.
+    const broken = runtime(
+      records,
+      { "https://example.org/vmc.pem": toPem(leaf.certificate) },
+      roots,
+    );
+    const first = await insertMail(
+      header({
+        from: "news@example.org",
+        auth: "\tdkim=pass header.d=example.org;\r\n\tdmarc=pass header.from=example.org\r\n",
+      }),
+    );
+    expect(await checkMailBimi(env, first, broken)).toBe("no_logo");
+    const passing = runtime(
+      records,
+      { "https://example.com/vmc.pem": chainPem(leaf, authority) },
+      roots,
+    );
+    const second = await insertMail(header());
+    expect(await checkMailBimi(env, second, passing)).toBe("vmc");
+    const sha = (await row(second))!["certificate_sha256"];
+    expect((await row(first))!["certificate_sha256"]).toBe(sha);
+    const certificate = await env.MAIL_CATALOG.prepare(
+      "SELECT summary_json FROM bimi_certificates WHERE sha256=?",
+    )
+      .bind(sha)
+      .first<{ summary_json: string | null }>();
+    expect(JSON.parse(certificate!.summary_json!)).toMatchObject({ kind: "vmc" });
+  });
+
+  it("judges today's DMARC policy even when the domain's result is cached", async () => {
+    const records: Record<string, string[]> = {
+      "_dmarc.example.com": ["v=DMARC1; p=reject"],
+      "default._bimi.example.com": ["v=BIMI1; l=https://example.com/logo.svg"],
+    };
+    const run = runtime(records, { "https://example.com/logo.svg": TINY_PS_LOGO }, []);
+    expect(await checkMailBimi(env, await insertMail(header()), run)).toBe("self_asserted");
+    records["_dmarc.example.com"] = ["v=DMARC1; p=none"];
+    expect(await checkMailBimi(env, await insertMail(header()), run)).toBe("dmarc_not_enforced");
+  });
+
+  it("stops retrying a mail after its attempts, and the backfill still ends", async () => {
+    const records = { "_dmarc.example.com": ["v=DMARC1; p=reject"] };
+    const old = await insertMail(header(), { receivedAt: "2026-11-01T00:00:00.000Z" });
+    let clock = NOW.getTime();
+    const failing = {
+      ...runtime(records, {}, [], { failing: ["default._bimi.example.com"] }),
+      now: () => clock,
+    };
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      // oxlint-disable-next-line no-await-in-loop -- One pass after another.
+      expect(await repairMailBimi(env, failing)).toEqual({ checked: 0, failed: 1, backfilled: 0 });
+      clock += 11 * 60 * 1000;
+    }
+    expect(await row(old)).toMatchObject({ result: "check_failed", attempts: 5 });
+    expect(await repairMailBimi(env, failing)).toEqual({ checked: 0, failed: 0, backfilled: 0 });
+    const settings = await env.MAIL_CATALOG.prepare(
+      "SELECT backfilled_at FROM bimi_settings",
+    ).first<{ backfilled_at: string | null }>();
+    expect(settings?.backfilled_at).not.toBeNull();
+  });
+
+  it("leaves mail fresher than ten minutes to its own workflow step", async () => {
+    await env.MAIL_CATALOG.exec(
+      "UPDATE bimi_settings SET started_at='2026-12-11T00:00:00.000Z', backfilled_at=NULL",
+    );
+    const run = runtime({ "_dmarc.example.com": ["v=DMARC1; p=none"] }, {}, []);
+    const fresh = await insertMail(header(), {
+      receivedAt: new Date(NOW.getTime() - 60 * 1000).toISOString(),
+    });
+    expect(await repairMailBimi(env, run)).toEqual({ checked: 0, failed: 0, backfilled: 0 });
+    expect(await row(fresh)).toBeNull();
   });
 
   it("skips imported mail", async () => {

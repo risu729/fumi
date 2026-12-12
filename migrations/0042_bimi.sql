@@ -28,13 +28,17 @@ CREATE TABLE mail_bimi (
   -- 1 for live mail received before the check started, checked later with the DNS and
   -- certificates of that day (owner, 2026-12-12 04:42 UTC).
   after_receipt INTEGER NOT NULL DEFAULT 0 CHECK (after_receipt IN (0, 1)),
+  -- Checks begun, counted before any DNS or fetch, so one that never ends (the isolate
+  -- stopped) still counts; `check_failed` is retried only below a few attempts.
+  attempts INTEGER NOT NULL DEFAULT 0,
   CHECK ((logo_sha256 IS NOT NULL) = (result IN ('vmc', 'cmc', 'self_asserted')))
 );
 CREATE INDEX mail_bimi_result ON mail_bimi(result, checked_at);
 
--- Each mark certificate read, keyed by its leaf's DER SHA-256 (hex) and never changed, so
--- a renewal adds a row and older mail keeps what it was shown. `summary_json` is the
--- summary fumi shows; NULL when the certificate failed before it could be read.
+-- Each mark certificate read, keyed by its leaf's DER SHA-256 (hex), so a renewal adds a
+-- row and older mail keeps what it was shown. `summary_json` is the summary fumi shows;
+-- NULL while only a failing copy was read (a passing one later fills it, nothing else
+-- changes a row).
 CREATE TABLE bimi_certificates (
   sha256 TEXT PRIMARY KEY,
   pem TEXT NOT NULL,

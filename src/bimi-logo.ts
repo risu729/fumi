@@ -12,7 +12,14 @@ export const BIMI_PNG_SIZE = 256;
 const MAX_DEPTH = 32;
 const MAX_ELEMENTS = 4096;
 
-export type LogoFailure = "logo_not_svg" | "logo_not_tiny_ps" | "logo_unsafe" | "logo_render";
+export type LogoFailure =
+  | "logo_not_svg"
+  | "logo_not_tiny_ps"
+  | "logo_unsafe"
+  | "logo_too_complex"
+  | "logo_render";
+/** Elements a logo may draw once every `use` is expanded: a cap on the rendering cost. */
+export const BIMI_LOGO_MAX_NODES = 2000;
 
 interface Element {
   name: string;
@@ -239,6 +246,8 @@ function clean(node: Element, root: boolean): Element | null {
   for (const [name, value] of node.attributes) {
     if (/^on/i.test(name)) throw new Rejected("logo_unsafe");
     if (!ATTRIBUTES.has(name)) continue;
+    // A namespace is set on the root only: a child cannot leave SVG.
+    if ((name === "xmlns" || name === "xmlns:xlink") && !root) continue;
     // Only references inside the logo; a value naming anything else is dropped.
     if (name === "href" || name === "xlink:href") {
       if (/^#[A-Za-z_][\w.:-]*$/.test(value)) attributes.push([name, value]);
@@ -264,6 +273,41 @@ function clean(node: Element, root: boolean): Element | null {
     if (kept) children.push(kept);
   }
   return { name: node.name, attributes, children };
+}
+
+/**
+ * Throws unless the elements drawn, with every `use` expanded, stay within
+ * BIMI_LOGO_MAX_NODES: a few hundred bytes of nested `use` can otherwise make the
+ * renderer draw millions of shapes.
+ */
+function checkExpandedSize(root: Element) {
+  const byId = new Map<string, Element>();
+  const index = (node: Element) => {
+    const id = node.attributes.find(([name]) => name === "id")?.[1];
+    if (id !== undefined && !byId.has(id)) byId.set(id, node);
+    for (const child of node.children) if (typeof child !== "string") index(child);
+  };
+  index(root);
+  const sizes = new Map<Element, number>();
+  const open = new Set<Element>();
+  const size = (node: Element): number => {
+    const known = sizes.get(node);
+    if (known !== undefined) return known;
+    if (open.has(node)) throw new Rejected("logo_too_complex");
+    open.add(node);
+    let total = 1;
+    for (const child of node.children) if (typeof child !== "string") total += size(child);
+    if (node.name === "use") {
+      const href = node.attributes.find(([name]) => name === "href" || name === "xlink:href");
+      const target = href && byId.get(href[1].slice(1));
+      if (target) total += size(target);
+    }
+    open.delete(node);
+    if (total > BIMI_LOGO_MAX_NODES) throw new Rejected("logo_too_complex");
+    sizes.set(node, total);
+    return total;
+  };
+  size(root);
 }
 
 const escapeText = (text: string) =>
@@ -305,6 +349,7 @@ export function checkTinyPs(
       throw new Rejected("logo_not_tiny_ps");
     const cleaned = clean(root, true)!;
     if (!NAME.test(cleaned.name)) throw new Rejected("logo_not_svg");
+    checkExpandedSize(cleaned);
     return { ok: true, svg: serialize(cleaned) };
   } catch (error) {
     if (error instanceof Rejected) return { ok: false, reason: error.reason };
@@ -314,18 +359,27 @@ export function checkTinyPs(
 
 let ready: Promise<void> | null = null;
 
-/** The checked SVG drawn into a square PNG, the logo fitted inside and centered. */
+/**
+ * The checked SVG drawn into a PNG whose longer side is BIMI_PNG_SIZE (a square logo
+ * gives 256 × 256), so a tall or wide `viewBox` cannot make a huge picture.
+ */
 export async function renderLogo(svg: string): Promise<Uint8Array | null> {
   ready ??= initWasm(wasm).catch((error: unknown) => {
     ready = null;
     throw error;
   });
   await ready;
+  const font = { loadSystemFonts: false };
   try {
+    // Its own size first, to pick the side to fit; resvg reads no file or address.
+    const measured = new Resvg(svg, { fitTo: { mode: "original" }, font });
+    const { width, height } = measured;
+    measured.free();
+    if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height)))
+      return null;
     const resvg = new Resvg(svg, {
-      fitTo: { mode: "width", value: BIMI_PNG_SIZE },
-      font: { loadSystemFonts: false },
-      // Draws nothing remote; resvg reads no file or address in the Worker anyway.
+      fitTo: { mode: width >= height ? "width" : "height", value: BIMI_PNG_SIZE },
+      font,
     });
     try {
       const image = resvg.render();

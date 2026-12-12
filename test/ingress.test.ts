@@ -256,35 +256,35 @@ describe("archive and forward ingress in workerd", () => {
     );
     expect(error).toHaveBeenNthCalledWith(
       8,
-      JSON.stringify({ event: "mail_bimi", status: "deferred" }),
-    );
-    expect(error).toHaveBeenNthCalledWith(
-      9,
       JSON.stringify({ event: "content_search_repair", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
-      10,
+      9,
       JSON.stringify({ event: "outbound_reconcile", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
-      11,
+      10,
       JSON.stringify({ event: "sent_search_projection", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
-      12,
+      11,
       JSON.stringify({ event: "sent_reply_projection", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
-      13,
+      12,
       JSON.stringify({ event: "attachment_upload_cleanup", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
-      14,
+      13,
       JSON.stringify({ event: "sent_body_search", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
-      15,
+      14,
       JSON.stringify({ event: "event_delivery", status: "deferred" }),
+    );
+    expect(error).toHaveBeenNthCalledWith(
+      15,
+      JSON.stringify({ event: "mail_bimi", status: "deferred" }),
     );
   });
 

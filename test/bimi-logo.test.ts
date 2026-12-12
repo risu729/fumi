@@ -51,6 +51,30 @@ describe("checkTinyPs", () => {
     expect(result.svg).not.toContain("style");
     expect(result.svg).toContain('<use href="#g">');
   });
+
+  it("keeps a namespace on the root only", () => {
+    const result = checkTinyPs(
+      bytes(svg('<g xmlns="http://www.w3.org/1999/xhtml"><rect width="1"/></g>')),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.svg).not.toContain("xhtml");
+  });
+
+  it("refuses nested or circular use that would draw too much", () => {
+    let body = '<defs><rect id="g0" width="1" height="1"/>';
+    for (let level = 1; level <= 6; level++)
+      body += `<g id="g${level}">${`<use href="#g${level - 1}"/>`.repeat(7)}</g>`;
+    body += '</defs><use href="#g6"/>';
+    expect(checkTinyPs(bytes(svg(body)))).toEqual({ ok: false, reason: "logo_too_complex" });
+    expect(checkTinyPs(bytes(svg('<g id="a"><use href="#a"/></g>')))).toEqual({
+      ok: false,
+      reason: "logo_too_complex",
+    });
+    // A few references stay fine.
+    expect(
+      checkTinyPs(bytes(svg('<rect id="r" width="1"/><use href="#r"/><use href="#r"/>'))).ok,
+    ).toBe(true);
+  });
 });
 
 describe("renderLogo", () => {
@@ -63,5 +87,22 @@ describe("renderLogo", () => {
     // IHDR width and height.
     const view = new DataView(png!.buffer, png!.byteOffset);
     expect([view.getUint32(16), view.getUint32(20)]).toEqual([256, 256]);
+  });
+
+  it("fits the longer side of a tall logo into 256 px", async () => {
+    const checked = checkTinyPs(
+      bytes(
+        svg(
+          '<rect width="100" height="1000" fill="#000"/>',
+          'baseProfile="tiny-ps" viewBox="0 0 100 1000"',
+        ),
+      ),
+    );
+    if (!checked.ok) throw new Error(checked.reason);
+    const png = await renderLogo(checked.svg);
+    expect(png).not.toBeNull();
+    const view = new DataView(png!.buffer, png!.byteOffset);
+    expect(view.getUint32(20)).toBe(256);
+    expect(view.getUint32(16)).toBeLessThanOrEqual(26);
   });
 });

@@ -385,13 +385,6 @@ export default {
       failed = true;
     }
     try {
-      const bimi = await repairMailBimi(env);
-      console.log(JSON.stringify({ event: "mail_bimi", ...bimi }));
-    } catch {
-      console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
-      failed = true;
-    }
-    try {
       const search = await repairContentSearch(env, Date.now(), true);
       console.log(JSON.stringify({ event: "content_search_repair", ...search }));
     } catch {
@@ -515,6 +508,14 @@ export default {
       console.log(JSON.stringify({ event: "event_delivery", ...delivery }));
     } catch {
       console.error(JSON.stringify({ event: "event_delivery", status: "deferred" }));
+      failed = true;
+    }
+    // Last: it fetches from senders' hosts and draws logos, the slowest pass here.
+    try {
+      const bimi = await repairMailBimi(env);
+      console.log(JSON.stringify({ event: "mail_bimi", ...bimi }));
+    } catch {
+      console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
       failed = true;
     }
     if (failed) throw new Error("Archive reconciliation did not complete");

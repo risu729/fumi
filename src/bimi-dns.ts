@@ -137,21 +137,24 @@ export async function dmarcFacts(
 
   let organizational: DmarcRecord | undefined;
   let organizationalDomain: string | undefined;
+  const fromLabels = fromDomain.split(".");
   for (const record of records) {
     if (record.psd === "n") {
       organizational = record;
       organizationalDomain = record.domain;
       break;
     }
-    if (record.psd === "y") {
-      const index = names.indexOf(record.domain);
-      organizationalDomain = names[index - 1];
-      organizational = organizationalDomain
-        ? records.find((candidate) => candidate.domain === organizationalDomain)
-        : undefined;
+    // `psd=y` on the From domain's own record is passed over (RFC 9989 4.10.1).
+    if (record.psd === "y" && record.domain !== fromDomain) {
+      // One label below it on the From domain's side, asked or not by the walk.
+      organizationalDomain = fromLabels.slice(-(record.domain.split(".").length + 1)).join(".");
+      organizational = records.find((candidate) => candidate.domain === organizationalDomain);
       break;
     }
   }
+  // A long name's walk skips labels: the organizational domain is then asked by itself.
+  if (organizationalDomain && !names.includes(organizationalDomain))
+    organizational = (await dmarcAt(resolveTxt, organizationalDomain)) ?? undefined;
   if (!organizationalDomain) {
     organizational = records.at(-1);
     organizationalDomain = organizational?.domain;
