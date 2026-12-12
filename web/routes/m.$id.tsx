@@ -4,6 +4,7 @@ import ChevronDown from "lucide-react/icons/chevron-down";
 import Download from "lucide-react/icons/download";
 import FileIcon from "lucide-react/icons/file";
 import FileText from "lucide-react/icons/file-text";
+import ImageIcon from "lucide-react/icons/image";
 import X from "lucide-react/icons/x";
 import { useEffect, useId, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
@@ -105,6 +106,10 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
   const received = receivedTime(mail.receivedAt, now, timeZone);
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
+  // A mail treated as spam shows remote images only once the owner asks, for this viewing
+  // (ADR 0019 decision 5): the mail they were shown for, so another mail starts held.
+  const [imagesShownFor, setImagesShownFor] = useState<string | null>(null);
+  const imagesHeld = mail.remoteImagesHeld && imagesShownFor !== mail.id;
   // How fumi handled it and how it arrived, which a tap on the sender opens in place (the
   // owner, 2026-12-11 17:13 UTC); the addresses and the outcome line stay on the page
   // (2026-12-12 03:15 UTC).
@@ -165,8 +170,25 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
             <Glyph icon={FileText} word="Text only" alone />
           </button>
         ) : null}
+        {imagesHeld && !asText ? (
+          <button
+            type="button"
+            onClick={() => setImagesShownFor(mail.id)}
+            className="mt-2 -ml-3 flex h-11 items-center rounded-full px-3 text-[13px] text-muted hover:bg-hover"
+          >
+            <Glyph icon={ImageIcon} word="Show images" alone />
+          </button>
+        ) : null}
       </div>
-      {mail.html && !asText ? <MailFrame id={mail.id} /> : <Body body={mail.body} />}
+      {mail.html && !asText ? (
+        <MailFrame
+          id={mail.id}
+          showImages={mail.remoteImagesHeld && !imagesHeld}
+          key={`${mail.id}:${imagesHeld}`}
+        />
+      ) : (
+        <Body body={mail.body} />
+      )}
       {mail.attachments.length > 0 ? (
         // A new mail starts with its own tiles and frees the PDFs of the one before.
         <Attachments key={mail.id} files={mail.attachments} />
@@ -492,7 +514,9 @@ const FRAME_MAX = 20_000;
  * frame shares fumi's origin (`allow-same-origin`) so this page can read its height;
  * its document's policy and the sandbox keep scripts, forms and remote loads out.
  */
-function MailFrame({ id }: { id: string }) {
+function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
+  // A held mail's frame again, with the remote images the owner asked for (ADR 0019).
+  const src = `/api/web/mail/${id}/html${showImages ? "?images=shown" : ""}`;
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     const element = frame.current;
@@ -546,7 +570,7 @@ function MailFrame({ id }: { id: string }) {
     // The server's HTML can have loaded the frame before this page's script ran.
     if (
       element.contentDocument?.readyState === "complete" &&
-      element.contentDocument.URL.endsWith("/html")
+      new URL(element.contentDocument.URL).pathname.endsWith("/html")
     )
       loaded();
     return () => {
@@ -562,7 +586,7 @@ function MailFrame({ id }: { id: string }) {
     <div className="px-5 py-5">
       <iframe
         ref={frame}
-        src={`/api/web/mail/${id}/html`}
+        src={src}
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         title="The mail as its sender wrote it"

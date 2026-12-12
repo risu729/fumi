@@ -226,7 +226,18 @@ interface Images {
   found: Map<string, string>;
   /** The mail's image parts by Content-ID, for `cid:` images (ADR 0013). */
   inline: ReadonlyMap<string, number>;
+  remote: RemoteImages;
 }
+
+/**
+ * How a frame shows remote images (ADR 0019 decision 5): `load` through fumi's route,
+ * `held` not at all (a mail treated as spam), or `shown` after the owner pressed "Show
+ * images" on such a mail, through paths marked `?shown` that the route asks for then.
+ */
+export type RemoteImages = "load" | "held" | "shown";
+
+/** Marks an image path of a held mail's frame that the owner asked to show. */
+export const SHOWN_IMAGE = "shown";
 
 /** fumi's path for a remote image, or null when the address stays out (ADR 0016). */
 async function imagePath(value: string, ownHost: string, images: Images): Promise<string | null> {
@@ -237,9 +248,12 @@ async function imagePath(value: string, ownHost: string, images: Images): Promis
   const address = remoteImage(value, ownHost);
   // Also for a style's or a table's image, which the image rules do not see.
   if (address === null || trackingAddress(address)) return null;
+  if (images.remote === "held") return null;
   const key = await imageKey(address);
   images.found.set(key, address);
-  return mailImagePrefix(images.mailId) + key;
+  return (
+    mailImagePrefix(images.mailId) + key + (images.remote === "shown" ? `?${SHOWN_IMAGE}` : "")
+  );
 }
 
 /** `src` of an image that stays: one written into the mail itself, or a remote one. */
@@ -291,16 +305,18 @@ export async function partsShownInFrame(
  * The mail's HTML with only allowed elements and attributes, and the remote images it
  * names. `ownHost` is the host of fumi's own origin, whose links are removed: a
  * navigation from the frame counts as same-origin. `mailId` names the mail in its image
- * paths; `inline` holds its image parts by Content-ID, which `cid:` images name. Throws
- * when HTMLRewriter cannot parse the document.
+ * paths; `inline` holds its image parts by Content-ID, which `cid:` images name; `remote`
+ * says whether remote images get paths. Throws when HTMLRewriter cannot parse the
+ * document.
  */
 export async function cleanMailHtml(
   html: string,
   ownHost: string,
   mailId: string,
   inline: ReadonlyMap<string, number> = new Map(),
+  remote: RemoteImages = "load",
 ): Promise<CleanMail> {
-  const images: Images = { mailId, found: new Map(), inline };
+  const images: Images = { mailId, found: new Map(), inline, remote };
   /**
    * What an allowed element keeps of one attribute, as setAttribute writes it (it
    * escapes quotes but not `&`), or null to drop it. A URL is checked as a browser
@@ -459,13 +475,19 @@ export function textDocument(text: string): string {
  * The mail document's headers (ADR 0013). Images come only from the mail itself and
  * from fumi's route for this mail's remote images on `origin` (ADR 0016).
  */
-export function mailDocumentHeaders(origin: string, mailId: string): Record<string, string> {
+export function mailDocumentHeaders(
+  origin: string,
+  mailId: string,
+  remote: RemoteImages = "load",
+): Record<string, string> {
+  // A held frame may load the mail's own parts only, whatever its style sheet names.
+  const remoteSource = remote === "held" ? "" : ` ${origin}${mailImagePrefix(mailId)}`;
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": [
       "default-src 'none'",
       "style-src 'unsafe-inline'",
-      `img-src data: ${origin}${mailImagePrefix(mailId)} ${origin}${mailInlinePrefix(mailId)}`,
+      `img-src data:${remoteSource} ${origin}${mailInlinePrefix(mailId)}`,
       "form-action 'none'",
       "base-uri 'none'",
       "frame-ancestors 'self'",

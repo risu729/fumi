@@ -14,6 +14,11 @@ import { suggestionsFor } from "../web/suggestions.ts";
 import { newestFirst } from "../src/list-order.ts";
 import { clearMail, insertMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
+// Whether a mail may load its remote images by itself; the spam boolean that decides it
+// in production does not exist yet (ADR 0019 decision 5).
+const gate = vi.hoisted(() => ({ load: true }));
+vi.mock("../src/remote-image-gate.ts", () => ({ mayLoadRemoteImages: async () => gate.load }));
+
 const origin = "https://mail.example.invalid";
 const issuer = "https://synthetic.cloudflareaccess.com";
 // An Access subject is not chosen by a sender, but the page must not trust it either.
@@ -1074,6 +1079,73 @@ describe("web client", () => {
       ).toBe(404);
     } finally {
       reads.mockRestore();
+      fetched.mockImplementation(certs);
+    }
+  });
+
+  it("holds a spam mail's remote images until the owner asks (ADR 0019)", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    const image = "https://img.example.com/spam.png";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/held-html",
+      `<p style="background:url(${image})">Offer <img src="${image}" alt="Offer"><img src="data:image/png;base64,iVBORw0KGgo=" alt="Written"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-held", {
+      bodyHtmlKey: "synthetic/web-app/held-html",
+    });
+    const frame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const key = await imageKey(image);
+    const path = `/api/web/mail/mail_synthetic-held/image/${key}`;
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    const asked: string[] = [];
+    fetched.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
+      asked.push(String(url));
+      return new Response(png, { headers: { "Content-Type": "image/png" } });
+    });
+    gate.load = false;
+    try {
+      // The frame names no remote image and its policy allows none.
+      const held = await send("/api/web/mail/mail_synthetic-held/html", {
+        as: "reader",
+        headers: frame,
+      });
+      expect(held.response.status).toBe(200);
+      expect(held.text).not.toContain("/image/");
+      expect(held.text).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+      expect(held.response.headers.get("content-security-policy")).toContain(
+        `img-src data: ${origin}/api/web/mail/mail_synthetic-held/inline/;`,
+      );
+      // The route refuses its images, also one a sender computed the key of.
+      expect((await send(path, { as: "reader", headers: asImage })).response.status).toBe(403);
+      expect(asked).toEqual([]);
+
+      // "Show images" loads the frame again with marked paths, which the route serves.
+      const shown = await send("/api/web/mail/mail_synthetic-held/html?images=shown", {
+        as: "reader",
+        headers: frame,
+      });
+      expect(shown.text).toContain(`<img src="${path}?shown" alt="Offer" loading="lazy">`);
+      expect(shown.text).toContain(`url(&quot;${path}?shown&quot;)`);
+      expect(shown.response.headers.get("content-security-policy")).toContain(
+        `img-src data: ${origin}/api/web/mail/mail_synthetic-held/image/ `,
+      );
+      const served = await send(`${path}?shown`, { as: "reader", headers: asImage });
+      expect(served.response.status).toBe(200);
+      expect(asked).toEqual([image]);
+
+      // A mail that may load names its images as ADR 0016 does.
+      gate.load = true;
+      const loads = await send("/api/web/mail/mail_synthetic-held/html", {
+        as: "reader",
+        headers: frame,
+      });
+      expect(loads.text).toContain(`<img src="${path}" alt="Offer" loading="lazy">`);
+    } finally {
+      gate.load = true;
       fetched.mockImplementation(certs);
     }
   });
