@@ -57,8 +57,8 @@ of the rules page at 03:38 UTC and later rows):
   14:18 UTC: policy 3 adds nine sender notes matched by `authDomain`. MonotaRO has none,
   as it sends from a domain other senders share.
 - 15:1x UTC: the evaluation. The live prompt classified the 92 mails since 2026-11-28
-  that matched a note: 47 `ignore` answers with a note's code, 44 within the note (all 36
-  SBI login notices split by channel as the note says). The other three were two UNSW
+  that matched a note: 47 `ignore` answers with a note's code, 44 within the note (all
+  36 SBI login notices split by channel as the note says). The other three were two UNSW
   Students newsletters and one Findy Student monthly report, which triage had archived
   without telling anyone. The owner chose (15:32 UTC) to name both in their notes and
   turn the switch on: policy 4 (15:34 UTC) adds the codes `student_newsletter` (UNSW)
