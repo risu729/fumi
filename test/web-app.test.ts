@@ -582,9 +582,25 @@ describe("web client", () => {
         after: "2026-12-04",
         before: null,
         attachment: true,
+        state: null,
       },
       rest: "invoice",
     });
+    // The state of live mail reads from `is:`; other `is:` words, and two states,
+    // stay in the box.
+    expect(readQuery("is:todo invoice is:starred")).toEqual({
+      filters: { ...NO_FILTERS, state: "todo" },
+      rest: "invoice is:starred",
+    });
+    expect(readQuery("is:todo is:done")).toEqual({
+      filters: NO_FILTERS,
+      rest: "is:todo is:done",
+    });
+    // The value in any case, as the search reads it; not the operator.
+    expect(readQuery("is:Kept").filters.state).toBe("kept");
+    expect(readQuery("IS:kept")).toEqual({ filters: NO_FILTERS, rest: "IS:kept" });
+    expect(writeQuery("invoice", { ...NO_FILTERS, state: "kept" })).toBe("invoice is:kept");
+    expect(withTyped("is:new", { ...NO_FILTERS, state: "done", from: "a" })).toBe("from:a is:new");
     // Every copy of an operator given twice, a date the sheet cannot show and other
     // operators stay in the box as typed.
     expect(
@@ -606,6 +622,7 @@ describe("web client", () => {
         after: "2026-12-04",
         before: "not a day",
         attachment: true,
+        state: null,
       }),
     ).toBe('words from:"Ex ample Cloud" to:b@example.invalid after:2026-12-04 has:attachment');
     expect(writeQuery("", { ...NO_FILTERS, from: "  " })).toBe("");

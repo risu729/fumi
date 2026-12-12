@@ -405,6 +405,13 @@ stays: ignored, held, pending and failed mail, and mail without an outcome.
   the last one, reads on to the oldest live mail, in one query and without a cap: the
   notified mail older than the oldest mail that was not notified.
 
+### To do
+
+`/?show=todo` lists the live mail and SMS still to do, and a `kept` or `done` row has a
+mark; a mail or SMS page has a "Status" region with Done, Keep and Reopen.
+[Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
+2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
+
 ### Filters
 
 The filters are chips under the search box and a sheet with all of them, the same on
@@ -415,12 +422,13 @@ search's own operators, so a filter and a typed operator are the same thing, the
 address says what is shown, and the MCP tools take the same query
 (`web/search-query.ts`):
 
-| Chip  | Sheet                                       | Operator                    |
-| ----- | ------------------------------------------- | --------------------------- |
-| From  | From, a name or address                     | `from:x`, `from:"x y"`      |
-| To    | To, an address                              | `to:x`                      |
-| Date  | Received: Any time, 7 days, 30 days, dates  | `after:` and `before:` days |
-| Files | Has: Files                                  | `has:attachment`            |
+| Chip   | Sheet                                             | Operator                                  |
+| ------ | ------------------------------------------------- | ----------------------------------------- |
+| From   | From, a name or address                           | `from:x`, `from:"x y"`                    |
+| To     | To, an address                                    | `to:x`                                    |
+| Date   | Received: Any time, 7 days, 30 days, dates        | `after:` and `before:` days               |
+| Files  | Has: Files                                        | `has:attachment`                          |
+| Status | Status: Any, To do, New, Kept, Done (search only) | `is:todo`, `is:new`, `is:kept`, `is:done` |
 
 - **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
   value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec
@@ -430,22 +438,24 @@ address says what is shown, and the MCP tools take the same query
   set.
 - **Sheet.** A bottom sheet on a phone and a box in the middle of a wider window, like
   the sheets the list opens from a row. "Show results" applies it; "Clear" empties it.
-  On the list it also has "Type" (below) and "How fumi handled it": Any or Not notified.
-  Not notified narrows the list itself (`/?show=not-notified`) and goes with no other
-  filter, so the sheet hides the others while it is chosen.
-- **From the list.** The list's own filters are Not notified and the type: a chip or the
-  sheet with any other filter opens the search with that query
+  On the list it also has "Type" (below) and "Show": Any, Not notified or To do. Not
+  notified (`/?show=not-notified`) and To do (`/?show=todo`, see
+  [mail state](mail-state.md#the-web-client)) narrow the list itself and go with no
+  other filter, so the sheet hides the others while one is chosen.
+- **From the list.** The list's own filters are Not notified, To do and the type: a chip
+  or the sheet with any other filter opens the search with that query
   (`/search?q=has:attachment`), with the box empty. While the list is narrowed to Not
-  notified or SMS, its chips ("Not notified", "SMS") stand alone; with Mail alone, the
-  "Mail" chip comes before the others.
+  notified, To do or SMS, its chips ("Not notified", "To do", "SMS") stand alone; with
+  Mail alone, the "Mail" chip comes before the others.
 - **On the search.** The box shows the words and the chips the filters: the first
-  `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day) and `has:attachment` of
-  the query. An operator given more than once (every copy of it), a day not on the
-  calendar, a value quoted only in part, `subject:` and `in:` stay in the box as typed.
-  A search, a chip or the sheet writes the box's words followed by the filters'
-  operators, and starts at the first page; a filter typed in the box
-  (`invoice from:bob`) takes the place of the chip's. A value with a space is quoted,
-  and a quote in a value is dropped, as the search could not read it.
+  `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day), `has:attachment` and
+  `is:todo`, `is:new`, `is:kept` or `is:done` of the query. An operator given more than
+  once (every copy of it), a day not on the calendar, a value quoted only in part,
+  `subject:` and `in:` stay in the box as typed. A search, a chip or the sheet writes
+  the box's words followed by the filters' operators, and starts at the first page; a
+  filter typed in the box (`invoice from:bob`) takes the place of the chip's. A value
+  with a space is quoted, and a quote in a value is dropped, as the search could not
+  read it.
 - **Before the script.** The box is a `GET` form, but it holds the words alone, so a
   search sent before the page's script runs drops the filters, and the chips and the
   sheet need the script.
@@ -551,10 +561,10 @@ within the app. The router reads the other values of an address as JSON where it
 `?q=12345678901234567890` and `?q="subject:x y"` stay as typed.
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
-  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:` or `in:` and has a value
-  is an operator ([content search](content-search.md) has their meaning); every
-  other token is a word. Quotes group words and are not searched for, so
-  `"subject:x y"` is the phrase `subject:x y`.
+  with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `in:`, `is:` or
+  `rfc822msgid:` and has a value is an operator ([content search](content-search.md) has
+  their meaning); every other token is a word. Quotes group words and are not searched
+  for, so `"subject:x y"` is the phrase `subject:x y`.
 - With words, the words joined by one space are searched as one phrase, as typed, in
   bodies and text attachments (`searchMailContent`, at least 3 characters, at most 200),
   and the operators narrow it. Each row shows the mail's first match on the page as an
@@ -1496,10 +1506,13 @@ those sizes; nothing in the build generates them.
   test button then reaches the push service's stand-in, and that an action updates the
   count. Last, an SMS stored meanwhile shows among the mail with its code, opens its
   page and returns, and the sheet's Type keeps SMS alone (no other filter offered, its
-  chip showing mail again) and Mail alone. Nothing in `mise run ci` covers the checks of
-  this paragraph. The task fails on a script error, a policy violation, a failed request
-  or sideways scrolling. It is not part of `mise run ci`: it needs a Chromium
-  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  chip showing mail again) and Mail alone. Then a kept mail is the one row of
+  `/?show=todo`, marked "kept" for a screen reader; its page's "Status" region shows the
+  note, Done records `web` and offers Reopen, and Reopen keeps it again with a new note
+  ([mail state](mail-state.md#the-web-client)). Nothing in `mise run ci` covers the
+  checks of this paragraph. The task fails on a script error, a policy violation, a
+  failed request or sideways scrolling. It is not part of `mise run ci`: it needs a
+  Chromium (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the phone, and
 browsers other than Chromium.

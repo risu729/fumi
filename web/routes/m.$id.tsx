@@ -8,6 +8,7 @@ import ImageIcon from "lucide-react/icons/image";
 import X from "lucide-react/icons/x";
 import { useEffect, useId, useRef, useState } from "react";
 import { LoadFailed } from "../load-failed.tsx";
+import { MailStatePanel } from "../mail-state.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { darkenMail } from "../mail-dark.ts";
@@ -155,6 +156,15 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           <p className="mt-1.5 flex min-w-0 text-[14px]">
             <Outcome outcome={mail.outcome} />
           </p>
+        ) : null}
+        {mail.state ? (
+          <MailStatePanel
+            key={mail.id}
+            id={mail.id}
+            state={mail.state}
+            now={now}
+            timeZone={timeZone}
+          />
         ) : null}
         {details.open === null ? null : <MailInfo id={infoId} state={details} />}
         {mail.code ? <Code code={mail.code} /> : null}
