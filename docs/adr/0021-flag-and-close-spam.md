@@ -1,15 +1,14 @@
 # ADR 0021: Flag spam, close it, and give rules and the classifier the signals
 
-Status: accepted by the owner on 2026-12-12 (the request below). Decisions 1 to 6 are
-implemented; the batch check (decision 7) is not done yet, so the switch is off and the
-live prompt has no spam paragraph. Agents chose, unconfirmed by the owner, that
-`-is:spam` also lists imported and sent mail, and that decision 6 loads images for a
-job held before outcomes were stored (the backlog held while no destination was
-configured).
-Amends [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) (a new reason code
-and a flag on the routing decision) and
-[ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) (decision 5's spam boolean is
-this flag).
+Status: accepted by the owner on 2026-12-12 (the request below). Decisions 1 to 7 are
+implemented: after the batch check (below, "Rollout") the live prompt has the spam
+paragraph and `allowSpamIgnore` is on (owner, 2026-12-12 15:48 UTC). Agents chose,
+unconfirmed by the owner, that `-is:spam` also lists imported and sent mail, and that
+decision 6 loads images for a job held before outcomes were stored (the backlog held
+while no destination was configured). Amends
+[ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) (a new reason code and a flag
+on the routing decision) and [ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md)
+(decision 5's spam boolean is this flag).
 
 Date: 2026-12-12
 
@@ -93,6 +92,34 @@ classifier `ignore` only where an authenticated sender's note allows it.
    period's live mail with Message Batches; every `spam` answer is listed for the owner.
    The live policy gets the paragraph after that list shows no wanted mail, and
    `allowSpamIgnore` is turned on when the owner agrees.
+
+## Rollout (2026-12-12)
+
+The batch check ran Haiku 5.5 with Message Batches over the 1,050 live mails received in
+the 14 days before 2026-12-12 14:40 UTC (6 more held: text over 24 KiB), with the live
+instructions and sender notes, each mail's `fumiChecks` and the spam paragraph. The
+paragraph says that most recipient addresses are made for one service and named after
+it, that some are general-purpose or receive mail forwarded from the owner's Google or
+Outlook mailboxes (the model judges which; the owner asked for no list of shared
+addresses), and that `dmarc` and `spamScore` are hints. Its text is private
+configuration.
+
+- First paragraph: 25 `spam` answers, 9 right (phishing that imitates an AWS bill to a
+  service address, one of which the live classifier had notified; cold sales to an
+  organization address; cold mail to service and forwarding addresses) and 16 wrong: the
+  owner's own Google Drive ownership invitations and acceptances between their accounts
+  (12), working notes the owner mailed to service addresses (2), a company's applicant
+  system writing to the address named after the company, and a group company writing to
+  the address named after its parent.
+- Second paragraph (adds the recruiting platform as a link, "never spam" for mail from
+  the owner's own accounts and notifications about the owner's own accounts, files,
+  orders or applications, and `uncertain` when unsure): 9 `spam` answers, exactly the 9
+  right ones, none urgent, confidence 0.7 to 0.9. The 16 mistakes became
+  `policy_exclusion` (13) or `uncertain` (3).
+
+The owner chose to add the second paragraph and close spam at once: policy 5 (paragraph,
+15:49 UTC) and policy 6 (`allowSpamIgnore` on, 15:52 UTC). The same batch checked the
+sender notes for ADR 0017 step 4 (in docs/mail-state.md).
 
 ## Consequences
 
