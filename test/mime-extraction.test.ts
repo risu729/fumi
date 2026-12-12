@@ -318,6 +318,15 @@ describe("bounded MIME extraction in workerd", () => {
     expect(text).toContain("合成 ab");
     expect(html).toContain("<p>合成の</p>");
     expect(text + html).not.toContain("\ufffd");
+    // A part beyond the text budget is kept as sent, escape pairs included.
+    const line = "\x1b$B9g\x1b(B\x1b$B@.\x1b(B\r\n";
+    const large = await source(
+      `Subject: Synthetic large escapes\r\nContent-Type: text/plain; charset=iso-2022-jp\r\n\r\n${line.repeat(MIME_LIMITS.decodedBodyBytes / line.length + 1)}`,
+    );
+    expect(await process(large)).toEqual({ status: "complete", attachmentCount: 1 });
+    const [part] = await textParts(large.key);
+    const kept = new TextDecoder("latin1").decode(await storedBytes(part!.key));
+    expect(kept.startsWith(line.repeat(2))).toBe(true);
   });
 
   it("keeps a body larger than the D1 row limit exclusively in R2", async () => {

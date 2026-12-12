@@ -714,9 +714,10 @@ that mail has no code or outcome.
   it, EUC-JP) and the single-byte ones. The frame is served as
   `text/html; charset=utf-8`, and the cleaner drops the mail's own `<meta charset>`, so
   the browser never decodes the mail again. `test/mime-extraction.test.ts` checks the
-  three Japanese charsets in workerd. ISO-2022-JP body parts lose an escape sequence
-  that another one immediately follows before they are decoded, because the Encoding
-  Standard's decoder reads such a pair as U+FFFD where mail clients read none
+  three Japanese charsets in workerd. Parts that declare ISO-2022-JP and stay body
+  text lose an escape sequence that another one immediately follows before they are
+  decoded, because the Encoding Standard's decoder reads such a pair as U+FFFD where
+  mail clients read none
   ([MIME extraction](mime-extraction.md#iso-2022-jp-escape-pairs)); mail extracted
   before that change keeps its "�" until it is extracted again.
 - **Text kept beside the attachments.** A body text part beyond the extractor's budget
