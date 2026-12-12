@@ -49,8 +49,8 @@ invalid classification combinations and oversized responses. The model still ans
 [routing outcome](routing-dispatch.md#outcomes) in this order (ADR 0017 items 7, 8):
 
 1. A `security_alert` reason is `notify`, category `security`, urgent, whatever the
-   answer's outcome, category or confidence. The mail is also pushed to the owner's
-   devices ([verification codes: push](verification-codes.md#push), ADR 0017 item 16).
+   answer's outcome, category or confidence. It is not pushed to the owner's devices:
+   the Grok bot already warns (owner, 2026-12-12 11:10 UTC; ADR 0017 item 16 amended).
 2. A `review` answer with `urgent: true` is `notify`, even with low confidence.
 3. Low confidence (under `minimumConfidence`) or the reason `uncertain` is `leave`
    (`model_uncertain`): the inbox sweep reads it, so it is not held for a retry.

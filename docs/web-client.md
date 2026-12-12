@@ -1375,9 +1375,6 @@ link ([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
 - **Rules.** A routing rule with `push: true` pushes the new mail it decides, with the
   subject as the text when the mail has no code or link
   ([verification codes: push](verification-codes.md#push)).
-- **Security alerts.** Mail the classifier answers with the reason `security_alert`
-  pushes too, with its code or link as the text when it has one, otherwise its subject
-  ([verification codes: push](verification-codes.md#push)).
 
 Not implemented: a control to remove a device (roadmap step D). A real subscription and
 delivery through Chrome's push service cannot be checked from the cloud; the owner did

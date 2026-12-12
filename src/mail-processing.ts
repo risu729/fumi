@@ -15,7 +15,7 @@ import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
-import { MAIL_PUSH, pushMail, pushSecurityNotice } from "./mail-push.ts";
+import { MAIL_PUSH, pushMail } from "./mail-push.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
 import { checkMailBimi } from "./bimi.ts";
@@ -207,21 +207,6 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       .catch(() => {
         console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
       });
-    // A security notice the owner may not have caused (the classifier's security_alert,
-    // ADR 0017 item 16), pushed once routing has asked the classifier and the code and
-    // sign-in link are stored: a push before them would claim the mail without its code.
-    // Never in routing itself, so the notification does not wait for it.
-    const securing = Promise.all([routing, preview, signIn]).then(() =>
-      step
-        .do("push-security-v1", pushRetry, () =>
-          redacted(async () => ({
-            status: (await pushSecurityNotice(this.env, params.rawKey)).status,
-          })),
-        )
-        .catch(() => {
-          console.error(JSON.stringify({ event: "mail_push", status: "deferred" }));
-        }),
-    );
     await Promise.all([routing, preview, signIn]);
     // Reply links for the mail page's conversation; a failure is repaired by Cron.
     try {
@@ -278,7 +263,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     } catch {
       console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
     }
-    await Promise.all([pushing, securing]);
+    await pushing;
     return extracted;
   }
 }

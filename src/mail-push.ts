@@ -237,47 +237,8 @@ export async function pushMail(
   );
 }
 
-/**
- * Pushes a new live mail the classifier marked a security alert: a sign-in, password or
- * 2-step change, lock or fraud warning the owner may not have caused (ADR 0017 item 16).
- * Reads the classifier's stored answer, so only mail that reached the classifier pushes:
- * no owner handled it and no rule decided it. Called by mail processing once routing and
- * the code and sign-in link steps are done. Once, like every push.
- */
-export async function pushSecurityNotice(
-  env: MailPushEnvironment,
-  rawKey: string,
-  now = Date.now(),
-): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
-  const db = env.MAIL_CATALOG.withSession("first-primary");
-  // The classifier's newest stored answer for the mail's current extraction; a mail it
-  // never saw (an owner or a rule decided it) has none.
-  const answer = await db
-    .prepare(`SELECT json_extract(c.result_json,'$.evidenceCode') AS evidence
-      FROM routing_classifications c
-      JOIN archive_sources s ON s.raw_key=c.raw_key AND s.raw_sha256=c.source_sha256
-      JOIN mail_extractions e ON e.raw_key=c.raw_key AND e.manifest_key=c.manifest_key
-      WHERE c.raw_key=? AND c.state='complete' AND e.extractor_version='mime-v1'
-        AND ${CURRENT_EXTRACTION_SQL}
-      ORDER BY c.updated_at DESC LIMIT 1`)
-    .bind(rawKey)
-    .first<{ evidence: string | null }>();
-  if (answer?.evidence !== "model_security_alert") return { status: "none" };
-  const loaded = await loadPush(db, rawKey, now);
-  if (!loaded) return { status: "none" };
-  const { pushCode, pushLink } = loaded;
-  return deliver(
-    env,
-    db,
-    rawKey,
-    loaded,
-    now,
-    pushCode ? "code" : pushLink ? "sign_in_link" : "security_alert",
-  );
-}
-
 type Loaded = NonNullable<Awaited<ReturnType<typeof loadPush>>>;
-type PushReason = "code" | "sign_in_link" | "rule" | "security_alert";
+type PushReason = "code" | "sign_in_link" | "rule";
 
 /** A live mail that may notify, received at most 10 minutes ago, with its unexpired code
  * and link; null otherwise. */
@@ -335,8 +296,7 @@ async function deliver(
   // A copy of the same message (the same Message-ID) delivered to another address, or
   // relayed from Gmail, carries the same code or link and is not pushed again. The key
   // includes the code or link (else the subject), so another mail reusing a Message-ID
-  // suppresses nothing but its own duplicate. Not the reason: a copy pushed for a rule
-  // and one pushed as a security alert are the same push.
+  // suppresses nothing but its own duplicate.
   const messageKey =
     typeof row.message_id === "string" && row.message_id
       ? hex(
