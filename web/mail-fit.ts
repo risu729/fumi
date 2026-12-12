@@ -2,10 +2,10 @@
  * Fitting a mail's HTML to the width of its frame, so the mail never scrolls sideways
  * in it (owner, 2026-12-12 04:43 UTC). Mail written for a fixed width (a 600 px
  * newsletter table, two 292 px columns) cannot be reflowed safely, so the frame's
- * document is scaled down until it fits, as mail apps do. A line that only stays long
- * because the mail keeps it from wrapping (`white-space: pre` or `nowrap`), or because
- * of a very long word, is let wrap first, so its text is not made smaller than it
- * need be.
+ * document is laid out at that width and scaled down until it fits, as mail apps do. A
+ * line that only stays long because the mail keeps it from wrapping (`white-space: pre`
+ * or `nowrap`), or because of a very long word, is let wrap first, so its text is not
+ * made smaller than it need be.
  */
 
 /**
@@ -49,6 +49,87 @@ const NARROW = 320;
  */
 const LONG_RUN = /[^ \t\n\r\f]{30}/;
 
+/** The widest layout a mail is laid out at to be scaled down, in CSS px. */
+const DESIGN_MAX = 800;
+
+/** A width given in px: `600`, `600px`. */
+const PIXELS = /^\s*(\d+(?:\.\d+)?)(?:px)?\s*$/i;
+
+/** Whether a style sheet of the mail has a query on the width that the frame matches now. */
+function respondsToFrame(document: Document): boolean {
+  const view = document.defaultView;
+  if (!view) return false;
+  const matches = (rules: CSSRuleList): boolean => {
+    for (const rule of rules) {
+      // Rules of the frame's realm: no `instanceof` here.
+      const media = (rule as CSSMediaRule).media as MediaList | undefined;
+      // Only a query on the width: `screen`, a dark scheme or a pixel ratio says
+      // nothing of a phone layout.
+      if (media)
+        for (let index = 0; index < media.length; index++) {
+          const query = media.item(index) ?? "";
+          if (/width/i.test(query) && view.matchMedia(query).matches) return true;
+        }
+      const nested = (rule as CSSGroupingRule).cssRules as CSSRuleList | undefined;
+      if (nested && matches(nested)) return true;
+    }
+    return false;
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      if (matches(sheet.cssRules)) return true;
+    } catch {
+      // A sheet whose rules cannot be read has no say.
+    }
+  }
+  return false;
+}
+
+/**
+ * The width the mail was laid out for, in CSS px: the widest fixed width up to 800 px
+ * that a shown table, cell or block names, as a `width` attribute or a `width` in px in
+ * its own `style`, or 0 when none does. Mail written to reflow has none: one with a
+ * query on the width that the frame matches (its phone layout), and a width that its
+ * own style makes fluid (`width: 100%`, `auto`), or that it or a box around it caps
+ * with a `max-width` no wider (or in %), does not count. Images do not count either
+ * (the frame's style already fits each to its box), and wider than 800 px is taken for
+ * a page-wide box.
+ */
+export function designWidth(document: Document): number {
+  const view = document.defaultView;
+  if (!view || respondsToFrame(document)) return 0;
+  // The narrowest cap on the element and the boxes around it, in px (a cap in % counts
+  // as 0: it follows the frame), or Infinity without one.
+  const caps = new Map<Element, number>();
+  const cap = (element: Element | null): number => {
+    if (!element || element === document.body) return Infinity;
+    let known = caps.get(element);
+    if (known === undefined) {
+      const value = view.getComputedStyle(element).maxWidth;
+      const pixels = value === "none" ? null : PIXELS.exec(value);
+      known = Math.min(
+        value === "none" ? Infinity : pixels ? Number(pixels[1]) : 0,
+        cap(element.parentElement),
+      );
+      caps.set(element, known);
+    }
+    return known;
+  };
+  let widest = 0;
+  for (const element of document.querySelectorAll<HTMLElement>("table, td, th, div, center")) {
+    // The browser's reading of the element's own style: its last valid declaration.
+    const declared = element.style.width;
+    const value = declared || (element.getAttribute("width") ?? "");
+    const pixels = PIXELS.exec(value);
+    if (!pixels) continue;
+    const width = Number(pixels[1]);
+    if (width <= widest || width > DESIGN_MAX) continue;
+    if (element.getClientRects().length === 0 || cap(element) <= width) continue;
+    widest = width;
+  }
+  return Math.ceil(widest);
+}
+
 /** The properties `fitWidth` set on an element, so that it clears only its own. */
 const set = new WeakMap<HTMLElement, Set<string>>();
 
@@ -66,6 +147,7 @@ function clear(element: HTMLElement, property: string): void {
  * Scales the document down (CSS `zoom` on its root) so that it is no wider than the
  * frame, `width` px (the frame element's own width: a scroll bar the frame shows while
  * it is still short does not count), and returns the scale: 1 when it fits as written.
+ * Mail written for a fixed width (`designWidth`) is laid out at that width first.
  * What scaling cannot bring in, because it grows with the frame (a box of `width: 100%`
  * with padding beside it), is cut off at the frame's edge, and the scale fits only what
  * does not grow; when nothing else would stick out, the mail is left unscaled. It
@@ -77,7 +159,12 @@ export function fitWidth(document: Document, width: number): number {
   const body = document.body;
   clear(root, "zoom");
   clear(root, "overflow-x");
+  clear(root, "min-width");
   if (body) clear(body, "overflow-x");
+  // Mail written for a fixed width is laid out at that width and scaled down, as Gmail
+  // shows it, rather than squeezed into a phone's width (owner, 2026-12-12 09:57 UTC).
+  const design = designWidth(document);
+  if (width > 0 && design > width) own(root, "min-width", `${design}px`);
   // The body's own width is read unscaled. A mail that hides the overflow of its body
   // is measured by what it hides, not cut off.
   const wide = (zoom: number) =>

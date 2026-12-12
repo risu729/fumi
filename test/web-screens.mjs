@@ -1683,6 +1683,126 @@ async function visit(size, colorScheme) {
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(wideKey),
     catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(wideKey),
   ]);
+
+  // A mail laid out for 600 px inside a table as wide as the page, with no font of its
+  // own: as Gmail shows it, it is laid out at 600 px and scaled down on a phone rather
+  // than squeezed, in Gmail's 13 px sans-serif rather than the browser's serif (owner,
+  // 2026-12-12 09:57 UTC). A cell wider than 800 px is a page-wide box, not a layout.
+  const fluidId = `synthetic-fluid-${name}`;
+  const fluidKey = await insertMail(fluidId, start - 402 * 86_400_000, [
+    "Sample Notices",
+    "notice@example.invalid",
+    "Fixed column",
+    "",
+    undefined,
+    {
+      // Queries that say nothing of a phone layout leave it a 600 px layout.
+      html: `<!DOCTYPE html><html><head><style>@media screen { p { margin: 0 0 8px } } @media (prefers-color-scheme: dark) { p { color: #ddd } }</style></head><body><table width="100%"><tr><td width="1000" align="center">
+<table width="100%"><tr><td width="600"><p id="plain">Your request has been completed. Thank you for using the service.</p>
+<img src="${dot}" width="600" height="60" alt="Banner"></td></tr></table></td></tr></table></body></html>`,
+    },
+  ]);
+  await page.goto(`${access.origin}/m/mail_${fluidId}`);
+  await page.frameLocator("iframe").getByText("Your request has been completed").waitFor();
+  await page.waitForFunction(() => document.querySelector("iframe")?.hasAttribute("data-ready"));
+  await page.waitForTimeout(300);
+  const fluid = await page.locator("iframe").evaluate((frame) => {
+    const root = frame.contentDocument.documentElement;
+    const text = frame.contentWindow.getComputedStyle(
+      frame.contentDocument.getElementById("plain"),
+    );
+    return {
+      zoom: Number(root.style.zoom || 1),
+      layout: root.style.minWidth,
+      font: text.fontFamily,
+      size: text.fontSize,
+    };
+  });
+  assert.equal(fluid.font, "Arial, Helvetica, sans-serif", name);
+  assert.equal(fluid.size, "13px", name);
+  if (name.startsWith("phone")) {
+    assert.equal(fluid.layout, "600px", name);
+    assert.ok(fluid.zoom > 0.5 && fluid.zoom < 0.7, `${name} ${fluid.zoom}`);
+  } else {
+    assert.equal(fluid.layout, "", name);
+    assert.equal(fluid.zoom, 1, name);
+  }
+  await shot("mail-page-fixed-column");
+  assert.deepEqual(problems, [], name);
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(fluidKey),
+    catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(fluidKey),
+  ]);
+  // Mail written to reflow keeps its phone layout: a media query the frame matches, a
+  // capped box, and a hidden 640 px block do not make it a 600 px layout.
+  const responsiveId = `synthetic-responsive-${name}`;
+  const responsiveKey = await insertMail(responsiveId, start - 403 * 86_400_000, [
+    "Sample Notices",
+    "notice@example.invalid",
+    "Responsive column",
+    "",
+    undefined,
+    {
+      html: `<!DOCTYPE html><html><head><style>@media (max-width: 620px) { table.column { width: 100% !important } }</style></head><body>
+<table class="column" width="600"><tr><td><p>This column reflows on a phone, as its media query says.</p></td></tr></table></body></html>`,
+    },
+  ]);
+  // Without a media query: a 600 px cell in a table capped at 600 px, a hidden 640 px
+  // block, and a 700 px image (fitted to its box by the frame's style).
+  const cappedId = `synthetic-capped-${name}`;
+  const cappedKey = await insertMail(cappedId, start - 404 * 86_400_000, [
+    "Sample Notices",
+    "notice@example.invalid",
+    "Capped column",
+    "",
+    undefined,
+    {
+      html: `<!DOCTYPE html><html><body>
+<table width="100%" style="max-width:600px"><tr><td width="600">This column is capped and reflows.</td></tr></table>
+<div style="display:none;width:640px">Hidden</div><img src="${dot}" width="700" height="1" alt=""></body></html>`,
+    },
+  ]);
+  // A cap wider than the column leaves it fixed: still a 600 px layout.
+  const wideCapId = `synthetic-wide-cap-${name}`;
+  const wideCapKey = await insertMail(wideCapId, start - 405 * 86_400_000, [
+    "Sample Notices",
+    "notice@example.invalid",
+    "Wide cap",
+    "",
+    undefined,
+    {
+      html: `<!DOCTYPE html><html><body>
+<div style="max-width:800px"><table width="100%"><tr><td width="600">This column is fixed under a wider cap.</td></tr></table></div></body></html>`,
+    },
+  ]);
+  const reflowed = async (id, text) => {
+    await page.goto(`${access.origin}/m/mail_${id}`);
+    await page.frameLocator("iframe").getByText(text).waitFor();
+    await page.waitForFunction(() => document.querySelector("iframe")?.hasAttribute("data-ready"));
+    await page.waitForTimeout(300);
+    return page.locator("iframe").evaluate((frame) => {
+      const root = frame.contentDocument.documentElement;
+      return { zoom: Number(root.style.zoom || 1), layout: root.style.minWidth };
+    });
+  };
+  assert.deepEqual(
+    await reflowed(responsiveId, "This column reflows"),
+    { zoom: 1, layout: "" },
+    name,
+  );
+  assert.deepEqual(
+    await reflowed(cappedId, "This column is capped"),
+    { zoom: 1, layout: "" },
+    name,
+  );
+  const wideCap = await reflowed(wideCapId, "This column is fixed");
+  assert.equal(wideCap.layout, name.startsWith("phone") ? "600px" : "", name);
+  await catalog.batch(
+    [responsiveKey, cappedKey, wideCapKey].flatMap((key) => [
+      catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(key),
+      catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(key),
+    ]),
+  );
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 

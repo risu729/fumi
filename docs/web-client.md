@@ -999,8 +999,24 @@ the page's own HTML.
   which breaks a word only where it would not fit a line; both are set inline with
   `!important`, where the mail's style sheet cannot undo them. A
   mail still wider than the frame, such as a 600 px newsletter table on a phone, is
-  scaled down to the frame's width with CSS `zoom` on its root, as mail apps do; the
-  scale is measured again whenever the frame or the mail changes size, at the next
+  scaled down to the frame's width with CSS `zoom` on its root, as mail apps do. Mail
+  that names a fixed width for its layout is laid out at that width and scaled down,
+  as Gmail shows it, rather than squeezed into a phone's width (owner, 2026-12-12 09:57
+  UTC: "Gmailみたいに直して", make it look like Gmail, with screenshots of a 600 px
+  mail that fumi had squeezed to the phone's width): the widest `width` up to 800 px
+  that a shown table, cell, `div` or `center` names in its attribute or in px in its
+  own `style` sets the root's `min-width` when the frame is narrower. Mail written to
+  reflow is left as it is: one with a media query on the width that the frame matches
+  (its phone layout; `screen` or a dark scheme says nothing of that), and a width that
+  the element's own style makes fluid (`100%`, `auto`), or that it or a box around it
+  caps with a `max-width` no wider (or in %), does not count. Images do not count
+  (the frame's style fits each to its box), and a width over 800 px is taken for a
+  page-wide box. Text is shown as Gmail shows it where the mail does not set it: in
+  Arial, Helvetica or the system's sans-serif rather than the browser's default serif
+  (on the root, so any font rule of the mail wins), at `small` (13 px) rather than
+  16 px (on the body: a size the mail sets on its root alone is not kept; `rem` stays
+  16 px). Both are in the preface of the mail's document (`src/mail-html.ts`). The scale
+  is measured again whenever the frame or the mail changes size, at the next
   frame, with the frame's own scroll bar hidden (it shows only for a mail taller than
   20,000 px, which is then also cut off at the right). What scaling cannot bring in,
   because it grows with the frame or the window (a `width: 100%` box with padding beside
