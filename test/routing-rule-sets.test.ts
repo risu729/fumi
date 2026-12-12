@@ -6,9 +6,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { dispatchMailTool, handleMcp } from "../src/mcp.ts";
 import { toolOutputSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/principal.ts";
-import { importRoutingConfiguration } from "../src/routing-config-import.ts";
 import { readRuleSet } from "../src/routing-config-store.ts";
-import { DISPATCH_CONFIG_KEY, loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
+import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
@@ -20,6 +19,7 @@ import { RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
 import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
 import { listRoutingRules } from "../src/routing-rules.ts";
 import { changeRuleSet } from "../src/routing-rule-sets.ts";
+import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.
 const SECRET = "rule-secret-marker@example.invalid";
@@ -64,19 +64,15 @@ type WriteTool = (typeof WRITE_TOOLS)[number];
 
 /** A live configuration in D1 at rule set 3, with dispatch active on it. */
 async function seed(config: unknown = baseConfig) {
-  await env.MAIL_ARCHIVE.put(
-    DISPATCH_CONFIG_KEY,
-    JSON.stringify({
-      schemaVersion: 1,
-      revision: 3,
-      generation: 1,
-      enabled: true,
-      routing: { configJson: JSON.stringify(config), manifests: [] },
-      destination: null,
-    }),
-  );
+  await storeRuleSet({
+    schemaVersion: 1,
+    revision: 3,
+    generation: 1,
+    enabled: true,
+    routing: { configJson: JSON.stringify(config), manifests: [] },
+    destination: null,
+  });
   expect(await activateRoutingDispatch(env, {})).toBe("active");
-  expect((await importRoutingConfiguration(env, operator)).rule_set.status).toBe("imported");
   logs.length = 0;
 }
 const newest = async () => (await readRuleSet(env.MAIL_CATALOG))!;
@@ -147,7 +143,6 @@ async function rejected(promise: Promise<unknown>) {
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete(DISPATCH_CONFIG_KEY);
   await env.MAIL_CATALOG.batch(
     [
       "routing_destination_fields",
@@ -579,7 +574,7 @@ describe("live rule set changes", () => {
     expect(await setCount()).toBe(1);
   });
 
-  it("refuses before the configuration is imported", async () => {
+  it("refuses while no rule set is stored", async () => {
     expect(
       await rejected(call("propose_routing_rule", { expected_rule_set_id: 1, rule: secretRule })),
     ).toMatchObject({ code: "configuration_absent" });

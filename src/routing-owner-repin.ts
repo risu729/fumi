@@ -1,8 +1,4 @@
-import {
-  DISPATCH_CONFIG_KEY,
-  loadDispatchConfiguration,
-  parseDispatchArtifact,
-} from "./routing-dispatch-config.ts";
+import { loadDispatchConfiguration, parseDispatchArtifact } from "./routing-dispatch-config.ts";
 import { fetchOwnerManifest, ownerBinding } from "./routing-owner-manifest.ts";
 import { ruleSetFromArtifact, ruleSetStatements } from "./routing-config-store.ts";
 import { pinCandidateManifest } from "./routing-rule-changes.ts";
@@ -17,7 +13,8 @@ import { pinCandidateManifest } from "./routing-rule-changes.ts";
  * loader would refuse them; and only while dispatch is active on the stored revision, not paused,
  * with no outbox row `sending` or `uncertain`. The next revision of the dispatch artifact
  * keeps its generation and destination, passes the loader's full check before it is
- * written, and is written on the etag that was read. It is never activated here: the
+ * written, and is stored as the next D1 rule set behind the newest-id fence (ADR 0020).
+ * It is never activated here: the
  * next repair moves to it as for any revision. An unreadable owner keeps its pinned copy.
  */
 export interface OwnerRepinEnvironment {
@@ -206,7 +203,7 @@ export async function repinOwnerManifests(
       await forget(pluginId);
     return { status: "checked", owners };
   }
-  if (!(await writeNext(env, db, config, next, now)))
+  if (!(await writeNext(db, config, next, now)))
     return { status: "held", hold: "conflict", owners };
   for (const owner of owners) if (confirmed.has(owner.pluginId)) owner.outcome = "pinned";
   await db.batch(
@@ -222,42 +219,33 @@ export async function repinOwnerManifests(
 
 type LoadedDispatch = NonNullable<Awaited<ReturnType<typeof loadDispatchConfiguration>>>;
 
-/** Store the next revision: a new rule set in D1 once the configuration lives there
- * (ADR 0020), else the R2 object on the etag that was read. False when another writer
+/** Store the next revision as a new D1 rule set (ADR 0020). False when another writer
  * came first. */
 async function writeNext(
-  env: OwnerRepinEnvironment,
   db: D1DatabaseSession,
   config: LoadedDispatch,
   next: string,
   now: number,
 ): Promise<boolean> {
-  if (config.stored) {
-    const parsed = await parseDispatchArtifact(next);
-    const times = new Map(config.stored.rules.map((rule) => [rule.id, rule]));
-    const set = ruleSetFromArtifact(
-      parsed.artifact,
-      {
-        createdAt: now,
-        createdBy: "fumi",
-        operation: "manifest",
-        ruleId: null,
-        rolledBackTo: null,
-      },
-      times,
-    );
-    try {
-      await db.batch(ruleSetStatements(db, set, config.stored.id));
-      return true;
-    } catch {
-      return false;
-    }
+  const parsed = await parseDispatchArtifact(next);
+  const times = new Map(config.stored.rules.map((rule) => [rule.id, rule]));
+  const set = ruleSetFromArtifact(
+    parsed.artifact,
+    {
+      createdAt: now,
+      createdBy: "fumi",
+      operation: "manifest",
+      ruleId: null,
+      rolledBackTo: null,
+    },
+    times,
+  );
+  try {
+    await db.batch(ruleSetStatements(db, set, config.stored.id));
+    return true;
+  } catch {
+    return false;
   }
-  if (config.etag === null) return false;
-  return !!(await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, next, {
-    onlyIf: { etagMatches: config.etag },
-    httpMetadata: { contentType: "application/json" },
-  }));
 }
 
 /** The stored artifact with these snapshots replaced and the next revision, or null when

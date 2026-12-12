@@ -181,8 +181,10 @@ uncertain operations stay protected.
 
 ## Private administrator artifact
 
-The only configuration object is `config/routing-dispatch-v1.json` in private R2.
-Its strict v1 fields are:
+The configuration is the newest rule set in D1 ([rule sets in D1](#rule-sets-in-d1)).
+The reader rebuilds it from the rows into one strict v1 object, the shape that was once
+the private R2 object `config/routing-dispatch-v1.json`, and checks it with the same
+loader. Its fields are:
 
 - `schemaVersion: 1`, positive integer `revision` and `generation`, and `enabled`.
 - `routing: {configJson, manifests}`: the strict CEL configuration, whose adoptions
@@ -203,26 +205,28 @@ Its strict v1 fields are:
   and optional with `destination: null`. See
   [notification cutoff](#notification-cutoff).
 
-Configuration is bounded to 256 KiB. A revision is immutable: changing bytes requires a
-larger revision. A destination change requires a larger generation as well. Lower/stale
-revisions, generation rollback and same-generation destination changes are rejected. The
-D1 statements that close acceptance before activation and then activate a revision
-repeat the revision, generation and destination check against the stored control row.
-Two Workers holding different artifacts cannot both activate one generation with
-different destinations, and a Worker that finds the row already at its revision or
+Configuration is bounded to 256 KiB. A revision is immutable: a change is a new rule set
+with a larger revision. A destination change requires a larger generation as well.
+Lower/stale revisions, generation rollback and same-generation destination changes are
+rejected. The D1 statements that close acceptance before activation and then activate a
+revision repeat the revision, generation and destination check against the stored
+control row. Two Workers holding different artifacts cannot both activate one generation
+with different destinations, and a Worker that finds the row already at its revision or
 replaced by a competing activation leaves that row's acceptance open. Missing, disabled,
 invalid or uncredentialed configuration cannot send. Keep private rule sets, real
 endpoint details and credentials outside Git.
 
 ### Rule sets in D1
 
-[ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moves this configuration into
+[ADR 0020](adr/0020-live-routing-configuration-in-d1.md) moved this configuration into
 D1 tables (migration 0044). Implementation status on 2026-12-12: the tables, the
-readers, the one-time import, the rule tools below and the
-[policy tools](routing-policy.md#changing-the-policy-over-mcp) exist. Two details differ
-from the ADR's sketch: the import is the MCP tool alone (no `/api/admin/routing/import`
-route), and the destination's `offerFields` are rows of their own table rather than one
-column.
+readers, the rule tools below and the
+[policy tools](routing-policy.md#changing-the-policy-over-mcp) exist, and the R2
+objects are no longer read. A one-time MCP tool, `import_routing_configuration`, copied
+the live R2 objects into rule set 10 and policy 1 at 07:47 UTC, moving the dispatch
+control row to the hash of the rows in the same batch; it was removed with the R2
+readers afterwards. The destination's `offerFields` are rows of their own table rather
+than one column, unlike the ADR's sketch.
 
 - `routing_rule_sets` holds one row per revision: `id` is the revision, with
   `created_at`, `created_by`, `operation` (`import`, `propose`, `update`, `retire`,
@@ -238,15 +242,17 @@ column.
   `priority`, `enabled`, `manifest_json`).
 - The tables check structure only. The decision-relevant values (outcomes, fallback,
   destination kinds and fields, priorities, labels, policy ranges) are checked by the
-  same validator as the R2 objects whenever they are read, so renaming a value later
-  needs no table rebuild. `operation` and the times are records only and decide
+  same validator as the R2 objects were, whenever they are read, so renaming a value
+  later needs no table rebuild. `operation` and the times are records only and decide
   nothing.
 - A write inserts a new set and never changes an old one; the set with the largest `id`
   is in force. The insert puts `created_at` behind a condition that the largest stored
   `id` is still the one the writer read, so a lost race fails the whole batch on the
   NOT NULL constraint (or on the primary key) and writes nothing.
-- While a set exists, dispatch, owner offers, rule labels and the manifest pass read
-  only D1, and edits to the R2 object have no effect. The reader rebuilds the artifact
+- Dispatch, owner offers, rule labels and the manifest pass read only D1. Without any
+  rule set, nothing is dispatched and the rule tools refuse with
+  `configuration_absent`; there is no tool that creates the first set, so a new
+  deployment inserts it with SQL. The reader rebuilds the artifact
   shape above from the rows, with rules ordered by `priority` then `rule_id` and owners
   by `priority` then `plugin_id` (the order the router evaluates them in), and checks it
   with the same loader, so the configuration SHA-256 is a hash of the rows. Before a
@@ -254,23 +260,11 @@ column.
   that no newer set exists; a newer set cannot take effect without closing acceptance
   first, which the claim itself checks. `list_routing_rules` reports the set's
   `created_at` as the active configuration's upload time.
-- `import_routing_configuration` copies the R2 artifact once, keeping its `revision` as
-  the set `id`. It checks the rule set and the policy before writing either, and writes
-  nothing unless the rows rebuild the same decisions (rules, owners, manifests,
-  destination and cutoff; a pinned manifest that no adoption names is refused as
-  `import_mismatch`) and dispatch is active on that artifact: the control row at its
-  revision with the R2 hash. The same batch moves the control row to the hash of the
-  rows, so dispatch carries on without a drain. A control row that is absent or at an
-  older revision is refused (`import_conflict`): a pass that read the R2 object before
-  the import could otherwise seed or activate it under the R2 hash afterwards, and every
-  later pass would find the D1 configuration stale.
-- The rows' order can differ from the order in the R2 object, so the active router's
-  SHA-256 after the import can differ from the shadow candidate's even with the same
-  rules (`list_routing_rules` `same_configuration`); the candidate goes away with the
-  R2 object.
-- A Worker version from before migration 0044's readers, deployed again after the
-  import, reads the R2 object, finds the control row under the D1 hash and pauses as
-  stale; nothing is lost, and dispatch resumes once a current version is back.
+- A Worker version from before migration 0044's readers, deployed again, would read the
+  R2 object: while that object exists it finds the control row under the D1 hash and
+  pauses as stale; once the object is deleted it finds no configuration and sends
+  nothing. Nothing is lost either way, and dispatch resumes once a current version is
+  back.
 
 ### Changing rules over MCP
 
@@ -395,8 +389,8 @@ paused, and no outbox row is `sending` or `uncertain`. Otherwise the pass report
 `held` with `not_active` or `in_flight`, and a later pass writes without a new sighting.
 The write takes the stored artifact bytes, raises `revision` by one, replaces only the
 confirmed owners' snapshots, checks the result with the loader (same generation and
-destination), and writes it as a new rule set in D1 (operation `manifest`, by `fumi`),
-or before the import to R2 with the etag that was read; a lost race reports `held` with
+destination), and writes it as a new rule set in D1 (operation `manifest`, by `fumi`);
+a lost race reports `held` with
 `conflict` and the next pass reads again. The pass never activates: the dispatch repair
 right after it takes up the new revision as for any revision, and a revision taken up
 during an operator's drain stays paused and sends nothing. The shadow candidate follows

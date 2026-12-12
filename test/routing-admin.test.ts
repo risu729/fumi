@@ -5,7 +5,7 @@ import { dispatchDigest } from "../src/plugin-offer.ts";
 import { handleRoutingAdmin } from "../src/routing-admin-http.ts";
 import { handleHttp } from "../src/http.ts";
 import { routingRuntime } from "../src/routing-runtime.ts";
-import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
+import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
 
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
@@ -216,25 +216,22 @@ describe("authenticated routing controls", () => {
     ).toEqual({ outcome: "hold", evidenceCode: "source_changed" });
   });
   it("exposes explicit owner-only mode in activation and status without a placeholder receiver", async () => {
-    await env.MAIL_ARCHIVE.put(
-      DISPATCH_CONFIG_KEY,
-      JSON.stringify({
-        schemaVersion: 1,
-        revision: 1,
-        generation: 1,
-        enabled: true,
-        routing: {
-          configJson: JSON.stringify({
-            schemaVersion: 1,
-            adoptions: [],
-            rules: [],
-            fallback: "unresolved",
-          }),
-          manifests: [],
-        },
-        destination: null,
-      }),
-    );
+    await storeRuleSet({
+      schemaVersion: 1,
+      revision: 1,
+      generation: 1,
+      enabled: true,
+      routing: {
+        configJson: JSON.stringify({
+          schemaVersion: 1,
+          adoptions: [],
+          rules: [],
+          fallback: "unresolved",
+        }),
+        manifests: [],
+      },
+      destination: null,
+    });
     try {
       expect(await (await handleRoutingAdmin(request("activate"), env, operator)).json()).toEqual({
         status: "active",
@@ -244,7 +241,7 @@ describe("authenticated routing controls", () => {
         await (await handleRoutingAdmin(request("status", "GET"), env, operator)).json(),
       ).toMatchObject({ mode: "owner_only", control: { accepting: 1 } });
     } finally {
-      await env.MAIL_ARCHIVE.delete(DISPATCH_CONFIG_KEY);
+      await clearRoutingConfiguration();
       await env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control").run();
     }
   });

@@ -7,8 +7,10 @@ import of step 2 are implemented
 ([fumi#434](https://github.com/risu729/fumi/pull/434)), and the rule tools of decision
 2 ([changing rules over MCP](../routing-dispatch.md#changing-rules-over-mcp)) and its
 policy tools
-([changing the policy over MCP](../routing-policy.md#changing-the-policy-over-mcp));
-the production import, step 3 and decision 4 are not yet. The owner's decisions:
+([changing the policy over MCP](../routing-policy.md#changing-the-policy-over-mcp)).
+The production import ran on 2026-12-12 at 07:47 UTC (rule set 10, policy 1), and the
+R2 readers and the import tool are removed (first part of step 3); the candidate and
+shadow removal of step 3 and decision 4 are not yet. The owner's decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live dispatch
   configuration as a new revision and activate it, instead of the candidate (shadow)
@@ -217,7 +219,8 @@ Tool names are kept where they exist, so the Portal's aliases
    and R2 until then, so a deploy never leaves dispatch or ingress offers (Kogane,
    Pateat) without configuration. An import (`POST /api/admin/routing/import`, also
    reachable as an MCP tool so a cloud session can run it) copies the live R2 objects
-   into rule set 9 and policy 1 with the same revision, generation, destination and
+   into rule set 9 and policy 1 (rule set 10 in production: revision 10 was active by
+   the import) with the same revision, generation, destination and
    manifest bytes. In one batch it also rewrites the control row's
    `configuration_sha256` from the R2 hash to the D1 hash, conditioned on revision 9 and
    the old hash; it refuses unless the destination hash built from the rows equals the
@@ -225,8 +228,8 @@ Tool names are kept where they exist, so the Portal's aliases
    the next pass. The MCP tools switch to D1 in the same PR. Hand-written R2 revisions
    are not allowed from this deploy on.
 3. **PR 3:** remove the R2 fallback, the candidate and shadow code; usage and explain as
-   in decision 2; then delete the two R2 objects (rule set 9 and policy 1 hold the same
-   content). The shadow tables are dropped in a later release.
+   in decision 2; then delete the two R2 objects (rule set 10 and policy 1 hold the
+   same content). The shadow tables are dropped in a later release.
 4. The outcome and state work then changes columns by migration (`leave`, the
    `review`/`hold` renames, `push`, the `channel` input) and adds
    `routing_sender_notes` ([ADR 0017](0017-track-what-is-still-owed-on-each-mail.md)

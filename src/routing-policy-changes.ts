@@ -171,7 +171,7 @@ export async function changeRoutingPolicy(
   } catch {
     throw new RuleChangeError("configuration_unavailable");
   }
-  // Before the one-time import, the policy is still the R2 object.
+  // No policy is stored: the classifier holds mail and there is nothing to change.
   if (!current) throw new RuleChangeError("configuration_absent");
   if (current.id !== change.expectedPolicyId)
     throw new RuleChangeError("configuration_conflict", "expected_policy_id");

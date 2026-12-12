@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DISPATCH_CONFIG_KEY, loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
+import { loadDispatchConfiguration } from "../src/routing-dispatch-config.ts";
 import type { DispatchConfiguration, OfferField } from "../src/routing-dispatch-config.ts";
 import {
   canonicalOfferJson,
@@ -27,10 +27,15 @@ import {
   routingOperationId,
 } from "../src/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
-import { resolveRoutingPolicy, ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
+import { resolveRoutingPolicy } from "../src/routing-policy.ts";
 import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
-import { importRoutingConfiguration } from "../src/routing-config-import.ts";
 import { artifactJson, readRuleSet, ruleSetStatements } from "../src/routing-config-store.ts";
+import {
+  clearRoutingConfiguration,
+  storePolicy,
+  storeRuleSet,
+  storeUncheckedRuleSet,
+} from "./routing-store.ts";
 
 type Artifact = DispatchConfiguration["artifact"];
 type Request = PluginOfferRequest & {
@@ -64,7 +69,7 @@ function artifact(): Artifact & { destination: NonNullable<Artifact["destination
   };
 }
 async function configure(config: Artifact) {
-  await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(config));
+  await storeRuleSet(config);
 }
 async function withOwner<T extends Artifact>(
   config: T,
@@ -388,7 +393,6 @@ async function insertRow(row: Record<string, unknown>) {
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   clock = Date.now();
-  await env.MAIL_ARCHIVE.delete(DISPATCH_CONFIG_KEY);
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
@@ -577,14 +581,11 @@ describe("durable routing dispatch in workerd", () => {
     const owners = [
       { handlerRef: "synthetic-owner", adapter: rpcAdapter("owner"), offerFields: ["subject"] },
     ];
-    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify({ ...legacy, owners }));
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    await expect(configure({ ...legacy, owners } as never)).rejects.toThrow();
     const attested = { ...legacy.routing.manifests[0]!, authenticatedOrigin: "https://x.invalid" };
-    await env.MAIL_ARCHIVE.put(
-      DISPATCH_CONFIG_KEY,
-      JSON.stringify({ ...legacy, routing: { ...legacy.routing, manifests: [attested] } }),
-    );
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    await expect(
+      configure({ ...legacy, routing: { ...legacy.routing, manifests: [attested] } } as never),
+    ).rejects.toThrow();
     const disabled: Artifact = await withOwner(artifact());
     disabled.destination = null;
     disabled.routing.configJson = disabled.routing.configJson.replace(
@@ -597,8 +598,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(loaded?.adoptions[0]?.enabled).toBe(false);
     // A disabled owner still needs its manifest.
     disabled.routing.manifests = [];
-    await configure(disabled);
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    await expect(configure(disabled)).rejects.toThrow();
   });
   it("maps a named native RPC owner by its serviceRef and binding index", async () => {
     const config: Artifact = await withOwner(artifact());
@@ -855,21 +855,16 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("requires an explicit destination field instead of silently choosing owner-only mode", async () => {
     const { destination: _destination, ...missing } = artifact();
-    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(missing));
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    await expect(configure(missing as never)).rejects.toThrow();
   });
   it("requires a well-formed notification cutoff whenever a destination is configured", async () => {
     const { notifyReceivedAfter: _cutoff, ...missing } = artifact();
-    await env.MAIL_ARCHIVE.put(DISPATCH_CONFIG_KEY, JSON.stringify(missing));
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    await expect(configure(missing as never)).rejects.toThrow();
     for (const value of ["2026-11-01T00:00:00Z", "2026-02-30T00:00:00.000Z", 1_795_000_000_000]) {
-      // oxlint-disable-next-line no-await-in-loop -- Each malformed value replaces the one object.
-      await env.MAIL_ARCHIVE.put(
-        DISPATCH_CONFIG_KEY,
-        JSON.stringify({ ...artifact(), notifyReceivedAfter: value }),
-      );
-      // oxlint-disable-next-line no-await-in-loop -- Each malformed value replaces the one object.
-      await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+      // oxlint-disable-next-line no-await-in-loop -- Each malformed value is checked alone.
+      await expect(
+        configure({ ...artifact(), notifyReceivedAfter: value } as never),
+      ).rejects.toThrow();
     }
     // Owner-only dispatch sends no notification, so it needs no cutoff.
     await configure({ ...missing, destination: null });
@@ -883,19 +878,16 @@ describe("durable routing dispatch in workerd", () => {
       rules: [],
     });
     await configure(config);
-    await env.MAIL_ARCHIVE.put(
-      ROUTING_POLICY_KEY,
-      JSON.stringify({
-        schemaVersion: 1,
-        enabled: true,
-        provider: "anthropic",
-        model: "claude-synthetic-test",
-        instructions: "Synthetic test policy: review interview reminders.",
-        maxCallsPerDay: 2,
-        minimumConfidence: 0.9,
-        allowModelIgnore: false,
-      }),
-    );
+    await storePolicy({
+      schemaVersion: 1,
+      enabled: true,
+      provider: "anthropic",
+      model: "claude-synthetic-test",
+      instructions: "Synthetic test policy: review interview reminders.",
+      maxCallsPerDay: 2,
+      minimumConfidence: 0.9,
+      allowModelIgnore: false,
+    });
     try {
       const mail = await source(1, {
         receivedAt: "2026-11-20T00:00:00.000Z",
@@ -940,7 +932,7 @@ describe("durable routing dispatch in workerd", () => {
       ).toEqual({ state: "complete", failure_code: null });
       expect(destination.requests).toHaveLength(1);
     } finally {
-      await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
+      await clearRoutingConfiguration();
     }
   });
   it("keeps the static rule that decided: on the lane of a notification, else on the job", async () => {
@@ -1231,7 +1223,7 @@ describe("durable routing dispatch in workerd", () => {
       await routingOperationId(item.rawKey, "action"),
     ]);
   });
-  it("routes on without a drain after the import to D1, then follows a newer rule set", async () => {
+  it("follows a newer rule set in D1 as the next revision", async () => {
     const config: Artifact = artifact();
     const rules = (outcome: "ignore" | "review") =>
       JSON.stringify({
@@ -1246,12 +1238,6 @@ describe("durable routing dispatch in workerd", () => {
       run = runtime({ "active-a": destination.binding });
     const first = await source(1, { subject: "Drop" });
     await repairRoutingDispatch(env, run);
-    const operator = {
-      id: "service:synthetic-operator",
-      scopes: ["mail:routing", "mail:routing:write"],
-      fromAddresses: [],
-    };
-    expect((await importRoutingConfiguration(env, operator)).rule_set.status).toBe("imported");
     const second = await source(2, { subject: "Drop" });
     await repairRoutingDispatch(env, run);
     expect(destination.requests.map((request) => request.operationId)).toEqual([
@@ -1474,8 +1460,7 @@ describe("durable routing dispatch in workerd", () => {
     routing.adoptions.push({ ...routing.adoptions[0], pluginId: "other-owner", priority: 2 });
     config.routing.configJson = JSON.stringify(routing);
     config.routing.manifests.push({ json });
-    await configure(config);
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    await expect(configure(config)).rejects.toThrow();
     routing.adoptions[1]!["ref"] = "other";
     config.routing.configJson = JSON.stringify(routing);
     await configure(config);
@@ -1550,7 +1535,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(result).toMatchObject({ status: "complete", processed: 1 });
     expect((await rows())[0]?.state).toBe("accepted");
     // 16 before ADR 0020: the dispatch configuration and the classifier policy are now
-    // looked up in D1 before the R2 objects that this test still uses.
+    // read from D1 rows.
     expect(trips).toBeLessThanOrEqual(18);
   });
   it("signs one accepted webhook with identifiers and classification only", async () => {
@@ -1918,8 +1903,7 @@ describe("durable routing dispatch in workerd", () => {
     const config = artifact();
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
     config.destination.offerFields = ["subject"];
-    await configure(config);
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    await expect(configure(config)).rejects.toThrow();
   });
   it("holds a webhook whose secret is not a whsec signing secret", async () => {
     const config = artifact();
@@ -2906,8 +2890,7 @@ describe("durable routing dispatch in workerd", () => {
   });
   it("rejects an owner manifest asking for a field outside fumi's fixed list", async () => {
     const config = await withOwner(artifact(), ["subject", "body" as OfferField]);
-    await configure(config);
-    await expect(loadDispatchConfiguration(env)).rejects.toThrow();
+    await expect(configure(config)).rejects.toThrow();
   });
 });
 
@@ -3988,7 +3971,8 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
   it("refuses a configuration that offers an SMS-reading owner no channel", async () => {
     // Its own manifest reads `channel` but does not ask to be offered it.
     const config = await withOwners(artifact(), [{ ...signIn, offerFields: ["envelope"] }]);
-    await configure(config);
+    // Stored rows that the loader refuses.
+    await storeUncheckedRuleSet(config as never);
     await sms("Synthetic code 000000");
     const owner = service("handled");
     expect(
@@ -4604,7 +4588,8 @@ Joe.
   it("refuses a configuration that grants a notification destination signIn", async () => {
     const config = artifact();
     config.destination.offerFields = ["subject", "signIn"];
-    await configure(config);
+    // Stored rows that the loader refuses.
+    await storeUncheckedRuleSet(config as never);
     await source(51);
     const destination = service("handled");
     expect(

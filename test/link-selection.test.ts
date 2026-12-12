@@ -7,7 +7,7 @@ import {
   selectLinkDownloads,
   type LinkSelectionInput,
 } from "../src/link-selection.ts";
-import { ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
+import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 const now = Date.parse("2026-11-22T09:20:00Z");
 const day = "2026-11-22";
@@ -46,7 +46,7 @@ function input(text = bodyText, subject: string | null = "Synthetic receipt"): L
 }
 
 async function configure(override: Record<string, unknown> = {}) {
-  await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, JSON.stringify({ ...config, ...override }));
+  await storePolicy({ ...config, ...override });
 }
 
 const modelReply = (value: unknown) =>
@@ -105,7 +105,7 @@ function userData(body: ModelRequestBody) {
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
+  await clearRoutingConfiguration();
   await env.MAIL_CATALOG.prepare("DELETE FROM routing_model_budget").run();
 });
 afterEach(() => {
@@ -451,9 +451,8 @@ describe("link selection", () => {
     expect(await run()).toEqual({ ok: false, code: "selection_disabled" });
     await configure({ linkSelection: { enabled: false } });
     expect(await run()).toEqual({ ok: false, code: "selection_disabled" });
-    await configure({ linkSelection: { enabled: true, extra: true } });
-    expect(await run()).toEqual({ ok: false, code: "invalid_config" });
-    await env.MAIL_ARCHIVE.put(ROUTING_POLICY_KEY, "{");
+    // A stored policy that the validator refuses.
+    await configure({ linkSelection: { enabled: true }, model: "other-synthetic-model" });
     expect(await run()).toEqual({ ok: false, code: "invalid_config" });
     await configure();
     expect(await run(env)).toEqual({ ok: false, code: "model_not_configured" });
