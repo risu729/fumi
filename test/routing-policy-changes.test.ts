@@ -272,6 +272,49 @@ describe("live classifier policy changes", () => {
     ]);
   });
 
+  it("turns the spam switch on and off, keeping the old hash while off (ADR 0021 decision 5)", async () => {
+    await seed();
+    const first = (await call("get_routing_policy", {})) as {
+      policy: { allow_spam_ignore: boolean; policy_sha256: string };
+    };
+    expect(first.policy.allow_spam_ignore).toBe(false);
+    expect(
+      await rejected(
+        call("update_routing_policy", { expected_policy_id: 1, allow_spam_ignore: false }),
+      ),
+    ).toMatchObject({ code: "configuration_unchanged" });
+    const on = (await call("update_routing_policy", {
+      expected_policy_id: 1,
+      allow_spam_ignore: true,
+    })) as { policy_sha256: string };
+    expect(on.policy_sha256).not.toBe(first.policy.policy_sha256);
+    expect(JSON.parse((await loadRoutingPolicy(env))!.input.text)).toEqual({
+      ...policy,
+      allowSpamIgnore: true,
+    });
+    expect(await call("get_routing_policy", {})).toMatchObject({
+      policy: { id: 2, allow_spam_ignore: true },
+    });
+    const off = (await call("update_routing_policy", {
+      expected_policy_id: 2,
+      allow_spam_ignore: false,
+    })) as { policy_sha256: string };
+    expect(off.policy_sha256).toBe(first.policy.policy_sha256);
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT id,allow_spam_ignore FROM routing_policies ORDER BY id",
+        ).all()
+      ).results,
+    ).toEqual([
+      { id: 1, allow_spam_ignore: null },
+      { id: 2, allow_spam_ignore: 1 },
+      { id: 3, allow_spam_ignore: null },
+    ]);
+    await call("rollback_routing_policy", { expected_policy_id: 3, to_policy_id: 2 });
+    expect(await readPolicy(env.MAIL_CATALOG)).toMatchObject({ id: 4, allowSpamIgnore: true });
+  });
+
   it("replaces, keeps and rolls back sender notes with the policy (ADR 0017 item 11)", async () => {
     await seed();
     const before = (await call("get_routing_policy", {})) as {

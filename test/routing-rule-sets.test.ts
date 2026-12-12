@@ -882,6 +882,57 @@ describe("live rule set change validation", () => {
     );
   });
 
+  it("stores a rule's spam flag, reads it into the router, and refuses it off ignore", async () => {
+    await seed();
+    const spam = {
+      id: secretRule.id,
+      priority: secretRule.priority,
+      match: secretRule.match,
+      outcome: "ignore",
+      spam: true,
+    };
+    await call("propose_routing_rule", { expected_rule_set_id: 3, rule: spam });
+    expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({
+      id: "synthetic-secret",
+      spam: true,
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT spam FROM routing_rules WHERE rule_set_id=4 AND rule_id='synthetic-secret'",
+      ).first(),
+    ).toEqual({ spam: 1 });
+    const config = await loadDispatchConfiguration(env);
+    expect(
+      config?.router.evaluate({ subject: "", from: SECRET, to: "", hasAttachments: false }, "live")
+        .fallback,
+    ).toEqual({ outcome: "ignore", ruleId: "synthetic-secret", spam: true });
+    // Rules without it keep their hash: an unset flag is stored as NULL.
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT COUNT(*) AS n FROM routing_rules WHERE rule_set_id=4 AND spam IS NOT NULL",
+      ).first(),
+    ).toEqual({ n: 1 });
+    expect((await listRoutingRules(env)).rule_set.rules[0]).toMatchObject({ spam: null });
+    // Only an ignore rule marks spam.
+    const { id: _id, ...fields } = spam;
+    expect(
+      await rejected(
+        call("update_routing_rule", {
+          expected_rule_set_id: 4,
+          rule_id: "synthetic-secret",
+          rule: { ...fields, outcome: "leave" },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_category_not_allowed", path: "rule.spam" });
+    const { spam: _spam, ...plain } = fields;
+    await call("update_routing_rule", {
+      expected_rule_set_id: 4,
+      rule_id: "synthetic-secret",
+      rule: plain,
+    });
+    expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({ spam: null });
+  });
+
   it("stores a push-only rule without an outcome and refuses one without push", async () => {
     await seed();
     const pushOnly = { id: "synthetic-code", priority: 1, match: "hasCode", push: true };

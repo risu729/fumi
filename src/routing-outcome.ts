@@ -11,15 +11,22 @@ export const ROUTING_OUTCOMES = ["notify", "leave", "ignore", "unknown"] as cons
 
 /** The evidence code prefix of a classifier `ignore` a sender note allowed (item 12). */
 export const NOTE_IGNORE_PREFIX = "model_note_";
+/** The evidence code of the classifier's spam answer, left or closed (ADR 0021). */
+export const SPAM_EVIDENCE = "model_spam";
 /**
  * A classifier answer by its ADR 0017 name. Answers saved before it say `review` for
  * `notify` and `hold` for `unknown`; their `ignore`, which always carried
  * `policy_exclusion`, means `leave`, as no sender note allowed closing then. Only an
- * `ignore` whose evidence code names a sender note's reason is `ignore`.
+ * `ignore` whose evidence code names a sender note's reason, or spam (ADR 0021), is
+ * `ignore`.
  */
 export function classifierOutcome(outcome: string, evidenceCode: string): RoutingOutcome {
   if (outcome === "review" || outcome === "notify") return "notify";
-  if (outcome === "ignore" && evidenceCode.startsWith(NOTE_IGNORE_PREFIX)) return "ignore";
+  if (
+    outcome === "ignore" &&
+    (evidenceCode.startsWith(NOTE_IGNORE_PREFIX) || evidenceCode === SPAM_EVIDENCE)
+  )
+    return "ignore";
   if (outcome === "ignore" || outcome === "leave") return "leave";
   return "unknown";
 }

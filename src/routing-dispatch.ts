@@ -1,4 +1,4 @@
-import { NOTE_IGNORE_PREFIX, type RoutingOutcome } from "./routing-outcome.ts";
+import { NOTE_IGNORE_PREFIX, SPAM_EVIDENCE, type RoutingOutcome } from "./routing-outcome.ts";
 import {
   AuthDomainUnavailableError,
   type RoutingAuthEnvironment,
@@ -81,6 +81,8 @@ export interface RoutingFallback {
   evidenceCode: string;
   /** The sender note that let the classifier `ignore` the mail (ADR 0017 item 12). */
   senderNote?: string | undefined;
+  /** A spam rule or the classifier's spam answer decided (ADR 0021 decision 4). */
+  spam?: true | undefined;
 }
 export interface RoutingDispatchRuntime {
   resolveFallback?(
@@ -325,6 +327,7 @@ const fallbackSchema = v.strictObject({
   urgent: v.boolean(),
   evidenceCode: v.pipe(v.string(), v.regex(reasonPattern)),
   senderNote: v.optional(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/))),
+  spam: v.optional(v.literal(true)),
 });
 const gateSchema = v.strictObject({
   outcome: v.picklist(["allow", "ignore", "hold"]),
@@ -658,10 +661,18 @@ async function job(
   closeAs: string | null = null,
   // The state's note: the sender note that allowed the classifier's ignore.
   closeNote: string | null = null,
+  // The spam flag (ADR 0021 decision 4): true or false for a decision, null while there
+  // is none (undecided), "keep" to leave the stored flag. By default a decision, an
+  // outcome or an owner that handled the mail, is not spam.
+  spam: boolean | null | "keep" = (outcome !== null && outcome !== "unknown") ||
+  closeAs?.startsWith("owner:") === true
+    ? false
+    : null,
 ) {
   const update = db
     .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
-    failure_code=?,rule_id=?,outcome=?,next_attempt_at=?,updated_at=? WHERE raw_key=? AND lease_token=?`)
+    failure_code=?,rule_id=?,outcome=?,spam=CASE WHEN ? THEN spam ELSE ? END,next_attempt_at=?,updated_at=?
+    WHERE raw_key=? AND lease_token=?`)
     .bind(
       item.rawSha256,
       item.extractionUpdatedAt,
@@ -670,6 +681,8 @@ async function job(
       reason,
       ruleId,
       outcome,
+      spam === "keep" ? 1 : 0,
+      spam === "keep" || spam === null ? null : spam ? 1 : 0,
       now + 30_000,
       now,
       item.rawKey,
@@ -1895,12 +1908,13 @@ async function routeOne(
     throw new Error("Routing outcomes unavailable");
   const sentAction = sentRows.results[0] as { payload_json: string } | undefined;
   const actionSent = !!sentAction;
+  const sentEvidence = sentAction
+    ? (JSON.parse(sentAction.payload_json) as { classification?: { evidenceCode?: string } })
+        .classification?.evidenceCode
+    : undefined;
   // An owner failure notification that was sent keeps retrying as one, like the failure
   // notification of ADR 0007, whatever the owner lanes say now.
-  const failureSent =
-    !!sentAction &&
-    (JSON.parse(sentAction.payload_json) as { classification?: { evidenceCode?: string } })
-      .classification?.evidenceCode === OWNER_FAILURE_RESOLUTION.evidenceCode;
+  const failureSent = sentEvidence === OWNER_FAILURE_RESOLUTION.evidenceCode;
   const prior = priorRows.results[0] as { state: string; lane: string } | undefined;
   // An owner that failed is notified once, Kogane included (owner, 2026-12-11 04:38 UTC,
   // ADR 0014); before that, its rejection, exhaustion and unknown results held the source.
@@ -1926,6 +1940,11 @@ async function routeOne(
           : "unknown",
       // An owner whose handled answer came after the attempt (a receipt or a lookup).
       prior.state === "handled" && prior.lane.startsWith("owner:") ? prior.lane : null,
+      null,
+      // A sent notification is spam only as the classifier's urgent spam answer (a spam
+      // rule never notifies); an action lane not sent yet keeps the flag its decision
+      // wrote; otherwise the default: an owner's decision, or none yet.
+      actionSent ? sentEvidence === SPAM_EVIDENCE : prior.lane === "action" ? "keep" : undefined,
     );
     return;
   }
@@ -2187,6 +2206,7 @@ async function routeOne(
             category: null,
             urgent: false,
             evidenceCode: "static_rule",
+            ...(decision.fallback.spam === true ? { spam: true as const } : {}),
           };
     if (decision.fallback.outcome === "unresolved" && runtime.resolveFallback)
       resolution = v.parse(
@@ -2207,16 +2227,23 @@ async function routeOne(
       ruleId,
       resolution.outcome,
       // An ignore rule closes the mail, and so does a classifier ignore a sender note
-      // allowed; an ignore fallback closes nothing (ADR 0017 items 7 and 12).
+      // allowed or a spam answer the switch allowed; an ignore fallback closes nothing
+      // (ADR 0017 items 7 and 12, ADR 0021 decision 5).
       resolution.outcome !== "ignore"
         ? null
         : ruleId !== null && resolution.evidenceCode === "static_rule"
           ? `rule:${ruleId}`
-          : resolution.senderNote !== undefined &&
-              resolution.evidenceCode.startsWith(NOTE_IGNORE_PREFIX)
+          : (resolution.senderNote !== undefined &&
+                resolution.evidenceCode.startsWith(NOTE_IGNORE_PREFIX)) ||
+              (resolution.spam === true && resolution.evidenceCode === SPAM_EVIDENCE)
             ? "model"
             : null,
-      resolution.senderNote === undefined ? null : `sender note ${resolution.senderNote}`,
+      resolution.senderNote !== undefined
+        ? `sender note ${resolution.senderNote}`
+        : resolution.spam === true && resolution.evidenceCode === SPAM_EVIDENCE
+          ? "spam"
+          : null,
+      resolution.outcome === "unknown" ? null : resolution.spam === true,
     );
     return;
   }
@@ -2257,6 +2284,9 @@ async function routeOne(
       token,
       null,
       "leave",
+      null,
+      null,
+      resolution.spam === true,
     );
     return;
   }
@@ -2274,6 +2304,10 @@ async function routeOne(
     token,
     null,
     "notify",
+    null,
+    null,
+    // Urgent spam is notified, flagged (ADR 0021 decision 5).
+    resolution.spam === true,
   );
 }
 
@@ -2490,7 +2524,7 @@ export async function repairRoutingDispatch(
           VALUES(?,?,?,?,'held','invalid_source','unknown',?,?) ON CONFLICT(raw_key) DO UPDATE SET
           source_sha256=excluded.source_sha256,extraction_updated_at=excluded.extraction_updated_at,
           revision=excluded.revision,state='held',failure_code='invalid_source',rule_id=NULL,outcome='unknown',
-          next_attempt_at=excluded.next_attempt_at,updated_at=excluded.updated_at
+          spam=NULL,next_attempt_at=excluded.next_attempt_at,updated_at=excluded.updated_at
           WHERE routing_dispatch_jobs.lease_until<=?`)
         .bind(
           row.raw_key,

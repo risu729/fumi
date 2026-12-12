@@ -174,6 +174,7 @@ function publicRuleSet(set: RuleSet) {
       urgent: rule.urgent ?? null,
       label: rule.label ?? null,
       push: rule.push ?? null,
+      spam: rule.spam ?? null,
       // null when the rule existed before the rule sets moved to D1 (ADR 0020).
       added_at: iso(times.get(rule.id)?.addedAt ?? null),
       changed_at: iso(times.get(rule.id)?.changedAt ?? null),

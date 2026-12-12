@@ -1,8 +1,10 @@
 # ADR 0021: Flag spam, close it, and give rules and the classifier the signals
 
-Status: accepted by the owner on 2026-12-12 (the request below). Decisions 1 to 3's
-signals (`recipient`, `dmarc`, `spamScore`, `fumiChecks`) are implemented; the spam
-flag, reason code, switch and image hold (decisions 2 to 6's `spam`) are not yet.
+Status: accepted by the owner on 2026-12-12 (the request below). Implemented: the
+signals (decisions 1 to 3), the rule's `spam: true`, the reason code `spam`, the stored
+flag `routing_dispatch_jobs.spam` and the switch `allowSpamIgnore` (decisions 2 to 5).
+Not yet: showing the flag (decision 4's `routing_outcome.spam`, web line and
+`is:spam`), the image hold (decision 6) and the batch check (decision 7).
 Amends [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md) (a new reason code
 and a flag on the routing decision) and
 [ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) (decision 5's spam boolean is

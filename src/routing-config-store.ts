@@ -22,6 +22,8 @@ export interface StoredRule {
   urgent?: boolean;
   label?: string;
   push?: boolean;
+  /** An `ignore` rule that marks its mail as spam (ADR 0021, migration 0054). */
+  spam?: boolean;
   /** Milliseconds; null when unknown (rules that existed before the import). */
   addedAt: number | null;
   changedAt: number | null;
@@ -93,6 +95,8 @@ interface RuleRow {
   label: string | null;
   /** Migration 0047; absent (undefined) before it is applied. */
   push?: number | null;
+  /** Migration 0054; absent (undefined) before it is applied. */
+  spam?: number | null;
   added_at: number | null;
   changed_at: number | null;
 }
@@ -187,6 +191,7 @@ export async function readRuleSet(
       ...(rule.urgent !== null ? { urgent: rule.urgent === 1 } : {}),
       ...(rule.label !== null ? { label: rule.label } : {}),
       ...(rule.push !== null && rule.push !== undefined ? { push: rule.push === 1 } : {}),
+      ...(rule.spam !== null && rule.spam !== undefined ? { spam: rule.spam === 1 } : {}),
       addedAt: rule.added_at,
       changedAt: rule.changed_at,
     })),
@@ -245,6 +250,7 @@ export function artifactJson(set: StoredRuleSet): string {
       ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
       ...(rule.label !== undefined ? { label: rule.label } : {}),
       ...(rule.push !== undefined ? { push: rule.push } : {}),
+      ...(rule.spam !== undefined ? { spam: rule.spam } : {}),
     })),
     fallback: set.fallback,
   });
@@ -303,6 +309,7 @@ export function ruleSetFromArtifact(
       ...(rule.urgent !== undefined ? { urgent: rule.urgent } : {}),
       ...(rule.label !== undefined ? { label: rule.label } : {}),
       ...(rule.push !== undefined ? { push: rule.push } : {}),
+      ...(rule.spam !== undefined ? { spam: rule.spam } : {}),
       addedAt: times.get(rule.id)?.addedAt ?? null,
       changedAt: times.get(rule.id)?.changedAt ?? null,
     })),
@@ -376,7 +383,7 @@ export function ruleSetStatements(
     ...set.rules.map((rule) =>
       database
         .prepare(`INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,
-        push,added_at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+        push,spam,added_at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(
           set.id,
           rule.id,
@@ -387,6 +394,7 @@ export function ruleSetStatements(
           rule.urgent === undefined ? null : rule.urgent ? 1 : 0,
           rule.label ?? null,
           rule.push === undefined ? null : rule.push ? 1 : 0,
+          rule.spam === undefined ? null : rule.spam ? 1 : 0,
           rule.addedAt,
           rule.changedAt,
         ),
@@ -422,6 +430,8 @@ export interface StoredPolicy {
   minimumConfidence: number;
   maxCallsPerDay: number;
   allowModelIgnore: boolean;
+  /** The switch for the classifier's spam `ignore` (ADR 0021 decision 5, migration 0054). */
+  allowSpamIgnore: boolean;
   linkSelectionEnabled: boolean | null;
   /** In order; empty for a policy without notes (migration 0052). */
   senderNotes: SenderNote[];
@@ -455,6 +465,8 @@ interface PolicyRow {
   minimum_confidence: number;
   max_calls_per_day: number;
   allow_model_ignore: number;
+  /** Migration 0054: NULL (or absent before it) is off. */
+  allow_spam_ignore?: number | null;
   link_selection_enabled: number | null;
 }
 
@@ -491,6 +503,7 @@ export async function readPolicy(database: D1Database, id?: number): Promise<Sto
     minimumConfidence: row.minimum_confidence,
     maxCallsPerDay: row.max_calls_per_day,
     allowModelIgnore: row.allow_model_ignore === 1,
+    allowSpamIgnore: row.allow_spam_ignore === 1,
     linkSelectionEnabled:
       row.link_selection_enabled === null ? null : row.link_selection_enabled === 1,
     senderNotes: notes.results.map((note) => ({
@@ -539,6 +552,8 @@ export function policyJson(policy: StoredPolicy): string {
     maxCallsPerDay: policy.maxCallsPerDay,
     minimumConfidence: policy.minimumConfidence,
     allowModelIgnore: policy.allowModelIgnore,
+    // Left out while off, so a policy from before the switch keeps its hash.
+    ...(policy.allowSpamIgnore ? { allowSpamIgnore: true } : {}),
     ...(policy.linkSelectionEnabled === null
       ? {}
       : { linkSelection: { enabled: policy.linkSelectionEnabled } }),
@@ -567,8 +582,9 @@ export function policyStatements(
   return [
     database
       .prepare(`INSERT INTO routing_policies(id,created_at,created_by,operation,rolled_back_to,enabled,provider,
-    model,instructions,minimum_confidence,max_calls_per_day,allow_model_ignore,link_selection_enabled)
-    VALUES(?,CASE WHEN (SELECT max(id) FROM routing_policies) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?)`)
+    model,instructions,minimum_confidence,max_calls_per_day,allow_model_ignore,allow_spam_ignore,
+    link_selection_enabled)
+    VALUES(?,CASE WHEN (SELECT max(id) FROM routing_policies) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(
         policy.id,
         after,
@@ -583,6 +599,8 @@ export function policyStatements(
         policy.minimumConfidence,
         policy.maxCallsPerDay,
         policy.allowModelIgnore ? 1 : 0,
+        // NULL while off, as a policy written before the switch.
+        policy.allowSpamIgnore ? 1 : null,
         policy.linkSelectionEnabled === null ? null : policy.linkSelectionEnabled ? 1 : 0,
       ),
     ...policy.senderNotes.flatMap((note, position) => [

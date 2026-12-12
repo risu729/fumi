@@ -271,6 +271,44 @@ describe("bounded shadow CEL routing in workerd", () => {
     expect(isValidRoutingRuleMatch("hasCode")).toBe(false);
     expect(isValidRoutingRuleMatch("hasCode && !hasSignInLink", true)).toBe(true);
   });
+  it("marks spam only by an ignore rule (ADR 0021 decisions 2 and 4)", async () => {
+    const router = await compileShadowRouter(
+      JSON.stringify({
+        ...baseConfig,
+        rules: [
+          {
+            id: "service-spam",
+            priority: 1,
+            match: 'recipient == "service@example.test" && dmarc != "pass"',
+            outcome: "ignore",
+            spam: true,
+          },
+          { id: "plain-ignore", priority: 2, match: 'subject == "noise"', outcome: "ignore" },
+        ],
+      }),
+      [],
+    );
+    expect(
+      router.evaluate({ ...mail, recipient: "service@example.test" }, "live").fallback,
+    ).toEqual({ outcome: "ignore", ruleId: "service-spam", spam: true });
+    expect(router.evaluate({ ...mail, subject: "noise" }, "live").fallback).toEqual({
+      outcome: "ignore",
+      ruleId: "plain-ignore",
+    });
+    const refused = [
+      [{ id: "s", priority: 1, match: "hasAttachments", outcome: "leave", spam: true }],
+      [{ id: "s", priority: 1, match: "hasAttachments", outcome: "notify", spam: true }],
+      [{ id: "s", priority: 1, match: "hasAttachments", outcome: "unresolved", spam: true }],
+      [{ id: "s", priority: 1, match: "hasCode", push: true, spam: true }],
+    ];
+    await Promise.all(
+      refused.map((rules) =>
+        expect(
+          compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []),
+        ).rejects.toBeInstanceOf(RoutingConfigError),
+      ),
+    );
+  });
   it("reads a legacy review rule as notify and supports explicit generic categories and urgency", async () => {
     const legacy = await compileShadowRouter(JSON.stringify(baseConfig), []);
     expect(legacy.evaluate(mail, "live").fallback).toEqual({

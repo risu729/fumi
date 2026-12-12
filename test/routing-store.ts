@@ -97,6 +97,7 @@ export async function storePolicy(
     minimumConfidence: config["minimumConfidence"] as number,
     maxCallsPerDay: config["maxCallsPerDay"] as number,
     allowModelIgnore: config["allowModelIgnore"] as boolean,
+    allowSpamIgnore: config["allowSpamIgnore"] === true,
     linkSelectionEnabled: linkSelection ? linkSelection.enabled : null,
     senderNotes: (config["senderNotes"] as StoredPolicy["senderNotes"] | undefined) ?? [],
   };

@@ -168,7 +168,7 @@ Each source ends in one of four outcomes
 | --- | --- | --- |
 | `notify` | `waiting`, then `complete` or `dead` | a `notify` rule, the classifier, a [failure](#failed-mime-processing) or an [owner failure](#owner-failures) starts the notification |
 | `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` no sender note allowed), the [cutoff](#notification-cutoff), the notification gate, or an owner result that asked to suppress the notification |
-| `ignore` | `ignored` | an `ignore` rule or fallback, or a classifier `ignore` that a matched `authDomain` [sender note](routing-policy.md#sender-notes) allowed (`model_note_<reason>`) |
+| `ignore` | `ignored` | an `ignore` rule or fallback, a classifier `ignore` that a matched `authDomain` [sender note](routing-policy.md#sender-notes) allowed (`model_note_<reason>`), or a classifier spam answer that `allowSpamIgnore` allowed (`model_spam`) |
 | `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, no destination, a source not readable yet |
 
 A job whose notification is already out keeps `notify` when a later pass finds that lane
@@ -180,6 +180,15 @@ state and code (`ignored` by `static_rule` → `ignore`, any other `ignored` →
 `unresolved`; a stored rule or fallback still named `review` reads as `notify`. The
 notification payload still says `classification.outcome: "review"`, so a payload built
 earlier keeps its bytes on retry.
+
+`routing_dispatch_jobs.spam` (migration 0054,
+[ADR 0021](adr/0021-flag-and-close-spam.md) decision 4) flags the decision: 1 when a
+rule with `spam: true` decided or the classifier answered reason code `spam` (whatever
+outcome that gave: `ignore`, `leave`, or `notify` for an urgent answer), 0 for any other
+decision, an owner's included, and NULL while the outcome is `unknown` and for jobs
+decided before the column. A later pass that finds the notification already out
+(`prior_routing_outcome`) keeps the flag it was sent with. A Worker older than the
+column leaves it as it is.
 
 `leave` and `ignore` look the same to dispatch; they differ in the
 [mail state](mail-state.md#routing-closes-mail). An `ignore` rule writes `done` with
@@ -269,7 +278,7 @@ than one column, unlike the ADR's sketch.
   `offerFields` in order.
 - `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
   `outcome` (NULL for a push-only rule, migration 0050), `category`, `urgent`, `label`,
-  `push` (migration 0047), `added_at`, `changed_at`), and
+  `push` (migration 0047), `spam` (migration 0054), `added_at`, `changed_at`), and
   `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`, `ref`,
   `priority`, `enabled`, `manifest_json`).
 - The tables check structure only. The decision-relevant values (outcomes, fallback,
@@ -305,8 +314,8 @@ change is a new rule set whose principal and time are kept.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`; left out for a push-only rule), optional `category`, `urgent`, `label` and `push` |
-| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label` and `push` of `rule_id`; omitted `category`, `urgent`, `label` and `push` are removed; an omitted `outcome` makes it push-only |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`; left out for a push-only rule), optional `category`, `urgent`, `label`, `push` and `spam` |
+| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label`, `push` and `spam` of `rule_id`; omitted `category`, `urgent`, `label`, `push` and `spam` are removed; an omitted `outcome` makes it push-only |
 | `retire_routing_rule` | Remove `rule_id` |
 | `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, destination, cutoff, `enabled` and generation stay |
 | `update_routing_settings` | Change `enabled`, `fallback` (one of the rule outcomes) or `notify_received_after`; omitted fields stay |
@@ -369,6 +378,14 @@ change is a new rule set whose principal and time are kept.
   than this field reads that rule set with another hash (dispatch reports `stale`) and
   drops `push` from any rule set it writes: roll the Worker back no further than this
   change while such a rule exists, or remove `push` first.
+- **Spam.** A rule's optional `spam: true` marks the mail it decides as spam
+  ([ADR 0021](adr/0021-flag-and-close-spam.md) decisions 2 and 4): the job's `spam` flag
+  (see [Outcomes](#outcomes)), stored with the decision. Only
+  an `ignore` rule may set it (`rule_category_not_allowed`, path `rule.spam`), so it
+  closes the mail as any `ignore` rule does. An unset or false `spam` is stored as NULL
+  and left out of the rule, so other rules keep their configuration hash; a Worker older
+  than migration 0054 drops it from any rule set it writes and reads that set with
+  another hash, so remove `spam` before rolling back past it.
 - **Push-only rules.** A rule without `outcome` and with `push: true` decides nothing:
   the first matching rule with an outcome decides, or the fallback. It pushes the new
   mail it matches unless `ignore` decided it, from a rule without `push` or the fallback
@@ -387,7 +404,7 @@ change is a new rule set whose principal and time are kept.
 | Code | Meaning |
 | --- | --- |
 | `invalid_arguments` | The input does not match the tool schema, or `notify_received_after` is not a real date |
-| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset (or names `hasCode` or `hasSignInLink` in a rule with an outcome); `category` or `urgent` on a rule that is not `notify` |
+| `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset (or names `hasCode` or `hasSignInLink` in a rule with an outcome); `category` or `urgent` on a rule that is not `notify`, or `spam` on one that is not `ignore` |
 | `rule_outcome_required` | A rule without `outcome` that does not set `push: true` |
 | `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 32 rules already |
 | `rule_set_not_found`, `configuration_unchanged` | Unknown `to_rule_set_id`; a rollback or settings change with no effect |
