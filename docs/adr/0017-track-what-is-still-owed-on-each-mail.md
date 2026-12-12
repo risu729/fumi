@@ -276,7 +276,7 @@ Date: 2026-12-12
   evaluate with an empty value. Rule usage counts mail whose domain routing has not
   read as `auth_domain_unread`.
 - Implementation of items 11 and 12 (agent): sender notes are rows of
-  `routing_sender_notes` and `routing_sender_note_ignores` (migration 0050) written with
+  `routing_sender_notes` and `routing_sender_note_ignores` (migration 0052) written with
   each policy, edited with `update_routing_policy`'s `sender_notes` (the whole list). A
   note matches by `authDomain`, `from` or `to`, exact and lowercase; only an
   `authDomain` note may list reason codes, and a call's output schema offers only the

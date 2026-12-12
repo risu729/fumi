@@ -423,7 +423,7 @@ export interface StoredPolicy {
   maxCallsPerDay: number;
   allowModelIgnore: boolean;
   linkSelectionEnabled: boolean | null;
-  /** In order; empty for a policy without notes (migration 0050). */
+  /** In order; empty for a policy without notes (migration 0052). */
   senderNotes: SenderNote[];
 }
 /** A sender note (ADR 0017 items 11 and 12): text the classifier reads only for mail

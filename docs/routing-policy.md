@@ -26,7 +26,7 @@ fields above as columns (`enabled`, `provider`, `model`, `instructions`,
 `minimum_confidence`, `max_calls_per_day`, `allow_model_ignore`,
 `link_selection_enabled`) plus `id`, `created_at`, `created_by`, `operation` (`import`,
 `update` or `rollback`) and `rolled_back_to`; its sender notes are rows of
-`routing_sender_notes` and `routing_sender_note_ignores` (migration 0050) keyed by the
+`routing_sender_notes` and `routing_sender_note_ignores` (migration 0052) keyed by the
 policy id. fumi turns the rows back into the object above, so the cache key is a hash
 over those columns: the import itself started a new key once. A policy without notes
 leaves `senderNotes` out and keeps the hash it had before notes existed.
