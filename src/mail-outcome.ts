@@ -2,7 +2,7 @@
 // tool say it (docs/web-client.md, "Outcome"): one summary of the dispatch's record,
 // safe for `mail:read` because it holds no match expression.
 import type { RoutingRecord } from "./mail-read.ts";
-import { jobOutcome } from "./routing-outcome.ts";
+import { jobOutcome, NOTE_IGNORE_PREFIX } from "./routing-outcome.ts";
 import type { MailOutcome } from "./web-context.ts";
 
 // Codes and IDs are fumi's own symbols, but the category and the evidence code pass
@@ -15,6 +15,8 @@ function decidedBy(
   ruleId: string | null,
 ): Pick<MailOutcome, "by" | "rule" | "reason"> {
   if (code === "static_rule") return { by: "rule", rule: symbol(ruleId), reason: null };
+  if (code?.startsWith(NOTE_IGNORE_PREFIX))
+    return { by: "model", rule: null, reason: symbol(code.slice(NOTE_IGNORE_PREFIX.length)) };
   if (code?.startsWith("model_"))
     return { by: "model", rule: null, reason: symbol(code.slice("model_".length)) };
   return { by: null, rule: null, reason: symbol(code) };

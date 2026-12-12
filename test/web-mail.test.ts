@@ -345,6 +345,12 @@ describe("web mail list", () => {
         // A classifier's ignore from before ADR 0017 closed nothing: it reads as left.
         { ...none, result: "left", by: "model", reason: "policy_exclusion" },
       ],
+      // A classifier ignore a sender note allowed names the note's reason (ADR 0017 item 12).
+      [
+        "ignored-model",
+        { state: "ignored", failureCode: "model_note_no_value_notice", outcome: "ignore" },
+        { ...none, result: "ignored", by: "model", reason: "no_value_notice" },
+      ],
       [
         "ignored-rule",
         { state: "ignored", failureCode: "static_rule", ruleId: "synthetic-drop" },

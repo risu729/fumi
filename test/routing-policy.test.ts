@@ -128,6 +128,7 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions"),
     env.MAIL_CATALOG.prepare("DELETE FROM archive_sources"),
     env.MAIL_CATALOG.prepare("DELETE FROM sms_messages"),
+    env.MAIL_CATALOG.prepare("DELETE FROM routing_auth_domains"),
   ]);
 });
 /** A stored SMS (ADR 0010), as the dispatcher hands it to the classifier. */
@@ -532,8 +533,8 @@ describe("bounded private routing policy in workerd", () => {
         output({ ...review, reasonCode: "uncertain" }),
         { outcome: "leave", evidenceCode: "model_uncertain" },
       ],
-      // Item 12: the classifier closes nothing until a sender note allows it, whatever
-      // allowModelIgnore says.
+      // Item 12: without a sender note that allows it, the classifier closes nothing,
+      // whatever allowModelIgnore says.
       [output(ignore), { outcome: "leave", evidenceCode: "model_policy_exclusion" }],
       [
         output({ ...ignore, confidence: 0.2 }),
@@ -550,7 +551,7 @@ describe("bounded private routing policy in workerd", () => {
         { outcome: "notify", category: "action", urgent: true },
       ],
     ] as const;
-    // allowModelIgnore has no effect either way: an ignore stays leave without it.
+    // Without a matching note, an ignore stays leave with the switch off too.
     await configure({ allowModelIgnore: false, maxCallsPerDay: 10 });
     expect(
       await resolveRoutingPolicy(modelEnv(), await source("ignore-not-allowed"), {
@@ -569,6 +570,190 @@ describe("bounded private routing policy in workerd", () => {
       });
       expect(result).toMatchObject(cases[index]![1]);
     }
+  });
+  it("sends only matched sender notes and closes only for a code an authDomain note allows (ADR 0017 items 11 and 12)", async () => {
+    const notes = [
+      {
+        id: "synthetic-news",
+        field: "authDomain",
+        value: "news.example",
+        text: 'Synthetic News: ignore a promotion (reasonCode "no_value_notice").',
+        ignore: ["no_value_notice"],
+      },
+      {
+        id: "synthetic-from",
+        field: "from",
+        value: "sender@example.invalid",
+        text: "Synthetic sender note matched by From.",
+        ignore: [],
+      },
+      {
+        id: "synthetic-to",
+        field: "to",
+        value: "recipient@example.invalid",
+        text: "Synthetic recipient note matched by To.",
+        ignore: [],
+      },
+      {
+        id: "synthetic-other",
+        field: "authDomain",
+        value: "other.example",
+        text: "Synthetic Other: ignore anything.",
+        ignore: ["other_code"],
+      },
+    ];
+    await configure({ maxCallsPerDay: 20, senderNotes: notes });
+    const ignore = {
+      outcome: "ignore",
+      category: null,
+      urgent: false,
+      confidence: 0.99,
+      reasonCode: "no_value_notice",
+    };
+    // Routing already read this original's authenticated domain (migration 0049).
+    const authenticated = async (id: string, domain = "news.example") => {
+      const input = await source(id);
+      await env.MAIL_CATALOG.prepare(
+        "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,checked_at) VALUES (?,?,?,?)",
+      )
+        .bind(input.rawKey, input.rawSha256, domain, now)
+        .run();
+      return input;
+    };
+    const run = (input: PolicySource, reply: unknown) => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(output(reply));
+      return {
+        fetcher,
+        result: resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => now }),
+      };
+    };
+    const allowedInput = await authenticated("note-allowed");
+    const allowed = run(allowedInput, ignore);
+    expect(await allowed.result).toEqual({
+      outcome: "ignore",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_note_no_value_notice",
+      senderNote: "synthetic-news",
+    });
+    const request = JSON.parse(String(allowed.fetcher.mock.calls[0]![1]?.body));
+    // The matched notes follow the instructions, in policy order; no other sender's note.
+    expect(request.system).toContain(
+      `${config.instructions}\n\nSender notes for this email:\n${notes[0]!.text}\n${notes[1]!.text}\n${notes[2]!.text}`,
+    );
+    expect(request.system).not.toContain("Synthetic Other");
+    expect(request.messages[0].content).not.toContain("Synthetic News");
+    expect(request.output_config.format.schema.properties.reasonCode.enum).toEqual([
+      "action_required",
+      "valuable_notice",
+      "policy_exclusion",
+      "security_alert",
+      "uncertain",
+      "no_value_notice",
+    ]);
+    // A stored note ignore reads back as ignore, without another call.
+    expect(
+      await resolveRoutingPolicy(modelEnv(), allowedInput, {
+        fetch: allowed.fetcher,
+        now: () => now,
+      }),
+    ).toMatchObject({ outcome: "ignore", senderNote: "synthetic-news" });
+    expect(allowed.fetcher).toHaveBeenCalledTimes(1);
+    // An ignore for a code no matched note allows leaves the mail.
+    expect(
+      await run(await authenticated("note-other-code"), {
+        ...ignore,
+        reasonCode: "policy_exclusion",
+      }).result,
+    ).toEqual({
+      outcome: "leave",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_policy_exclusion",
+    });
+    // A code from a note that did not match is outside this call's schema.
+    expect(
+      await run(await authenticated("note-unmatched-code"), { ...ignore, reasonCode: "other_code" })
+        .result,
+    ).toMatchObject({ outcome: "unknown", evidenceCode: "model_invalid_or_unavailable" });
+    // Low confidence, a security alert and an urgent review still win over a note.
+    expect(
+      await run(await authenticated("note-unsure"), { ...ignore, confidence: 0.2 }).result,
+    ).toMatchObject({ outcome: "leave", evidenceCode: "model_uncertain" });
+    expect(
+      await run(await authenticated("note-security"), { ...ignore, reasonCode: "security_alert" })
+        .result,
+    ).toMatchObject({ outcome: "notify", urgent: true });
+    // A mail whose From is the noted domain but is not authenticated as it: no code.
+    const forged = run(await authenticated("note-forged", ""), ignore);
+    expect(await forged.result).toMatchObject({
+      outcome: "unknown",
+      evidenceCode: "model_invalid_or_unavailable",
+    });
+    const forgedRequest = JSON.parse(String(forged.fetcher.mock.calls[0]![1]?.body));
+    expect(forgedRequest.system).not.toContain("Synthetic News");
+    expect(forgedRequest.system).toContain(notes[1]!.text);
+    expect(forgedRequest.output_config.format.schema.properties.reasonCode.enum).not.toContain(
+      "no_value_notice",
+    );
+    // The switch off: a note-allowed ignore leaves the mail too (evaluation, item 12).
+    await configure({ maxCallsPerDay: 20, senderNotes: notes, allowModelIgnore: false });
+    expect(await run(await authenticated("note-switch-off"), ignore).result).toEqual({
+      outcome: "leave",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_no_value_notice",
+    });
+    // An original whose domain cannot be read is held, not classified without it.
+    const unreadable = await source("note-unreadable");
+    const never = vi.fn<typeof fetch>();
+    expect(
+      await resolveRoutingPolicy(modelEnv(), unreadable, { fetch: never, now: () => now }),
+    ).toMatchObject({ outcome: "unknown", evidenceCode: "auth_domain_unavailable" });
+    expect(never).not.toHaveBeenCalled();
+  });
+  it("never lets a sender note close an SMS: it is matched by number only", async () => {
+    await configure({
+      senderNotes: [
+        {
+          id: "synthetic-number",
+          field: "from",
+          value: "+81000000009",
+          text: "Synthetic SMS sender note.",
+          ignore: [],
+        },
+        {
+          id: "synthetic-domain",
+          field: "authDomain",
+          value: "news.example",
+          text: "Synthetic domain note.",
+          ignore: ["no_value_notice"],
+        },
+      ],
+    });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      output({
+        outcome: "ignore",
+        category: null,
+        urgent: false,
+        confidence: 0.99,
+        reasonCode: "policy_exclusion",
+      }),
+    );
+    expect(
+      await resolveRoutingPolicy(modelEnv(), await smsSource("Synthetic offer."), {
+        fetch: fetcher,
+        now: () => now,
+      }),
+    ).toMatchObject({ outcome: "leave", evidenceCode: "model_policy_exclusion" });
+    const request = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
+    expect(request.system).toContain("Sender notes for this SMS:\nSynthetic SMS sender note.");
+    expect(request.system).not.toContain("Synthetic domain note.");
+    expect(request.output_config.format.schema.properties.reasonCode.enum).toHaveLength(5);
+    // No original was read for an SMS.
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT count(*) AS n FROM routing_auth_domains").first("n"),
+    ).toBe(0);
   });
   it("forces urgent notify for security alerts regardless of model category or confidence", async () => {
     await configure();

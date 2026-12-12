@@ -206,16 +206,19 @@ export async function listRoutingRules(env: RoutingRulesEnvironment, ruleSetId?:
 
 const categorySchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_-]{0,63}$/));
 const evidenceSchema = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_]{0,63}$/));
-const resolutionSchema = v.object({
-  // Answers stored before ADR 0017 say `review`, `ignore` and `hold`.
-  outcome: v.pipe(
-    v.picklist(["notify", "leave", "ignore", "unknown", "review", "hold"]),
-    v.transform((outcome) => classifierOutcome(outcome)),
-  ),
-  category: v.nullable(categorySchema),
-  urgent: v.boolean(),
-  evidenceCode: evidenceSchema,
-});
+const resolutionSchema = v.pipe(
+  v.object({
+    // Answers stored before ADR 0017 say `review`, `ignore` and `hold`.
+    outcome: v.picklist(["notify", "leave", "ignore", "unknown", "review", "hold"]),
+    category: v.nullable(categorySchema),
+    urgent: v.boolean(),
+    evidenceCode: evidenceSchema,
+  }),
+  v.transform((result) => ({
+    ...result,
+    outcome: classifierOutcome(result.outcome, result.evidenceCode),
+  })),
+);
 /** Stored rows are fumi's own output, but parsing stays closed: an unexpected
  * value is reported as unreadable rather than passed through. */
 function parsed<T extends v.GenericSchema>(schema: T, json: string | null) {

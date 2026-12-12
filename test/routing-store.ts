@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import {
-  policyStatement,
+  policyStatements,
   ruleSetFromArtifact,
   ruleSetStatements,
   type StoredPolicy,
@@ -98,14 +98,17 @@ export async function storePolicy(
     maxCallsPerDay: config["maxCallsPerDay"] as number,
     allowModelIgnore: config["allowModelIgnore"] as boolean,
     linkSelectionEnabled: linkSelection ? linkSelection.enabled : null,
+    senderNotes: (config["senderNotes"] as StoredPolicy["senderNotes"] | undefined) ?? [],
   };
-  await db.batch([policyStatement(db, policy, newest?.id ?? null)]);
+  await db.batch(policyStatements(db, policy, newest?.id ?? null));
   return policy;
 }
 
 /** Remove every stored rule set and policy. */
 export async function clearRoutingConfiguration(database: D1Database = env.MAIL_CATALOG) {
   await database.batch(
-    [...TABLES, "routing_policies"].map((table) => database.prepare(`DELETE FROM ${table}`)),
+    [...TABLES, "routing_sender_note_ignores", "routing_sender_notes", "routing_policies"].map(
+      (table) => database.prepare(`DELETE FROM ${table}`),
+    ),
   );
 }

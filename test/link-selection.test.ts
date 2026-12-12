@@ -339,7 +339,8 @@ describe("link selection", () => {
           const real = env.MAIL_CATALOG.withSession(constraint);
           return {
             prepare: (sql: string) => {
-              if (sql.includes("routing_policies")) return real.prepare(sql);
+              if (sql.includes("routing_policies") || sql.includes("routing_sender_notes"))
+                return real.prepare(sql);
               if (stage === "prepare") throw new Error("D1 statement unavailable");
               return {
                 bind: () => ({ first: () => Promise.reject(new Error("D1 query failed")) }),

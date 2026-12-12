@@ -1,18 +1,18 @@
 # Private classification and notification context
 
-Unresolved mail may use a bounded Claude classification after deterministic rules
-and exclusive owner offers. Configuration is private and opt-in: the newest row of
-D1 `routing_policies` (once the R2 object `config/routing-policy-v1.json`) selects a
-model, administrator instructions, minimum confidence, daily call cap and
-`allowModelIgnore` (accepted but without effect since
-[ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md); see below).
-`ROUTING_ANTHROPIC_API_KEY` is an optional Worker secret. Absent, disabled
-or invalid configuration holds unresolved mail without calling a provider.
+Unresolved mail may use a bounded Claude classification after deterministic rules and
+exclusive owner offers. Configuration is private and opt-in: the newest row of D1
+`routing_policies` (once the R2 object `config/routing-policy-v1.json`) selects a model,
+administrator instructions, minimum confidence, daily call cap, `allowModelIgnore` (the
+switch for the classifier's `ignore`) and [sender notes](#sender-notes)
+([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 11 and 12).
+`ROUTING_ANTHROPIC_API_KEY` is an optional Worker secret. Absent, disabled or invalid
+configuration holds unresolved mail without calling a provider.
 
 The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`, `model`,
 `instructions`, `maxCallsPerDay` (1–1000), `minimumConfidence` (0.5–1), and
-`allowModelIgnore`, plus an optional `linkSelection: { "enabled": boolean }` that
-routing ignores and that only
+`allowModelIgnore`, an optional `senderNotes` list (absent when there are none), plus an
+optional `linkSelection: { "enabled": boolean }` that routing ignores and that only
 [link selection](link-downloads.md#implemented-model-selection) reads. Link selection
 uses the same `model`, key and daily budget whatever `enabled` says; it is off unless
 `linkSelection.enabled` is `true`. Because the classification cache is keyed by the
@@ -25,9 +25,11 @@ policy lives in D1 `routing_policies`: the newest row is in force, and the R2 ob
 fields above as columns (`enabled`, `provider`, `model`, `instructions`,
 `minimum_confidence`, `max_calls_per_day`, `allow_model_ignore`,
 `link_selection_enabled`) plus `id`, `created_at`, `created_by`, `operation` (`import`,
-`update` or `rollback`) and `rolled_back_to`. fumi turns the row back into the object
-above, so the cache key is a hash over those columns: the import itself started a new
-key once.
+`update` or `rollback`) and `rolled_back_to`; its sender notes are rows of
+`routing_sender_notes` and `routing_sender_note_ignores` (migration 0050) keyed by the
+policy id. fumi turns the rows back into the object above, so the cache key is a hash
+over those columns: the import itself started a new key once. A policy without notes
+leaves `senderNotes` out and keeps the hash it had before notes existed.
 
 No account, endpoint, password or private policy belongs in the
 repository. Operators choose the model and budget before activation; the implementation
@@ -54,13 +56,55 @@ invalid classification combinations and oversized responses. The model still ans
 2. A `review` answer with `urgent: true` is `notify`, even with low confidence.
 3. Low confidence (under `minimumConfidence`) or the reason `uncertain` is `leave`
    (`model_uncertain`): the inbox sweep reads it, so it is not held for a retry.
-4. An `ignore` answer is `leave` (`model_<reason>`), whatever `allowModelIgnore` says:
-   the classifier closes nothing until sender notes allow it (ADR 0017 item 12).
+4. An `ignore` answer is `ignore` (`model_note_<reason>`), which closes the mail, only
+   when `allowModelIgnore` is on and a note matched by `authDomain` lists that reason
+   (ADR 0017 item 12). Any other `ignore` answer is `leave` (`model_<reason>`).
 5. Any other `review` answer is `notify` with its category and urgency.
 
 A refusal, an invalid answer, a provider error or a spent budget is `unknown` and is
 retried as before. A decision cached before ADR 0017 is read by its new name: `review`
-→ `notify`, `ignore` → `leave`, `hold` → `unknown`.
+→ `notify`, `ignore` → `leave`, `hold` → `unknown`. A cached `ignore` is `ignore` only
+when its code starts with `model_note_`.
+
+## Sender notes
+
+A sender note is administrator text the classifier reads only for mail it matches
+(ADR 0017 item 11), so one sender's note never applies to another and mail matching no
+note costs no extra tokens:
+
+```json
+{
+  "id": "streaming-service",
+  "field": "authDomain",
+  "value": "mail.example.com",
+  "text": "Streaming service: ignore a re-subscribe offer without a discount (reasonCode \"no_value_notice\").",
+  "ignore": ["no_value_notice"]
+}
+```
+
+- `field` is `authDomain` (the From domain Cloudflare's verdict authenticates, the
+  [rule input](routing-shadow.md#cel-implementation-and-bounds)), `from` (the From
+  address, or an SMS sender) or `to` (one To address, or the SMS line number). `value`
+  is compared lowercase and exactly; `id` is lowercase letters, digits and `-`; `text`
+  is one line of at most 500 characters. A policy has at most 64 notes with unique ids.
+- The matched notes' texts follow the instructions in the system prompt, under
+  `Sender notes for this email:` (or `SMS:`), in policy order. Mail content never enters
+  the system prompt.
+- `ignore` lists up to 8 reason codes (lowercase letters, digits and `_`, none of the
+  five built-in ones). The output schema of a call offers the built-in codes plus the
+  codes of the matched `authDomain` notes, so the model cannot answer with another
+  sender's code. Only an `authDomain` note may list codes, because From and To can be
+  forged: a crafted mail cannot close itself, and an SMS, which has no `authDomain`, is
+  never closed by the classifier (item 12).
+- The original is read for its `authDomain` only when some note matches by it, through
+  the same cache as rules (`routing_auth_domains`); an original that cannot be read
+  holds the mail as `auth_domain_unavailable`.
+- A closing `ignore` is stored in the job as outcome `ignore` with
+  `model_note_<reason>`; routing writes `done` with actor `model` and the note
+  `sender note <id>` (see [mail state](mail-state.md#routing-closes-mail)).
+- With `allowModelIgnore` off, every `ignore` answer is `leave`, so notes can be tried
+  and the answers compared before the classifier closes anything (the rules page's
+  evaluation step).
 
 Input is complete UTF-8 plain text of at most 24 KiB, verified against its stored
 SHA-256. Mail without a text/plain part uses the text of its stored HTML part instead
@@ -129,6 +173,8 @@ scopes as the rule tools (no new gate, per
   a replacement character and the stored policy would hash differently.
 - `link_selection_enabled` can be set to `true` or `false`, which changes the hash; only
   a rollback returns it to unset.
+- `sender_notes` replaces the whole list (`[]` removes every note); notes are kept by a
+  change that leaves it out, and a rollback copies the target's notes.
 - Each write logs `event: "routing_policy_change"` with the operation, principal and
   the two policy ids; the instructions are never logged.
 
