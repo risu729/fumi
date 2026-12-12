@@ -953,7 +953,14 @@ the page's own HTML.
   in its HTML. The frame is inset by 20 px on every side, as the text is, so the mail is
   no wider than the text and its lines start under the subject (owner, 2026-12-12
   03:29 UTC: "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して",
-  HTML spans the full width; limit it as the text is). In the dark colour scheme the
+  HTML spans the full width; limit it as the text is). The page never scrolls sideways
+  in the frame (owner, 2026-12-12 04:43 UTC: "html, width 100%というか、
+  横スクロールしなくてもいいようにして", fit the width so that no sideways scrolling is
+  needed; `web/mail-fit.ts`): an element the mail keeps on one line (`white-space: pre`
+  or `nowrap`) that is wider than the frame is let wrap, and a mail still wider than the
+  frame, such as a 600 px newsletter table on a phone, is scaled down to the frame's
+  width with CSS `zoom` on its root, as mail apps do. The scale is measured again
+  whenever the frame or the mail changes size. In the dark colour scheme the
   page's script recolours the frame's document as mail apps do (owner, 2026-12-11
   15:10 UTC: "htmlを先でいいか、
   でも背景の色をテーマに揃えたい", HTML first, but the background should follow the

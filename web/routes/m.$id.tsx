@@ -10,6 +10,7 @@ import { LoadFailed } from "../load-failed.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { darkenMail } from "../mail-dark.ts";
+import { fitWidth, wrapLongLines } from "../mail-fit.ts";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { SignInLinks } from "../sign-in-link.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
@@ -499,10 +500,17 @@ function MailFrame({ id }: { id: string }) {
     if (!element) return;
     let observer: ResizeObserver | undefined;
     const fit = () => {
-      const root = element.contentDocument?.documentElement;
-      const body = element.contentDocument?.body;
-      if (!root || !body) return;
-      const content = Math.max(Math.ceil(root.getBoundingClientRect().height), body.scrollHeight);
+      const document = element.contentDocument;
+      const root = document?.documentElement;
+      const body = document?.body;
+      if (!document || !root || !body) return;
+      // Scaled to the frame's width first, so the page never scrolls sideways (owner,
+      // 2026-12-12 04:43 UTC). The body's scroll height is counted unscaled.
+      const zoom = fitWidth(document);
+      const content = Math.max(
+        Math.ceil(root.getBoundingClientRect().height),
+        Math.ceil(body.scrollHeight * zoom),
+      );
       // Set on the element, not as a `style` attribute: the page's policy refuses inline
       // styles in its HTML, but not a script's.
       element.style.height = `${Math.min(FRAME_MAX, Math.max(content, 80))}px`;
@@ -517,6 +525,11 @@ function MailFrame({ id }: { id: string }) {
         if (document && drawnDark) darkenMail(document);
       } catch (error) {
         // The mail stays as written; it is still shown and fitted.
+        console.error(error);
+      }
+      try {
+        if (document) wrapLongLines(document);
+      } catch (error) {
         console.error(error);
       }
       element.setAttribute("data-ready", "");
