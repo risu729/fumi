@@ -2494,35 +2494,43 @@ export async function repairRoutingDispatch(
             .all<Row>()
         ).results
       : [];
-    // A full-pass source left out for a failure keeps the scan open for the next pass.
-    // So does a full pass whose SMS filled the limit: older SMS may be behind them.
-    uncovered =
-      failed.length + full.length > LIMIT || (window.full && sms.length >= LIMIT)
-        ? LIMIT
-        : full.length;
-    rows = [...failed, ...full].slice(0, LIMIT);
-    if (rows.length < LIMIT) {
-      const chosen = new Set(rows.map((row) => row.raw_key));
-      const due = (
-        await db
-          .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,j.next_attempt_at AS due_at FROM routing_dispatch_jobs j CROSS JOIN mail_extractions e ON e.raw_key=j.raw_key
+    const picked = new Set([...failed, ...full].map((row) => row.raw_key));
+    const due = (
+      await db
+        .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,j.next_attempt_at AS due_at FROM routing_dispatch_jobs j CROSS JOIN mail_extractions e ON e.raw_key=j.raw_key
       CROSS JOIN archive_sources s ON s.raw_key=e.raw_key
       WHERE j.state IN ('waiting','held') AND j.next_attempt_at<=? AND j.lease_until<=? AND ${DISPATCH_SOURCE_SQL}
+      ${window.full ? `AND NOT (${STALE_JOB_SQL})` : ""}
       ORDER BY j.next_attempt_at,e.raw_key LIMIT ?`)
-          .bind(now, Date.now(), LIMIT)
-          .all<Row & { due_at: number }>()
-      ).results;
-      // Due failures share the leftover slots with due extractions, oldest first, so held
-      // failures cannot take every slot from the full pass.
-      const merged = [...due, ...(await failedRows(true)), ...(await dueSmsRows())].sort(
-        (a, b) => (a.due_at ?? 0) - (b.due_at ?? 0) || (a.raw_key < b.raw_key ? -1 : 1),
-      );
-      for (const row of merged) {
-        if (rows.length >= LIMIT) break;
-        if (chosen.has(row.raw_key)) continue;
-        chosen.add(row.raw_key);
-        rows.push(row);
-      }
+        // A full pass already reads the stale jobs (an older revision's held jobs are both
+        // stale and due): leaving them out here keeps them from filling the retries.
+        .bind(now, Date.now(), ...(window.full ? [config.artifact.revision] : []), LIMIT)
+        .all<Row & { due_at: number }>()
+    ).results;
+    // Due failures and due SMS share the retries with due extractions, oldest first.
+    const retries = [...due, ...(await failedRows(true)), ...(await dueSmsRows())]
+      .filter((row) => !picked.has(row.raw_key))
+      .sort((a, b) => (a.due_at ?? 0) - (b.due_at ?? 0) || (a.raw_key < b.raw_key ? -1 : 1));
+    // On a full pass one slot stays with the oldest due retry, so a backlog of sources
+    // without a current job (after an outage, or a new revision that re-routes many held
+    // jobs) cannot hold a live mail's retry for hours, and held retries take at most the
+    // slots the full pass leaves plus that one. Between full passes failures and new SMS
+    // still come first.
+    const cap = window.full && retries.length ? LIMIT - 1 : LIMIT;
+    // A full-pass source left out for a failure or a retry keeps the scan open for the
+    // next pass. So does a full pass whose SMS filled the limit: older SMS may be behind
+    // them.
+    uncovered =
+      failed.length + full.length > cap || (window.full && sms.length >= LIMIT)
+        ? LIMIT
+        : full.length;
+    rows = [...failed, ...full].slice(0, cap);
+    const chosen = new Set(rows.map((row) => row.raw_key));
+    for (const row of retries) {
+      if (rows.length >= LIMIT) break;
+      if (chosen.has(row.raw_key)) continue;
+      chosen.add(row.raw_key);
+      rows.push(row);
     }
   }
   for (const row of rows) {

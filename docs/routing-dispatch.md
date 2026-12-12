@@ -19,27 +19,30 @@ authentication, classification or ordinary webhook delivery. See
 `dispatchRoutingSource(env, rawKey, runtime)` is the immediate post-MIME hook. The
 application Workflow calls it after successful extraction; specialist OTP messages must
 not wait for the five-minute scheduled sweep. This targeted path evaluates the bounded
-CEL router against the current source directly.
-It reads that one source by its key, so a hook call costs a few D1 rows whatever the
-catalog size; a filter of the form `? IS NULL OR e.raw_key=?` could not use the key and
-read every extraction for each call. It uses the same durable leases and outbox as
+CEL router against the current source directly. It reads that one source by its key, so
+a hook call costs a few D1 rows whatever the catalog size; a filter of the form
+`? IS NULL OR e.raw_key=?` could not use the key and read every extraction for each
+call. It uses the same durable leases and outbox as
 `repairRoutingDispatch(env, runtime)`, the bounded Cron repair path. Between full passes
 at the [scan cadence](processing-workflows.md#scheduled-scan-cadence), which a new
 configuration revision also starts, Cron reads only the `waiting` and `held` jobs that
-are due. A guaranteed-no-effect owner answer (`retryable_error`, or `not_found` from a
-status query) is retried after 1, 2 and 4 seconds, inside an OTP owner's sixty-second
-window. The fifth and last offer of the budget is due 60 seconds later, past the window,
-and goes out from the next Cron pass after that. An owner whose code request has expired
-by then declines durably and ordinary routing goes ahead, instead of the budget running
-out inside the window. An owner that still answers `retryable_error` to the fifth offer
-exhausts the budget, its lane ends `dead`, and the source is notified as an
-[owner failure](#owner-failures). Other lanes keep their
-backoff. The hook waits in place for a retry that is due within four seconds, and for up
-to four seconds when another pass holds the source's lease, at most four times. Neither
-helper starts a promise of its own; the only background work is the email handler's
-offer at ingress, below, which runs in the email event's `ctx.waitUntil`. There, a
-preparation that outlives its 5-second bound is no longer awaited but can still run
-until its next deadline check, and commits nothing after it.
+are due. On a full pass one of its three slots stays with the oldest due retry, so a
+backlog of past sources cannot hold a live mail's retry: on 2026-12-12 a backlog of
+about 1,000 past sources took every slot for 29 hours, and a mail held as
+`model_uncertain` on 12-11 was notified only after it. A guaranteed-no-effect owner
+answer (`retryable_error`, or `not_found` from a status query) is retried after 1, 2 and
+4 seconds, inside an OTP owner's sixty-second window. The fifth and last offer of the
+budget is due 60 seconds later, past the window, and goes out from the next Cron pass
+after that. An owner whose code request has expired by then declines durably and
+ordinary routing goes ahead, instead of the budget running out inside the window. An
+owner that still answers `retryable_error` to the fifth offer exhausts the budget, its
+lane ends `dead`, and the source is notified as an [owner failure](#owner-failures).
+Other lanes keep their backoff. The hook waits in place for a retry that is due within
+four seconds, and for up to four seconds when another pass holds the source's lease, at
+most four times. Neither helper starts a promise of its own; the only background work is
+the email handler's offer at ingress, below, which runs in the email event's
+`ctx.waitUntil`. There, a preparation that outlives its 5-second bound is no longer
+awaited but can still run until its next deadline check, and commits nothing after it.
 
 ### Owner offers at ingress
 
