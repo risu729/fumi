@@ -117,10 +117,17 @@ export const TONES: Record<MailOutcome["result"], string> = {
 };
 
 /**
- * Why the mail came out as it did, in a few words for a row: the owner that took it, the
- * category, the deciding rule or the classifier's reason. Null when nothing says why.
+ * Why the mail came out as it did, in a few words for a row: "Spam" when the decision
+ * marked it so, then the owner that took it, the category, the deciding rule or the
+ * classifier's reason. Null when nothing says why.
  */
 export function reasonOf(outcome: MailOutcome): string | null {
+  // A decision that marked the mail as spam says so first (ADR 0021 decision 4); the
+  // classifier's own reason `spam` is not said twice.
+  if (outcome.spam) {
+    const why = reasonOf({ ...outcome, spam: false });
+    return why === null || why === "spam" ? "Spam" : `Spam · ${why}`;
+  }
   if (outcome.owner) return outcome.owner;
   if (outcome.category) return words(outcome.category);
   // The rule's readable name (owner, 2026-12-11 16:15 UTC), else its ID in words;
@@ -134,7 +141,8 @@ export function reasonOf(outcome: MailOutcome): string | null {
 /**
  * What fumi did with the mail, read aloud as "Notified security · rule Payment failed"
  * (the rule's label, else its ID in words),
- * "Not notified model policy exclusion" or "Handled by synthetic-owner". On screen the
+ * "Not notified model policy exclusion", "Ignored Spam · model spam" or "Handled by
+ * synthetic-owner". On screen the
  * result, "rule" and "model" are icons: a bell, a funnel and sparkles.
  */
 export function Outcome({ outcome }: { outcome: MailOutcome }) {
@@ -160,19 +168,23 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
       <Glyph
         icon={result.icon}
         word={result.word}
-        alone={outcome.owner === null && outcome.category === null && decided === null}
+        alone={
+          outcome.owner === null && outcome.category === null && decided === null && !outcome.spam
+        }
         // A little room before the icon of who decided, so the two read as two.
         className={done ? "mr-0.5 text-accent" : "mr-0.5"}
       />
+      {/* The decision marked it as spam (ADR 0021 decision 4). */}
+      {outcome.spam ? <span className="font-medium text-warn"> Spam</span> : null}
       {outcome.owner ? (
         <span className="font-medium text-accent">{` ${outcome.owner}`}</span>
       ) : null}
       {outcome.category === null ? null : (
-        <span className="font-medium text-text">{` ${words(outcome.category)}`}</span>
+        <span className="font-medium text-text">{`${outcome.spam ? " ·" : ""} ${words(outcome.category)}`}</span>
       )}
       {decided === null ? null : (
         <>
-          {outcome.category === null ? " " : " · "}
+          {outcome.category === null && !outcome.spam ? " " : " · "}
           {decided}
         </>
       )}

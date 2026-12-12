@@ -265,7 +265,15 @@ describe("web mail list", () => {
   });
 
   it("shows what fumi did with each mail's notification", async () => {
-    const none = { by: null, rule: null, label: null, category: null, owner: null, reason: null };
+    const none = {
+      by: null,
+      rule: null,
+      label: null,
+      category: null,
+      owner: null,
+      reason: null,
+      spam: false,
+    };
     const cases: [string, Parameters<typeof insertOutcome>[2] | null, unknown][] = [
       [
         "notified-rule",
@@ -446,6 +454,23 @@ describe("web mail list", () => {
         },
         { ...none, result: "notified", by: "model" },
       ],
+      // The decision marked it as spam (ADR 0021 decision 4), whatever the result.
+      [
+        "spam-rule",
+        {
+          state: "ignored",
+          failureCode: "static_rule",
+          ruleId: "synthetic-spam",
+          outcome: "ignore",
+          spam: 1,
+        },
+        { ...none, result: "ignored", by: "rule", rule: "synthetic-spam", spam: true },
+      ],
+      [
+        "spam-model-left",
+        { state: "ignored", failureCode: "model_spam", outcome: "leave", spam: 1 },
+        { ...none, result: "left", by: "model", reason: "spam", spam: true },
+      ],
       [
         "hostile-rule",
         { state: "ignored", failureCode: "static_rule", ruleId: "<b>Rule</b>" },
@@ -515,6 +540,7 @@ describe("web mail list", () => {
         job_failure_code: null,
         job_rule_id: null,
         job_outcome: null,
+        job_spam: null,
         action_state: null,
         action_rule_id: null,
         action_category: null,
@@ -588,6 +614,7 @@ describe("web mail list", () => {
         category: null,
         owner: null,
         reason: null,
+        spam: false,
       };
       await env.MAIL_ARCHIVE.put(
         "synthetic/body-json",
@@ -1126,6 +1153,7 @@ describe("web mail list", () => {
           category: "security",
           owner: null,
           reason: null,
+          spam: false,
         },
         body: {
           text: "Hello.\n\nYour sign-in code is L-236213.\n",

@@ -218,4 +218,11 @@ describe("web mail state", () => {
       operators: "outcome:left is:done",
     });
   });
+
+  it("reads is:spam and -is:spam as operators, other negated words as words", () => {
+    expect(splitSearch("invoice -is:Spam is:spam -is:done")).toEqual({
+      words: "invoice -is:done",
+      operators: "-is:Spam is:spam",
+    });
+  });
 });

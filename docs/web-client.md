@@ -360,6 +360,11 @@ carries the list's summary, not the `mail:routing` details:
 | the job is `waiting`, or `held` with outcome `notify` (its notification is on its way) | `pending` | "Pending" and the job's code |
 | the job is `dead` | `failed` | "Failed" and the job's code, unless it is `notification_pending` |
 
+Whatever the result, the answer's `spam` is true when the decision marked the mail as
+spam (`routing_dispatch_jobs.spam`, [ADR 0021](adr/0021-flag-and-close-spam.md)
+decision 4: a spam rule or the classifier's spam answer), and the line then reads
+"Spam" after the result, as in "Ignored Spam · model spam".
+
 The lanes are read before the job's state: a receipt settles a lane at once, and the job
 is restated only on the next routing pass.
 
@@ -581,9 +586,10 @@ within the app. The router reads the other values of an address as JSON where it
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
   with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `in:`, `is:`, `outcome:`
-  or `rfc822msgid:` and has a value is an operator ([content search](content-search.md)
-  has their meaning); every other token is a word. Quotes group words and are not
-  searched for, so `"subject:x y"` is the phrase `subject:x y`.
+  or `rfc822msgid:` and has a value, or that is `-is:spam`, is an operator
+  ([content search](content-search.md) has their meaning); every other token is a word.
+  Quotes group words and are not searched for, so `"subject:x y"` is the phrase
+  `subject:x y`.
 - With words, the words joined by one space are searched as one phrase, as typed, in
   bodies and text attachments (`searchMailContent`, at least 3 characters, at most 200),
   and the operators narrow it. Each row shows the mail's first match on the page as an
@@ -1165,27 +1171,32 @@ the page's own HTML.
   [ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decisions 2-4,
   `src/mail-image-prefetch.ts`): only by the first processing within 30 minutes of
   receipt, never for imported mail or a mail that may not load remote images by itself.
-  Until routing stores the spam boolean, nothing is fetched at receipt:
-  `mayFetchAtReceipt` (`src/remote-image-gate.ts`) fails closed while
-  `SPAM_BOOLEAN_READY` is false, since fetching spam's images would tell its sender the
-  address is live. The age and the gate are checked again by every fetch step. A plan
-  step cleans the HTML as the frame does and returns the image keys still to fetch
-  (never addresses); each fetch step takes 8 keys, 4 at a time, with the fetcher and
-  limits above, stores a served image at `mail-images/<raw key>/<image key>` and records
-  every outcome in `mail_remote_images` (`stored`, the fetch outcome, or `mail_cap` past
-  16 MiB of stored images per mail), so a retried step skips what it did. The image
-  route, after its checks and with the key still in the current cleaned map, serves the
-  stored bytes (typed again by their first bytes), answers 502 without asking the sender
-  when the fetch at receipt failed or the stored bytes no longer pass as an image
-  (asking now would report the opening), and fetches as before when nothing was fetched
-  at receipt. Stored images are kept with no end date for now.
+  The step runs after routing and asks `mayFetchAtReceipt` (`src/remote-image-gate.ts`),
+  so a mail routing marked as spam, or has not decided yet, is not fetched: fetching
+  spam's images would tell its sender the address is live. The age and the gate are
+  checked again by every fetch step. A plan step cleans the HTML as the frame does and
+  returns the image keys still to fetch (never addresses); each fetch step takes 8 keys,
+  4 at a time, with the fetcher and limits above, stores a served image at
+  `mail-images/<raw key>/<image key>` and records every outcome in `mail_remote_images`
+  (`stored`, the fetch outcome, or `mail_cap` past 16 MiB of stored images per mail), so
+  a retried step skips what it did. The image route, after its checks and with the key
+  still in the current cleaned map, serves the stored bytes (typed again by their first
+  bytes), answers 502 without asking the sender when the fetch at receipt failed or the
+  stored bytes no longer pass as an image (asking now would report the opening), and
+  fetches as before when nothing was fetched at receipt. Stored images are kept with no
+  end date for now.
 
 - **Held images (spam).** A mail treated as spam loads no remote image until the owner
   asks (owner, 2026-12-12 04:51 UTC,
   [ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decision 5).
   `mayLoadRemoteImages` (`src/remote-image-gate.ts`) decides it for the frame route, the
-  image route and the mail page; it answers true for every mail until routing stores the
-  spam boolean. For a held mail the cleaner gives remote images no path (`none` in CSS),
+  image route and the mail page, from the routing job of the mail's current bytes
+  ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 6): held when the decision has
+  `spam` 1, and while routing has not decided (no job, or a job `waiting` or `held`
+  without an outcome); loaded once a decision is stored without the flag, for a job held
+  before outcomes were stored (migration 0048, such as the backlog held while no
+  destination was configured), for imported mail and for a live capture that does not
+  notify. For a held mail the cleaner gives remote images no path (`none` in CSS),
   the frame's policy is `img-src data:` plus the mail's own `inline/` path, and the
   image route answers 403 `images_held`. The mail page (`remoteImagesHeld`) shows a
   "Show images" button beside "Text only"; it loads the frame again from

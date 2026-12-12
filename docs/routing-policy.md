@@ -94,8 +94,10 @@ is turned on, only after a Message Batches run of the prompt over the period's l
 lists every spam answer for the owner (decision 7). A wrongly closed mail is reopened
 with `set_mail_state`. The code is offered on every call from migration 0054 on, before
 that paragraph exists: the model then picks it on its name alone, and such mail is left
-(or notified when urgent) with the flag, never closed while the switch is off. The flag
-is stored with the decision; `read_email`, the web client and search do not show it yet.
+(or notified when urgent) with the flag, never closed while the switch is off.
+`read_email` shows the flag as `routing_outcome.spam`, the web client's outcome line as
+"Spam", and search selects it with `is:spam` and `-is:spam`; a flagged live mail loads
+no remote images by itself ([web client](web-client.md#mail-html)).
 
 Input is complete UTF-8 plain text of at most 24 KiB, verified against its stored
 SHA-256. Mail without a text/plain part uses the text of its stored HTML part instead

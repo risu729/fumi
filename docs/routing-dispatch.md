@@ -380,7 +380,8 @@ change is a new rule set whose principal and time are kept.
   change while such a rule exists, or remove `push` first.
 - **Spam.** A rule's optional `spam: true` marks the mail it decides as spam
   ([ADR 0021](adr/0021-flag-and-close-spam.md) decisions 2 and 4): the job's `spam` flag
-  (see [Outcomes](#outcomes)), stored with the decision. Only
+  (see [Outcomes](#outcomes)), shown as `read_email` `routing_outcome.spam` and
+  searched with `is:spam`. Only
   an `ignore` rule may set it (`rule_category_not_allowed`, path `rule.spam`), so it
   closes the mail as any `ignore` rule does. An unset or false `spam` is stored as NULL
   and left out of the rule, so other rules keep their configuration hash; a Worker older

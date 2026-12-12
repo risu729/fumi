@@ -153,10 +153,12 @@ when it has none); `read_sms` has no `copies`.
 | `is:todo` | `is:new` or `is:kept`: what is still to do |
 | `is:done` | live mail marked `done`, unless another live copy of it is still to do |
 | `rfc822msgid:<id>` | mail whose extracted `Message-ID` header is `<id>`, with or without angle brackets |
+| `is:spam` | live mail whose routing decision marked it as spam ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 4; `routing_outcome.spam`) |
+| `-is:spam` | every other mail, imported and sent mail included |
 | `outcome:<result>` | live mail whose routing result is `notified`, `left`, `ignored`, `owner`, `unknown`, `pending` or `failed`: `routing_outcome.result` of `read_email` and the list's outcome line |
 
-They select archived mail only, never `sent_` records. `is:` and `outcome:` match live
-mail only;
+They select archived mail only, never `sent_` records, except `-is:spam`. `is:` and
+`outcome:` match live mail only;
 imported mail has no state. With copies collapsed, each original is matched first and
 then grouped, so a message is listed by `is:todo` while any live copy is to do, and the
 copy returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail

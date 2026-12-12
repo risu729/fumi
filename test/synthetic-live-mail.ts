@@ -143,6 +143,8 @@ export interface SyntheticOutcome {
   ruleId?: string | null;
   /** The ADR 0017 outcome stored on the job; absent on jobs written before it. */
   outcome?: "notify" | "leave" | "ignore" | "unknown";
+  /** The spam flag of the decision (ADR 0021); absent is NULL. */
+  spam?: 0 | 1;
   /** The SHA-256 the job was decided for, when it is not the original's. */
   sourceSha256?: string;
   /** The notification's lane: its state, its rule and the classification in its payload. */
@@ -182,8 +184,8 @@ export async function insertOutcome(
   await catalog.batch([
     catalog
       .prepare(
-        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,rule_id,outcome,updated_at)
-         VALUES(?,?,0,1,?,?,?,?,0)`,
+        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,rule_id,outcome,spam,updated_at)
+         VALUES(?,?,0,1,?,?,?,?,?,0)`,
       )
       .bind(
         rawKey,
@@ -192,6 +194,7 @@ export async function insertOutcome(
         outcome.failureCode ?? null,
         outcome.ruleId ?? null,
         outcome.outcome ?? null,
+        outcome.spam ?? null,
       ),
     ...(outcome.action
       ? [

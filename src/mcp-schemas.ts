@@ -353,6 +353,7 @@ const messageOutput = v.looseObject({
         category: v.nullable(v.string()),
         owner: v.nullable(v.string()),
         reason: v.nullable(v.string()),
+        spam: v.boolean(),
       }),
     ),
   ),

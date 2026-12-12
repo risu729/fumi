@@ -284,4 +284,35 @@ describe("searching by routing outcome", () => {
     expect(await search("outcome:notified", { archive_source: "gmail" })).toEqual([]);
     await expect(search("outcome:review")).rejects.toMatchObject({ code: "unsupported_query" });
   });
+
+  it("selects mail marked as spam, and the rest with -is:spam (ADR 0021 decision 4)", async () => {
+    await insertOutcome(env.MAIL_CATALOG, rawKey(DONE), {
+      state: "ignored",
+      failureCode: "model_spam",
+      outcome: "ignore",
+      spam: 1,
+    });
+    await insertOutcome(env.MAIL_CATALOG, rawKey(UNDECIDED), {
+      state: "ignored",
+      failureCode: "model_policy_exclusion",
+      outcome: "leave",
+      spam: 0,
+    });
+    // A flag decided for other bytes says nothing about the current ones.
+    await insertOutcome(env.MAIL_CATALOG, rawKey(OLD), {
+      state: "ignored",
+      failureCode: "model_spam",
+      outcome: "leave",
+      spam: 1,
+      sourceSha256: "b".repeat(64),
+    });
+    expect(await search("is:spam")).toEqual([DONE]);
+    expect(await search("is:SPAM outcome:ignored")).toEqual([DONE]);
+    const rest = await search("-is:spam");
+    expect(rest).not.toContain(DONE);
+    expect(rest).toEqual(expect.arrayContaining([KEPT, UNDECIDED, OLD, IMPORTED]));
+    expect(await search("-is:Spam", { archive_source: "gmail" })).toEqual([IMPORTED]);
+    await expect(search("-is:done")).rejects.toMatchObject({ code: "unsupported_query" });
+    await expect(search("-IS:spam")).rejects.toMatchObject({ code: "unsupported_query" });
+  });
 });

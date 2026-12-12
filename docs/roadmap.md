@@ -601,8 +601,8 @@ is Android and verification codes arrive by Web Push.
       fetched at receipt into R2 and served from there; (d) measure openings again in
       Workers Logs and Browser 2. Done so far: (a)
       ([fumi#428](https://github.com/risu729/fumi/pull/428)), the button and predicate
-      of (b), which answers true until the spam boolean exists, and (c), which fetches
-      nothing until then.
+      of (b), (c), and the predicate wired to the spam flag
+      ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 6).
 - [ ] Set `SameSite=Lax` on the Access application's cookie (risu729/infra).
 - [ ] Explain routing decisions, adoption versions, retry states and pending items.
 

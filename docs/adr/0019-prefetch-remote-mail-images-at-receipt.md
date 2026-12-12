@@ -15,9 +15,9 @@ has not decided yet, and that a pressed button is not remembered were chosen by 
 and are not confirmed by the owner. Implemented on 2026-12-12: decision 1 in
 [fumi#428](https://github.com/risu729/fumi/pull/428), decision 5's hold and button in
 [fumi#430](https://github.com/risu729/fumi/pull/430), decisions 2-4 in the change that
-added `src/mail-image-prefetch.ts`; the predicate answers true until routing stores the
-spam boolean, and nothing is fetched at receipt until then (amendment of 2026-12-12
-below). Amends
+added `src/mail-image-prefetch.ts`, and the predicate's spam boolean with
+[ADR 0021](0021-flag-and-close-spam.md) decision 6 (until then it answered true and
+nothing was fetched at receipt; amendment of 2026-12-12 below). Amends
 [ADR 0016](0016-remote-mail-images-through-fumi.md). The spam boolean is defined by
 [ADR 0021](0021-flag-and-close-spam.md) decisions 4 and 6.
 

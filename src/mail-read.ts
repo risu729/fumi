@@ -696,6 +696,8 @@ type SearchFilter =
   | { kind: "mailbox"; label: "INBOX" | "SENT" }
   | { kind: "state"; value: "new" | "kept" | "todo" | "done" }
   | { kind: "outcome"; value: OutcomeResult }
+  /** `is:spam` (true) and `-is:spam` (false): the decision's spam flag (ADR 0021). */
+  | { kind: "spam"; value: boolean }
   | { kind: "message_id"; ids: string[] };
 const STATE_VALUES = new Set(["new", "kept", "todo", "done"]);
 /** The results `outcome:` takes: `routing_outcome.result` of read_email. */
@@ -719,6 +721,9 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
     throw new MailReadError("unsupported_query");
   if (tokens.length > MAX_SEARCH_FILTERS) throw new MailReadError("query_too_long");
   return tokens.map((token): SearchFilter => {
+    // The one negated operator: mail whose decision is not marked as spam.
+    // Its value in any case, as is: takes it.
+    if (/^-is:[Ss][Pp][Aa][Mm]$/.test(token)) return { kind: "spam", value: false };
     const match = /^(from|to|subject|after|before|has|in|is|outcome|rfc822msgid):(.+)$/.exec(token);
     if (!match) throw new MailReadError("unsupported_query");
     const [, operator, raw] = match;
@@ -737,6 +742,7 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
     }
     if (operator === "is") {
       const state = value.toLowerCase();
+      if (state === "spam") return { kind: "spam", value: true };
       if (!STATE_VALUES.has(state)) throw new MailReadError("unsupported_query");
       return { kind: "state", value: state as "new" | "kept" | "todo" | "done" };
     }
@@ -823,6 +829,10 @@ function stateSql(value: "new" | "kept" | "todo" | "done") {
     ? `(${live} AND ${stateRow("s", "done")} AND NOT ${OTHER_COPY_TODO_SQL})`
     : `(${live} AND ${itemStateSql("s", value)})`;
 }
+/** A live original `s` whose routing decision for its current bytes is marked as spam
+ * (`routing_dispatch_jobs.spam`, ADR 0021 decision 4). Bound values: none. */
+const SPAM_SQL = `(+s.source_kind='email_routing' AND EXISTS(SELECT 1 FROM routing_dispatch_jobs j
+    WHERE j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256 AND j.spam=1))`;
 /** Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. */
 function archiveFilterSql(filters: SearchFilter[]) {
   const clauses: string[] = [];
@@ -842,6 +852,7 @@ function archiveFilterSql(filters: SearchFilter[]) {
       clauses.push(
         `(+s.source_kind='email_routing' AND ${outcomeResultSql("s")}='${filter.value}')`,
       );
+    else if (filter.kind === "spam") clauses.push(filter.value ? SPAM_SQL : `NOT ${SPAM_SQL}`);
     else if (filter.kind === "message_id") {
       // The expression must match the index in migrations/0020_thread_lookup.sql.
       clauses.push(
@@ -874,6 +885,9 @@ function sentFilterSql(filters: SearchFilter[]) {
   for (const filter of filters) {
     if (filter.kind === "mailbox") {
       if (filter.label === "INBOX") return null;
+    } else if (filter.kind === "spam") {
+      // Sent mail is never spam: is:spam excludes it, -is:spam keeps it.
+      if (filter.value) return null;
     } else if (filter.kind === "state" || filter.kind === "outcome" || filter.kind === "message_id")
       // Sent records have no mail state or routing outcome, and their Message-ID is not
       // stored.
@@ -1133,6 +1147,8 @@ export interface RoutingRecord {
   job_rule_id: string | null;
   /** ADR 0017's outcome of the job; null on jobs written before it (`jobOutcome`). */
   job_outcome: string | null;
+  /** The spam flag of the decision (ADR 0021 decision 4): 1, 0, or null. */
+  job_spam: number | null;
   /** The notification's lane, the rule that sent it and its payload's classification. */
   action_state: string | null;
   action_rule_id: string | null;
@@ -1149,7 +1165,8 @@ export interface RoutingRecord {
  */
 /** The routing dispatch's record of a mail, as `mail:read` may see it (`mailOutcome`). */
 export const ROUTING_COLUMNS = `j.state AS job_state,
-       j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,j.outcome AS job_outcome,a.state AS action_state,
+       j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,j.outcome AS job_outcome,j.spam AS job_spam,
+       a.state AS action_state,
        a.rule_id AS action_rule_id,
        json_extract(a.payload_json,'$.classification.category') AS action_category,
        json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
@@ -1230,6 +1247,7 @@ export function routingRecord(
         job_failure_code: row.job_failure_code,
         job_rule_id: row.job_rule_id,
         job_outcome: row.job_outcome,
+        job_spam: row.job_spam,
         action_state: row.action_state,
         action_rule_id: row.action_rule_id,
         action_category: row.action_category,
@@ -1769,7 +1787,9 @@ export async function searchMail(
   // never reads the Gmail copies around and below them. is: and outcome: select live mail
   // only, so they walk the live captures too, and is:new only those since the start time.
   const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.value] : []));
-  const liveOnly = states.length > 0 || filters.some((filter) => filter.kind === "outcome");
+  const liveOnly =
+    states.length > 0 ||
+    filters.some((filter) => filter.kind === "outcome" || (filter.kind === "spam" && filter.value));
   const walkKind = source !== "all" ? source : liveOnly ? "email_routing" : null;
   if (walkKind !== null) {
     range.unshift("s.source_kind=?");
@@ -1860,6 +1880,8 @@ export async function searchMail(
       "is:kept",
       "is:todo",
       "is:done",
+      "is:spam",
+      "-is:spam",
       "outcome:",
       "rfc822msgid:",
     ],

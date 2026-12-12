@@ -30,6 +30,7 @@ export function mailOutcome(row: RoutingRecord): MailOutcome | null {
     category: null,
     owner: null,
     reason: null,
+    spam: row.job_spam === 1,
   } as const;
   // The lanes say what left fumi, whatever the job says meanwhile: a job is restated
   // only on the next routing pass after a receipt settles a lane.

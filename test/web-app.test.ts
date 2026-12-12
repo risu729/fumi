@@ -323,6 +323,15 @@ describe("web client", () => {
       { state: "ignored", failureCode: "model_policy_exclusion" },
       { state: "waiting", failureCode: "notification_pending" },
       { state: "dead", failureCode: "notification_pending" },
+      // Marked as spam (ADR 0021 decision 4): by the classifier, and by a rule.
+      { state: "ignored", failureCode: "model_spam", outcome: "ignore", spam: 1 },
+      {
+        state: "ignored",
+        failureCode: "static_rule",
+        ruleId: "synthetic-spam",
+        outcome: "ignore",
+        spam: 1,
+      },
     ];
     for (const [index, outcome] of outcomes.entries())
       // oxlint-disable-next-line no-await-in-loop -- A handful of rows in a fixed order.
@@ -380,6 +389,8 @@ describe("web client", () => {
       ["outcome-3", "Not notified", "text-muted", "policy exclusion"],
       ["outcome-4", "Pending", "text-muted", "notification pending"],
       ["outcome-5", "Failed", "text-bad", null],
+      ["outcome-6", "Ignored", "text-muted", "Spam"],
+      ["outcome-7", "Ignored", "text-muted", "Spam · synthetic spam"],
     ] as const) {
       const html = row(id);
       expect(html).toMatch(
