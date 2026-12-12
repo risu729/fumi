@@ -2065,33 +2065,6 @@ async function routeOne(
     );
     return;
   }
-  // Mail received before the configured cutoff is never notified, so a new
-  // destination does not notify the backlog held while there was none. Owners above
-  // are unaffected. An unknown receipt time cannot be shown to be after the cutoff.
-  const cutoff = config.artifact.notifyReceivedAfter;
-  if (
-    cutoff !== undefined &&
-    !(item.receivedAt !== null && Date.parse(item.receivedAt) >= Date.parse(cutoff))
-  ) {
-    await db
-      .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='received_before_cutoff',updated_at=?
-      WHERE operation_id=? AND state IN ('ready','retry')`)
-      .bind(now, await routingOperationId(item.rawKey, "action"))
-      .run();
-    // Left for the sweep, never closed (ADR 0017 item 7).
-    await job(
-      db,
-      item,
-      config.artifact.revision,
-      "ignored",
-      "received_before_cutoff",
-      now,
-      token,
-      null,
-      "leave",
-    );
-    return;
-  }
   const destination = config.artifact.destination;
   // An SMS is notified only by a generic webhook, whose body names it by its `sms_`
   // ID and grants no fields. Other adapters carry no message ID or channel, so an SMS
@@ -2123,8 +2096,8 @@ async function routeOne(
     return;
   }
   // A rule that names authDomain needs it (ADR 0017 item 9): read only now, after the
-  // owners, the cutoff and the destination checks, so an unreadable original holds only
-  // the rules' decision. An SMS has none.
+  // owners and the destination checks, so an unreadable original holds only the rules'
+  // decision. An SMS has none.
   if (!fixed && decision && config.router.readsAuthDomain && item.basis === "mime") {
     try {
       decision = config.router.evaluate(
@@ -2144,6 +2117,16 @@ async function routeOne(
       return;
     }
   }
+  // Mail received before the configured cutoff is never notified, so a new
+  // destination does not notify the backlog held while there was none. Owners and the
+  // rules come first, so an ignore rule still closes such mail (ADR 0017 item 17); any
+  // other decision, a rule's notify included, is left for the sweep and never closed,
+  // with no classifier call. An unknown receipt time cannot be shown to be after the
+  // cutoff.
+  const cutoff = config.artifact.notifyReceivedAfter;
+  const beforeCutoff =
+    cutoff !== undefined &&
+    !(item.receivedAt !== null && Date.parse(item.receivedAt) >= Date.parse(cutoff));
   let resolution: RoutingFallback | null = fixed;
   // Kept for the web client's list: with the job when the rule ends the routing, with
   // the notification's lane when it sends one. A decision the classifier resolves, and
@@ -2167,11 +2150,31 @@ async function routeOne(
             urgent: false,
             evidenceCode: "static_rule",
           };
-    if (decision.fallback.outcome === "unresolved" && runtime.resolveFallback)
+    if (beforeCutoff && resolution.outcome !== "ignore") resolution = null;
+    else if (decision.fallback.outcome === "unresolved" && runtime.resolveFallback)
       resolution = v.parse(
         fallbackSchema,
         await boundedCallback(runtime.resolveFallback(item, decision), 45_000),
       );
+  }
+  if (beforeCutoff && (!resolution || resolution.outcome !== "ignore")) {
+    await db
+      .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='received_before_cutoff',updated_at=?
+      WHERE operation_id=? AND state IN ('ready','retry')`)
+      .bind(now, await routingOperationId(item.rawKey, "action"))
+      .run();
+    await job(
+      db,
+      item,
+      config.artifact.revision,
+      "ignored",
+      "received_before_cutoff",
+      now,
+      token,
+      null,
+      "leave",
+    );
+    return;
   }
   if (!resolution) throw new Error("Routing decision unavailable");
   if (resolution.outcome !== "notify") {

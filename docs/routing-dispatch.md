@@ -477,8 +477,9 @@ list reads these ([web client: outcome](web-client.md#outcome)).
 
 With `destination: null`, adopted owners still receive only their granted inputs. An
 owner claim remains exclusive; declined or unmatched mail is durably held with
-`notification_not_configured`, unless it was received before an optional
-[notification cutoff](#notification-cutoff), which ignores it. No classifier,
+`notification_not_configured`, also when it was received before an optional
+[notification cutoff](#notification-cutoff), which applies once a destination is set.
+No classifier,
 notification gate or ordinary webhook is called. This permits owner adoption while a
 receiver remains deferred, without inventing an endpoint or forwarding unmatched mail to
 the owner. Activation and status responses expose the observed `mode`: `owner_only`,
@@ -666,10 +667,13 @@ re-routed every held source: on 2026-11-28 production held 1,388 sources with
 sources per five-minute pass would have notified over about 38 hours, with a
 classifier call for each unresolved one.
 
-- **Rule.** After the owner lanes and before classification, a source whose
-  `archive_sources.received_at` is earlier than `notifyReceivedAfter` ends in the
-  terminal job state `ignored` with `failure_code: "received_before_cutoff"`. A
-  source received exactly at the cutoff or later is routed as before. A source
+- **Rule.** After the owner lanes and the rules, and before classification, a source
+  whose `archive_sources.received_at` is earlier than `notifyReceivedAfter` ends in the
+  terminal job state `ignored` with `failure_code: "received_before_cutoff"` and
+  outcome `leave`, unless an `ignore` rule decided it: that rule's decision stands
+  (ADR 0017 item 17, since 2026-12-12; before, the cutoff came before every rule). A
+  `notify` rule's mail before the cutoff is left too. A source received exactly at the
+  cutoff or later is routed as before. A source
   without `received_at` cannot be shown to be newer and is ignored too; on
   2026-11-28 no live source lacked one.
 - **What stays.** Owner offers (such as the OTP owner) run before the check and are

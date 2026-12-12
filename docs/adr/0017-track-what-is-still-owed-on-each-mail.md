@@ -288,6 +288,13 @@ Date: 2026-12-12
   `model_note_<reason>`; routing writes `done` with actor `model` and note
   `sender note <id>`. A policy without notes keeps its hash, so cached classifications
   stay valid.
+- Implementation of item 17 (agent): the cutoff now follows the owners, the
+  destination checks and the rules, and comes before the classifier. An `ignore` rule
+  decides mail before the cutoff (it is not closed, because the start time is later
+  than the cutoff); any other decision before the cutoff is `leave` with
+  `received_before_cutoff` and no classifier call. Without a destination, mail before
+  the cutoff is held like other mail until one is set. The code and link push is a
+  push-only rule (item 15), so it already runs with the rules.
 
 ## Alternatives
 

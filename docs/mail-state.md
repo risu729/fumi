@@ -20,6 +20,7 @@ INBOX label as the Grok inbox bot's to-do list.
 | Classifier `ignore` writes `done` when a sender note allows it (item 12) | [implemented](#routing-closes-mail) |
 | Rule inputs `authDomain` and `channel`, SMS evaluated only by rules that name `channel` (item 9) | implemented ([routing rules](routing-shadow.md#cel-implementation-and-bounds)) |
 | Sender notes, classifier `ignore` allowed by a note (items 11–12) | implemented ([routing policy](routing-policy.md#sender-notes)) |
+| Cutoff after the rules, before the classifier (item 17) | implemented ([notification cutoff](routing-dispatch.md#notification-cutoff)) |
 | State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
 
 ## Storage
