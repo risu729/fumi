@@ -3,8 +3,9 @@
 Unresolved mail may use a bounded Claude classification after deterministic rules
 and exclusive owner offers. Configuration is private and opt-in: the fixed R2
 object `config/routing-policy-v1.json` selects a model, administrator instructions,
-minimum confidence, daily call cap and whether explicit policy exclusions may be
-ignored. `ROUTING_ANTHROPIC_API_KEY` is an optional Worker secret. Absent, disabled
+minimum confidence, daily call cap and `allowModelIgnore` (accepted but without effect
+since [ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md); see below).
+`ROUTING_ANTHROPIC_API_KEY` is an optional Worker secret. Absent, disabled
 or invalid configuration holds unresolved mail without calling a provider.
 
 The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`, `model`,
@@ -41,9 +42,22 @@ no ability to select credentials or notification endpoints. Administrator policy
 is separate from JSON-encoded untrusted mail metadata and body. The output is a
 strict schema of symbolic outcome, descriptive category, urgency, confidence and a
 fixed reason code. Validation rejects extra fields, refusal, partial output,
-invalid classification combinations and oversized responses. A security alert always
-becomes urgent review. Model suppression requires an explicit administrator
-grant, a policy-exclusion reason, no category and no urgency. Low confidence holds.
+invalid classification combinations and oversized responses. The model still answers
+`review` or `ignore`; fumi turns the answer into a
+[routing outcome](routing-dispatch.md#outcomes) in this order (ADR 0017 items 7, 8):
+
+1. A `security_alert` reason is `notify`, category `security`, urgent, whatever the
+   answer's outcome, category or confidence.
+2. A `review` answer with `urgent: true` is `notify`, even with low confidence.
+3. Low confidence (under `minimumConfidence`) or the reason `uncertain` is `leave`
+   (`model_uncertain`): the inbox sweep reads it, so it is not held for a retry.
+4. An `ignore` answer is `leave` (`model_<reason>`), whatever `allowModelIgnore` says:
+   the classifier closes nothing until sender notes allow it (ADR 0017 item 12).
+5. Any other `review` answer is `notify` with its category and urgency.
+
+A refusal, an invalid answer, a provider error or a spent budget is `unknown` and is
+retried as before. A decision cached before ADR 0017 is read by its new name: `review`
+→ `notify`, `ignore` → `leave`, `hold` → `unknown`.
 
 Input is complete UTF-8 plain text of at most 24 KiB, verified against its stored
 SHA-256. Mail without a text/plain part uses the text of its stored HTML part instead

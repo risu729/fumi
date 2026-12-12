@@ -115,7 +115,7 @@ describe("scheduled private routing shadow persistence in workerd", () => {
     expect(JSON.parse(rows[0]!.decision_json!)).toMatchObject({
       status: "shadow",
       dispatchAllowed: false,
-      fallback: { outcome: "review", ruleId: "synthetic-review" },
+      fallback: { outcome: "notify", ruleId: "synthetic-review" },
     });
     expect(rows[0]?.decision_json).not.toContain("sender@example.invalid");
     expect((await repairRoutingShadow(env)).examined).toBe(0);

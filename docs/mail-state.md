@@ -14,7 +14,9 @@ INBOX label as the Grok inbox bot's to-do list.
 | `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
-| Routing writes `done` (rule or classifier `ignore`, owner `handled`) | not yet: after the routing configuration moves to D1 |
+| Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
+| Routing writes `done` (rule or classifier `ignore`, owner `handled`) | not yet |
+| `authDomain`, `channel`, sender notes, classifier `ignore` allowed by a note (items 9–12) | not yet |
 | State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
 
 ## Storage

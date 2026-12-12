@@ -139,12 +139,18 @@ describe("mail handling", () => {
     ]);
     const handling = await readMailHandling(env, owner, "mail_synthetic-handled");
     expect(handling).toEqual({
-      job: { state: "complete", reason: null, revision: 1, at: "1970-01-01T00:00:00.000Z" },
+      job: {
+        state: "complete",
+        reason: null,
+        outcome: null,
+        revision: 1,
+        at: "1970-01-01T00:00:00.000Z",
+      },
       rule: {
         id: "synthetic-sign-in",
         label: "Sign-in code",
         match: `from == "${SECRET}"`,
-        outcome: "review",
+        outcome: "notify",
         category: "security",
         urgent: true,
         found: "configured",
@@ -250,7 +256,7 @@ describe("mail handling", () => {
     await shadow(await hash(candidate), "synthetic-other").run();
     expect(await readMailHandling(env, owner, "mail_synthetic-shadow")).toMatchObject({
       rule: null,
-      candidate: { rule: "synthetic-other", outcome: "review" },
+      candidate: { rule: "synthetic-other", outcome: "notify" },
     });
     // Under the active configuration's SHA-256 it names the active rule as it is.
     await env.MAIL_ARCHIVE.delete(ROUTING_CONFIG_KEY);
@@ -274,7 +280,7 @@ describe("mail handling", () => {
       ruleId: "synthetic-quiet",
     });
     expect(await readMailHandling(env, owner, "mail_synthetic-quiet")).toMatchObject({
-      job: { state: "ignored", reason: "static_rule", revision: 1 },
+      job: { state: "ignored", reason: "static_rule", outcome: "ignore", revision: 1 },
       rule: { id: "synthetic-quiet", match: "true", outcome: "ignore", changed: false },
       notification: null,
       owners: [],
@@ -305,6 +311,7 @@ describe("mail handling", () => {
       ),
     ]);
     const handling = await readMailHandling(env, owner, "mail_synthetic-classified");
+    // Answers stored before ADR 0017 read by their new names.
     expect(handling?.rule).toBeNull();
     expect(handling?.classifications).toEqual([
       {
@@ -312,7 +319,7 @@ describe("mail handling", () => {
         current: true,
         model: "claude-synthetic-current",
         state: "complete",
-        outcome: "ignore",
+        outcome: "leave",
         category: null,
         urgent: false,
         reason: "model_policy_exclusion",
@@ -324,7 +331,7 @@ describe("mail handling", () => {
         current: false,
         model: null,
         state: "held",
-        outcome: "hold",
+        outcome: "unknown",
         category: null,
         urgent: false,
         reason: "model_uncertain",

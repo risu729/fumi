@@ -11,6 +11,7 @@ import { htmlToText } from "./html-text.ts";
 import { OWNER_FAILED_CATEGORY } from "./routing.ts";
 import { policyJson, readPolicy } from "./routing-config-store.ts";
 import type { RoutingMetadata } from "./routing.ts";
+import { classifierOutcome, type RoutingOutcome } from "./routing-outcome.ts";
 
 export const ROUTING_POLICY_KEY = "config/routing-policy-v1.json";
 /** Also the model, key and budget source for link selection (`link-selection.ts`). */
@@ -22,6 +23,8 @@ export const routingPolicyConfigSchema = v.strictObject({
   instructions: v.pipe(v.string(), v.minLength(1), v.maxLength(24_000)),
   maxCallsPerDay: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000)),
   minimumConfidence: v.pipe(v.number(), v.minValue(0.5), v.maxValue(1)),
+  /** Read but without effect since ADR 0017: the classifier's `ignore` is `leave` until
+   * sender notes may allow it (item 12). */
   allowModelIgnore: v.boolean(),
   /** Separate opt-in for link selection. Routing classification ignores it. */
   linkSelection: v.optional(v.strictObject({ enabled: v.boolean() })),
@@ -115,7 +118,7 @@ export interface PolicySource {
   sms?: { text: string };
 }
 export interface PolicyResolution {
-  outcome: "review" | "ignore" | "hold";
+  outcome: RoutingOutcome;
   category: string | null;
   urgent: boolean;
   evidenceCode: string;
@@ -129,12 +132,20 @@ interface PolicyEnvironment {
 const BODY_LIMIT = 24 * 1024;
 /** Largest stored HTML part read for mail without a text part. */
 const HTML_LIMIT = 512 * 1024;
+/** No decision yet (`unknown`): retried as before. */
 const held = (code: string): PolicyResolution => ({
-  outcome: "hold",
+  outcome: "unknown",
   category: null,
   urgent: false,
   evidenceCode: code,
 });
+/** A stored answer by its ADR 0017 name (`classifierOutcome`). */
+function storedResolution(resolution: Omit<PolicyResolution, "outcome"> & { outcome: string }) {
+  return {
+    ...resolution,
+    outcome: classifierOutcome(resolution.outcome),
+  } satisfies PolicyResolution;
+}
 async function currentPolicy(env: PolicyEnvironment, source: PolicySource, etag: string) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
@@ -211,7 +222,7 @@ export async function resolveRoutingPolicy(
     .first<{ result_json: string }>();
   if (previous)
     return (await currentPolicy(env, source, object.etag))
-      ? (JSON.parse(previous.result_json) as PolicyResolution)
+      ? storedResolution(JSON.parse(previous.result_json) as PolicyResolution)
       : held("policy_or_source_changed");
   if (!env.ROUTING_ANTHROPIC_API_KEY) return held("model_not_configured");
   let body: string;
@@ -311,28 +322,45 @@ export async function resolveRoutingPolicy(
       if (!reply.ok) resolution = held("model_http_error");
       else {
         const decision = v.parse(decisionSchema, JSON.parse(reply.text) as unknown);
-        if (decision.confidence < config.minimumConfidence || decision.reasonCode === "uncertain")
-          resolution = held("model_uncertain");
-        else if (decision.reasonCode === "security_alert")
+        // Only fumi marks an owner failure (ADR 0014).
+        const category = decision.category === OWNER_FAILED_CATEGORY ? null : decision.category;
+        const unsure =
+          decision.confidence < config.minimumConfidence || decision.reasonCode === "uncertain";
+        // A security alert, then an urgent answer, wins over low confidence; low
+        // confidence leaves the mail for the sweep instead of holding it (ADR 0017 item 8).
+        if (decision.reasonCode === "security_alert")
           resolution = {
-            outcome: "review",
+            outcome: "notify",
             category: "security",
             urgent: true,
             evidenceCode: "model_security_alert",
           };
-        else if (
-          decision.outcome === "ignore" &&
-          (!config.allowModelIgnore ||
-            decision.reasonCode !== "policy_exclusion" ||
-            decision.category !== null ||
-            decision.urgent)
-        )
-          resolution = held("model_ignore_disallowed");
+        else if (decision.outcome === "review" && decision.urgent)
+          resolution = {
+            outcome: "notify",
+            category,
+            urgent: true,
+            evidenceCode: `model_${decision.reasonCode}`,
+          };
+        else if (unsure)
+          resolution = {
+            outcome: "leave",
+            category: null,
+            urgent: false,
+            evidenceCode: "model_uncertain",
+          };
+        else if (decision.outcome === "ignore")
+          // The classifier closes nothing until a sender note allows it (item 12).
+          resolution = {
+            outcome: "leave",
+            category: null,
+            urgent: false,
+            evidenceCode: `model_${decision.reasonCode}`,
+          };
         else
           resolution = {
-            outcome: decision.outcome,
-            // Only fumi marks an owner failure (ADR 0014).
-            category: decision.category === OWNER_FAILED_CATEGORY ? null : decision.category,
+            outcome: "notify",
+            category,
             urgent: decision.urgent,
             evidenceCode: `model_${decision.reasonCode}`,
           };
@@ -350,9 +378,9 @@ export async function resolveRoutingPolicy(
     attempts=attempts-?,lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?
     WHERE raw_key=? AND policy_sha256=? AND lease_token=? AND lease_until>?`)
     .bind(
-      resolution.outcome === "hold" ? "held" : "complete",
+      resolution.outcome === "unknown" ? "held" : "complete",
       JSON.stringify(resolution),
-      resolution.outcome === "hold" ? resolution.evidenceCode : null,
+      resolution.outcome === "unknown" ? resolution.evidenceCode : null,
       Number(!budgetReserved),
       finishedAt + 900_000,
       finishedAt,

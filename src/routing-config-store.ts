@@ -9,7 +9,8 @@ import type { NotificationAdapter } from "./plugin-offer.ts";
  * checks both, and a configuration hash is a hash of that shape.
  */
 
-type Outcome = "review" | "ignore" | "unresolved";
+/** As stored; `review` is `notify` from before ADR 0017 (`outcomeName`). */
+type Outcome = "notify" | "leave" | "ignore" | "unresolved" | "review";
 export interface StoredRule {
   id: string;
   priority: number;

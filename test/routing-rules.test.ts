@@ -273,7 +273,7 @@ describe("list_routing_rules", () => {
       id: "synthetic-alpha",
       priority: 10,
       match: 'subject.contains("alpha")',
-      outcome: "review",
+      outcome: "notify",
       category: "notice",
       urgent: false,
       label: "Alpha notice",
@@ -638,14 +638,14 @@ describe("routing_rule_usage", () => {
       outcomes: [
         {
           state: "complete",
-          outcome: "review",
+          outcome: "notify",
           category: "billing",
           evidence_code: "model_action_required",
           count: 2,
         },
         {
           state: "held",
-          outcome: "hold",
+          outcome: "unknown",
           category: null,
           evidence_code: "model_invalid_or_unavailable",
           count: 1,
@@ -864,7 +864,7 @@ describe("explain_routing", () => {
       source: "dispatch",
       plugin_id: null,
       rule_id: "synthetic-alpha",
-      outcome: "review",
+      outcome: "notify",
       category: "notice",
       evidence_code: "static_rule",
       configuration_sha256: await routerHash(activeConfig),
@@ -955,7 +955,7 @@ describe("explain_routing", () => {
       source: "dispatch",
       plugin_id: null,
       rule_id: "synthetic-alpha",
-      outcome: "review",
+      outcome: "notify",
       category: "notice",
       evidence_code: "static_rule",
       configuration_sha256: null,
@@ -1090,13 +1090,14 @@ describe("explain_routing", () => {
       BASE,
     );
     expect(v.is(toolOutputSchemas.explain_routing, model)).toBe(true);
+    // A classifier ignore stored before ADR 0017 reads as leave: it closed nothing.
     expect(model).toMatchObject({
       decided_by: {
         kind: "classifier",
-        outcome: "ignore",
+        outcome: "leave",
         evidence_code: "model_policy_exclusion",
       },
-      classifications: [{ state: "complete", outcome: "ignore", category: null }],
+      classifications: [{ state: "complete", outcome: "leave", category: null }],
     });
   });
 });

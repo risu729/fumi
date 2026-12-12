@@ -1,0 +1,39 @@
+/**
+ * The four routing outcomes (ADR 0017 item 7) and how records written before them read.
+ *
+ * - `notify`: the bot is woken now (was `review`).
+ * - `leave`: nobody is woken; the inbox sweep reads it.
+ * - `ignore`: nothing is owed; routing closes the mail.
+ * - `unknown`: no decision yet (was `hold`/`held`); retried.
+ */
+export type RoutingOutcome = "notify" | "leave" | "ignore" | "unknown";
+export const ROUTING_OUTCOMES = ["notify", "leave", "ignore", "unknown"] as const;
+
+/**
+ * A classifier answer by its ADR 0017 name. Answers saved before it say `review` for
+ * `notify` and `hold` for `unknown`; their `ignore`, which always carried
+ * `policy_exclusion`, means `leave`, as no sender note allowed closing then.
+ */
+export function classifierOutcome(outcome: string): RoutingOutcome {
+  if (outcome === "review" || outcome === "notify") return "notify";
+  if (outcome === "ignore" || outcome === "leave") return "leave";
+  return "unknown";
+}
+
+/**
+ * The outcome of a dispatch job that decided without a notification, from
+ * `routing_dispatch_jobs.outcome`, or, for a job written before that column, from its
+ * state and code: an `ignored` job was closed only by a rule (`static_rule`); the
+ * cutoff, the classifier and the notification gate left it.
+ */
+export function jobOutcome(
+  state: string,
+  code: string | null,
+  stored: string | null,
+): RoutingOutcome | null {
+  if (stored !== null && (ROUTING_OUTCOMES as readonly string[]).includes(stored))
+    return stored as RoutingOutcome;
+  if (state === "ignored") return code === "static_rule" ? "ignore" : "leave";
+  if (state === "held") return "unknown";
+  return null;
+}

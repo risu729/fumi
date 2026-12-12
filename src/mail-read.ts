@@ -1107,6 +1107,8 @@ export interface RoutingRecord {
   job_failure_code: string | null;
   /** The static rule that ended the routing without a notification, when one did. */
   job_rule_id: string | null;
+  /** ADR 0017's outcome of the job; null on jobs written before it (`jobOutcome`). */
+  job_outcome: string | null;
   /** The notification's lane, the rule that sent it and its payload's classification. */
   action_state: string | null;
   action_rule_id: string | null;
@@ -1123,7 +1125,7 @@ export interface RoutingRecord {
  */
 /** The routing dispatch's record of a mail, as `mail:read` may see it (`mailOutcome`). */
 export const ROUTING_COLUMNS = `j.state AS job_state,
-       j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,a.state AS action_state,
+       j.failure_code AS job_failure_code,j.rule_id AS job_rule_id,j.outcome AS job_outcome,a.state AS action_state,
        a.rule_id AS action_rule_id,
        json_extract(a.payload_json,'$.classification.category') AS action_category,
        json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
@@ -1183,6 +1185,7 @@ export function routingRecord(
         state: row.job_state,
         job_failure_code: row.job_failure_code,
         job_rule_id: row.job_rule_id,
+        job_outcome: row.job_outcome,
         action_state: row.action_state,
         action_rule_id: row.action_rule_id,
         action_category: row.action_category,

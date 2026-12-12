@@ -5,7 +5,8 @@ stateはルール案と一緒に確定では？"), together with the owner-only 
 every rule and the classifier prompt (private, like the rules themselves). The owner's
 earlier choices are quoted where they apply; choices marked "(agent)" were made by
 agents and are not confirmed by the owner. The draft was reviewed by an independent
-subagent against the code. Not implemented yet. Amends
+subagent against the code. Being implemented: [mail state](../mail-state.md#status)
+lists what is done. Amends
 [ADR 0008](0008-owner-web-client-and-gmail-as-backup.md), which says fumi has no mailbox
 state; [ADR 0011](0011-verification-codes-in-the-web-client.md) decision 4 (push); and
 [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md), whose alternatives rejected
@@ -234,6 +235,17 @@ Date: 2026-12-12
   (techo work, not fumi). Until it does, Gmail INBOX and fumi's state can disagree.
 - Every MCP tool output that names an outcome changes its enum (`review` → `notify`,
   `held` → `unknown`, plus `leave`).
+- Implementation of item 7 (agent): rules, settings and tool inputs take the new names;
+  a stored rule or fallback still named `review` reads as `notify`, and is rewritten
+  only when that rule is next changed. `routing_dispatch_jobs.state` keeps its values
+  (`held` and `ignored` drive retries and the due index); a nullable `outcome` column
+  (migration 0046) holds the outcome, and a job written before it is read by its state
+  and code (`ignored` by `static_rule` → `ignore`, any other `ignored` → `leave`, `held`
+  → `unknown`). The notification payload keeps `classification.outcome: "review"` on
+  the wire, so payloads already built keep their bytes and tayori and the Grok bot,
+  which read only `category` and `urgent`, need no change. The policy's
+  `allowModelIgnore` is still accepted but has no effect: until sender notes (item 12)
+  exist, a classifier `ignore` is `leave`.
 
 ## Alternatives
 

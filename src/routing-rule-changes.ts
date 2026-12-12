@@ -1,5 +1,10 @@
 import * as v from "valibot";
-import { isValidRoutingRuleMatch, ROUTING_LIMITS, type RoutingRule } from "./routing.ts";
+import {
+  isValidRoutingRuleMatch,
+  outcomeName,
+  ROUTING_LIMITS,
+  type RoutingRule,
+} from "./routing.ts";
 import {
   loadShadowConfiguration,
   parseShadowArtifact,
@@ -130,7 +135,7 @@ export function normalized(rule: RoutingRule): RoutingRule {
 }
 
 export function checkRule(rule: RoutingRule) {
-  if (rule.outcome !== "review") {
+  if (outcomeName(rule.outcome) !== "notify") {
     if (rule.category !== undefined)
       throw new RuleChangeError("rule_category_not_allowed", "rule.category");
     if (rule.urgent !== undefined)

@@ -963,6 +963,7 @@ describe("durable routing dispatch in workerd", () => {
         },
         // A rule that leaves the decision to the classifier decides nothing itself.
         { id: "synthetic-ask", priority: 3, match: 'subject == "Ask"', outcome: "unresolved" },
+        { id: "synthetic-leave", priority: 4, match: 'subject == "Leave"', outcome: "leave" },
       ],
       fallback: "unresolved",
     });
@@ -972,11 +973,11 @@ describe("durable routing dispatch in workerd", () => {
     const asked = await source(3, { subject: "Ask" });
     await source(4, { subject: "Another" });
     const gated = await source(5, { subject: "Gated" });
-    await source(6, { subject: "Drop too" });
+    await source(6, { subject: "Leave" });
     const destination = service(),
       run = runtime({ "active-a": destination.binding });
     run.resolveFallback = async (item) => ({
-      outcome: item.rawKey === asked.rawKey ? "review" : "ignore",
+      outcome: item.rawKey === asked.rawKey ? "notify" : "leave",
       category: null,
       urgent: false,
       evidenceCode: "synthetic_model",
@@ -993,9 +994,14 @@ describe("durable routing dispatch in workerd", () => {
     const jobs = async () =>
       (
         await env.MAIL_CATALOG.prepare(
-          "SELECT state,failure_code,rule_id FROM routing_dispatch_jobs ORDER BY raw_key",
-        ).all<{ state: string; failure_code: string | null; rule_id: string | null }>()
-      ).results.map((row) => [row.state, row.failure_code, row.rule_id]);
+          "SELECT state,failure_code,rule_id,outcome FROM routing_dispatch_jobs ORDER BY raw_key",
+        ).all<{
+          state: string;
+          failure_code: string | null;
+          rule_id: string | null;
+          outcome: string | null;
+        }>()
+      ).results.map((row) => [row.state, row.failure_code, row.rule_id, row.outcome]);
     const lanes = async () =>
       (
         await env.MAIL_CATALOG.prepare(
@@ -1003,14 +1009,15 @@ describe("durable routing dispatch in workerd", () => {
         ).all()
       ).results;
     await pass();
+    // ADR 0017 item 7: each job keeps its outcome; only a rule's ignore is `ignore`.
     expect(await jobs()).toEqual([
-      ["complete", null, null],
-      ["ignored", "static_rule", "synthetic-drop"],
-      ["complete", null, null],
-      ["ignored", "synthetic_model", null],
+      ["complete", null, null, "notify"],
+      ["ignored", "static_rule", "synthetic-drop", "ignore"],
+      ["complete", null, null, "notify"],
+      ["ignored", "synthetic_model", null, "leave"],
       // The gate decided against the notification, not the rule that asked for it.
-      ["ignored", "synthetic_gate", null],
-      ["ignored", "static_rule", "synthetic-drop"],
+      ["ignored", "synthetic_gate", null, "leave"],
+      ["ignored", "static_rule", "synthetic-leave", "leave"],
     ]);
     expect(await lanes()).toEqual([
       { raw_key: notified.rawKey, state: "handled", rule_id: "synthetic-notify" },
@@ -1043,7 +1050,7 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     await source(7, { subject: "Drop again" });
     await pass();
-    expect((await jobs()).at(-1)).toEqual(["held", "notification_not_configured", null]);
+    expect((await jobs()).at(-1)).toEqual(["held", "notification_not_configured", null, "unknown"]);
     expect(destination.requests).toHaveLength(2);
   });
   it("ignores the held backlog once a destination arrives with a cutoff, but notifies newer mail", async () => {
@@ -1061,7 +1068,7 @@ describe("durable routing dispatch in workerd", () => {
       destination = service(),
       run = runtime({ owner: owner.binding, "active-a": destination.binding });
     const classify = vi.fn(async () => ({
-      outcome: "review" as const,
+      outcome: "notify" as const,
       category: null,
       urgent: false,
       evidenceCode: "synthetic_classified",
@@ -1606,7 +1613,7 @@ describe("durable routing dispatch in workerd", () => {
     const before = await sms("Synthetic old code", new Date(clock - 120_000).toISOString());
     const sent: globalThis.Request[] = [];
     const fallback = vi.fn<NonNullable<RoutingDispatchRuntime["resolveFallback"]>>(async () => ({
-      outcome: "ignore",
+      outcome: "leave",
       category: null,
       urgent: false,
       evidenceCode: "model_policy_exclusion",
@@ -2631,7 +2638,7 @@ describe("durable routing dispatch in workerd", () => {
     const run = runtime({ "active-a": destination.binding });
     let gates = 0;
     run.resolveFallback = async () => ({
-      outcome: "review",
+      outcome: "notify",
       category: "security",
       urgent: true,
       evidenceCode: "synthetic_classified",
@@ -2669,7 +2676,7 @@ describe("durable routing dispatch in workerd", () => {
     const run = runtime({ "active-a": destination.binding });
     let category = "billing";
     run.resolveFallback = async () => ({
-      outcome: "review",
+      outcome: "notify",
       category,
       urgent: false,
       evidenceCode: "synthetic_classified",
@@ -2701,7 +2708,7 @@ describe("durable routing dispatch in workerd", () => {
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
     run.resolveFallback = async () => ({
-      outcome: "review",
+      outcome: "notify",
       category: "billing",
       urgent: false,
       evidenceCode: "synthetic_classified",
@@ -2749,7 +2756,7 @@ describe("durable routing dispatch in workerd", () => {
     const run = runtime({ "active-a": destination.binding });
     let category = "billing";
     run.resolveFallback = async () => ({
-      outcome: "review",
+      outcome: "notify",
       category,
       urgent: false,
       evidenceCode: "synthetic_classified",
@@ -2867,7 +2874,7 @@ describe("durable routing dispatch in workerd", () => {
     const run = runtime({ "active-a": destination.binding });
     let category = "billing";
     run.resolveFallback = async () => ({
-      outcome: "review",
+      outcome: "notify",
       category,
       urgent: false,
       evidenceCode: "synthetic_classified",
@@ -2896,7 +2903,7 @@ describe("durable routing dispatch in workerd", () => {
     const destination = service();
     const run = runtime({ "active-a": destination.binding });
     run.resolveFallback = async () => ({
-      outcome: "review",
+      outcome: "notify",
       urgent: false,
       evidenceCode: "synthetic_classified",
       ...extra,
@@ -3857,7 +3864,7 @@ describe("SMS offers and two exclusive owners (ADR 0014)", () => {
       ...base,
       transport: { ...base.transport!, rpcServices: { "synthetic-sign-in": owner.binding } },
       resolveFallback: async () => ({
-        outcome: "review",
+        outcome: "notify",
         category: null,
         urgent: false,
         evidenceCode: "synthetic_review",

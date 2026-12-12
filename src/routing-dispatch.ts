@@ -1,3 +1,4 @@
+import type { RoutingOutcome } from "./routing-outcome.ts";
 import * as v from "valibot";
 import { OWNER_FAILED_CATEGORY, ROUTING_LIMITS, routingCategorySchema } from "./routing.ts";
 import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
@@ -69,7 +70,7 @@ export interface RoutingDispatchSource {
   ingressMail?: { text: string | null; html: string | null; raw: Uint8Array };
 }
 export interface RoutingFallback {
-  outcome: "review" | "ignore" | "hold";
+  outcome: RoutingOutcome;
   category: string | null;
   urgent: boolean;
   evidenceCode: string;
@@ -220,7 +221,7 @@ function ownerRetryDelay(attempts: number) {
 }
 /** The one classification of a failure notification. */
 const FAILURE_RESOLUTION: RoutingFallback = {
-  outcome: "review",
+  outcome: "notify",
   category: null,
   urgent: false,
   evidenceCode: "extraction_failed",
@@ -228,7 +229,7 @@ const FAILURE_RESOLUTION: RoutingFallback = {
 /** The fixed classification of an owner failure (ADR 0014): notified once, marked as a
  * failure and not urgent, with no rule, classifier or gate. */
 const OWNER_FAILURE_RESOLUTION: RoutingFallback = {
-  outcome: "review",
+  outcome: "notify",
   category: OWNER_FAILED_CATEGORY,
   urgent: false,
   evidenceCode: "owner_failed",
@@ -312,7 +313,7 @@ export function boundedAddress(address: string | undefined): string {
     : "";
 }
 const fallbackSchema = v.strictObject({
-  outcome: v.picklist(["review", "ignore", "hold"]),
+  outcome: v.picklist(["notify", "leave", "ignore", "unknown"]),
   category: v.nullable(routingCategorySchema),
   urgent: v.boolean(),
   evidenceCode: v.pipe(v.string(), v.regex(reasonPattern)),
@@ -607,10 +608,13 @@ async function job(
   // The static rule that decided this outcome, when the outcome is the job's own
   // (ignored or held). A notification's rule is kept on its lane.
   ruleId: string | null = null,
+  // The routing outcome (ADR 0017 item 7). A held job has none yet; an owner's lane, a
+  // job that ended with no decision, has none at all.
+  outcome: RoutingOutcome | null = state === "held" ? "unknown" : null,
 ) {
   await db
     .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
-    failure_code=?,rule_id=?,next_attempt_at=?,updated_at=? WHERE raw_key=? AND lease_token=?`)
+    failure_code=?,rule_id=?,outcome=?,next_attempt_at=?,updated_at=? WHERE raw_key=? AND lease_token=?`)
     .bind(
       item.rawSha256,
       item.extractionUpdatedAt,
@@ -618,6 +622,7 @@ async function job(
       state,
       reason,
       ruleId,
+      outcome,
       now + 30_000,
       now,
       item.rawKey,
@@ -1915,7 +1920,17 @@ async function routeOne(
     );
     if (typeof state !== "string") {
       // oxlint-disable-next-line no-await-in-loop -- Fail closed if an unexpected owner result requests policy suppression.
-      await job(db, item, config.artifact.revision, "ignored", state.evidenceCode, now, token);
+      await job(
+        db,
+        item,
+        config.artifact.revision,
+        "ignored",
+        state.evidenceCode,
+        now,
+        token,
+        null,
+        "leave",
+      );
       return;
     }
     if (state === "not_applicable") continue;
@@ -1982,7 +1997,18 @@ async function routeOne(
       WHERE operation_id=? AND state IN ('ready','retry')`)
       .bind(now, await routingOperationId(item.rawKey, "action"))
       .run();
-    await job(db, item, config.artifact.revision, "ignored", "received_before_cutoff", now, token);
+    // Left for the sweep, never closed (ADR 0017 item 7).
+    await job(
+      db,
+      item,
+      config.artifact.revision,
+      "ignored",
+      "received_before_cutoff",
+      now,
+      token,
+      null,
+      "leave",
+    );
     return;
   }
   const destination = config.artifact.destination;
@@ -2023,15 +2049,17 @@ async function routeOne(
   if (!resolution && decision) {
     if (decision.fallback.outcome !== "unresolved") ruleId = decision.fallback.ruleId;
     resolution =
-      decision.fallback.outcome === "review"
+      decision.fallback.outcome === "notify"
         ? {
-            outcome: "review",
+            outcome: "notify",
             category: decision.fallback.category ?? null,
             urgent: decision.fallback.urgent ?? false,
             evidenceCode: "static_rule",
           }
         : {
-            outcome: decision.fallback.outcome === "ignore" ? "ignore" : "hold",
+            // `unresolved` without a classifier has no decision.
+            outcome:
+              decision.fallback.outcome === "unresolved" ? "unknown" : decision.fallback.outcome,
             category: null,
             urgent: false,
             evidenceCode: "static_rule",
@@ -2043,16 +2071,17 @@ async function routeOne(
       );
   }
   if (!resolution) throw new Error("Routing decision unavailable");
-  if (resolution.outcome !== "review") {
+  if (resolution.outcome !== "notify") {
     await job(
       db,
       item,
       config.artifact.revision,
-      resolution.outcome === "ignore" ? "ignored" : "held",
+      resolution.outcome === "unknown" ? "held" : "ignored",
       resolution.evidenceCode,
       now,
       token,
       ruleId,
+      resolution.outcome,
     );
     return;
   }
@@ -2082,8 +2111,18 @@ async function routeOne(
     ruleId,
   );
   if (typeof state !== "string") {
-    // The notification gate decided, not the rule.
-    await job(db, item, config.artifact.revision, "ignored", state.evidenceCode, now, token);
+    // The notification gate decided, not the rule: nothing closes the mail.
+    await job(
+      db,
+      item,
+      config.artifact.revision,
+      "ignored",
+      state.evidenceCode,
+      now,
+      token,
+      null,
+      "leave",
+    );
     return;
   }
   await job(
@@ -2098,6 +2137,8 @@ async function routeOne(
     ["handled", "accepted"].includes(state) ? null : "notification_pending",
     now,
     token,
+    null,
+    "notify",
   );
 }
 

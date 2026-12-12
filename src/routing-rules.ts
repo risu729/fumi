@@ -1,8 +1,10 @@
+import { classifierOutcome, jobOutcome, type RoutingOutcome } from "./routing-outcome.ts";
 import * as v from "valibot";
 import {
   readRoutingConfig,
   type RoutingAdoption,
   type RoutingConfig,
+  outcomeName,
   routingRuleSchema,
 } from "./routing.ts";
 import {
@@ -43,7 +45,8 @@ export const ROUTING_USAGE_LIMITS = {
   maxNotYetEvaluated: 1000,
 } as const;
 
-type Outcome = RoutingConfig["fallback"];
+/** A rule outcome by its ADR 0017 name: a stored `review` reads as `notify`. */
+type Outcome = Exclude<RoutingConfig["fallback"], "review">;
 interface RuleSet {
   /** `unavailable`: storage could not be read, so a retry may succeed. `unreadable`:
    * the stored artifact is invalid. */
@@ -194,12 +197,12 @@ function publicRuleSet(set: RuleSet, other: RuleSet) {
     status: set.status,
     configuration_sha256: set.configurationSha256,
     uploaded_at: set.uploadedAt,
-    fallback: set.config?.fallback ?? null,
+    fallback: set.config ? outcomeName(set.config.fallback) : null,
     rules: (set.config?.rules ?? []).map((rule) => ({
       id: rule.id,
       priority: rule.priority,
       match: rule.match,
-      outcome: rule.outcome,
+      outcome: outcomeName(rule.outcome),
       category: rule.category ?? null,
       urgent: rule.urgent ?? null,
       label: rule.label ?? null,
@@ -299,14 +302,22 @@ const decisionSchema = v.object({
     v.maxLength(16),
   ),
   fallback: v.object({
-    outcome: v.picklist(["review", "ignore", "unresolved"]),
+    // Decisions stored before ADR 0017 say `review`.
+    outcome: v.pipe(
+      v.picklist(["notify", "leave", "ignore", "unresolved", "review"]),
+      v.transform(outcomeName),
+    ),
     ruleId: v.nullable(ruleIdSchema),
     category: v.optional(categorySchema),
     urgent: v.optional(v.boolean()),
   }),
 });
 const resolutionSchema = v.object({
-  outcome: v.picklist(["review", "ignore", "hold"]),
+  // Answers stored before ADR 0017 say `review`, `ignore` and `hold`.
+  outcome: v.pipe(
+    v.picklist(["notify", "leave", "ignore", "unknown", "review", "hold"]),
+    v.transform((outcome) => classifierOutcome(outcome)),
+  ),
   category: v.nullable(categorySchema),
   urgent: v.boolean(),
   evidenceCode: evidenceSchema,
@@ -527,7 +538,7 @@ export async function routingRuleUsage(
       scanned: scanned.length,
       truncated,
       oldest_scanned_received_at: oldest,
-      default_outcome: set.config?.fallback ?? null,
+      default_outcome: set.config ? outcomeName(set.config.fallback) : null,
       default_matches: defaultMatches,
       unreadable,
       not_evaluated: blocked.list(),
@@ -599,7 +610,7 @@ interface OfferEvidence {
 interface ClassificationEvidence {
   policy_sha256: string;
   state: string;
-  outcome: "review" | "ignore" | "hold" | null;
+  outcome: RoutingOutcome | null;
   category: string | null;
   urgent: boolean | null;
   evidence_code: string | null;
@@ -609,6 +620,9 @@ interface ClassificationEvidence {
 interface JobEvidence {
   state: string;
   reason: string | null;
+  /** ADR 0017's outcome of the job: null while it waits, and for a job that an owner
+   * ended or that died. */
+  outcome: RoutingOutcome | null;
   /** The rule that ended the routing without a notification (migration 0035). */
   rule_id: string | null;
   revision: number;
@@ -691,7 +705,7 @@ export async function routingEvidence(env: RoutingRulesEnvironment, messageId: s
       .all<ShadowRow>()
       .then((rows) => rows.results),
     db
-      .prepare(`SELECT source_sha256,extraction_updated_at,state,failure_code,rule_id,revision,updated_at
+      .prepare(`SELECT source_sha256,extraction_updated_at,state,failure_code,rule_id,outcome,revision,updated_at
         FROM routing_dispatch_jobs WHERE raw_key=?`)
       .bind(source.raw_key)
       .first<{
@@ -699,6 +713,7 @@ export async function routingEvidence(env: RoutingRulesEnvironment, messageId: s
         extraction_updated_at: number;
         state: string;
         failure_code: string | null;
+        outcome: string | null;
         rule_id: string | null;
         revision: number;
         updated_at: number;
@@ -816,6 +831,7 @@ export async function routingEvidence(env: RoutingRulesEnvironment, messageId: s
     ? {
         state: job.state,
         reason: evidence(job.failure_code),
+        outcome: jobOutcome(job.state, job.failure_code, job.outcome),
         rule_id: ruleId(job.rule_id),
         revision: job.revision,
         updated_at: new Date(job.updated_at).toISOString(),
@@ -872,7 +888,7 @@ export interface DecidedBy {
   source: "dispatch" | "shadow" | null;
   plugin_id: string | null;
   rule_id: string | null;
-  outcome: Outcome | "hold" | null;
+  outcome: Outcome | RoutingOutcome | null;
   category: string | null;
   evidence_code: string | null;
   configuration_sha256: string | null;
@@ -908,13 +924,7 @@ function decidedBy(
     if (handled) return { ...base, kind: "plugin", plugin_id: handled.lane.slice("owner:".length) };
     const action = offers.find((offer) => offer.lane === "action");
     const code = action?.evidence_code ?? job.reason;
-    const outcome: DecidedBy["outcome"] = action
-      ? "review"
-      : job.state === "ignored"
-        ? "ignore"
-        : job.state === "complete"
-          ? null
-          : "hold";
+    const outcome: DecidedBy["outcome"] = action ? "notify" : job.outcome;
     if (code === "static_rule") {
       const active = sets.active;
       // The rule dispatch recorded beside its decision (migration 0035).

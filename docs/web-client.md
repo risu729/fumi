@@ -330,8 +330,9 @@ category is the line's one word in the text colour.
 | --- | --- |
 | "Notified" | `bell`, in the accent colour |
 | "Not notified" | `bell-off`; also on the "Not notified" chip above the rows |
+| "Ignored" | `eye-off` |
 | "Handled by" | `user-check`, in the accent colour |
-| "Held" | `circle-pause` |
+| "Undecided" | `circle-pause`, in the warning colour |
 | "Pending" | `clock` |
 | "Failed" | `triangle-alert` |
 | "rule" | `funnel` |
@@ -353,8 +354,9 @@ carries the list's summary, not the `mail:routing` details:
 | --- | --- | --- |
 | the `action` lane is `accepted` or `handled` | `notified` | "Notified", the category, who decided |
 | otherwise an owner lane is `handled` | `owner` | "Handled by" and the plugin's ID |
-| otherwise the job is `ignored` | `not_notified` | "Not notified", who decided |
-| the job is `held` | `held` | "Held", who decided or why |
+| otherwise the job's [outcome](routing-dispatch.md#outcomes) is `leave` | `left` | "Not notified", who decided or why |
+| the job's outcome is `ignore` | `ignored` | "Ignored", who decided |
+| the job's outcome is `unknown` (it is `held`) | `unknown` | "Undecided", who decided or why |
 | the job is `waiting` | `pending` | "Pending" and the job's code |
 | the job is `dead` | `failed` | "Failed" and the job's code, unless it is `notification_pending` |
 
@@ -388,8 +390,8 @@ is restated only on the next routing pass.
 - **No outcome** (`outcome: null`, nothing shown): mail without a job (received before
   the dispatch existed, or not routed yet), a job decided for other bytes than the
   catalog holds now, and a `complete` job with neither lane.
-- **`by: "model"`** also covers a classifier step that gave no answer: "Held model
-  budget exhausted".
+- **`by: "model"`** also covers a classifier step that gave no answer: "Undecided
+  model budget exhausted".
 - **Untrusted values.** The category and the evidence code pass through the
   classifier's answer. Each code, category, rule ID and plugin ID is shown only when it
   is a symbol (`^[a-z][a-z0-9_-]{0,63}$`); of a lane's payload only the classification
@@ -404,7 +406,7 @@ default (2026-12-11 16:25 UTC); the [filter sheet](#filters) chooses it. It leav
 the mail whose `action` lane is `accepted` or `handled` and the mail an owner lane
 `handled`: the first two rows of the table above, read by the same query (`notNotified`
 of `listLiveMail`), so no row it lists says "Notified" or "Handled by". Everything else
-stays: ignored, held, pending and failed mail, and mail without an outcome.
+stays: left, ignored, undecided, pending and failed mail, and mail without an outcome.
 
 - **Address.** `show` is kept by "Older mail", "Newest mail" and the once-a-minute read.
   Any other value of `show` lists all mail. The server function takes it as
@@ -510,9 +512,9 @@ address says what is shown, and the MCP tools take the same query
   mail alone, so the sheet hides them while it is chosen; Mail goes with them, and then
   opens the search. It goes with "Not notified" both ways. Each narrowing has a chip
   ("SMS", "Mail", "Not notified") that takes it off and keeps the other.
-- **Later.** The other outcomes of "How fumi handled it" (Notified, Handled by an
-  owner, Held, Failed) and "Has: Code" are later changes; they need the search to know
-  them, as SMS on the search does.
+- **Later.** The other outcomes of "How fumi handled it" (Notified, Handled by an owner,
+  Ignored, Undecided, Failed) and "Has: Code" are later changes; they need the search to
+  know them, as SMS on the search does.
 
 ## SMS
 
@@ -900,10 +902,10 @@ starts with an icon and its word, both on screen:
 | Line | Icon (lucide) | What it says |
 | --- | --- | --- |
 | "Rule" | `funnel` | The static rule that decided (kept on the job or the `action` lane since migration 0035, or attributed from a current shadow decision), named by its label, else its ID in words, with its outcome, category, urgency and match expression as the active configuration has them now. A rule is edited in place, so when the decision's dispatch revision (the latest pass's) is not the active one the line adds "The rules changed since this decision; it may have used another version."; a rule gone from the configuration says "No longer in the rules.", and an active configuration that cannot be read "The rules could not be read." A shadow decision is named only when it was made under the active configuration's SHA-256. |
-| "Classifier" | `sparkles` | One line per policy it ran under: the answer (`review`, `ignore`, "held", "pending"), its category, urgency and evidence code as words, the hold code, "current policy" or "earlier policy" (told apart by the policy's SHA-256, which is not shown: owner, 2026-12-11 16:05 UTC), and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
+| "Classifier" | `sparkles` | One line per policy it ran under: the answer by its [outcome](routing-dispatch.md#outcomes) ("notify", "not notified", "ignored", "undecided", "pending"; an answer stored before ADR 0017 by its new name), its category, urgency and evidence code as words, the hold code, "current policy" or "earlier policy" (told apart by the policy's SHA-256, which is not shown: owner, 2026-12-11 16:05 UTC), and the model of the current policy. Only the current policy object exists (`config/routing-policy-v1.json`), so an earlier policy's model is unknown; the object is read and hashed (at most 64 KiB) beside the evidence on every view. No confidence or free text is stored. |
 | "Notification" | `bell` | The `action` lane: its state ("accepted", "declined", "withdrawn", "gave up", …), the classification it carried, its failure code (such as "http acceptance only"), its attempts and when it last changed. |
 | "Owner" | `user-check` | One line per owner lane: the plugin ID, the manifest version its offer was built under, its state, failure code, attempts and time. fumi's own decline (`no_sign_in`, nothing sent) and a lane ended because its granted text could not be built (`input_unavailable`, nothing sent; see [grants a source cannot supply](routing-dispatch.md#grants-a-source-cannot-supply)) read "not offered". The mail fields an offer granted are never read. |
-| "Routing" | `route` | The dispatch job: its state ("done", "not notified", "held", "waiting", "gave up"), its reason code as words, the dispatch revision and when it last changed. |
+| "Routing" | `route` | The dispatch job: its outcome when it ended without a notification ("not notified", "ignored", "undecided"), else its state ("done", "waiting", "gave up"), its reason code as words, the dispatch revision and when it last changed. |
 | "Candidate rules" | `flask-conical` | While the candidate (shadow) configuration differs from the active one: what its current decision would do. |
 
 Times are in the request's time zone like the rest of the page. When the evidence

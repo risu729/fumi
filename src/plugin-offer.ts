@@ -97,6 +97,8 @@ export interface PluginOfferRequest {
   manifestVersion?: string;
   manifestSha256?: string;
   classification?: {
+    /** The wire word for the outcome `notify` (ADR 0017), kept so that a payload built
+     * earlier keeps its bytes and receivers need no change. */
     outcome: "review";
     category: string | null;
     urgent: boolean;

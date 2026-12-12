@@ -2,6 +2,7 @@
 // tool say it (docs/web-client.md, "Outcome"): one summary of the dispatch's record,
 // safe for `mail:read` because it holds no match expression.
 import type { RoutingRecord } from "./mail-read.ts";
+import { jobOutcome } from "./routing-outcome.ts";
 import type { MailOutcome } from "./web-context.ts";
 
 // Codes and IDs are fumi's own symbols, but the category and the evidence code pass
@@ -43,15 +44,14 @@ export function mailOutcome(row: RoutingRecord): MailOutcome | null {
   }
   const owner = symbol(row.owner);
   if (owner) return { ...none, result: "owner", owner };
+  const outcome = jobOutcome(row.state, row.job_failure_code, row.job_outcome);
+  if (outcome === "leave" || outcome === "ignore" || outcome === "unknown")
+    return {
+      ...none,
+      result: outcome === "leave" ? "left" : outcome === "ignore" ? "ignored" : "unknown",
+      ...decidedBy(row.job_failure_code, row.job_rule_id),
+    };
   switch (row.state) {
-    case "ignored":
-      return {
-        ...none,
-        result: "not_notified",
-        ...decidedBy(row.job_failure_code, row.job_rule_id),
-      };
-    case "held":
-      return { ...none, result: "held", ...decidedBy(row.job_failure_code, row.job_rule_id) };
     case "waiting":
       return { ...none, result: "pending", reason: symbol(row.job_failure_code) };
     case "dead":

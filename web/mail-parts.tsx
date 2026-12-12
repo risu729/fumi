@@ -3,6 +3,7 @@ import Bell from "lucide-react/icons/bell";
 import BellOff from "lucide-react/icons/bell-off";
 import Check from "lucide-react/icons/check";
 import CirclePause from "lucide-react/icons/circle-pause";
+import EyeOff from "lucide-react/icons/eye-off";
 import Clock from "lucide-react/icons/clock";
 import Copy from "lucide-react/icons/copy";
 import Funnel from "lucide-react/icons/funnel";
@@ -85,9 +86,13 @@ function followRowLink(event: MouseEvent<HTMLSpanElement>) {
 /** The result of the routing, as the icon that stands for its word. */
 export const RESULTS = {
   notified: { word: "Notified", icon: Bell },
-  not_notified: { word: "Not notified", icon: BellOff },
+  // `leave` (ADR 0017): nobody was woken; the inbox sweep reads it.
+  left: { word: "Not notified", icon: BellOff },
+  // `ignore`: a rule decided nothing is owed.
+  ignored: { word: "Ignored", icon: EyeOff },
   owner: { word: "Handled by", icon: UserCheck },
-  held: { word: "Held", icon: CirclePause },
+  // `unknown`: no decision yet.
+  unknown: { word: "Undecided", icon: CirclePause },
   pending: { word: "Pending", icon: Clock },
   failed: { word: "Failed", icon: TriangleAlert },
 } as const;
@@ -100,9 +105,10 @@ export const ruleWords = (id: string) => id.replaceAll("-", " ");
 export const TONES: Record<MailOutcome["result"], string> = {
   notified: "text-accent",
   owner: "text-accent",
-  not_notified: "text-muted",
+  left: "text-muted",
+  ignored: "text-muted",
   pending: "text-muted",
-  held: "text-warn",
+  unknown: "text-warn",
   failed: "text-bad",
 };
 
