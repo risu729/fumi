@@ -1096,6 +1096,9 @@ describe("durable routing dispatch in workerd", () => {
     await source(6, { subject: "Other", receivedAt: at(15) });
     const owned = await source(7, { subject: "合成の確認", receivedAt: at(16) });
     const noted = await source(8, { subject: "Noted", receivedAt: at(17) });
+    // A note without the closing code, or the code without a note, closes nothing.
+    const halfNoted = await source(9, { subject: "Half noted", receivedAt: at(18) });
+    const halfCoded = await source(10, { subject: "Half coded", receivedAt: at(19) });
     // An agent's decision is never overridden.
     await env.MAIL_CATALOG.prepare(`INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
       VALUES(?,'mail','kept',?,1,'synthetic-agent','synthetic-principal','still owed')`)
@@ -1107,21 +1110,36 @@ describe("durable routing dispatch in workerd", () => {
     // An ignore that no rule decided leaves the mail open unless a sender note allowed
     // the classifier's reason (item 12).
     run.resolveFallback = async (item) =>
-      item.metadata.subject === "Noted"
+      item.metadata.subject === "Half noted"
         ? {
             outcome: "ignore",
             category: null,
             urgent: false,
-            evidenceCode: "model_note_no_value_notice",
+            evidenceCode: "synthetic_model",
             senderNote: "synthetic-news",
           }
-        : {
-            outcome: "ignore",
-            category: null,
-            urgent: false,
-            evidenceCode: "synthetic_model",
-          };
-    for (let pass = 0; pass < 4; pass++) {
+        : item.metadata.subject === "Half coded"
+          ? {
+              outcome: "ignore",
+              category: null,
+              urgent: false,
+              evidenceCode: "model_note_no_value_notice",
+            }
+          : item.metadata.subject === "Noted"
+            ? {
+                outcome: "ignore",
+                category: null,
+                urgent: false,
+                evidenceCode: "model_note_no_value_notice",
+                senderNote: "synthetic-news",
+              }
+            : {
+                outcome: "ignore",
+                category: null,
+                urgent: false,
+                evidenceCode: "synthetic_model",
+              };
+    for (let pass = 0; pass < 5; pass++) {
       // oxlint-disable-next-line no-await-in-loop -- Each pass routes the next sources.
       await repairRoutingDispatch(env, run);
       // oxlint-disable-next-line no-await-in-loop -- Lets the next pass take new leases.
@@ -1205,6 +1223,16 @@ describe("durable routing dispatch in workerd", () => {
         .bind(noted.rawKey)
         .first(),
     ).toEqual({ outcome: "ignore", failure_code: "model_note_no_value_notice" });
+    // Both half cases were decided, and neither closed the mail.
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT outcome FROM routing_dispatch_jobs WHERE raw_key IN (?,?)",
+        )
+          .bind(halfNoted.rawKey, halfCoded.rawKey)
+          .all()
+      ).results,
+    ).toEqual([{ outcome: "ignore" }, { outcome: "ignore" }]);
     expect(owner.requests.length).toBeGreaterThan(0);
   });
   it("closes an SMS that an ignore rule matched as kind sms", async () => {

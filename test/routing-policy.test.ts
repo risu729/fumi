@@ -676,6 +676,15 @@ describe("bounded private routing policy in workerd", () => {
       await run(await authenticated("note-unmatched-code"), { ...ignore, reasonCode: "other_code" })
         .result,
     ).toMatchObject({ outcome: "unknown", evidenceCode: "model_invalid_or_unavailable" });
+    // An urgent ignore is never closed.
+    expect(
+      await run(await authenticated("note-urgent"), { ...ignore, urgent: true }).result,
+    ).toEqual({
+      outcome: "leave",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_no_value_notice",
+    });
     // Low confidence, a security alert and an urgent review still win over a note.
     expect(
       await run(await authenticated("note-unsure"), { ...ignore, confidence: 0.2 }).result,

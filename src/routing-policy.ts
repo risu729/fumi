@@ -47,8 +47,15 @@ export const senderNoteSchema = v.pipe(
       note.value === note.value.toLowerCase() &&
       note.text.isWellFormed() &&
       new Set(note.ignore).size === note.ignore.length &&
-      note.ignore.every((code) => !(CLASSIFIER_REASON_CODES as readonly string[]).includes(code)) &&
-      (note.ignore.length === 0 || note.field === "authDomain"),
+      note.ignore.every(
+        (code) =>
+          !(CLASSIFIER_REASON_CODES as readonly string[]).includes(code) &&
+          // `model_note_` marks a closing answer; a code may not look like one.
+          !code.startsWith("note_"),
+      ) &&
+      (note.ignore.length === 0 || note.field === "authDomain") &&
+      // `authDomain` is lowercase punycode (src/dkim.ts): anything else never matches.
+      (note.field !== "authDomain" || /^[a-z0-9.-]+$/.test(note.value)),
   ),
 );
 /** Also the model, key and budget source for link selection (`link-selection.ts`). */
@@ -282,7 +289,8 @@ export async function resolveRoutingPolicy(
   if (!env.ROUTING_ANTHROPIC_API_KEY) return held("model_not_configured");
   const notes = config.senderNotes ?? [];
   let authDomain: string | null = null;
-  // Read only when a note matches by it; an SMS has none.
+  // Read for every mail once any note matches by it (an original that cannot be read
+  // then holds the mail); an SMS has none.
   if (!source.sms && notes.some((note) => note.field === "authDomain"))
     try {
       authDomain = await routingAuthDomain(env, source.rawKey, source.rawSha256, now);
@@ -428,9 +436,11 @@ export async function resolveRoutingPolicy(
         else if (decision.outcome === "ignore") {
           // The classifier closes mail only for a reason a matched authenticated note
           // allows, and only while the policy's switch is on (item 12); else `leave`.
-          const note = config.allowModelIgnore
-            ? allowing.find((item) => item.ignore.includes(decision.reasonCode))
-            : undefined;
+          // An answer the model marked urgent is never closed, whatever the note allows.
+          const note =
+            config.allowModelIgnore && !decision.urgent
+              ? allowing.find((item) => item.ignore.includes(decision.reasonCode))
+              : undefined;
           resolution = note
             ? {
                 outcome: "ignore",

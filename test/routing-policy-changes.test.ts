@@ -317,6 +317,19 @@ describe("live classifier policy changes", () => {
       sender_notes: [],
     })) as { policy_sha256: string };
     expect(cleared.policy_sha256).toBe(before.policy.policy_sha256);
+    // The exact object a policy without notes had before notes existed.
+    expect((await loadRoutingPolicy(env))!.input.text).toBe(
+      JSON.stringify({
+        schemaVersion: 1,
+        enabled: true,
+        provider: "anthropic",
+        model: "claude-haiku-5-5",
+        instructions: PROMPT,
+        maxCallsPerDay: 300,
+        minimumConfidence: 0.65,
+        allowModelIgnore: true,
+      }),
+    );
     expect(
       await env.MAIL_CATALOG.prepare(
         "SELECT count(*) AS n FROM routing_sender_notes WHERE policy_id=6",
@@ -329,6 +342,8 @@ describe("live classifier policy changes", () => {
     ["a built-in reason code", { ignore: ["policy_exclusion"] }],
     ["a repeated code", { ignore: ["no_value_notice", "no_value_notice"] }],
     ["an uppercase value", { value: "News.example" }],
+    ["a code like a closing evidence code", { ignore: ["note_promo"] }],
+    ["a non-ASCII domain", { value: "例え.jp" }],
   ])("refuses a sender note with %s, writing nothing", async (_name, override) => {
     await seed();
     const note = {

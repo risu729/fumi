@@ -66,46 +66,6 @@ retried as before. A decision cached before ADR 0017 is read by its new name: `r
 → `notify`, `ignore` → `leave`, `hold` → `unknown`. A cached `ignore` is `ignore` only
 when its code starts with `model_note_`.
 
-## Sender notes
-
-A sender note is administrator text the classifier reads only for mail it matches
-(ADR 0017 item 11), so one sender's note never applies to another and mail matching no
-note costs no extra tokens:
-
-```json
-{
-  "id": "streaming-service",
-  "field": "authDomain",
-  "value": "mail.example.com",
-  "text": "Streaming service: ignore a re-subscribe offer without a discount (reasonCode \"no_value_notice\").",
-  "ignore": ["no_value_notice"]
-}
-```
-
-- `field` is `authDomain` (the From domain Cloudflare's verdict authenticates, the
-  [rule input](routing-shadow.md#cel-implementation-and-bounds)), `from` (the From
-  address, or an SMS sender) or `to` (one To address, or the SMS line number). `value`
-  is compared lowercase and exactly; `id` is lowercase letters, digits and `-`; `text`
-  is one line of at most 500 characters. A policy has at most 64 notes with unique ids.
-- The matched notes' texts follow the instructions in the system prompt, under
-  `Sender notes for this email:` (or `SMS:`), in policy order. Mail content never enters
-  the system prompt.
-- `ignore` lists up to 8 reason codes (lowercase letters, digits and `_`, none of the
-  five built-in ones). The output schema of a call offers the built-in codes plus the
-  codes of the matched `authDomain` notes, so the model cannot answer with another
-  sender's code. Only an `authDomain` note may list codes, because From and To can be
-  forged: a crafted mail cannot close itself, and an SMS, which has no `authDomain`, is
-  never closed by the classifier (item 12).
-- The original is read for its `authDomain` only when some note matches by it, through
-  the same cache as rules (`routing_auth_domains`); an original that cannot be read
-  holds the mail as `auth_domain_unavailable`.
-- A closing `ignore` is stored in the job as outcome `ignore` with
-  `model_note_<reason>`; routing writes `done` with actor `model` and the note
-  `sender note <id>` (see [mail state](mail-state.md#routing-closes-mail)).
-- With `allowModelIgnore` off, every `ignore` answer is `leave`, so notes can be tried
-  and the answers compared before the classifier closes anything (the rules page's
-  evaluation step).
-
 Input is complete UTF-8 plain text of at most 24 KiB, verified against its stored
 SHA-256. Mail without a text/plain part uses the text of its stored HTML part instead
 (owner, 2026-12-10 09:45 UTC): fumi reads at most 512 KiB of HTML, verifies its SHA-256
@@ -137,6 +97,52 @@ requests consume budget. Changing policy cannot reset the shared daily budget.
 Completed decisions are reused only for the same source and MIME manifest.
 Concurrent policy revocation, source changes or lost leases invalidate the answer.
 Historical provenance is rejected before any provider request.
+
+## Sender notes
+
+A sender note is administrator text the classifier reads only for mail it matches
+(ADR 0017 item 11), so one sender's note never applies to another and mail matching no
+note costs no extra tokens:
+
+```json
+{
+  "id": "streaming-service",
+  "field": "authDomain",
+  "value": "mail.example.com",
+  "text": "Streaming service: ignore a re-subscribe offer without a discount (reasonCode \"no_value_notice\").",
+  "ignore": ["no_value_notice"]
+}
+```
+
+- `field` is `authDomain` (the From domain Cloudflare's verdict authenticates, the
+  [rule input](routing-shadow.md#cel-implementation-and-bounds)), `from` (the From
+  address, or an SMS sender) or `to` (one To address, or the SMS line number). `value`
+  is compared lowercase and exactly; `id` is lowercase letters, digits and `-`; `text`
+  is one line of at most 500 characters. A policy has at most 64 notes with unique ids.
+- The matched notes' texts follow the instructions in the system prompt, under
+  `Sender notes for this email:` (or `SMS:`), in policy order. Mail content never enters
+  the system prompt.
+- `ignore` lists up to 8 reason codes (lowercase letters, digits and `_`, none of the
+  five built-in ones and none starting with `note_`). An `authDomain` value is ASCII
+  (lowercase punycode for an internationalized domain), as `authDomain` is. The output
+  schema of a call offers the built-in codes plus the codes of the matched `authDomain`
+  notes, so the model cannot answer with another sender's code. Only an `authDomain`
+  note may list codes, because From and To can be forged: a mail can close itself only
+  when it is authenticated as the noted domain, and an SMS, which has no `authDomain`,
+  is never closed by the classifier (item 12). A note trusts everyone who can send
+  authenticated mail from its domain, so it should name a sender's own domain, not a
+  shared mail provider's.
+- An `ignore` answer the model marks `urgent` is never closed.
+- Once any note matches by `authDomain`, the original of every mail that reaches the
+  classifier is read for it, through the same cache as rules (`routing_auth_domains`);
+  an original that cannot be read holds the mail as `auth_domain_unavailable`.
+- A closing `ignore` is stored in the job as outcome `ignore` with
+  `model_note_<reason>`; routing writes `done` with actor `model` and the note
+  `sender note <id>` (see [mail state](mail-state.md#routing-closes-mail)).
+- With `allowModelIgnore` off, every `ignore` answer is `leave`, so notes can be tried
+  and the answers compared before the classifier closes anything (the rules page's
+  evaluation step). The policy imported on 2026-12-12 has it on, when it had no effect:
+  turn it off before adding the first note that lists codes, until that evaluation.
 
 ## Changing the policy over MCP
 

@@ -186,7 +186,12 @@ export async function changeRoutingPolicy(
   if (current.id !== change.expectedPolicyId)
     throw new RuleChangeError("configuration_conflict", "expected_policy_id");
   const next = nextPolicy(current, target, change, principal, now);
-  const path = change.operation === "rollback" ? "to_policy_id" : "instructions";
+  const path =
+    change.operation === "rollback"
+      ? "to_policy_id"
+      : change.senderNotes !== undefined && change.instructions === undefined
+        ? "sender_notes"
+        : "instructions";
   if (content(next) === content(current))
     throw new RuleChangeError("configuration_unchanged", path === "to_policy_id" ? path : null);
   if (new TextEncoder().encode(content(next)).byteLength > POLICY_BYTES)
