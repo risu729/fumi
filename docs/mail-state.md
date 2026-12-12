@@ -21,7 +21,8 @@ INBOX label as the Grok inbox bot's to-do list.
 | Rule inputs `authDomain` and `channel`, SMS evaluated only by rules that name `channel` (item 9) | implemented ([routing rules](routing-shadow.md#cel-implementation-and-bounds)) |
 | Sender notes, classifier `ignore` allowed by a note (items 11–12) | implemented ([routing policy](routing-policy.md#sender-notes)) |
 | Cutoff after the rules, before the classifier (item 17) | implemented ([notification cutoff](routing-dispatch.md#notification-cutoff)) |
-| State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
+| State start time set in production | done: 2026-12-12 14:16:08.898 UTC ([production](#production-rollout)) |
+| Gmail INBOX threads marked `kept` (ADR 0017 item 18, step (d)) | done ([production](#production-rollout)) |
 
 ## Storage
 
@@ -40,6 +41,25 @@ the row when the new routing goes live:
 ```sql
 INSERT INTO mail_state_start(id, start_at) VALUES (1, '2026-12-20T00:00:00.000Z');
 ```
+
+### Production rollout
+
+Step (c) of ADR 0017 item 20 went live on 2026-12-12 (agents, under the owner's approval
+of the rules page at 03:38 UTC and later rows):
+
+- 14:07–14:11 UTC: rule set 38, the rules page's order (sender rules, then the urgent
+  subject rules, then the `leave` rules by sender or recipient). The rules page's
+  `anthropic-usage` rule is not added, because no real mail gave its subject. The five
+  rules for Kogane's login notices stay until Kogane's owner is checked.
+- 14:12 UTC: classifier policy 2, the rules page's common rules, `allowModelIgnore`
+  off until the evaluation the rules page puts before the classifier closes mail.
+  14:18 UTC: policy 3 adds nine sender notes matched by `authDomain`. MonotaRO has none,
+  as it sends from a domain other senders share.
+- 14:16:08.898 UTC: the start time, set with the statement above and `strftime('now')`,
+  after the rules were live, so routing closes what it should from the first `new` mail.
+- 14:19 UTC (step (d)): the newest live copy of each of the 10 threads then in Gmail
+  INBOX was marked `kept` (actor `claude-step-d`, note "Gmail INBOX at step (d)"),
+  found with `rfc822msgid:`. Gmail was not changed.
 
 ## Changing it
 
