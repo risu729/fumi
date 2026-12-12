@@ -997,22 +997,16 @@ describe("durable routing dispatch in workerd", () => {
     ]);
     expect(destination.requests).toHaveLength(2);
 
-    // A later revision restates what was sent and decides the rest again. A source that
-    // can no longer be read is held, and its job forgets the rule.
+    // A later revision keeps every decided outcome and the rule that decided it, even for a
+    // source that could no longer be read (owner, 2026-12-12 04:02 UTC).
     await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET metadata_json='{' WHERE raw_key=?")
       .bind(dropped.rawKey)
       .run();
+    const decided = await jobs();
     config.revision = 2;
     await configure(config);
     await pass();
-    expect(await jobs()).toEqual([
-      ["complete", "prior_routing_outcome", null],
-      ["held", "invalid_source", null],
-      ["complete", "prior_routing_outcome", null],
-      ["ignored", "synthetic_model", null],
-      ["ignored", "synthetic_gate", null],
-      ["ignored", "static_rule", "synthetic-drop"],
-    ]);
+    expect(await jobs()).toEqual(decided);
     // The notification keeps the rule it was sent under.
     expect((await lanes())[0]).toEqual({
       raw_key: notified.rawKey,
@@ -1025,6 +1019,7 @@ describe("durable routing dispatch in workerd", () => {
     config.revision = 3;
     config.generation = 2;
     await configure(config);
+    await source(7, { subject: "Drop again" });
     await pass();
     expect((await jobs()).at(-1)).toEqual(["held", "notification_not_configured", null]);
     expect(destination.requests).toHaveLength(2);
@@ -1132,7 +1127,7 @@ describe("durable routing dispatch in workerd", () => {
       { raw_key: fresh.rawKey, state: "held", failure_code: "notification_not_configured" },
     ]);
   });
-  it("notifies mail that a new revision with an earlier cutoff uncovers", async () => {
+  it("keeps mail ignored by the cutoff ignored under a new revision, until a targeted retry", async () => {
     const config = artifact();
     config.notifyReceivedAfter = "2026-11-20T00:00:00.000Z";
     await configure(config);
@@ -1145,10 +1140,74 @@ describe("durable routing dispatch in workerd", () => {
     config.revision = 2;
     await configure(config);
     await repairRoutingDispatch(env, run);
+    // A decided job keeps its outcome: an earlier cutoff uncovers nothing by itself.
+    expect(destination.requests).toHaveLength(0);
+    await dispatchRoutingSource(env, item.rawKey, run);
     expect(destination.requests).toHaveLength(1);
     expect(destination.requests[0]!.operationId).toBe(
       await routingOperationId(item.rawKey, "action"),
     );
+  });
+  it("does not notify mail a rule ignored when a later revision turns that rule to review", async () => {
+    const config: Artifact = artifact();
+    const rules = (outcome: "ignore" | "review") =>
+      JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [],
+        rules: [{ id: "synthetic-drop", priority: 1, match: 'subject == "Drop"', outcome }],
+        fallback: "ignore",
+      });
+    config.routing.configJson = rules("ignore");
+    await configure(config);
+    const old = await source(1, { subject: "Drop" });
+    const destination = service(),
+      run = runtime({ "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(0);
+    config.routing.configJson = rules("review");
+    config.revision = 2;
+    await configure(config);
+    const fresh = await source(2, { subject: "Drop" });
+    await repairRoutingDispatch(env, run);
+    // Only mail decided under the new revision is notified (owner, 2026-12-12 04:02 UTC).
+    expect(destination.requests.map((request) => request.operationId)).toEqual([
+      await routingOperationId(fresh.rawKey, "action"),
+    ]);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT state,revision,rule_id FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(old.rawKey)
+        .first(),
+    ).toEqual({ state: "ignored", revision: 1, rule_id: "synthetic-drop" });
+  });
+  it("routes a held job again as soon as a new revision is active", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.destination = null;
+    delete config.notifyReceivedAfter;
+    await configure(config);
+    const item = await source();
+    const owner = service("not_applicable"),
+      destination = service(),
+      run = runtime({ owner: owner.binding, "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    const held = await env.MAIL_CATALOG.prepare(
+      "SELECT state,failure_code,next_attempt_at FROM routing_dispatch_jobs WHERE raw_key=?",
+    )
+      .bind(item.rawKey)
+      .first<{ state: string; failure_code: string; next_attempt_at: number }>();
+    expect(held).toMatchObject({ state: "held", failure_code: "notification_not_configured" });
+    // Not yet due: only the new revision makes the next pass pick it up.
+    expect(held!.next_attempt_at).toBeGreaterThan(clock);
+    config.destination = artifact().destination;
+    config.notifyReceivedAfter = artifact().notifyReceivedAfter;
+    config.revision = 2;
+    config.generation = 2;
+    await configure(config);
+    await repairRoutingDispatch(env, run);
+    expect(destination.requests.map((request) => request.operationId)).toEqual([
+      await routingOperationId(item.rawKey, "action"),
+    ]);
   });
   it("ends a cutoff-revoked attempted webhook dead once a newer generation is active", async () => {
     const config = artifact();
@@ -1181,7 +1240,8 @@ describe("durable routing dispatch in workerd", () => {
       await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_jobs WHERE raw_key=?")
         .bind(item.rawKey)
         .first(),
-    ).toEqual({ state: "dead" });
+      // The cutoff decided the job under revision 2; revision 3 does not route it again.
+    ).toEqual({ state: "ignored" });
   });
   it("is absent-config disabled and cannot create or send historical notifications", async () => {
     const destination = service();
@@ -1243,8 +1303,9 @@ describe("durable routing dispatch in workerd", () => {
     await source(3);
     config.revision = 2;
     await configure(config);
-    // A new configuration revision makes the next pass full.
-    expect((await scheduled()).processed).toBe(3);
+    // A new configuration revision makes the next pass full; decided jobs keep their
+    // outcome, so it routes only the new source.
+    expect((await scheduled()).processed).toBe(1);
     expect(destination.requests).toHaveLength(3);
   });
   it("an unrelated OTP owner's not_applicable result falls through to ordinary routing", async () => {

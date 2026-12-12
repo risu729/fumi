@@ -171,8 +171,11 @@ const LIMIT = 3;
 const LIVE_SOURCE_SQL = `s.raw_state='present' AND s.source_kind='email_routing' AND s.notify_events=1`;
 /** Complete current MIME sources of live mail that may notify. */
 const DISPATCH_SOURCE_SQL = `e.extractor_version='mime-v1' AND e.status='complete' AND ${LIVE_SOURCE_SQL} AND s.raw_sha256=e.raw_sha256`;
-/** No job row, or one for other bytes, another extraction or an older configuration. */
-const STALE_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=e.raw_sha256 OR j.extraction_updated_at!=e.updated_at OR j.revision<?`;
+/** No job row, one for other bytes or another extraction, or an undecided (`waiting` or
+ * `held`) job of an older configuration. A job decided under an older revision (`ignored`,
+ * `complete` or `dead`) keeps its outcome; a new revision does not route it again
+ * (owner, 2026-12-12 04:02 UTC). */
+const STALE_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=e.raw_sha256 OR j.extraction_updated_at!=e.updated_at OR (j.revision<? AND j.state IN ('waiting','held'))`;
 const COMPLETE_EXTRACTION_SQL = `EXISTS(SELECT 1 FROM mail_extractions x WHERE x.raw_key=s.raw_key
       AND x.extractor_version='mime-v1' AND x.status='complete' AND x.raw_sha256=s.raw_sha256)`;
 /** Live mail whose MIME processing ended in failure (ADR 0007): its `mime-v1` job is
@@ -180,14 +183,16 @@ const COMPLETE_EXTRACTION_SQL = `EXISTS(SELECT 1 FROM mail_extractions x WHERE x
  * is not an outcome yet, so it never notifies early. */
 const FAILED_SOURCE_SQL = `p.pipeline_version='mime-v1' AND p.state='failed' AND ${LIVE_SOURCE_SQL}
       AND s.raw_sha256 IS NOT NULL AND NOT ${COMPLETE_EXTRACTION_SQL}`;
-/** A failed source's job records minus the failed job's `updated_at`. */
-const STALE_FAILED_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=s.raw_sha256 OR j.extraction_updated_at!=-p.updated_at OR j.revision<?`;
+/** A failed source's job records minus the failed job's `updated_at`; as for mail, only an
+ * undecided job of an older configuration is routed again. */
+const STALE_FAILED_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=s.raw_sha256 OR j.extraction_updated_at!=-p.updated_at OR (j.revision<? AND j.state IN ('waiting','held'))`;
 /** The `manifest_key` of an SMS's rows: an SMS has no MIME manifest. */
 const SMS_MANIFEST = "sms-v1";
 /** Every R2 key of an SMS original starts with this (`src/sms-ingest.ts`). */
 const SMS_PREFIX = "sms/";
-/** An SMS without a current job: none, one for other bytes or an older configuration. */
-const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR j.revision<?`;
+/** An SMS without a current job: none, one for other bytes, or an undecided job of an older
+ * configuration. */
+const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR (j.revision<? AND j.state IN ('waiting','held'))`;
 /** The most text an owner granted `text` receives, for mail and SMS alike. */
 const GRANTED_TEXT_BYTES = 16 * 1024;
 /** No immediate owner round of an SMS starts later than this after its receipt, the

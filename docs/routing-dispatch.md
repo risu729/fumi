@@ -438,6 +438,30 @@ project's agents.
 - **The relay URL** is the `destination.adapter.url` in fumi's private routing
   artifact.
 
+## Decided mail under a new revision
+
+Decision (owner, 2026-12-12 04:02 UTC, on a decision card): after a rule change, mail
+that already has a decided outcome is not routed again. A job that is `ignored`,
+`complete` or `dead` keeps its outcome, its `revision` and its `rule_id`. A new revision
+routes new sources and jobs that are still `waiting` or `held`; a changed original or a
+new extraction routes a source again, as before. The owner chose this so that rule
+changes, which are to be made often over MCP, neither restart a re-route of every past
+source nor notify mail that a rule ignored days earlier once that rule turns to `review`
+(the reason the card gave). Before this, every revision routed every job again, three
+per five-minute pass: on 2026-12-12 03:45 UTC, with revision 9 active since 02:06 UTC,
+about 2,350 jobs still sat at revisions 2 to 8.
+
+- **Owners.** A newly adopted owner, or one whose manifest now matches more mail, is
+  offered new and undecided mail only, not past mail
+  ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), amendment of
+  2026-12-12).
+- **Routing one message again** stays the admin retry
+  (`POST /api/admin/routing/retry/<mail_id>`) or a targeted hook: either re-checks an
+  `ignored` job under the active revision. A `complete` or `dead` job is not routed
+  again, by either.
+- **The cutoff** need not move with each revision; see
+  [notification cutoff](#notification-cutoff).
+
 ## Notification cutoff
 
 Decision (owner, 2026-11-28 16:54 UTC): mail received before a set time is never
@@ -465,8 +489,12 @@ classifier call for each unresolved one.
   `ignore` ends `dead` with `destination_changed` once a newer generation is
   active, like its `ready` and `retry` rows, since no later pass may claim it.
 - **Changing it.** The cutoff is part of the artifact, so changing it needs a new
-  revision, which re-evaluates every job, `ignored` ones included. Moving the
-  cutoff earlier therefore notifies the mail it uncovers.
+  revision. A revision does not route decided jobs again
+  ([decided mail under a new revision](#decided-mail-under-a-new-revision)), so moving
+  the cutoff earlier notifies nothing that was already ignored as
+  `received_before_cutoff`; only a targeted retry would. Until 2026-12-12 a revision
+  re-evaluated every job, `ignored` ones included, and moving the cutoff earlier
+  notified the mail it uncovered.
 - **Required with a destination.** An artifact with a destination and no cutoff is
   invalid and cannot send. Set it to the time the destination is configured, for
   example the moment fumi's destination is pointed at the relay, so only mail
@@ -697,8 +725,9 @@ owner's own notices) would drop it without a word.
   notifies nothing. A later owner of the same source is not offered it either, as after
   any owner failure. The row is settled like any `dead` row: later passes, a new
   extraction included, neither offer the owner nor notify again. A newly adopted owner
-  granted `text` therefore turns every matching HTML-only message received after the
-  cutoff into one owner failure notification when the new revision re-routes it.
+  granted `text` therefore turns every matching HTML-only message that is new or still
+  undecided into one owner failure notification; decided mail is not routed again
+  ([decided mail under a new revision](#decided-mail-under-a-new-revision)).
 - **What is retried.** An R2 read that throws, a read that outlives its 5-second bound,
   and a missing trusted envelope (the receipt can be written after the original) keep
   the job `held` with `processing_unavailable`, and the next pass tries again.
@@ -875,8 +904,9 @@ an uncertain operation.
 The application mounts these controls after same-origin and Access JWT validation:
 `GET /api/admin/routing/status`, and bodyless `POST` requests to
 `/api/admin/routing/activate`, `/drain`, `/reconcile`, and `/retry/<mail_id>` under
-the same routing prefix. Retry deliberately re-evaluates one current source, such as
-after a configuration change; it cannot reset accepted or uncertain operations.
+the same routing prefix. Retry deliberately re-evaluates one current source that is
+`waiting`, `held` or `ignored`, such as after a configuration change; it cannot reset
+accepted or uncertain operations, and a `complete` or `dead` job stays as it is.
 `POST /api/admin/routing/receipt` accepts only the strict receipt JSON backed by
 independently verified evidence. These controls require `mail:routing`; normal
 mail read/send permissions do not grant them. The classification status route is
