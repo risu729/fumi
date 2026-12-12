@@ -499,18 +499,27 @@ function MailFrame({ id }: { id: string }) {
     const element = frame.current;
     if (!element) return;
     let observer: ResizeObserver | undefined;
+    // A fit asked for by a change of size runs at the next frame, not inside the
+    // observer: the frame's new height or scale resizes what it observes, which the
+    // browser would report as a loop.
+    let refit: number | undefined;
     const fit = () => {
       const document = element.contentDocument;
       const root = document?.documentElement;
       const body = document?.body;
       if (!document || !root || !body) return;
-      // Scaled to the frame's width first, so the page never scrolls sideways (owner,
-      // 2026-12-12 04:43 UTC). The body's scroll height is counted unscaled.
-      const zoom = fitWidth(document);
+      // Scaled to the frame's width first, so the mail never scrolls sideways (owner,
+      // 2026-12-12 04:43 UTC). The body's scroll height is read unscaled, so it is
+      // multiplied by the scale.
+      // No scroll bar of its own while it is measured, or while it is as tall as the
+      // mail: one shown while the frame is still short would narrow what is measured.
+      root.style.setProperty("overflow-y", "hidden", "important");
+      const zoom = fitWidth(document, element.clientWidth);
       const content = Math.max(
         Math.ceil(root.getBoundingClientRect().height),
         Math.ceil(body.scrollHeight * zoom),
       );
+      if (content > FRAME_MAX) root.style.removeProperty("overflow-y");
       // Set on the element, not as a `style` attribute: the page's policy refuses inline
       // styles in its HTML, but not a script's.
       element.style.height = `${Math.min(FRAME_MAX, Math.max(content, 80))}px`;
@@ -528,7 +537,7 @@ function MailFrame({ id }: { id: string }) {
         console.error(error);
       }
       try {
-        if (document) wrapLongLines(document);
+        if (document) wrapLongLines(document, element.clientWidth);
       } catch (error) {
         console.error(error);
       }
@@ -538,7 +547,10 @@ function MailFrame({ id }: { id: string }) {
       // Images and fonts settle after the load event.
       const body = element.contentDocument?.body;
       if (body) {
-        observer = new ResizeObserver(fit);
+        observer = new ResizeObserver(() => {
+          if (refit !== undefined) cancelAnimationFrame(refit);
+          refit = requestAnimationFrame(fit);
+        });
         observer.observe(body);
       }
     };
@@ -567,6 +579,7 @@ function MailFrame({ id }: { id: string }) {
       scheme.removeEventListener("change", redraw);
       clearTimeout(pending);
       observer?.disconnect();
+      if (refit !== undefined) cancelAnimationFrame(refit);
     };
   }, []);
   return (
