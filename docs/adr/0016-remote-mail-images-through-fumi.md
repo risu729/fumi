@@ -10,7 +10,8 @@ plainly for tracking, such as 1 px ones; the rest as proposed"). The route's lim
 tracking rules and the cache time below were chosen by agents and are not confirmed by
 the owner. Implemented. Amends
 [ADR 0013](0013-web-client-server-rendering-and-libraries.md), which removed remote
-image sources.
+image sources. Amended by [ADR 0018](0018-show-bimi-logos-verified-by-fumi.md) on
+2026-12-12: the link fetcher gains a BIMI fetch policy and sends a `User-Agent` for it.
 
 Date: 2026-12-11
 
