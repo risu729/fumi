@@ -322,13 +322,15 @@ tags for links", chose the second (04:44 UTC). Decision 7 now reads:
 - **`authenticatedDomain`** is the From domain when Cloudflare's
   `Authentication-Results`, read by position as the web client reads it, holds exactly
   one `dmarc` result for that domain and it is `pass` with an aligned `dkim=pass` or
-  `spf=pass` (the same domain, a parent or a child), or `pass` for mail Gmail forwarded
-  whose ARC set below Cloudflare's was sealed by `google.com`, or `none` with a
+  `spf=pass` (the same domain, a parent or a child), or `pass` for mail Google forwarded
+  (Gmail's forward back to fumi) whose ARC set below Cloudflare's was sealed by
+  `google.com`, or `none` with a
   `dkim=pass` by the From domain or a parent of it. The header must still have exactly
   one `From` field with one mailbox. Details: [sender authentication](../dkim.md).
 - **Sign-in links** (to owners and on the web client's list) need, besides the domain,
   an aligned `dkim=pass`, a Cloudflare field that does not end its run of fields, and
-  tags on every passing aligned signature that sign `from` and `to`, list each listed
+  readable tags on every signature, and on every aligned one (at least one of them
+  passing) tags that sign `from` and `to`, list each listed
   name at least as many times as the header has it, and have no `l=`. fumi checks no
   signature and looks up no key: Cloudflare did.
 

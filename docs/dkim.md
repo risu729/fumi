@@ -37,8 +37,9 @@ position, the way the web client reads it
     From of `example.com`). A sibling (`d=shop.example.com` for `mail.example.com`) is
     not;
   - an `spf=pass` listed after it whose `smtp.mailfrom` domain is aligned the same way;
-  - for mail Gmail forwarded back to fumi, exactly one `arc=pass`, and the ARC set just
-    below Cloudflare's sealed by Google: the top `ARC-Seal` is Cloudflare's own
+  - exactly one `arc=pass`, and the ARC set just below Cloudflare's sealed by Google (mail
+    Gmail forwarded back to fumi, but also any mail Google forwarded, such as a Google
+    Group; Cloudflare's own `dmarc=pass` is still required): the top `ARC-Seal` is Cloudflare's own
     (`d=cloudflare-email.net`, instance `i=N`, at least 2) and exactly one `ARC-Seal` of
     instance `N-1` has `d=google.com`. The owner trusts Google's ARC (2026-12-12
     04:19 UTC: "googleは信頼していい気がする"). Any other sealer counts for nothing;
@@ -53,25 +54,37 @@ hold exactly one `Authentication-Results` with the authserv-id `mx.cloudflare.ne
 (`cloudflareSenderResults` in `src/mail-auth.ts`). A run with more than 64 results reads
 nothing. Cloudflare writes the field before `X-CF-SpamH-Score`; on about 2% of live mail
 the score field is missing and the field ends the run. A sender's first line that
-starts with whitespace would then fold into it, but such text can add only results after
-the `dmarc` result, so a `dmarc=pass` still gives the domain; `dmarc=none` and `signed`
-do not.
+starts with whitespace would then fold into it. Such text comes after Cloudflare's own
+`dmarc` result, which every one of the 2,638 live mails measured had, so it can add only
+results after it, and a second `dmarc` result reads nothing: a `dmarc=pass` still gives
+the domain; `dmarc=none` and `signed` do not.
+
+Cloudflare echoes sender text inside its field: the MAIL FROM address in its SPF
+comment, and a signature's `header.i`. So no comment or quoted string may run past a
+`;`: a `(` echoed in one result and a `)` in a later one would otherwise turn
+Cloudflare's results in between into a comment. Such a field reads nothing, on the mail
+page too.
 
 `signed` is true when a sign-in link of the mail may be trusted as well:
 
 - `domain` holds by an aligned `dkim=pass`, Cloudflare's field does not end its run, and
   the header has a `To` field;
-- every `DKIM-Signature` whose domain Cloudflare reported as passing and that is aligned
-  with the From domain (at least one) signs `from` and `to` in `h=`, lists every name in
+- every `DKIM-Signature` has tags fumi can read and a host name in `d=` (one it cannot
+  read could be the passing one), at least one aligned with the From domain has a domain
+  Cloudflare reported as passing, and every one aligned with the From domain, passing or
+  not (a forged one cannot stand in for the genuine one), signs `from` and `to` in `h=`, lists every name in
   `h=` at least as many times as the header has fields of that name, so an unsigned
   `To`, `Subject` or `Content-Type` cannot sit above a signed one (DKIM signs the bottom
   copy; a MIME parser may read the top one), has at most 100 names, does not list
   `dkim-signature`, and has no `l=` (the whole body is signed).
 
-Cloudflare checked the signatures; fumi reads only their tags. Mail and the verdict's
+Cloudflare checked the signatures; fumi reads only their tags. When Cloudflare names a
+passing signature only by `header.i` and that identity is a subdomain of the
+signature's `d=`, no signature matches it and `signed` is false (fails closed). Mail and the verdict's
 text are untrusted input: a malformed value gives `null` / `false`, never an error. A
-read of the original that fails throws, so a caller tries again rather than storing "not
-authenticated".
+read of the original that fails throws: the sign-in link step then tries again rather
+than storing "not authenticated", while an owner offer gets `null` (as a failed key
+lookup did before).
 
 What changed against fumi's own check, over 2,638 live mails of 2026-11-11 to
 2026-12-11 (measured 2026-12-12): both give a domain for 2,417. Only the new check gives

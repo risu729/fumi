@@ -154,6 +154,22 @@ describe("senderAuthentication", () => {
     ).toEqual({ domain: null, signed: false });
   });
 
+  it("refuses a comment that runs past a result to swallow Cloudflare's own", () => {
+    // A `(` echoed in an identity and a `)` echoed in the MAIL FROM would turn Cloudflare's
+    // failing DKIM and DMARC results in between into a comment.
+    const forged =
+      'dkim=neutral header.i=x(@x.example header.s=s1; dkim=fail header.d=bank.example; dmarc=fail header.from=bank.example; spf=pass (mx.cloudflare.net: domain of "))X;dkim=pass header.d=bank.example;dmarc=pass header.from=bank.example;Y("@x.example designates 192.0.2.1 as permitted sender) smtp.mailfrom="))X"@x.example; arc=none';
+    const sender = [
+      SIGNATURE.replace("d=example.com", "d=bank.example").replace(
+        "h=from:to:subject",
+        "h=from:to",
+      ),
+      "From: <a@bank.example>",
+      "To: me@example.net",
+    ];
+    expect(check(mail({ results: forged, sender }))).toEqual({ domain: null, signed: false });
+  });
+
   it("refuses results pushed past the cap", () => {
     const many = Array.from({ length: 70 }, () => "dkim=neutral header.d=x.example").join("; ");
     expect(check(mail({ results: `${many}; dmarc=pass header.from=example.com` }))).toEqual({
@@ -283,6 +299,42 @@ describe("senderAuthentication", () => {
       domain: "example.com",
       signed: false,
     });
+  });
+
+  it("refuses links when any signature's tags cannot be read", () => {
+    // A genuine passing signature that leaves To unsigned, with a quirk fumi cannot read,
+    // and a forged aligned one that signs To: the quirky one could be the passing one.
+    const genuine = SIGNATURE.replace("h=from:to:subject", "h=from:subject");
+    for (const quirk of [
+      genuine.replace("; bh=", ";; bh="),
+      genuine.replace("; bh=AAAA", "; s=s9; bh=AAAA"),
+      genuine.replace("d=example.com", "d=example.com."),
+    ])
+      expect(
+        check(
+          mail({
+            sender: [
+              quirk,
+              SIGNATURE.replace("s=s1", "s=forged"),
+              "From: <a@example.com>",
+              "To: me@example.net",
+            ],
+          }),
+        ),
+      ).toEqual({ domain: "example.com", signed: false });
+    // A forged aligned signature beside the genuine one is checked too.
+    expect(
+      check(
+        mail({
+          sender: [
+            SIGNATURE,
+            SIGNATURE.replace("s=s1", "s=forged").replace("h=from:to:subject", "h=from"),
+            "From: <a@example.com>",
+            "To: me@example.net",
+          ],
+        }),
+      ),
+    ).toEqual({ domain: "example.com", signed: false });
   });
 
   it("needs exactly one From mailbox", () => {

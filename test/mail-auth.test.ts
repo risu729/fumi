@@ -29,7 +29,7 @@ const cloudflare = [
   "\tdkim=pass header.d=Updates.Example.COM header.s=s1 header.b=c3ludGhldGlj;\r\n",
   "\tdkim=pass header.d=amazonses.example header.s=s2 header.b=c3ludA==;\r\n",
   "\tdmarc=pass header.from=updates.example.com policy.dmarc=reject;\r\n",
-  "\tspf=none (mx.cloudflare.net: no SPF record found for (nested; a=b) helo) smtp.helo=mail-synthetic.example.net;\r\n",
+  "\tspf=none (mx.cloudflare.net: no SPF record found for (nested, a=b) helo) smtp.helo=mail-synthetic.example.net;\r\n",
   '\tspf=softfail (mx.cloudflare.net: domain of bounce@example.net is not allowed) smtp.mailfrom="Bounce+X=Y@Example.NET";\r\n',
   '\tarc=pass smtp.remote-ip="2001:db8::1"\r\n',
   "X-CF-Spamh-Score: 3\r\n",
@@ -140,7 +140,7 @@ describe("Cloudflare authentication results", () => {
   it("parses RFC 8601 values: versions, quoting, nested comments, unknown methods", () => {
     expect(
       parseAuthenticationResults(
-        'MX.Cloudflare.NET 1 (comment; with=equals (nested)); dkim/1=PASS (good) header.d="example.com" header.i=@example.com; auth=pass smtp.auth=user; dmarc=fail header.from=not_a_domain! policy.dmarc=quarantine; spf=pass smtp.mailfrom=example.org smtp.mailfrom=other.example',
+        'MX.Cloudflare.NET 1 (comment, with=equals (nested)); dkim/1=PASS (good) header.d="example.com" header.i=@example.com; auth=pass smtp.auth=user; dmarc=fail header.from=not_a_domain! policy.dmarc=quarantine; spf=pass smtp.mailfrom=example.org smtp.mailfrom=other.example',
       ),
     ).toEqual({
       by: "mx.cloudflare.net",
@@ -156,7 +156,7 @@ describe("Cloudflare authentication results", () => {
       ],
       server: null,
     });
-    // No results, reasons with separators inside, spaces around `=`.
+    // No results, spaces around `=`.
     expect(parseAuthenticationResults("mx.cloudflare.net; none")).toEqual({
       by: "mx.cloudflare.net",
       found: true,
@@ -165,12 +165,22 @@ describe("Cloudflare authentication results", () => {
     });
     expect(
       parseAuthenticationResults(
-        'mx.cloudflare.net; dkim = fail reason="bad; b=c" header.d = example.com; spf=pass',
+        'mx.cloudflare.net; dkim = fail reason="bad, b=c" header.d = example.com; spf=pass',
       )?.results,
     ).toEqual([
       { method: "dkim", result: "fail", properties: { "header.d": "example.com" } },
       { method: "spf", result: "pass", properties: {} },
     ]);
+    // A comment or quoted string that runs past a `;` reads nothing: Cloudflare echoes
+    // sender text, and an echoed `(` and `)` could hide its own results in between.
+    expect(
+      parseAuthenticationResults('mx.cloudflare.net; dkim=fail reason="bad; b=c"; spf=pass'),
+    ).toBeNull();
+    expect(
+      parseAuthenticationResults(
+        "mx.cloudflare.net; dkim=neutral header.i=x(@x.example; dmarc=fail; spf=pass (a)) x",
+      ),
+    ).toBeNull();
     // An unclosed comment or quote, or another authserv-id, reads nothing.
     expect(parseAuthenticationResults("mx.cloudflare.net; dkim=pass (open")).toBeNull();
     expect(parseAuthenticationResults('mx.cloudflare.net; dkim=pass header.d="open')).toBeNull();

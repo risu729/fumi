@@ -22,9 +22,10 @@
  *
  * `signed` is true when a sign-in link of the mail may be trusted too: `domain` holds by
  * an aligned `dkim=pass`, Cloudflare's field does not end its run of fields (where the
- * sender's folded text could join it), the header has a `To` field, and every
- * `DKIM-Signature` whose domain Cloudflare reported as passing and that is aligned with
- * the From domain signs `from` and `to` in `h=`, lists each name in `h=` at least as many
+ * sender's folded text could join it), the header has a `To` field, every
+ * `DKIM-Signature` has readable tags and `d=`, at least one aligned with the From domain
+ * has a domain Cloudflare reported as passing, and every one aligned with the From
+ * domain (passing or not) signs `from` and `to` in `h=`, lists each name in `h=` at least as many
  * times as the header has fields of that name (so no unsigned `To`, `Subject` or
  * `Content-Type` can sit above a signed one), has at most 100 names, does not list
  * `dkim-signature`, and has no `l=` (the whole body is signed). Cloudflare checked the
@@ -37,7 +38,6 @@
 import * as v from "valibot";
 import { cloudflareSenderResults } from "./mail-auth.ts";
 import type { MailAuthResult } from "./mail-auth.ts";
-import { MAX_RAW_BYTES } from "./limits.ts";
 
 /** One DNS TXT lookup: each entry of `txt` is one record, its strings joined. */
 export interface TxtAnswer {
@@ -198,11 +198,15 @@ function strictSignatures(fields: HeaderField[], fromDomain: string, passing: Se
   let checked = 0;
   for (const field of fields) {
     if (field.name !== "dkim-signature") continue;
+    // A signature fumi cannot read fails closed: it could be the passing one.
     const tags = parseTags(field.raw.slice(field.raw.indexOf(":") + 1));
-    const domain = asciiDomain(tags?.get("d") ?? "");
-    if (!domain || !passing.has(domain) || !aligned(fromDomain, domain)) continue;
-    checked++;
-    if (!tags || tags.has("l")) return false;
+    const domain = tags && asciiDomain(tags.get("d") ?? "");
+    if (!tags || !domain) return false;
+    // Every aligned signature is checked, passing or not, so that a forged one cannot
+    // stand in for the genuine one Cloudflare reported.
+    if (!aligned(fromDomain, domain)) continue;
+    if (passing.has(domain)) checked++;
+    if (tags.has("l")) return false;
     const signedHeaders = (tags.get("h") ?? "").split(":").map((name) => name.replace(FWS, ""));
     if (signedHeaders.length > DKIM_MAX_SIGNED_HEADERS) return false;
     if (signedHeaders.some((name) => !FIELD_NAME.test(name))) return false;
@@ -223,7 +227,6 @@ function strictSignatures(fields: HeaderField[], fromDomain: string, passing: Se
 class ByteSource {
   readonly #reader: ReadableStreamDefaultReader<Uint8Array> | null;
   #pending: Uint8Array | null;
-  #total = 0;
   #done = false;
   #cancelled = false;
 
@@ -237,7 +240,7 @@ class ByteSource {
     }
   }
 
-  /** The next chunk, at most 64 KiB, `null` at the end. Throws past {@link MAX_RAW_BYTES}. */
+  /** The next chunk, at most 64 KiB, `null` at the end. */
   async next(): Promise<Uint8Array | null> {
     if (this.#cancelled) throw new Error("dkim_cancelled");
     let chunk: Uint8Array | null = null;
@@ -257,13 +260,11 @@ class ByteSource {
       this.#pending = chunk.subarray(PIECE_BYTES);
       chunk = chunk.subarray(0, PIECE_BYTES);
     }
-    this.#total += chunk.byteLength;
-    if (this.#total > MAX_RAW_BYTES) throw new Error("dkim_input_too_large");
     return chunk;
   }
 
-  /** The header block (CRLF line ends, byte string) and the body bytes already read. */
-  async readHeader(): Promise<{ header: string; rest: Uint8Array } | null> {
+  /** The header block (CRLF line ends, byte string). */
+  async readHeader(): Promise<{ header: string } | null> {
     // Grows by doubling, so many small chunks cost linear time.
     let bytes = new Uint8Array(16 * 1024);
     let length = 0;
@@ -284,14 +285,13 @@ class ByteSource {
         if (end.header > DKIM_MAX_HEADER_BYTES) return null;
         return {
           header: byteString(bytes.subarray(0, end.header)).replace(/\r?\n/g, "\r\n"),
-          rest: bytes.subarray(end.body, length),
         };
       }
       if (length > DKIM_MAX_HEADER_BYTES) return null;
     }
   }
 
-  /** Stops reading: a later {@link next} throws, so work after a timeout ends. */
+  /** Stops reading: a later {@link next} throws. */
   cancel() {
     this.#cancelled = true;
     this.#pending = null;
@@ -305,7 +305,7 @@ class ByteSource {
 /**
  * Where the first empty line is: `header` is the length of the header block including
  * the last field's line end, `body` the offset of the first body byte. A bare LF counts
- * as a line end, as in the body canonicalization below.
+ * as a line end.
  */
 function headerEnd(bytes: Uint8Array, from: number) {
   if (from === 0) {
@@ -321,7 +321,7 @@ function headerEnd(bytes: Uint8Array, from: number) {
   return null;
 }
 
-/** Bytes as a string of code units 0-255, so canonicalization keeps every byte. */
+/** Bytes as a string of code units 0-255, so every byte is kept. */
 function byteString(bytes: Uint8Array): string {
   let text = "";
   for (let offset = 0; offset < bytes.length; offset += 8192)
@@ -573,5 +573,5 @@ export function txtData(data: string): string | null {
   return text;
 }
 
-/** The resolver {@link authenticatedDomain} uses by default, cached per isolate. */
+/** A default resolver, cached per isolate (kept for the BIMI check of ADR 0018). */
 export const resolveTxtOverHttps: ResolveTxt = createDohResolver();

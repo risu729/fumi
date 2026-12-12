@@ -90,7 +90,8 @@ export interface MailListRow {
   code: { value: string; display: string } | null;
   /**
    * The one sign-in link the mail offers (docs/sign-in-links.md#in-the-web-client): only
-   * when fumi's own DKIM check verified `domain` as the From domain and the signed To
+   * when Cloudflare's verdict authenticated `domain` as the From domain (docs/dkim.md,
+   * `signed`) and the signed To
    * holds the address it was delivered to. `url` is null once `expired`; the row is
    * null when nothing is shown any more.
    */

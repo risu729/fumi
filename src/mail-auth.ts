@@ -201,6 +201,10 @@ export function receivedServer(value: string): MailServer | null {
  * `max` results.
  */
 function parseResults(value: string, max: number): MailAuthResult[] | null {
+  // No comment or quoted string may run past a `;`: Cloudflare echoes sender text (the
+  // MAIL FROM in its SPF comment, a signature's `header.i`), and a `(` there with a `)`
+  // in a later echo would swallow Cloudflare's own results in between.
+  if (value.split(";").some((part) => withoutComments(part) === null)) return null;
   const comments = withoutComments(value);
   if (comments === null) return null;
   // RFC 8601 allows whitespace around `=`; a quoted value keeps its own.
