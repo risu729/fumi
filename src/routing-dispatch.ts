@@ -1,4 +1,4 @@
-import type { RoutingOutcome } from "./routing-outcome.ts";
+import { NOTE_IGNORE_PREFIX, type RoutingOutcome } from "./routing-outcome.ts";
 import {
   AuthDomainUnavailableError,
   type RoutingAuthEnvironment,
@@ -79,6 +79,8 @@ export interface RoutingFallback {
   category: string | null;
   urgent: boolean;
   evidenceCode: string;
+  /** The sender note that let the classifier `ignore` the mail (ADR 0017 item 12). */
+  senderNote?: string | undefined;
 }
 export interface RoutingDispatchRuntime {
   resolveFallback?(
@@ -322,6 +324,7 @@ const fallbackSchema = v.strictObject({
   category: v.nullable(routingCategorySchema),
   urgent: v.boolean(),
   evidenceCode: v.pipe(v.string(), v.regex(reasonPattern)),
+  senderNote: v.optional(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/))),
 });
 const gateSchema = v.strictObject({
   outcome: v.picklist(["allow", "ignore", "hold"]),
@@ -627,9 +630,11 @@ async function job(
   // decision yet) and none for any other, such as a job an owner ended.
   outcome: RoutingOutcome | null = state === "held" ? "unknown" : null,
   // The actor that closes the mail with this decision (ADR 0017 item 7): `rule:<id>` for
-  // an ignore rule, `owner:<pluginId>` for an owner that handled it; null leaves its
-  // state alone.
+  // an ignore rule, `owner:<pluginId>` for an owner that handled it, `model` for a
+  // classifier ignore a sender note allowed; null leaves its state alone.
   closeAs: string | null = null,
+  // The state's note: the sender note that allowed the classifier's ignore.
+  closeNote: string | null = null,
 ) {
   const update = db
     .prepare(`UPDATE routing_dispatch_jobs SET source_sha256=?,extraction_updated_at=?,revision=?,state=?,
@@ -652,7 +657,7 @@ async function job(
     return;
   }
   // One batch, so the mail is closed only with the decision this lease wrote.
-  await db.batch([update, ...closeStatements(db, item, closeAs, now)]);
+  await db.batch([update, ...closeStatements(db, item, closeAs, closeNote, now)]);
 }
 
 /** The principal stored with a state routing writes (`mail_states.principal`). */
@@ -665,11 +670,17 @@ export const ROUTING_STATE_PRINCIPAL = "fumi:routing";
  * overrides an agent or the owner, and nothing is written before the start time is set
  * (ADR 0017 items 7 and 18). The change history row follows only when the state did.
  */
-function closeStatements(db: Session, item: RoutingDispatchSource, actor: string, now: number) {
+function closeStatements(
+  db: Session,
+  item: RoutingDispatchSource,
+  actor: string,
+  note: string | null,
+  now: number,
+) {
   return [
     db
       .prepare(`INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
-      SELECT ?1,?2,'done',?3,?4,?5,?6,NULL WHERE changes()=1 AND ?3 IS NOT NULL
+      SELECT ?1,?2,'done',?3,?4,?5,?6,?7 WHERE changes()=1 AND ?3 IS NOT NULL
         AND ?3>=(SELECT start_at FROM mail_state_start WHERE id=1)
       ON CONFLICT(raw_key) DO NOTHING`)
       .bind(
@@ -679,11 +690,12 @@ function closeStatements(db: Session, item: RoutingDispatchSource, actor: string
         now,
         actor,
         ROUTING_STATE_PRINCIPAL,
+        note,
       ),
     db
       .prepare(`INSERT INTO mail_state_changes(raw_key,changed_at,from_state,to_state,actor,principal,note)
-      SELECT ?,?,NULL,'done',?,?,NULL WHERE changes()=1`)
-      .bind(item.rawKey, now, actor, ROUTING_STATE_PRINCIPAL),
+      SELECT ?,?,NULL,'done',?,?,? WHERE changes()=1`)
+      .bind(item.rawKey, now, actor, ROUTING_STATE_PRINCIPAL, note),
   ];
 }
 
@@ -2173,13 +2185,17 @@ async function routeOne(
       token,
       ruleId,
       resolution.outcome,
-      // Only an ignore rule closes the mail; a classifier ignore is `leave` until sender
-      // notes allow it (ADR 0017 items 7 and 12).
-      resolution.outcome === "ignore" &&
-        ruleId !== null &&
-        resolution.evidenceCode === "static_rule"
-        ? `rule:${ruleId}`
-        : null,
+      // An ignore rule closes the mail, and so does a classifier ignore a sender note
+      // allowed; an ignore fallback closes nothing (ADR 0017 items 7 and 12).
+      resolution.outcome !== "ignore"
+        ? null
+        : ruleId !== null && resolution.evidenceCode === "static_rule"
+          ? `rule:${ruleId}`
+          : resolution.senderNote !== undefined &&
+              resolution.evidenceCode.startsWith(NOTE_IGNORE_PREFIX)
+            ? "model"
+            : null,
+      resolution.senderNote === undefined ? null : `sender note ${resolution.senderNote}`,
     );
     return;
   }

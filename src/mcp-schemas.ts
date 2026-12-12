@@ -1,7 +1,11 @@
 import * as v from "valibot";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import { INLINE_ATTACHMENT_BASE64_CHARACTERS, OUTBOUND_LIMITS } from "./outbound.ts";
-import { routingPolicyConfigSchema } from "./routing-policy.ts";
+import {
+  routingPolicyConfigSchema,
+  SENDER_NOTE_LIMIT,
+  senderNoteFields,
+} from "./routing-policy.ts";
 import { ROUTING_USAGE_LIMITS } from "./routing-rules.ts";
 import { routingOutcomeInputSchema, routingRuleSchema } from "./routing.ts";
 
@@ -231,6 +235,8 @@ export const toolSchemas = {
     max_calls_per_day: v.optional(policy.maxCallsPerDay),
     allow_model_ignore: v.optional(policy.allowModelIgnore),
     link_selection_enabled: v.optional(v.boolean()),
+    // The whole list; the policy validator checks the rest (`senderNoteSchema`, unique ids).
+    sender_notes: v.optional(v.pipe(v.array(senderNoteFields), v.maxLength(SENDER_NOTE_LIMIT))),
   }),
   rollback_routing_policy: v.strictObject({
     expected_policy_id: ruleSetId,
@@ -478,6 +484,7 @@ const getPolicyOutput = v.strictObject({
       max_calls_per_day: count,
       allow_model_ignore: v.boolean(),
       link_selection_enabled: v.nullable(v.boolean()),
+      sender_notes: v.array(senderNoteFields),
       policy_sha256: sha256,
     }),
   ),

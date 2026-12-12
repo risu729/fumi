@@ -275,6 +275,19 @@ Date: 2026-12-12
   mail (`auth_domain_unavailable`) when the original cannot be read, rather than
   evaluate with an empty value. Rule usage counts mail whose domain routing has not
   read as `auth_domain_unread`.
+- Implementation of items 11 and 12 (agent): sender notes are rows of
+  `routing_sender_notes` and `routing_sender_note_ignores` (migration 0052) written with
+  each policy, edited with `update_routing_policy`'s `sender_notes` (the whole list). A
+  note matches by `authDomain`, `from` or `to`, exact and lowercase; only an
+  `authDomain` note may list reason codes, and a call's output schema offers only the
+  built-in codes and those of its matched `authDomain` notes. The matched notes follow
+  the instructions in the system prompt. `allowModelIgnore` is kept as the switch for
+  the classifier's `ignore` rather than removed: off, a note-allowed `ignore` is `leave`
+  too, which is the evaluation step the rules page put before the classifier closes
+  mail. A closing `ignore` is the job's outcome `ignore` with code
+  `model_note_<reason>`; routing writes `done` with actor `model` and note
+  `sender note <id>`. A policy without notes keeps its hash, so cached classifications
+  stay valid.
 
 ## Alternatives
 

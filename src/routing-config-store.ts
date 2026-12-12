@@ -423,6 +423,24 @@ export interface StoredPolicy {
   maxCallsPerDay: number;
   allowModelIgnore: boolean;
   linkSelectionEnabled: boolean | null;
+  /** In order; empty for a policy without notes (migration 0052). */
+  senderNotes: SenderNote[];
+}
+/** A sender note (ADR 0017 items 11 and 12): text the classifier reads only for mail
+ * whose `field` equals `value`, and the reason codes it may then `ignore` for. */
+export interface SenderNote {
+  id: string;
+  field: "authDomain" | "from" | "to";
+  value: string;
+  text: string;
+  ignore: string[];
+}
+interface NoteRow {
+  note_id: string;
+  match_field: SenderNote["field"];
+  match_value: string;
+  text: string;
+  ignore_json: string;
 }
 interface PolicyRow {
   id: number;
@@ -440,10 +458,11 @@ interface PolicyRow {
   link_selection_enabled: number | null;
 }
 
-/** The policy with this id, or the newest one; null when none is stored. */
+/** The policy with this id, or the newest one, with its sender notes; null when none is
+ * stored. Notes are written in the policy's own insert batch and never change. */
 export async function readPolicy(database: D1Database, id?: number): Promise<StoredPolicy | null> {
-  const row = await database
-    .withSession("first-primary")
+  const db = database.withSession("first-primary");
+  const row = await db
     .prepare(
       id === undefined
         ? "SELECT * FROM routing_policies ORDER BY id DESC LIMIT 1"
@@ -452,6 +471,13 @@ export async function readPolicy(database: D1Database, id?: number): Promise<Sto
     .bind(...(id === undefined ? [] : [id]))
     .first<PolicyRow>();
   if (!row) return null;
+  const notes = await db
+    .prepare(`SELECT n.note_id,n.match_field,n.match_value,n.text,
+      (SELECT json_group_array(reason_code) FROM (SELECT reason_code FROM routing_sender_note_ignores i
+        WHERE i.policy_id=n.policy_id AND i.note_id=n.note_id ORDER BY i.position)) AS ignore_json
+      FROM routing_sender_notes n WHERE n.policy_id=? ORDER BY n.position`)
+    .bind(row.id)
+    .all<NoteRow>();
   return {
     id: row.id,
     createdAt: row.created_at,
@@ -467,6 +493,13 @@ export async function readPolicy(database: D1Database, id?: number): Promise<Sto
     allowModelIgnore: row.allow_model_ignore === 1,
     linkSelectionEnabled:
       row.link_selection_enabled === null ? null : row.link_selection_enabled === 1,
+    senderNotes: notes.results.map((note) => ({
+      id: note.note_id,
+      field: note.match_field,
+      value: note.match_value,
+      text: note.text,
+      ignore: JSON.parse(note.ignore_json) as string[],
+    })),
   };
 }
 
@@ -509,33 +542,60 @@ export function policyJson(policy: StoredPolicy): string {
     ...(policy.linkSelectionEnabled === null
       ? {}
       : { linkSelection: { enabled: policy.linkSelectionEnabled } }),
+    // Left out when empty, so a policy without notes keeps the hash it had before them.
+    ...(policy.senderNotes.length === 0
+      ? {}
+      : {
+          senderNotes: policy.senderNotes.map((note) => ({
+            id: note.id,
+            field: note.field,
+            value: note.value,
+            text: note.text,
+            ignore: note.ignore,
+          })),
+        }),
   });
 }
 
-/** The statement that inserts `policy` with the same newest-id fence as a rule set. */
-export function policyStatement(
+/** The statements that insert `policy`, with the same newest-id fence as a rule set,
+ * and then its sender notes. */
+export function policyStatements(
   database: D1Database | D1DatabaseSession,
   policy: StoredPolicy,
   after: number | null,
-): D1PreparedStatement {
-  return database
-    .prepare(`INSERT INTO routing_policies(id,created_at,created_by,operation,rolled_back_to,enabled,provider,
+): D1PreparedStatement[] {
+  return [
+    database
+      .prepare(`INSERT INTO routing_policies(id,created_at,created_by,operation,rolled_back_to,enabled,provider,
     model,instructions,minimum_confidence,max_calls_per_day,allow_model_ignore,link_selection_enabled)
     VALUES(?,CASE WHEN (SELECT max(id) FROM routing_policies) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(
-      policy.id,
-      after,
-      policy.createdAt,
-      policy.createdBy,
-      policy.operation,
-      policy.rolledBackTo,
-      policy.enabled ? 1 : 0,
-      policy.provider,
-      policy.model,
-      policy.instructions,
-      policy.minimumConfidence,
-      policy.maxCallsPerDay,
-      policy.allowModelIgnore ? 1 : 0,
-      policy.linkSelectionEnabled === null ? null : policy.linkSelectionEnabled ? 1 : 0,
-    );
+      .bind(
+        policy.id,
+        after,
+        policy.createdAt,
+        policy.createdBy,
+        policy.operation,
+        policy.rolledBackTo,
+        policy.enabled ? 1 : 0,
+        policy.provider,
+        policy.model,
+        policy.instructions,
+        policy.minimumConfidence,
+        policy.maxCallsPerDay,
+        policy.allowModelIgnore ? 1 : 0,
+        policy.linkSelectionEnabled === null ? null : policy.linkSelectionEnabled ? 1 : 0,
+      ),
+    ...policy.senderNotes.flatMap((note, position) => [
+      database
+        .prepare(`INSERT INTO routing_sender_notes(policy_id,position,note_id,match_field,match_value,text)
+        VALUES(?,?,?,?,?,?)`)
+        .bind(policy.id, position, note.id, note.field, note.value, note.text),
+      ...note.ignore.map((code, index) =>
+        database
+          .prepare(`INSERT INTO routing_sender_note_ignores(policy_id,note_id,position,reason_code)
+          VALUES(?,?,?,?)`)
+          .bind(policy.id, note.id, index, code),
+      ),
+    ]),
+  ];
 }

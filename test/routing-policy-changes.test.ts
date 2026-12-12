@@ -272,6 +272,116 @@ describe("live classifier policy changes", () => {
     ]);
   });
 
+  it("replaces, keeps and rolls back sender notes with the policy (ADR 0017 item 11)", async () => {
+    await seed();
+    const before = (await call("get_routing_policy", {})) as {
+      policy: { policy_sha256: string; sender_notes: unknown[] };
+    };
+    expect(before.policy.sender_notes).toEqual([]);
+    const notes = [
+      {
+        id: "synthetic-news",
+        field: "authDomain",
+        value: "news.example",
+        text: 'Synthetic News: ignore a promotion (reasonCode "no_value_notice").',
+        ignore: ["no_value_notice", "kept_sender_promotion"],
+      },
+      {
+        id: "synthetic-desk",
+        field: "to",
+        value: "desk@example.invalid",
+        text: "Synthetic note for mail to the desk alias.",
+        ignore: [],
+      },
+    ];
+    const updated = (await call("update_routing_policy", {
+      expected_policy_id: 1,
+      sender_notes: notes,
+    })) as { policy_sha256: string };
+    expect(updated.policy_sha256).not.toBe(before.policy.policy_sha256);
+    expect(await call("get_routing_policy", {})).toMatchObject({
+      policy: { id: 2, instructions: PROMPT, sender_notes: notes },
+    });
+    expect(JSON.parse((await loadRoutingPolicy(env))!.input.text).senderNotes).toEqual(notes);
+    // Another field changes; the notes are kept.
+    await call("update_routing_policy", { expected_policy_id: 2, minimum_confidence: 0.7 });
+    expect((await readPolicy(env.MAIL_CATALOG))?.senderNotes).toEqual(notes);
+    // A rollback restores the target's notes; an empty list removes them all, and a
+    // policy without notes has the hash it had before notes existed.
+    await call("rollback_routing_policy", { expected_policy_id: 3, to_policy_id: 1 });
+    expect((await readPolicy(env.MAIL_CATALOG))?.senderNotes).toEqual([]);
+    await call("rollback_routing_policy", { expected_policy_id: 4, to_policy_id: 2 });
+    expect((await readPolicy(env.MAIL_CATALOG))?.senderNotes).toEqual(notes);
+    const cleared = (await call("update_routing_policy", {
+      expected_policy_id: 5,
+      sender_notes: [],
+    })) as { policy_sha256: string };
+    expect(cleared.policy_sha256).toBe(before.policy.policy_sha256);
+    // The exact object a policy without notes had before notes existed.
+    expect((await loadRoutingPolicy(env))!.input.text).toBe(
+      JSON.stringify({
+        schemaVersion: 1,
+        enabled: true,
+        provider: "anthropic",
+        model: "claude-haiku-5-5",
+        instructions: PROMPT,
+        maxCallsPerDay: 300,
+        minimumConfidence: 0.65,
+        allowModelIgnore: true,
+      }),
+    );
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT count(*) AS n FROM routing_sender_notes WHERE policy_id=6",
+      ).first("n"),
+    ).toBe(0);
+  });
+
+  it.each([
+    ["ignore codes on a From note", { field: "from", value: "a@example.invalid" }],
+    ["a built-in reason code", { ignore: ["policy_exclusion"] }],
+    ["a repeated code", { ignore: ["no_value_notice", "no_value_notice"] }],
+    ["an uppercase value", { value: "News.example" }],
+    ["a code like a closing evidence code", { ignore: ["note_promo"] }],
+    ["a non-ASCII domain", { value: "例え.jp" }],
+  ])("refuses a sender note with %s, writing nothing", async (_name, override) => {
+    await seed();
+    const note = {
+      id: "synthetic-news",
+      field: "authDomain",
+      value: "news.example",
+      text: "Synthetic note.",
+      ignore: ["no_value_notice"],
+      ...override,
+    };
+    expect(
+      await rejected(
+        call("update_routing_policy", { expected_policy_id: 1, sender_notes: [note] }),
+      ),
+    ).toMatchObject({ code: expect.stringMatching(/^(configuration_invalid|invalid_arguments)$/) });
+    expect(await policyCount()).toBe(1);
+  });
+
+  it("refuses two sender notes with one id", async () => {
+    await seed();
+    const note = {
+      id: "synthetic-news",
+      field: "authDomain",
+      value: "news.example",
+      text: "Synthetic note.",
+      ignore: [],
+    };
+    expect(
+      await rejected(
+        call("update_routing_policy", {
+          expected_policy_id: 1,
+          sender_notes: [note, { ...note, value: "other.example" }],
+        }),
+      ),
+    ).toMatchObject({ code: "configuration_invalid" });
+    expect(await policyCount()).toBe(1);
+  });
+
   it("stops classification with enabled false", async () => {
     await seed();
     await call("update_routing_policy", { expected_policy_id: 1, enabled: false });
@@ -381,6 +491,18 @@ describe("live classifier policy changes", () => {
     [{ max_calls_per_day: 1001 }, "max_calls_per_day"],
     [{ max_calls_per_day: 1.5 }, "max_calls_per_day"],
     [{ allow_model_ignore: "yes" }, "allow_model_ignore"],
+    [
+      { sender_notes: [{ id: "Bad id", field: "from", value: "a", text: "t", ignore: [] }] },
+      "sender_notes",
+    ],
+    [
+      { sender_notes: [{ id: "note", field: "subject", value: "a", text: "t", ignore: [] }] },
+      "sender_notes",
+    ],
+    [
+      { sender_notes: [{ id: "note", field: "from", value: "a", text: "two\nlines", ignore: [] }] },
+      "sender_notes",
+    ],
     [{ provider: "other" }, null],
     [{ expected_policy_id: 0 }, "expected_policy_id"],
   ])("rejects invalid input %o by path, writing nothing", async (fields, path) => {

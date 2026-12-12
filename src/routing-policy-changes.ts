@@ -4,8 +4,9 @@ import type { MailPrincipal } from "./principal.ts";
 import {
   listPolicies,
   policyJson,
-  policyStatement,
+  policyStatements,
   readPolicy,
+  type SenderNote,
   type StoredPolicy,
 } from "./routing-config-store.ts";
 import { POLICY_BYTES, routingPolicyConfigSchema } from "./routing-policy.ts";
@@ -26,6 +27,8 @@ export interface PolicyFields {
   maxCallsPerDay?: number | undefined;
   allowModelIgnore?: boolean | undefined;
   linkSelectionEnabled?: boolean | undefined;
+  /** The whole list, replacing the current notes; empty removes them all. */
+  senderNotes?: SenderNote[] | undefined;
 }
 export type PolicyChange =
   | ({ operation: "update"; expectedPolicyId: number } & PolicyFields)
@@ -51,6 +54,7 @@ function publicPolicy(policy: StoredPolicy, policySha256: string) {
     max_calls_per_day: policy.maxCallsPerDay,
     allow_model_ignore: policy.allowModelIgnore,
     link_selection_enabled: policy.linkSelectionEnabled,
+    sender_notes: policy.senderNotes.map((note) => ({ ...note, ignore: [...note.ignore] })),
     policy_sha256: policySha256,
   };
 }
@@ -121,6 +125,7 @@ function nextPolicy(
     maxCallsPerDay: change.maxCallsPerDay ?? current.maxCallsPerDay,
     allowModelIgnore: change.allowModelIgnore ?? current.allowModelIgnore,
     linkSelectionEnabled: change.linkSelectionEnabled ?? current.linkSelectionEnabled,
+    senderNotes: change.senderNotes ?? current.senderNotes,
   };
 }
 
@@ -161,6 +166,11 @@ export async function changeRoutingPolicy(
   // its cache by.
   if (change.operation === "update" && change.instructions?.isWellFormed() === false)
     throw new RuleChangeError("invalid_arguments", "instructions");
+  if (
+    change.operation === "update" &&
+    change.senderNotes?.some((note) => !note.text.isWellFormed() || !note.value.isWellFormed())
+  )
+    throw new RuleChangeError("invalid_arguments", "sender_notes");
   let current, target;
   try {
     current = await readPolicy(database);
@@ -176,7 +186,12 @@ export async function changeRoutingPolicy(
   if (current.id !== change.expectedPolicyId)
     throw new RuleChangeError("configuration_conflict", "expected_policy_id");
   const next = nextPolicy(current, target, change, principal, now);
-  const path = change.operation === "rollback" ? "to_policy_id" : "instructions";
+  const path =
+    change.operation === "rollback"
+      ? "to_policy_id"
+      : change.senderNotes !== undefined && change.instructions === undefined
+        ? "sender_notes"
+        : "instructions";
   if (content(next) === content(current))
     throw new RuleChangeError("configuration_unchanged", path === "to_policy_id" ? path : null);
   if (new TextEncoder().encode(content(next)).byteLength > POLICY_BYTES)
@@ -185,7 +200,7 @@ export async function changeRoutingPolicy(
   if (!policySha256) throw new RuleChangeError("configuration_invalid");
   const db = database.withSession("first-primary");
   try {
-    await db.batch([policyStatement(db, next, current.id)]);
+    await db.batch(policyStatements(db, next, current.id));
   } catch {
     await failedInsert(database, current, next);
   }

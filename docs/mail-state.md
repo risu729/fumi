@@ -16,9 +16,9 @@ INBOX label as the Grok inbox bot's to-do list.
 | Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
 | Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
 | Routing writes `done` (`ignore` rule, owner `handled`) | [implemented](#routing-closes-mail) |
-| Classifier `ignore` writes `done` when a sender note allows it (item 12) | not yet |
+| Classifier `ignore` writes `done` when a sender note allows it (item 12) | [implemented](#routing-closes-mail) |
 | Rule inputs `authDomain` and `channel`, SMS evaluated only by rules that name `channel` (item 9) | implemented ([routing rules](routing-shadow.md#cel-implementation-and-bounds)) |
-| Sender notes, classifier `ignore` allowed by a note (items 11–12) | not yet |
+| Sender notes, classifier `ignore` allowed by a note (items 11–12) | implemented ([routing policy](routing-policy.md#sender-notes)) |
 | State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
 
 ## Storage
@@ -97,13 +97,14 @@ Routing writes `done` itself in two cases (ADR 0017 item 7):
 | --- | --- |
 | A rule with outcome `ignore` matched | `rule:<rule id>` |
 | An owner answered `handled`: at ingress, in the routing pass, or by a later receipt or lookup that a pass finds while the job is still due | `owner:<pluginId>` |
+| The classifier answered `ignore` with a reason that a matched `authDomain` sender note allows, with `allowModelIgnore` on | `model` (note `sender note <id>`) |
 
 The row is written in the same D1 batch as the routing job, only when that job update
 held its lease, and only while the item is `new`: no stored decision, and `received_at`
 at or after the start time. So it never overrides an agent's or the owner's mark, and
 nothing is written while the start time is unset. The principal is `fumi:routing`, the
-note is empty, and `mail_state_changes` gets the matching row. A `leave` rule, a
-notification, a classifier answer (its `ignore` too, until sender notes), the cutoff,
+note is empty except for the classifier's sender note, and `mail_state_changes` gets the
+matching row. A `leave` rule, a notification, any other classifier answer, the cutoff,
 the notification gate, an `ignore` fallback, dead jobs and owner failures write nothing,
 so the mail stays `new`. Rules run only when a notification destination is configured
 (and, for an SMS, when it is a generic webhook), so without one an `ignore` rule closes
