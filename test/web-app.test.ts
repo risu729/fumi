@@ -1054,6 +1054,19 @@ describe("web client", () => {
         (await send(await path(later), { as: "reader", headers: asImage })).response.status,
       ).toBe(200);
 
+      // A stored HTML part that cannot be read is not remembered as naming no image.
+      await clearMail(env.MAIL_CATALOG);
+      await insertMail(env.MAIL_CATALOG, "synthetic-map", {
+        bodyHtmlKey: "synthetic/web-app/map-html-3",
+      });
+      expect(
+        (await send(await path(later), { as: "reader", headers: asImage })).response.status,
+      ).toBe(404);
+      await env.MAIL_ARCHIVE.put("synthetic/web-app/map-html-3", `<p><img src="${later}"></p>`);
+      expect(
+        (await send(await path(later), { as: "reader", headers: asImage })).response.status,
+      ).toBe(200);
+
       // A mail that is no longer readable serves nothing, kept map or not.
       await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
       expect(

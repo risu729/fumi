@@ -2,8 +2,9 @@
 // route for that mail, `/api/web/mail/<id>/image/<key>`, whose key names the image's
 // address without spelling it. The Worker finds the address in the cleaned mail
 // (`mail-image-map.ts`) and fetches it, so the sender sees Cloudflare instead of the
-// owner's browser, and no address reaches a request log or another mail. Images plainly there to report that
-// the mail was opened (1 px, hidden, a known open-tracking path) are removed instead.
+// owner's browser, and no address reaches a request log or another mail. Images plainly
+// there to report that the mail was opened (1 px, hidden, a known open-tracking path) are
+// removed instead.
 // docs/web-client.md has the rules.
 import { HttpError } from "./auth.ts";
 import { fetchLinkFile } from "./link-fetch.ts";

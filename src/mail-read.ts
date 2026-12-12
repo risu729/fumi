@@ -1427,11 +1427,6 @@ export async function readMailSender(
 }
 
 /**
- * The HTML part of one mail for the mail page's frame, and its text for when the HTML
- * cannot be cleaned: the text part, or else the HTML read as text. Null while no
- * current extraction exists, the mail has no HTML part or its stored part is missing.
- */
-/**
  * The object key of the HTML part `readMailHtml` would read, without reading it: null
  * when the mail has no current extraction or no HTML part. One D1 read, under
  * `mail:read`, for a request that only needs to know which version of the HTML it serves.
@@ -1446,6 +1441,11 @@ export async function readMailHtmlKey(
   return extractionCurrent(row) && row.body_html_key ? row.body_html_key : null;
 }
 
+/**
+ * The HTML part of one mail for the mail page's frame, and its text for when the HTML
+ * cannot be cleaned: the text part, or else the HTML read as text. Null while no
+ * current extraction exists, the mail has no HTML part or its stored part is missing.
+ */
 export async function readMailHtml(
   env: MailReadEnvironment,
   principal: MailPrincipal,

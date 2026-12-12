@@ -1052,14 +1052,15 @@ the page's own HTML.
 
   The route answers `GET` and `HEAD` only with `Sec-Fetch-Dest: image` and
   `Sec-Fetch-Site: same-origin` (403), under `mail:read` (403). It reads the mail's row
-  on every request (404 when the mail has no current extraction or no HTML part) and
-  takes the address of the matching key from the cleaned map of that HTML part (404 when
-  there is none, also for a mail shown as text and for an image inside a removed element
-  such as `object`), so the address is never in a request path, where Workers Logs would
-  keep it, and only addresses a readable mail names can be fetched. The map is the one
-  the frame route made, kept in the isolate's memory for the 16 most recent mails under
-  the mail, the HTML part's object key and the host; when the isolate has none, the image
-  requests that arrive together share one read and clean instead of cleaning once each
+  on every request (404 when the mail does not exist, has no current extraction or no
+  HTML part) and takes the address of the matching key from the cleaned map of that HTML
+  part (404 when there is none, also for a mail shown as text, a stored HTML part that
+  is missing and an image inside a removed element such as `object`), so the address is
+  never in a request path, where Workers Logs would keep it, and only addresses a
+  readable mail names can be fetched. The map is the one the frame route made, kept in
+  the isolate's memory under the mail, the HTML part's object key and the host (16
+  entries, least recently used first out); when the isolate has none, the image requests
+  share one read and clean, which is then kept, instead of cleaning once each
   ([ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decision 1, so a mail
   with 22 images no longer queues 22 cleans: 3.9 s measured on 2026-12-11).
   The Worker fetches it with `src/link-fetch.ts`: `Accept` for the image types below and

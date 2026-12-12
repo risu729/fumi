@@ -173,7 +173,9 @@ async function mailImage(
   const host = new URL(request.url).host;
   const images = await imageMap(imageMapKey(id, htmlKey, host), async () => {
     const mail = await readMailHtml(env, principal, id);
-    if (mail === null) return new Map();
+    // The row changed since it was read above: keep nothing under the older key, so a
+    // later request reads and cleans again.
+    if (mail === null || mail.htmlKey !== htmlKey) throw new HttpError(404, "not_found");
     try {
       return (await cleanMailHtml(mail.html, host, id, mail.inline)).images;
     } catch {
