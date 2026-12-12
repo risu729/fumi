@@ -27,6 +27,7 @@ import type { DispatchConfiguration, OfferField } from "./routing-dispatch-confi
 import type { ResolveTxt } from "./dkim.ts";
 import { readSignInPart, routedOriginal, signInFields } from "./sign-in-offer.ts";
 import type { SignInSource } from "./sign-in-offer.ts";
+import { htmlToText } from "./html-text.ts";
 
 export interface RoutingDispatchSource {
   /** What the source is routed on. `mime`: a complete current extraction. `failed`: its
@@ -195,6 +196,24 @@ const SMS_PREFIX = "sms/";
 const STALE_SMS_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=m.raw_sha256 OR (j.revision<? AND j.state IN ('waiting','held'))`;
 /** The most text an owner granted `text` receives, for mail and SMS alike. */
 const GRANTED_TEXT_BYTES = 16 * 1024;
+/** Largest stored HTML part read for a granted text of mail without a text part, as
+ * the classifier reads such mail. */
+const GRANTED_HTML_BYTES = 512 * 1024;
+
+/** The granted `text` of mail whose only body is HTML: the text a reader sees, within
+ * the bound of a granted text. Throws {@link GrantUnavailableError} when it is longer
+ * or cannot be converted. */
+export function grantedHtmlText(html: string): string {
+  let text: string;
+  try {
+    text = htmlToText(html);
+  } catch {
+    throw new GrantUnavailableError("Granted text unavailable");
+  }
+  if (encoder.encode(text).byteLength > GRANTED_TEXT_BYTES)
+    throw new GrantUnavailableError("Granted text unavailable");
+  return text;
+}
 /** No immediate owner round of an SMS starts later than this after its receipt, the
  * same bound as an offer at ingress (ADR 0012). */
 const SMS_OWNER_WINDOW = 20_000;
@@ -1086,49 +1105,65 @@ async function projectedInput(
       throw new GrantUnavailableError("Granted text unavailable");
     input["text"] = item.ingressText;
   } else if (fields.includes("text")) {
-    if (!item.bodyTextKey) throw new GrantUnavailableError("Granted text unavailable");
-    const manifestObject = await env.MAIL_ARCHIVE.get(item.manifestKey);
-    if (!manifestObject || manifestObject.size > 128 * 1024) {
-      if (manifestObject)
-        await Promise.race([
-          manifestObject.body.cancel().catch(() => undefined),
-          Promise.resolve(),
-        ]);
-      throw new GrantUnavailableError("Granted text unavailable");
-    }
-    const referenceSchema = v.object({
-      rawSha256: v.literal(item.rawSha256),
-      body: v.object({
-        text: v.object({
-          key: v.literal(item.bodyTextKey),
-          sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
-          size: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(GRANTED_TEXT_BYTES)),
-        }),
-      }),
-    });
-    const manifestText = await readGrantedBytes(manifestObject.body, 128 * 1024);
-    let reference: unknown;
-    try {
-      reference = JSON.parse(manifestText) as unknown;
-    } catch {
-      throw new GrantUnavailableError("Granted text unavailable");
-    }
-    const parsed = v.safeParse(referenceSchema, reference);
-    // No text part within 16 KiB, or a manifest that does not describe this source.
-    if (!parsed.success) throw new GrantUnavailableError("Granted text unavailable");
-    const manifest = parsed.output;
-    const object = await env.MAIL_ARCHIVE.get(item.bodyTextKey);
-    if (!object || object.size !== manifest.body.text.size) {
-      if (object)
-        await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
-      throw new GrantUnavailableError("Granted text unavailable");
-    }
-    const text = await readGrantedBytes(object.body, GRANTED_TEXT_BYTES);
-    if ((await dispatchDigest(text)) !== manifest.body.text.sha256)
-      throw new GrantUnavailableError("Granted text unavailable");
-    input["text"] = text;
+    input["text"] = await grantedMailText(env, item);
   }
   return input;
+}
+
+/** The granted `text` of an extracted mail: its text part, or for mail without one the
+ * text a reader of its HTML part sees ({@link htmlToText}, as the classifier reads such
+ * mail). Either is read only as the extraction's manifest describes it. Throws
+ * {@link GrantUnavailableError} when it cannot be built: no part, a part or derived text
+ * over its bound, or a manifest or part that does not match. */
+async function grantedMailText(env: RoutingDispatchEnvironment, item: RoutingDispatchSource) {
+  const part = item.bodyTextKey
+    ? ({ kind: "text", key: item.bodyTextKey, limit: GRANTED_TEXT_BYTES } as const)
+    : item.bodyHtmlKey
+      ? ({ kind: "html", key: item.bodyHtmlKey, limit: GRANTED_HTML_BYTES } as const)
+      : null;
+  if (!part) throw new GrantUnavailableError("Granted text unavailable");
+  const manifestObject = await env.MAIL_ARCHIVE.get(item.manifestKey);
+  if (!manifestObject || manifestObject.size > 128 * 1024) {
+    if (manifestObject)
+      await Promise.race([manifestObject.body.cancel().catch(() => undefined), Promise.resolve()]);
+    throw new GrantUnavailableError("Granted text unavailable");
+  }
+  const reference = v.object({
+    key: v.literal(part.key),
+    sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
+    size: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(part.limit)),
+  });
+  const referenceSchema = v.object({
+    rawSha256: v.literal(item.rawSha256),
+    // The HTML part is read only when the manifest records no text part.
+    body:
+      part.kind === "text"
+        ? v.object({ text: reference })
+        : v.object({ text: v.null(), html: reference }),
+  });
+  const manifestText = await readGrantedBytes(manifestObject.body, 128 * 1024);
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(manifestText) as unknown;
+  } catch {
+    throw new GrantUnavailableError("Granted text unavailable");
+  }
+  const parsed = v.safeParse(referenceSchema, parsedJson);
+  // No part within its bound, or a manifest that does not describe this source.
+  if (!parsed.success) throw new GrantUnavailableError("Granted text unavailable");
+  const body = parsed.output.body;
+  const expected = "html" in body ? body.html : body.text;
+  const object = await env.MAIL_ARCHIVE.get(part.key);
+  if (!object || object.size !== expected.size) {
+    if (object)
+      await Promise.race([object.body.cancel().catch(() => undefined), Promise.resolve()]);
+    throw new GrantUnavailableError("Granted text unavailable");
+  }
+  const value = await readGrantedBytes(object.body, part.limit);
+  if ((await dispatchDigest(value)) !== expected.sha256)
+    throw new GrantUnavailableError("Granted text unavailable");
+  if (part.kind === "text") return value;
+  return grantedHtmlText(value);
 }
 
 /** What the `signIn` and `authenticatedDomain` fields read: the stored text and HTML

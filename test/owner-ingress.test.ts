@@ -7,6 +7,7 @@ import { DISPATCH_CONFIG_KEY } from "../src/routing-dispatch-config.ts";
 import { canonicalOfferJson, dispatchDigest } from "../src/plugin-offer.ts";
 import type { PluginOfferRequest, RoutingOfferService } from "../src/plugin-offer.ts";
 import { routingOperationId } from "../src/routing-dispatch.ts";
+import { htmlToText } from "../src/html-text.ts";
 
 const SUBJECT = "合成の確認コードのお知らせ";
 type Request = PluginOfferRequest & {
@@ -14,7 +15,11 @@ type Request = PluginOfferRequest & {
   attempt: { generation: number; expiresAt: number };
 };
 
-function mime(subject = SUBJECT, body = "確認コード: 482913\r\n有効期限は1分です。") {
+function mime(
+  subject = SUBJECT,
+  body = "確認コード: 482913\r\n有効期限は1分です。",
+  contentType = "text/plain",
+) {
   return new TextEncoder().encode(
     [
       "From: Sender <sender@example.invalid>",
@@ -22,7 +27,7 @@ function mime(subject = SUBJECT, body = "確認コード: 482913\r\n有効期限
       "Message-ID: <synthetic-otp@example.invalid>",
       `Subject: =?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(subject)))}?=`,
       "MIME-Version: 1.0",
-      "Content-Type: text/plain; charset=utf-8",
+      `Content-Type: ${contentType}; charset=utf-8`,
       "Content-Transfer-Encoding: 8bit",
       "",
       body,
@@ -193,6 +198,17 @@ describe("exclusive owner offer from the email handler (ADR 0012)", () => {
     expect(entry?.["firstOfferMs"]).toEqual(expect.any(Number));
     expect(entry?.["elapsedMs"]).toEqual(expect.any(Number));
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/482913|example\.invalid|確認/);
+  });
+
+  it("offers the text a reader of the HTML part sees when the mail has no text part", async () => {
+    const target = owner(async () => "handled");
+    const html =
+      "<html><body><p>確認コード: <b>482913</b></p><p>有効期限は1分です。</p></body></html>";
+    await run(mime(SUBJECT, html, "text/html"), target.service);
+    expect(target.requests).toHaveLength(1);
+    // The same text the Workflow builds from the stored HTML part.
+    expect(target.requests[0]!.input["text"]).toBe(htmlToText(html));
+    expect(target.requests[0]!.input["text"]).toBe("確認コード: 482913\n\n有効期限は1分です。");
   });
 
   it("never changes the email result when the owner fails", async () => {

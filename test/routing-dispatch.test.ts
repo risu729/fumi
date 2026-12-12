@@ -110,6 +110,8 @@ async function source(
     receivedAt?: string;
     /** Store this HTML part and no text part. */
     html?: string;
+    /** Store neither a text nor an HTML part. */
+    noBody?: boolean;
     /** The text part, a synthetic code mail by default. */
     text?: string;
     /** Store this original at the raw key, with its SHA-256 as the source's. */
@@ -130,13 +132,30 @@ async function source(
       ? null
       : `derived/${id}/body-html/${await dispatchDigest(options.html)}`;
   if (htmlKey) await env.MAIL_ARCHIVE.put(htmlKey, options.html!);
+  // As MIME extraction records it: a part that is absent is null.
   await env.MAIL_ARCHIVE.put(
     manifestKey,
     JSON.stringify({
       rawSha256: sha,
-      body: {
-        text: { key: textKey, sha256: textSha, size: new TextEncoder().encode(text).byteLength },
-      },
+      body:
+        options.noBody || htmlKey
+          ? {
+              text: null,
+              html: htmlKey
+                ? {
+                    key: htmlKey,
+                    sha256: htmlKey.split("/").at(-1),
+                    size: new TextEncoder().encode(options.html).byteLength,
+                  }
+                : null,
+            }
+          : {
+              text: {
+                key: textKey,
+                sha256: textSha,
+                size: new TextEncoder().encode(text).byteLength,
+              },
+            },
     }),
   );
   const receivedAt = options.receivedAt ?? "2026-11-12T00:00:00.000Z";
@@ -175,7 +194,7 @@ async function source(
             to: [{ address: "spoofed@example.invalid" }],
           }),
       `${rawKey}.body`,
-      options.html === undefined ? textKey : null,
+      options.html === undefined && !options.noBody ? textKey : null,
       htmlKey,
       manifestKey,
     ),
@@ -3975,15 +3994,31 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       ]);
     },
   );
-  it.each(["altered", "tampered", "not UTF-8", "missing", "oversized", "absent"] as const)(
+  it.each([
+    "altered",
+    "tampered",
+    "not UTF-8",
+    "missing",
+    "oversized",
+    "absent",
+    "from an altered HTML part",
+    "from HTML over the bound",
+  ] as const)(
     "notifies an owner failure without offering the owner when its granted text is %s",
     async (text) => {
       await configure(await withOwner(artifact(), ["subject", "text"]));
       const item = await source(1, {
         ...atClock(),
         ...(text === "oversized" ? { text: "あ".repeat(6000) } : {}),
-        ...(text === "absent" ? { html: "<p>合成の確認コード: 123456</p>" } : {}),
+        ...(text === "absent" ? { noBody: true } : {}),
+        ...(text === "from an altered HTML part"
+          ? { html: "<p>合成の確認コード: 123456</p>" }
+          : {}),
+        // Within the HTML part's bound, but its text is over the 16 KiB of a granted text.
+        ...(text === "from HTML over the bound" ? { html: `<p>${"あ".repeat(6000)}</p>` } : {}),
       });
+      if (text === "from an altered HTML part")
+        await env.MAIL_ARCHIVE.put(item.htmlKey!, "<p>合成の確認コード: 654321</p>");
       if (text === "altered") await env.MAIL_ARCHIVE.put(item.textKey, "altered");
       // Same length, other bytes: only the SHA-256 check catches it.
       if (text === "tampered")
@@ -4015,11 +4050,33 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
       expect(destination.requests).toHaveLength(1);
     },
   );
+  it("offers the text a reader of the HTML part sees when the mail has no text part", async () => {
+    // As a sign-in mail sent only as HTML (2026-12-12, seen live for an owner granted
+    // `text`): the owner is offered, and no owner failure is notified.
+    await configure(await withOwner(artifact(), ["subject", "text"]));
+    await source(1, {
+      ...atClock(),
+      html: '<html><head><style>p{}</style></head><body><p>合成の確認コード: <b>123456</b></p><p><a href="https://example.invalid/x">開く</a></p></body></html>',
+    });
+    const owner = service(),
+      destination = service();
+    const run = watched({ owner: owner.binding, "active-a": destination.binding });
+    await passes(run, 2);
+    expect(owner.requests).toHaveLength(1);
+    expect(owner.requests[0]!.input).toEqual({
+      subject: "合成の確認",
+      text: "合成の確認コード: 123456\n\n開く",
+    });
+    expect(destination.requests).toHaveLength(0);
+    expect((await rows()).map((row) => [row.lane, row.state])).toEqual([
+      ["owner:synthetic-owner", "handled"],
+    ]);
+  });
   it("still holds a notification whose destination grants a text the source lacks", async () => {
     const config = artifact();
     config.destination.offerFields = ["subject", "text"];
     await configure(config);
-    const item = await source(1, { ...atClock(), html: "<p>合成</p>" });
+    const item = await source(1, { ...atClock(), noBody: true });
     const destination = service();
     await passes(runtime({ "active-a": destination.binding }), 2);
     expect(destination.requests).toHaveLength(0);
