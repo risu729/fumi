@@ -57,14 +57,16 @@ category and the owner plugin's ID, but no rule's expression and no policy text 
 2026-12-09 16:44 UTC). The MCP `read_email`, `batch_read_email` and `read_email_thread`
 tools return the same outcome as `routing_outcome` to any `mail:read` principal, service
 principals included (2026-12-11, with the owner's ask that the MCP read show what the
-mail page shows). The candidate rule change tools need `mail:routing:write` in
-addition to `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants
-only the [SMS](sms.md) tools and the last SMS time in `get_profile`; no mail scope
-grants SMS, and `sms:read` grants no mail. Deploy a release that knows a new scope
-before adding it to `MAIL_GRANTS`: the whole secret is validated at once, so a scope the
-running code does not know makes every principal's grant fail. A domain grant permits
-any local part at that exact domain, without permitting its subdomains or unrelated
-addresses. The provider must also have verified the sending domain.
+mail page shows). The candidate rule change tools need `mail:routing:write` in addition
+to `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants only the
+[SMS](sms.md) tools and the last SMS time in `get_profile`; no mail scope grants SMS,
+and `sms:read` grants no mail. `mail:state` adds `set_mail_state` to `mail:read`
+([mail state](mail-state.md)); setting an SMS's state also needs `sms:read`. Deploy a
+release that knows a new scope before adding it to `MAIL_GRANTS`: the whole secret is
+validated at once, so a scope the running code does not know makes every principal's
+grant fail. A domain grant permits any local part at that exact domain, without
+permitting its subdomains or unrelated addresses. The provider must also have verified
+the sending domain.
 
 This is a single-owner inbound archive: `mail:read` permits all inbound records.
 Drafts, staged attachments, outgoing records and outbound notifications remain
@@ -109,6 +111,7 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([routing shadow](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
 | `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule` | `mail:routing` and `mail:routing:write`: change one candidate rule as a new revision with an expected SHA-256; never activates ([routing shadow](routing-shadow.md#changing-candidate-rules-over-mcp)) |
 | `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters ([SMS](sms.md#reading)) |
+| `set_mail_state` | `mail:read` and `mail:state` (an `sms_` ID also `sms:read`): set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |
 
 Schemas are generated from Valibot through Standard Schema and Standard JSON
 Schema. Results include structured data and machine-readable error codes.

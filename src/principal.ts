@@ -18,6 +18,9 @@ export const MAIL_SCOPES = [
   // SMS from the owner's phone (ADR 0010): search_sms, read_sms and the last SMS time in
   // get_profile. Mail scopes grant no SMS, and sms:read grants no mail.
   "sms:read",
+  // Setting a mail's or SMS's new/kept/done state (ADR 0017). It adds to mail:read; an SMS
+  // ID also needs sms:read.
+  "mail:state",
 ] as const;
 
 export function hasScope(principal: MailPrincipal, scope: string): boolean {

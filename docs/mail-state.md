@@ -1,0 +1,95 @@
+# Mail state
+
+Each live mail and SMS says whether anything is still owed on it: `new` (nobody has
+decided), `kept` (something is still owed, with a note) or `done`
+([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md)). It replaces Gmail's
+INBOX label as the Grok inbox bot's to-do list.
+
+## Status
+
+| Part | State |
+| --- | --- |
+| D1 tables `mail_states`, `mail_state_changes`, `mail_state_start` (migration 0041) | implemented |
+| `set_mail_state` and scope `mail:state` | implemented |
+| `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
+| `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | not yet |
+| Web client "To do", Done, Keep and Reopen | not yet |
+| Routing writes `done` (rule or classifier `ignore`, owner `handled`) | not yet: after the routing configuration moves to D1 |
+| State start time set in production | not yet: set when the new routing goes live (ADR 0017 item 18) |
+
+## Storage
+
+Only decisions are stored. `mail_states` has one row per item that someone marked, keyed
+by the item's R2 key (`archive_sources.raw_key` of a live original, or
+`sms_messages.raw_key`), with `kind` (`mail` or `sms`), `state` (`kept` or `done`), the
+item's `received_at`, `changed_at` (milliseconds), the self-reported `actor`, the
+verified `principal` ID and `note` (required for `kept`). `mail_state_changes` keeps
+every change (`from_state` is null for an item with no earlier decision).
+
+`mail_state_start` holds at most one row, `start_at`. Without it no item is `new`: an
+unmarked item has no state, and `mail_state` is `null`. With it, an unmarked live mail
+or SMS whose `received_at` is at or after `start_at` is `new`. The administrator writes
+the row when the new routing goes live:
+
+```sql
+INSERT INTO mail_state_start(id, start_at) VALUES (1, '2026-12-20T00:00:00.000Z');
+```
+
+## Changing it
+
+`set_mail_state` needs `mail:read` and `mail:state`; an `sms_` ID also needs `sms:read`,
+checked per ID (mail scopes grant no SMS). Deploy before adding `mail:state` to
+`MAIL_GRANTS` ([agent mail](agent-mail.md#authentication-and-sender-policy)).
+
+```json
+{
+  "ids": ["mail_866a22c0-…", "sms_3f1c…"],
+  "state": "done",
+  "expected_state": "new",
+  "actor": "grok-inbox",
+  "note": "handoff to desk; nothing for the owner"
+}
+```
+
+- Up to 50 IDs. `state` is `kept` or `done`; `new` cannot be set.
+- `actor` matches `^[a-z][a-z0-9_-]{0,63}$`. `web` and `model` are reserved and refused
+  as `reserved_actor`; the colon keeps `rule:<id>` and `owner:<pluginId>` for routing.
+- `note` is plain text of 1 to 500 characters with no control or direction characters
+  (line breaks and tabs are allowed), required for `kept` (`note_required`).
+- Each ID changes only that original. Imported mail is refused as `not_live_mail`.
+- With `expected_state`, an ID whose state differs returns `state_mismatch` and is not
+  changed. Without it, the write still applies only while the item holds the state just
+  read, so a concurrent decision returns `state_mismatch` instead of being overwritten.
+- The same state with the same note changes nothing (`changed: false`).
+
+Each ID gets its own result, so one bad ID does not stop the others:
+
+```json
+{
+  "results": [
+    { "id": "mail_866a22c0-…", "state": "done", "changed": true },
+    { "id": "sms_3f1c…", "state": "kept", "changed": false, "error": "state_mismatch" }
+  ]
+}
+```
+
+## Reading it
+
+`read_email` and `batch_read_email` (formats `full` and `metadata`) return
+`mail_state` for a `mail_` ID, and `read_sms` for an SMS; `sent_` records keep their own
+`state` (the send state) and have no `mail_state`:
+
+```json
+{
+  "value": "kept",
+  "at": "2026-12-12T00:31:05.000Z",
+  "actor": "grok-inbox",
+  "note": "owner must reply",
+  "changes": [
+    { "at": "2026-12-12T00:31:05.000Z", "from": null, "to": "kept", "actor": "grok-inbox", "note": "owner must reply" }
+  ]
+}
+```
+
+`changes` holds the last 10, newest first. `mail_state` is `null` for imported mail and
+for unmarked items when there is no start time or they arrived before it.
