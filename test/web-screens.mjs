@@ -1126,6 +1126,17 @@ async function visit(size, colorScheme) {
     mail: frame.contentDocument.documentElement.getBoundingClientRect().height,
   }));
   assert.ok(Math.abs(fitted.frame - fitted.mail) <= 1, `${name} ${JSON.stringify(fitted)}`);
+  // The mail's lines start under the subject and end as far from the right edge, as the
+  // text does (owner, 2026-12-12 03:29 UTC).
+  const inset = await page.evaluate(() => {
+    const frame = document.querySelector("iframe").getBoundingClientRect();
+    const subject = document.querySelector("h1").parentElement.getBoundingClientRect();
+    return {
+      left: frame.left - subject.left,
+      right: subject.right - frame.right,
+    };
+  });
+  assert.deepEqual(inset, { left: 20, right: 20 }, name);
   // The frame follows the app's scheme: in the dark one, light grounds and borders become
   // dark (a yellow highlight too) and text that would be hard to read light, also beside
   // a small icon, while the brand's dark header and the text on a gradient stay; in the light one, the mail is as

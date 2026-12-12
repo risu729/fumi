@@ -557,15 +557,19 @@ function MailFrame({ id }: { id: string }) {
     };
   }, []);
   return (
-    <iframe
-      ref={frame}
-      src={`/api/web/mail/${id}/html`}
-      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-      referrerPolicy="no-referrer"
-      title="The mail as its sender wrote it"
-      // Hidden in the dark scheme until recoloured, so no white page flashes first; shown
-      // after 2 s whatever happens (`reveal` in web/app.css), should the script not run.
-      className="block h-80 w-full border-0 bg-white dark:bg-surface dark:[&:not([data-ready])]:invisible dark:[&:not([data-ready])]:animate-[reveal_0s_2s_forwards]"
-    />
+    // Inset as the text is, so the mail's lines start under the subject and keep clear of
+    // a phone's edges (owner, 2026-12-12 03:29 UTC). The frame's ground matches the page's.
+    <div className="px-5 py-5">
+      <iframe
+        ref={frame}
+        src={`/api/web/mail/${id}/html`}
+        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        referrerPolicy="no-referrer"
+        title="The mail as its sender wrote it"
+        // Hidden in the dark scheme until recoloured, so no white page flashes first; shown
+        // after 2 s whatever happens (`reveal` in web/app.css), should the script not run.
+        className="block h-80 w-full border-0 bg-white dark:bg-surface dark:[&:not([data-ready])]:invisible dark:[&:not([data-ready])]:animate-[reveal_0s_2s_forwards]"
+      />
+    </div>
   );
 }
