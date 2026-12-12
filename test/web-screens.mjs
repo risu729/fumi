@@ -1961,6 +1961,10 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "To: Owner Name, take off" }).waitFor();
   await page.getByRole("button", { name: "Date: Before Jan 2, 2025, take off" }).waitFor();
   assert.equal(await box.inputValue(), "words", name);
+  // The routing result is a chip of the search too, read from `outcome:`.
+  await page.goto(`${access.origin}/search?q=${encodeURIComponent("invoice outcome:left")}`);
+  await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
+  assert.equal(await box.inputValue(), "invoice", name);
   // From the list, a chip searches with that filter alone, and the sheet narrows the
   // list to "Not notified".
   await page.goto(`${access.origin}/`);

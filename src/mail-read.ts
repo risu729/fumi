@@ -695,8 +695,20 @@ type SearchFilter =
   | { kind: "attachment" }
   | { kind: "mailbox"; label: "INBOX" | "SENT" }
   | { kind: "state"; value: "new" | "kept" | "todo" | "done" }
+  | { kind: "outcome"; value: OutcomeResult }
   | { kind: "message_id"; ids: string[] };
 const STATE_VALUES = new Set(["new", "kept", "todo", "done"]);
+/** The results `outcome:` takes: `routing_outcome.result` of read_email. */
+export const OUTCOME_RESULTS = [
+  "notified",
+  "left",
+  "ignored",
+  "owner",
+  "unknown",
+  "pending",
+  "failed",
+] as const;
+export type OutcomeResult = (typeof OUTCOME_RESULTS)[number];
 const MAILBOXES: Record<string, "INBOX" | "SENT"> = { inbox: "INBOX", sent: "SENT" };
 /** `in:` is accepted only where sent mail is searched: search_emails, search_email_ids
  * and search_mail_content. */
@@ -707,7 +719,7 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
     throw new MailReadError("unsupported_query");
   if (tokens.length > MAX_SEARCH_FILTERS) throw new MailReadError("query_too_long");
   return tokens.map((token): SearchFilter => {
-    const match = /^(from|to|subject|after|before|has|in|is|rfc822msgid):(.+)$/.exec(token);
+    const match = /^(from|to|subject|after|before|has|in|is|outcome|rfc822msgid):(.+)$/.exec(token);
     if (!match) throw new MailReadError("unsupported_query");
     const [, operator, raw] = match;
     const value = raw!.replace(/^"(.*)"$/, "$1");
@@ -727,6 +739,12 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
       const state = value.toLowerCase();
       if (!STATE_VALUES.has(state)) throw new MailReadError("unsupported_query");
       return { kind: "state", value: state as "new" | "kept" | "todo" | "done" };
+    }
+    if (operator === "outcome") {
+      const result = value.toLowerCase();
+      if (!(OUTCOME_RESULTS as readonly string[]).includes(result))
+        throw new MailReadError("unsupported_query");
+      return { kind: "outcome", value: result as OutcomeResult };
     }
     if (operator === "rfc822msgid") {
       // Extraction keeps the header as written, normally in angle brackets; match the
@@ -819,6 +837,11 @@ function archiveFilterSql(filters: SearchFilter[]) {
       );
     else if (filter.kind === "attachment") clauses.push("COALESCE(e.attachment_count,0)>0");
     else if (filter.kind === "state") clauses.push(stateSql(filter.value));
+    else if (filter.kind === "outcome")
+      // The value is one of OUTCOME_RESULTS, written as a literal: it binds nothing.
+      clauses.push(
+        `(+s.source_kind='email_routing' AND ${outcomeResultSql("s")}='${filter.value}')`,
+      );
     else if (filter.kind === "message_id") {
       // The expression must match the index in migrations/0020_thread_lookup.sql.
       clauses.push(
@@ -851,8 +874,9 @@ function sentFilterSql(filters: SearchFilter[]) {
   for (const filter of filters) {
     if (filter.kind === "mailbox") {
       if (filter.label === "INBOX") return null;
-    } else if (filter.kind === "state" || filter.kind === "message_id")
-      // Sent records have no mail state, and their Message-ID is not stored.
+    } else if (filter.kind === "state" || filter.kind === "outcome" || filter.kind === "message_id")
+      // Sent records have no mail state or routing outcome, and their Message-ID is not
+      // stored.
       return null;
     else if (filter.kind === "attachment") clauses.push("o.attachment_count>0");
     else if (filter.kind === "date") {
@@ -1131,6 +1155,26 @@ export const ROUTING_COLUMNS = `j.state AS job_state,
        json_extract(a.payload_json,'$.classification.evidenceCode') AS action_evidence,
        (SELECT substr(o.lane,7) FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
          AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled' ORDER BY o.lane LIMIT 1) AS owner`;
+/**
+ * The routing result of the live original `alias` as `mailOutcome` (src/mail-outcome.ts)
+ * reads it from `ROUTING_COLUMNS`, so `outcome:` and the list's outcome line agree: a
+ * delivered notification, then an owner that handled it, then the job's outcome
+ * (`jobOutcome`: the stored column, else its state and code), then its state. NULL with
+ * no job for these bytes, or a finished job with neither lane. Bound values: none.
+ */
+export const outcomeResultSql = (alias: string) => `(SELECT CASE
+    WHEN a.state IN ('accepted','handled') THEN 'notified'
+    WHEN EXISTS(SELECT 1 FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
+      AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled') THEN 'owner'
+    ELSE CASE CASE WHEN j.outcome IN ('notify','leave','ignore','unknown') THEN j.outcome
+        WHEN j.state='ignored' THEN CASE WHEN j.failure_code='static_rule' THEN 'ignore' ELSE 'leave' END
+        WHEN j.state='held' THEN 'unknown' END
+      WHEN 'leave' THEN 'left' WHEN 'ignore' THEN 'ignored' WHEN 'unknown' THEN 'unknown'
+      ELSE CASE WHEN j.state IN ('waiting','held') THEN 'pending'
+        WHEN j.state='dead' THEN 'failed' END END END
+  FROM routing_dispatch_jobs j
+  LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'
+  WHERE j.raw_key=${alias}.raw_key AND j.source_sha256=${alias}.raw_sha256)`;
 /** Joins the routing records of the original `s` (a mail's source or an SMS row). */
 export const ROUTING_JOINS = `LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256
      LEFT JOIN routing_dispatch_outbox a ON a.raw_key=j.raw_key AND a.lane='action'`;
@@ -1722,10 +1766,11 @@ export async function searchMail(
     rangeValues.push(cursor.beforeTime);
   }
   // An archive_source walks the order within its kind, so a search of live captures
-  // never reads the Gmail copies around and below them. is: selects live mail only, so
-  // it walks the live captures too, and is:new only those since the start time.
+  // never reads the Gmail copies around and below them. is: and outcome: select live mail
+  // only, so they walk the live captures too, and is:new only those since the start time.
   const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.value] : []));
-  const walkKind = source !== "all" ? source : states.length ? "email_routing" : null;
+  const liveOnly = states.length > 0 || filters.some((filter) => filter.kind === "outcome");
+  const walkKind = source !== "all" ? source : liveOnly ? "email_routing" : null;
   if (walkKind !== null) {
     range.unshift("s.source_kind=?");
     rangeValues.unshift(walkKind);
@@ -1815,6 +1860,7 @@ export async function searchMail(
       "is:kept",
       "is:todo",
       "is:done",
+      "outcome:",
       "rfc822msgid:",
     ],
   };

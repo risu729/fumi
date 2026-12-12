@@ -15,6 +15,7 @@ import {
   readMailPage,
   readMailSender,
   readMailRows,
+  outcomeResultSql,
   searchMail,
 } from "../src/mail-read.ts";
 import { indexMailContent } from "../src/content-search.ts";
@@ -493,6 +494,20 @@ describe("web mail list", () => {
     );
     // Nothing a notification granted of the mail comes with its classification.
     expect(JSON.stringify(result)).not.toContain("granted");
+    // The search's outcome: operator reads the same result from the same rows. An owner
+    // ID that is not a symbol, which configuration never stores, is the one difference.
+    const searched = await env.MAIL_CATALOG.prepare(
+      `SELECT 'mail_'||s.external_id AS id,${outcomeResultSql("s")} AS result
+       FROM archive_sources s WHERE s.source_kind='email_routing'`,
+    ).all<{ id: string; result: string | null }>();
+    const byId = new Map(searched.results.map((row) => [row.id, row.result]));
+    for (const [name, , outcome] of cases)
+      expect([name, byId.get(`mail_synthetic-${name}`)]).toEqual([
+        name,
+        name === "hostile-owner"
+          ? "owner"
+          : ((outcome as { result?: string } | null)?.result ?? null),
+      ]);
     // A state this code does not know says nothing.
     expect(
       mailOutcome({

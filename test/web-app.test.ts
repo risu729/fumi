@@ -593,6 +593,7 @@ describe("web client", () => {
         before: null,
         attachment: true,
         state: null,
+        outcome: null,
       },
       rest: "invoice",
     });
@@ -611,6 +612,14 @@ describe("web client", () => {
     expect(readQuery("IS:kept")).toEqual({ filters: NO_FILTERS, rest: "IS:kept" });
     expect(writeQuery("invoice", { ...NO_FILTERS, state: "kept" })).toBe("invoice is:kept");
     expect(withTyped("is:new", { ...NO_FILTERS, state: "done", from: "a" })).toBe("from:a is:new");
+    // The routing result reads from `outcome:` the same way, beside the state.
+    expect(readQuery("outcome:Ignored is:done x")).toEqual({
+      filters: { ...NO_FILTERS, state: "done", outcome: "ignored" },
+      rest: "x",
+    });
+    expect(readQuery("outcome:review")).toEqual({ filters: NO_FILTERS, rest: "outcome:review" });
+    expect(writeQuery("x", { ...NO_FILTERS, outcome: "left" })).toBe("x outcome:left");
+    expect(withTyped("outcome:owner", { ...NO_FILTERS, outcome: "failed" })).toBe("outcome:owner");
     // Every copy of an operator given twice, a date the sheet cannot show and other
     // operators stay in the box as typed.
     expect(
@@ -633,6 +642,7 @@ describe("web client", () => {
         before: "not a day",
         attachment: true,
         state: null,
+        outcome: null,
       }),
     ).toBe('words from:"Ex ample Cloud" to:b@example.invalid after:2026-12-04 has:attachment');
     expect(writeQuery("", { ...NO_FILTERS, from: "  " })).toBe("");

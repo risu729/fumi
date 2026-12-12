@@ -3,6 +3,7 @@ import BellOff from "lucide-react/icons/bell-off";
 import Calendar from "lucide-react/icons/calendar";
 import Check from "lucide-react/icons/check";
 import ListTodo from "lucide-react/icons/list-todo";
+import Route from "lucide-react/icons/route";
 import MailIcon from "lucide-react/icons/mail";
 import MessageSquareText from "lucide-react/icons/message-square-text";
 import ChevronDown from "lucide-react/icons/chevron-down";
@@ -11,7 +12,13 @@ import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
 import User from "lucide-react/icons/user";
 import X from "lucide-react/icons/x";
 import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { type Filters, type MailStateFilter, NO_FILTERS, daysBefore } from "./search-query.ts";
+import {
+  type Filters,
+  type MailStateFilter,
+  NO_FILTERS,
+  type OutcomeFilter,
+  daysBefore,
+} from "./search-query.ts";
 import { SuggestInput, useCorrespondents } from "./suggest-input.tsx";
 
 type Icon = ComponentType<{
@@ -21,7 +28,7 @@ type Icon = ComponentType<{
 }>;
 
 /** The parts of a filter a chip takes off. */
-type FilterKey = "from" | "to" | "date" | "attachment" | "state";
+type FilterKey = "from" | "to" | "date" | "attachment" | "state" | "outcome";
 
 /** The words of the state filter (docs/mail-state.md#searching-by-state). */
 export const STATE_FILTER_WORDS: Record<MailStateFilter, string> = {
@@ -29,6 +36,16 @@ export const STATE_FILTER_WORDS: Record<MailStateFilter, string> = {
   new: "New",
   kept: "Kept",
   done: "Done",
+};
+/** The words of the outcome filter: the list's outcome line, except "Handled by owner". */
+export const OUTCOME_FILTER_WORDS: Record<OutcomeFilter, string> = {
+  notified: "Notified",
+  left: "Not notified",
+  ignored: "Ignored",
+  owner: "Handled by owner",
+  unknown: "Undecided",
+  pending: "Pending",
+  failed: "Failed",
 };
 /** How the list itself is narrowed: mail nobody was told about, or mail still to do. */
 export type ListShow = "not-notified" | "todo";
@@ -116,7 +133,8 @@ export function FilterChips(props: {
   onChange: (filters: Filters) => void;
   /** Chips before these, such as the list's "Not notified". */
   children?: ReactNode;
-  /** Only on the search: the Status chip (the list has "To do" instead). */
+  /** Only on the search: the Status and Outcome chips (the list has "To do" and "Not
+   * notified" instead). */
   withState?: boolean;
 }) {
   const { filters, onOpen, onChange } = props;
@@ -168,6 +186,16 @@ export function FilterChips(props: {
               onRemove={() => onChange(without(filters, "state"))}
             />
           ) : null}
+          {props.withState ? (
+            <Chip
+              icon={Route}
+              label="Outcome"
+              value={filters.outcome === null ? null : OUTCOME_FILTER_WORDS[filters.outcome]}
+              opens
+              onSet={onOpen}
+              onRemove={() => onChange(without(filters, "outcome"))}
+            />
+          ) : null}
         </>
       )}
     </fieldset>
@@ -201,6 +229,7 @@ function without(filters: Filters, key: FilterKey): Filters {
   if (key === "date") return { ...filters, after: null, before: null };
   if (key === "attachment") return { ...filters, attachment: false };
   if (key === "state") return { ...filters, state: null };
+  if (key === "outcome") return { ...filters, outcome: null };
   return { ...filters, [key]: null };
 }
 
@@ -473,6 +502,24 @@ export function FilterSheet(props: {
                         on={draft.state === state}
                         label={STATE_FILTER_WORDS[state]}
                         onClick={() => setDraft((current) => ({ ...current, state }))}
+                      />
+                    ))}
+                  </Section>
+                )}
+                {/* The routing result the outcome line shows; live mail only. */}
+                {list ? null : (
+                  <Section title="Outcome">
+                    <Option
+                      on={draft.outcome === null}
+                      label="Any"
+                      onClick={() => setDraft((current) => ({ ...current, outcome: null }))}
+                    />
+                    {(Object.keys(OUTCOME_FILTER_WORDS) as OutcomeFilter[]).map((outcome) => (
+                      <Option
+                        key={outcome}
+                        on={draft.outcome === outcome}
+                        label={OUTCOME_FILTER_WORDS[outcome]}
+                        onClick={() => setDraft((current) => ({ ...current, outcome }))}
                       />
                     ))}
                   </Section>
