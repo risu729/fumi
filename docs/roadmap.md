@@ -193,8 +193,10 @@ establish production delivery.
       51 synthetic fixtures, retaining dated exception precedence and holding
       unresolved cases. The candidate is reviewed but inactive; its contents and
       provenance stay outside this repository.
-- [ ] Activate the reviewed private policy and verify notification behavior with
-      trusted acknowledgement/case context and an explicitly configured receiver.
+- [ ] Activate the reviewed private policy and verify notification behavior with an
+      explicitly configured receiver. Case and acknowledgement context was removed
+      on 2026-12-12 02:33 UTC (risu); a later migration drops the empty
+      `routing_context` table once the Worker that no longer reads it is live.
       Urgent-candidate rules, the tayori receiver and the Claude classifier
       (`claude-haiku-5-5`) for the rest are live since 2026-12-10. See
       [production notification policy](routing-dispatch.md#production-notification-policy).

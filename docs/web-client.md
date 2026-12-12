@@ -353,7 +353,7 @@ is restated only on the next routing pass.
   "rule"`), a code starting with `model_` is the classifier (`by: "model"`, the rest of
   the code as `reason`, such as `policy_exclusion` or `action_required`), and any other
   code is shown as the reason in words (`received_before_cutoff`,
-  `notification_not_configured`, `source_already_notified`).
+  `notification_not_configured`).
 - **The rule.** The dispatch keeps the ID of the static rule that decided (migration
   0035, from this change on): on the `action` lane (`routing_dispatch_outbox.rule_id`)
   for a notification, written with the payload that was built under that rule, and on

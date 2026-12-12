@@ -33,10 +33,7 @@ export async function handleRoutingAdmin(
   if (!hasScope(principal, "mail:routing")) return error("forbidden", 403);
   const url = new URL(request.url);
   if (url.search) return error("invalid_request", 400);
-  if (
-    url.pathname.startsWith("/api/admin/routing/context/") ||
-    url.pathname.startsWith("/api/admin/routing/policy/")
-  )
+  if (url.pathname.startsWith("/api/admin/routing/policy/"))
     return handleRoutingPolicy(request, env.MAIL_CATALOG, principal);
   const action = url.pathname.slice("/api/admin/routing/".length);
   const ownerManifest = /^owner-manifest(?:\/(.*))?$/s.exec(action);

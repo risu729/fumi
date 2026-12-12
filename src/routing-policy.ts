@@ -12,7 +12,6 @@ import { OWNER_FAILED_CATEGORY } from "./routing.ts";
 import type { RoutingMetadata } from "./routing.ts";
 
 export const ROUTING_POLICY_KEY = "config/routing-policy-v1.json";
-const digestSchema = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 /** Also the model, key and budget source for link selection (`link-selection.ts`). */
 export const routingPolicyConfigSchema = v.strictObject({
   schemaVersion: v.literal(1),
@@ -332,91 +331,12 @@ export async function resolveRoutingPolicy(
   return saved.meta.changes ? resolution : held("model_lease_changed");
 }
 
-const contextSchema = v.strictObject({
-  sourceSha256: digestSchema,
-  expectedRevision: v.pipe(v.number(), v.integer(), v.minValue(0)),
-  trustedThreadKey: v.pipe(v.string(), v.regex(/^[a-zA-Z0-9:_-]{1,128}$/)),
-  acknowledgement: v.picklist(["none", "done", "case", "digest_reported"]),
-  caseState: v.picklist(["unknown", "action_required", "waiting", "scheduled", "complete"]),
-  requiresMailAction: v.boolean(),
-  alreadyNotified: v.boolean(),
-});
-
-/** Called only from separately authorized administration, never a mail/model boundary. */
-export async function recordRoutingContext(
-  db: D1Database,
-  rawKey: string,
-  input: unknown,
-  now = Date.now(),
-) {
-  const value = v.parse(contextSchema, input);
-  const result =
-    value.expectedRevision === 0
-      ? await db
-          .prepare(`INSERT INTO routing_context(raw_key,source_sha256,revision,trusted_thread_key,
-    acknowledgement,case_state,requires_mail_action,already_notified,updated_at)
-    SELECT ?,?,1,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM archive_sources WHERE raw_key=? AND raw_sha256=?)
-    ON CONFLICT(raw_key) DO NOTHING`)
-          .bind(
-            rawKey,
-            value.sourceSha256,
-            value.trustedThreadKey,
-            value.acknowledgement,
-            value.caseState,
-            Number(value.requiresMailAction),
-            Number(value.alreadyNotified),
-            now,
-            rawKey,
-            value.sourceSha256,
-          )
-          .run()
-      : await db
-          .prepare(`UPDATE routing_context SET source_sha256=?,revision=revision+1,trusted_thread_key=?,
-      acknowledgement=?,case_state=?,requires_mail_action=?,already_notified=?,updated_at=?
-      WHERE raw_key=? AND revision=? AND EXISTS(SELECT 1 FROM archive_sources WHERE raw_key=? AND raw_sha256=?)`)
-          .bind(
-            value.sourceSha256,
-            value.trustedThreadKey,
-            value.acknowledgement,
-            value.caseState,
-            Number(value.requiresMailAction),
-            Number(value.alreadyNotified),
-            now,
-            rawKey,
-            value.expectedRevision,
-            rawKey,
-            value.sourceSha256,
-          )
-          .run();
-  return result.meta.changes === 1;
-}
-
-export async function gateRoutingNotification(
-  env: PolicyEnvironment,
-  source: PolicySource,
-  resolution: PolicyResolution,
-) {
+/**
+ * Holds a notification whose original changed after it was resolved. Case and
+ * acknowledgement context was removed: no system ever wrote it (2026-12-12).
+ */
+export async function gateRoutingNotification(env: PolicyEnvironment, source: PolicySource) {
   if (!(await currentSource(env, source)))
     return { outcome: "hold" as const, evidenceCode: "source_changed" };
-  const context = await env.MAIL_CATALOG.prepare(
-    `SELECT * FROM routing_context WHERE raw_key=? AND source_sha256=?`,
-  )
-    .bind(source.rawKey, source.rawSha256)
-    .first<{
-      already_notified: number;
-      acknowledgement: string;
-      case_state: string;
-      requires_mail_action: number;
-    }>();
-  if (!context) return { outcome: "allow" as const, evidenceCode: "no_prior_context" };
-  if (context.already_notified)
-    return { outcome: "ignore" as const, evidenceCode: "source_already_notified" };
-  if (resolution.urgent || context.requires_mail_action || context.case_state === "action_required")
-    return { outcome: "allow" as const, evidenceCode: "action_pending" };
-  if (
-    context.acknowledgement !== "none" &&
-    ["waiting", "scheduled", "complete"].includes(context.case_state)
-  )
-    return { outcome: "ignore" as const, evidenceCode: "acknowledged_case" };
-  return { outcome: "allow" as const, evidenceCode: "context_requires_review" };
+  return { outcome: "allow" as const, evidenceCode: "current_source" };
 }

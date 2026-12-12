@@ -155,24 +155,27 @@ source was held and never notified.
 
 Observer matches remain shadow-only; this executor implements exclusive owner claims.
 
-Ordinary `review` rules may attach a bounded generic `category` identifier and
-urgency. The default has no category and is nonurgent. These values are evidence
-for the receiver, never a destination, account or bot selection. Non-review rules
-cannot set a category or urgency. Unresolved mail invokes the trusted optional
+Ordinary `review` rules may attach a bounded generic `category` identifier and urgency.
+The default has no category and is nonurgent. These values are evidence for the
+receiver, never a destination, account or bot selection. Non-review rules cannot set a
+category or urgency. Unresolved mail invokes the trusted optional
 `resolveFallback(source, decision)` callback.
 `gateNotification(source, resolution, operationId)` runs after asynchronous resolution
 and again after the final source/configuration read, immediately before the atomic
-sending claim. It supplies trusted acknowledgement, case and thread policy; absent
-gating holds notifications. Mail/model content cannot configure the callback, grant
-itself authority, or choose an endpoint or credential.
+sending claim. It holds a notification whose mail original changed since it was
+resolved; absent gating holds notifications. Case and acknowledgement context was
+removed on 2026-12-12 02:33 UTC
+([routing policy](routing-policy.md#operator-status-and-the-notification-gate)).
+Mail/model content cannot configure the callback, grant itself authority, or choose an
+endpoint or credential.
 
 Existing handled, HTTP-accepted and uncertain outcomes are checked before new owner
 offers, including after adoption upgrades. An ordinary notification cannot be
 retroactively rerouted to a newly adopted owner. A gate's `ignore` result records a
 terminal ignored job and revokes a ready/no-effect retry outbox; Cron does not
-repeatedly query acknowledged sources. Explicit targeted re-evaluation after an
-administrator context change, a new source revision or a new configuration revision
-can reconsider a policy ignore. Completed and uncertain operations stay protected.
+repeatedly query ignored sources. Explicit targeted re-evaluation after a new source
+revision or a new configuration revision can reconsider a policy ignore. Completed and
+uncertain operations stay protected.
 
 ## Private administrator artifact
 
@@ -872,12 +875,12 @@ an uncertain operation.
 The application mounts these controls after same-origin and Access JWT validation:
 `GET /api/admin/routing/status`, and bodyless `POST` requests to
 `/api/admin/routing/activate`, `/drain`, `/reconcile`, and `/retry/<mail_id>` under
-the same routing prefix. Retry deliberately re-evaluates one current source after
-an operator context update; it cannot reset accepted or uncertain operations.
+the same routing prefix. Retry deliberately re-evaluates one current source, such as
+after a configuration change; it cannot reset accepted or uncertain operations.
 `POST /api/admin/routing/receipt` accepts only the strict receipt JSON backed by
 independently verified evidence. These controls require `mail:routing`; normal
-mail read/send permissions do not grant them. Context routes are documented in
-[private policy](routing-policy.md).
+mail read/send permissions do not grant them. The classification status route is
+documented in [private policy](routing-policy.md).
 
 Synthetic tests cover owner fallthrough/claims/timeouts, expiry, concurrent repairs,
 generation drain, upgrades, revocation, source and body integrity, input grants,
