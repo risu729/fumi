@@ -3,7 +3,6 @@ import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   gateRoutingNotification,
-  recordRoutingContext,
   resolveRoutingPolicy,
   ROUTING_POLICY_KEY,
   type PolicySource,
@@ -21,15 +20,6 @@ const config = {
   maxCallsPerDay: 2,
   minimumConfidence: 0.9,
   allowModelIgnore: true,
-};
-const context = {
-  sourceSha256: "a".repeat(64),
-  expectedRevision: 0,
-  trustedThreadKey: "synthetic-thread",
-  acknowledgement: "none",
-  caseState: "unknown",
-  requiresMailAction: false,
-  alreadyNotified: false,
 };
 const review = {
   outcome: "review",
@@ -102,7 +92,6 @@ beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   await env.MAIL_ARCHIVE.delete(ROUTING_POLICY_KEY);
   await env.MAIL_CATALOG.batch([
-    env.MAIL_CATALOG.prepare("DELETE FROM routing_context"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_classifications"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_model_budget"),
     env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions"),
@@ -153,15 +142,13 @@ describe("bounded private routing policy in workerd", () => {
     expect(
       await resolveRoutingPolicy(modelEnv(), changed, { fetch: fetcher, now: () => now }),
     ).toMatchObject({ outcome: "hold", evidenceCode: "source_changed" });
-    expect(
-      await gateRoutingNotification(modelEnv(), input, {
-        ...review,
-        outcome: "review",
-        evidenceCode: "x",
-      }),
-    ).toEqual({
+    expect(await gateRoutingNotification(modelEnv(), input)).toEqual({
       outcome: "allow",
-      evidenceCode: "no_prior_context",
+      evidenceCode: "current_source",
+    });
+    expect(await gateRoutingNotification(modelEnv(), changed)).toEqual({
+      outcome: "hold",
+      evidenceCode: "source_changed",
     });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -679,107 +666,40 @@ describe("bounded private routing policy in workerd", () => {
       ).outcome,
     ).toBe("hold");
   });
-  it("never infers acknowledgement or thread suppression from mail headers", async () => {
+  it("allows a current mail original and no longer serves the removed context routes", async () => {
     const input = await source();
-    const resolution = {
-      outcome: "review" as const,
-      category: "action" as const,
-      urgent: false,
-      evidenceCode: "rule_review",
-    };
-    expect((await gateRoutingNotification(env, input, resolution)).outcome).toBe("allow");
-    expect(
-      await recordRoutingContext(
-        env.MAIL_CATALOG,
-        input.rawKey,
-        { ...context, acknowledgement: "case", caseState: "complete" },
-        now,
-      ),
-    ).toBe(true);
-    expect((await gateRoutingNotification(env, input, resolution)).outcome).toBe("ignore");
-    expect(
-      (await gateRoutingNotification(env, input, { ...resolution, urgent: true })).outcome,
-    ).toBe("allow");
+    expect(await gateRoutingNotification(env, input)).toEqual({
+      outcome: "allow",
+      evidenceCode: "current_source",
+    });
     const followup = await source("new-followup");
-    expect((await gateRoutingNotification(env, followup, resolution)).outcome).toBe("allow");
-  });
-  it("updates trusted context only with the exact current revision and source digest", async () => {
-    const input = await source();
-    expect(await recordRoutingContext(env.MAIL_CATALOG, input.rawKey, context, now)).toBe(true);
-    expect(
-      await recordRoutingContext(
-        env.MAIL_CATALOG,
-        input.rawKey,
-        { ...context, alreadyNotified: true },
-        now,
-      ),
-    ).toBe(false);
-    expect(
-      await recordRoutingContext(
-        env.MAIL_CATALOG,
-        input.rawKey,
-        { ...context, expectedRevision: 1, sourceSha256: "b".repeat(64) },
-        now,
-      ),
-    ).toBe(false);
-    expect(
-      await recordRoutingContext(
-        env.MAIL_CATALOG,
-        input.rawKey,
-        { ...context, expectedRevision: 1, alreadyNotified: true },
-        now,
-      ),
-    ).toBe(true);
-    expect(
-      (
-        await gateRoutingNotification(env, input, {
-          outcome: "review",
-          category: "action",
-          urgent: true,
-          evidenceCode: "test",
-        })
-      ).outcome,
-    ).toBe("ignore");
-  });
-  it("requires the operator scope before context writes and exposes revision conflicts", async () => {
-    await source();
-    const url = "https://mail.example.invalid/api/admin/routing/context/mail_synthetic-one";
-    const request = () =>
-      new Request(url, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(context),
-      });
+    expect((await gateRoutingNotification(env, followup)).outcome).toBe("allow");
     const principal = { id: "synthetic-operator", fromAddresses: [], scopes: ["mail:routing"] };
+    const url = "https://mail.example.invalid/api/admin/routing/context/mail_synthetic-one";
+    expect((await handleRoutingPolicy(new Request(url), env.MAIL_CATALOG, principal)).status).toBe(
+      404,
+    );
     expect(
       (
-        await handleRoutingPolicy(request(), env.MAIL_CATALOG, {
+        await handleRoutingPolicy(
+          new Request(url, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+          }),
+          env.MAIL_CATALOG,
+          principal,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await handleRoutingPolicy(new Request(url), env.MAIL_CATALOG, {
           ...principal,
           scopes: ["mail:read"],
         })
       ).status,
     ).toBe(403);
-    expect((await handleRoutingPolicy(request(), env.MAIL_CATALOG, principal)).status).toBe(200);
-    expect((await handleRoutingPolicy(request(), env.MAIL_CATALOG, principal)).status).toBe(409);
-    const response = await handleRoutingPolicy(new Request(url), env.MAIL_CATALOG, principal);
-    expect(await response.json()).toMatchObject({
-      context: { revision: 1, trustedThreadKey: "synthetic-thread" },
-    });
-    const over = new Request(url, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: "x".repeat(5000),
-    });
-    expect((await handleRoutingPolicy(over, env.MAIL_CATALOG, principal)).status).toBe(400);
-    expect(
-      (
-        await handleRoutingPolicy(
-          new Request(`${url}?destination=attacker`),
-          env.MAIL_CATALOG,
-          principal,
-        )
-      ).status,
-    ).toBe(400);
   });
   it("limits invalid provider attempts and rejects a late completion after lease expiry", async () => {
     await configure({ maxCallsPerDay: 10 });

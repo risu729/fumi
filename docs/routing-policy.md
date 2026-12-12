@@ -55,7 +55,7 @@ are not followed. Provider failures and invalid outputs use fixed error codes; n
 prompts nor provider responses appear in logs or durable result records.
 
 Migration `0012_routing_policy.sql` persists classification leases, results,
-attempt counts, a shared UTC-day budget and trusted notification context. A
+attempt counts and a shared UTC-day budget. A
 sixty-second lease excludes overlapping calls for the same source/policy. Calls
 reserve budget atomically before submission; link selection reserves from the same
 UTC-day row, so the cap covers both, and only for mail with at least one link that
@@ -66,36 +66,33 @@ Completed decisions are reused only for the same source and MIME manifest.
 Concurrent policy revocation, source changes or lost leases invalidate the answer.
 Historical provenance is rejected before any provider request.
 
-## Trusted case and acknowledgement context
+## Operator status and the notification gate
 
-Only an authenticated `mail:routing` operator can write context. The parent HTTP
-handler enforces origin and JWT authentication before these routes:
+Only an authenticated `mail:routing` operator can read classification status. The
+parent HTTP handler enforces origin and JWT authentication before this route:
 
 | Method | Path | Behavior |
 | --- | --- | --- |
 | GET | `/api/admin/routing/policy/status` | Counts by classification state/error and today's reserved model calls |
-| GET | `/api/admin/routing/context/<mail_id>` | Current trusted context and revision |
-| PUT | `/api/admin/routing/context/<mail_id>` | Compare-and-swap context for an exact source digest |
 
-Context fields are `sourceSha256`, `expectedRevision` (zero for creation),
-`trustedThreadKey`, `acknowledgement` (`none`, `done`, `case`, `digest_reported`),
-`caseState` (`unknown`, `action_required`, `waiting`, `scheduled`, `complete`),
-`requiresMailAction` and `alreadyNotified`. A stale revision or changed source
-rejects the update. These facts must come from the owning case/acknowledgement
-system, never MIME headers, retrieved mail or model output.
+The notification gate holds a notification whose mail original changed after it
+was resolved (`source_changed`) and otherwise allows it (`current_source`).
 
-Missing context does not silently suppress a new message. Exact-source prior
-notification suppresses duplicates. Urgent or mail-action-required items remain
-eligible; a known acknowledgement plus waiting/scheduled/completed case can
-suppress ordinary repeat notification. A distinct follow-up source remains
-eligible even if its RFC References claim an already handled thread. Suppression
-is not deletion, Gmail label mutation, or completion of the underlying case.
+Case and acknowledgement context was removed on 2026-12-12 (risu's decision).
+Migration 0012 had added a `routing_context`
+table, written through `GET`/`PUT /api/admin/routing/context/<mail_id>`, so that an
+outside case system could suppress repeat notifications
+(`source_already_notified`, `acknowledged_case`). No system ever wrote it, and
+production held 0 rows, so those checks never ran. The per-mail state proposal
+(new, kept, done) takes over the job of recording that nothing is left to do.
+The empty table stays until a later migration drops it, after the Worker that no
+longer reads it is live, because a migration must work with the running Worker.
 
 ## Validation and activation
 
 Synthetic workerd tests cover provider boundaries, injection-shaped data,
 malformed/refused output, budget/lease races, revocation, source integrity,
-historical suppression and context revision handling. Real model quality and
+and historical suppression. Real model quality and
 delivery are separate activation checks. Private policy compilation must retain
 dated exception precedence, use the latest explicit instructions when old rules
 conflict, and keep ambiguous cases for review. No private policy or real model

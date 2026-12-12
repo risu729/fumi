@@ -5,6 +5,6 @@ import { gateRoutingNotification, resolveRoutingPolicy } from "./routing-policy.
 export function routingRuntime(env: Env): RoutingDispatchRuntime {
   return {
     resolveFallback: (source) => resolveRoutingPolicy(env, source),
-    gateNotification: (source, resolution) => gateRoutingNotification(env, source, resolution),
+    gateNotification: (source) => gateRoutingNotification(env, source),
   };
 }
