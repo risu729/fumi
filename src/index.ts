@@ -19,7 +19,6 @@ import { repairMailPreviews } from "./mail-preview.ts";
 import { scrubMailSignInLinks } from "./mail-sign-in-link.ts";
 import { repairAttachmentConversions } from "./attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
-import { repairRoutingShadow } from "./routing-shadow-runtime.ts";
 import { repairRoutingDispatch } from "./routing-dispatch.ts";
 import { repinOwnerManifests } from "./routing-owner-repin.ts";
 import { routingRuntime } from "./routing-runtime.ts";
@@ -396,22 +395,6 @@ export default {
       console.log(JSON.stringify({ event: "managed_mail_corpus", ...corpus }));
     } catch {
       console.error(JSON.stringify({ event: "managed_mail_corpus", status: "deferred" }));
-      failed = true;
-    }
-    try {
-      const routing = await repairRoutingShadow(env);
-      if (
-        routing.status === "invalid_config" ||
-        routing.status === "unavailable" ||
-        routing.failed
-      ) {
-        console.error(JSON.stringify({ event: "routing_shadow", ...routing }));
-        failed = true;
-      } else {
-        console.log(JSON.stringify({ event: "routing_shadow", ...routing }));
-      }
-    } catch {
-      console.error(JSON.stringify({ event: "routing_shadow", status: "unavailable" }));
       failed = true;
     }
     try {

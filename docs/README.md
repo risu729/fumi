@@ -115,7 +115,7 @@ Web client:
 
 Routing:
 
-- [Routing shadow](routing-shadow.md)
+- [Routing rules and the CEL router](routing-shadow.md)
 - [Routing policy and notification context](routing-policy.md)
 - [Routing dispatch](routing-dispatch.md)
 - [Sender authentication](dkim.md) (formerly DKIM verification)

@@ -27,7 +27,6 @@ production on 2026-11-11; the MCP webhook receiver remains deferred. See the
 provider provenance, retained labels and account-scoped threads. The
 [connected Gmail transport](docs/gmail-connector-import.md) is deployed and real-mail
 backfill is in progress; a completed page does not establish mailbox completeness.
-Private [routing shadow](docs/routing-shadow.md) remains available independently.
 [Durable dispatch](docs/routing-dispatch.md) implements owner offers followed by one
 configurable generic webhook, with
 [optional classification and trusted context](docs/routing-policy.md). Fumi does not

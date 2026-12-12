@@ -15,8 +15,6 @@ import {
   repinOwnerManifests,
   SIGHTING_MAX_AGE_MS,
 } from "../src/routing-owner-repin.ts";
-import { OWNER_MANIFEST_PRINCIPAL, RULE_REVISION_PREFIX } from "../src/routing-rule-changes.ts";
-import { ROUTING_CONFIG_KEY } from "../src/routing-shadow-runtime.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 // Synthetic owners only.
@@ -97,10 +95,6 @@ async function sightings() {
 
 beforeAll(async () => applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS));
 beforeEach(async () => {
-  await env.MAIL_ARCHIVE.delete(ROUTING_CONFIG_KEY);
-  const revisions = await env.MAIL_ARCHIVE.list({ prefix: RULE_REVISION_PREFIX });
-  if (revisions.objects.length)
-    await env.MAIL_ARCHIVE.delete(revisions.objects.map((object) => object.key));
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_outbox"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
@@ -489,48 +483,5 @@ describe("owner manifest re-pin", () => {
     await repinOwnerManifests(run);
     expect((await repinOwnerManifests(run)).hold).toBe("in_flight");
     expect((await stored()).artifact.revision).toBe(4);
-  });
-
-  it("moves the shadow candidate to the pinned bytes with a manifest revision record", async () => {
-    await configure();
-    const candidate = (json: string) =>
-      env.MAIL_ARCHIVE.put(
-        ROUTING_CONFIG_KEY,
-        JSON.stringify({ schemaVersion: 1, configJson: rules("default"), manifests: [{ json }] }),
-      );
-    await candidate(PINNED);
-    const run = environment(owner(NEXT));
-    await repinOwnerManifests(run);
-    const unchanged = await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY);
-    expect(JSON.parse(await unchanged!.text())).toMatchObject({ manifests: [{ json: PINNED }] });
-    expect((await repinOwnerManifests(run)).status).toBe("pinned");
-    const moved = await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY);
-    expect(JSON.parse(await moved!.text())).toMatchObject({ manifests: [{ json: NEXT }] });
-    const record = await env.MAIL_ARCHIVE.get(
-      `${RULE_REVISION_PREFIX}${moved!.customMetadata!["revision_id"]}.json`,
-    );
-    expect(JSON.parse(await record!.text())).toMatchObject({
-      operation: "manifest",
-      ruleId: PLUGIN,
-      principalId: OWNER_MANIFEST_PRINCIPAL,
-      configurationSha256: moved!.customMetadata!["configuration_sha256"],
-      ruleTimes: [{ id: "synthetic-review", addedAt: null, changedAt: null }],
-    });
-
-    // A candidate that does not adopt the owner is left alone.
-    const other = JSON.stringify({
-      schemaVersion: 1,
-      configJson: JSON.stringify({ ...JSON.parse(rules("default")), adoptions: [] }),
-      manifests: [],
-    });
-    await env.MAIL_ARCHIVE.put(ROUTING_CONFIG_KEY, other);
-    expect((await repinOwnerManifests(run)).owners[0]!.outcome).toBe("unchanged");
-    expect(await (await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY))!.text()).toBe(other);
-
-    // A candidate left behind catches up on a pass that finds the owner unchanged.
-    await candidate(PINNED);
-    expect((await repinOwnerManifests(run)).owners[0]!.outcome).toBe("unchanged");
-    const caught = await env.MAIL_ARCHIVE.get(ROUTING_CONFIG_KEY);
-    expect(JSON.parse(await caught!.text())).toMatchObject({ manifests: [{ json: NEXT }] });
   });
 });

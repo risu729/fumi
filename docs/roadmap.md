@@ -289,8 +289,13 @@ establish production delivery.
       policy 1) and remove the R2 fallback and the import tool (ADR 0020 step 2 and the
       first part of step 3).
       See [rule sets in D1](routing-dispatch.md#rule-sets-in-d1).
-- [ ] Remove the candidate (shadow) configuration and its code; `routing_rule_usage` and
-      `explain_routing` from D1 rule sets (ADR 0020 step 3).
+- [x] Delete the two R2 objects (2026-12-12 09:00 UTC) and remove the candidate (shadow)
+      configuration and its code; `routing_rule_usage` evaluates any D1 rule set on
+      recent live mail and `explain_routing` reads dispatch evidence only (ADR 0020
+      step 3). See
+      [reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp).
+- [ ] Drop the empty `routing_shadow_decisions` and `routing_shadow_scan` tables, one
+      release after the shadow code is gone (ADR 0020 step 3).
 
 ## Phase 2C: outbound email through MCP
 

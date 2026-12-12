@@ -1,6 +1,5 @@
 // How fumi handled a mail, in its details (docs/web-client.md, "Handling").
 import Bell from "lucide-react/icons/bell";
-import FlaskConical from "lucide-react/icons/flask-conical";
 import Funnel from "lucide-react/icons/funnel";
 import Route from "lucide-react/icons/route";
 import Sparkles from "lucide-react/icons/sparkles";
@@ -102,8 +101,7 @@ function Lane({ lane, time }: { lane: MailHandlingLane; time: Time }) {
 
 /**
  * The facts fumi recorded about how it handled the mail, one per line in a fixed order:
- * the rule, the classifier, the notification, each owner, the job and the candidate
- * rules. Codes are fumi's symbols, written as words.
+ * the rule, the classifier, the notification, each owner and the job. Codes are fumi's symbols, written as words.
  */
 export function HandlingRows(props: { handling: MailHandling; now: number; timeZone: string }) {
   const { handling } = props;
@@ -186,16 +184,6 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
           <span className="block text-muted">
             <When at={handling.job.at} time={time} />
           </span>
-        </Row>
-      ) : null}
-      {handling.candidate ? (
-        <Row icon={FlaskConical} word="Candidate rules">
-          {joined([
-            handling.candidate.owner && `offer to ${handling.candidate.owner}`,
-            handling.candidate.outcome,
-            handling.candidate.category,
-            handling.candidate.rule ? `rule ${handling.candidate.rule}` : "default",
-          ])}
         </Row>
       ) : null}
     </dl>

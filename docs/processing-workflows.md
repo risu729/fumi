@@ -4,17 +4,16 @@ Status: catalog-stage production activation verified on 2026-11-10, including sy
 Gmail forwarding, R2 byte comparison, D1 completion and scheduled repair. Private
 rollout evidence is retained outside this public repository. The `mime-v1` pipeline adds
 bounded body and attachment extraction; production migration and byte-level acceptance
-were verified on 2026-11-11. Bounded lexical [search](content-search.md) and
-deterministic [routing shadow](routing-shadow.md) also have bounded scheduled repair.
-Successful MIME processing attempts separate owner dispatch and lexical indexing steps,
-and last the [BIMI check](bimi.md) (`check-bimi-v1`, live mail only);
-optional OCR and model classification have separately configured pipelines. See
-[MIME extraction](mime-extraction.md) for limits and rollout, and
-[agent mail](agent-mail.md) for outbound sending and delivery evidence. After routing,
-a live mail received in the last 30 minutes has its remote images fetched into R2
+were verified on 2026-11-11. Bounded lexical [search](content-search.md) also has
+bounded scheduled repair. Successful MIME processing attempts separate owner dispatch
+and lexical indexing steps, and last the [BIMI check](bimi.md) (`check-bimi-v1`, live
+mail only); optional OCR and model classification have separately configured pipelines.
+See [MIME extraction](mime-extraction.md) for limits and rollout, and
+[agent mail](agent-mail.md) for outbound sending and delivery evidence. After routing, a
+live mail received in the last 30 minutes has its remote images fetched into R2
 (`plan-remote-images-v1`, then `fetch-remote-images-v1-<n>` per 8 images; see
-[web client: images fetched at receipt](web-client.md#mail-html)), last of its steps
-and only once routing stores the spam boolean; nothing repairs these steps.
+[web client: images fetched at receipt](web-client.md#mail-html)), last of its steps and
+only once routing stores the spam boolean; nothing repairs these steps.
 
 ## Ownership and identity
 

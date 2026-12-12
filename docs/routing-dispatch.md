@@ -19,7 +19,7 @@ authentication, classification or ordinary webhook delivery. See
 `dispatchRoutingSource(env, rawKey, runtime)` is the immediate post-MIME hook. The
 application Workflow calls it after successful extraction; specialist OTP messages must
 not wait for the five-minute scheduled sweep. This targeted path evaluates the bounded
-CEL router against the current source directly, independently of shadow-row persistence.
+CEL router against the current source directly.
 It reads that one source by its key, so a hook call costs a few D1 rows whatever the
 catalog size; a filter of the form `? IS NULL OR e.raw_key=?` could not use the key and
 read every extraction for each call. It uses the same durable leases and outbox as
@@ -259,13 +259,12 @@ than one column, unlike the ADR's sketch.
   with the same loader, so the configuration SHA-256 is a hash of the rows. Before a
   claim, the pass checks in one statement that the control row still has that hash and
   that no newer set exists; a newer set cannot take effect without closing acceptance
-  first, which the claim itself checks. `list_routing_rules` reports the set's
-  `created_at` as the active configuration's upload time.
+  first, which the claim itself checks. `list_routing_rules` shows any stored set by id
+  ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)).
 - A Worker version from before migration 0044's readers, deployed again, would read the
-  R2 object: while that object exists it finds the control row under the D1 hash and
-  pauses as stale; once the object is deleted it finds no configuration and sends
-  nothing. Nothing is lost either way, and dispatch resumes once a current version is
-  back.
+  R2 object, which was deleted on 2026-12-12 at 09:00 UTC once D1 was checked to hold
+  the same rule set 10 and policy 1: it finds no configuration and sends nothing.
+  Nothing is lost, and dispatch resumes once a current version is back.
 
 ### Changing rules over MCP
 
@@ -282,11 +281,11 @@ change is a new rule set whose principal and time are kept.
 | `update_routing_settings` | Change `enabled`, `fallback` or `notify_received_after`; omitted fields stay |
 
 - **Input and conflict check.** Every tool takes `expected_rule_set_id`, the newest id
-  the caller read (`list_routing_rules` `active.revision`; `rule_sets` lists the newest
-  20). A different newest id fails with `configuration_conflict` and writes nothing;
-  the new set is inserted as id `expected + 1` behind the newest-id condition and the
-  primary key, so of two concurrent changes exactly one commits, including against the
-  manifest pass.
+  the caller read (`list_routing_rules` `rule_set.id` without `rule_set_id`; `rule_sets`
+  lists the newest 20). A different newest id fails with `configuration_conflict` and
+  writes nothing; the new set is inserted as id `expected + 1` behind the newest-id
+  condition and the primary key, so of two concurrent changes exactly one commits,
+  including against the manifest pass.
 - **Validation.** The whole next set is built from the newest rows plus the change and
   checked with the dispatch loader (at most 32 rules, the bounded CEL subset over
   `subject`, `from`, `to` and `hasAttachments`, labels as below). Errors are
@@ -405,9 +404,7 @@ destination), and writes it as a new rule set in D1 (operation `manifest`, by `f
 a lost race reports `held` with
 `conflict` and the next pass reads again. The pass never activates: the dispatch repair
 right after it takes up the new revision as for any revision, and a revision taken up
-during an operator's drain stays paused and sends nothing. The shadow candidate follows
-the pinned bytes with a revision record whose `operation` is `manifest` (see
-[routing shadow](routing-shadow.md#scheduled-persistence-and-private-configuration)).
+during an operator's drain stays paused and sends nothing.
 
 The pass logs `event: "owner_manifest_repin"` with `status` (`disabled`,
 `invalid_config`, `checked`, `held`, `pinned`), `hold` and each owner's `pluginId` and
