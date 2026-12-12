@@ -27,7 +27,6 @@ import {
   routingOperationId,
 } from "../src/routing-dispatch.ts";
 import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
-import type { ResolveTxt } from "../src/dkim.ts";
 import { resolveRoutingPolicy, ROUTING_POLICY_KEY } from "../src/routing-policy.ts";
 import { FULL_SCAN_INTERVAL } from "../src/scan-schedule.ts";
 
@@ -4321,20 +4320,20 @@ describe("owner failures are notified (owner, 2026-12-11 04:38 UTC, ADR 0014)", 
 });
 
 describe("sign-in offers to an exclusive owner (ADR 0014)", () => {
-  // RFC 8463 Appendix A: a synthetic message whose Ed25519 signature verifies with this
-  // synthetic key. Its other, RSA signature is left out.
-  const signed = `DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed;
- d=football.example.com; i=@football.example.com;
- q=dns/txt; s=brisbane; t=1528637909; h=from : to :
- subject : date : message-id : from : subject : date;
- bh=2jUSOH9NhtVGCQWNr9BrIAPreKQjO6Sn7XIkfJVOzv8=;
- b=/gCrinpcQOoIfuHNQIbq4pgh9kyIK3AQUdt9OdqQehSwhEIug4D11Bus
- Fa3bT3FY5OsU7ZbnKELq+eXdp1Q1Dw==
+  // A synthetic message with the block Cloudflare's MX writes above the sender's fields
+  // at receipt: fumi reads its verdict and the passing signature's tags (dkim.ts).
+  const original = (results: string) =>
+    `Received: from mail.football.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <suzie@shopping.example.net>; Fri, 11 Dec 2026 00:00:00 +0000
+ARC-Seal: i=1; a=rsa-sha256; s=cf2024-1; d=cloudflare-email.net; cv=none; b=AAAA
+Authentication-Results: mx.cloudflare.net; ${results}
+X-CF-SpamH-Score: 1
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=football.example.com;
+ s=brisbane; h=from:to:subject:date:message-id; bh=AAAA; b=AAAA
 From: Joe SixPack <joe@football.example.com>
 To: Suzie Q <suzie@shopping.example.net>
 Subject: Is dinner ready?
-Date: Fri, 11 Jul 2003 21:00:37 -0700 (PDT)
-Message-ID: <20030712040037.46341.5F8J@football.example.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Message-ID: <synthetic.1@football.example.com>
 
 Hi.
 
@@ -4343,10 +4342,12 @@ We lost the game.  Are you hungry yet?
 Joe.
 
 `.replace(/\r?\n/g, "\r\n");
-  const resolveTxt: ResolveTxt = async (name) =>
-    name === "brisbane._domainkey.football.example.com"
-      ? { txt: ["v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="], ttl: 300 }
-      : null;
+  const signed = original(
+    "dkim=pass header.d=football.example.com header.s=brisbane header.b=AAAAAAAA; dmarc=pass header.from=football.example.com policy.dmarc=reject; spf=pass smtp.mailfrom=bounce@football.example.com",
+  );
+  const forgedMail = original(
+    "dkim=fail header.d=football.example.com header.s=brisbane header.b=AAAAAAAA; dmarc=fail header.from=football.example.com policy.dmarc=reject; spf=fail smtp.mailfrom=bounce@football.example.com",
+  );
   const signInHtml =
     '<p>Use the button below to finish signing in.</p><p><a href="https://football.example.com/login?token=a1b2a1b2a1b2a1b2">Sign in</a></p>';
   const link = {
@@ -4354,11 +4355,7 @@ Joe.
     host: "football.example.com",
   };
   const code = { value: "123456", display: "123456" };
-  function signInRuntime(bindings: Record<string, RoutingOfferService>) {
-    const run = runtime(bindings);
-    run.resolveTxt = resolveTxt;
-    return run;
-  }
+  const signInRuntime = runtime;
   async function ownerRow() {
     return env.MAIL_CATALOG.prepare(
       "SELECT state,failure_code,payload_json,request_sha256 FROM routing_dispatch_outbox WHERE lane!='action'",
@@ -4435,7 +4432,7 @@ Joe.
       ...atClock(),
       subject: "Sign in to Football",
       html: signInHtml,
-      raw: signed.replace("hungry", "Hungry"),
+      raw: forgedMail,
     });
     const owner = service("handled"),
       destination = service("handled");
@@ -4446,8 +4443,8 @@ Joe.
       authenticatedDomain: "football.example.com",
       signIn: { codes: [], links: [link] },
     });
-    // The body hash fails: no domain, so no link, and a mail with neither a code nor a
-    // link is not offered.
+    // Cloudflare's DKIM and DMARC fail: no domain, so no link, and a mail with neither a
+    // code nor a link is not offered.
     await dispatchRoutingSource(env, forged.rawKey, run);
     expect(owner.requests).toHaveLength(1);
     expect(destination.requests).toHaveLength(1);
@@ -4644,18 +4641,18 @@ Joe.
       raw: signed,
     });
     const owner = service("handled");
-    // The key lookup fails on the first pass: no domain, so no link and no offer.
-    const failing = runtime({ owner: owner.binding });
-    failing.resolveTxt = async () => {
-      throw new Error("synthetic DNS failure");
-    };
-    await dispatchRoutingSource(env, item.rawKey, failing);
+    // On the first pass the stored original is not the one routed: no domain, so no link
+    // and no offer.
+    const other = signed.replace("Hi.", "Hi!");
+    await env.MAIL_ARCHIVE.put(item.rawKey, other, { sha256: await dispatchDigest(other) });
+    await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
+    await env.MAIL_ARCHIVE.put(item.rawKey, signed, { sha256: await dispatchDigest(signed) });
     await dispatchRoutingSource(env, item.rawKey, signInRuntime({ owner: owner.binding }));
     expect(owner.requests).toHaveLength(0);
     expect(await ownerRow()).toMatchObject({ state: "not_applicable", failure_code: "no_sign_in" });
   });
 
-  it("verifies the original decoded at ingress from memory", async () => {
+  it("reads the verdict on the original decoded at ingress from memory", async () => {
     await configure(
       await withOwner(
         artifact(),

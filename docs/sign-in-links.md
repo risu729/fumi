@@ -8,8 +8,9 @@ come from the [verification code](verification-codes.md) extractor instead.
 
 Status: the extractor (`extractSignInLinks` in `src/sign-in-link.ts`) is implemented and
 tested, and its links are offered in the `signIn` field to an owner granted both
-`signIn` and `authenticatedDomain`, only when the sender's domain is verified
-([sign-in offers](routing-dispatch.md#sign-in-offers)). No adopted owner manifest
+`signIn` and `authenticatedDomain`, only when the sender's domain is authenticated and
+its passing signatures sign `To` ([sender authentication](dkim.md),
+[sign-in offers](routing-dispatch.md#sign-in-offers)). No adopted owner manifest
 requests the field in production yet.
 
 ## Rule
@@ -204,23 +205,25 @@ it at the same time as `extract-preview-v1`:
    display has passed. Both body parts are read whole, up to 512 Ki characters each; a
    larger part means no row, since what was left unread could hold a warning word.
 2. `readSignInLinks` gives the candidates; without one there is no row.
-3. fumi's own DKIM check (`authenticatedDomain`) reads the original whose SHA-256 is the
-   one routed. A key lookup that fails or a check that times out throws, and the step is
-   tried again (4 retries from 10 s, about two and a half minutes); Cron does not build
-   rows later.
+3. [Sender authentication](dkim.md) (`senderAuthentication`: Cloudflare's verdict at
+   receipt and the passing signatures' tags) reads the header of the original whose
+   SHA-256 is the one routed; another object under the key gives no domain. A read that
+   fails throws, and the step is tried again (4 retries from 10 s, about two and a half
+   minutes); Cron does not build rows later.
 4. The list's link (`link_url`, `link_host`) is stored only when `links` has exactly one
-   entry, the From domain is verified, and the parsed `To` holds the address the mail
-   was delivered to: the envelope recipient, or for mail Gmail relayed back, the Gmail
-   address fumi forwards to. With a verified signature, `h=` signs every `To` field, so
-   that `To` is signed. A genuine sign-in mail for another account, forwarded to the
-   owner with its signature intact, therefore gets no list button.
+   entry, the From domain is authenticated with `signed` true, and the parsed `To` holds
+   the address the mail was delivered to: the envelope recipient, or for mail Gmail
+   relayed back, the Gmail address fumi forwards to. When `signed`, the passing
+   signatures sign every `To` field, so that `To` is signed. A genuine sign-in mail for
+   another account, forwarded to the owner with its signature intact, therefore gets no
+   list button.
 5. `expires_at` is receipt plus the stated lifetime, or plus 30 minutes, and
    `lifetime_stated` records which. A mail already past it keeps only what the expired
    line shows.
 6. `offered` marks only the list's link; `addressed` records the `To` check for the
-   page's warning. When a key lookup fails or times out, the row is written unverified
-   (`dkim_pending` 1) so the page shows the candidates meanwhile, and the step throws.
-   Readers return `checked: false` while it is 1; it stays 1 when every attempt fails.
+   page's warning. `dkim_pending` is always 0 since fumi's own DKIM check was removed
+   (2026-12-12); it was 1 while a key lookup of that check failed, and readers still
+   return `checked: false` for such a row until it expires.
 
 The row also keeps the verified `domain` (or `NULL`), the candidates with their URLs,
 the same without URLs for the expired line, and the cross-device word. The scheduled

@@ -327,7 +327,7 @@ function Verdict({ auth }: { auth: MailAuth }) {
   return shown.map((item, index) => {
     const what =
       item.method === "dkim"
-        ? item.properties["header.d"]
+        ? (item.properties["header.d"] ?? item.properties["header.i"])
         : item.method === "spf"
           ? (item.properties["smtp.mailfrom"] ?? item.properties["smtp.helo"])
           : item.method === "dmarc"

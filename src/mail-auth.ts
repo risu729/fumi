@@ -1,8 +1,9 @@
 // The authentication results Cloudflare's MX recorded when it received a live mail
 // (docs/web-client.md, "Authentication"): DKIM, SPF, DMARC and ARC as its own
 // `Authentication-Results` field says, read from the archived original. The owner chose
-// Cloudflare's verdict over a check of fumi's own (2026-12-11 15:19 UTC). It is shown,
-// never trusted: no decision of fumi reads it.
+// Cloudflare's verdict over a check of fumi's own (2026-12-11 15:19 UTC, and for the
+// sender domain owners and the web client trust, 2026-12-12 04:44 UTC: `dkim.ts`
+// `senderAuthentication` reads it through `cloudflareSenderResults`).
 
 import { objectPrefix } from "./object-prefix.ts";
 
@@ -26,7 +27,8 @@ const METHODS = ["dkim", "spf", "dmarc", "arc"] as const;
 export type AuthMethod = (typeof METHODS)[number];
 /** The properties each method shows; others (signatures, selectors, addresses) are not kept. */
 const PROPERTIES: Record<AuthMethod, readonly string[]> = {
-  dkim: ["header.d"],
+  // `header.i` is the domain of the identity: Cloudflare sometimes writes only it.
+  dkim: ["header.d", "header.i"],
   spf: ["smtp.mailfrom", "smtp.helo"],
   dmarc: ["header.from", "policy.dmarc"],
   arc: [],
@@ -38,7 +40,7 @@ export interface MailAuthResult {
   method: AuthMethod;
   /** `pass`, `fail`, `softfail`, `none`, `neutral`, `temperror`, `permerror`, `policy`… */
   result: string;
-  /** Lowercased domain values: `header.d`, the domain of `smtp.mailfrom`, … */
+  /** Lowercased domain values: `header.d`, the domain of `header.i` or `smtp.mailfrom`, … */
   properties: Record<string, string>;
 }
 /**
@@ -194,10 +196,15 @@ export function receivedServer(value: string): MailServer | null {
 }
 
 /**
- * Exported for its test: the results of an `Authentication-Results` value (RFC 8601),
- * when its authserv-id is Cloudflare's; null for any other or a value it cannot read.
+ * The results of an `Authentication-Results` value (RFC 8601) when its authserv-id is
+ * Cloudflare's; null for any other or a value it cannot read, and when it holds more than
+ * `max` results.
  */
-export function parseAuthenticationResults(value: string): MailAuth | null {
+function parseResults(value: string, max: number): MailAuthResult[] | null {
+  // No comment or quoted string may run past a `;`: Cloudflare echoes sender text (the
+  // MAIL FROM in its SPF comment, a signature's `header.i`), and a `(` there with a `)`
+  // in a later echo would swallow Cloudflare's own results in between.
+  if (value.split(";").some((part) => withoutComments(part) === null)) return null;
   const comments = withoutComments(value);
   if (comments === null) return null;
   // RFC 8601 allows whitespace around `=`; a quoted value keeps its own.
@@ -211,7 +218,8 @@ export function parseAuthenticationResults(value: string): MailAuth | null {
     const match = /^([a-z0-9-]+)(?:\/\d+)?\s*=\s*([a-z]+)$/i.exec(first ?? "");
     if (!match) continue;
     const method = match[1]!.toLowerCase() as AuthMethod;
-    if (!METHODS.includes(method) || results.length >= MAX_RESULTS) continue;
+    if (!METHODS.includes(method)) continue;
+    if (results.length >= max) return null;
     const properties: Record<string, string> = {};
     for (const item of rest) {
       const equals = item.indexOf("=");
@@ -225,36 +233,77 @@ export function parseAuthenticationResults(value: string): MailAuth | null {
     }
     results.push({ method, result: match[2]!.toLowerCase(), properties });
   }
-  return { by: CLOUDFLARE_AUTHSERV, found: true, results, server: null };
+  return results;
 }
 
 /**
- * Cloudflare's verdict from the first bytes of an original, with the server it received
- * the mail from. Fail-closed: the first field must be Cloudflare's own `Received` (`by
+ * Exported for its test: the results of an `Authentication-Results` value (RFC 8601),
+ * when its authserv-id is Cloudflare's; null for any other or a value it cannot read.
+ * At most `MAX_RESULTS` are kept for display.
+ */
+export function parseAuthenticationResults(value: string): MailAuth | null {
+  const all = parseResults(value, Number.POSITIVE_INFINITY);
+  if (!all) return null;
+  return { by: CLOUDFLARE_AUTHSERV, found: true, results: all.slice(0, MAX_RESULTS), server: null };
+}
+
+/**
+ * Cloudflare's own `Received` and `Authentication-Results` fields at the top of an
+ * original. Fail-closed: the first field must be Cloudflare's own `Received` (`by
  * cloudflare-email.net`), and the unbroken run of Cloudflare's fields after it must hold
  * exactly one `Authentication-Results`, by `mx.cloudflare.net`. A field the sender wrote
- * sits below that run, or breaks it, or makes a second one in it.
+ * sits below that run, or breaks it, or makes a second one in it. `last` is true when the
+ * field ends the run: a sender's first line that starts with whitespace then folds into
+ * it, so its text can carry the sender's words.
  */
-export function cloudflareAuth(header: string, complete: boolean): MailAuth {
-  const none: MailAuth = { by: CLOUDFLARE_AUTHSERV, found: false, results: [], server: null };
+function cloudflareBlock(header: string, complete: boolean) {
   const fields = headerFields(header, complete);
   const [received, ...rest] = fields;
-  if (received?.name !== "received" || !CLOUDFLARE_RECEIVED.test(received.value)) return none;
+  if (received?.name !== "received" || !CLOUDFLARE_RECEIVED.test(received.value)) return null;
   const run: typeof fields = [];
   for (const field of rest) {
     if (!CLOUDFLARE_FIELDS.has(field.name)) break;
     run.push(field);
   }
   // The run must end at a field of another name, and hold no value the read cut.
-  if (run.some((field) => field.cut) || (run.length === rest.length && !complete)) return none;
+  if (run.some((field) => field.cut) || (run.length === rest.length && !complete)) return null;
   const found = run.filter((field) => field.name === "authentication-results");
-  if (found.length !== 1) return none;
-  // A sender's first line that starts with whitespace folds into the field before it:
-  // the run's last field can carry the sender's text. Cloudflare writes its
-  // Authentication-Results before X-CF-Spamh-Score, so it is never last.
-  if (run.at(-1) === found[0]) return none;
-  const auth = parseAuthenticationResults(found[0]!.value);
-  return auth ? { ...auth, server: receivedServer(received.value) } : none;
+  if (found.length !== 1) return null;
+  return { received: received.value, value: found[0]!.value, last: run.at(-1) === found[0] };
+}
+
+/** Most results `cloudflareSenderResults` reads; a field with more gives none. */
+const MAX_SENDER_RESULTS = 64;
+
+/**
+ * Every result of Cloudflare's `Authentication-Results`, in order, read as
+ * {@link cloudflareAuth} reads it, for the sender check of `dkim.ts`. Unlike the display,
+ * a field that ends Cloudflare's run is returned, with `last` set, and a field with more
+ * than {@link MAX_SENDER_RESULTS} results gives null, so that results pushed past a cap
+ * cannot hide.
+ */
+export function cloudflareSenderResults(
+  header: string,
+  complete: boolean,
+): { results: MailAuthResult[]; last: boolean } | null {
+  const block = cloudflareBlock(header, complete);
+  if (!block) return null;
+  const results = parseResults(block.value, MAX_SENDER_RESULTS);
+  return results && { results, last: block.last };
+}
+
+/**
+ * Cloudflare's verdict from the first bytes of an original, with the server it received
+ * the mail from, read by {@link cloudflareBlock}. For display the field must not end
+ * Cloudflare's run: Cloudflare writes its Authentication-Results before
+ * X-CF-Spamh-Score, so the sender's folded text could join it otherwise.
+ */
+export function cloudflareAuth(header: string, complete: boolean): MailAuth {
+  const none: MailAuth = { by: CLOUDFLARE_AUTHSERV, found: false, results: [], server: null };
+  const block = cloudflareBlock(header, complete);
+  if (!block || block.last) return none;
+  const auth = parseAuthenticationResults(block.value);
+  return auth ? { ...auth, server: receivedServer(block.received) } : none;
 }
 
 /**

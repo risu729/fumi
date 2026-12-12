@@ -4,10 +4,11 @@
  * 2026-12-11). One short-lived `mail_sign_in_links` row per live mail whose subject
  * passes the sign-in gate and that has a link the mail page can show.
  *
- * - The mail list shows the one link the strict rule offers, only when fumi's own DKIM
- *   check verifies the From domain on the original that was routed and the signed `To`
- *   holds the address the mail was delivered to (a genuine sign-in mail for another
- *   account, forwarded to the owner with its signature intact, gets no button).
+ * - The mail list shows the one link the strict rule offers, only when Cloudflare's
+ *   verdict at receipt authenticates the From domain of the original that was routed,
+ *   the passing signatures sign `To` (`dkim.ts`, `signed`), and the `To` holds the
+ *   address the mail was delivered to (a genuine sign-in mail for another account,
+ *   forwarded to the owner with its signature intact, gets no button).
  * - The mail page shows the looser candidates with their warnings and the verified
  *   domain, or says that fumi verified none.
  * - Until the lifetime the mail states (at most 24 hours), or 30 minutes after receipt
@@ -16,13 +17,13 @@
  * Only the row's status leaves this module: links never enter Workflow step state or
  * logs.
  */
-import { authenticatedDomain, resolveTxtOverHttps } from "./dkim.ts";
-import type { ResolveTxt } from "./dkim.ts";
+import { senderAuthentication } from "./dkim.ts";
+import type { SenderAuthentication } from "./dkim.ts";
 import { htmlToText } from "./html-text.ts";
 import { LINK_LIFETIME_MAX_MINUTES, linkLifetimeMinutes } from "./link-expiry.ts";
 import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
 import { readSignInLinks, signInSubject } from "./sign-in-link.ts";
-import { readSignInPart, routedOriginal, SIGN_IN_DKIM_TIMEOUT_MS } from "./sign-in-offer.ts";
+import { readSignInPart, routedOriginal } from "./sign-in-offer.ts";
 import { SIGN_IN_LINK_DEFAULT_MINUTES, SIGN_IN_LINK_EXPIRED_MS } from "./sign-in-link-view.ts";
 
 interface SignInLinkEnvironment {
@@ -32,18 +33,10 @@ interface SignInLinkEnvironment {
   FORWARD_TO?: string;
 }
 
-/** The DKIM check's answer, and whether a lookup failed or timed out: then it is tried
- * again rather than stored as "not verified". */
-export interface DomainCheck {
-  domain: string | null;
-  temporary: boolean;
-}
-
 export interface SignInLinkOptions {
   now?: number;
-  resolveTxt?: ResolveTxt;
-  /** Replaces the DKIM check of the routed original, for tests. */
-  checkDomain?: () => Promise<DomainCheck>;
+  /** Replaces the sender check of the routed original, for tests. */
+  checkSender?: () => Promise<SenderAuthentication>;
 }
 
 interface Source {
@@ -60,34 +53,13 @@ interface Source {
   dkim_pending: number | null;
 }
 
-/** The DKIM check, telling a failed or slow key lookup from a signature that fails. */
-export async function checkDomain(
-  original: () => Promise<ReadableStream<Uint8Array> | Uint8Array | null>,
-  options: SignInLinkOptions = {},
-): Promise<DomainCheck> {
+/** The sender check of the routed original: not authenticated when the stored original
+ * is not the one routed. Throws when it cannot be read, so the step is tried again. */
+async function checkSender(
+  original: () => Promise<ReadableStream<Uint8Array> | null>,
+): Promise<SenderAuthentication> {
   const raw = await original();
-  if (!raw) return { domain: null, temporary: false };
-  const resolve = options.resolveTxt ?? resolveTxtOverHttps;
-  let failed = false;
-  // Registered before the check's own timer of the same length, so it fires first.
-  let late = false;
-  const timer = setTimeout(() => {
-    late = true;
-  }, SIGN_IN_DKIM_TIMEOUT_MS);
-  const domain = await authenticatedDomain(raw, {
-    resolveTxt: async (name) => {
-      try {
-        return await resolve(name);
-      } catch (error) {
-        failed = true;
-        throw error;
-      }
-    },
-    ...(options.now === undefined ? {} : { now: options.now }),
-    timeoutMs: SIGN_IN_DKIM_TIMEOUT_MS,
-  }).finally(() => clearTimeout(timer));
-  if (domain !== null) return { domain, temporary: false };
-  return { domain, temporary: failed || late };
+  return raw ? senderAuthentication(raw) : { domain: null, signed: false };
 }
 
 /** The addresses of a parsed `To` (postal-mime's shape, groups included), lower case. */
@@ -121,8 +93,8 @@ function deliveredTo(source: Source, forwardTo: string | undefined): string | nu
 
 /**
  * The Workflow step beside the preview: builds the row of one live mail. Returns only a
- * status. Throws when a part, the original or a DKIM key lookup could not be read, so
- * that the step is tried again.
+ * status. Throws when a part or the original could not be read, so that the step is
+ * tried again.
  */
 export async function buildMailSignInLink(
   env: SignInLinkEnvironment,
@@ -173,17 +145,15 @@ export async function buildMailSignInLink(
   const expiresAt = received + (stated ?? SIGN_IN_LINK_DEFAULT_MINUTES) * 60_000;
   if (now >= expiresAt + (stated === null ? 0 : SIGN_IN_LINK_EXPIRED_MS))
     return { status: "expired" };
-  const check = await (options.checkDomain?.() ??
-    checkDomain(
-      () => routedOriginal(env.MAIL_ARCHIVE, source.raw_key, source.raw_sha256),
-      options,
-    ));
-  // With a verified signature, `h=` signs every `To` field, so the parsed `To` is signed.
+  const check = await (options.checkSender?.() ??
+    checkSender(() => routedOriginal(env.MAIL_ARCHIVE, source.raw_key, source.raw_sha256)));
+  // When `signed`, the passing signatures sign every `To` field, so the parsed `To` is
+  // signed.
   const recipient = deliveredTo(source, env.FORWARD_TO);
   const addressed = recipient !== null && toAddresses(source.to_json).includes(recipient);
   const [only] = reading.links;
   const link =
-    !check.temporary && reading.links.length === 1 && only && check.domain !== null && addressed
+    reading.links.length === 1 && only && check.domain !== null && check.signed && addressed
       ? only
       : null;
   // `offered` marks only the list's link: a strict link the list does not show (sender
@@ -217,12 +187,12 @@ export async function buildMailSignInLink(
       reading.crossDevice,
       expiresAt,
       stated === null ? 0 : 1,
-      check.temporary ? 1 : 0,
+      // `dkim_pending` was set while a DKIM key lookup of fumi's own check failed; that
+      // check is gone (2026-12-12), and a row it left pending is rebuilt.
+      0,
       now,
     )
     .run();
-  // The page shows the candidates as unverified meanwhile; the step is tried again.
-  if (check.temporary) throw new Error("The DKIM check could not finish");
   return { status: link ? "link" : "candidates" };
 }
 
