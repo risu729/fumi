@@ -137,6 +137,10 @@ export function canonicalOfferJson(value: unknown): string {
 }
 
 /** Exact-size/byte bounded reads; the caller supplies the shared operation deadline. */
+/** {@link readDispatchBytes} read the whole body, but it is not UTF-8: reading it again
+ * gives the same bytes. */
+export class DispatchDecodeError extends Error {}
+
 export async function readDispatchBytes(
   body: ReadableStream<Uint8Array> | null,
   limit: number,
@@ -165,9 +169,13 @@ export async function readDispatchBytes(
       bytes.set(chunk.value, offset);
       offset += chunk.value.byteLength;
     }
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-      bytes.subarray(0, offset),
-    );
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+        bytes.subarray(0, offset),
+      );
+    } catch {
+      throw new DispatchDecodeError("Bounded data is not UTF-8");
+    }
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);

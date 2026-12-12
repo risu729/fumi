@@ -126,7 +126,9 @@ source was held and never notified.
   (`sending`, `retry`, `uncertain`, or withdrawn as `revoked`) 15 minutes after the
   later of the source's receipt and the lane's first row. An owner that still cannot be
   called 15 minutes after receipt (or at once when the receipt time is unknown, which
-  the cutoff then ignores), such as one with a missing binding, has failed too. A lane
+  the cutoff then ignores), such as one with a missing binding, has failed too, and so
+  has one whose granted text cannot be built
+  ([grants a source cannot supply](#grants-a-source-cannot-supply)). Otherwise a lane
   that never reached the owner is not a failure, and a source first routed long after
   receipt, such as one waiting for its extraction, still gets its owner's retries.
 - **What is sent.** The source is notified once on its ordinary `action` lane with the
@@ -663,9 +665,48 @@ private line map ([SMS](#sms)), and an SMS's `text` is its D1 row's body. Parsed
 `To` remains an untrusted claim and never becomes SMTP-recipient authorization. A text
 grant reads at most 16 KiB from the D1-selected derivative, verifies its source SHA,
 path, length and content SHA against the MIME manifest, and never grants a handler
-archive access. Missing, unsupported, oversized or altered text is held. External
-payloads contain an opaque event ID and source SHA, not an R2 object key, raw MIME or
-archive URL.
+archive access. External payloads contain an opaque event ID and source SHA, not an R2
+object key, raw MIME or archive URL.
+
+### Grants a source cannot supply
+
+Request (owner, 2026-12-11 17:19 UTC): mail that cannot be handed to an owner must not
+be held without anyone being told. Until then, an owner offer whose granted `text` could
+not be built threw, and the source's job stayed `held` with `processing_unavailable`: no
+outbox row, no rule, no owner failure notification, and a retry every 30 seconds that
+took a slot from other due retries. The owner left the choice between a decline and an
+owner failure to the agent; the agent chose the owner failure, because a decline hands
+the source to the ordinary rules, where a static `ignore` rule (such as one for the
+owner's own notices) would drop it without a word.
+
+- **What counts.** Mail with no text part (an HTML-only message included) or a text part
+  over 16 KiB; a stored text part that is missing (R2 has no object) or not UTF-8, whose
+  MIME manifest is missing, over 128 KiB, not UTF-8, not JSON or about another source,
+  or whose length or SHA-256 differs from that manifest. Derivatives are written before
+  the extraction row and never change, so none of these changes on a later pass of the
+  same extraction.
+- **What happens.** The owner is not offered the source, and nothing is sent. Its lane
+  is written once as `dead` with failure code `input_unavailable`, payload `{}`, empty
+  request hash and no attempts, under the pass's source lease, configuration and source
+  fence like any claim. The source is then routed as an
+  [owner failure](#owner-failures): the cutoff and the destination apply as for any
+  source, so mail received before the cutoff, or a configuration with no destination,
+  notifies nothing. A later owner of the same source is not offered it either, as after
+  any owner failure. The row is settled like any `dead` row: later passes, a new
+  extraction included, neither offer the owner nor notify again. A newly adopted owner
+  granted `text` therefore turns every matching HTML-only message received after the
+  cutoff into one owner failure notification when the new revision re-routes it.
+- **What is retried.** An R2 read that throws, a read that outlives its 5-second bound,
+  and a missing trusted envelope (the receipt can be written after the original) keep
+  the job `held` with `processing_unavailable`, and the next pass tries again.
+- **Where.** The extracted-mail pass and the SMS passes record it (an SMS's text is at
+  most 16 KiB on intake, so it does not happen there today). The [ingress
+  offer](#owner-offers-at-ingress) checks an owner's fields before offering and leaves
+  such an owner to the extracted pass. A notification destination's own grants are
+  unchanged and still hold the notification.
+- **Kept.** An owner payload not granted `signIn` keeps its granted fields, `text`
+  included, in `routing_dispatch_outbox.payload_json` for as long as the row exists:
+  only rows granted `signIn` are scrubbed ([sign-in offers](#sign-in-offers)).
 
 ### Sign-in offers
 
