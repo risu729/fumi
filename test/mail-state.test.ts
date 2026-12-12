@@ -109,15 +109,105 @@ describe("mail state", () => {
     expect(row).toEqual({ principal: "user:synthetic-marker", kind: "mail" });
   });
 
-  it("changes nothing when the state and note are the same", async () => {
-    await set({ ids: [LIVE], state: "done", actor: "claude" });
+  it("changes nothing when the state is the same, whatever the note", async () => {
+    await set({ ids: [LIVE], state: "done", actor: "claude", note: "why" });
     expect(await set({ ids: [LIVE], state: "done", actor: "other" })).toEqual({
       results: [{ id: LIVE, state: "done", changed: false }],
     });
+    const row = await env.MAIL_CATALOG.prepare("SELECT actor,note FROM mail_states").first();
+    expect(row).toEqual({ actor: "claude", note: "why" });
     const changes = await env.MAIL_CATALOG.prepare(
       "SELECT COUNT(*) AS n FROM mail_state_changes",
     ).first<{ n: number }>();
     expect(changes?.n).toBe(1);
+  });
+
+  it("matches expected_state new for undecided mail before the start time", async () => {
+    expect(
+      await set({ ids: [LIVE], state: "done", expected_state: "new", actor: "grok-inbox" }),
+    ).toEqual({ results: [{ id: LIVE, state: "done", changed: true }] });
+    expect(
+      await set({
+        ids: [LIVE],
+        state: "kept",
+        expected_state: "new",
+        actor: "grok-inbox",
+        note: "x",
+      }),
+    ).toEqual({ results: [{ id: LIVE, state: "done", changed: false, error: "state_mismatch" }] });
+  });
+
+  it("refuses a write when the row changed after it was read, even back to the same state", async () => {
+    await setMailStates(
+      env,
+      marker,
+      { ids: [LIVE], state: "kept", actor: "first", note: "one" },
+      { now: () => 1000 },
+    );
+    let fired = false;
+    // Between this writer's read and its write, another writer closes and reopens the mail.
+    const racing = {
+      MAIL_CATALOG: {
+        withSession: (mode: "first-primary") => {
+          const session = env.MAIL_CATALOG.withSession(mode);
+          return {
+            batch: (statements: D1PreparedStatement[]) => session.batch(statements),
+            prepare: (sql: string) => {
+              const statement = session.prepare(sql);
+              if (fired || !sql.startsWith("SELECT state,changed_at")) return statement;
+              return {
+                bind: (...values: unknown[]) => ({
+                  first: async () => {
+                    const row = await statement.bind(...values).first();
+                    fired = true;
+                    await setMailStates(
+                      env,
+                      marker,
+                      { ids: [LIVE], state: "done", actor: "second" },
+                      { now: () => 2000 },
+                    );
+                    await setMailStates(
+                      env,
+                      marker,
+                      { ids: [LIVE], state: "kept", actor: "second", note: "two" },
+                      { now: () => 3000 },
+                    );
+                    return row;
+                  },
+                }),
+              };
+            },
+          };
+        },
+      },
+    } as unknown as typeof env;
+    expect(
+      await setMailStates(
+        racing,
+        marker,
+        { ids: [LIVE], state: "done", expected_state: "kept", actor: "late" },
+        { now: () => 4000 },
+      ),
+    ).toEqual({ results: [{ id: LIVE, state: "kept", changed: false, error: "state_mismatch" }] });
+    const row = await env.MAIL_CATALOG.prepare("SELECT state,actor,note FROM mail_states").first();
+    expect(row).toEqual({ state: "kept", actor: "second", note: "two" });
+    const changes = await env.MAIL_CATALOG.prepare(
+      "SELECT COUNT(*) AS n FROM mail_state_changes",
+    ).first<{ n: number }>();
+    expect(changes?.n).toBe(3);
+  });
+
+  it("returns mail_state from batch_read_email", async () => {
+    await set({ ids: [LIVE], state: "done", actor: "claude" });
+    const batch = await dispatchMailTool(
+      "batch_read_email",
+      { message_ids: [LIVE], format: "metadata" },
+      context(),
+      marker,
+      base,
+    );
+    const items = batch["emails"] as Array<{ data?: { mail_state?: { value: string } } }>;
+    expect(items[0]?.data?.mail_state?.value).toBe("done");
   });
 
   it("refuses a change when the state is not the expected one", async () => {

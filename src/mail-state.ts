@@ -157,7 +157,7 @@ export async function setMailStates(
   for (const id of new Set(input.ids)) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- At most 50 IDs; each write depends on its own read.
-      results.push(await setOne(env, principal, id, input, actor, note, start, now()));
+      results.push(await setOne(env, principal, id, input, actor, note, start, now));
     } catch (error) {
       if (!(error instanceof MailReadError)) throw error;
       results.push({ id, state: null, changed: false, error: error.code });
@@ -174,7 +174,7 @@ async function setOne(
   actor: string,
   note: string | null,
   start: string | null,
-  now: number,
+  now: () => number,
 ): Promise<SetResult> {
   const item = await resolve(env, principal, id);
   const row = await db(env)
@@ -182,11 +182,17 @@ async function setOne(
     .bind(item.rawKey)
     .first<StateRow>();
   const current = currentValue(row, item.receivedAt, start);
-  if (input.expected_state !== undefined && input.expected_state !== current)
+  // expected_state "new" means "nobody has decided": no stored row, even before the
+  // start time, when the item itself reads as null.
+  const matches = input.expected_state === "new" ? row === null : input.expected_state === current;
+  if (input.expected_state !== undefined && !matches)
     return { id, state: current, changed: false, error: "state_mismatch" };
-  if (row && row.state === input.state && row.note === note)
-    return { id, state: current, changed: false };
+  // Setting the state an item already has changes nothing, whatever the note, so the
+  // actor that decided it stays recorded (ADR 0017 item 2).
+  if (row && row.state === input.state) return { id, state: current, changed: false };
   const from = row?.state ?? null;
+  // Taken after the reads, so a later write never carries an earlier time.
+  const at = now();
   // The upsert changes a row only while it still holds the state read above; the
   // history row follows only when it did (changes() of the statement before it).
   const results = await db(env).batch([
@@ -196,25 +202,26 @@ async function setOne(
          SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE true
          ON CONFLICT(raw_key) DO UPDATE SET state=excluded.state,changed_at=excluded.changed_at,
            actor=excluded.actor,principal=excluded.principal,note=excluded.note
-         WHERE ?9 IS NOT NULL AND mail_states.state=?9`,
+         WHERE ?9 IS NOT NULL AND mail_states.state=?9 AND mail_states.changed_at=?10`,
       )
       .bind(
         item.rawKey,
         item.kind,
         input.state,
         item.receivedAt,
-        now,
+        at,
         actor,
         principal.id,
         note,
         from,
+        row?.changed_at ?? null,
       ),
     db(env)
       .prepare(
         `INSERT INTO mail_state_changes(raw_key,changed_at,from_state,to_state,actor,principal,note)
          SELECT ?,?,?,?,?,?,? WHERE changes()=1`,
       )
-      .bind(item.rawKey, now, from, input.state, actor, principal.id, note),
+      .bind(item.rawKey, at, from, input.state, actor, principal.id, note),
   ]);
   if (results[0]!.meta.changes !== 1) {
     const latest = await db(env)
@@ -297,4 +304,37 @@ export async function stateOfSms(env: MailStateEnvironment, id: string) {
     .bind(id)
     .first<{ raw_key: string; received_at: string }>();
   return row ? readMailState(env, row.raw_key, row.received_at) : null;
+}
+
+/**
+ * stateOfMail and stateOfSms for read results: a failed state lookup gives null, so it
+ * never fails the read of the message itself.
+ */
+export async function safeStateOfMail(env: MailStateEnvironment, id: string) {
+  try {
+    return await stateOfMail(env, id);
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: "mail_state_read_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return null;
+  }
+}
+
+/** See safeStateOfMail. */
+export async function safeStateOfSms(env: MailStateEnvironment, id: string) {
+  try {
+    return await stateOfSms(env, id);
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: "mail_state_read_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return null;
+  }
 }

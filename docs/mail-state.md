@@ -56,11 +56,16 @@ checked per ID (mail scopes grant no SMS). Deploy before adding `mail:state` to
   as `reserved_actor`; the colon keeps `rule:<id>` and `owner:<pluginId>` for routing.
 - `note` is plain text of 1 to 500 characters with no control or direction characters
   (line breaks and tabs are allowed), required for `kept` (`note_required`).
-- Each ID changes only that original. Imported mail is refused as `not_live_mail`.
+- Each ID changes only that original. Imported mail is refused as `not_live_mail`; a
+  `sent_` ID is `invalid_id`.
 - With `expected_state`, an ID whose state differs returns `state_mismatch` and is not
-  changed. Without it, the write still applies only while the item holds the state just
-  read, so a concurrent decision returns `state_mismatch` instead of being overwritten.
-- The same state with the same note changes nothing (`changed: false`).
+  changed. `new` matches an ID nobody has decided yet, also before the start time is
+  set. Without `expected_state`, the write still applies only while the item holds the
+  row just read, so a concurrent decision returns `state_mismatch` instead of being
+  overwritten.
+- Setting the state an ID already has changes nothing, whatever the note
+  (`changed: false`), so the actor that decided it stays recorded. To change a `kept`
+  note, set `done` and then `kept`.
 
 Each ID gets its own result, so one bad ID does not stop the others:
 
@@ -77,7 +82,8 @@ Each ID gets its own result, so one bad ID does not stop the others:
 
 `read_email` and `batch_read_email` (formats `full` and `metadata`) return
 `mail_state` for a `mail_` ID, and `read_sms` for an SMS; `sent_` records keep their own
-`state` (the send state) and have no `mail_state`:
+`state` (the send state) and return `mail_state: null`. A failed state lookup also gives
+`null` rather than failing the read:
 
 ```json
 {
