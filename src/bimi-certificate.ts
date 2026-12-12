@@ -1,0 +1,608 @@
+// The certificate half of the BIMI check (ADR 0018, docs/bimi.md): a VMC (Verified Mark
+// Certificate) or CMC (Common Mark Certificate) at a BIMI record's `a=`, checked by fumi
+// itself, and the logo in its logotype extension (RFC 3709). `pkijs` parses and checks
+// signatures; every other check of the path is written out here, since no library does
+// them for mark certificates. Nothing here fetches: revocation lists come through a
+// function the caller gives.
+
+import * as asn1js from "asn1js";
+import * as pkijs from "pkijs";
+import { asciiDomain } from "./dkim.ts";
+import { type BimiRoot, BIMI_ROOTS } from "./bimi-roots.ts";
+
+/** A PEM larger than this is not read. */
+export const BIMI_PEM_MAX_BYTES = 64 * 1024;
+/** The logo, decompressed, is at most this large (draft section 5.2 caps the SVG at 32 KiB). */
+export const BIMI_SVG_MAX_BYTES = 32 * 1024;
+/** Leaf, at most two CAs, and the root. */
+const MAX_PATH = 4;
+const MAX_PEM_CERTIFICATES = 5;
+const MAX_DOMAINS_KEPT = 100;
+
+const OID = {
+  bimiEku: "1.3.6.1.5.5.7.3.31",
+  logotype: "1.3.6.1.5.5.7.1.12",
+  sct: "1.3.6.1.4.1.11129.2.4.2",
+  cmcPilot: "1.3.6.1.4.1.53087.4.1",
+  markType: "1.3.6.1.4.1.53087.1.13",
+  trademarkOffice: "1.3.6.1.4.1.53087.1.2",
+  trademarkCountry: "1.3.6.1.4.1.53087.1.3",
+  trademarkNumber: "1.3.6.1.4.1.53087.1.4",
+  priorUseEvidence: "1.3.6.1.4.1.53087.5.1",
+  organization: "2.5.4.10",
+  country: "2.5.4.6",
+  commonName: "2.5.4.3",
+  basicConstraints: "2.5.29.19",
+  keyUsage: "2.5.29.15",
+  extKeyUsage: "2.5.29.37",
+  subjectAltName: "2.5.29.17",
+  crlDistributionPoints: "2.5.29.31",
+  rsa: "1.2.840.113549.1.1.1",
+  ec: "1.2.840.10045.2.1",
+  p256: "1.2.840.10045.3.1.7",
+  p384: "1.3.132.0.34",
+  sha1: "1.3.14.3.2.26",
+  sha256: "2.16.840.1.101.3.4.2.1",
+} as const;
+
+/** Extensions fumi understands; any other marked critical rejects the certificate. */
+const KNOWN_EXTENSIONS = new Set<string>([
+  OID.basicConstraints,
+  OID.keyUsage,
+  OID.extKeyUsage,
+  OID.subjectAltName,
+  OID.crlDistributionPoints,
+  "2.5.29.32", // certificate policies
+  "2.5.29.35", // authority key identifier
+  "2.5.29.14", // subject key identifier
+  "1.3.6.1.5.5.7.1.1", // authority information access
+  OID.logotype,
+  OID.sct,
+  OID.cmcPilot,
+]);
+
+/** sha256/384/512 with RSA, ECDSA with SHA-256/384. */
+const SIGNATURE_ALGORITHMS = new Set([
+  "1.2.840.113549.1.1.11",
+  "1.2.840.113549.1.1.12",
+  "1.2.840.113549.1.1.13",
+  "1.2.840.10045.4.3.2",
+  "1.2.840.10045.4.3.3",
+]);
+
+const VMC_MARKS = new Set(["Registered Mark", "Government Mark"]);
+const CMC_MARKS = new Set(["Prior Use Mark", "Modified Registered Mark"]);
+
+export type CertificateFailure =
+  | "certificate_unreadable"
+  | "certificate_untrusted"
+  | "certificate_expired"
+  | "certificate_not_yet_valid"
+  | "certificate_constraints"
+  | "certificate_algorithm"
+  | "certificate_usage"
+  | "certificate_critical_extension"
+  | "certificate_mark_type"
+  | "certificate_domain"
+  | "certificate_not_logged"
+  | "certificate_logo";
+
+/** What the details and `read_email` show of a certificate; kept with its PEM. */
+export interface CertificateSummary {
+  kind: "vmc" | "cmc";
+  markType: string;
+  /** Subject organization and country. */
+  holder: string | null;
+  country: string | null;
+  trademarkOffice: string | null;
+  trademarkCountry: string | null;
+  trademarkNumber: string | null;
+  /** A CMC's prior-use evidence URL, as text. */
+  priorUseEvidence: string | null;
+  /** The issuing CA's common name, and the root's name. */
+  issuer: string;
+  root: string;
+  notBefore: string;
+  notAfter: string;
+  /** Subject alternative names (DNS), lowercased, at most 100. */
+  domains: string[];
+  serial: string;
+}
+
+export interface CheckedCertificate {
+  summary: CertificateSummary;
+  /** The logo of the logotype extension, decompressed. */
+  svg: Uint8Array;
+  /** Leaf first, root last. */
+  path: pkijs.Certificate[];
+}
+
+export type CertificateResult =
+  | { ok: true; certificate: CheckedCertificate }
+  | { ok: false; reason: CertificateFailure };
+
+class Refused extends Error {
+  readonly reason: CertificateFailure;
+  constructor(reason: CertificateFailure) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+const textEncoder = new TextEncoder();
+
+/** The DER of each `CERTIFICATE` block of a PEM, in order. */
+export function pemBlocks(pem: string, label = "CERTIFICATE"): Uint8Array[] {
+  const pattern = new RegExp(
+    `-----BEGIN ${label}-----([A-Za-z0-9+/=\\s]+?)-----END ${label}-----`,
+    "g",
+  );
+  return [...pem.matchAll(pattern)].map((match) =>
+    Uint8Array.from(atob(match[1]!.replace(/\s+/g, "")), (character) => character.charCodeAt(0)),
+  );
+}
+
+function parseCertificate(der: Uint8Array): pkijs.Certificate {
+  try {
+    return pkijs.Certificate.fromBER(der);
+  } catch {
+    throw new Refused("certificate_unreadable");
+  }
+}
+
+type TrustedRoot = { name: string; certificate: pkijs.Certificate };
+const parsedRoots = new WeakMap<readonly Pick<BimiRoot, "name" | "pem">[], TrustedRoot[]>();
+function trustedRoots(list: readonly Pick<BimiRoot, "name" | "pem">[]): TrustedRoot[] {
+  let roots = parsedRoots.get(list);
+  if (!roots) {
+    roots = list.map((root) => ({
+      name: root.name,
+      certificate: parseCertificate(pemBlocks(root.pem)[0]!),
+    }));
+    parsedRoots.set(list, roots);
+  }
+  return roots;
+}
+
+function extension(certificate: pkijs.Certificate, id: string): pkijs.Extension | undefined {
+  return certificate.extensions?.find((item) => item.extnID === id);
+}
+
+function attribute(name: pkijs.RelativeDistinguishedNames, id: string): string | null {
+  const found = name.typesAndValues.find((item) => item.type === id);
+  const value = (found?.value as { valueBlock?: { value?: unknown } } | undefined)?.valueBlock
+    ?.value;
+  return typeof value === "string" && value.length > 0 ? value.slice(0, 512) : null;
+}
+
+const hex = (bytes: ArrayBuffer | Uint8Array) =>
+  Array.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+
+/** The certificate's DER SHA-256, in hex. */
+export async function certificateSha256(certificate: pkijs.Certificate): Promise<string> {
+  return hex(await crypto.subtle.digest("SHA-256", certificate.toSchema().toBER()));
+}
+
+async function issuedBy(child: pkijs.Certificate, issuer: pkijs.Certificate) {
+  if (!child.issuer.isEqual(issuer.subject)) return false;
+  try {
+    return await child.verify(issuer);
+  } catch {
+    return false;
+  }
+}
+
+/** Leaf, intermediates and a pinned root, by names and signatures. */
+async function buildPath(certificates: pkijs.Certificate[], roots: TrustedRoot[]) {
+  const path = [certificates[0]!];
+  const unused = certificates.slice(1);
+  while (path.length < MAX_PATH) {
+    const current = path.at(-1)!;
+    for (const root of roots) {
+      // oxlint-disable-next-line no-await-in-loop -- At most four roots, in order.
+      if (await issuedBy(current, root.certificate)) return { path, root };
+    }
+    let next: pkijs.Certificate | undefined;
+    for (const candidate of unused) {
+      // oxlint-disable-next-line no-await-in-loop -- At most five certificates.
+      if (await issuedBy(current, candidate)) {
+        next = candidate;
+        break;
+      }
+    }
+    if (!next || next === current) break;
+    unused.splice(unused.indexOf(next), 1);
+    path.push(next);
+  }
+  throw new Refused("certificate_untrusted");
+}
+
+function checkAlgorithm(certificate: pkijs.Certificate) {
+  if (!SIGNATURE_ALGORITHMS.has(certificate.signatureAlgorithm.algorithmId))
+    throw new Refused("certificate_algorithm");
+  const key = certificate.subjectPublicKeyInfo;
+  if (key.algorithm.algorithmId === OID.rsa) {
+    const parsed = key.parsedKey as pkijs.RSAPublicKey | undefined;
+    const modulus = parsed?.modulus.valueBlock.valueHexView;
+    if (!modulus) throw new Refused("certificate_algorithm");
+    const bits = (modulus[0] === 0 ? modulus.length - 1 : modulus.length) * 8;
+    if (bits < 2048 || bits > 8192) throw new Refused("certificate_algorithm");
+    return;
+  }
+  if (key.algorithm.algorithmId === OID.ec) {
+    const curve = (
+      key.algorithm.algorithmParams as asn1js.ObjectIdentifier | undefined
+    )?.valueBlock?.toString();
+    if (curve === OID.p256 || curve === OID.p384) return;
+  }
+  throw new Refused("certificate_algorithm");
+}
+
+function checkCriticalExtensions(certificate: pkijs.Certificate) {
+  for (const item of certificate.extensions ?? [])
+    if (item.critical && !KNOWN_EXTENSIONS.has(item.extnID))
+      throw new Refused("certificate_critical_extension");
+}
+
+function hasBimiUsage(certificate: pkijs.Certificate) {
+  const usage = extension(certificate, OID.extKeyUsage)?.parsedValue as
+    | pkijs.ExtKeyUsage
+    | undefined;
+  return usage?.keyPurposes.includes(OID.bimiEku) ?? false;
+}
+
+function basicConstraints(certificate: pkijs.Certificate) {
+  return extension(certificate, OID.basicConstraints)?.parsedValue as
+    | pkijs.BasicConstraints
+    | undefined;
+}
+
+/** `keyCertSign` is bit 5 of the key usage bit string. */
+function canSignCertificates(certificate: pkijs.Certificate) {
+  const usage = extension(certificate, OID.keyUsage)?.parsedValue as asn1js.BitString | undefined;
+  const bytes = usage?.valueBlock.valueHexView;
+  return bytes !== undefined && bytes.length > 0 && (bytes[0]! & 0x04) !== 0;
+}
+
+function checkPath(path: pkijs.Certificate[], rootCertificate: pkijs.Certificate, now: Date) {
+  for (const certificate of [...path, rootCertificate]) {
+    if (certificate.notBefore.value > now) throw new Refused("certificate_not_yet_valid");
+    if (certificate.notAfter.value < now) throw new Refused("certificate_expired");
+  }
+  for (const certificate of path) {
+    checkAlgorithm(certificate);
+    checkCriticalExtensions(certificate);
+  }
+  const [leaf, ...cas] = path;
+  // RFC 5280: a certificate without basic constraints is not a CA.
+  if (basicConstraints(leaf!)?.cA === true) throw new Refused("certificate_constraints");
+  cas.forEach((ca, index) => {
+    const constraints = basicConstraints(ca);
+    if (constraints?.cA !== true || !canSignCertificates(ca))
+      throw new Refused("certificate_constraints");
+    // The CAs below this one in the path, the leaf not counted.
+    const below = index;
+    const limit = constraints.pathLenConstraint;
+    if (typeof limit === "number" && below > limit) throw new Refused("certificate_constraints");
+  });
+  // The BIMI usage on the leaf and on the CA that issued it (VMC validation draft 4.4).
+  if (!hasBimiUsage(leaf!)) throw new Refused("certificate_usage");
+  if (cas[0] && !hasBimiUsage(cas[0])) throw new Refused("certificate_usage");
+}
+
+function dnsNames(certificate: pkijs.Certificate): string[] {
+  const names = (
+    extension(certificate, OID.subjectAltName)?.parsedValue as pkijs.AltName | undefined
+  )?.altNames;
+  return (names ?? [])
+    .filter((name) => name.type === 2 && typeof name.value === "string")
+    .map((name) => String(name.value).toLowerCase().replace(/\.$/, ""));
+}
+
+/** IDNs compared in punycode; a name that is no host name compares as itself. */
+const canonical = (name: string) => asciiDomain(name) ?? name;
+
+/**
+ * VMC validation draft 4.3 and 5.2: a DNS name equal to one of the domains, or to
+ * `default._bimi.` before one of them.
+ */
+function coversDomain(names: string[], domains: string[]) {
+  const wanted = new Set<string>();
+  for (const domain of domains) {
+    const ascii = canonical(domain);
+    wanted.add(ascii);
+    wanted.add(`default._bimi.${ascii}`);
+  }
+  return names.some((name) => {
+    const ascii = name.startsWith("default._bimi.")
+      ? `default._bimi.${canonical(name.slice("default._bimi.".length))}`
+      : canonical(name);
+    return wanted.has(ascii);
+  });
+}
+
+// --- The logotype extension (RFC 3709) ---
+
+type Asn = asn1js.AsnType;
+const children = (node: Asn | undefined): Asn[] =>
+  ((node as { valueBlock?: { value?: unknown } } | undefined)?.valueBlock?.value as
+    | Asn[]
+    | undefined) ?? [];
+const contextTag = (node: Asn | undefined, number: number) =>
+  node !== undefined && node.idBlock.tagClass === 3 && node.idBlock.tagNumber === number;
+const isUniversal = (node: Asn | undefined, number: number) =>
+  node !== undefined && node.idBlock.tagClass === 1 && node.idBlock.tagNumber === number;
+const ia5 = (node: Asn | undefined): string | null =>
+  isUniversal(node, 22) ? ((node as asn1js.IA5String).valueBlock.value ?? null) : null;
+
+interface Logotype {
+  uri: string;
+  hashes: { algorithm: string; value: Uint8Array }[];
+}
+
+/**
+ * `subjectLogo [2] EXPLICIT LogotypeInfo`, `direct [0] IMPLICIT LogotypeData`, its
+ * `image SEQUENCE OF LogotypeImage`, and the first image of type `image/svg+xml`:
+ * `LogotypeDetails ::= SEQUENCE { mediaType IA5String, logotypeHash SEQUENCE OF
+ * HashAlgAndValue, logotypeURI SEQUENCE OF IA5String }`.
+ */
+export function subjectLogotype(extensionValue: Uint8Array): Logotype | null {
+  const parsed = asn1js.fromBER(extensionValue);
+  if (parsed.offset === -1) return null;
+  const subject = children(parsed.result).find((node) => contextTag(node, 2));
+  const direct = children(subject).find((node) => contextTag(node, 0));
+  const images = children(direct).find((node) => isUniversal(node, 16));
+  for (const image of children(images)) {
+    const details = children(image)[0];
+    const [mediaType, hashList, uriList] = children(details);
+    if (ia5(mediaType) !== "image/svg+xml") continue;
+    const hashes = children(hashList).flatMap((pair) => {
+      const [algorithm, value] = children(pair);
+      const id = children(algorithm)[0];
+      if (!isUniversal(id, 6) || !isUniversal(value, 4)) return [];
+      return [
+        {
+          algorithm: (id as asn1js.ObjectIdentifier).valueBlock.toString(),
+          value: (value as asn1js.OctetString).valueBlock.valueHexView,
+        },
+      ];
+    });
+    const uri = children(uriList)
+      .map(ia5)
+      .find((value) => value !== null);
+    if (uri) return { uri, hashes };
+  }
+  return null;
+}
+
+/** Gunzip at most `maxBytes`; null when the output would be larger or the data is bad. */
+export async function gunzipCapped(
+  bytes: Uint8Array,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- One bounded stream, read in order.
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > maxBytes) return null;
+      chunks.push(chunk.value);
+    }
+  } catch {
+    return null;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+const DATA_SVG = /^data:image\/svg\+xml(?:;[a-z-]+=[^;,]*)*;base64,([A-Za-z0-9+/=\s]+)$/i;
+
+/** The decompressed logo, its hashes (SHA-1 or SHA-256) all checked; null otherwise. */
+async function logotypeSvg(certificate: pkijs.Certificate): Promise<Uint8Array | null> {
+  const item = extension(certificate, OID.logotype);
+  const logotype = item && subjectLogotype(item.extnValue.valueBlock.valueHexView);
+  const match = logotype && DATA_SVG.exec(logotype.uri);
+  if (!logotype || !match) return null;
+  let raw: Uint8Array;
+  try {
+    raw = Uint8Array.from(atob(match[1]!.replace(/\s+/g, "")), (character) =>
+      character.charCodeAt(0),
+    );
+  } catch {
+    return null;
+  }
+  const svg =
+    raw[0] === 0x1f && raw[1] === 0x8b
+      ? await gunzipCapped(raw, BIMI_SVG_MAX_BYTES)
+      : raw.byteLength <= BIMI_SVG_MAX_BYTES
+        ? raw
+        : null;
+  if (!svg) return null;
+  const supported = logotype.hashes.filter(
+    (hash) => hash.algorithm === OID.sha1 || hash.algorithm === OID.sha256,
+  );
+  if (supported.length === 0) return null;
+  for (const hash of supported) {
+    // oxlint-disable-next-line no-await-in-loop -- One or two hashes.
+    const digest = await crypto.subtle.digest(
+      hash.algorithm === OID.sha1 ? "SHA-1" : "SHA-256",
+      svg,
+    );
+    if (hex(digest) !== hex(hash.value)) return null;
+  }
+  return svg;
+}
+
+/**
+ * Checks a mark certificate PEM against the domains it may name (the From domain, the
+ * record's domain and the organizational domain) at `now`. Revocation is checked apart,
+ * by {@link checkRevocation}. `roots` defaults to the pinned {@link BIMI_ROOTS}; tests give
+ * their own.
+ */
+export async function checkMarkCertificate(
+  pem: string,
+  domains: string[],
+  now: Date,
+  roots: readonly Pick<BimiRoot, "name" | "pem">[] = BIMI_ROOTS,
+): Promise<CertificateResult> {
+  try {
+    if (textEncoder.encode(pem).byteLength > BIMI_PEM_MAX_BYTES)
+      throw new Refused("certificate_unreadable");
+    const blocks = pemBlocks(pem);
+    if (blocks.length === 0 || blocks.length > MAX_PEM_CERTIFICATES)
+      throw new Refused("certificate_unreadable");
+    const certificates = blocks.map(parseCertificate);
+    const { path, root } = await buildPath(certificates, trustedRoots(roots));
+    checkPath(path, root.certificate, now);
+    const leaf = path[0]!;
+    const markType = attribute(leaf.subject, OID.markType);
+    const pilot = extension(leaf, OID.cmcPilot) !== undefined;
+    let kind: "vmc" | "cmc";
+    if (markType && VMC_MARKS.has(markType) && !pilot) kind = "vmc";
+    else if (markType && CMC_MARKS.has(markType)) kind = "cmc";
+    else throw new Refused("certificate_mark_type");
+    const names = dnsNames(leaf);
+    if (!coversDomain(names, domains)) throw new Refused("certificate_domain");
+    if (!extension(leaf, OID.sct)) throw new Refused("certificate_not_logged");
+    const svg = await logotypeSvg(leaf);
+    if (!svg) throw new Refused("certificate_logo");
+    const issuer = path[1] ?? root.certificate;
+    return {
+      ok: true,
+      certificate: {
+        svg,
+        path: [...path, root.certificate],
+        summary: {
+          kind,
+          markType: markType!,
+          holder: attribute(leaf.subject, OID.organization),
+          country: attribute(leaf.subject, OID.country),
+          trademarkOffice: attribute(leaf.subject, OID.trademarkOffice),
+          trademarkCountry: attribute(leaf.subject, OID.trademarkCountry),
+          trademarkNumber: attribute(leaf.subject, OID.trademarkNumber),
+          priorUseEvidence: attribute(leaf.subject, OID.priorUseEvidence),
+          issuer: attribute(issuer.subject, OID.commonName) ?? root.name,
+          root: root.name,
+          notBefore: leaf.notBefore.value.toISOString(),
+          notAfter: leaf.notAfter.value.toISOString(),
+          domains: names.slice(0, MAX_DOMAINS_KEPT),
+          serial: hex(leaf.serialNumber.valueBlock.valueHexView),
+        },
+      },
+    };
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, reason: error.reason };
+    return { ok: false, reason: "certificate_unreadable" };
+  }
+}
+
+// --- Revocation ---
+
+/** The `http(s)` CRL addresses of a certificate's distribution points. */
+export function crlAddresses(certificate: pkijs.Certificate): string[] {
+  const points = (
+    extension(certificate, OID.crlDistributionPoints)?.parsedValue as
+      | pkijs.CRLDistributionPoints
+      | undefined
+  )?.distributionPoints;
+  const out: string[] = [];
+  for (const point of points ?? []) {
+    const names = Array.isArray(point.distributionPoint) ? point.distributionPoint : [];
+    for (const name of names)
+      if (name.type === 6 && typeof name.value === "string" && /^https?:\/\//i.test(name.value))
+        out.push(name.value);
+  }
+  return out.slice(0, 4);
+}
+
+/** A CRL as fumi keeps it once its signature was checked against its issuer. */
+export interface CheckedCrl {
+  /** The SHA-256 of the issuer certificate that signed it. */
+  issuer: string;
+  /** Revoked serial numbers, in hex. */
+  serials: string[];
+  thisUpdate: string;
+  nextUpdate: string;
+}
+
+/** Reads and checks a CRL (DER or PEM) signed by `issuer`; null when it does not check. */
+export async function readCrl(
+  bytes: Uint8Array,
+  issuer: pkijs.Certificate,
+): Promise<CheckedCrl | null> {
+  try {
+    const text = new TextDecoder().decode(bytes.subarray(0, 64));
+    const der = text.includes("-----BEGIN X509 CRL-----")
+      ? pemBlocks(new TextDecoder().decode(bytes), "X509 CRL")[0]
+      : bytes;
+    if (!der) return null;
+    const crl = pkijs.CertificateRevocationList.fromBER(der);
+    if (!crl.issuer.isEqual(issuer.subject)) return null;
+    if (!(await crl.verify({ issuerCertificate: issuer }))) return null;
+    if (!crl.nextUpdate) return null;
+    return {
+      issuer: await certificateSha256(issuer),
+      serials: (crl.revokedCertificates ?? []).map((entry) =>
+        hex(entry.userCertificate.valueBlock.valueHexView),
+      ),
+      thisUpdate: crl.thisUpdate.value.toISOString(),
+      nextUpdate: crl.nextUpdate.value.toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type Revocation = "good" | "revoked" | "unchecked";
+
+/**
+ * The leaf and each CA below the root against their issuers' CRLs. `crl` returns a
+ * checked CRL of the address for that issuer, or null when none could be had; a CRL past
+ * its `nextUpdate` counts as none. "unchecked" when any certificate could not be checked.
+ */
+export async function checkRevocation(
+  path: pkijs.Certificate[],
+  now: Date,
+  crl: (address: string, issuer: pkijs.Certificate) => Promise<CheckedCrl | null>,
+): Promise<{ revocation: Revocation; checkedAt: string | null }> {
+  let unchecked = false;
+  let oldest: string | null = null;
+  for (let index = 0; index < path.length - 1; index++) {
+    const certificate = path[index]!;
+    const issuer = path[index + 1]!;
+    const serial = hex(certificate.serialNumber.valueBlock.valueHexView);
+    let checked: CheckedCrl | null = null;
+    for (const address of crlAddresses(certificate)) {
+      // oxlint-disable-next-line no-await-in-loop -- Tried in order until one answers.
+      const found = await crl(address, issuer);
+      if (found && new Date(found.nextUpdate) > now) {
+        checked = found;
+        break;
+      }
+    }
+    if (!checked) {
+      unchecked = true;
+      continue;
+    }
+    if (checked.serials.includes(serial))
+      return { revocation: "revoked", checkedAt: checked.thisUpdate };
+    if (oldest === null || checked.thisUpdate < oldest) oldest = checked.thisUpdate;
+  }
+  return unchecked
+    ? { revocation: "unchecked", checkedAt: null }
+    : { revocation: "good", checkedAt: oldest };
+}

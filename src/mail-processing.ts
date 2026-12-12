@@ -17,11 +17,18 @@ import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
+import { checkMailBimi } from "./bimi.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import type { ProcessingParams } from "./processing-jobs.ts";
 
 const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },
+  timeout: "1 minute",
+};
+// The BIMI check (ADR 0018) records a temporary failure itself and the scheduled pass
+// retries it, so the step retries only briefly.
+const bimiRetry: WorkflowStepConfig = {
+  retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
 };
 // The preview step runs before a code push, so it retries briefly; the scheduled fill
@@ -191,6 +198,17 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       );
     } catch {
       console.error(JSON.stringify({ event: "content_search_index", status: "deferred" }));
+    }
+    // The sender's BIMI logo (ADR 0018), last: nothing above waits on its DNS lookups and
+    // fetches. A failure is retried by Cron.
+    try {
+      await step.do("check-bimi-v1", bimiRetry, () =>
+        redacted(async () => {
+          await checkMailBimi(this.env, params.rawKey);
+        }),
+      );
+    } catch {
+      console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
     }
     return extracted;
   }

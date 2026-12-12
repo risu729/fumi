@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkBimiUrl,
   checkLinkUrl,
   compactPathAndQuery,
   isBlockedHostname,
@@ -231,5 +232,26 @@ describe("destination rule", () => {
     expect(isBlockedHostname("localhost..")).toBe(true);
     expect(isBlockedHostname("...")).toBe(true);
     expect(isBlockedHostname("...files.example.com")).toBe(true);
+  });
+});
+
+describe("BIMI fetch policy", () => {
+  it("allows a CA's path with action words, https only unless allowed", () => {
+    const crl = "http://crl3.digicert.com/DigiCertVerifiedMarkRSA4096SHA2562021CA1.crl";
+    expect(checkBimiUrl(crl)).toEqual({ ok: false, outcome: "blocked_destination" });
+    expect(checkBimiUrl(crl, { allowHttp: true }).ok).toBe(true);
+    expect(checkBimiUrl("https://example.com/verify/confirm/vmc.pem").ok).toBe(true);
+  });
+
+  it("refuses private destinations, ports and user names", () => {
+    for (const url of [
+      "https://127.0.0.1/vmc.pem",
+      "https://localhost/vmc.pem",
+      "https://example.com:8443/vmc.pem",
+      "https://user@example.com/vmc.pem",
+      "ftp://example.com/vmc.pem",
+      "not a url",
+    ])
+      expect(checkBimiUrl(url)).toEqual({ ok: false, outcome: "blocked_destination" });
   });
 });

@@ -1,8 +1,9 @@
 // The authentication results Cloudflare's MX recorded when it received a live mail
 // (docs/web-client.md, "Authentication"): DKIM, SPF, DMARC and ARC as its own
 // `Authentication-Results` field says, read from the archived original. The owner chose
-// Cloudflare's verdict over a check of fumi's own (2026-12-11 15:19 UTC). It is shown,
-// never trusted: no decision of fumi reads it.
+// Cloudflare's verdict over a check of fumi's own (2026-12-11 15:19 UTC). It is shown;
+// no routing or owner decision reads it. The BIMI check (src/bimi.ts, ADR 0018) reads it
+// to decide whether a sender's logo shows.
 
 import { objectPrefix } from "./object-prefix.ts";
 

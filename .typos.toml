@@ -1,3 +1,7 @@
+[default]
+# Base64 lines of PEM certificates (the pinned BIMI roots in src/bimi-roots.ts).
+extend-ignore-re = ["(?m)^[A-Za-z0-9+/]{40,}={0,2}`?,?$"]
+
 [default.extend-words]
 fumi = "fumi"
 pateat = "pateat"
