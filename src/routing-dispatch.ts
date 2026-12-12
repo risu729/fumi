@@ -669,7 +669,7 @@ async function observe(
     return "paused";
   }
   if (staleAgainst(config, current)) return "stale";
-  if (a.revision > current.revision || !a.enabled) {
+  if (a.revision > current.revision) {
     // Both control statements carry the same fence: a Worker that lost a race to
     // another activation must not close acceptance on the revision now active.
     const replaceable = "revision<? AND (generation<? OR (generation=? AND destination_sha256=?))";

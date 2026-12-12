@@ -333,7 +333,7 @@ change is a new rule set whose principal and time are kept.
 
 | Code | Meaning |
 | --- | --- |
-| `invalid_arguments` | The input does not match the tool schema |
+| `invalid_arguments` | The input does not match the tool schema, or `notify_received_after` is not a real date |
 | `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset; `category` or `urgent` on a rule that is not `review` |
 | `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 32 rules already |
 | `rule_set_not_found`, `configuration_unchanged` | Unknown `to_rule_set_id`; a rollback or settings change with no effect |
@@ -347,9 +347,11 @@ changes as changed now (and one it brings back as added now).
 
 A committed change logs `event: "routing_rule_set_change"`, `operation`, `principal_id`,
 `rule_set_id`, `previous_rule_set_id` and `dispatch`; rule IDs, expressions and
-addresses are never logged. When the insert fails, the tool reads the newest set again:
-if its own set is there (the error came after the commit) it carries on; otherwise it
-reports `configuration_conflict` (another set is newest), `dispatch_uncertain`, or
+addresses are never logged. When the insert fails, the tool reads the set at the ID it
+tried to write. If that set is its own, with the same author, time, operation and
+content (the error came after the commit), it carries on. Otherwise it reports
+`configuration_conflict` (another change took that ID or is newest),
+`dispatch_uncertain` (not for a change that only turns dispatch off), or
 `configuration_unavailable`, after which `list_routing_rules` shows whether the change
 committed.
 

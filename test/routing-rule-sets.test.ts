@@ -12,6 +12,7 @@ import { DISPATCH_CONFIG_KEY, loadDispatchConfiguration } from "../src/routing-d
 import {
   activateRoutingDispatch,
   drainRoutingDispatch,
+  observeRoutingDispatch,
   repairRoutingDispatch,
 } from "../src/routing-dispatch.ts";
 import { compileShadowRouter, routingLabelSchema } from "../src/routing.ts";
@@ -108,6 +109,32 @@ function outbox(state: string) {
 }
 const call = (name: WriteTool, input: unknown, principal = operator) =>
   dispatchMailTool(name, input, env as never, principal, BASE);
+/** MAIL_CATALOG whose sessions pass each batch, numbered from 1, through `batch` and
+ * each statement's SQL through `sql`. */
+function catalogWith(hooks: {
+  batch?: (run: () => Promise<unknown>, n: number) => Promise<unknown>;
+  sql?: (query: string) => string;
+}) {
+  let batches = 0;
+  const wrap = (database: D1Database | D1DatabaseSession) =>
+    new Proxy(database, {
+      get(inner, key) {
+        const member = Reflect.get(inner, key, inner) as unknown;
+        if (key === "prepare" && hooks.sql)
+          return (query: string) => inner.prepare(hooks.sql!(query));
+        if (key === "batch" && hooks.batch)
+          return async (statements: D1PreparedStatement[]) => {
+            batches += 1;
+            return hooks.batch!(() => inner.batch(statements), batches);
+          };
+        if (key === "withSession")
+          return (constraint?: string) =>
+            wrap((inner as D1Database).withSession(constraint as never));
+        return typeof member === "function" ? member.bind(inner) : member;
+      },
+    });
+  return wrap(env.MAIL_CATALOG) as D1Database;
+}
 async function rejected(promise: Promise<unknown>) {
   try {
     await promise;
@@ -410,11 +437,11 @@ describe("live rule set changes", () => {
     expect(disabled.artifact.enabled).toBe(false);
     await call("update_routing_settings", { expected_rule_set_id: 4, enabled: true });
     expect(await control()).toMatchObject({ revision: 5, accepting: 1 });
-    // A pass holding rule set 4 observes late: the fenced disable leaves set 5 open.
-    await env.MAIL_CATALOG.withSession("first-primary")
-      .prepare("UPDATE routing_dispatch_control SET accepting=0 WHERE id=1 AND revision<=?")
-      .bind(disabled.artifact.revision)
-      .run();
+    // A pass that loaded rule set 4 observes late: the fenced disable leaves set 5 open.
+    const late = catalogWith({
+      sql: (query) => query.replaceAll("(SELECT max(id) FROM routing_rule_sets)", "4"),
+    });
+    expect(await observeRoutingDispatch({ ...env, MAIL_CATALOG: late }, {})).toBe("disabled");
     expect(await control()).toMatchObject({ revision: 5, accepting: 1 });
     expect((await repairRoutingDispatch(env, {})).status).not.toBe("draining");
   });
@@ -532,28 +559,11 @@ describe("live rule set changes", () => {
 
   it("refuses a row that turns uncertain between the check and the insert", async () => {
     await seed();
-    let batches = 0;
-    const catalog = new Proxy(env.MAIL_CATALOG, {
-      get(target, property) {
-        const value = Reflect.get(target, property, target) as unknown;
-        if (property !== "withSession")
-          return typeof value === "function" ? value.bind(target) : value;
-        return (constraint?: string) => {
-          const session = target.withSession(constraint as never);
-          return new Proxy(session, {
-            get(inner, key) {
-              const member = Reflect.get(inner, key, inner) as unknown;
-              if (key !== "batch")
-                return typeof member === "function" ? member.bind(inner) : member;
-              return async (statements: D1PreparedStatement[]) => {
-                // The first batch reads the rule set; the second is the insert.
-                batches += 1;
-                if (batches === 2) await outbox("uncertain");
-                return inner.batch(statements);
-              };
-            },
-          });
-        };
+    // The first batch reads the rule set; the second is the insert.
+    const catalog = catalogWith({
+      batch: async (run, n) => {
+        if (n === 2) await outbox("uncertain");
+        return run();
       },
     });
     expect(
@@ -897,6 +907,96 @@ describe("live rule set change concurrency", () => {
     });
     expect(await ruleIds()).toHaveLength(3);
     expect(await setCount()).toBe(2);
+  });
+
+  it("reports a conflict for a same-millisecond change by the same principal", async () => {
+    await seed();
+    const now = Date.now();
+    const results = await Promise.allSettled([
+      changeRuleSet(
+        env,
+        operator,
+        { operation: "settings", expectedRuleSetId: 3, fallback: "review" } as never,
+        now,
+      ),
+      changeRuleSet(
+        env,
+        operator,
+        { operation: "settings", expectedRuleSetId: 3, enabled: false } as never,
+        now,
+      ),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({
+      reason: { code: "configuration_conflict" },
+    });
+    const stored = (await readRuleSet(env.MAIL_CATALOG))!;
+    const won = results.find((result) => result.status === "fulfilled")!.value as {
+      configuration_sha256: string;
+    };
+    expect(won.configuration_sha256).toBe(
+      (await listRoutingRules(env)).active.configuration_sha256,
+    );
+    expect(stored.id).toBe(4);
+  });
+
+  it("returns success when the insert committed and the batch then threw", async () => {
+    await seed();
+    const catalog = catalogWith({
+      batch: async (run, n) => {
+        const result = await run();
+        if (n === 2) throw new Error("synthetic lost response");
+        return result;
+      },
+    });
+    const result = await changeRuleSet({ ...env, MAIL_CATALOG: catalog }, operator, {
+      operation: "propose",
+      expectedRuleSetId: 3,
+      rule: secretRule as never,
+    });
+    expect(result).toMatchObject({ rule_set_id: 4, previous_rule_set_id: 3 });
+    expect(await setCount()).toBe(2);
+  });
+
+  it("reports storage unavailable when the insert fails without a conflict", async () => {
+    await seed();
+    const catalog = catalogWith({
+      batch: async (run, n) => {
+        if (n === 2) throw new Error("synthetic storage failure");
+        return run();
+      },
+    });
+    expect(
+      await rejected(
+        changeRuleSet({ ...env, MAIL_CATALOG: catalog }, operator, {
+          operation: "propose",
+          expectedRuleSetId: 3,
+          rule: secretRule as never,
+        }),
+      ),
+    ).toMatchObject({ code: "configuration_unavailable" });
+    expect(await setCount()).toBe(1);
+  });
+
+  it("reports storage unavailable, not uncertain, when a disable fails to store", async () => {
+    await seed();
+    await outbox("uncertain");
+    const catalog = catalogWith({
+      batch: async (run, n) => {
+        if (n === 2) throw new Error("synthetic storage failure");
+        return run();
+      },
+    });
+    expect(
+      await rejected(
+        changeRuleSet({ ...env, MAIL_CATALOG: catalog }, operator, {
+          operation: "settings",
+          expectedRuleSetId: 3,
+          enabled: false,
+        } as never),
+      ),
+    ).toMatchObject({ code: "configuration_unavailable" });
+    expect(await setCount()).toBe(1);
   });
 });
 

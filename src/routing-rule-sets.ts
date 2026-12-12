@@ -166,29 +166,23 @@ async function buildRuleSet(
   }
 }
 
-/** Tell why the insert failed. Returns when it committed after all (an error after the
- * commit); otherwise throws the matching code. */
+/** After a failed insert: returns when this call's own set is stored (the batch
+ * committed and then threw), otherwise throws the matching code. A set counts as this
+ * call's only when its whole content matches, so a concurrent change by the same
+ * principal in the same millisecond is still reported as a conflict. */
 async function failedInsert(
   database: D1Database,
   current: StoredRuleSet,
   next: StoredRuleSet,
-  principal: MailPrincipal,
-  now: number,
+  disableOnly: boolean,
 ) {
-  let row, uncertain;
+  let written, newest, uncertain;
   try {
+    written = await readRuleSet(database, next.id);
     const db = database.withSession("first-primary");
-    row = await db
-      .prepare(
-        "SELECT id,created_by,created_at,operation,rule_id FROM routing_rule_sets WHERE id=(SELECT max(id) FROM routing_rule_sets)",
-      )
-      .first<{
-        id: number;
-        created_by: string;
-        created_at: number;
-        operation: string;
-        rule_id: string | null;
-      }>();
+    newest = await db
+      .prepare("SELECT max(id) AS id FROM routing_rule_sets")
+      .first<{ id: number | null }>();
     uncertain = await db
       .prepare("SELECT count(*) AS n FROM routing_dispatch_outbox WHERE state='uncertain'")
       .first<{ n: number }>();
@@ -196,16 +190,18 @@ async function failedInsert(
     throw new RuleChangeError("configuration_unavailable");
   }
   if (
-    row?.id === next.id &&
-    row.created_by === principal.id &&
-    row.created_at === now &&
-    row.operation === next.operation &&
-    row.rule_id === next.ruleId
+    written &&
+    written.createdBy === next.createdBy &&
+    written.createdAt === next.createdAt &&
+    written.operation === next.operation &&
+    written.ruleId === next.ruleId &&
+    written.rolledBackTo === next.rolledBackTo &&
+    artifactJson(written) === artifactJson(next)
   )
     return;
-  if (row?.id !== current.id)
+  if (written || newest?.id !== current.id)
     throw new RuleChangeError("configuration_conflict", "expected_rule_set_id");
-  if ((uncertain?.n ?? 0) > 0) throw new RuleChangeError("dispatch_uncertain");
+  if (!disableOnly && (uncertain?.n ?? 0) > 0) throw new RuleChangeError("dispatch_uncertain");
   throw new RuleChangeError("configuration_unavailable");
 }
 
@@ -266,7 +262,7 @@ export async function changeRuleSet(
   try {
     await db.batch(ruleSetStatements(db, next, current.id, fence));
   } catch {
-    await failedInsert(env.MAIL_CATALOG, current, next, principal, now);
+    await failedInsert(env.MAIL_CATALOG, current, next, disableOnly);
   }
   let dispatch: Awaited<ReturnType<typeof observeRoutingDispatch>> | "unknown";
   try {
