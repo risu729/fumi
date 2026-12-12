@@ -400,11 +400,16 @@ describe("re-extraction (docs/processing-workflows.md#operator-re-extraction)", 
   });
 
   it("refuses a job that is not complete, and a retry of a complete one", async () => {
-    for (const state of ["failed", "pending", "running"] as const) {
+    const refused = async (state: "failed" | "pending" | "running") => {
       await env.MAIL_CATALOG.exec("DELETE FROM processing_jobs; DELETE FROM archive_sources;");
       await seed(state);
       expect((await handleProcessingRetry(reextract(), env, operator)).status, state).toBe(409);
-    }
+    };
+    // One state after another: each replaces the same rows.
+    await (["failed", "pending", "running"] as const).reduce(
+      (previous, state) => previous.then(() => refused(state)),
+      Promise.resolve(),
+    );
     await env.MAIL_CATALOG.exec("DELETE FROM processing_jobs; DELETE FROM archive_sources;");
     await completeMail();
     expect((await handleProcessingRetry(post(), env, operator)).status).toBe(409);
@@ -439,7 +444,7 @@ describe("re-extraction (docs/processing-workflows.md#operator-re-extraction)", 
     expect((await handleProcessingRetry(reextract(), env, operator)).status).toBe(409);
     // An offer or notification that is not settled yet.
     await routing("complete", 0);
-    for (const state of ["ready", "sending", "retry", "uncertain"]) {
+    const unsettled = async (state: string) => {
       await env.MAIL_CATALOG.exec("DELETE FROM routing_dispatch_outbox");
       await env.MAIL_CATALOG.prepare(
         `INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,grant_fields_json,state,created_at,updated_at)
@@ -448,7 +453,12 @@ describe("re-extraction (docs/processing-workflows.md#operator-re-extraction)", 
         .bind(crypto.randomUUID(), rawKey, sha256, sha256, state)
         .run();
       expect((await handleProcessingRetry(reextract(), env, operator)).status, state).toBe(409);
-    }
+    };
+    // One state after another: each replaces the same row.
+    await ["ready", "sending", "retry", "uncertain"].reduce(
+      (previous, state) => previous.then(() => unsettled(state)),
+      Promise.resolve(),
+    );
     expect(await job()).toMatchObject({ state: "complete", attempt: 0 });
     // Settled, it may start.
     await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_outbox SET state='accepted'");
