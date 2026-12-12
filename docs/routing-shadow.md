@@ -195,7 +195,7 @@ model or webhook.
 
 | Tool | Returns |
 | --- | --- |
-| `list_routing_rules` | Candidate and active rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`, `label`; each configuration's SHA-256 and R2 upload time; the active revision, generation, `enabled` and `activated` |
+| `list_routing_rules` | Candidate and active rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`, `label`; each configuration's SHA-256 and its time (the candidate's R2 upload, the active D1 rule set's `created_at`); the active revision, generation, `enabled` and `activated` |
 | `routing_rule_usage` | Per-rule match count, first and last matched receipt time, sample `mail_` IDs and unmatched rules over a window; plugin candidates, classifier outcomes by category and dispatch states |
 | `explain_routing` | For one `mail_` ID: the deciding rule, plugin or classifier outcome with the configuration SHA-256 or dispatch revision, and the stored decision rows behind it |
 

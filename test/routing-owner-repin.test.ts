@@ -268,7 +268,7 @@ describe("owner manifest re-pin", () => {
     expect(await repinOwnerManifests(run)).toMatchObject({ status: "held", hold: "conflict" });
     const set = (await readRuleSet(env.MAIL_CATALOG))!;
     expect(set).toMatchObject({ id: 6, operation: "settings" });
-    expect(set.owners).toHaveLength(1);
+    expect(set.owners.map((entry) => entry.manifestJson)).toEqual([PINNED]);
     // The failed batch left no child rows of id 5 behind.
     for (const table of ["routing_rule_sets", "routing_rules", "routing_owners"])
       expect(
@@ -282,7 +282,9 @@ describe("owner manifest re-pin", () => {
     await repairRoutingDispatch(env, {}, undefined, true);
     expect((await routingDispatchStatus(env.MAIL_CATALOG)).control?.revision).toBe(6);
     expect(await repinOwnerManifests(run)).toMatchObject({ status: "pinned" });
-    expect((await readRuleSet(env.MAIL_CATALOG))!).toMatchObject({ id: 7, operation: "manifest" });
+    const pinned = (await readRuleSet(env.MAIL_CATALOG))!;
+    expect(pinned).toMatchObject({ id: 7, operation: "manifest" });
+    expect(pinned.owners[0]?.manifestJson).toBe(NEXT);
   });
 
   it("reads a named owner through the binding its adoption names", async () => {
