@@ -14,7 +14,7 @@
     "@zip.js/zip.js": "2.27.0",
     "asn1js": "4.1.0",
     "entities": "9.0.0",
-    "hono": "5.0.2",
+    "hono": "5.0.3",
     "jose": "6.3.1",
     "lucide-react": "1.91.0",
     "pdfjs-dist": "6.5.438",
