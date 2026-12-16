@@ -57,11 +57,12 @@ which the shared Renovate preset updates right after a release. Renovate
 follows the shared configuration, groups Cloudflare runtime/build/test dependencies and
 TypeScript dependencies. It followed the Vite plugin's beta tag until `cf` 1.0.0, which
 requires the stable `@cloudflare/vite-plugin` 2.x (2026-12-09).
-The tool lock covers Linux and Windows. mise installs its npm tools (Oxlint, Oxfmt)
-with its embedded aube, its default: their dependency graphs are locked under
-`.mise/locks/`, and each install must show npm provenance from the repository
-`mise.lock` records for it. LF line endings (`.gitattributes`), private
-mail exclusions and generated Cloudflare type exclusions are retained. There is no
+
+The tool lock covers Linux and Windows. mise installs Oxfmt as a standalone binary
+via Aqua. It installs Oxlint via its embedded aube: its dependency graph is locked
+under `.mise/locks/`, and each install must show npm provenance from the repository
+`mise.lock` records for it. LF line endings (`.gitattributes`), private mail exclusions
+and generated Cloudflare type exclusions are retained. There is no
 `.editorconfig`; formatting follows each tool's default
 ([hk-config ADR 0002](https://github.com/risu729/hk-config/blob/main/docs/adr/0002-no-editorconfig.md)).
 
