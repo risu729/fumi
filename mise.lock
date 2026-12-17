@@ -37,20 +37,20 @@ url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.83.0/oxfmt-
 url_api = "https://api.github.com/repos/oxc-project/oxc/releases/assets/879562271"
 
 [[tools.betterleaks]]
-version = "v1.10.1"
+version = "v2.0.3"
 backend = "aqua:betterleaks/betterleaks"
-specifiers = ["v1.10.1"]
+specifiers = ["v2.0.3"]
 
 [tools.betterleaks."platforms.linux-x64"]
-checksum = "sha256:c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e"
-url = "https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/740237681"
+checksum = "sha256:08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac"
+url = "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/891866116"
 provenance = "cosign"
 
 [tools.betterleaks."platforms.windows-x64"]
-checksum = "sha256:53d4b37635a999992fb8e1d79f8215279315cbb3b4139314289b69407e79143d"
-url = "https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_windows_x64.zip"
-url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/740237680"
+checksum = "sha256:16a54819cfa171e42f71ff2814ae88c4bd6d29761b53d2c62b0d0b50f059b2f6"
+url = "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_windows_x64.zip"
+url_api = "https://api.github.com/repos/betterleaks/betterleaks/releases/assets/891866120"
 provenance = "cosign"
 
 [[tools.bun]]
