@@ -468,8 +468,12 @@ describe("web client", () => {
     // all of the list.
     expect((await send("/?show=not-notified", { as: "reader" })).response.status).toBe(307);
     expect((await send("/?show=synthetic", { as: "reader" })).text).not.toContain(chip);
-    for (const name of ["constructor", "toString", "__proto__"])
-      expect((await send(`/?show=${name}`, { as: "reader" })).response.status).toBe(200);
+    const inherited = await Promise.all(
+      ["constructor", "toString", "__proto__"].map((name) =>
+        send(`/?show=${name}`, { as: "reader" }),
+      ),
+    );
+    expect(inherited.map((each) => each.response.status)).toEqual([200, 200, 200]);
 
     // A position this list did not give out, and a sign-in that cannot read mail.
     const gone = await send("/?before=synthetic", { as: "reader" });

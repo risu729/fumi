@@ -90,7 +90,6 @@ export const Route = createFileRoute("/")({
     // The router hands on the raw value beside the validated one, so it is checked again.
     const show: unknown = search.show;
     if (typeof show === "string" && Object.hasOwn(LEGACY_SHOW, show))
-      // oxlint-disable-next-line only-throw-error -- The router's own redirect is thrown.
       throw redirect({
         to: "/",
         search: here(LEGACY_SHOW[show] ?? "", kindOf(search)),

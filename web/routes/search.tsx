@@ -12,7 +12,6 @@ export const Route = createFileRoute("/search")({
     // The router hands on the raw value beside the validated one, so it is checked again.
     const q: unknown = search.q;
     const query = typeof q === "string" ? q.trim() : "";
-    // oxlint-disable-next-line only-throw-error -- The router's own redirect is thrown.
     throw redirect({ to: "/", search: query === "" ? {} : { q: query } });
   },
 });
