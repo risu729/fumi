@@ -8,8 +8,8 @@ is implemented. The order of the remaining work is in the
 
 ## Status
 
-Implemented: the build, the [mail list](#mail-list) at `/`, [search](#search) at
-`/search`, the [sent list](#sent) at `/sent` with a page for each mail sent through fumi
+Implemented: the build, the [mail list](#mail-list) and [search](#search) on one screen
+at `/`, the [sent list](#sent) at `/sent` with a page for each mail sent through fumi
 at `/sent/<id>`, [SMS](#sms) among the list's rows with a page for each at
 `/sms/<id>`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a
 frame that runs no scripts (its remote images loaded through fumi, and the images
@@ -98,7 +98,42 @@ adds `X-Requested-With` to the browser's calls.
 `/` lists live mail (`email_routing` originals), newest first, 50 rows a page
 (`src/web-mail.ts`, `web/routes/index.tsx`). One row per original, so two deliveries of
 one message to two addresses are two rows, each with its own To address and, later, its
-own dispatch outcome. Imported mail is reached by [search](#search).
+own dispatch outcome. Imported mail is reached by [search](#search), on the same
+screen ([one screen](#one-screen)).
+
+### One screen
+
+The list and the search are one screen at `/`, as the owner asked on 2026-12-18 at
+15:24 UTC ("検索画面が二種類？あってぐちゃぐちゃなのも直した？"), with the design of
+`fumi-design/web-client/unified-search-proposal.md` (v2, reviewed). Before, the search
+was `/search` with a back arrow, its own filters (Status, Outcome, Spam) and "More
+results" links, and the list had its own (`?show=not-notified`, `?show=todo`); a filter
+picked on the list moved to the search without a word.
+
+- **The address says what is shown.** `?q=` holds the query, the same text the MCP
+  search tools take, and `?type=mail` or `?type=sms` the kind. The box shows the query's
+  words and the chips its filters ([filters](#filters)); every filter is offered
+  whatever is shown.
+- **Who reads it.** With nothing in `q`, or only Status (`is:new`, `is:kept`, `is:todo`,
+  `is:done`), Outcome (`outcome:<result>`, `-outcome:<result>`) and Spam (`is:spam`),
+  the list reads it itself (`listReads` in `web/search-query.ts`, `listFilterSql` in
+  `src/mail-read.ts`): live mail and SMS, newest first, both ways, kept up to date, with
+  the clauses the search tools use for those operators, so `/?q=is:done` lists what
+  `search_emails` with `is:done` finds (copies included). Anything else (words, From,
+  To, Date, Files, `-is:spam`, `subject:`, `in:`) is the [search](#search): live and
+  imported mail, no SMS, a line above the rows says "Mail only". With SMS alone, the
+  search's filters are not offered, and an address that has them says "SMS are found by
+  Status, Outcome and Spam alone." with a link to search mail.
+- **Results.** They scroll on downwards as the list does (the search's own position in
+  `?page=`), and a return from a mail finds the rows and the place it left. A pull or
+  "Update now" reads the first results again in their place; the search is not read
+  again by itself, as header searches read about a hundred catalog rows per row.
+- **Old addresses.** `/search?q=x` answers with a redirect to `/?q=x` (a `page` of it is
+  dropped), `/?show=todo` to `/?q=is:todo` and `/?show=not-notified` to
+  `/?q=-outcome:notified`, keeping `type`. A page opened before the change that still
+  sends `show` to the list's server function is read the same way.
+- **Top.** The app's icon is a link to the whole list ("All mail"). The box's empty
+  state under it, while it has the focus, says what it takes, every operator included.
 
 These are the rows the MCP tool `search_emails` returns for
 `archive_source: "email_routing"` with `expand_copies: true`, but the list has its own
@@ -211,8 +246,8 @@ A row, as the server function returns it:
   owner asked for scrolling both ways on 2026-12-11 at 15:07 UTC
   ("一覧は上下無限スクロールにして").
 - **Coming back.** The rows the list has read and its place stay in the browser's memory
-  while the app is open, one list (its starting position, "Not notified" and the type)
-  at a time.
+  while the app is open, one list (its query, the type and its starting position) at a
+  time.
   A return to it, by the mail page's back arrow, the browser's Back, or the Mail link,
   shows those rows at that place and brings them up to date with a fresh read. The mail
   page's back arrow goes back in the app's history when there is one, else to `/`. The
@@ -236,7 +271,7 @@ A row, as the server function returns it:
   one bordered panel on a grey ground with hairlines between them. The top of the screen
   is the app's icon (the mizuhiki knot, at the left, as the owner asked on 2026-12-11 at
   17:34 UTC: "アイコンを左上か右上に入れよう") and the search box, a `GET` form to
-  `/search`, and under it "Updated 12 s ago" with a
+  `/`, and under it "Updated 12 s ago" with a
   refresh icon that turns while a read runs; it counts in the browser ("12 s", then "4
   min", then the clock time after an hour), and the Worker writes the clock time of its
   read ("Updated 16:32"). The icon is also a 44 px button, "Update now", for a keyboard
@@ -404,18 +439,19 @@ is restated only on the next routing pass.
 
 ### Not notified
 
-`/?show=not-notified` lists the mail nobody was told about; a chip above its rows, "Not
-notified" with a cross, leads back to `/` (keeping the [type](#sms), if one is set). The
-full list shows no such chip: the owner asked for "Not notified" not to be shown by
-default (2026-12-11 16:25 UTC); the [filter sheet](#filters) chooses it. It leaves out
-the mail whose `action` lane is `accepted` or `handled` and the mail an owner lane
-`handled`: the first two rows of the table above, read by the same query (`notNotified`
-of `listLiveMail`), so no row it lists says "Notified" or "Handled by". Everything else
-stays: left, ignored, undecided, pending and failed mail, and mail without an outcome.
+`/?q=-outcome:notified` lists the mail and SMS nobody was told about; its chip,
+"Outcome: Not notified" with a cross, leads back to `/` (keeping the [type](#sms), if
+one is set). The full list shows no such chip: the owner asked for "Not notified" not to
+be shown by default (2026-12-11 16:25 UTC); the [filter sheet](#filters)'s Outcome
+chooses it. It leaves out the mail whose result is `notified` (the first row of the
+table above), read with `outcomeResultSql`, the outcome line's own reading, so no row it
+lists says "Notified". Everything else stays: handled by an owner, left, ignored,
+undecided, pending and failed mail, and mail without an outcome. The owner chose on
+2026-12-18 at 15:30 UTC that it counts mail an owner handled too (before, the list left
+it out), as fumi did not notify the owner of it.
 
-- **Address.** `show` is kept by "Older mail", "Newest mail" and the once-a-minute read.
-  Any other value of `show` lists all mail. The server function takes it as
-  `notNotified: true`; anything else is `false`.
+- **Address.** `q` is kept by "Older mail", "Newest mail" and the once-a-minute read.
+  The old `/?show=not-notified` leads here.
 - **Pages** work as on the full list: a position is a mail's time and ID, so a position
   from one list is valid in the other.
 - **Cost.** The walk of the page order skips the left-out mail, so a page reads about
@@ -427,21 +463,21 @@ stays: left, ignored, undecided, pending and failed mail, and mail without an ou
 
 ### To do
 
-`/?show=todo` lists the live mail and SMS still to do; a `new` row is bold, a `kept` or
-`done` row has a mark, and a finger swipes a row left to Done (or back to To do) and
-right to Keep; a mail or SMS page has a "Status" region with Done, Keep and Back to To
-do. [Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
-2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
+`/?q=is:todo` (Status: To do) lists the live mail and SMS still to do; a `new` row is
+bold, a `kept` or `done` row has a mark, and a finger swipes a row left to Done (or back
+to To do) and right to Keep; a mail or SMS page has a "Status" region with Done, Keep
+and Back to To do. [Mail state](mail-state.md#the-web-client) describes them, as the
+owner asked on 2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
 
 ### Filters
 
-The filters are chips under the search box and a sheet with all of them, the same on
-the list and on the search (`web/filters.tsx`), as the owner asked on 2026-12-11 at
-16:25 UTC ("フィルターと検索って被るから検索画面でもフィルター選べるように") and
-approved in design E at 17:34 UTC ("他はこれでいいよ"). A filter is one of the
-search's own operators, so a filter and a typed operator are the same thing, the
-address says what is shown, and the MCP tools take the same query
-(`web/search-query.ts`):
+The filters are chips under the search box and a sheet with all of them, the same
+whatever the [one screen](#one-screen) shows (`web/filters.tsx`), as the owner asked on
+2026-12-11 at 16:25 UTC
+("フィルターと検索って被るから検索画面でもフィルター選べるように") and approved in
+design E at 17:34 UTC ("他はこれでいいよ"). A filter is one of the search's own
+operators, so a filter and a typed operator are the same thing, the address says what is
+shown, and the MCP tools take the same query (`web/search-query.ts`):
 
 | Chip    | Sheet                                                                                                     | Operator                                  |
 | ------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
@@ -449,11 +485,12 @@ address says what is shown, and the MCP tools take the same query
 | To      | To, an address                                                                                            | `to:x`                                    |
 | Date    | Received: Any time, 7 days, 30 days, dates                                                                | `after:` and `before:` days               |
 | Files   | Has: Files                                                                                                | `has:attachment`                          |
-| Status  | Status: Any, To do, New, Kept, Done (search only)                                                         | `is:todo`, `is:new`, `is:kept`, `is:done` |
-| Outcome | Outcome: Any, Notified, Not notified, Left, Ignored, Handled by owner, Undecided, Pending, Failed (search only) | `outcome:notified`, `-outcome:notified`, `outcome:left`, … |
-| Spam    | Spam: Any, Spam, Not spam (search only)                                                                   | `is:spam`, `-is:spam`                     |
+| Status  | Status: Any, To do, New, Kept, Done                                                                       | `is:todo`, `is:new`, `is:kept`, `is:done` |
+| Outcome | Outcome: Any, Notified, Not notified, Left, Ignored, Handled by owner, Undecided, Pending, Failed          | `outcome:notified`, `-outcome:notified`, `outcome:left`, … |
+| Spam    | Spam: Any, Spam, Not spam                                                                                 | `is:spam`, `-is:spam`                     |
 
-- **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
+- **Chips.** The set chips come first, so a narrowing is seen without a sideways
+  scroll; a chip that is not set opens the sheet (Files sets itself, as it has no
   value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec 4 – Dec
   10") and a cross, and a tap takes it off; a screen reader hears "From: GitHub, take
   off". They scroll sideways when they do not fit. The
@@ -461,24 +498,19 @@ address says what is shown, and the MCP tools take the same query
   set.
 - **Sheet.** A bottom sheet on a phone and a box in the middle of a wider window, like
   the sheets the list opens from a row. "Show results" applies it; "Clear" empties it.
-  On the list it also has "Type" (below) and "Show": Any, Not notified or To do. Not
-  notified (`/?show=not-notified`) and To do (`/?show=todo`, see
-  [mail state](mail-state.md#the-web-client)) narrow the list itself and go with no
-  other filter, so the sheet hides the others while one is chosen.
-- **From the list.** The list's own filters are Not notified, To do and the type: a chip
-  or the sheet with any other filter opens the search with that query
-  (`/search?q=has:attachment`), with the box empty. While the list is narrowed to Not
-  notified, To do or SMS, its chips ("Not notified", "To do", "SMS") stand alone; with
-  Mail alone, the "Mail" chip comes before the others.
-- **On the search.** The box shows the words and the chips the filters: the first
-  `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day), `has:attachment` and
-  `is:todo`, `is:new`, `is:kept` or `is:done`, `outcome:` or `-outcome:notified`, and
-  `is:spam` or `-is:spam` of the query. An operator given more than once (every copy of
-  it), a day not on the calendar, a value quoted only in part, `subject:` and `in:` stay
-  in the box as typed. A search, a chip or the sheet writes the box's words followed by
-  the filters' operators, and starts at the first page; a filter typed in the box
-  (`invoice from:bob`) takes the place of the chip's. A value with a space is quoted,
-  and a quote in a value is dropped, as the search could not read it.
+  It has every filter and "Type" (below) on every view; Status, Outcome and Spam with
+  "Spam" go with SMS too, the others with mail alone.
+- **The box.** It shows the query's words and operators that are not chips, and the
+  chips the filters: the first `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD`
+  day), `has:attachment` and `is:todo`, `is:new`, `is:kept` or `is:done`, `outcome:` or
+  `-outcome:notified`, and `is:spam` or `-is:spam` of the query. An operator given more
+  than once (every copy of it), a day not on the calendar, a value quoted only in part,
+  `subject:` and `in:` stay in the box as typed. A search, a chip or the sheet writes
+  the box's words followed by the filters' operators, and starts again at the top; a
+  filter typed in the box (`invoice from:bob`) takes the place of the chip's. A value
+  with a space is quoted, and a quote in a value is dropped, as the search could not
+  read it. While the box has focus and nothing typed, a panel under it lists the
+  operators it takes.
 - **Before the script.** The box is a `GET` form, but it holds the words alone, so a
   search sent before the page's script runs drops the filters, and the chips and the
   sheet need the script.
@@ -514,22 +546,17 @@ address says what is shown, and the MCP tools take the same query
   suggestion only says what mail named. An address that holds a quote, a tab or a line
   break is left out, so that a picked one is one token of the search. Rows of a mail
   whose original is no longer present stay until it is extracted again.
-- **Type.** The list's sheet also has "Type": Mail and SMS, Mail, or SMS
-  (`/?type=mail`, `/?type=sms`), which narrows the list itself, as
-  [SMS](#sms) describes. SMS goes with no filter of the search's, as the search finds
-  mail alone, so the sheet hides them while it is chosen; Mail goes with them, and then
-  opens the search. It goes with "Not notified" both ways. Each narrowing has a chip
-  ("SMS", "Mail", "Not notified") that takes it off and keeps the other.
-- **Later.** The other outcomes of "How fumi handled it" on the list itself (Notified,
-  Handled by an owner, Ignored, Undecided, Failed) and "Has: Code" are later changes.
-  The search's Outcome filter (`outcome:`) already selects each of them, but the list
-  has no such filter yet. The list's "Not notified" is neither notified nor handled by
-  an owner; the search's Outcome "Not notified" is `-outcome:notified`, every live mail
-  fumi did not notify, mail an owner handled included, and "Left" is `outcome:left`
-  alone. The owner chose that meaning of "Not notified" on 2026-12-18 at 15:30 UTC, for
-  the one screen of the list and the search that follows; until then the list keeps its
-  own. A `left` row's word is "Left" since then, so that "Not notified" names one set of
-  mail.
+- **Type.** The sheet also has "Type": Mail and SMS, Mail, or SMS (`/?type=mail`,
+  `/?type=sms`), kept beside `q` and not an operator, as [SMS](#sms) describes. With
+  SMS, the sheet keeps Status, Outcome and Spam and says "SMS are narrowed by Status,
+  Outcome and Spam."; its other filters, and "Not spam" (`-is:spam` also finds imported
+  and sent mail in the tools), are taken off. The type has a chip ("SMS", "Mail") that
+  takes it off and keeps the query.
+- **Later.** "Has: Code" and a "Today" that starts in the owner's time zone. The
+  owner chose on 2026-12-18 at 15:30 UTC that "Not notified" is `-outcome:notified`,
+  every live mail and SMS fumi did not notify, mail an owner handled included, and
+  "Left" is `outcome:left` alone; a `left` row's word is "Left" since then, so that
+  "Not notified" names one set of mail.
 
 ## SMS
 
@@ -563,31 +590,33 @@ may not read SMS."
   either kind (`["<time>", "sms_<uuid>"]`); read from an SMS, the mail query starts
   below every mail of that time, and read from a mail, the SMS query starts above
   every SMS of it. Each query reads 51 rows from the position and the merged page keeps
-  50. `?show=not-notified` leaves out notified SMS as it does notified mail.
+  50. `-outcome:notified` leaves out notified SMS as it does notified mail.
 - **Type.** `?type=sms` lists the SMS alone and `?type=mail` the mail alone
   (`kind` of the list's server function and of `list` in `WebMail`; any other value is
   both). The other kind's query is not run, and a position of either kind is read as
   above. SMS alone to a sign-in without
   `sms:read` is an empty list ("No SMS."), and its words say SMS ("Older SMS", "SMS
   could not be loaded"). "Older mail", "Newest mail", the refresh
-  and "Try again" keep `type` beside `show`; the [filters](#filters) set it.
+  and "Try again" keep `type` beside `q`; the [filters](#filters) set it.
 - **Page.** `/sms/<id>` (`web/routes/sms.$id.tsx`, server function `getSms`, `readSms`
   of `WebMail`): the sender, the time, "To" and the line, how fumi handled it, the code
   with its copy button, the whole text as text, and the `sms_<uuid>` that `read_sms`
   takes, with a copy button. A failure is logged as `web_sms_read_failed` with the
   error's name.
-- **Search.** SMS are not searched yet: [search](#search) finds mail alone.
+- **Search.** SMS are narrowed by Status, Outcome and Spam (`is:<state>`, `outcome:`,
+  `-outcome:`, `is:spam`), read by the list's own query; words and the other
+  operators search mail alone, as [one screen](#one-screen) describes.
 
 ## Search
 
-`/search?q=<text>` (`web/routes/search.tsx`, `search` in `src/web-mail.ts`) finds live
-and imported mail. The owner chose it to be the MCP tools' search, words in bodies and
-the `from:`, `subject:` and other operators alike (2026-12-11 15:02 UTC). The search box
-at the top of the list sends its words to it, and the [filters](#filters) write its
-operators. The box is a `GET` form to the same
-address, so a search also works before the page's script runs; the script then moves
-within the app. The router reads the other values of an address as JSON where it can;
-`q` is read and written as the text it is (`web/search-params.ts`), so
+`/?q=<text>` (`web/routes/index.tsx`, `search` in `src/web-mail.ts`), when the query is
+not one the list reads itself ([one screen](#one-screen)), finds live and imported mail.
+The owner chose it to be the MCP tools' search, words in bodies and the `from:`,
+`subject:` and other operators alike (2026-12-11 15:02 UTC). The search box at the top
+sends its words to it, and the [filters](#filters) write its operators. The box is a
+`GET` form to `/`, so a search also works before the page's script runs; the script then
+moves within the app. The router reads the other values of an address as JSON where it
+can; `q` is read and written as the text it is (`web/search-params.ts`), so
 `?q=12345678901234567890` and `?q="subject:x y"` stay as typed.
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
@@ -603,10 +632,11 @@ within the app. The router reads the other values of an address as JSON where it
 - With operators alone, the headers are searched (`searchMail` with
   `archive_source: "all"`), and each row shows its preview as the list does.
 - A row is the list's row ([mail list](#mail-list)), with an archive-box icon and the
-  word "Imported" for mail from an import. 30 matches a page; a mail matched by several
-  chunks shows once per page, and copies of one message once (ADR 0004), as the live
-  copy when it is among them, so the row has its outcome and code. A mail matched
-  again on a later page shows again there.
+  word "Imported" for mail from an import. 30 matches a page, and the next page is read
+  as the last row comes near (a "More results" link before the script runs); a mail
+  matched by several chunks shows once per page, and copies of one message once (ADR
+  0004), as the live copy when it is among them, so the row has its outcome and code.
+  A mail matched again on a later page shows again there.
 - Mail fumi sent is left out of both searches (`sent: false` of `searchMailContent`):
   a result row opens the mail page, which reads received and imported mail only. The
   [sent list](#sent) shows it. `in:sent` finds imported sent mail: Gmail `SENT`,
@@ -1591,31 +1621,32 @@ those sizes; nothing in the build generates them.
   of 57, the result and reason of nine rows and that the icons' words are for a screen
   reader, a pull at the top by a wheel and by a finger reading the list again, that the
   copy button puts the code on the clipboard and says so, that the search box is a 44 px
-  target, the "Not notified" list (its first rows, its older rows read by scrolling,
-  still narrowed, and back to all mail by its chip), older rows read by scrolling to the
-  end of all 57, a mail opened far down and the return by the back arrow and by the
-  browser's Back to the same rows at the same place, a list opened at an older position
-  reading newer rows above without moving the rows on screen, a `before` that is not
-  text, that mail arriving while the list is open shows on top when the window comes
-  back to the front and leaves again, that the rows stay when that read fails, and
-  "Could not update" when a pull fails and its end at the next pull. On search it checks
-  the list's search box leading to it, the hint of an empty search, a search typed in
-  the box (its address, two rows of live and imported mail, the marked words, the
-  "Imported" icon, the marked place), Japanese words, a search of headers alone, a
-  search that is too short, the filter sheet setting From from its suggestions (typed by
-  name, picked with the arrow keys, Escape shutting the list alone, a tap on a To
-  suggestion) and "7 days" (the query it writes, the box keeping the words, the chips, a
-  chip taking its filter off), filters in the address shown as chips with a quoted
-  value, the list's Files chip opening the search with `has:attachment`, the list's
-  sheet choosing "Not notified", and results rendered from the address alone opening
-  their mail. A sign-in link: the row's Open (its address, new tab and `rel`) and Copy,
-  the page's region with the verified sender and a neutral link's warning, 44 px
-  targets, and once expired the row's red line and the page's struck hosts with nothing
-  to open or copy. On the mail page it checks that a click below a row's icon opens it,
-  that the sender's address, the To address and the outcome line show on the page, the
-  details a tap on the sender opens in place (the rule's label, classifier,
-  notification, an owner fumi sent nothing and one that declined with the note on
-  matched owners, and the result, then the envelope, the server and Cloudflare's
+  target, the "Not notified" list (the old `?show=` address leading to it, its first
+  rows, its older rows read by scrolling, still narrowed, and back to all mail by its
+  chip), older rows read by scrolling to the end of all 57, a mail opened far down and
+  the return by the back arrow and by the browser's Back to the same rows at the same
+  place, a list opened at an older position reading newer rows above without moving the
+  rows on screen, a `before` that is not text, that mail arriving while the list is open
+  shows on top when the window comes back to the front and leaves again, that the rows
+  stay when that read fails, and "Could not update" when a pull fails and its end at the
+  next pull. On search it checks the list's search box leading to it on `/`, the
+  operators panel of an empty box, a search typed in the box (its address, two rows of
+  live and imported mail, the marked words, the "Imported" icon, the marked place),
+  Japanese words, a search of headers alone, a search that is too short, the filter
+  sheet setting From from its suggestions (typed by name, picked with the arrow keys,
+  Escape shutting the list alone, a tap on a To suggestion) and "7 days" (the query it
+  writes, the box keeping the words, the chips, a chip taking its filter off), filters
+  in the address shown as chips with a quoted value, the list's Files chip opening the
+  search with `has:attachment`, the sheet choosing "Not notified" beside From, the sheet
+  with SMS keeping Status, Outcome and Spam alone, and results rendered from the address
+  alone opening their mail. A sign-in link: the row's Open (its address, new tab and
+  `rel`) and Copy, the page's region with the verified sender and a neutral link's
+  warning, 44 px targets, and once expired the row's red line and the page's struck
+  hosts with nothing to open or copy. On the mail page it checks that a click below a
+  row's icon opens it, that the sender's address, the To address and the outcome line
+  show on the page, the details a tap on the sender opens in place (the rule's label,
+  classifier, notification, an owner fumi sent nothing and one that declined with the
+  note on matched owners, and the result, then the envelope, the server and Cloudflare's
   verdict, no policy hash) and folds again without a second read, the body, the copy
   button, the marked place, the back arrow, a mail in HTML only (its frame, fitted to
   the mail's height, its link opening outside the frame, its logo loaded through fumi
@@ -1634,7 +1665,7 @@ those sizes; nothing in the build generates them.
   service's stand-in, and that an action updates the count. Last, an SMS stored
   meanwhile shows among the mail with its code, opens its page and returns, and the
   sheet's Type keeps SMS alone (no other filter offered, its chip showing mail again)
-  and Mail alone. Then a kept mail is the one row of `/?show=todo`, marked "kept" for a
+  and Mail alone. Then a kept mail is the one row of `/?q=is:todo`, marked "kept" for a
   screen reader; its page's "Status" region shows the note, Done records `web` and
   offers Keep, Back to To do takes the decision back, and Keep keeps it again with no
   note ([mail state](mail-state.md#the-web-client)). Nothing in `mise run ci` covers the

@@ -12,23 +12,28 @@ export const getMailList = createServerFn({ method: "GET" })
   .validator(
     (input: {
       page: string | null;
+      /** The list's operators (`is:todo`, `-outcome:notified`, …); empty for all of it. */
+      query?: string;
+      /** What a page opened before the list and the search became one screen sends. */
       show?: "not-notified" | "todo" | null;
       newer?: boolean;
       kind?: "mail" | "sms" | null;
     }) => ({
       page: typeof input?.page === "string" ? input.page : null,
-      show:
-        input?.show === "not-notified"
-          ? ("not_notified" as const)
-          : input?.show === "todo"
-            ? ("todo" as const)
-            : ("all" as const),
+      query:
+        typeof input?.query === "string"
+          ? input.query
+          : input?.show === "not-notified"
+            ? "-outcome:notified"
+            : input?.show === "todo"
+              ? "is:todo"
+              : "",
       newer: input?.newer === true,
       kind: input?.kind === "mail" || input?.kind === "sms" ? input.kind : ("all" as const),
     }),
   )
   .handler(({ data }) =>
-    requestContext().mail.list(data.page, data.show, data.newer ? "newer" : "older", data.kind),
+    requestContext().mail.list(data.page, data.query, data.newer ? "newer" : "older", data.kind),
   );
 
 /** One mail for its page; `id` is the `mail_<id>` of the page's address. */

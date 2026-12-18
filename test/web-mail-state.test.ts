@@ -71,7 +71,7 @@ describe("web mail state", () => {
       ["mail_web-state-kept", "kept"],
       ["mail_web-state-old", null],
     ]);
-    expect(rows(await mail().list(null, "todo"))).toEqual([["mail_web-state-kept", "kept"]]);
+    expect(rows(await mail().list(null, "is:todo"))).toEqual([["mail_web-state-kept", "kept"]]);
 
     await setStart("2026-12-19T00:00:00.000Z");
     expect(rows(await mail().list(null))).toEqual([
@@ -80,7 +80,7 @@ describe("web mail state", () => {
       ["mail_web-state-kept", "kept"],
       ["mail_web-state-old", null],
     ]);
-    expect(rows(await mail().list(null, "todo"))).toEqual([
+    expect(rows(await mail().list(null, "is:todo"))).toEqual([
       ["mail_web-state-new", "new"],
       ["mail_web-state-kept", "kept"],
     ]);
@@ -101,10 +101,10 @@ describe("web mail state", () => {
       [early!.id, null],
     ]);
     await setMailStates(env, owner, { ids: [late!.id], state: "done", actor: "synthetic" });
-    expect(rows(await mail().list(null, "todo"))).toEqual([["mail_web-state-mail", "new"]]);
+    expect(rows(await mail().list(null, "is:todo"))).toEqual([["mail_web-state-mail", "new"]]);
     // To do goes with the type.
-    expect(rows(await mail().list(null, "todo", "older", "sms"))).toEqual([]);
-    expect(rows(await mail().list(null, "todo", "older", "mail"))).toEqual([
+    expect(rows(await mail().list(null, "is:todo", "older", "sms"))).toEqual([]);
+    expect(rows(await mail().list(null, "is:todo", "older", "mail"))).toEqual([
       ["mail_web-state-mail", "new"],
     ]);
     expect(smsPage(await mail().readSms(late!.id))).toMatchObject({
