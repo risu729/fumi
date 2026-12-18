@@ -68,6 +68,9 @@ of the rules page at 03:38 UTC and later rows):
 - 14:19 UTC (step (d)): the newest live copy of each of the 10 threads then in Gmail
   INBOX was marked `kept` (actor `claude-step-d`, note "Gmail INBOX at step (d)"),
   found with `rfc822msgid:`. Gmail was not changed.
+- 21:41–21:42 UTC: after Kogane's owner was checked, four of the five login-notice rules
+  were removed and `kogane-sbisec-login` became `unresolved`
+  ([Kogane login notices](plugins.md#kogane-implementation-and-adoption-status)).
 
 ## Changing it
 
