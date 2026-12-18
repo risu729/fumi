@@ -213,17 +213,18 @@ establish production delivery.
       cutover (owner OK 2026-12-11 04:46 UTC) and handled offers, measured in
       [owner status](plugins.md#kogane-implementation-and-adoption-status). The
       backlog latency check is still open.
-- [ ] Offer sign-in codes and links to Pateat as a second exclusive owner
+- [x] Offer sign-in codes and links to Pateat as a second exclusive owner
       ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md), owner 2026-12-11
       04:38 UTC), in this order: named RPC owner bindings; `channel`, SMS offers and
       immediate SMS owner lanes with two-owner tests; owner failures always notified;
       the sign-in link rule, DKIM `authenticatedDomain`, `signIn` and the 15-minute
       payload scrub; then the SMS latency record and Pateat's adoption once Pateat
-      publishes its manifest. Done except the SMS latency record: Pateat (`pluginId`
-      `pateat`, `ref` `pateat`, after Kogane) is adopted in production revision 8,
-      active 2026-12-11 15:21 UTC (owner, 15:13 UTC). Pateat takes codes since its
-      `FUMI_OWNER_ID` was set at 15:34 UTC (owner, 15:33 UTC); the latency record
-      follows its first SMS offers.
+      publishes its manifest. Pateat (`pluginId` `pateat`, `ref` `pateat`, after
+      Kogane) is adopted in production revision 8, active 2026-12-11 15:21 UTC (owner,
+      15:13 UTC). Pateat takes codes since its `FUMI_OWNER_ID` was set at 15:34 UTC
+      (owner, 15:33 UTC). SMS latency, recorded 2026-12-18 in
+      [owner status](plugins.md#kogane-implementation-and-adoption-status): receipt to
+      the owner's answer in 2.1 s median (12 SMS, at most 2.5 s).
 - [x] Name each owner once and trust its manifest
       ([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md), owner
       2026-12-11 12:29 UTC), in this order: the artifact and shadow candidate read the

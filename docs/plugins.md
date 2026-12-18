@@ -168,7 +168,19 @@ SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is
 only to owners whose manifest reads `channel`, from the ingest request itself right
 after fumi stores it (the five-minute scheduled pass only repairs what that did not
 finish), and never through the mail Workflow, so a mail backlog does not delay it. Its
-receive-to-answer time is logged as `sms_owner` and is not measured yet.
+receive-to-answer time is logged as `sms_owner`. Measured in production from that log
+for the 12 SMS offered to `pateat` between 2026-12-15 09:26 and 12-17 15:19 UTC (Pateat
+had no code wait, so each answer was `not_applicable`; Kogane's manifest does not read
+`channel`):
+
+| From fumi's receipt | Median | Range |
+| --- | --- | --- |
+| to the first offer (`firstOfferMs`) | 0.8 s | 0.6 to 1.3 s |
+| to the owner's answer (`elapsedMs`) | 2.1 s | 1.9 to 2.5 s |
+
+The phone's own receive time (`device_received_at`, on the phone's clock) was 1.9 to
+3.7 s before fumi's receipt for these SMS. Two more SMS in the same days were declined
+without an offer (`no_sign_in`), and the log ended 1.4 s after receipt.
 
 While Gmail forwarding remains enabled, designate exactly one forwarding owner
 to prevent duplicate delivery. Retirement must also remove specialist forwarding
