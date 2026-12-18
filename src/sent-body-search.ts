@@ -18,6 +18,7 @@ const VERSION = "sent-text-v1";
 /** Operations indexed per scheduled run; each reads one input.json of at most 6 MiB. */
 const SENT_BODY_BATCH = 5;
 const INPUT_BYTES = 6 * 1024 * 1024;
+const UNINDEXED_STATES = "'accepted','unknown','submitting','rejected'";
 
 interface Catalog {
   MAIL_CATALOG: D1Database;
@@ -56,8 +57,8 @@ function sentBody(json: string) {
 }
 
 /**
- * The scheduled stage: index the plain-text bodies of up to five operations, newest
- * first, so a new send is searchable at the next run while older sends backfill. A
+ * The scheduled repair: index the plain-text bodies of up to five operations, newest
+ * first, that the send path did not index (ADR 0022), and backfill older sends. A
  * rejected operation is marked not_sent without reading R2; an input that can never be
  * read is marked unavailable and not read again. A D1 or R2 request failure leaves the
  * row for the next run.
@@ -68,92 +69,113 @@ export async function indexSentBodies(ctx: Catalog) {
     await db
       .prepare(
         `SELECT operation_id,input_key,input_hash,state FROM outbound_operations
-         WHERE body_search_json IS NULL AND state IN ('accepted','unknown','submitting','rejected')
+         WHERE body_search_json IS NULL AND state IN (${UNINDEXED_STATES})
          ORDER BY created_at DESC LIMIT ?`,
       )
       .bind(SENT_BODY_BATCH)
       .all<Unindexed>()
   ).results;
   const counts = { indexed: 0, unavailable: 0, skipped: 0, deferred: 0 };
-  const mark = (row: Unindexed, status: "unavailable" | "not_sent") =>
+  for (const row of rows) {
+    // oxlint-disable-next-line no-await-in-loop -- Hold at most one bounded input in memory.
+    const outcome = await indexRow(ctx, db, row);
+    if (outcome !== "raced") counts[outcome]++;
+  }
+  return counts;
+}
+
+/**
+ * Index one operation's body right after its send settles (ADR 0022), so it is
+ * searchable without waiting for the scheduled run. An operation already indexed, or
+ * one the run would not index, is left alone; a failure leaves it for that run.
+ */
+export async function indexSentBody(ctx: Catalog, operationId: string) {
+  const db = ctx.MAIL_CATALOG.withSession("first-primary");
+  const row = await db
+    .prepare(
+      `SELECT operation_id,input_key,input_hash,state FROM outbound_operations
+       WHERE operation_id=? AND body_search_json IS NULL AND state IN (${UNINDEXED_STATES})`,
+    )
+    .bind(operationId)
+    .first<Unindexed>();
+  return row ? await indexRow(ctx, db, row) : "absent";
+}
+
+async function indexRow(
+  ctx: Catalog,
+  db: D1DatabaseSession,
+  row: Unindexed,
+): Promise<"indexed" | "unavailable" | "skipped" | "deferred" | "raced"> {
+  const mark = (status: "unavailable" | "not_sent") =>
     db
       .prepare(
         "UPDATE outbound_operations SET body_search_json=? WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL",
       )
       .bind(JSON.stringify({ version: VERSION, status }), row.operation_id, row.input_hash)
       .run();
-  for (const row of rows) {
+  try {
+    if (row.state === "rejected") {
+      await mark("not_sent");
+      return "skipped";
+    }
+    let json: string | null;
     try {
-      if (row.state === "rejected") {
-        // oxlint-disable-next-line no-await-in-loop -- One small update per operation.
-        await mark(row, "not_sent");
-        counts.skipped++;
-        continue;
-      }
-      let json: string | null;
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- Hold at most one bounded input in memory.
-        json = await verifiedText(ctx.MAIL_ARCHIVE, row.input_key, row.input_hash, INPUT_BYTES);
-      } catch (error) {
-        if (!(error instanceof InvalidSearchSource)) throw error;
-        json = null;
-      }
-      const body = json === null ? null : sentBody(json);
-      if (!body) {
-        // oxlint-disable-next-line no-await-in-loop -- One small update per operation.
-        await mark(row, "unavailable");
-        counts.unavailable++;
-        continue;
-      }
-      const omitted: string[] = [];
-      const entries =
-        body.text === undefined
-          ? []
-          : chunks(
-              truncateCodeUnits(body.text, BODY_SEARCH_CHARACTERS),
-              "body",
-              // oxlint-disable-next-line no-await-in-loop -- See above.
-              await sha256Hex(new TextEncoder().encode(body.text)),
-            );
-      if (body.text === undefined && body.html) omitted.push("html_only_body");
-      if (body.text !== undefined && body.text.length > BODY_SEARCH_CHARACTERS)
-        omitted.push("body_truncated");
-      const coverage = JSON.stringify({
-        version: VERSION,
-        status: "ready",
-        chunks: entries.length,
-        omitted,
-        composed: body.composed,
-      });
-      // Publish only while the operation is still unindexed with the input this run read.
-      // D1 batches commit atomically, so a run that loses a race writes nothing.
-      const guard =
-        "EXISTS (SELECT 1 FROM outbound_operations WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL)";
-      const fence = [row.operation_id, row.input_hash];
-      // oxlint-disable-next-line no-await-in-loop -- One bounded batch per operation.
-      const results = await db.batch([
-        db
-          .prepare(`DELETE FROM sent_search_chunks WHERE operation_id=? AND ${guard}`)
-          .bind(row.operation_id, ...fence),
-        ...entries.map((entry) =>
-          db
-            .prepare(
-              `INSERT INTO sent_search_chunks(operation_id,part,ordinal,text,sha256) SELECT ?,?,?,?,? WHERE ${guard}`,
-            )
-            .bind(row.operation_id, entry.part, entry.ordinal, entry.text, entry.sha256, ...fence),
-        ),
+      json = await verifiedText(ctx.MAIL_ARCHIVE, row.input_key, row.input_hash, INPUT_BYTES);
+    } catch (error) {
+      if (!(error instanceof InvalidSearchSource)) throw error;
+      json = null;
+    }
+    const body = json === null ? null : sentBody(json);
+    if (!body) {
+      await mark("unavailable");
+      return "unavailable";
+    }
+    const omitted: string[] = [];
+    const entries =
+      body.text === undefined
+        ? []
+        : chunks(
+            truncateCodeUnits(body.text, BODY_SEARCH_CHARACTERS),
+            "body",
+            await sha256Hex(new TextEncoder().encode(body.text)),
+          );
+    if (body.text === undefined && body.html) omitted.push("html_only_body");
+    if (body.text !== undefined && body.text.length > BODY_SEARCH_CHARACTERS)
+      omitted.push("body_truncated");
+    const coverage = JSON.stringify({
+      version: VERSION,
+      status: "ready",
+      chunks: entries.length,
+      omitted,
+      composed: body.composed,
+    });
+    // Publish only while the operation is still unindexed with the input this run read.
+    // D1 batches commit atomically, so a run that loses a race writes nothing.
+    const guard =
+      "EXISTS (SELECT 1 FROM outbound_operations WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL)";
+    const fence = [row.operation_id, row.input_hash];
+    const results = await db.batch([
+      db
+        .prepare(`DELETE FROM sent_search_chunks WHERE operation_id=? AND ${guard}`)
+        .bind(row.operation_id, ...fence),
+      ...entries.map((entry) =>
         db
           .prepare(
-            "UPDATE outbound_operations SET body_search_json=? WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL",
+            `INSERT INTO sent_search_chunks(operation_id,part,ordinal,text,sha256) SELECT ?,?,?,?,? WHERE ${guard}`,
           )
-          .bind(coverage, ...fence),
-      ]);
-      if ((results.at(-1)?.meta.changes ?? 0) > 0) counts.indexed++;
-    } catch {
-      counts.deferred++;
-    }
+          .bind(row.operation_id, entry.part, entry.ordinal, entry.text, entry.sha256, ...fence),
+      ),
+      db
+        .prepare(
+          "UPDATE outbound_operations SET body_search_json=? WHERE operation_id=? AND input_hash=? AND body_search_json IS NULL",
+        )
+        .bind(coverage, ...fence),
+    ]);
+    // Another writer indexed it first: neither this run's work nor a failure.
+    return (results.at(-1)?.meta.changes ?? 0) > 0 ? "indexed" : "raced";
+  } catch {
+    return "deferred";
   }
-  return counts;
 }
 
 export interface SentChunkRow {

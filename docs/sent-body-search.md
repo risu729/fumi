@@ -20,9 +20,12 @@ side is described in [content search](content-search.md);
 - `search_mail_content` searches the caller's sent bodies beside the archive, with
   `in:sent` and `in:inbox` in `filters`, as part 1 does for `search_emails`. Sent
   matches come first, then archive matches, behind one continuation token.
-- A scheduled, bounded stage reads each operation's SHA-256-verified `input.json` and
-  indexes its plain-text body, five operations per five-minute run, newest first. A new
-  send becomes searchable at the next run unless more than five arrived since the last.
+- The send path indexes a send's plain-text body from its SHA-256-verified `input.json`
+  as soon as the send settles, before it answers
+  ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md), 2026-12-18). A
+  scheduled, bounded repair indexes what that missed (a failed index, a send that ended
+  `unknown` or `rejected` before acceptance, sends from before 2026-12-18), five
+  operations per five-minute run, newest first.
 - `search_mail_semantic` stays archive-only. Managed AI Search cannot isolate one
   principal's bodies inside fumi's single shared instance (see
   [semantic search](#semantic-search)).
@@ -260,14 +263,18 @@ cap bounds this per operation.
 
 ## Indexing pipeline
 
-A scheduled stage, `sent_body_search` (`indexSentBodies`), runs in the five-minute
-scheduled handler after `sent_search_projection`, with its own `try` block: its failure
-marks the run failed but does not skip later stages. It logs only counts:
+The send path calls `indexSentBody` for its operation once the acceptance (or the
+`unknown` state after a missing receipt) is stored, waits for it at most 5 seconds, and
+logs `{"event":"sent_body_search","status":"deferred"}` (or `"timeout"`) when it does
+not finish; the steps below then run for that one operation. A scheduled repair,
+`sent_body_search` (`indexSentBodies`), runs in the five-minute scheduled handler after
+`sent_search_projection`, with its own `try` block: its failure marks the run failed but
+does not skip later stages. It logs only counts:
 `{"event":"sent_body_search","indexed":3,"unavailable":0,"skipped":1,"deferred":0}`,
 where `skipped` counts `rejected` rows marked `not_sent`.
 
-1. Select at most five operations, newest first, so a new send is indexed in the next
-   run even while older sends are being backfilled:
+1. Select at most five operations, newest first, so a send the send path missed is
+   indexed in the next run even while older sends are being backfilled:
 
    ```sql
    SELECT operation_id, input_key, input_hash, state FROM outbound_operations
