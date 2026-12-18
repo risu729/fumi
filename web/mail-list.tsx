@@ -318,8 +318,12 @@ function SwipeRow(props: {
         .join(" ")}
       onPointerDown={(event) => {
         // A second finger leaves the first one's swipe as it is.
-        if (gesture.current) return;
+        if (!event.isPrimary) return;
         swiped.current = false;
+        // A swipe whose release never came (its element went away) starts over.
+        offset.current = 0;
+        setDragging(false);
+        setDx(0);
         if (event.pointerType !== "touch" || (!props.left && !props.right)) return;
         gesture.current = {
           x: event.clientX,
@@ -351,7 +355,8 @@ function SwipeRow(props: {
       onPointerUp={(event) => finish(event.pointerId, true)}
       onPointerCancel={(event) => finish(event.pointerId, false)}
       onClickCapture={(event) => {
-        if (!swiped.current) return;
+        // A key or a screen reader (detail 0) is never the swipe's own click.
+        if (!swiped.current || event.detail === 0) return;
         swiped.current = false;
         event.preventDefault();
         event.stopPropagation();
@@ -397,26 +402,30 @@ export function MailList(props: {
   const [tapped, setTapped] = useState<Row | null>(null);
   const outcome = tapped?.outcome ?? null;
   const router = useRouter();
-  // States swipes set, shown while a row still holds the state it had before its first
-  // swipe (`base`): the list reads again, and rows it does not read again (below its
-  // first page) keep showing the change. A row read again with another state drops it.
-  const [swiped, setSwiped] = useState<ReadonlyMap<string, { base: State; to: State }>>(
-    () => new Map(),
-  );
+  // States swipes set, shown while a row still reads as before its first swipe (`base`)
+  // or as before its last (`from`, which a read made between two swipes returns): the
+  // list reads again, and rows it does not read again (below its first page) keep
+  // showing the change. A row read with any other state, or gone from the list, drops it.
+  const [swiped, setSwiped] = useState<
+    ReadonlyMap<string, { base: State; from: State; to: State }>
+  >(() => new Map());
   const [problem, setProblem] = useState<string | null>(null);
-  const stale = props.rows.filter((mail) => {
-    const change = swiped.get(mail.id);
-    return change !== undefined && mail.state !== change.base;
+  const shows = (mail: Row, change: { base: State; from: State }) =>
+    mail.state === change.base || mail.state === change.from;
+  const rows = new Map(props.rows.map((mail) => [mail.id, mail]));
+  const stale = [...swiped].filter(([id, change]) => {
+    const mail = rows.get(id);
+    return !mail || !shows(mail, change);
   });
   if (stale.length > 0)
     setSwiped((current) => {
       const next = new Map(current);
-      for (const mail of stale) next.delete(mail.id);
+      for (const [id] of stale) next.delete(id);
       return next;
     });
   const stateOf = (mail: Row) => {
     const change = swiped.get(mail.id);
-    return change && mail.state === change.base ? change.to : mail.state;
+    return change && shows(mail, change) ? change.to : mail.state;
   };
   const change = props.stateChange ?? null;
   // To do only for mail that reads new once its decision is taken back.
@@ -429,7 +438,7 @@ export function MailList(props: {
     setProblem(null);
     const before = swiped.get(mail.id);
     const base = before?.base ?? (mail.state as State);
-    setSwiped((current) => new Map(current).set(mail.id, { base, to }));
+    setSwiped((current) => new Map(current).set(mail.id, { base, from, to }));
     // Back to what the row showed before this swipe.
     const undo = () =>
       setSwiped((current) => {
