@@ -601,6 +601,12 @@ is Android and verification codes arrive by Web Push.
       20 px logo before the sender in the list, search, mail page and sender sheet, the
       verification details under "How it arrived", and `bimi` in `read_email`. Live mail
       received before the change is checked too (owner, 04:42 UTC).
+- [ ] S/MIME signatures ([ADR 0024](adr/0024-verify-smime-signatures.md), owner
+      2026-12-12 04:57 UTC and 2026-12-18 16:56 UTC): (a) check `multipart/signed`
+      mail on arrival and live and imported mail already archived (signature, path to
+      Mozilla's Email-trusted roots, validity at receipt, From address, CRLs), with the
+      monthly roots refresh; (b) the S/MIME row under "How it arrived", `smime` in
+      `read_email`, and the signature part hidden from the attachments.
 - [ ] Faster remote images
       ([ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md), owner 2026-12-12
       04:51 and 04:52 UTC): (a) one clean per opening for the image route; (b) the "may
