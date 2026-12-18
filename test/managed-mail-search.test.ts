@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { repairManagedMailCorpus } from "../src/managed-mail-corpus.ts";
+import { indexManagedMail, repairManagedMailCorpus } from "../src/managed-mail-corpus.ts";
 import { searchManagedMail } from "../src/managed-mail-search.ts";
 import {
   hexDigest,
@@ -760,6 +760,38 @@ describe("optional managed body corpus and semantic retrieval", () => {
         representation: part.representation,
       });
     }
+  });
+
+  it("uploads one live mail's body and four converted parts in its receipt workflow", async () => {
+    await Promise.all(
+      [1, 2, 3].map((index) =>
+        source(`backlog_${index}`, "Unrelated older backlog", canonical(index, "2026-11-11")),
+      ),
+    );
+    const selected = await source("receipt", "受信した本文 invoice 12,345 yen.", canonical(4));
+    await convertedFixture(selected);
+    const imported = await source("imported", "Imported body", canonical(5));
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE archive_sources SET source_kind='gmail',source_namespace='synthetic-account' WHERE raw_key=?",
+    )
+      .bind(imported.raw.key)
+      .run();
+    const remote = provider(),
+      context = runtime(remote.binding);
+    // Imported mail is left to the repair.
+    expect(await indexManagedMail(context, imported.raw.key)).toEqual({
+      enabled: false,
+      processed: 0,
+    });
+    expect(await indexManagedMail(context, selected.raw.key)).toEqual({
+      enabled: true,
+      processed: 5,
+    });
+    expect(remote.upload).toHaveBeenCalledTimes(5);
+    expect(
+      (await env.MAIL_CATALOG.prepare("SELECT DISTINCT raw_key FROM managed_mail_documents").all())
+        .results,
+    ).toEqual([{ raw_key: selected.raw.key }]);
   });
 
   it("makes zero uploads or projection rows for a missing approved source", async () => {

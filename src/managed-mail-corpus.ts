@@ -43,7 +43,9 @@ async function discover(
   runtime: ManagedMailRuntime,
   attachments: boolean,
   now: number,
+  rawKey?: string,
 ) {
+  const one = rawKey === undefined ? "" : " AND e.raw_key=?";
   const scope = managedSourceScope(runtime, "e.raw_key"),
     candidateScope = managedSourceScope(runtime, "candidate.raw_key"),
     fence = managedSourceFence(attachments, "candidate");
@@ -59,10 +61,15 @@ async function discover(
   const rows = (
     await env.MAIL_CATALOG.prepare(`SELECT e.raw_key,e.manifest_key,e.raw_sha256,e.body_text_key FROM mail_extractions e
     JOIN archive_sources s ON s.raw_key=e.raw_key WHERE e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}
-    AND ${scope.sql} AND ((e.body_text_key IS NOT NULL AND NOT EXISTS(
+    AND ${scope.sql}${one} AND ((e.body_text_key IS NOT NULL AND NOT EXISTS(
       SELECT 1 FROM managed_mail_documents d WHERE d.raw_key=e.raw_key AND d.part='body' AND d.policy_hash=?)) ${attachmentMissing})
     ORDER BY e.raw_key LIMIT 3`)
-      .bind(...scope.values, runtime.policy, ...(attachments ? [runtime.policy] : []))
+      .bind(
+        ...scope.values,
+        ...(rawKey === undefined ? [] : [rawKey]),
+        runtime.policy,
+        ...(attachments ? [runtime.policy] : []),
+      )
       .all<{
         raw_key: string;
         manifest_key: string;
@@ -208,6 +215,26 @@ async function verifiedBody(env: ManagedMailEnvironment, row: Document) {
 }
 /** Explicit opt-in uploads only current verified MIME body text. Unknown uploads never replay automatically. */
 export async function repairManagedMailCorpus(env: ManagedMailEnvironment, now = Date.now()) {
+  return run(env, now);
+}
+/**
+ * Upload one new live mail's body and converted attachment text in its receipt workflow
+ * (ADR 0022 A-3), after conversion. Submitted items are polled by the scheduled repair.
+ */
+export async function indexManagedMail(
+  env: ManagedMailEnvironment,
+  rawKey: string,
+  now = Date.now(),
+) {
+  const live = await env.MAIL_CATALOG.withSession("first-primary")
+    .prepare("SELECT 1 FROM archive_sources WHERE raw_key=? AND source_kind='email_routing'")
+    .bind(rawKey)
+    .first();
+  if (!live) return { enabled: false, processed: 0 };
+  const { enabled, processed } = await run(env, now, rawKey);
+  return { enabled, processed };
+}
+async function run(env: ManagedMailEnvironment, now: number, rawKey?: string) {
   const runtime = await managedMailRuntime(env);
   if (!runtime) return { enabled: false, processed: 0 };
   await verifyManagedInstance(runtime, runtime.config.hybrid);
@@ -219,17 +246,26 @@ export async function repairManagedMailCorpus(env: ManagedMailEnvironment, now =
   )
     .bind(...scope.values)
     .run();
-  await discover(env, runtime, attachments, now);
+  await discover(env, runtime, attachments, now, rawKey);
   await env.MAIL_CATALOG.prepare(
     `UPDATE managed_mail_documents SET state='unknown',failure_code='upload_outcome_unknown',lease_token=NULL,lease_until=0 WHERE ${scope.sql} AND state='uploading' AND lease_until<=?`,
   )
     .bind(...scope.values, now)
     .run();
+  // A mail's own run uploads its body and up to four attachment texts; the repair takes two.
+  const one = rawKey === undefined ? "" : " AND raw_key=?";
   const rows = (
-    await env.MAIL_CATALOG.prepare(`SELECT * FROM managed_mail_documents WHERE policy_hash=? AND state IN ('pending','submitted')
+    await env.MAIL_CATALOG.prepare(`SELECT * FROM managed_mail_documents WHERE policy_hash=?${one} AND state IN ('pending','submitted')
     AND next_attempt_at<=? AND lease_until<=? AND ${scope.sql} AND ${fence}
-    ORDER BY CASE WHEN state='submitted' THEN 0 ELSE 1 END,next_attempt_at,raw_key,part LIMIT 2`)
-      .bind(runtime.policy, now, now, ...scope.values)
+    ORDER BY CASE WHEN state='submitted' THEN 0 ELSE 1 END,next_attempt_at,raw_key,part LIMIT ?`)
+      .bind(
+        runtime.policy,
+        ...(rawKey === undefined ? [] : [rawKey]),
+        now,
+        now,
+        ...scope.values,
+        rawKey === undefined ? 2 : 5,
+      )
       .all<Document>()
   ).results;
   let processed = 0;
