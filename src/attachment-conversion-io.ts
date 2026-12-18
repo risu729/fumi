@@ -1,9 +1,21 @@
 export const CONVERSION_LIMITS = {
-  sourceBytes: 2 * 1024 * 1024,
+  /** Any source read into memory, and each ZIP member: MIME extraction's attachment limit
+   * (ADR 0022, ADR 0023: as far as the Worker's memory allows). */
+  sourceBytes: 25 * 1024 * 1024,
+  /** Workers AI Markdown conversion. */
+  documentBytes: 10 * 1024 * 1024,
+  /** AI Search's documented upload limits: a PDF with OCR, and other formats. */
+  ocrPdfBytes: 10 * 1024 * 1024,
+  ocrImageBytes: 4 * 1024 * 1024,
+  /** An encrypted PDF decrypted in its child Worker, in and out: what OCR then accepts.
+   * The child's own copy is in attachment-conversion-pdf-worker.ts. */
+  pdfBytes: 10 * 1024 * 1024,
   outputBytes: 256 * 1024,
   outputCharacters: 100_000,
   entries: 8,
-  expandedBytes: 4 * 1024 * 1024,
+  /** All members of one ZIP together; with the 25 MiB archive and one member being
+   * assembled, this keeps a ZIP's peak near 60 MiB of the Worker's 128 MiB. */
+  expandedBytes: 16 * 1024 * 1024,
   ratio: 40,
 };
 export class ConversionBlocked extends Error {

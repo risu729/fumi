@@ -26,6 +26,10 @@ per-candidate telemetry or an independent replay of catalog eligibility checks.
 Production evidence and exact source identities remain private. The service does
 not require converting each original into a custom `.txt` before managed ingestion.
 
+Since ADR 0022 (owner decision 2026-12-12), every new live mail's attachments are
+converted by its receipt Workflow, with no paid-call cap; imported mail is not
+converted. The scheduled pass remains only as the repair.
+
 ## Supported paths
 
 | Input | Processing | Representation |
@@ -52,28 +56,48 @@ References:
 
 ## Private activation
 
-Apply migration `0011_attachment_conversion.sql`. Call
-`repairAttachmentConversions(env)` from the scheduled handler before
-`repairContentSearch(env)`. The former is disabled without private opt-in.
-Provisioning an AI binding or OCR instance is an operator action, not a side effect
-of mail receipt. The application never creates/updates an AI Search instance,
-changes its OCR settings, or enables a public endpoint.
+Apply migration `0011_attachment_conversion.sql`. A new live mail's receipt Workflow
+(`src/mail-processing.ts`) runs `convertMailAttachments(env, rawKey)` as its last steps,
+after BIMI:
+
+1. `convert-attachments-v1` discovers the mail's parts and converts up to 32 of them,
+   one at a time, with the same related-mail password resolver as the repair. A mail
+   without attachments returns at once. Another run holding the shared lease throws
+   `ConversionBusy`, and the step retries five times with exponential backoff from 30
+   seconds.
+2. When it converted something, `index-content-search-v1-converted-0` indexes the mail
+   again, because a conversion's change drops its search document.
+3. While OCR items are still processing, up to ten rounds of a one-minute
+   `wait-attachment-ocr-v1-<n>` sleep and a `collect-attachments-v1-<n>` step collect
+   them, each followed by a re-index when it collected something.
+
+A failure only logs `attachment_conversion` `deferred`. The scheduled handler still
+calls `repairAttachmentConversions(env)` before `repairContentSearch(env)`; it processes
+at most two parts per run and converts what a receipt run left, including OCR items
+still processing after the ten collections. Both are disabled without private opt-in.
+Provisioning an AI binding or OCR instance is an operator action, not a side effect of
+mail receipt. The application never creates/updates an AI Search instance, changes its
+OCR settings, or enables a public endpoint.
 
 The optional private `ATTACHMENT_CONVERSION_CONFIG` must match this strict schema:
 
 ```json
-{"version":1,"enabled":true,"revision":"operator-reviewed-v1","maxCalls":20,"documents":true,"ocr":false,"zip":true,"pdf":false}
+{"version":1,"enabled":true,"revision":"live-all-v1","documents":true,"ocr":true,"zip":true,"pdf":true,"liveSince":"2026-12-18T00:00:00.000Z"}
 ```
 
+Without `sourceRawKeys`, discovery covers only Email Routing (live) sources, and with
+`liveSince` (an ISO 8601 time) only those received at or after it, so turning conversion
+on converts new mail and not the backlog (ADR 0022).
+
 For synthetic-only acceptance, the optional `sourceRawKeys` array restricts discovery,
-claims and processing to one through ten distinct exact canonical original keys.
-Use `ingest/YYYY-MM-DD/<UUID-v4>/raw.eml`, the shared layout for Email Routing and
-imported Gmail originals. Receipt keys, prefixes, invalid dates, duplicates and
-noncanonical paths are rejected. Keys come from trusted catalog observations,
-never from a message or MCP argument. An absent array retains archive-wide
-processing; an empty array is invalid. The allowlist participates in the policy
-hash, so changing or removing it deliberately starts a new policy budget and can
-reprocess selected parts. A call cap alone does not restrict processing to test
+claims and processing to one through ten distinct exact canonical original keys. Use
+`ingest/YYYY-MM-DD/<UUID-v4>/raw.eml`, the shared layout for Email Routing and imported
+Gmail originals. Receipt keys, prefixes, invalid dates, duplicates and noncanonical
+paths are rejected. Keys come from trusted catalog observations, never from a message or
+MCP argument. With the array, the listed keys of any source kind are processed; an
+absent array means live mail only; an empty array is invalid. The allowlist participates
+in the policy hash, so changing or removing it deliberately starts a new policy budget
+and can reprocess selected parts. A call cap alone does not restrict processing to test
 mail. Existing completed downloads remain governed by current MIME provenance.
 
 `enabled:false` disables work. Malformed JSON, a value that is not an object or a schema
@@ -86,13 +110,15 @@ separately. No instance name, model, URL or credentials can come from a message 
 request. Absent configuration/bindings makes no paid requests. Synthetic tests inject
 these documented binding methods locally.
 
-`maxCalls` is a finite reservation cap (1–1000) for the exact canonical policy,
-including revision and options. A reservation precedes each potentially billable
-document conversion or OCR upload and is never refunded after an uncertain
-outcome. It limits requests, not currency, tokens, provider retries or OCR pages;
-approve provider pricing and instance settings before activation. Policy changes
-create a new budget and reprocess previously covered parts, so change them
-deliberately. Bump revision to retry an uncertain outcome or permanent failure.
+The optional `maxCalls` is a finite reservation cap (1–1000) for the exact canonical
+policy, including revision and options. The live policy omits it, so every new live mail
+is converted (ADR 0022); a reservation is still recorded for each paid call. A
+reservation precedes each potentially billable document conversion or OCR upload and is
+never refunded after an uncertain outcome. It limits requests, not currency, tokens,
+provider retries or OCR pages; approve provider pricing and instance settings before
+activation. Policy changes create a new budget and reprocess previously covered parts,
+so change them deliberately. Bump revision to retry an uncertain outcome or permanent
+failure.
 
 Paid attempt identities bind raw key, original MIME SHA, part index, exact uploaded
 attachment hash/size/MIME and policy. Rebuildable manifest/object paths are fences,
@@ -118,30 +144,36 @@ child bundle, including library diagnostics.
 
 ## Durability and bounds
 
-Discovery examines at most three complete MIME manifests per invocation and
-processes at most two parts sequentially. A D1 lease serializes scheduled runs.
-Every source is bounded to 2 MiB and checked against its MIME part SHA-256 and
-size before local processing or external upload. Outputs are bounded to 100,000
-characters and 256 KiB. Provider methods have a five-second parent deadline;
-timeout does not cancel an already accepted provider request. Unknown submission
-outcomes are retained as `unknown` and are not automatically submitted again.
+Scheduled discovery examines at most three complete MIME manifests per invocation and
+processes at most two parts sequentially; a receipt run discovers only its own mail and
+processes up to 32 parts. A D1 lease serializes all runs: three minutes, renewed before
+each part and released when the run ends. A paid-call reservation that finds the lease
+lost, with no `maxCalls`, leaves the part `pending` for the next run. Every source is
+bounded to 25 MiB, MIME extraction's attachment limit, and checked against its MIME part
+SHA-256 and size before local processing or external upload. Provider limits then apply
+per path: Workers AI document conversion 10 MiB, AI Search OCR of a PDF 10 MiB and of an
+image 4 MiB; a larger part is blocked as `source_size` from its recorded size, before it
+is read. Outputs are bounded to 100,000 characters and 256 KiB. Provider methods have a
+30-second parent deadline, enough for a 10 MiB upload; timeout does not cancel an
+already accepted provider request. Unknown submission outcomes are retained as `unknown`
+and are not automatically submitted again.
 
 OCR submission persists the item ID before a later invocation polls. Queued/running
-items defer for five minutes; polling never uploads again. Complete ingestion must
-fit one page of at most 32 indexed chunks, all returned with matching item identity
-and complete pagination. Partial/oversized output is blocked. A missing OCR binding,
-a missing PDF loader, a lost password or a malformed `ATTACHMENT_PASSWORDS` defers the
-item without uploading again.
-The 24-hour limit counts from submission. After it, the next run still polls the
-item once when the OCR binding is present and keeps a completed result. Any other
-outcome of that run blocks the row. A provider failure or rejected output keeps its
-own code, such as `ocr_failed` or `output_limit`. An item still queued or running, a
-wait for a binding or a password, or any other failure before the result is committed
-to the call receipt, including a transient one, becomes `ocr_processing_timeout`. A
-result already committed to the receipt is kept even if the row write after it
-fails. So a pause in scheduled runs does not discard a finished item unless that one
-collection attempt fails.
-Fixed diagnostics omit provider exception text.
+items defer for five minutes for the scheduled repair, while the mail's own receipt run
+collects them every minute for ten minutes; polling never uploads again. Complete
+ingestion must fit one page of at most 32 indexed chunks, all returned with matching
+item identity and complete pagination. Partial/oversized output is blocked. A missing
+OCR binding, a missing PDF loader, a lost password or a malformed `ATTACHMENT_PASSWORDS`
+defers the item without uploading again. The 24-hour limit counts from submission. After
+it, the next run still polls the item once when the OCR binding is present and keeps a
+completed result. Any other outcome of that run blocks the row. A provider failure or
+rejected output keeps its own code, such as `ocr_failed` or `output_limit`. An item
+still queued or running, a wait for a binding or a password, or any other failure before
+the result is committed to the call receipt, including a transient one, becomes
+`ocr_processing_timeout`. A result already committed to the receipt is kept even if the
+row write after it fails. So a pause in scheduled runs does not discard a finished item
+unless that one collection attempt fails. Fixed diagnostics omit provider exception
+text.
 
 The ledger distinguishes `pending`, `running`, `submitted`, `complete`, `blocked`
 and `unknown`. Each result records source manifest, original key/hash/size/MIME,
@@ -159,7 +191,7 @@ Conversion emits no mail events, sends or historical notifications.
 ## Passwords and ZIP members
 
 The trusted `AttachmentPasswordResolver` callback receives only canonical raw key,
-attachment SHA-256 and candidate limit eight. The scheduled pipeline supplies the
+attachment SHA-256 and candidate limit eight. The conversion pipeline supplies the
 bounded related-mail resolver: same source kind/namespace, sender and recipient set
 (addresses compared with ASCII-only case folding, as SQLite `lower()` does), within 30
 days, and the same parsed RFC thread, normalized subject or an exact attachment-filename
@@ -182,20 +214,20 @@ decrypted, has an encrypted entry. An unencrypted ZIP makes no lookup. Candidate
 and provider/parser exceptions are never persisted in the ledger, exposed through MCP or
 logged.
 
-Cryptographic verification decides success. ZIP processing permits eight entries,
-2 MiB per member, 4 MiB total expansion, a maximum 40:1 declared expansion ratio,
-and a five-second abort signal shared by every decryption and decompression, which
-starts after the password lookup. It rejects unsafe paths, corrupt payloads,
-and nested processing; no filesystem, worker scripts or WASM are used. Password
-required/rejected coverage is reconsidered hourly for at most eight lookup rounds,
-allowing a later password message to arrive. A round is counted in `password_checks`
-when a lookup for an encrypted item returns, including one that finds no candidate, and
-before any candidate is tried, so a failure while decrypting still uses the round. A
-lookup that times out or fails, and a storage failure before it, uses no round: the item
-returns to `pending` as `temporarily_unavailable` (a submitted OCR item stays
-`submitted` within its 24-hour limit) and is retried after five minutes, like any other
-transient failure. A failure after the lookup, such as saving extracted
-members, uses the round. After eight rounds the item is blocked as
+Cryptographic verification decides success. ZIP processing permits eight entries, 25 MiB
+per member, 16 MiB total expansion (so one ZIP's peak stays near 60 MiB of the Worker's
+128 MiB), a maximum 40:1 declared expansion ratio, and a five-second abort signal shared
+by every decryption and decompression, which starts after the password lookup. It
+rejects unsafe paths, corrupt payloads, and nested processing; no filesystem, worker
+scripts or WASM are used. Password required/rejected coverage is reconsidered hourly for
+at most eight lookup rounds, allowing a later password message to arrive. A round is
+counted in `password_checks` when a lookup for an encrypted item returns, including one
+that finds no candidate, and before any candidate is tried, so a failure while
+decrypting still uses the round. A lookup that times out or fails, and a storage failure
+before it, uses no round: the item returns to `pending` as `temporarily_unavailable` (a
+submitted OCR item stays `submitted` within its 24-hour limit) and is retried after five
+minutes, like any other transient failure. A failure after the lookup, such as saving
+extracted members, uses the round. After eight rounds the item is blocked as
 `password_attempt_budget`. Further attempts require a deliberate policy revision. A
 submitted encrypted PDF re-resolves its password to redact the OCR text; that lookup
 uses no round, so a password found in the eighth round still collects the paid result,
@@ -253,14 +285,16 @@ child with no bindings/network and configured CPU/subrequest limits. Wrong-passw
 must be checked before claiming success. New RC4/AES-128 fixture generation is not
 supported by that version, despite decryption APIs covering older revisions.
 
-The parser never runs in the archive isolate. Each candidate gets a fresh Dynamic
-Worker containing only trusted build-time code, with no bindings, no outbound
-network, zero subrequests and a fixed 2,000 ms CPU ceiling. The parent bounds each
-RPC to five seconds and the candidate sequence to ten seconds. Inputs and saved
-PDFs are at most 2 MiB; parsed page counts are limited to 100 and the registry's
-next object number to 2,000. The decrypted PDF is saved and reopened without
-credentials to verify removal of encryption and page-count consistency. Original
-encrypted bytes are retained, including when parsing fails.
+The parser never runs in the archive isolate. Each candidate gets a fresh Dynamic Worker
+containing only trusted build-time code, with no bindings, no outbound network, zero
+subrequests and a fixed 2,000 ms CPU ceiling. The parent bounds each RPC to five seconds
+and the candidate sequence to ten seconds. Inputs and saved PDFs are at most 10 MiB,
+what OCR accepts, but the 2,000 ms CPU ceiling and the uncompressed save mean most
+encrypted PDFs over a few MiB end as `pdf_resource_limit_or_unavailable` or
+`pdf_output_limit`; parsed page counts are limited to 100 and the registry's next object
+number to 2,000. The decrypted PDF is saved and reopened without credentials to verify
+removal of encryption and page-count consistency. Original encrypted bytes are retained,
+including when parsing fails.
 
 LibPDF exposes no decoded-stream byte/depth budget and uses `pako.inflate()`. A
 parent timeout cannot interrupt synchronous parsing; the child isolate and platform

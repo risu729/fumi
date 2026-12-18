@@ -13,6 +13,8 @@ import { extractArchiveMail } from "./mime-extraction.ts";
 import { dispatchRoutingSource } from "./routing-dispatch.ts";
 import { routingRuntime } from "./routing-runtime.ts";
 import { indexContentSearchSource } from "./content-search.ts";
+import { convertMailAttachments } from "./attachment-conversion.ts";
+import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { MAIL_PUSH, pushMail } from "./mail-push.ts";
@@ -34,6 +36,15 @@ const bimiRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
 };
+// Conversion of a mail's attachments (ADR 0022): up to 32 parts, each with provider calls
+// of up to 30 s, so a long timeout; a busy lease or a failed call is retried with backoff,
+// and the scheduled repair converts what this leaves.
+const conversionRetry: WorkflowStepConfig = {
+  retries: { limit: 5, delay: "30 seconds", backoff: "exponential" },
+  timeout: "10 minutes",
+};
+/** Collections of an OCR item still processing, one minute apart. */
+const OCR_COLLECTIONS = 10;
 // The preview step runs before a code push, so it retries briefly; the scheduled fill
 // builds what it leaves.
 const previewRetry: WorkflowStepConfig = {
@@ -297,14 +308,16 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       console.error(JSON.stringify({ event: "mail_correspondents", status: "deferred" }));
     }
     // Lexical indexing owns a separate retry checkpoint and cannot fail MIME completion.
-    // Conversion/semantic provider calls remain in their independently bounded repair paths.
-    try {
-      await step.do("index-content-search-v1", retry, () =>
-        redacted(() => indexContentSearchSource(this.env, params.rawKey, event.instanceId)),
-      );
-    } catch {
-      console.error(JSON.stringify({ event: "content_search_index", status: "deferred" }));
-    }
+    const indexContent = async (name: string) => {
+      try {
+        await step.do(name, retry, () =>
+          redacted(() => indexContentSearchSource(this.env, params.rawKey, event.instanceId)),
+        );
+      } catch {
+        console.error(JSON.stringify({ event: "content_search_index", status: "deferred" }));
+      }
+    };
+    await indexContent("index-content-search-v1");
     // Remote images of a new live mail, fetched now so opening it asks no sender (ADR
     // 0019): after routing has decided whether it is spam, and last, so no step above
     // waits for senders. Not repaired by Cron: a mail whose steps did not run fetches its
@@ -334,6 +347,36 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       );
     } catch {
       console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
+    }
+    // Attachment text for search, converted now rather than by the scheduled repair (ADR
+    // 0022), last: OCR collections can take minutes and nothing above waits for them. A
+    // conversion's change drops the mail's search document, so it is indexed again after
+    // each step that converted something. OCR items finish on the provider's side and are
+    // collected once a minute for a while; the repair collects what is still processing.
+    // The related-mail password search, as the scheduled repair supplies it.
+    const conversionEnv = {
+      ...this.env,
+      resolveAttachmentPasswords: (input: Parameters<typeof resolveAttachmentPasswords>[1]) =>
+        resolveAttachmentPasswords(this.env, input),
+    };
+    try {
+      let conversion = await step.do("convert-attachments-v1", conversionRetry, () =>
+        redacted(() => convertMailAttachments(conversionEnv, params.rawKey)),
+      );
+      if (conversion.processed > 0) await indexContent("index-content-search-v1-converted-0");
+      for (let round = 1; round <= OCR_COLLECTIONS && conversion.submitted > 0; round++) {
+        // oxlint-disable-next-line no-await-in-loop -- Collections are sequential by design.
+        await step.sleep(`wait-attachment-ocr-v1-${round}`, "1 minute");
+        // oxlint-disable-next-line no-await-in-loop -- See above.
+        conversion = await step.do(`collect-attachments-v1-${round}`, conversionRetry, () =>
+          redacted(() => convertMailAttachments(conversionEnv, params.rawKey)),
+        );
+        if (conversion.processed > 0)
+          // oxlint-disable-next-line no-await-in-loop -- See above.
+          await indexContent(`index-content-search-v1-converted-${round}`);
+      }
+    } catch {
+      console.error(JSON.stringify({ event: "attachment_conversion", status: "deferred" }));
     }
     await pushing;
     return extracted;

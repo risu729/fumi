@@ -223,7 +223,7 @@ describe("isolated encrypted PDF parsing", () => {
             status: "complete",
             pages: 1,
             objects: 4,
-            bytes: new Uint8Array(2 * 1024 * 1024 + 1),
+            bytes: new Uint8Array(10 * 1024 * 1024 + 1),
           }),
         }),
       }),

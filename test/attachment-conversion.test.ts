@@ -2,6 +2,8 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ConversionBusy,
+  convertMailAttachments,
   repairAttachmentConversions,
   type AttachmentConversionEnvironment,
 } from "../src/attachment-conversion.ts";
@@ -130,6 +132,95 @@ describe("private bounded attachment conversion", () => {
       processed: 0,
     });
     expect(toMarkdown).toHaveBeenCalledTimes(1);
+  });
+  it("converts one live mail's parts in its receipt workflow and leaves others to the repair", async () => {
+    const live = await source(undefined, undefined, "live-a");
+    const other = await source(undefined, undefined, "live-b");
+    const imported = await source(undefined, undefined, "imported");
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE archive_sources SET source_kind='gmail',source_namespace='synthetic-account' WHERE raw_key=?",
+    )
+      .bind(imported.raw)
+      .run();
+    const toMarkdown = vi.fn(async (file: { name: string }) => ({
+      name: file.name,
+      format: "text",
+      data: "Live synthetic document",
+    }));
+    // The live-all policy names no source allowlist and no paid-call cap (ADR 0022).
+    const { maxCalls: _cap, ...uncapped } = policy;
+    const liveAll = runtime({
+      AI: { toMarkdown },
+      ATTACHMENT_CONVERSION_CONFIG: JSON.stringify(uncapped),
+    });
+    expect(await convertMailAttachments(liveAll, live.raw, now)).toEqual({
+      enabled: true,
+      processed: 1,
+      submitted: 0,
+    });
+    expect(
+      (await env.MAIL_CATALOG.prepare("SELECT raw_key,state FROM attachment_conversions").all())
+        .results,
+    ).toEqual([{ raw_key: live.raw, state: "complete" }]);
+    // Imported mail is never converted at receipt.
+    expect(await convertMailAttachments(liveAll, imported.raw, now)).toEqual({
+      enabled: false,
+      processed: 0,
+      submitted: 0,
+    });
+    // Another mail's run holding the shared lease makes the step retry.
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO attachment_conversion_control(id,token,lease_until) VALUES(1,'other',?)",
+    )
+      .bind(now + 60000)
+      .run();
+    await expect(convertMailAttachments(liveAll, other.raw, now)).rejects.toBeInstanceOf(
+      ConversionBusy,
+    );
+    await env.MAIL_CATALOG.exec("DELETE FROM attachment_conversion_control");
+    expect(await convertMailAttachments(liveAll, other.raw, now)).toEqual({
+      enabled: true,
+      processed: 1,
+      submitted: 0,
+    });
+    expect(toMarkdown).toHaveBeenCalledTimes(2);
+  });
+  it("does not discover live mail received before liveSince or mail without attachments", async () => {
+    const old = await source(undefined, undefined, "old-live");
+    const toMarkdown = vi.fn(async (file: { name: string }) => ({
+      name: file.name,
+      format: "text",
+      data: "Old synthetic document",
+    }));
+    const { maxCalls: _cap, ...uncapped } = policy;
+    const since = runtime({
+      AI: { toMarkdown },
+      ATTACHMENT_CONVERSION_CONFIG: JSON.stringify({
+        ...uncapped,
+        liveSince: "2026-11-13T00:00:00.000Z",
+      }),
+    });
+    expect(await repairAttachmentConversions(since, now)).toEqual({ enabled: true, processed: 0 });
+    expect(await convertMailAttachments(since, old.raw, now)).toEqual({
+      enabled: true,
+      processed: 0,
+      submitted: 0,
+    });
+    expect(toMarkdown).not.toHaveBeenCalled();
+    // A mail without attachments never takes the shared lease.
+    await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET attachment_count=0 WHERE raw_key=?")
+      .bind(old.raw)
+      .run();
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO attachment_conversion_control(id,token,lease_until) VALUES(1,'other',?)",
+    )
+      .bind(now + 60000)
+      .run();
+    expect(await convertMailAttachments(since, old.raw, now)).toEqual({
+      enabled: false,
+      processed: 0,
+      submitted: 0,
+    });
   });
   it("does not discover unrelated sources when a valid trusted source is not present yet", async () => {
     await source();
@@ -382,7 +473,7 @@ describe("private bounded attachment conversion", () => {
     expect(await row()).toMatchObject({ state: "blocked", failure_code: "encrypted_pdf" });
     expect(ocr.info).not.toHaveBeenCalled();
     await source("application/octet-stream", encode("unsupported"), "unsupported");
-    await source("application/pdf", new Uint8Array(2 * 1024 * 1024 + 1), "oversized");
+    await source("application/pdf", new Uint8Array(10 * 1024 * 1024 + 1), "oversized");
     await repairAttachmentConversions(runtime({ ATTACHMENT_OCR: ocr }), now);
     const rows = (
       await env.MAIL_CATALOG.prepare(
