@@ -1133,6 +1133,8 @@ describe("web mail list", () => {
         cc: ["copy@example.invalid"],
         // A received mail seldom has a Bcc; this one has none.
         bcc: [],
+        // Inserted without its receipt: no envelope.
+        deliveredTo: null,
         subject: "Your sign-in code",
         code: {
           value: "236213",
@@ -1248,6 +1250,7 @@ describe("web mail list", () => {
         live: true,
         // A mail inserted without its receipt (test/mail-auth.test.ts reads one).
         envelopeFrom: null,
+        envelopeTo: null,
         relayed: false,
         // A live mail whose original is not stored here (test/mail-auth.test.ts).
         auth: null,
@@ -1259,6 +1262,44 @@ describe("web mail list", () => {
     });
     expect(await mail().details("mail_synthetic-none")).toEqual({ status: "not_found" });
     expect(await mail().details("not-a-mail-id")).toEqual({ status: "not_found" });
+  });
+
+  it("shows the envelope recipient beside the headers only when they do not name it", async () => {
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-envelope", {
+      metadata: {
+        subject: "Release notes",
+        from: { name: "", address: "list@example.invalid" },
+        to: [{ name: "", address: "Team@Example.invalid" }],
+      },
+    });
+    const receipt = (to: string, reason?: string) =>
+      env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET receipt_snapshot=?,forward_status='skipped' WHERE raw_key=?",
+      )
+        .bind(
+          JSON.stringify({
+            schemaVersion: 4,
+            envelope: { from: "bounce@example.invalid", to },
+            ...(reason ? { forward: { status: "skipped", reason } } : {}),
+          }),
+          key,
+        )
+        .run();
+    const page = async () => {
+      const result = await mail().read("mail_synthetic-envelope");
+      return result.status === "ready" ? result.mail.deliveredTo : result.status;
+    };
+    // An empty To, a list or a Bcc: the headers do not say where it arrived.
+    await receipt("me@example.invalid");
+    expect(await page()).toBe("me@example.invalid");
+    const details = await mail().details("mail_synthetic-envelope");
+    expect(details.status === "ready" && details.sender.envelopeTo).toBe("me@example.invalid");
+    // Named in the To, whatever its letter case: no extra line.
+    await receipt("team@example.invalid");
+    expect(await page()).toBeNull();
+    // Gmail forwarded it to fumi's own address: nothing to show beside the headers.
+    await receipt("me@example.invalid", "gmail_relay");
+    expect(await page()).toBeNull();
   });
 
   it("reads an HTML-only mail as text, and no more of a long body than its limit", async () => {

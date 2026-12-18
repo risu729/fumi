@@ -321,12 +321,18 @@ describe("Cloudflare authentication results", () => {
       expect(
         // oxlint-disable-next-line no-await-in-loop -- Two formats of one mail.
         await readMail(env, reader, "mail_synthetic-auth", format),
-      ).toMatchObject({ authentication: expected, envelope_from: "bounce+x@example.net" });
+      ).toMatchObject({
+        authentication: expected,
+        envelope_from: "bounce+x@example.net",
+        envelope_to: "me@example.invalid",
+      });
     const minimal = await readMail(env, reader, "mail_synthetic-auth", "minimal");
     expect(minimal).not.toHaveProperty("authentication");
     expect(minimal).not.toHaveProperty("envelope_from");
+    expect(minimal).not.toHaveProperty("envelope_to");
     expect(await readMailSender(env, reader, "mail_synthetic-auth")).toMatchObject({
       envelope_from: "bounce+x@example.net",
+      envelope_to: "me@example.invalid",
       relayed: false,
       authentication: expected,
     });
@@ -341,8 +347,11 @@ describe("Cloudflare authentication results", () => {
       relayed: true,
     });
     // A snapshot without an envelope, or not JSON: none.
-    await receipt({ schemaVersion: 4, envelope: { from: 1 } });
-    expect((await readMailSender(env, reader, "mail_synthetic-auth")).envelope_from).toBeNull();
+    await receipt({ schemaVersion: 4, envelope: { from: 1, to: 2 } });
+    expect(await readMailSender(env, reader, "mail_synthetic-auth")).toMatchObject({
+      envelope_from: null,
+      envelope_to: null,
+    });
     await env.MAIL_CATALOG.prepare(
       "UPDATE archive_sources SET receipt_snapshot='{' WHERE raw_key=?",
     )

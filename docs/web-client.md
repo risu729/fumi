@@ -685,14 +685,17 @@ its subject, the sender's name (its address when it has none), which opens the
 [details](#details), the full time, the header's addresses (the sender's address when
 its name is shown above and is not the address itself, then the To, Cc and Bcc
 addresses, one row per field with its word, the first ten of a field until its "and N
-more" is tapped), the [outcome](#outcome) line as the list shows it (imported mail has
-none), the verification code with its copy button ("Expires in 9 min" beside it when the
-mail stated the lifetime; once expired the code struck through and "Code expired", or
-"Code likely expired", without the button, for 12 hours), the body (its
-[HTML](#mail-html) in a frame, or its text), the attachments' names and sizes, each a
-link that downloads it, and at its foot the mail's ID with a copy button. The window's
-title is the subject. The page reads any mail ID the MCP tools read, imported mail too;
-that mail has no code or outcome.
+more" is tapped, then "Envelope to", the address fumi received a live mail at, when no
+To, Cc or Bcc address is it: a mailing list, a Bcc or an empty To; the owner could not
+see where a mail with an empty To had arrived, 2026-12-12 17:30 UTC), the
+[outcome](#outcome) line as the list shows it (imported mail has none), the verification
+code with its copy button ("Expires in 9 min" beside it when the mail stated the
+lifetime; once expired the code struck through and "Code expired", or "Code likely
+expired", without the button, for 12 hours), the body (its [HTML](#mail-html) in a
+frame, or its text), the attachments' names and sizes, each a link that downloads it,
+and at its foot the mail's ID with a copy button. The window's title is the subject. The
+page reads any mail ID the MCP tools read, imported mail too; that mail has no code or
+outcome.
 
 - **Sign-in links** (`SignInLinks` in `web/sign-in-link.tsx`), below the code, outside
   the folded details, since opening a link is an action like copying the code. A framed
@@ -889,9 +892,11 @@ own ID, so a slow answer for a mail tapped earlier never stands for another.
 - **"How it arrived"** (`readMailSender` in `src/mail-read.ts`): one line each, with its
   icon and word ("From" too, in the sheet): "Reply-To" when the mail has one, "Envelope
   from" (the SMTP `MAIL FROM` Cloudflare was given, from the receipt's `envelope.from`;
-  "none, as a bounce has" for an empty one or `<>`), "Sent by" (the server that handed
-  the mail to Cloudflare: its address, then its reverse DNS name when the field has
-  one, and the name it called itself in HELO when that differs; see
+  "none, as a bounce has" for an empty one or `<>`), "Envelope to" (the SMTP `RCPT TO`
+  from the receipt's `envelope.to`: the address fumi received the mail at, whatever its
+  To says; for mail Gmail forwarded, fumi's own address), "Sent by" (the server that
+  handed the mail to Cloudflare: its address, then its reverse DNS name when the field
+  has one, and the name it called itself in HELO when that differs; see
   [Authentication](#authentication)), then one line per DKIM, SPF, DMARC and ARC result:
   its result word with an icon (a check for `pass`, a mark of alarm for `fail`,
   `softfail` and `permerror`), its domain, and the DMARC policy. A last line says whose

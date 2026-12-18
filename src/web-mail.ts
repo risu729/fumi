@@ -343,6 +343,28 @@ const noSuchMail = (error: unknown) =>
 
 /** The longest envelope sender shown; SMTP allows 256 octets of path. */
 const ENVELOPE_CHARACTERS = 320;
+
+/** An envelope address as the page shows it: its first characters, as Cloudflare gave it. */
+function bounded(value: string | null): string | null {
+  return value === null ? null : [...value].slice(0, ENVELOPE_CHARACTERS).join("");
+}
+
+/**
+ * The envelope recipient the mail page shows beside the headers: only when no To, Cc or
+ * Bcc address is it, so a mail sent to the address it arrived at shows no extra line. A
+ * mail Gmail forwarded to fumi arrived at fumi's own address: nothing to show.
+ */
+function deliveredTo(
+  mail: { envelope_to: string | null; relayed: boolean },
+  metadata: { to: Addresses; cc: Addresses; bcc: Addresses },
+): string | null {
+  const to = mail.envelope_to?.trim() ?? "";
+  if (mail.relayed || to === "") return null;
+  const named = [metadata.to, metadata.cc, metadata.bcc]
+    .flatMap((field) => addresses(field))
+    .map((entry) => entry.toLowerCase());
+  return named.includes(to.toLowerCase()) ? null : bounded(to);
+}
 /** The most Reply-To addresses shown; a mail names one or two. */
 const REPLY_TO_ADDRESSES = 10;
 
@@ -381,6 +403,7 @@ async function mailDetails(
             sender.envelope_from === "<>"
             ? ""
             : [...sender.envelope_from].slice(0, ENVELOPE_CHARACTERS).join(""),
+      envelopeTo: bounded(sender.envelope_to),
       relayed: sender.relayed,
       auth: auth && { found: auth.found, results: auth.results, server: auth.server },
       bimi: sender.bimi,
@@ -482,6 +505,7 @@ async function read(
       to: addresses(metadata.to),
       cc: addresses(metadata.cc),
       bcc: addresses(metadata.bcc),
+      deliveredTo: deliveredTo(mail, metadata),
       subject: metadata.subject,
       code: webCode(mail.code, mail.received_at, now()),
       signIn: mail.sign_in && {

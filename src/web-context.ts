@@ -349,6 +349,8 @@ export interface MailSender {
   replyTo: string[];
   live: boolean;
   envelopeFrom: string | null;
+  /** The SMTP envelope recipient (RCPT TO): the address fumi received the mail at. */
+  envelopeTo: string | null;
   relayed: boolean;
   auth: MailAuth | null;
   /** Null for imported mail and a mail not checked yet. */
@@ -379,6 +381,12 @@ export interface MailPage {
   to: string[];
   cc: string[];
   bcc: string[];
+  /**
+   * The address fumi received the mail at (the SMTP envelope recipient, RCPT TO) when
+   * none of the To, Cc and Bcc addresses is it, as for a mailing list, a Bcc or an empty
+   * To; else null, and null for imported mail and mail Gmail forwarded to fumi.
+   */
+  deliveredTo: string | null;
   subject: string | null;
   code: MailListRow["code"];
   /**
