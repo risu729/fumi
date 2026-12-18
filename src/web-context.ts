@@ -230,6 +230,13 @@ export type SetMailStateResult =
   | { status: "mismatch" | "invalid" | "not_allowed" | "not_found" | "unavailable" };
 
 /**
+ * Whether a swipe may change the rows' states (docs/mail-state.md#the-web-client): null
+ * without `mail:state`. `start` is the state start time: a row taken back to To do reads
+ * `new` only when received at or after it, so fumi takes back no earlier row.
+ */
+export type ListStateChange = { start: string | null } | null;
+
+/**
  * `ready` carries one page of live mail, newest first; `older` continues it downwards
  * and `newer` upwards, each null where the list ends (`newer` also on the newest page,
  * which the screen reads again instead). `now` and
@@ -237,13 +244,6 @@ export type SetMailStateResult =
  * `not_allowed`: the principal lacks `mail:read`. `page_gone`: `older` was not a
  * position this list gave out.
  */
-/**
- * Whether a swipe may change the rows' states (docs/mail-state.md#the-web-client): null
- * without `mail:state`. `start` is the state start time: a row taken back to To do reads
- * `new` only when received at or after it, so fumi takes back no earlier row.
- */
-export type ListStateChange = { start: string | null } | null;
-
 export type MailListResult =
   | {
       status: "ready";

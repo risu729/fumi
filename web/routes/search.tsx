@@ -117,6 +117,8 @@ function Search() {
                 </p>
               ) : null}
               <MailList
+                // A new search starts with no swipes or message of the last one.
+                key={`${q}\n${search.page ?? ""}`}
                 rows={found.rows}
                 words={found.words}
                 now={found.now}

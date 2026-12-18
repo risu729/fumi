@@ -285,11 +285,17 @@ function SwipeRow(props: {
   const reach = () => Math.min(120, width * 0.3);
   const target = (value: number) =>
     value <= -reach() ? props.left : value >= reach() ? props.right : null;
-  const finish = (commit: boolean) => {
+  const finish = (pointer: number, commit: boolean) => {
     const was = gesture.current;
+    if (!was || was.pointer !== pointer) return;
     gesture.current = null;
-    if (!was?.sideways) return;
+    if (!was.sideways) return;
+    // The click that follows the release comes before this ends; a later one (a key, a
+    // screen reader) is a real tap.
     swiped.current = true;
+    setTimeout(() => {
+      swiped.current = false;
+    }, 100);
     const to = commit ? target(offset.current) : null;
     offset.current = 0;
     setDragging(false);
@@ -301,8 +307,18 @@ function SwipeRow(props: {
   return (
     <li
       data-mail={props.id}
-      className="relative touch-pan-y overflow-hidden border-b border-line last:border-b-0"
+      // Sideways moves are the row's; scrolling and zooming stay the browser's. Clipped only
+      // while it slides, so focus rings are not cut.
+      className={[
+        "relative border-b border-line last:border-b-0",
+        props.left || props.right ? "touch-pan-y touch-pinch-zoom" : null,
+        dx === 0 ? null : "overflow-hidden",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       onPointerDown={(event) => {
+        // A second finger leaves the first one's swipe as it is.
+        if (gesture.current) return;
         swiped.current = false;
         if (event.pointerType !== "touch" || (!props.left && !props.right)) return;
         gesture.current = {
@@ -332,8 +348,8 @@ function SwipeRow(props: {
         offset.current = value;
         setDx(value);
       }}
-      onPointerUp={() => finish(true)}
-      onPointerCancel={() => finish(false)}
+      onPointerUp={(event) => finish(event.pointerId, true)}
+      onPointerCancel={(event) => finish(event.pointerId, false)}
       onClickCapture={(event) => {
         if (!swiped.current) return;
         swiped.current = false;
@@ -381,15 +397,26 @@ export function MailList(props: {
   const [tapped, setTapped] = useState<Row | null>(null);
   const outcome = tapped?.outcome ?? null;
   const router = useRouter();
-  // States a swipe set, shown while the rows still hold the state it changed: the list
-  // reads again, and rows it does not read again keep showing the change.
-  const [swiped, setSwiped] = useState<ReadonlyMap<string, { from: State; to: State }>>(
+  // States swipes set, shown while a row still holds the state it had before its first
+  // swipe (`base`): the list reads again, and rows it does not read again (below its
+  // first page) keep showing the change. A row read again with another state drops it.
+  const [swiped, setSwiped] = useState<ReadonlyMap<string, { base: State; to: State }>>(
     () => new Map(),
   );
   const [problem, setProblem] = useState<string | null>(null);
+  const stale = props.rows.filter((mail) => {
+    const change = swiped.get(mail.id);
+    return change !== undefined && mail.state !== change.base;
+  });
+  if (stale.length > 0)
+    setSwiped((current) => {
+      const next = new Map(current);
+      for (const mail of stale) next.delete(mail.id);
+      return next;
+    });
   const stateOf = (mail: Row) => {
     const change = swiped.get(mail.id);
-    return change && mail.state === change.from ? change.to : mail.state;
+    return change && mail.state === change.base ? change.to : mail.state;
   };
   const change = props.stateChange ?? null;
   // To do only for mail that reads new once its decision is taken back.
@@ -400,18 +427,27 @@ export function MailList(props: {
     mail.receivedAt >= change.start;
   const swipe = async (mail: Row, from: State, to: State) => {
     setProblem(null);
-    setSwiped((current) => new Map(current).set(mail.id, { from, to }));
+    const before = swiped.get(mail.id);
+    const base = before?.base ?? (mail.state as State);
+    setSwiped((current) => new Map(current).set(mail.id, { base, to }));
+    // Back to what the row showed before this swipe.
     const undo = () =>
       setSwiped((current) => {
         const next = new Map(current);
-        next.delete(mail.id);
+        if (before) next.set(mail.id, before);
+        else next.delete(mail.id);
         return next;
       });
     try {
       const result = await changeMailState(mail.id, to, from);
       if (result.status === "mismatch") {
-        undo();
-        setProblem("Someone changed it meanwhile; this is the latest.");
+        // What the row showed is out of date: drop it and read the list again.
+        setSwiped((current) => {
+          const next = new Map(current);
+          next.delete(mail.id);
+          return next;
+        });
+        setProblem("Someone changed it meanwhile. Open the mail to see its state.");
       } else if (result.status !== "changed") {
         undo();
         setProblem(problemOf(result.status));
