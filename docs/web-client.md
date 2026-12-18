@@ -1402,13 +1402,14 @@ the owner's push-only rule for verification codes and sign-in links
   the address anew.
 - **Logs** (`web_push_refused` with the status, `web_push_failed` with the error's
   name) name no endpoint: its path is the device's push address.
-- **Code and sign-in-link mail.** A new live mail with a code or a sign-in link the
-  list shows pushes
-  `{"title":"<From address>","body":"Code 482 913","path":"/m/mail_<id>?copy=code","tag":"from:<From address>","copy":"code"}`
-  (or `"body":"Sign-in link · <host>"`, without `copy` and `?copy=code`; `tag` is the
-  From address in lower case, only for a sender whose domain Cloudflare
-  authenticated) to the devices of every principal whose grant still includes
-  `mail:read`, once, unless an owner handled it or an `ignore` rule decides it
+- **Code and sign-in-link mail.** A new live mail with a code or a sign-in link the list
+  shows pushes
+  `{"title":"<From address>","body":"Code 482 913","path":"/m/mail_<id>?copy=code"}`
+  with `"copy":"code"` and `"tag":"from:<From address>"` (or
+  `"body":"Sign-in link · <host>"`, without `copy` and `?copy=code`; `tag` is the From
+  address in lower case, only for a sender whose domain Cloudflare authenticated) to
+  the devices of every principal whose grant still includes `mail:read`, once, unless
+  an owner handled it or an `ignore` rule decides it
   ([verification codes: push](verification-codes.md#push)). A tap opens the mail page.
 - **Copying a code.** A service worker of a web page has no `navigator.clipboard`
   (Chromium gives it to extension service workers only), so a notification cannot copy
