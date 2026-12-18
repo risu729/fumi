@@ -717,6 +717,14 @@ describe("readSmimeCrl", () => {
     const set = crl.slice();
     set[reason - 2] = 0x31;
     expect(() => entries(set)).toThrow("entry");
+    // The reason twice, and an empty extension list (RFC 5280: SIZE (1..MAX)).
+    const odd = await Promise.all(
+      [2, 0].map((reasons) => createCrl(authority, [{ party, at: RECEIVED, reason: 1, reasons }])),
+    );
+    for (const list of odd) expect(() => entries(list)).toThrow("entry");
+    expect(
+      await Promise.all(odd.map((list) => readSmimeCrl(list, authority.ca.certificate, NOW, url))),
+    ).toEqual([null, null]);
   });
 });
 

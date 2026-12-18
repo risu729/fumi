@@ -313,10 +313,13 @@ export function signedMail(
 
 export const bytes = (text: string) => encoder.encode(text);
 
-/** A CRL of the issuing CA (or of the root) listing `revoked` at the given times and reasons. */
+/**
+ * A CRL of the issuing CA (or of the root) listing `revoked` at the given times and reasons;
+ * `reasons` writes the reason extension that many times (0: an empty extension list).
+ */
 export async function createCrl(
   authority: Authority,
-  revoked: { party: Party; at: Date; reason?: number; critical?: boolean }[] = [],
+  revoked: { party: Party; at: Date; reason?: number; critical?: boolean; reasons?: number }[] = [],
   options: { signer?: "ca" | "root"; distributionPoint?: string; others?: number } = {},
 ): Promise<Uint8Array> {
   const signer = options.signer === "root" ? authority.root : authority.ca;
@@ -335,13 +338,13 @@ export async function createCrl(
             ? {}
             : {
                 crlEntryExtensions: new pkijs.Extensions({
-                  extensions: [
+                  extensions: Array.from({ length: item.reasons ?? 1 }, () =>
                     extension(
                       "2.5.29.21",
                       item.critical ?? false,
-                      new asn1js.Enumerated({ value: item.reason }),
+                      new asn1js.Enumerated({ value: item.reason! }),
                     ),
-                  ],
+                  ),
                 }),
               }),
         }),
