@@ -44,13 +44,6 @@ auto = true
 sources = ["package.json", "bun.lock", "bunfig.toml"]
 run = "bun install --frozen-lockfile"
 
-# The Worker's code and the browser's code are two programs: web/ needs the DOM library,
-# which changes the types of Workers APIs that src/ uses.
-[tasks.typecheck]
-description = "Check TypeScript without emitting files."
-depends = ["types"]
-run = ["tsc", "tsc --project web"]
-
 [tasks.types]
 description = "Generate binding and runtime types from native Cloudflare configuration."
 depends = ["build:attachment-parser"]

@@ -1521,9 +1521,10 @@ those sizes; nothing in the build generates them.
 
 ## Checks
 
-- `mise run typecheck` checks two programs: the Worker's (`tsconfig.json`) and the
-  browser's (`web/tsconfig.json`, with the DOM library). The DOM library changes the
-  types of Workers APIs that `src/` uses, so one program cannot hold both.
+- hk's `tsc` step (in `mise run check`) checks two programs: the Worker's
+  (`tsconfig.json`) and the browser's (`web/tsconfig.json`, with the DOM library). The
+  DOM library changes the types of Workers APIs that `src/` uses, so one program cannot
+  hold both.
 - `test/web-app.test.ts` (in `mise run test`) renders the screens inside the Workers
   runtime with synthetic Access tokens: the JWT and origin checks, the nonce policy,
   escaping of the identity text and of a mail's sender, subject, recipient, preview and
