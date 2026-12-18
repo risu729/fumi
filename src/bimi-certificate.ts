@@ -608,10 +608,11 @@ function derElement(der: Uint8Array, offset: number, limit: number): DerElement 
   return { tag, start: offset, content, end };
 }
 
-/** The elements inside a constructed one, in order. */
-function derChildren(der: Uint8Array, parent: DerElement): DerElement[] {
+/** The elements inside a constructed one, in order; throws past `max` of them. */
+function derChildren(der: Uint8Array, parent: DerElement, max: number): DerElement[] {
   const out: DerElement[] = [];
   for (let offset = parent.content; offset < parent.end;) {
+    if (out.length === max) throw new Error("too many elements");
     const child = derElement(der, offset, parent.end);
     out.push(child);
     offset = child.end;
@@ -675,24 +676,38 @@ function derTime(der: Uint8Array, item: DerElement): Date {
   const [month, day, hour, minute, second] = [0, 2, 4, 6, 8].map((offset) =>
     digits(der, at + offset, 2),
   );
-  return new Date(Date.UTC(year, month! - 1, day, hour, minute, second));
+  const time = new Date(Date.UTC(year, month! - 1, day, hour, minute, second));
+  // Date.UTC rolls 31 February over into March: refuse what does not come back the same.
+  if (
+    year < 1950 ||
+    time.getUTCFullYear() !== year ||
+    time.getUTCMonth() !== month! - 1 ||
+    time.getUTCDate() !== day ||
+    time.getUTCHours() !== hour ||
+    time.getUTCMinutes() !== minute ||
+    time.getUTCSeconds() !== second
+  )
+    throw new Error("time");
+  return time;
 }
 
 /** One `revokedCertificates` entry: serial, date, then its extensions if any. */
 function crlEntry(der: Uint8Array, entry: DerElement): CrlListEntry {
   if (entry.tag !== 0x30) throw new Error("entry");
-  const [serial, date, extensions, ...more] = derChildren(der, entry);
-  if (!serial || serial.tag !== 0x02 || serial.end === serial.content || !date || more.length)
+  const [serial, date, extensions] = derChildren(der, entry, 3);
+  if (!serial || serial.tag !== 0x02 || serial.end === serial.content || !date)
     throw new Error("entry");
   let reason: number | null = null;
   let critical = false;
   if (extensions) {
     if (extensions.tag !== 0x30) throw new Error("entry");
-    for (const item of derChildren(der, extensions)) {
-      const [id, flag, value, ...extra] = derChildren(der, item);
+    const items = derChildren(der, extensions, 32);
+    if (items.length === 0) throw new Error("entry");
+    for (const item of items) {
+      if (item.tag !== 0x30) throw new Error("entry");
+      const [id, flag, value] = derChildren(der, item, 3);
       const octets = value ?? flag;
-      if (!id || id.tag !== 0x06 || !octets || octets.tag !== 0x04 || extra.length)
-        throw new Error("entry");
+      if (!id || id.tag !== 0x06 || !octets || octets.tag !== 0x04) throw new Error("entry");
       if (value) {
         if (flag!.tag !== 0x01 || flag!.end - flag!.content !== 1) throw new Error("entry");
         if (der[flag!.content] !== 0) critical = true;
@@ -700,7 +715,12 @@ function crlEntry(der: Uint8Array, entry: DerElement): CrlListEntry {
       const oid = der.subarray(id.content, id.end);
       if (oid.length === 3 && REASON_OID.every((byte, index) => oid[index] === byte)) {
         const code = derElement(der, octets.content, octets.end);
-        if (code.tag !== 0x0a || code.end !== octets.end || code.end - code.content !== 1)
+        if (
+          reason !== null ||
+          code.tag !== 0x0a ||
+          code.end !== octets.end ||
+          code.end - code.content !== 1
+        )
           throw new Error("entry");
         reason = der[code.content]!;
       }
@@ -725,11 +745,10 @@ function crlEntry(der: Uint8Array, entry: DerElement): CrlListEntry {
 export function parseCrl(der: Uint8Array): ParsedCrl {
   const outer = derElement(der, 0, der.length);
   if (outer.tag !== 0x30 || outer.end !== der.length) throw new Error("not a CRL");
-  const [tbs, ...rest] = derChildren(der, outer);
+  const [tbs, ...rest] = derChildren(der, outer, 3);
   if (!tbs || tbs.tag !== 0x30 || rest.length !== 2) throw new Error("not a CRL");
-  const fields = derChildren(der, tbs);
   // version?, signature, issuer, thisUpdate, nextUpdate?, revokedCertificates?, [0]?
-  if (fields.length > 7) throw new Error("not a CRL");
+  const fields = derChildren(der, tbs, 7);
   const timeAt = fields.findIndex((field) => field.tag === 0x17 || field.tag === 0x18);
   if (timeAt < 2) throw new Error("not a CRL");
   let listAt = timeAt + 1;

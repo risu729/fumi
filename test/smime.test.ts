@@ -10,7 +10,7 @@ import {
   readSmimeCrl,
   repairMailSmime,
 } from "../src/smime-check.ts";
-import { basicConstraints, parseCertificate, readCrl } from "../src/bimi-certificate.ts";
+import { basicConstraints, parseCertificate, parseCrl, readCrl } from "../src/bimi-certificate.ts";
 import { SMIME_ROOTS } from "../src/smime-roots.ts";
 import {
   type Authority,
@@ -693,6 +693,30 @@ describe("readSmimeCrl", () => {
     expect(await readCrl(crl, authority.ca.certificate, NOW)).toMatchObject({
       serials: [await serialHex(party)],
     });
+  });
+
+  it("refuses an entry with a date that does not exist or a malformed extension", async () => {
+    const authority = await createAuthority();
+    const party = await createSigner(authority);
+    const crl = await createCrl(authority, [
+      { party, at: new Date("2026-12-01T01:02:03.000Z"), reason: 1 },
+    ]);
+    const entries = (der: Uint8Array) => [...parseCrl(der).entries()];
+    expect(entries(crl)).toHaveLength(1);
+    const find = (wanted: number[]) =>
+      crl.findIndex((_, at) => wanted.every((byte, index) => crl[at + index] === byte));
+    // 2026-12-01 → 2026-02-31, which Date.UTC would roll over into March.
+    const date = find([...new TextEncoder().encode("261201010203Z")]);
+    expect(date).toBeGreaterThan(0);
+    const day = crl.slice();
+    day.set(new TextEncoder().encode("0231"), date + 2);
+    expect(() => entries(day)).toThrow("time");
+    // The reason extension's SEQUENCE made a SET.
+    const reason = find([0x06, 0x03, 0x55, 0x1d, 0x15]);
+    expect(crl[reason - 2]).toBe(0x30);
+    const set = crl.slice();
+    set[reason - 2] = 0x31;
+    expect(() => entries(set)).toThrow("entry");
   });
 });
 
