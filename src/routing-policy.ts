@@ -65,7 +65,7 @@ export const senderNoteSchema = v.pipe(
       (note.field !== "authDomain" || /^[a-z0-9.-]+$/.test(note.value)),
   ),
 );
-/** Also the model, key and budget source for link selection (`link-selection.ts`). */
+/** Also holds the opt-in of link selection (`link-selection.ts`). */
 export const routingPolicyConfigSchema = v.strictObject({
   schemaVersion: v.literal(1),
   enabled: v.boolean(),
