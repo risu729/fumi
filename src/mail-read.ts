@@ -14,6 +14,7 @@ import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
+import { conversionPartId } from "./conversion-part.ts";
 import { decodeWords } from "postal-mime";
 import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./mail-identity.ts";
 
@@ -474,7 +475,7 @@ async function attachmentConversionCoverage(
       }>()
   ).results;
   return rows.map((row) => ({
-    attachment_id: `part_${row.part_index}`,
+    attachment_id: conversionPartId(row.part_index),
     state: row.state,
     failure_code: row.failure_code,
     representation: row.representation,
@@ -485,7 +486,7 @@ async function attachmentConversionCoverage(
           file_uri: resourceUri(
             base,
             id,
-            `conversions/part_${row.part_index}/${row.result_sha256}`,
+            `conversions/${conversionPartId(row.part_index)}/${row.result_sha256}`,
           ),
           members: conversionMembers(row.provenance_json).map((member) => ({
             index: member.index,
@@ -496,7 +497,7 @@ async function attachmentConversionCoverage(
             file_uri: resourceUri(
               base,
               id,
-              `conversions/part_${row.part_index}/${row.result_sha256}/members/${member.index}/${member.sha256}`,
+              `conversions/${conversionPartId(row.part_index)}/${row.result_sha256}/members/${member.index}/${member.sha256}`,
             ),
           })),
         }

@@ -23,6 +23,7 @@ import {
 import { isEncryptedPdf } from "./attachment-conversion-pdf-encryption.ts";
 import { unlockPdf } from "./attachment-conversion-pdf.ts";
 import { archiveCandidate } from "./archive-key.ts";
+import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import libpdfPackage from "@libpdf/core/package.json" with { type: "json" };
 
 declare global {
@@ -147,7 +148,11 @@ function attemptReceipt(attempt: PaidAttempt): AttemptReceipt {
   }
 }
 // Only a current extraction (its original still present and unchanged) is processed or listed.
-const sourceFence = `EXISTS(SELECT 1 FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key,json_each(e.attachments_json) p WHERE e.raw_key=attachment_conversions.raw_key AND ${CURRENT_EXTRACTION_SQL} AND e.raw_sha256=attachment_conversions.mime_sha256 AND e.manifest_key=attachment_conversions.manifest_key AND json_extract(p.value,'$.index')=attachment_conversions.part_index AND json_extract(p.value,'$.key')=attachment_conversions.source_key AND json_extract(p.value,'$.sha256')=attachment_conversions.source_sha256 AND json_extract(p.value,'$.size')=attachment_conversions.source_size AND json_extract(p.value,'$.mimeType')=attachment_conversions.source_mime)`;
+const attachmentFence = `EXISTS(SELECT 1 FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key,json_each(e.attachments_json) p WHERE e.raw_key=attachment_conversions.raw_key AND ${CURRENT_EXTRACTION_SQL} AND e.raw_sha256=attachment_conversions.mime_sha256 AND e.manifest_key=attachment_conversions.manifest_key AND json_extract(p.value,'$.index')=attachment_conversions.part_index AND json_extract(p.value,'$.key')=attachment_conversions.source_key AND json_extract(p.value,'$.sha256')=attachment_conversions.source_sha256 AND json_extract(p.value,'$.size')=attachment_conversions.source_size AND json_extract(p.value,'$.mimeType')=attachment_conversions.source_mime)`;
+// A download's file is immutable once fetched; its hash and object stand for its content.
+const downloadFence = `EXISTS(SELECT 1 FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key JOIN mail_link_downloads d ON d.raw_key=e.raw_key WHERE e.raw_key=attachment_conversions.raw_key AND ${CURRENT_EXTRACTION_SQL} AND e.raw_sha256=attachment_conversions.mime_sha256 AND e.manifest_key=attachment_conversions.manifest_key AND attachment_conversions.part_index>=${DOWNLOAD_PART_BASE} AND d.link_index=attachment_conversions.part_index-${DOWNLOAD_PART_BASE} AND d.state='fetched' AND d.object_key=attachment_conversions.source_key AND d.sha256=attachment_conversions.source_sha256 AND d.size=attachment_conversions.source_size)`;
+/** The part is still the current extraction's attachment, or its fetched download. */
+const sourceFence = `(${attachmentFence} OR ${downloadFence})`;
 /** Internal read-only projection for other trusted indexers; grants no HTTP/mail authority. */
 export async function listSearchableAttachmentDerivatives(
   env: Pick<MailReadEnvironment, "MAIL_CATALOG">,
@@ -278,25 +283,148 @@ async function discover(
     // oxlint-disable-next-line no-await-in-loop -- One bounded metadata page per run, no attachment buffers held.
     await env.MAIL_CATALOG.batch(
       parts.map((part) =>
-        env.MAIL_CATALOG.prepare(
-          `INSERT INTO attachment_conversions(raw_key,part_index,manifest_key,mime_sha256,source_key,source_sha256,source_size,source_mime,policy_hash,state,updated_at) SELECT ?,?,?,?,?,?,?,?,?,'pending',? WHERE EXISTS(SELECT 1 FROM mail_extractions WHERE raw_key=? AND status='complete' AND manifest_key=?) ON CONFLICT(raw_key,part_index) DO UPDATE SET manifest_key=excluded.manifest_key,mime_sha256=excluded.mime_sha256,source_key=excluded.source_key,source_sha256=excluded.source_sha256,source_size=excluded.source_size,source_mime=excluded.source_mime,policy_hash=excluded.policy_hash,state='pending',attempt_identity=NULL,failure_code=NULL,representation=NULL,result_key=NULL,result_sha256=NULL,result_size=NULL,provenance_json=NULL,preprocessing_json=NULL,remote_item_id=NULL,password_checks=0,lease_token=NULL,lease_until=0,next_attempt_at=0,updated_at=excluded.updated_at WHERE attachment_conversions.policy_hash!=excluded.policy_hash OR attachment_conversions.manifest_key!=excluded.manifest_key OR attachment_conversions.source_sha256!=excluded.source_sha256 OR attachment_conversions.mime_sha256!=excluded.mime_sha256`,
-        ).bind(
-          row.raw_key,
-          part.index,
-          row.manifest_key,
-          row.mime_sha256,
-          part.key,
-          part.sha256,
-          part.size,
-          part.mimeType,
+        upsert(env, {
+          rawKey: row.raw_key,
+          partIndex: part.index,
+          manifestKey: row.manifest_key,
+          mimeSha256: row.mime_sha256,
+          key: part.key,
+          sha256: part.sha256,
+          size: part.size,
+          mime: part.mimeType,
           policy,
           now,
-          row.raw_key,
-          row.manifest_key,
-        ),
+        }),
       ),
     );
   }
+  await discoverDownloads(env, cfg, policy, now, rawKey);
+}
+/** Queue a part for conversion, or reset it when its source or the policy changed. */
+function upsert(
+  env: AttachmentConversionEnvironment,
+  part: {
+    rawKey: string;
+    partIndex: number;
+    manifestKey: string;
+    mimeSha256: string;
+    key: string;
+    sha256: string;
+    size: number;
+    mime: string;
+    policy: string;
+    now: number;
+  },
+) {
+  return env.MAIL_CATALOG.prepare(
+    `INSERT INTO attachment_conversions(raw_key,part_index,manifest_key,mime_sha256,source_key,source_sha256,source_size,source_mime,policy_hash,state,updated_at) SELECT ?,?,?,?,?,?,?,?,?,'pending',? WHERE EXISTS(SELECT 1 FROM mail_extractions WHERE raw_key=? AND status='complete' AND manifest_key=?) ON CONFLICT(raw_key,part_index) DO UPDATE SET manifest_key=excluded.manifest_key,mime_sha256=excluded.mime_sha256,source_key=excluded.source_key,source_sha256=excluded.source_sha256,source_size=excluded.source_size,source_mime=excluded.source_mime,policy_hash=excluded.policy_hash,state='pending',attempt_identity=NULL,failure_code=NULL,representation=NULL,result_key=NULL,result_sha256=NULL,result_size=NULL,provenance_json=NULL,preprocessing_json=NULL,remote_item_id=NULL,password_checks=0,lease_token=NULL,lease_until=0,next_attempt_at=0,updated_at=excluded.updated_at WHERE attachment_conversions.policy_hash!=excluded.policy_hash OR attachment_conversions.manifest_key!=excluded.manifest_key OR attachment_conversions.source_sha256!=excluded.source_sha256 OR attachment_conversions.mime_sha256!=excluded.mime_sha256`,
+  ).bind(
+    part.rawKey,
+    part.partIndex,
+    part.manifestKey,
+    part.mimeSha256,
+    part.key,
+    part.sha256,
+    part.size,
+    part.mime,
+    part.policy,
+    part.now,
+    part.rawKey,
+    part.manifestKey,
+  );
+}
+/**
+ * The fetched downloads of live mail (ADR 0023) with no conversion for this policy yet,
+ * at most 16 per run: as many as one mail can have.
+ */
+async function discoverDownloads(
+  env: AttachmentConversionEnvironment,
+  cfg: Config,
+  policy: string,
+  now: number,
+  rawKey?: string,
+) {
+  const scope = sourceScope(cfg, "e.raw_key");
+  const live = cfg.sourceRawKeys
+    ? ""
+    : ` AND s.source_kind='email_routing'${cfg.liveSince ? " AND s.received_at>=?" : ""}`;
+  const since = !cfg.sourceRawKeys && cfg.liveSince ? [new Date(cfg.liveSince).toISOString()] : [];
+  const one = rawKey === undefined ? "" : " AND d.raw_key=?";
+  const rows = (
+    await env.MAIL_CATALOG.prepare(
+      `SELECT d.raw_key,d.link_index,d.object_key,d.sha256,d.size,d.mime_type,d.filename,e.manifest_key,e.raw_sha256 AS mime_sha256 FROM mail_link_downloads d JOIN mail_extractions e ON e.raw_key=d.raw_key JOIN archive_sources s ON s.raw_key=e.raw_key WHERE d.state='fetched' AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}${live}${one} AND NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=d.raw_key AND a.part_index=${DOWNLOAD_PART_BASE}+d.link_index AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.source_sha256=d.sha256 AND a.policy_hash=?) AND ${scope.sql} ORDER BY d.raw_key,d.link_index LIMIT 16`,
+    )
+      .bind(...since, ...(rawKey === undefined ? [] : [rawKey]), policy, ...scope.values)
+      .all<{
+        raw_key: string;
+        link_index: number;
+        object_key: string;
+        sha256: string;
+        size: number;
+        mime_type: string | null;
+        filename: string | null;
+        manifest_key: string;
+        mime_sha256: string;
+      }>()
+  ).results;
+  if (rows.length === 0) return;
+  await env.MAIL_CATALOG.batch(
+    rows.map((row) =>
+      upsert(env, {
+        rawKey: row.raw_key,
+        partIndex: DOWNLOAD_PART_BASE + row.link_index,
+        manifestKey: row.manifest_key,
+        mimeSha256: row.mime_sha256,
+        key: row.object_key,
+        sha256: row.sha256,
+        size: row.size,
+        mime: downloadMime(row.mime_type, row.filename),
+        policy,
+        now,
+      }),
+    ),
+  );
+}
+/** Declared types that say nothing about the content: the file name's extension decides. */
+const GENERIC_TYPES = new Set([
+  "",
+  "application/octet-stream",
+  "binary/octet-stream",
+  "application/binary",
+  "application/download",
+  "application/force-download",
+  "application/x-download",
+  "application/unknown",
+]);
+const EXTENSION_TYPES: Readonly<Record<string, string>> = {
+  pdf: "application/pdf",
+  zip: "application/zip",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  xls: "application/vnd.ms-excel",
+  xlsm: "application/vnd.ms-excel.sheet.macroenabled.12",
+  xlsb: "application/vnd.ms-excel.sheet.binary.macroenabled.12",
+  csv: "text/csv",
+  txt: "text/plain",
+};
+/**
+ * The media type a downloaded file is converted as: its declared type, or, when that is
+ * missing or generic (`application/octet-stream`…), the type its file name's extension
+ * names. Servers often declare a PDF or ZIP as a generic download.
+ */
+export function downloadMime(declared: string | null, filename: string | null): string {
+  const type = (declared ?? "").trim().toLowerCase();
+  if (!GENERIC_TYPES.has(type)) return type;
+  const extension = filename?.split(".").at(-1)?.toLowerCase() ?? "";
+  return Object.hasOwn(EXTENSION_TYPES, extension)
+    ? EXTENSION_TYPES[extension]!
+    : "application/octet-stream";
 }
 // Conditions an operator or a later message can fix defer a paid submission instead of discarding it.
 const submissionWaitCodes = [
@@ -700,9 +828,9 @@ export class ConversionBusy extends Error {
 }
 
 /**
- * Convert one new live mail's attachments in its receipt workflow (ADR 0022): discover
- * its parts, convert the due ones and collect finished OCR items without waiting for
- * their five-minute poll. `submitted` counts OCR items still processing, for the
+ * Convert one new live mail's attachments and downloaded files in its receipt workflow
+ * (ADR 0022, ADR 0023): discover its parts, convert the due ones and collect finished
+ * OCR items without waiting for their five-minute poll. `submitted` counts OCR items still processing, for the
  * workflow to collect later. Throws ConversionBusy while another run holds the lease.
  */
 export async function convertMailAttachments(
@@ -710,10 +838,10 @@ export async function convertMailAttachments(
   rawKey: string,
   now = Date.now(),
 ) {
-  // Only a live mail with attachments takes the shared lease.
+  // Only a live mail with attachments or fetched downloads takes the shared lease.
   const live = await env.MAIL_CATALOG.withSession("first-primary")
     .prepare(
-      "SELECT 1 FROM archive_sources s JOIN mail_extractions e ON e.raw_key=s.raw_key WHERE s.raw_key=? AND s.source_kind='email_routing' AND e.extractor_version='mime-v1' AND e.attachment_count>0",
+      "SELECT 1 FROM archive_sources s JOIN mail_extractions e ON e.raw_key=s.raw_key WHERE s.raw_key=? AND s.source_kind='email_routing' AND e.extractor_version='mime-v1' AND (e.attachment_count>0 OR EXISTS(SELECT 1 FROM mail_link_downloads d WHERE d.raw_key=s.raw_key AND d.state='fetched'))",
     )
     .bind(rawKey)
     .first();

@@ -30,6 +30,17 @@ Since ADR 0022 (owner decision 2026-12-12), every new live mail's attachments ar
 converted by its receipt Workflow, with no paid-call cap; imported mail is not
 converted. The scheduled pass remains only as the repair.
 
+Files downloaded from a live mail's links ([link downloads](link-downloads.md), ADR
+0023) are converted the same way, in the same step and under the same policy, as part
+`1000 + <link index>` of `attachment_conversions` (migration `0057` widened the part
+range to 0 to 31 and 1000 to 1063). They are shown as `link_<index>` where attachments
+are `part_<index>`. A download's row stays current while its `mail_link_downloads` row
+is `fetched` with the same object, hash and size, and the mail's extraction is current.
+A generic declared type (`application/octet-stream` and similar) is replaced by the
+type the file name's extension names (`.pdf`, `.zip`, `.xlsx`…), because servers
+often send documents that way. Password lookup treats a downloaded file like an
+attachment of its mail.
+
 ## Supported paths
 
 | Input | Processing | Representation |
@@ -256,14 +267,16 @@ present in original mail.
 ## Search and authenticated downloads
 
 Completed searchable derivatives enter the existing lexical index. Each message
-adds at most four converted attachments and 64,000 derived characters; omitted
+adds at most four converted attachments or downloaded files (attachments first) and
+64,000 derived characters; omitted
 and truncated projections are explicit. Search and `read_email`/`read_attachment`
 expose conversion coverage. A conversion-state snapshot fences index replacement
 so an in-flight rebuild cannot publish stale derivative citations.
 
 Derived citations have `representation`, derivative `sha256`, original
 `original_sha256`, `file_uri` and `original_file_uri`. The derivative URL is
-`/api/mail/<id>/conversions/part_<index>/<sha256>`. Verified ZIP member descriptors
+`/api/mail/<id>/conversions/part_<index>/<sha256>` (`link_<index>` for a downloaded
+file). Verified ZIP member descriptors
 add `/members/<index>/<sha256>`. All downloads require the existing same-origin,
 Access/JWT and `mail:read` checks, verify current MIME identity and exact bytes,
 and use opaque attachment responses with no-store and a sandbox CSP. Original

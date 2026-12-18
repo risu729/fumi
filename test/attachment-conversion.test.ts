@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ConversionBusy,
   convertMailAttachments,
+  downloadMime,
   repairAttachmentConversions,
   type AttachmentConversionEnvironment,
 } from "../src/attachment-conversion.ts";
@@ -184,6 +185,78 @@ describe("private bounded attachment conversion", () => {
       submitted: 0,
     });
     expect(toMarkdown).toHaveBeenCalledTimes(2);
+  });
+  it("converts a file downloaded from a live mail's link and indexes it beside its attachments", async () => {
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
+    const live = await source(undefined, undefined, "with-download");
+    // A server declaring a generic type: the file name says it is a spreadsheet.
+    const file = encode("synthetic downloaded statement");
+    const sha256 = await digest(file);
+    const key = `mail-downloads/${live.raw}/${sha256}`;
+    await env.MAIL_ARCHIVE.put(key, file, { sha256 });
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,object_key,sha256,size,mime_type,filename,created_at) VALUES(?,3,'https://files.example.com/s?token=x','fetched',?,?,?,'application/octet-stream','statement.xlsx',0)",
+    )
+      .bind(live.raw, key, sha256, file.length)
+      .run();
+    const toMarkdown = vi.fn(async (file: { name: string }) => ({
+      name: file.name,
+      format: "text",
+      data: file.name.endsWith(".xlsx")
+        ? "Downloaded statement balance 67,890"
+        : "Attached synthetic document",
+    }));
+    const { maxCalls: _cap, ...uncapped } = policy;
+    const liveAll = runtime({
+      AI: { toMarkdown },
+      ATTACHMENT_CONVERSION_CONFIG: JSON.stringify(uncapped),
+    });
+    expect(await convertMailAttachments(liveAll, live.raw, now)).toEqual({
+      enabled: true,
+      processed: 2,
+      submitted: 0,
+    });
+    expect(
+      (
+        await env.MAIL_CATALOG.prepare(
+          "SELECT part_index,source_key,source_mime,state FROM attachment_conversions ORDER BY part_index",
+        ).all()
+      ).results,
+    ).toEqual([
+      {
+        part_index: 0,
+        source_key: live.key,
+        source_mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        state: "complete",
+      },
+      {
+        part_index: 1003,
+        source_key: key,
+        source_mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        state: "complete",
+      },
+    ]);
+    expect(await repairContentSearch(env)).toEqual({ indexed: 1, deferred: 0 });
+    const matches = (await searchMailContent(env, reader, { query: "67,890" }, base)).matches;
+    expect(matches).toHaveLength(1);
+    expect(matches[0]!.citation).toMatchObject({
+      part: "converted_link_3",
+      original_sha256: sha256,
+      representation: "managed_document_text",
+      original_file_uri: `${base}/api/mail/mail_with-download/attachments/link_3`,
+    });
+    // Converted once: a second run of the step finds nothing new.
+    expect(await convertMailAttachments(liveAll, live.raw, now)).toMatchObject({ processed: 0 });
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
+  });
+  it("converts a download as the type its file name names when its declared type is generic", () => {
+    expect(downloadMime("application/pdf", "x.zip")).toBe("application/pdf");
+    expect(downloadMime("Application/Octet-Stream", "Invoice.PDF")).toBe("application/pdf");
+    expect(downloadMime(null, "archive.zip")).toBe("application/zip");
+    expect(downloadMime("application/force-download", "constructor")).toBe(
+      "application/octet-stream",
+    );
+    expect(downloadMime(null, null)).toBe("application/octet-stream");
   });
   it("does not discover live mail received before liveSince or mail without attachments", async () => {
     const old = await source(undefined, undefined, "old-live");
