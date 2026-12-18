@@ -199,7 +199,6 @@ describe("S/MIME view", () => {
       (
         (await readMail(env, reader, "mail_synthetic-untrusted", "full")) as {
           attachments: unknown[];
-          smime: unknown;
         }
       ).attachments,
     ).toHaveLength(1);

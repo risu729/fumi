@@ -614,7 +614,7 @@ function Smime({ smime, at }: { smime: MailSmime; at: { now: number; timeZone: s
             : `Checked ${checked}, on arrival`}
         </span>
       ) : null}
-      {signer ? (
+      {signer || smime.result === "signed" ? (
         <span className={note}>Subject, From, To and Date are not covered by the signature.</span>
       ) : null}
     </Row>
