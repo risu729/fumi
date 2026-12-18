@@ -58,7 +58,8 @@ follows the shared configuration, groups Cloudflare runtime/build/test dependenc
 TypeScript dependencies. It followed the Vite plugin's beta tag until `cf` 1.0.0, which
 requires the stable `@cloudflare/vite-plugin` 2.x (2026-12-09).
 
-The tool lock covers Linux and Windows. mise installs Oxfmt as a standalone binary
+The tool lock covers Linux (x64 and arm64, glibc and musl), Apple silicon macOS and
+Windows (owner decision, 2026-12-18). mise installs Oxfmt as a standalone binary
 via Aqua. It installs Oxlint via its embedded aube: its dependency graph is locked
 under `.mise/locks/`, and each install must show npm provenance from the repository
 `mise.lock` records for it. LF line endings (`.gitattributes`), private mail exclusions
