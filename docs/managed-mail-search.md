@@ -72,10 +72,14 @@ in the durable call ledger. Targeting does not clear an old unknown receipt,
 automatically bump a revision, or automatically retry its upload. The existing
 per-policy reservation caps and two-part processing bound remain unchanged.
 
-Mount `repairManagedMailCorpus(env)` after MIME extraction repair in the scheduled
-handler. It discovers at most three current bodies and processes at most two
-parts per invocation. It includes live and imported archive sources without
-forwarding, sending, generating mail events or enabling historical notifications.
+A new live mail's receipt Workflow (`src/mail-processing.ts`) uploads its body and up to
+four converted attachment texts in step `index-managed-corpus-v1`, after attachment
+conversion (ADR 0022 A-3); a failure only logs `managed_mail_corpus` `deferred`. The
+scheduled handler still mounts `repairManagedMailCorpus(env)` after MIME extraction
+repair: it polls submitted items, discovers at most three current bodies and processes
+at most two parts per invocation, including live and imported archive sources. Neither
+forwards, sends, generates mail events or enables historical notifications. Both do
+nothing without the opt-in.
 
 The corpus includes UTF-8 MIME plain-text bodies up to one MiB and at most four
 completed searchable attachment derivatives per message, each up to 256 KiB. It reads

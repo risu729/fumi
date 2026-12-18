@@ -406,6 +406,15 @@ describe("mail processing Workflows in workerd", () => {
     expect(await instance.waitForStepResult({ name: "plan-remote-images-v1" })).toMatchObject({
       keys: [],
     });
+    // Attachment conversion and the managed corpus run at receipt (ADR 0022) and do
+    // nothing without their private opt-ins.
+    expect(await instance.waitForStepResult({ name: "convert-attachments-v1" })).toMatchObject({
+      processed: 0,
+    });
+    expect(await instance.waitForStepResult({ name: "index-managed-corpus-v1" })).toEqual({
+      enabled: false,
+      processed: 0,
+    });
     // The push step (ADR 0017 item 15) runs after the preview: this mail has no code, and
     // its status is all Workflow state keeps.
     expect(await instance.waitForStepResult({ name: "push-mail-v1-0" })).toEqual({
