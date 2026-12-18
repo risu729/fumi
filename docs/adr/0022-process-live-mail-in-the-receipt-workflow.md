@@ -1,0 +1,67 @@
+# ADR 0022: Process live mail in the receipt workflow, not the five-minute pass
+
+Status: accepted by the owner on 2026-12-12. At 04:27 UTC the owner asked why link
+downloads were proposed as a scheduled job ("why scheduled job?"). Shown that four kinds
+of main work run only in the five-minute scheduled pass, the owner decided at 04:34 UTC
+"attachment conversionもscheduled jobやめよう" ("stop using a scheduled job for
+attachment conversion too") and at 04:39 UTC to move items A-1 to A-4 below, starting on
+2026-12-18 16:00 JST ("A-1-4をやる、その時まで残ってたら"), adding "conversionはlive
+mail全部ね" ("conversion covers all live mail"). Item A-5, the routing shadow replay,
+was removed separately before this record. Step names, placement, retries and which
+scheduled passes stay as repairs were chosen by agents and are not confirmed by the
+owner. Not implemented yet.
+
+Date: 2026-12-18
+
+## Context
+
+- The Worker's `scheduled` handler (`src/index.ts`, every five minutes) runs about
+  twenty passes in a row. Most are repairs: the receipt workflow `MailProcessing` (or
+  the queue or the send path) already does the work at receipt, and the pass only picks
+  up what failed and backfills older mail. Others are timers that must run on a clock:
+  expired sign-in links, expired uploads, the owner manifest re-pin (ADR 0015), the
+  import workflows' watchdogs and MCP event delivery.
+- Four passes do their main work only there, so a new mail waits up to five minutes (and
+  behind every other pass) for it:
+  - A-1 attachment conversion (`repairAttachmentConversions`,
+    docs/attachment-conversion.md): text of DOCX, XLSX, CSV, HTML, PDF and images, ZIP
+    members and decrypted PDFs, for search. It is opt-in through
+    `ATTACHMENT_CONVERSION_CONFIG` with a source allowlist; after the controlled checks
+    of 2026-11-12 it was turned off, and production holds 4 completed conversions.
+  - A-2 mail identity (`repairMailIdentity`, ADR 0004): header identity and copy group,
+    200 originals per pass.
+  - A-3 managed mail corpus (`repairManagedMailCorpus`): uploads for semantic search. It
+    is opt-in through `MANAGED_MAIL_SEARCH_CONFIG`; production rows stopped on
+    2026-11-12.
+  - A-4 sent body search (`indexSentBodies`, docs/sent-body-search.md): the lexical
+    index of bodies sent through fumi.
+- Link downloads ([ADR 0023](0023-download-linked-files-at-receipt.md)) were first
+  proposed as another such pass.
+
+## Decision
+
+1. **Main work runs when the mail arrives or is sent.** A-1 to A-3 become steps of the
+   receipt workflow for live mail (`email_routing`); A-4 runs on the send path once the
+   provider accepts the send. Each keeps its ledger, fences and idempotency, so a
+   retried step does not repeat a paid call or write a second derivative.
+2. **Conversion covers all live mail.** A-1 no longer needs a source allowlist for live
+   mail; every attachment of a new live mail, and every file that ADR 0023 downloads,
+   is converted, OCR included. Imported mail is not converted by this decision.
+3. **The five-minute pass keeps repairs and timers only.** (agent) The passes for A-1 to
+   A-4 stay as repairs that retry failed or missed items in bounded batches, like the
+   preview, reply-link and content-search repairs today. New main work goes into the
+   receipt workflow, not into this pass.
+4. (agent) Step order: conversion after MIME extraction and before content search, so
+   the converted text is indexed in the same run; identity right after the catalog step;
+   the managed corpus after content search. Each new step has its own retry settings and
+   catches its failure, so one failing step does not stop the rest of the run.
+
+## Consequences
+
+- A new attachment's text is searchable seconds after receipt instead of minutes.
+- Conversion of all live mail spends Workers AI and AI Search calls on every attachment;
+  their limits and counts are recorded in docs/attachment-conversion.md and revisited if
+  cost grows.
+- The managed corpus (A-3) is moved but stays under its opt-in, which is off; turning it
+  on is a separate owner decision.
+- The scheduled handler still runs every five minutes for repairs and timers.

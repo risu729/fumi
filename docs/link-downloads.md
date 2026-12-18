@@ -1,13 +1,14 @@
 # Link downloads
 
-Status: part A (extraction, URL policy and safe fetcher) and part B (model
-selection) are implemented as library code with synthetic Workers tests. For link
-downloads nothing in production calls them: there is no migration, scheduled job or
-MCP tool for them. The URL policy and the fetcher also serve the web client's remote
-images in mail ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
-Part B adds one optional private configuration field, off by default, and no new
-binding. Parts C and D below are proposed and not implemented. No production behavior of
-link downloads has changed.
+Status: part A (extraction, URL policy and safe fetcher) and part B (model selection)
+are implemented as library code with synthetic Workers tests. The owner decided parts C
+and D on 2026-12-12 ([ADR 0023](adr/0023-download-linked-files-at-receipt.md)). For link
+downloads nothing in production calls them: there is no migration, scheduled job or MCP
+tool for them. The URL policy and the fetcher also serve the web client's remote images
+in mail ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)). Part B adds one
+optional private configuration field, off by default, and no new binding. Parts C and D
+below are proposed and not implemented. No production behavior of link downloads has
+changed.
 
 ## Request
 
@@ -254,7 +255,7 @@ which extracted candidates download a file. No per-sender allowlist exists (owne
 `extractLinkCandidates` result. Part C will supply them; nothing calls this yet.
 
 Configuration is an implementation default from 2026-11-22 08:24 UTC that awaits
-the owner's choice in [open decision 1](#open-decisions-for-the-owner). It reuses
+the owner's choice in [owner decision 1](#owner-decisions-2026-12-12). It reuses
 the optional Claude classifier of [routing policy](routing-policy.md). The model
 comes from the classifier policy (D1 `routing_policies` since 2026-12-12, once
 `config/routing-policy-v1.json`), the key from the optional
@@ -356,7 +357,7 @@ link an attacker wrote into the mail and talked the model into choosing.
 
 ## Proposed: part C, processing integration
 
-A separately leased, opt-in scheduled repair (like attachment conversion) would
+Steps of the receipt workflow for new live mail (ADR 0023) would
 fetch each selected index once and store the bytes as a derivative of the message,
 with the provenance above. Downloaded files then enter the existing
 [attachment conversion](attachment-conversion.md) and search pipeline. For a
@@ -370,37 +371,27 @@ MCP results and search indexes.
 ## Proposed: part D, MCP exposure
 
 The existing attachment read and copy tools would also serve downloaded files,
-and a new tool would list pending downloads. Whether a pending record returns the
-full URL (which can hold a token) is an open decision below.
+and a new tool would list pending downloads. Asked whether a pending record returns the
+full URL: it does (owner decision 7 below).
 
-## Open decisions for the owner
+## Owner decisions (2026-12-12)
 
-1. Model and key for part B. Options: reuse the optional Claude classifier
-   configuration (the classifier policy and `ROUTING_ANTHROPIC_API_KEY`,
-   sharing its daily call budget), or a separate private configuration with its
-   own model, key and budget. Part B implements the first option as a default
-   that awaits this decision, with its own `linkSelection.enabled` opt-in. Related:
-   whether selection should need routing's `enabled` too, and whether it needs its
-   own cap inside the shared budget. This must be decided before part C calls
-   `selectLinkDownloads` from processing: with the shared budget, link selection
-   on a busy day can use up the calls that routing classification needs.
-2. Storage layout. Proposed: content-addressed R2 objects under
-   `derived/link-v1/<raw sha256>/download/<file sha256>`, with a manifest per
-   message, mirroring `mime-v1`. Whether the URL itself is stored in R2, in D1 or
-   only as a hash, given that it can hold a token.
-3. Whether this needs a migration. A D1 ledger (like `attachment_conversions`)
-   would give leases, states (`selected`, `fetched`, `pending_login`,
-   `pending_html`, `blocked`), retry fences and a pending-download listing for
-   part D. An R2-manifest-only design avoids a migration but cannot list pending
-   downloads cheaply.
-4. Default limits: candidates per message (64), URL length (2,048 for a candidate,
-   8,192 for any requested URL), file size
-   (4 MiB; conversion currently accepts sources up to 2 MiB), total time (30 s),
-   redirects (5), downloads per message and a daily download cap.
-5. Whether `http:` links are fetched or only `https:` (including a redirect from
-   `https:` to `http:`), and whether non-default ports stay refused.
-6. Whether imported historical mail is in scope; its links have usually expired,
-   and historical notifications are suppressed.
-7. Whether MCP results for a pending download return the full URL or only its
-   host and candidate index.
-8. Retention of downloaded files and pending records.
+The owner answered the eight open decisions for parts C and D on 2026-12-12; the record,
+with quotes and the points agents chose, is
+[ADR 0023](adr/0023-download-linked-files-at-receipt.md). In short:
+
+1. Model and key: `ROUTING_ANTHROPIC_API_KEY`, calls counted apart from
+   `routing_model_budget` with no daily cap; Haiku, Sonnet and Opus are compared on
+   real mail and the fastest adequate one is used. Every new live mail with a
+   policy-passing candidate goes to the model once.
+2. Storage: bytes in R2 as derivatives of the mail; full URLs in D1.
+3. Migration: a D1 ledger.
+4. Limits: at most 16 downloads per mail, no daily cap, 64 candidates per mail; the size
+   limit matches conversion's, both raised as far as Worker memory allows.
+5. `http:` allowed (also after a redirect from `https:`); non-default ports refused.
+6. New live mail only; imported mail is out of scope.
+7. MCP returns the full URL of a pending download.
+8. No end date for files or ledger rows for now.
+
+Part C runs as receipt-workflow steps, not as a scheduled repair
+([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)).

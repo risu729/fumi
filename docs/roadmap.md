@@ -125,6 +125,11 @@ establish production delivery.
       which grows with the Takeout import (owner request, 2026-11-23). Full repair
       passes run hourly and runs in between read only new sources and due retries. See
       [scheduled scan cadence](processing-workflows.md#scheduled-scan-cadence).
+- [ ] Move the main work that runs only in the five-minute scheduled pass into the
+      receipt workflow or the send path: attachment conversion (for all live mail), mail
+      identity, the managed mail corpus and sent body search; the pass keeps repairs
+      and timers ([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md),
+      owner 2026-12-12).
 - [x] Dropped: keep importing Gmail SENT mail after the historical cutoff. It was on
       hold since 2026-11-17; the owner no longer needs it, because hand-written mail
       moves to fumi's web client (phase 4) and stays in fumi's sent archive (owner,
@@ -433,15 +438,17 @@ from mail ([ADR 0010](adr/0010-sms-from-the-owners-phone.md), owner, 2026-12-10
       CPU/memory limit enforcement remains a separate acceptance.
 - [ ] Download files from links in mail and process them like attachments
       ([#146](https://github.com/risu729/fumi/issues/146), owner, 2026-11-21 19:44
-      UTC). See [link downloads](link-downloads.md) for the design and the open
-      owner decisions. Parts, each its own PR:
+      UTC). See [link downloads](link-downloads.md) for the design; the owner decided
+      parts C and D on 2026-12-12
+      ([ADR 0023](adr/0023-download-linked-files-at-receipt.md)). Parts, each its own
+      PR:
   - [x] A: deterministic URL extraction, hard-limit URL policy and safe fetcher,
         as library code that production does not call.
   - [x] B: model selection of candidates by index, as library code that production
         does not call. It reuses the routing classifier's model, key and daily
         budget behind its own opt-in until the owner picks the model and key.
-  - [ ] C: processing integration, storage, conversion and decryption, after the
-        owner decides the storage layout, migration and limits.
+  - [ ] C: receipt-workflow steps for live mail, D1 ledger, R2 storage, conversion and
+        decryption, after a Haiku/Sonnet/Opus comparison picks the model.
   - [ ] D: downloaded files through the attachment MCP tools, and a pending
         download listing.
 
@@ -610,8 +617,7 @@ is Android and verification codes arrive by Web Push.
 ## Decisions still open
 
 Broader CEL language support, DecisionRAG quality comparison, additional attachment
-formats, actual classifier model/key, the link-download decisions listed in
-[link downloads](link-downloads.md#open-decisions-for-the-owner), plugin distribution
+formats, actual classifier model/key, plugin distribution
 and the production webhook receiver remain open. For the web client
 ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md)), the owner has not yet
 chosen whether to remove the Gmail "Send mail as" identities once the client can send.
