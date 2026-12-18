@@ -47,6 +47,9 @@ interface MailRow {
   forward_reason: string | null;
   /** The SMTP envelope sender of a live capture (MAIL FROM), `""` for a null one. */
   envelope_from: string | null;
+  /** The SMTP envelope recipient of a live capture (RCPT TO): the address the mail was
+   * delivered to, whatever its To header says. */
+  envelope_to: string | null;
   external_id: string;
   raw_key: string;
   received_at: string | null;
@@ -107,6 +110,9 @@ const MAIL_COLUMNS = `s.external_id,s.raw_key,s.received_at,s.raw_size,s.source_
  CASE WHEN s.source_kind='email_routing' AND json_valid(s.receipt_snapshot)
    AND json_type(s.receipt_snapshot,'$.envelope.from')='text'
    THEN json_extract(s.receipt_snapshot,'$.envelope.from') END AS envelope_from,
+ CASE WHEN s.source_kind='email_routing' AND json_valid(s.receipt_snapshot)
+   AND json_type(s.receipt_snapshot,'$.envelope.to')='text'
+   THEN json_extract(s.receipt_snapshot,'$.envelope.to') END AS envelope_to,
  e.status,e.failure_code,e.metadata_json,e.attachments_json,e.body_json_key,e.body_text_key,
  e.body_html_key,
  CASE WHEN ${CURRENT_EXTRACTION_SQL} THEN 1 ELSE 0 END AS extraction_current,
@@ -273,9 +279,9 @@ function copyFields(row: MailRow): { group_id?: string | null; copies?: number }
     : { group_id: row.copy_group_id ?? null, copies: row.copies };
 }
 /**
- * What Cloudflare recorded when it received a live mail: the SMTP envelope sender, and
- * its verdict with the server it took the mail from. For mail Gmail forwarded
- * (provenance.via), both are of that delivery. Null for imported mail.
+ * What Cloudflare recorded when it received a live mail: the SMTP envelope sender and
+ * recipient, and its verdict with the server it took the mail from. For mail Gmail
+ * forwarded (provenance.via), all are of that delivery. Null for imported mail.
  */
 async function receipt(
   row: MailRow,
@@ -284,6 +290,7 @@ async function receipt(
 ) {
   return {
     envelope_from: row.envelope_from,
+    envelope_to: row.envelope_to,
     authentication: await authentication,
     bimi: await bimi,
   };
@@ -1524,7 +1531,16 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
   const html = extractionCurrent(row) && row.body_html_key !== null;
   // The looser sign-in links of the mail page, with their warnings.
   const signIn = await readMailSignInCandidates(env, row.raw_key);
-  return { ...summary(row), ...webFields(row), attachments, body, html, sign_in: signIn };
+  return {
+    ...summary(row),
+    ...webFields(row),
+    attachments,
+    body,
+    html,
+    sign_in: signIn,
+    envelope_to: row.envelope_to,
+    relayed: row.forward_reason === "gmail_relay",
+  };
 }
 
 /**
@@ -1549,6 +1565,7 @@ export async function readMailSender(
     /** fumi received it itself (Email Routing), not from an import. */
     live: row.source_kind === "email_routing",
     envelope_from: row.envelope_from,
+    envelope_to: row.envelope_to,
     relayed: row.forward_reason === "gmail_relay",
     authentication,
     bimi,

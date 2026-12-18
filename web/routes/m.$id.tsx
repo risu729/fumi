@@ -229,7 +229,8 @@ const ADDRESSES_SHOWN = 10;
 /**
  * The header's addresses, as a mail client shows them: the sender's address when its name
  * is the one above (the name alone is not who sent it), then every To, Cc and Bcc address,
- * the first ten of a field until its "and N more" is tapped.
+ * the first ten of a field until its "and N more" is tapped, then the envelope recipient
+ * when none of them is it.
  */
 function Addresses({ mail }: { mail: Loaded["mail"] }) {
   const from = mail.from;
@@ -238,6 +239,9 @@ function Addresses({ mail }: { mail: Loaded["mail"] }) {
     ["To", mail.to],
     ["Cc", mail.cc],
     ["Bcc", mail.bcc],
+    // The address it arrived at, when the headers do not name it (owner, 2026-12-12 17:30
+    // UTC: a mail with an empty To showed no recipient at all).
+    ["Envelope to", mail.deliveredTo === null ? [] : [mail.deliveredTo]],
   ];
   const shown = rows.filter(([, addresses]) => addresses.length > 0);
   return shown.length ? (

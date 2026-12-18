@@ -9,6 +9,7 @@ import CircleAlert from "lucide-react/icons/circle-alert";
 import CircleCheck from "lucide-react/icons/circle-check";
 import CircleMinus from "lucide-react/icons/circle-minus";
 import LoaderCircle from "lucide-react/icons/loader-circle";
+import Inbox from "lucide-react/icons/inbox";
 import Mail from "lucide-react/icons/mail";
 import Reply from "lucide-react/icons/reply";
 import Server from "lucide-react/icons/server";
@@ -252,6 +253,16 @@ function Sender({
               {sender.relayed
                 ? "Gmail's forwarding address"
                 : "The address the sending server gave for replies about delivery"}
+            </span>
+          </Row>
+        )}
+        {sender.envelopeTo === null ? null : (
+          <Row icon={Inbox} word="Envelope to">
+            {sender.envelopeTo}
+            <span className="block text-[13px] text-muted">
+              {sender.relayed
+                ? "fumi's address Gmail forwarded it to"
+                : "The address fumi received it at, whatever its To says"}
             </span>
           </Row>
         )}
