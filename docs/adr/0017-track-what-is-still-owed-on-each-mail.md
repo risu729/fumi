@@ -298,6 +298,17 @@ Date: 2026-12-12
   `received_before_cutoff` and no classifier call. Without a destination, mail before
   the cutoff is held like other mail until one is set. The code and link push is a
   push-only rule (item 15), so it already runs with the rules.
+- **Amendment of 2026-12-18** (owner, 2026-12-12 17:30 UTC, started on 2026-12-18:
+  "保存に理由必須にしないで", and a list swipe that sets done or "newに戻す"): items 1,
+  2 and 5 change. `kept` needs no note; a note stays optional for agents and the owner.
+  `new` can be set: it takes a decision back. The item's row in `mail_states` is
+  deleted, and the change is recorded in `mail_state_changes` with `to_state` `new`
+  (migration 0055 rebuilds both tables to drop the note check and allow `new`). A mail
+  received before the start time cannot be taken back (error `before_start`): it would
+  have no state, so no page could decide it again. Routing closes a mail only
+  when nobody ever decided it, so a mail the owner took back stays `new`. The page's
+  buttons are Done, Keep and "Back to To do", one tap each; Reopen and its note form are
+  gone.
 
 ## Alternatives
 

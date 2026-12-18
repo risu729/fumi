@@ -29,9 +29,11 @@ import { listSmsRows, readSms } from "./sms-read.ts";
 import {
   type MailState,
   safeStateOfMail,
+  readsNew,
   safeStateOfSms,
   setMailStateSchema,
   setMailStates,
+  stateStart,
   type SetResult,
 } from "./mail-state.ts";
 import { extractVerificationCode } from "./verification-code.ts";
@@ -415,7 +417,11 @@ async function mailDetails(
 }
 
 /** The page's view of a state: the stored fields and whether the buttons may change it. */
-function webState(state: MailState | null, canChange: boolean): WebMailState | null {
+function webState(
+  state: MailState | null,
+  canChange: boolean,
+  canReopen: boolean,
+): WebMailState | null {
   return (
     state && {
       value: state.value,
@@ -424,16 +430,26 @@ function webState(state: MailState | null, canChange: boolean): WebMailState | n
       note: state.note,
       changes: state.changes,
       canChange,
+      canReopen,
     }
   );
 }
 
-/** Done, Keep or Reopen from a page (docs/mail-state.md#the-web-client). */
+/** The state start time, or null when it cannot be read (the page then offers no To do). */
+async function safeStateStart(env: MailReadEnvironment) {
+  try {
+    return await stateStart(env);
+  } catch {
+    return null;
+  }
+}
+
+/** Done, Keep or Back to To do from a page (docs/mail-state.md#the-web-client). */
 async function setState(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   id: string,
-  state: "kept" | "done",
+  state: "new" | "kept" | "done",
   expected: "new" | "kept" | "done",
   note: string | null,
 ): Promise<SetMailStateResult> {
@@ -460,8 +476,9 @@ async function setState(
   }
   if (result.error === "state_mismatch") return { status: "mismatch" };
   if (result.error === "forbidden") return { status: "not_allowed" };
+  if (result.error === "before_start") return { status: "invalid" };
   if (result.error !== undefined) return { status: "not_found" };
-  return { status: "changed", state };
+  return { status: "changed", state: result.state };
 }
 
 async function read(
@@ -477,13 +494,15 @@ async function read(
   let html: Awaited<ReturnType<typeof readMailHtml>>;
   let state: MailState | null;
   let remoteImages: boolean;
+  let start: string | null;
   try {
-    [mail, labels, html, state, remoteImages] = await Promise.all([
+    [mail, labels, html, state, remoteImages, start] = await Promise.all([
       readMailPage(env, principal, id),
       readRuleLabels(env),
       readMailHtml(env, principal, id, { withImagePartsOnly: true }),
       safeStateOfMail(env, id),
       mayLoadRemoteImages(env, id),
+      safeStateStart(env),
     ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };
@@ -526,7 +545,11 @@ async function read(
       },
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
       logo: mail.logo,
-      state: webState(state, hasScope(principal, "mail:read") && hasScope(principal, "mail:state")),
+      state: webState(
+        state,
+        hasScope(principal, "mail:read") && hasScope(principal, "mail:state"),
+        readsNew(mail.received_at, start),
+      ),
       body: mail.body,
       html: mail.html,
       remoteImagesHeld: mail.html && !remoteImages,
@@ -859,12 +882,14 @@ async function smsPage(
   let listed: ListedSms | undefined;
   let labels: Map<string, string>;
   let state: MailState | null;
+  let start: string | null;
   try {
-    [sms, [listed], labels, state] = await Promise.all([
+    [sms, [listed], labels, state, start] = await Promise.all([
       readSms(env, principal, id),
       listSmsRows(env, principal, { limit: 1, id }),
       readRuleLabels(env),
       safeStateOfSms(env, id),
+      safeStateStart(env),
     ]);
   } catch (error) {
     if (noSuchMail(error)) return { status: "not_found" };
@@ -880,7 +905,11 @@ async function smsPage(
       text: sms.text,
       code: smsCode(sms.text, sms.received_at, now()),
       outcome: labelled(listed?.routing ? mailOutcome(listed.routing) : null, labels),
-      state: webState(state, hasScope(principal, "mail:read") && hasScope(principal, "mail:state")),
+      state: webState(
+        state,
+        hasScope(principal, "mail:read") && hasScope(principal, "mail:state"),
+        readsNew(sms.received_at, start),
+      ),
     },
     now: now(),
     timeZone,

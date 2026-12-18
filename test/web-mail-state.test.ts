@@ -131,7 +131,11 @@ describe("web mail state", () => {
         },
       ],
       canChange: true,
+      // With no start time it would have no state once taken back.
+      canReopen: false,
     });
+    await setStart("2026-12-19T00:00:00.000Z");
+    expect(page(await mail().read("mail_web-state-kept"))).toMatchObject({ canReopen: true });
     expect(page(await mail(reader).read("mail_web-state-kept"))).toMatchObject({
       value: "kept",
       canChange: false,
@@ -145,18 +149,23 @@ describe("web mail state", () => {
       canChange: false,
     });
     // No state before the start time, so no panel.
-    expect(page(await mail().read("mail_web-state-new"))).toBeNull();
+    expect(page(await mail().read("mail_web-state-old"))).toBeNull();
   });
 
-  it("records Done, Keep and Reopen with the actor web", async () => {
+  it("records Done, Keep and To do with the actor web", async () => {
     await fourMails();
     await setStart("2026-12-19T00:00:00.000Z");
     expect(await mail(reader).setState("mail_web-state-new", "done", "new", null)).toEqual({
       status: "not_allowed",
     });
-    // Keep needs a note.
+    // Keep needs no note (a swipe gives none), and To do takes it back.
     expect(await mail().setState("mail_web-state-new", "kept", "new", null)).toEqual({
-      status: "invalid",
+      status: "changed",
+      state: "kept",
+    });
+    expect(await mail().setState("mail_web-state-new", "new", "kept", null)).toEqual({
+      status: "changed",
+      state: "new",
     });
     expect(await mail().setState("mail_web-state-new", "kept", "new", "call back")).toEqual({
       status: "changed",
@@ -183,6 +192,8 @@ describe("web mail state", () => {
         { from: "done", to: "kept", actor: "web" },
         { from: "kept", to: "done", actor: "web" },
         { from: null, to: "kept", actor: "web", note: "call back" },
+        { from: "kept", to: "new", actor: "web" },
+        { from: null, to: "kept", actor: "web", note: null },
       ],
     });
     // Imported mail and unknown IDs.

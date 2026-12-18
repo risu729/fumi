@@ -41,7 +41,7 @@ const access = await syntheticAccess(
     "user:synthetic": {
       // mail:routing shows a mail page's "How fumi handled it" with the rule's expression.
       // sms:read shows SMS in the list, once the visit's last steps store one.
-      // mail:state shows the Done, Keep and Reopen buttons on a page.
+      // mail:state shows the Done, Keep and Back to To do buttons on a page.
       scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "mail:state", "sms:read"],
       fromAddresses: [],
     },
@@ -2308,27 +2308,33 @@ async function visit(size, colorScheme) {
   const keptRow = page.locator('li[data-mail="mail_synthetic-1"]');
   await keptRow.getByRole("link", { name: /, kept, / }).waitFor();
   await shot("todo");
+  // A start time before the mail, so Back to To do is offered (it reads new once taken
+  // back); set after the To do list, where it would make the other mail new too.
+  await catalog
+    .prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+    .bind(new Date(start - 48 * 60_000).toISOString())
+    .run();
   await page.goto(`${access.origin}/m/mail_synthetic-1`);
   const status = page.getByRole("region", { name: "Status" });
   await status.getByText("The owner must reply.").waitFor();
   await status.getByText("by synthetic-agent").waitFor();
-  assert.equal(await status.getByRole("button", { name: "Reopen" }).count(), 0, name);
+  // Kept: Done and Back to To do, each one tap.
+  assert.equal(await status.getByRole("button", { name: "Keep" }).count(), 0, name);
   await shot("mail-state");
   await Promise.all([called(), status.getByRole("button", { name: "Done" }).click()]);
   await status.getByText("by web").waitFor();
-  await status.getByRole("button", { name: "Reopen" }).waitFor();
+  await status.getByRole("button", { name: "Keep" }).waitFor();
   assert.equal(await status.getByRole("button", { name: "Done" }).count(), 0, name);
-  // Reopen asks what is still owed before it keeps the mail again.
-  await status.getByRole("button", { name: "Reopen" }).click();
-  await status.getByRole("textbox", { name: "What is still owed?" }).fill("Pay the invoice.");
-  await Promise.all([
-    called(),
-    status.getByRole("button", { name: "Reopen", exact: true }).click(),
-  ]);
-  await status.getByText("Pay the invoice.", { exact: true }).waitFor();
+  // Back to To do takes the decision back; Keep then keeps it with no note.
+  await Promise.all([called(), status.getByRole("button", { name: "Back to To do" }).click()]);
+  await status.getByRole("button", { name: "Done" }).waitFor();
+  await Promise.all([called(), status.getByRole("button", { name: "Keep" }).click()]);
+  await status.getByRole("button", { name: "Back to To do" }).waitFor();
+  assert.equal(await status.getByRole("button", { name: "Keep" }).count(), 0, name);
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_states"),
     catalog.prepare("DELETE FROM mail_state_changes"),
+    catalog.prepare("DELETE FROM mail_state_start"),
   ]);
   // Before the context closes: closing ends a request still on its way, such as the
   // router reading ahead for a link the pointer passed over.

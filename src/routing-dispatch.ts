@@ -702,8 +702,9 @@ export const ROUTING_STATE_PRINCIPAL = "fumi:routing";
 /**
  * Writes `done` for a mail routing just decided, as the statements after the job update
  * that must have changed one row (changes()=1). `done` is written only while the mail is
- * `new`: no stored decision, and received at or after the state start time, so it never
- * overrides an agent or the owner, and nothing is written before the start time is set
+ * `new` and nobody ever decided it (no history, so a decision taken back to `new` stays
+ * so), and received at or after the state start time, so it never overrides an agent or
+ * the owner, and nothing is written before the start time is set
  * (ADR 0017 items 7 and 18). The change history row follows only when the state did.
  */
 function closeStatements(
@@ -718,6 +719,8 @@ function closeStatements(
       .prepare(`INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
       SELECT ?1,?2,'done',?3,?4,?5,?6,?7 WHERE changes()=1 AND ?3 IS NOT NULL
         AND ?3>=(SELECT start_at FROM mail_state_start WHERE id=1)
+        -- Never after someone took a decision back to new (migration 0055).
+        AND NOT EXISTS(SELECT 1 FROM mail_state_changes WHERE raw_key=?1)
       ON CONFLICT(raw_key) DO NOTHING`)
       .bind(
         item.rawKey,
