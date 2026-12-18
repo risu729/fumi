@@ -374,8 +374,48 @@ async function readIdentity(
 }
 
 /**
+ * The identity of one live original, written in the receipt workflow (ADR 0022) so a new
+ * mail is grouped with its copies at once. An imported original (left to the repair's
+ * ordered batches), one that already has a current row, or one not present is left alone. A read or write failure throws for the step's retry;
+ * the scheduled repair below indexes what the step leaves.
+ */
+export async function indexMailIdentity(
+  env: MailIdentityEnvironment,
+  rawKey: string,
+  now = new Date(),
+): Promise<"indexed" | "blocked" | "absent"> {
+  const row = await env.MAIL_CATALOG.withSession("first-primary")
+    .prepare(
+      `SELECT s.raw_key,s.raw_sha256,s.source_kind,i.raw_key IS NOT NULL AS replaced FROM archive_sources s LEFT JOIN mail_identity i ON i.raw_key=s.raw_key
+      WHERE s.raw_key=? AND s.source_kind='email_routing' AND (i.raw_key IS NULL OR NOT ${CURRENT_IDENTITY_SQL}) AND s.raw_state='present' AND s.raw_sha256 IS NOT NULL`,
+    )
+    .bind(rawKey)
+    .first<{ raw_key: string; raw_sha256: string; source_kind: string; replaced: number }>();
+  if (!row) return "absent";
+  const result = await readIdentity(env.MAIL_ARCHIVE, row.raw_key, row.raw_sha256);
+  await env.MAIL_CATALOG.batch([
+    ...(row.replaced
+      ? [
+          env.MAIL_CATALOG.prepare(
+            "DELETE FROM mail_identity WHERE raw_key=? AND identity_version!=?",
+          ).bind(row.raw_key, IDENTITY_VERSION),
+        ]
+      : []),
+    await identityStatement(
+      env.MAIL_CATALOG,
+      row.raw_key,
+      row.raw_sha256,
+      result,
+      now.toISOString(),
+      (MAILBOX_SOURCE_KINDS as readonly string[]).includes(row.source_kind),
+    ),
+  ]);
+  return typeof result === "string" ? "blocked" : "indexed";
+}
+
+/**
  * Bounded backfill: indexes up to IDENTITY_BATCH present originals that have no row yet,
- * newest first, so live mail is grouped within one scheduled interval. A scheduled run
+ * newest first: what the receipt workflow's step missed, and older originals. A scheduled run
  * looks among sources added since its last clean pass, and across the whole catalog at
  * the cadence in scan-schedule.ts.
  */
