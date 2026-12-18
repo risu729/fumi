@@ -3,6 +3,10 @@ import { eventStatement } from "./event-store.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
 import { messageIds } from "./mail-reply-links.ts";
+import { indexSentBody } from "./sent-body-search.ts";
+
+/** How long a send waits to index its body before answering (ADR 0022). */
+const SEND_INDEX_TIMEOUT_MS = 5000;
 import {
   ComposeError,
   composeForward,
@@ -1342,6 +1346,18 @@ async function submit(
       lifecycle(session, operationId, principal.id, "unknown"),
     ]);
   }
+  // Index the sent body now (ADR 0022), for at most a few seconds so a slow store cannot
+  // hold the answer to a send that succeeded; what it leaves, the scheduled repair indexes.
+  let indexTimer: ReturnType<typeof setTimeout> | undefined;
+  const indexed = await Promise.race([
+    indexSentBody(ctx, operationId).catch(() => "deferred" as const),
+    new Promise<"timeout">((resolve) => {
+      indexTimer = setTimeout(() => resolve("timeout"), SEND_INDEX_TIMEOUT_MS);
+    }),
+  ]);
+  clearTimeout(indexTimer);
+  if (indexed === "deferred" || indexed === "timeout")
+    console.error(JSON.stringify({ event: "sent_body_search", status: indexed }));
   return getSendStatus(ctx, principal, operationId);
 }
 

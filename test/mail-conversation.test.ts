@@ -327,7 +327,8 @@ describe("web conversation", () => {
         from: null,
         to: { address: "recipient@example.invalid", others: 0 },
         subject: "Sent send",
-        preview: null,
+        // The send path indexes the body at once (ADR 0022).
+        preview: "Synthetic body",
         sent: true,
         imported: false,
         current: false,

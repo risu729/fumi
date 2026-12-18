@@ -43,7 +43,11 @@ const hex = async (bytes: Uint8Array) =>
     .map((value) => value.toString(16).padStart(2, "0"))
     .join("");
 
-/** Sends through fumi's outbound path, then fixes the operation time. */
+/**
+ * Sends through fumi's outbound path, then fixes the operation time. The send path
+ * indexes the body at once (ADR 0022); this undoes that, so the scheduled repair below
+ * finds the operation as it would after a failed index at send time.
+ */
 async function sent(
   principal: MailPrincipal,
   key: string,
@@ -58,9 +62,12 @@ async function sent(
     key,
   );
   const operation = String(status.operation_id);
-  await env.MAIL_CATALOG.prepare("UPDATE outbound_operations SET created_at=? WHERE operation_id=?")
-    .bind(Date.parse(at), operation)
-    .run();
+  await env.MAIL_CATALOG.batch([
+    env.MAIL_CATALOG.prepare(
+      "UPDATE outbound_operations SET created_at=?, body_search_json=NULL WHERE operation_id=?",
+    ).bind(Date.parse(at), operation),
+    env.MAIL_CATALOG.prepare("DELETE FROM sent_search_chunks WHERE operation_id=?").bind(operation),
+  ]);
   return `sent_${operation}`;
 }
 
@@ -620,6 +627,25 @@ describe("sent body search pages", () => {
 });
 
 describe("sent body indexing", () => {
+  it("indexes a send's body when the send settles, before any scheduled run", async () => {
+    const status = await sendMail(
+      context(),
+      owner,
+      { ...message, payload: { text: "immediate needle" } },
+      "immediate",
+    );
+    const id = `sent_${String(status.operation_id)}`;
+    expect(JSON.parse((await bodySearch(id))!)).toMatchObject({ status: "ready", chunks: 1 });
+    expect(await ids(owner, "immediate needle")).toEqual([id]);
+    // The scheduled repair finds nothing left to do.
+    expect(await indexSentBodies(env)).toEqual({
+      indexed: 0,
+      unavailable: 0,
+      skipped: 0,
+      deferred: 0,
+    });
+  });
+
   it("marks inputs that can never be read and retries request failures", async () => {
     const missing = await sent(owner, "missing", "2026-11-01T00:00:00.000Z");
     const changed = await sent(owner, "changed", "2026-11-02T00:00:00.000Z");
