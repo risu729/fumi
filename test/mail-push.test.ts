@@ -278,12 +278,21 @@ describe("mail push (ADR 0017 item 15)", () => {
         open(new Uint8Array(await new Response(init!.body).arrayBuffer()), phone),
       ),
     );
+    // A tap on a code opens the page with `copy=code`, which copies it; a newer code or
+    // link from the same sender replaces the notification before it.
     expect(sent).toEqual([
-      { title: "sender@example.invalid", body: "Code 482 913", path: "/m/mail_code" },
+      {
+        title: "sender@example.invalid",
+        body: "Code 482 913",
+        path: "/m/mail_code?copy=code",
+        tag: "from:sender@example.invalid",
+        copy: "code",
+      },
       {
         title: "sender@example.invalid",
         body: "Sign-in link · app.example.invalid",
         path: "/m/mail_link",
+        tag: "from:sender@example.invalid",
       },
     ]);
     // The URL itself never leaves fumi in a push.
@@ -491,7 +500,13 @@ describe("mail push (ADR 0017 item 15)", () => {
       { title: "family@example.invalid", body: "週末の 予定", path: "/m/mail_family" },
       { title: "sender@example.invalid", body: "Muted digest", path: "/m/mail_muted" },
       // A code goes in the text whoever asked for the push.
-      { title: "sender@example.invalid", body: "Code 482913", path: "/m/mail_muted-code" },
+      {
+        title: "sender@example.invalid",
+        body: "Code 482913",
+        path: "/m/mail_muted-code?copy=code",
+        tag: "from:sender@example.invalid",
+        copy: "code",
+      },
     ]);
     expect(new Headers(fetched.mock.calls[0]![1]?.headers).get("ttl")).toBe(
       String(MAIL_PUSH.subjectTtlSeconds),

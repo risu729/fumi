@@ -11,7 +11,14 @@ import Mail from "lucide-react/icons/mail";
 import Sparkles from "lucide-react/icons/sparkles";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
 import UserCheck from "lucide-react/icons/user-check";
-import { type ComponentType, type MouseEvent, type ReactNode, useEffect, useState } from "react";
+import {
+  type ComponentType,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { MailListRow, MailOutcome } from "../src/web-context.ts";
 import { phase, span, useNow } from "./expiry.ts";
 
@@ -210,12 +217,15 @@ export function Code({
   code,
   small,
   now: initial,
+  copyNow,
 }: {
   code: NonNullable<MailListRow["code"]>;
   /** A row's chip: the code and the copy icon in one button, drawn 28 px tall. */
   small?: boolean;
   /** The server's time of the read (`now` of the loader), for the first render. */
   now: number;
+  /** Copies the code as the page opens, unless it has expired (a notification's tap). */
+  copyNow?: (() => void) | undefined;
 }) {
   const now = useNow(initial);
   const { result, copy } = useCopy(code.value);
@@ -235,7 +245,7 @@ export function Code({
         <span className={`shrink-0 text-sm font-medium ${tone}`}>{status}</span>
       </p>
     ) : (
-      <Copyable value={code.value} name={name} className="mt-0.5">
+      <Copyable value={code.value} name={name} className="mt-0.5" copyNow={copyNow}>
         <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider tabular-nums">
           {code.display}
         </span>
@@ -302,6 +312,31 @@ export function useCopy(value: string) {
 }
 
 /**
+ * Runs `copy` once when the component mounts with `done`, then calls `done`. Chrome
+ * writes the clipboard without a click but only for a focused page, and a page a
+ * notification opens may get focus a moment after it renders: then it copies on focus.
+ */
+function useCopyNow(copy: () => Promise<void>, done: (() => void) | undefined) {
+  // Only what the first render held: the page drops the request from its address after.
+  const pending = useRef(done);
+  useEffect(() => {
+    const run = () => {
+      const finish = pending.current;
+      if (!finish) return;
+      pending.current = undefined;
+      void copy().finally(finish);
+    };
+    if (!pending.current) return;
+    if (document.hasFocus()) {
+      run();
+      return;
+    }
+    window.addEventListener("focus", run, { once: true });
+    return () => window.removeEventListener("focus", run);
+  }, [copy]);
+}
+
+/**
  * `children` (how `value` is shown), a 44 px button named `name` that copies `value`, and
  * beside it, for a moment, what a click did: `copied`, by default "Copied <value>".
  */
@@ -310,15 +345,19 @@ export function Copyable({
   name,
   copied = `Copied ${value}`,
   className,
+  copyNow,
   children,
 }: {
   value: string;
   name: string;
   copied?: string;
   className?: string;
+  /** Copies `value` once as the page opens, then calls this (a notification's tap). */
+  copyNow?: (() => void) | undefined;
   children: ReactNode;
 }) {
   const { result, copy } = useCopy(value);
+  useCopyNow(copy, copyNow);
   return (
     <p className={["flex items-center gap-1", className].filter(Boolean).join(" ")}>
       {children}

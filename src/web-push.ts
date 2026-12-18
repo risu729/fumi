@@ -131,6 +131,13 @@ export interface PushNotification {
   body: string;
   /** The page a tap opens: a path on fumi's own origin (public/sw.js checks it again). */
   path: string;
+  /**
+   * A notification with the same tag replaces the one before it on the device, which
+   * alerts again (public/sw.js).
+   */
+  tag?: string;
+  /** `code`: the notification gets a "Copy code" button, which opens `path` too. */
+  copy?: "code";
 }
 
 /**

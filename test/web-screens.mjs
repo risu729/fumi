@@ -833,6 +833,19 @@ async function visit(size, colorScheme) {
     ].map((path) => new URL(pageOnThisOrigin(path)).pathname),
   );
   assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
+  // The notification's images are the files, written into the worker: Access answers a
+  // notification's fetch of the files themselves with 401.
+  const notificationImages = await serviceWorker.evaluate(() => [ICON, BADGE]);
+  assert.deepEqual(
+    notificationImages,
+    await Promise.all(
+      ["icon-192.png", "badge-96.png"].map(
+        async (file) =>
+          `data:image/png;base64,${(await readFile(new URL(`../public/${file}`, import.meta.url))).toString("base64")}`,
+      ),
+    ),
+    name,
+  );
   await shot("mail");
   // The search box at the top is a finger's target of at least 44 px.
   const searchBox = await page.locator("header form").boundingBox();
@@ -1153,6 +1166,19 @@ async function visit(size, colorScheme) {
   await page.getByRole("status").getByText("Copied 482913").waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "482913", name);
   await page.getByText("Copied 482913").waitFor({ state: "detached" });
+  // A tap on a code's notification opens the page with `copy=code`: the code is copied
+  // as the page opens, and the request leaves the address, so a reload copies nothing.
+  const mailPage = new URL(page.url()).pathname;
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await page.goto(`${access.origin}${mailPage}?copy=code`);
+  await page.getByRole("status").getByText("Copied 482913").waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "482913", name);
+  await page.waitForURL((url) => url.pathname === mailPage && url.search === "");
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await page.reload();
+  await page.getByRole("button", { name: "Copy code 482913" }).waitFor();
+  assert.equal(await page.getByText("Copied 482913").count(), 0, name);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "", name);
   // The mail's ID, as fumi's MCP tools take it, copies from the foot of the page.
   const mailId = new URL(page.url()).pathname.slice("/m/".length);
   assert.match(mailId, /^mail_synthetic-/, name);

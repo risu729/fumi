@@ -26,6 +26,10 @@ import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
 
 export const Route = createFileRoute("/m/$id")({
+  // `copy=code`: a notification's tap opened the page, which copies the code once
+  // (docs/web-client.md#notifications) and drops the request from its address.
+  validateSearch: (search: Record<string, unknown>): { copy?: "code" } =>
+    search["copy"] === "code" ? { copy: "code" } : {},
   // The conversation is read beside the mail; a failure to read it shows only the mail.
   loader: async ({ params }) => {
     const [mail, conversation] = await Promise.all([
@@ -51,6 +55,14 @@ export const Route = createFileRoute("/m/$id")({
 function MailPage() {
   const loaded = Route.useLoaderData();
   const router = useRouter();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  // A reload or a step back to this page copies nothing again. Only the search changes,
+  // so the mail is not read again.
+  const copyNow =
+    search.copy === "code"
+      ? () => void navigate({ to: ".", search: {}, replace: true, resetScroll: false })
+      : undefined;
   return (
     <Shell>
       <div className="mx-auto max-w-3xl">
@@ -88,6 +100,7 @@ function MailPage() {
               mail={loaded.mail}
               now={loaded.now}
               timeZone={loaded.timeZone}
+              copyNow={copyNow}
             />
             <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
           </>
@@ -108,7 +121,18 @@ function MailPage() {
 type Loaded = Extract<Awaited<ReturnType<typeof getMail>>, { status: "ready" }>;
 
 /** One mail. Every text here is the sender's: React writes it as text only. */
-function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; timeZone: string }) {
+function Mail({
+  mail,
+  now,
+  timeZone,
+  copyNow,
+}: {
+  mail: Loaded["mail"];
+  now: number;
+  timeZone: string;
+  /** Copies the code as the page opens (a notification's tap). */
+  copyNow?: (() => void) | undefined;
+}) {
   const received = receivedTime(mail.receivedAt, now, timeZone);
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
@@ -172,7 +196,7 @@ function Mail({ mail, now, timeZone }: { mail: Loaded["mail"]; now: number; time
           />
         ) : null}
         {details.open === null ? null : <MailInfo id={infoId} state={details} />}
-        {mail.code ? <Code code={mail.code} now={now} /> : null}
+        {mail.code ? <Code code={mail.code} now={now} copyNow={copyNow} /> : null}
         {mail.signIn ? (
           <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
         ) : null}

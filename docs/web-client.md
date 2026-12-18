@@ -1404,11 +1404,27 @@ the owner's push-only rule for verification codes and sign-in links
   name) name no endpoint: its path is the device's push address.
 - **Code and sign-in-link mail.** A new live mail with a code or a sign-in link the
   list shows pushes
-  `{"title":"<From address>","body":"Code 482 913","path":"/m/mail_<id>"}` (or
-  `"body":"Sign-in link · <host>"`) to the devices of every principal whose grant
-  still includes `mail:read`, once, unless an owner handled it or an `ignore` rule
-  decides it ([verification codes: push](verification-codes.md#push)). A tap opens the
-  mail page.
+  `{"title":"<From address>","body":"Code 482 913","path":"/m/mail_<id>?copy=code","tag":"from:<From address>","copy":"code"}`
+  (or `"body":"Sign-in link · <host>"`, with the same `tag`, without `copy` and
+  `?copy=code`) to the devices of every principal whose grant still includes
+  `mail:read`, once, unless an owner handled it or an `ignore` rule decides it
+  ([verification codes: push](verification-codes.md#push)). A tap opens the mail page.
+- **Copying a code.** A service worker of a web page has no `navigator.clipboard`
+  (Chromium gives it to extension service workers only), so a notification cannot copy
+  by itself (owner's ask, 2026-12-18 14:44 UTC). A code's notification has a "Copy
+  code" button; it and a tap both open `/m/mail_<id>?copy=code`. That page copies the
+  code once as it opens, unless it has expired, and says "Copied 482913" beside it as
+  a click does. Chrome writes the clipboard without a click but only for a focused
+  page, so when the page is not focused yet it copies on the window's first `focus`.
+  Then it replaces its address with the one without `copy` (the mail is not read
+  again), so a reload or a step back copies nothing.
+- **Same sender.** The `tag` makes a newer code or link from the same sender replace
+  the older notification and alert again (`renotify`), so spent codes do not stack up.
+- **Icons.** `public/sw.js` carries the notification's `icon` and `badge` as `data:`
+  URLs of `icon-192.png` and `badge-96.png` (test/web-screens.mjs checks they match).
+  When the notification named the files, Cloudflare Access answered every fetch of them
+  by Chrome on Android with 401 (2026-12-18 07:09 to 14:06 UTC), and Android drew a
+  grey "F" in place of the icon.
 - **Rules.** A routing rule with `push: true` pushes the new mail it decides, with the
   subject as the text when the mail has no code or link
   ([verification codes: push](verification-codes.md#push)).
@@ -1427,7 +1443,8 @@ it on the phone on 2026-12-11 at 07:57 UTC
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with `title`,
-`body` and `path`, with the [icons](#icons) `icon-192.png` and `badge-96.png`) and
+`body`, `path` and the optional `tag` and `copy`, with the [icons](#icons)
+`icon-192.png` and `badge-96.png` written into it) and
 `notificationclick` (opens that path if the URL parser places it on fumi's own origin,
 otherwise `/`; in a window the worker controls when there is one, otherwise in a new
 one). It has no `fetch` handler and stores nothing.
@@ -1447,7 +1464,7 @@ notification's status bar icon from the alpha alone.
 | `public/icon.svg` | The favicon and the source of the others: the knot alone on a 24 × 24 grid, stroke 2.2, `#1b1d1f`, or `#e8eaed` under `prefers-color-scheme: dark`. |
 | `public/icon-192.png`, `public/icon-512.png` | The manifest's `any` icons: the knot in `#e8eaed`, its 24 × 24 grid at 62% of the side (the knot itself about 49%), on a `#111315` square with corners of 22% of the side, transparent outside. |
 | `public/icon-maskable-512.png` | The manifest's `maskable` icon: the same knot, its grid at 56% of the side, on a full `#111315` square; its farthest pixel is 26% of the side from the centre, inside the safe circle of 40%. |
-| `public/badge-96.png` | The notification `badge` in `public/sw.js`: the knot in white, its grid at 92% of the side, on transparent. |
+| `public/badge-96.png` | The notification `badge` in `public/sw.js` (as a `data:` URL): the knot in white, its grid at 92% of the side, on transparent. |
 
 The PNG files are Chromium screenshots of SVG files built from `icon.svg`'s paths at
 those sizes; nothing in the build generates them.

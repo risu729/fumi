@@ -21,7 +21,7 @@ import { AuthDomainUnavailableError } from "./routing-auth.ts";
 import { signInLinkView, SIGN_IN_LINK_COLUMNS, SIGN_IN_LINK_JOIN } from "./sign-in-link-view.ts";
 import type { SignInLinkRow } from "./sign-in-link-view.ts";
 import type { ShadowRouter } from "./routing.ts";
-import { pushToPrincipal, type WebPushEnvironment } from "./web-push.ts";
+import { pushToPrincipal, type PushNotification, type WebPushEnvironment } from "./web-push.ts";
 
 export interface MailPushEnvironment extends WebPushEnvironment {
   MAIL_ARCHIVE: R2Bucket;
@@ -337,17 +337,22 @@ async function deliver(
     .run();
   if (claimed.meta.changes === 0) return { status: "already_pushed" };
 
-  const notification = {
-    title: clip(
-      typeof row.from_address === "string" && row.from_address ? row.from_address : "fumi",
-      MAIL_PUSH.titleCharacters,
-    ),
+  const from = typeof row.from_address === "string" && row.from_address ? row.from_address : null;
+  const page = `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`;
+  const notification: PushNotification = {
+    title: clip(from ?? "fumi", MAIL_PUSH.titleCharacters),
     body: pushCode
       ? `Code ${pushCode.display}`
       : pushLink
         ? `Sign-in link · ${clip(pushLink.host, MAIL_PUSH.hostCharacters)}`
         : clip(subjectText(row.subject) || "(no subject)", MAIL_PUSH.subjectCharacters),
-    path: `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`,
+    // A tap on a code opens the mail page, which copies the code as it opens: a service
+    // worker cannot write the clipboard (docs/web-client.md#notifications).
+    path: pushCode ? `${page}?copy=code` : page,
+    // A newer code or sign-in link from the same sender replaces the older one, which is
+    // spent or about to expire.
+    ...(from && (pushCode || pushLink) ? { tag: `from:${from.toLowerCase()}` } : {}),
+    ...(pushCode ? { copy: "code" as const } : {}),
   };
   const ttl = Math.min(
     pushCode || pushLink ? MAIL_PUSH.ttlMaxSeconds : MAIL_PUSH.subjectTtlSeconds,

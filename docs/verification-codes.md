@@ -236,11 +236,23 @@ amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 
   always `notify` and urgent, so the Grok bot already warns the owner (owner,
   2026-12-12 11:10 UTC, amending ADR 0017 item 16).
 - **Notification.**
-  `{"title":"sender@example.com","body":"Code 482 913","path":"/m/mail_<id>"}` for a
-  code (the From address, at most 120 characters, and the code as the list displays
-  it), and `"body":"Sign-in link · app.example.com"` for a link: its host, never the
-  URL. A tap opens the mail page. The push service keeps it for an offline device until
-  the code or link expires, at least 1 and at most 15 minutes.
+  `{"title":"sender@example.com","body":"Code 482 913","path":"/m/mail_<id>?copy=code","tag":"from:sender@example.com","copy":"code"}`
+  for a code (the From address, at most 120 characters, and the code as the list
+  displays it), and
+  `{"title":"sender@example.com","body":"Sign-in link · app.example.com","path":"/m/mail_<id>","tag":"from:sender@example.com"}`
+  for a link: its host, never the URL. A tap opens the mail page. The push service keeps
+  it for an offline device until the code or link expires, at least 1 and at most 15
+  minutes.
+- **Copy.** The owner asked for codes to copy from the notification (2026-12-18
+  14:44 UTC). A web page's service worker cannot write the clipboard (Chromium exposes
+  `navigator.clipboard` to extension service workers only), so nothing copies without
+  opening fumi. Instead a tap on a code's notification, or its "Copy code" button,
+  opens the mail page with `copy=code`, which copies the code as it opens
+  ([web client: notifications](web-client.md#notifications)).
+- **One per sender.** The `tag` is the From address in lower case: a newer code or link
+  from the same sender replaces the older notification on the device, which is spent or
+  about to expire, and alerts again (2026-12-18, after three codes from one sender
+  stacked up on the owner's phone). A rule's push of a subject has no tag.
 - **Devices.** Every principal with a subscription whose grant in `MAIL_GRANTS` still
   includes `mail:read`; others get nothing. Without `WEB_PUSH_VAPID` nothing is sent and
   the row records 0 devices.
