@@ -2,6 +2,7 @@ import type { MailPrincipal } from "./principal.ts";
 import { eventStatement } from "./event-store.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
+import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import { messageIds } from "./mail-reply-links.ts";
 import { indexSentBody } from "./sent-body-search.ts";
 
@@ -714,15 +715,42 @@ async function bindArchivedAttachmentImpl(
     .bind(rawKey)
     .first<{ attachments_json: string }>();
   if (!source) fail("attachment_not_found");
-  const originals = JSON.parse(source.attachments_json) as {
+  type Original = {
     index: number;
     key: string;
     sha256: string;
     size: number;
     filename: string | null;
     mimeType: string;
-  }[];
-  const original = originals.find((entry) => entry.index === index && entry.sha256 === sha256);
+  };
+  let original: Original | undefined;
+  if (index >= DOWNLOAD_PART_BASE) {
+    // A file fetched from the mail's link (ADR 0023).
+    const download = await db(ctx)
+      .prepare(
+        "SELECT object_key,sha256,size,filename,mime_type FROM mail_link_downloads WHERE raw_key = ? AND link_index = ? AND state = 'fetched' AND sha256 = ?",
+      )
+      .bind(rawKey, index - DOWNLOAD_PART_BASE, sha256)
+      .first<{
+        object_key: string;
+        sha256: string;
+        size: number;
+        filename: string | null;
+        mime_type: string | null;
+      }>();
+    if (download)
+      original = {
+        index,
+        key: download.object_key,
+        sha256: download.sha256,
+        size: download.size,
+        filename: download.filename,
+        mimeType: download.mime_type ?? "application/octet-stream",
+      };
+  } else
+    original = (JSON.parse(source.attachments_json) as Original[]).find(
+      (entry) => entry.index === index && entry.sha256 === sha256,
+    );
   if (!original) fail("attachment_not_found");
   if (original.size > OUTBOUND_LIMITS.attachmentBytes) fail("attachment_limit");
   // Copy the verified bytes, not a reference: later extraction or storage changes

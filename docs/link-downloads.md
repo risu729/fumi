@@ -464,14 +464,28 @@ Converted text joins the mail's lexical search entry within the same budget as
 attachments (four derivatives, 64,000 characters, attachments first), cited as
 `converted_link_<index>` with `original_file_uri`
 `/api/mail/<id>/attachments/link_<index>` and `file_uri`
-`/api/mail/<id>/conversions/link_<index>/<sha256>`. Those two routes are part D. The
+`/api/mail/<id>/conversions/link_<index>/<sha256>`. Part D serves both. The
 managed (semantic) corpus, which is off, does not include downloads.
 
-## Proposed: part D, MCP exposure
+## Implemented: part D, MCP and HTTP access
 
-The existing attachment read and copy tools would also serve downloaded files,
-and a new tool would list pending downloads. Asked whether a pending record returns the
-full URL: it does (owner decision 7 below).
+- `read_email` (full) of a live mail has `downloads`: one entry per selected link, with
+  `download_id` (`link_<index>`), the full `url` (owner decision 7), `state`, `outcome`
+  and `expires_at`. A fetched one also has `final_url`, `filename`, `mime_type`, `size`,
+  `sha256`, `fetched_at`, `file_uri` and `conversion`, as an attachment has.
+- `read_attachment` and `copy_attachment` take a `link_<index>` id for a fetched file,
+  like `part_<index>` for an attachment; a link not fetched is `attachment_not_found`.
+- `GET /api/mail/<id>/attachments/link_<index>` serves the file, and
+  `/api/mail/<id>/conversions/link_<index>/<sha256>` its conversion, with the same
+  checks and headers as attachments.
+- `list_pending_downloads` (`mail:read`, read-only) lists `pending_login` and
+  `pending_html` links of live mail with a current extraction, newest first, 20 a page
+  (at most 50), with the message, subject, full URL, `expires_at` and `expired` (null
+  when the mail stated no expiry). Such a link is for an agent to open with a browser on
+  the owner's request; fumi itself follows no links or forms on a page.
+
+The URL and the file are untrusted: the sender chose them. They are shown to readers
+with `mail:read`, like the mail's own body, which holds the same links.
 
 ## Owner decisions (2026-12-12)
 

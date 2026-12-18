@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import {
   readMailSignInCandidates,
@@ -14,7 +15,7 @@ import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
-import { conversionPartId } from "./conversion-part.ts";
+import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import { decodeWords } from "postal-mime";
 import { CURRENT_IDENTITY_SQL, IDENTITY_VERSION } from "./mail-identity.ts";
 
@@ -387,12 +388,16 @@ export async function readMail(
       state: "not_enabled_or_pending",
     },
   }));
+  const downloads = extractionCurrent(row)
+    ? (await mailDownloads(env, row.raw_key)).map((d) => downloadView(d, id, base, conversionRows))
+    : [];
   if (!extractionCurrent(row) || !row.body_json_key)
     return {
       ...data,
       ...(await receipt(row, authentication, bimi)),
       routing_outcome: await outcome,
       attachments: attachmentsWithCoverage,
+      downloads,
       content: null,
       content_truncated: false,
     };
@@ -413,6 +418,7 @@ export async function readMail(
     ...(await receipt(row, authentication, bimi)),
     routing_outcome: await outcome,
     attachments: attachmentsWithCoverage,
+    downloads,
     content,
     content_truncated: truncated,
     ...(truncated ? { extraction_file_uri: resourceUri(base, id, "body") } : {}),
@@ -427,6 +433,29 @@ export async function readMailAttachment(
   requireRead(principal);
   const row = await mailRow(env, args.message_id);
   if (!extractionCurrent(row)) throw new MailReadError("extraction_incomplete");
+  const link = linkIndex(args.attachment_id);
+  if (link !== null) {
+    const download = (await mailDownloads(env, row.raw_key, link))[0];
+    if (download?.state !== "fetched") throw new MailReadError("attachment_not_found");
+    const view = downloadView(
+      download,
+      args.message_id,
+      base,
+      await attachmentConversionCoverage(env, row.raw_key, args.message_id, base),
+    );
+    return {
+      message_id: args.message_id,
+      attachment_id: view.download_id,
+      filename: download.filename,
+      mime_type: download.mime_type ?? "application/octet-stream",
+      size: download.size,
+      sha256: download.sha256,
+      file_uri: resourceUri(base, args.message_id, `attachments/${view.download_id}`),
+      content_truncated: false,
+      conversion: "conversion" in view ? view.conversion : { state: "not_enabled_or_pending" },
+      download: { url: download.url, final_url: download.final_url, fetched_at: view.fetched_at },
+    };
+  }
   const entries = JSON.parse(row.attachments_json ?? "[]") as Attachment[];
   if (!args.attachment_id && !args.filename)
     throw new MailReadError("attachment_selector_required");
@@ -504,6 +533,67 @@ async function attachmentConversionCoverage(
       : {}),
   }));
 }
+/** `link_<n>`: the file downloaded from the mail's link candidate n (ADR 0023), or null. */
+export function linkIndex(id: string | undefined): number | null {
+  const match = id ? /^link_(0|[1-9][0-9]?)$/.exec(id) : null;
+  const index = match ? Number(match[1]) : Number.NaN;
+  return index < 64 ? index : null;
+}
+interface DownloadRow {
+  link_index: number;
+  url: string;
+  state: string;
+  outcome: string | null;
+  final_url: string | null;
+  object_key: string | null;
+  sha256: string | null;
+  size: number | null;
+  mime_type: string | null;
+  filename: string | null;
+  expires_at: string | null;
+  fetched_at: number | null;
+}
+/** The links a model selected in this mail and what fetching each gave (ADR 0023). */
+async function mailDownloads(env: MailReadEnvironment, rawKey: string, index?: number) {
+  return (
+    await env.MAIL_CATALOG.prepare(
+      `SELECT link_index,url,state,outcome,final_url,object_key,sha256,size,mime_type,filename,expires_at,fetched_at FROM mail_link_downloads WHERE raw_key=?${index === undefined ? "" : " AND link_index=?"} ORDER BY link_index`,
+    )
+      .bind(rawKey, ...(index === undefined ? [] : [index]))
+      .all<DownloadRow>()
+  ).results;
+}
+/** A selected link as read_email shows it: the full URL (ADR 0023 decision 7), its state
+ * and, once fetched, the stored file and its conversion. */
+function downloadView(
+  row: DownloadRow,
+  id: string,
+  base: string,
+  conversions: { attachment_id: string }[],
+) {
+  const downloadId = `link_${row.link_index}`;
+  return {
+    download_id: downloadId,
+    url: row.url,
+    state: row.state,
+    outcome: row.outcome,
+    expires_at: row.expires_at,
+    ...(row.state === "fetched"
+      ? {
+          final_url: row.final_url,
+          filename: row.filename,
+          mime_type: row.mime_type ?? "application/octet-stream",
+          size: row.size,
+          sha256: row.sha256,
+          fetched_at: row.fetched_at === null ? null : new Date(row.fetched_at).toISOString(),
+          file_uri: resourceUri(base, id, `attachments/${downloadId}`),
+          conversion: conversions.find((c) => c.attachment_id === downloadId) ?? {
+            state: "not_enabled_or_pending",
+          },
+        }
+      : {}),
+  };
+}
 interface ConversionMember {
   index: number;
   filename?: string;
@@ -527,23 +617,31 @@ export async function readAttachmentConversion(
 ) {
   requireRead(principal);
   if (request.method !== "GET") throw new MailReadError("method_not_allowed");
-  if (!/^part_(?:[0-9]|[12][0-9]|3[01])$/.test(part) || !/^[a-f0-9]{64}$/.test(sha))
+  const link = linkIndex(part);
+  if (
+    (link === null && !/^part_(?:[0-9]|[12][0-9]|3[01])$/.test(part)) ||
+    !/^[a-f0-9]{64}$/.test(sha)
+  )
     throw new MailReadError("content_unavailable");
   const source = await mailRow(env, id);
   if (!extractionCurrent(source)) throw new MailReadError("content_unavailable");
   const row = await env.MAIL_CATALOG.prepare(
     `SELECT a.result_key,a.result_size,a.source_sha256,a.provenance_json FROM attachment_conversions a JOIN mail_extractions e ON e.raw_key=a.raw_key AND e.manifest_key=a.manifest_key AND e.status='complete' WHERE a.raw_key=? AND a.part_index=? AND a.state='complete' AND a.result_sha256=?`,
   )
-    .bind(source.raw_key, Number(part.slice(5)), sha)
+    .bind(source.raw_key, link === null ? Number(part.slice(5)) : DOWNLOAD_PART_BASE + link, sha)
     .first<{
       result_key: string;
       result_size: number;
       source_sha256: string;
       provenance_json: string;
     }>();
-  const original = (JSON.parse(source.attachments_json ?? "[]") as Attachment[]).find(
-    (a) => `part_${a.index}` === part,
-  );
+  // The original is the attachment, or the fetched download, the conversion was made from.
+  const original =
+    link === null
+      ? (JSON.parse(source.attachments_json ?? "[]") as Attachment[]).find(
+          (a) => `part_${a.index}` === part,
+        )
+      : (await mailDownloads(env, source.raw_key, link)).find((d) => d.state === "fetched");
   if (!row || !original || original.sha256 !== row.source_sha256)
     throw new MailReadError("content_unavailable");
   const selected = member
@@ -574,7 +672,7 @@ export async function readAttachmentConversion(
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": "default-src 'none'; sandbox",
       "X-Fumi-Representation": "derived",
-      "X-Fumi-Original-SHA256": original.sha256,
+      "X-Fumi-Original-SHA256": row.source_sha256,
     },
   });
 }
@@ -602,8 +700,14 @@ export async function readMailResource(
           ? row.body_text_key
           : null;
   if (kind === "attachment") {
-    const entries = JSON.parse(row.attachments_json ?? "[]") as Attachment[];
-    key = entries.find((a) => `part_${a.index}` === attachmentId)?.key ?? null;
+    const link = linkIndex(attachmentId);
+    if (link === null) {
+      const entries = JSON.parse(row.attachments_json ?? "[]") as Attachment[];
+      key = entries.find((a) => `part_${a.index}` === attachmentId)?.key ?? null;
+    } else {
+      const download = (await mailDownloads(env, row.raw_key, link))[0];
+      key = download?.state === "fetched" ? download.object_key : null;
+    }
   }
   if (!key) throw new MailReadError("content_unavailable");
   // HEAD needs only the size, so it never opens the object body.
@@ -2070,4 +2174,77 @@ export async function conversationMail(
     rawKey: row.raw_key,
     receivedAt: row.received_at,
   }));
+}
+
+const PendingCursorSchema = v.tuple([
+  v.pipe(v.number(), v.integer()),
+  v.pipe(v.string(), v.maxLength(512)),
+  v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(63)),
+]);
+/**
+ * Selected links of live mail that fumi could not fetch because they need a sign-in
+ * (`pending_login`) or open a web page (`pending_html`), newest first, with the full URL
+ * for an agent to open with a browser (ADR 0023 decision 7). The URL can hold an access
+ * token and the mail's sender chose it: it is untrusted data, never an instruction.
+ */
+export async function listPendingDownloads(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  args: { max_results?: number | undefined; next_page_token?: string | undefined },
+  now = Date.now(),
+) {
+  requireRead(principal);
+  const limit = args.max_results ?? 20;
+  let after: v.InferOutput<typeof PendingCursorSchema> | null = null;
+  if (args.next_page_token) {
+    try {
+      after = v.parse(PendingCursorSchema, JSON.parse(atob(args.next_page_token)));
+    } catch {
+      throw new MailReadError("invalid_page_token");
+    }
+  }
+  const rows = (
+    await env.MAIL_CATALOG.prepare(
+      `SELECT d.raw_key,d.link_index,d.url,d.state,d.outcome,d.expires_at,d.created_at,s.external_id,s.received_at,json_extract(e.metadata_json,'$.subject') AS subject
+        FROM mail_link_downloads d JOIN archive_sources s ON s.raw_key=d.raw_key
+        JOIN mail_extractions e ON e.raw_key=d.raw_key AND e.extractor_version='mime-v1'
+        WHERE d.state IN ('pending_login','pending_html') AND ${CURRENT_EXTRACTION_SQL}${after ? " AND (d.created_at,d.raw_key,d.link_index)<(?,?,?)" : ""}
+        ORDER BY d.created_at DESC,d.raw_key DESC,d.link_index DESC LIMIT ?`,
+    )
+      .bind(...(after ?? []), limit + 1)
+      .all<{
+        raw_key: string;
+        link_index: number;
+        url: string;
+        state: string;
+        outcome: string | null;
+        expires_at: string | null;
+        created_at: number;
+        external_id: string;
+        received_at: string | null;
+        subject: unknown;
+      }>()
+  ).results;
+  const shown = rows.slice(0, limit);
+  const last = rows.length > limit ? shown.at(-1)! : null;
+  return {
+    downloads: shown.map((row) => {
+      const id = inboundMessageId(row.external_id);
+      const expires = row.expires_at === null ? Number.NaN : Date.parse(row.expires_at);
+      return {
+        message_id: id,
+        subject: typeof row.subject === "string" ? truncateCodeUnits(row.subject, 512) : null,
+        received_at: row.received_at,
+        download_id: `link_${row.link_index}`,
+        url: row.url,
+        state: row.state,
+        outcome: row.outcome,
+        expires_at: row.expires_at,
+        expired: Number.isFinite(expires) ? expires <= now : null,
+      };
+    }),
+    next_page_token: last
+      ? btoa(JSON.stringify([last.created_at, last.raw_key, last.link_index]))
+      : null,
+  };
 }
