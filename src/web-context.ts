@@ -194,6 +194,37 @@ export interface MailBimi {
 }
 
 /**
+ * The S/MIME check of one mail, live or imported, as it held when checked (docs/smime.md,
+ * ADR 0024). The signature covers the body only. `result` is `signed`, or why not
+ * (`address_mismatch`, `revoked`, `expired`, `untrusted`, `weak_algorithm`,
+ * `bad_signature`, `content_changed`, `bad_structure`). `signer` is the signer
+ * certificate's facts when its path to a trusted root passed (`signed`,
+ * `address_mismatch`); every text field in it is the certificate's. `signedAt` is the
+ * sender's own clock. `afterReceipt`: checked later than the mail arrived.
+ */
+export interface MailSmime {
+  result: string;
+  signer: {
+    organization: string | null;
+    country: string | null;
+    commonName: string | null;
+    emails: string[];
+    validation: "mailbox" | "organization" | "sponsor" | "individual" | null;
+    issuer: string | null;
+    root: string | null;
+    notBefore: string;
+    notAfter: string;
+  } | null;
+  signedAt: string | null;
+  revocation: "good" | "revoked" | "unchecked" | null;
+  revocationCheckedAt: string | null;
+  /** A certificate of the path was revoked after the mail arrived, for key compromise. */
+  keyCompromiseLater: boolean;
+  checkedAt: string;
+  afterReceipt: boolean;
+}
+
+/**
  * The state of one mail or SMS on its page (docs/mail-state.md), with its last changes,
  * newest first. `canChange`: the sign-in holds `mail:state` (and `sms:read` for an SMS).
  * The actor and note are an agent's own words, shown as text.
@@ -372,6 +403,8 @@ export interface MailSender {
   auth: MailAuth | null;
   /** Null for imported mail and a mail not checked yet. */
   bimi: MailBimi | null;
+  /** Null for mail without an S/MIME signature and a mail not checked yet. */
+  smime: MailSmime | null;
 }
 
 /**

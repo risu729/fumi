@@ -1303,6 +1303,8 @@ describe("web mail list", () => {
         auth: null,
         // Not checked (test/bimi-view.test.ts).
         bimi: null,
+        // No signature (test/smime-view.test.ts).
+        smime: null,
       },
       // The handling needs mail:routing (test/mail-handling.test.ts).
       handling: null,

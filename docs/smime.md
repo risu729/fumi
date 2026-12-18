@@ -10,8 +10,8 @@ and 2026-12-18 16:56 UTC).
   per-mail record in D1, the scheduled pass that retries temporary failures and checks
   live and imported mail received before the check started, the roots file and its
   monthly check.
-- Not implemented yet: showing the result ("How it arrived", `read_email`) and hiding
-  the signature part from the attachments.
+- Implemented: what shows it (below): the S/MIME row under "How it arrived", `smime` in
+  `read_email`, and the signature part left out of the attachments.
 
 ## Which mail
 
@@ -130,3 +130,34 @@ pass stops looking for them. Until then each pass reads every complete extractio
 for the 2,162 signed mails measured on 2026-12-18; afterwards the query stops at
 `smime_settings`. The log has `mail_smime` with `checked`, `failed` and `backfilled`.
 The Workflow step has a 3 minute timeout and one retry.
+
+## Showing it
+
+`src/smime-view.ts` reads `mail_smime`; it never loads the certificate code. A mail
+whose check still fails for now, was not checked yet, or is `not_signed` shows nothing.
+
+- **Details.** "How it arrived" (the mail page's details and the list's sender sheet)
+  ends with an S/MIME row (`MailSender.smime`), below BIMI, for live and imported mail:
+  "Body signed by" the certificate's organization and country (else its first email
+  address: a common name may be one the CA did not validate) for `signed`, else one
+  line with the reason (for example "The body was changed after it was signed."). When
+  the path to a trusted root passed (`signed`, `address_mismatch`), the certificate's
+  addresses, its validation type ("Organization validated", from the policy OID),
+  "Issued by" the issuing CA and the root, the validity period, the revocation state,
+  and a key compromise revoked after the mail arrived, then "Signed … (sender's
+  clock)" from `signingTime`, when fumi checked it (on arrival or after), and "Subject,
+  From, To and Date are not covered by the signature." Any other failure is its one
+  line: a signature that failed shows none of its words.
+- **Attachments.** The signature part leaves the mail page's attachment tiles, the
+  list's `files` count and paperclip, and `read_email`'s `attachments`, matched by
+  `signature_sha256` and the PKCS #7 type, for results that read the mail as a
+  `multipart/signed` (all but `bad_structure`, `not_signed` and `check_failed`: a
+  malformed mail keeps every part) (ADR 0024 decision 6). The part can still be fetched
+  by its index, and the original keeps it. `attachment_count`, the routing input
+  `hasAttachments` and `has:attachment` still count it.
+- **MCP.** `read_email` (`full` and `metadata`, and the tools that read mail as it does)
+  carries `smime`: `result`, `covers` (`"body"`), `signer` (`organization`, `country`,
+  `common_name`, `emails`, `validation`, `issuer`, `root`, `not_before`, `not_after`;
+  null unless the path passed), `signed_at`, `revocation`, `revocation_checked_at`,
+  `key_compromise_later`, `checked_at` and `after_receipt`; null for a mail with
+  nothing to show.

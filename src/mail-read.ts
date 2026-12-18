@@ -11,6 +11,7 @@ import { CONVERSION_LIMITS, ConversionBlocked, readVerified } from "./attachment
 import { htmlToText } from "./html-text.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
+import { isSmimeSignature, readMailSmime, smimeForMcp, smimeSignatureSql } from "./smime-view.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
 import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./object-prefix.ts";
@@ -68,6 +69,8 @@ interface MailRow {
   header_message_id: string | null;
   header_available: 0 | 1;
   attachments_json: string | null;
+  /** The S/MIME signature part the mail hides (docs/smime.md); null when none. */
+  smime_signature_sha256: string | null;
   body_json_key: string | null;
   body_text_key: string | null;
   body_html_key: string | null;
@@ -120,7 +123,8 @@ const MAIL_COLUMNS = `s.external_id,s.raw_key,s.received_at,s.raw_size,s.source_
  CASE WHEN ${CURRENT_EXTRACTION_SQL} THEN 1 ELSE 0 END AS extraction_current,
  hi.subject AS header_subject,hi.from_address AS header_from,hi.to_json AS header_to_json,
  hi.header_date,hi.message_id AS header_message_id,
- CASE WHEN hi.raw_key IS NULL THEN 0 ELSE 1 END AS header_available`;
+ CASE WHEN hi.raw_key IS NULL THEN 0 ELSE 1 END AS header_available,
+ ${smimeSignatureSql("s")} AS smime_signature_sha256`;
 const MAIL_JOINS = `LEFT JOIN mail_extractions e ON e.raw_key=s.raw_key AND e.extractor_version='mime-v1'
  LEFT JOIN mail_identity hi ON hi.raw_key=s.raw_key AND hi.identity_version='${IDENTITY_VERSION}'
    AND hi.status='complete' AND s.raw_state='present' AND hi.raw_sha256=s.raw_sha256
@@ -289,13 +293,34 @@ async function receipt(
   row: MailRow,
   authentication: Promise<MailAuth | null>,
   bimi: Promise<ReturnType<typeof bimiForMcp>>,
+  smime: Promise<ReturnType<typeof smimeForMcp>>,
 ) {
   return {
     envelope_from: row.envelope_from,
     envelope_to: row.envelope_to,
     authentication: await authentication,
     bimi: await bimi,
+    smime: await smime,
   };
+}
+/**
+ * The S/MIME record of a mail, live or imported (docs/smime.md). Never rejects: the mail
+ * reads without it, and the log gets the error's name only.
+ */
+function mailSmime(env: MailReadEnvironment, row: MailRow) {
+  return readMailSmime(env.MAIL_CATALOG, row.raw_key).catch((error: unknown) => {
+    console.error(
+      JSON.stringify({
+        event: "mail_smime_read_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return null;
+  });
+}
+/** The parts a reader sees: all but the S/MIME signature part fumi checked (ADR 0024). */
+function shownParts<T extends { mimeType: string; sha256: string }>(row: MailRow, entries: T[]) {
+  return entries.filter((entry) => !isSmimeSignature(entry, row.smime_signature_sha256));
 }
 /**
  * The active rules' labels, read at most once for all the mail of one request, and only
@@ -360,15 +385,16 @@ export async function readMail(
   // Read beside the body; they never reject.
   const authentication = readMailAuth(env.MAIL_ARCHIVE, row);
   const bimi = mailBimi(env, row).then(bimiForMcp);
+  const smime = mailSmime(env, row).then(smimeForMcp);
   const outcome = routingOutcome(row, labels);
   if (format === "metadata")
     return {
       ...data,
-      ...(await receipt(row, authentication, bimi)),
+      ...(await receipt(row, authentication, bimi, smime)),
       routing_outcome: await outcome,
     };
   const attachmentRows = row.attachments_json
-    ? (JSON.parse(row.attachments_json) as Attachment[])
+    ? shownParts(row, JSON.parse(row.attachments_json) as Attachment[])
     : [];
   const attachments = attachmentRows.map((a) => ({
     attachment_id: `part_${a.index}`,
@@ -394,7 +420,7 @@ export async function readMail(
   if (!extractionCurrent(row) || !row.body_json_key)
     return {
       ...data,
-      ...(await receipt(row, authentication, bimi)),
+      ...(await receipt(row, authentication, bimi, smime)),
       routing_outcome: await outcome,
       attachments: attachmentsWithCoverage,
       downloads,
@@ -415,7 +441,7 @@ export async function readMail(
   const truncated = (body.text?.length ?? 0) > LIMIT || (body.html?.length ?? 0) > LIMIT;
   return {
     ...data,
-    ...(await receipt(row, authentication, bimi)),
+    ...(await receipt(row, authentication, bimi, smime)),
     routing_outcome: await outcome,
     attachments: attachmentsWithCoverage,
     downloads,
@@ -1392,7 +1418,7 @@ type WebRow = RoutingRow & {
  */
 function fileCount(row: WebRow) {
   if (!row.attachments_json) return 0;
-  return (JSON.parse(row.attachments_json) as Attachment[]).filter(
+  return shownParts(row, JSON.parse(row.attachments_json) as Attachment[]).filter(
     (entry) =>
       entry.representation !== "mime-body-text-part" &&
       !(entry.filename === null && entry.contentId && entry.mimeType.startsWith("image/")),
@@ -1632,7 +1658,7 @@ export async function readMailPage(env: MailReadEnvironment, principal: MailPrin
   );
   const entries = row.attachments_json ? (JSON.parse(row.attachments_json) as Attachment[]) : [];
   const textParts = entries.filter((entry) => entry.representation === "mime-body-text-part");
-  const attachments = entries
+  const attachments = shownParts(row, entries)
     .filter((entry) => !textParts.includes(entry))
     .map((entry) => ({
       // Only the current extraction's parts can be downloaded.
@@ -1698,9 +1724,10 @@ export async function readMailSender(
 ) {
   requireRead(principal);
   const row = await mailRow(env, id);
-  const [authentication, bimi] = await Promise.all([
+  const [authentication, bimi, smime] = await Promise.all([
     readMailAuth(env.MAIL_ARCHIVE, row),
     mailBimi(env, row),
+    mailSmime(env, row),
   ]);
   return {
     ...metadata(row),
@@ -1711,6 +1738,7 @@ export async function readMailSender(
     relayed: row.forward_reason === "gmail_relay",
     authentication,
     bimi,
+    smime,
   };
 }
 

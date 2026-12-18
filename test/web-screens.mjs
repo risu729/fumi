@@ -528,6 +528,31 @@ await catalog.batch([
        VALUES ('ingest/2026-12-11/synthetic-0/raw.eml','vmc','codehost.example','codehost.example',?,?,'good',?,1)`,
     )
     .bind("2".repeat(64), "1".repeat(64), start),
+  // And its body's S/MIME signature (docs/smime.md), as the check stores it.
+  catalog
+    .prepare(
+      `INSERT INTO mail_smime (raw_key,result,signature_sha256,signer_json,signed_at,revocation,
+         revocation_checked_at,checked_at,after_receipt,attempts)
+       VALUES ('ingest/2026-12-11/synthetic-0/raw.eml','signed',?,?,NULL,'good',?,?,0,1)`,
+    )
+    .bind(
+      "3".repeat(64),
+      JSON.stringify({
+        organization: "Example Code Host, Inc.",
+        country: "US",
+        commonName: null,
+        emails: ["sender@example.invalid"],
+        validation: "organization",
+        issuer: "Synthetic S/MIME CA",
+        root: "Synthetic Email Root",
+        notBefore: "2026-01-01T00:00:00.000Z",
+        notAfter: "2027-01-01T00:00:00.000Z",
+        serial: "01",
+        sha256: "4".repeat(64),
+      }),
+      new Date(start).toISOString(),
+      start,
+    ),
 ]);
 // The classifier's policy in force, and its answer on the first mail: the details name
 // the policy as the current one, never by its hash.
@@ -1083,11 +1108,18 @@ async function visit(size, colorScheme) {
   await info.getByRole("button", { name: "Try again" }).click();
   await info.getByText("Envelope from").waitFor();
   const infoFacts = await facts(info);
-  // Last, the sender's BIMI logo and what it rests on (docs/bimi.md).
-  assert.equal(infoFacts.at(-2), "BIMI", name);
+  // Then the sender's BIMI logo and what it rests on (docs/bimi.md).
+  assert.equal(infoFacts.at(-4), "BIMI", name);
+  assert.match(
+    infoFacts.at(-3),
+    /^Verified mark \(VMC\)Record of codehost\.exampleExample Code Host, Inc\., USRegistered Mark · USPTO · No\. 0000000Issued by Synthetic Mark CA · Synthetic Mark RootValid until .+For codehost\.exampleNot revoked \(its CRLs checked\)Logged \(SCTs present; not verified\)Checked .+, on arrival$/,
+    name,
+  );
+  // Last, who signed the body (docs/smime.md).
+  assert.equal(infoFacts.at(-2), "S/MIME", name);
   assert.match(
     infoFacts.at(-1),
-    /^Verified mark \(VMC\)Record of codehost\.exampleExample Code Host, Inc\., USRegistered Mark · USPTO · No\. 0000000Issued by Synthetic Mark CA · Synthetic Mark RootValid until .+For codehost\.exampleNot revoked \(its CRLs checked\)Logged \(SCTs present; not verified\)Checked .+, on arrival$/,
+    /^Body signed by Example Code Host, Inc\., USsender@example\.invalidOrganization validatedIssued by Synthetic S\/MIME CA · Synthetic Email RootValid .+ to .+Not revoked \(its CRLs checked\)Checked .+, on arrivalSubject, From, To and Date are not covered by the signature\.$/,
     name,
   );
   assert.equal(
@@ -1096,7 +1128,7 @@ async function visit(size, colorScheme) {
     name,
   );
   assert.deepEqual(
-    infoFacts.slice(0, -2),
+    infoFacts.slice(0, -4),
     [
       "Rule",
       'Device sign-in · notify · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
