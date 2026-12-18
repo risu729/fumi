@@ -254,34 +254,31 @@ which extracted candidates download a file. No per-sender allowlist exists (owne
 2026-11-21 19:55 UTC). The input is the subject, the plain-text body and the
 `extractLinkCandidates` result. Part C will supply them; nothing calls this yet.
 
-Configuration is an implementation default from 2026-11-22 08:24 UTC that awaits
-the owner's choice in [owner decision 1](#owner-decisions-2026-12-12). It reuses
-the optional Claude classifier of [routing policy](routing-policy.md). The model
-comes from the classifier policy (D1 `routing_policies` since 2026-12-12, once
-`config/routing-policy-v1.json`), the key from the optional
-`ROUTING_ANTHROPIC_API_KEY` secret, and each call reserves one call in the same
-UTC-day budget (`routing_model_budget`, capped by `maxCallsPerDay`). Selection has
-its own opt-in in that object, independent of routing's `enabled`:
+The model is the code constant `LINK_SELECTION_MODEL`, provisionally Haiku
+(`claude-haiku-5-5`) until the comparison below picks the fastest adequate model
+([ADR 0023](adr/0023-download-linked-files-at-receipt.md) decision 2). The key is the
+optional `ROUTING_ANTHROPIC_API_KEY` secret that the routing classifier also uses. Calls
+are not counted in routing's `routing_model_budget` and have no cap; part C records each
+one. Selection has its own opt-in in the routing policy (D1 `routing_policies`),
+independent of routing's `enabled`:
 
 ```json
 { "linkSelection": { "enabled": true } }
 ```
 
-Without the object, without that field, with `enabled: false` or without the key,
-the function returns a fixed code (`selection_not_configured`,
-`selection_disabled`, `invalid_config`, `config_unavailable`,
-`model_not_configured`) before spending budget or calling a provider. A candidate
+Without the object, without that field, with `enabled: false` or without the key, the
+function returns a fixed code (`selection_not_configured`, `selection_disabled`,
+`invalid_config`, `config_unavailable`, `model_not_configured`) before calling a
+provider. A candidate
 list whose `index` values are not their positions returns `invalid_input` without a
 call. Routing's administrator `instructions` are not sent; the selection prompt is
 fixed in code.
 
-Code runs `checkLinkUrl` on every extracted candidate before it reserves budget.
-Only the candidates that pass are shown to the model, under their extracted
-indexes, so the model sees `0` and `2` when candidate `1` is an unsubscribe link.
-When none pass, as in mail whose only links are unsubscribe or preference links,
-private or internal hosts, or login links, the result is `no_candidates`: no budget
-is reserved and no provider is called. A failure to open the D1 session or to
-reserve budget is `model_invalid_or_unavailable`, also without a call.
+Code runs `checkLinkUrl` on every extracted candidate before it calls a model. Only the
+candidates that pass are shown to the model, under their extracted indexes, so the model
+sees `0` and `2` when candidate `1` is an unsubscribe link. When none pass, as in mail
+whose only links are unsubscribe or preference links, private or internal hosts, or
+login links, the result is `no_candidates` and no provider is called.
 
 Request: the same request code as the routing classifier (`src/model-request.ts`).
 One `POST` to the fixed origin `https://api.anthropic.com/v1/messages` with
@@ -298,6 +295,12 @@ blocks come first). Mail is untrusted data:
   a surrogate pair, with `bodyTruncated`), and each candidate URL shown to the
   model to 512 characters (with `urlTruncated`). HTML-only mail has `body: null`;
   its `href` candidates are still listed.
+- Each candidate that is an HTML link has a `label`: the link's text, the `alt`,
+  `aria-label`, `title` and `value` of it and of the elements inside it, and the file
+  names of its images, joined with ` | ` and cut to 200 characters, from the first link
+  of that URL with any. Only the candidates' links are read, at most 128 reads per mail,
+  and an HTML part over 512 Ki UTF-16 code units gives no labels, as for sign-in links,
+  because each read tokenizes up to 4,096 characters again.
 - The API key is sent only in the `x-api-key` header. Candidate URLs have no
   userinfo. The body and URLs do go to the provider, as the body does for routing
   classification; a URL can carry a token.
@@ -314,12 +317,11 @@ blocks come first). Mail is untrusted data:
 The model must answer `{"indexes": [0], "expiresAt": "2026-12-01T00:00:00Z"}`.
 Code rejects the whole answer as `model_invalid_output` when it has another field,
 a non-integer, negative or repeated index, an index that was not shown (out of range
-or refused by the policy), more than four indexes, a missing `expiresAt`, or an
+or refused by the policy), more than 16 indexes, a missing `expiresAt`, or an
 `expiresAt` that is neither a string nor `null`. A refusal, a partial answer,
 an oversized or malformed response, or a network failure is
 `model_invalid_or_unavailable`; an HTTP error or redirect, which is not followed,
-is `model_http_error`; the deadline is `model_timeout`; and an exhausted budget is
-`model_budget_exhausted`. A reserved call is not refunded. If the configuration
+is `model_http_error`; and the deadline is `model_timeout`. If the configuration
 object changes during the call, the answer is dropped as `config_changed`.
 
 Code then maps each index to the extracted list and the URL `checkLinkUrl` returned
@@ -347,8 +349,17 @@ the policy again on every request and redirect.
 
 Nothing in the module logs, and results contain only fixed codes, indexes,
 extracted candidate URLs and the normalized expiry, never model text. There is no
-per-message ledger, lease or retry here: each call spends budget, so part C must
-store the result and call this at most once per message version.
+per-message ledger, lease or retry here: part C must store the result and call this at
+most once per message version.
+
+### Model comparison
+
+`POST /api/admin/link-selection/compare`, behind Access with the `mail:routing` scope,
+takes `{"mailIds": ["mail_…"], "models": ["claude-…"]}` (up to 10 live mails and 3
+models), runs the selection on each stored mail with each model, without the policy
+switch, and returns the candidates with their labels and, per model, the chosen indexes
+and the time taken. Nothing is fetched or stored; the answer holds full candidate URLs.
+The comparison of Haiku, Sonnet and Opus on real mail is recorded here once it is run.
 
 The selection lowers, but does not remove, the risks under
 [what the code cannot enforce](#what-the-code-cannot-enforce). A public

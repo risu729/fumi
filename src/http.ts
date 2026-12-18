@@ -7,6 +7,10 @@ import { MailReadError, readAttachmentConversion } from "./mail-read.ts";
 import { gmailImportRuntime, handleGmailImport } from "./gmail-import-http.ts";
 import { CONNECTOR_STAGE_PATH, handleConnectorStage } from "./gmail-connector-stage.ts";
 import { handleRoutingAdmin } from "./routing-admin-http.ts";
+import {
+  handleLinkSelectionCompare,
+  LINK_SELECTION_COMPARE_PATH,
+} from "./link-selection-compare.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
 import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.ts";
@@ -128,6 +132,9 @@ app.all("/api/admin/archive/repair", sameOrigin, accessJwt, (c) =>
 );
 app.all(`/api/admin/routing/${REST}`, sameOrigin, accessJwt, (c) =>
   handleRoutingAdmin(c.req.raw, c.env, c.var.principal),
+);
+app.all(LINK_SELECTION_COMPARE_PATH, sameOrigin, accessJwt, (c) =>
+  handleLinkSelectionCompare(c.req.raw, c.env, c.var.principal),
 );
 app.all(`/api/admin/gmail-import/${REST}`, sameOrigin, accessJwt, (c) => {
   const principal = c.var.principal;
