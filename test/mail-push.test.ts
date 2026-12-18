@@ -271,19 +271,77 @@ describe("mail push (ADR 0017 item 15)", () => {
     });
     const link = await mail("link");
     await signInLink(link);
+    // Cloudflare authenticated the sender's domain, as routing stored it for these bytes…
+    const authenticated = (rawKey: string, domain: string) =>
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES(?,?,?,'pass',0)",
+      )
+        .bind(rawKey, sha256, domain)
+        .run();
+    await authenticated(code, "example.invalid");
+    await authenticated(link, "example.invalid");
+    // …whatever the case of the address (the tag is in lower case; a direction character
+    // never reaches the notification)…
+    const upper = await mail("upper-case", {
+      code: { value: "112233", display: "112233", expiresAt: NOW + 4 * MINUTE },
+      from: "Sen\u202eder@EXAMPLE.invalid",
+    });
+    await authenticated(upper, "example.invalid");
+    // …another domain than the From address's…
+    const other = await mail("other-domain", {
+      code: { value: "135790", display: "135790", expiresAt: NOW + 4 * MINUTE },
+      from: "Sender@Elsewhere.invalid",
+    });
+    await authenticated(other, "example.invalid");
+    // …or nothing could be read.
+    const unread = await mail("unread", {
+      code: { value: "246802", display: "246802", expiresAt: NOW + 4 * MINUTE },
+    });
     expect((await push(code)).status).toBe("pushed");
     expect((await push(link)).status).toBe("pushed");
+    expect((await push(upper)).status).toBe("pushed");
+    expect((await push(other)).status).toBe("pushed");
+    expect((await push(unread)).status).toBe("pushed");
     const sent = await Promise.all(
       fetched.mock.calls.map(async ([, init]) =>
         open(new Uint8Array(await new Response(init!.body).arrayBuffer()), phone),
       ),
     );
+    // A tap on a code opens the page with `copy=code`, which copies it; a newer code or
+    // link from the same authenticated sender replaces the notification before it.
     expect(sent).toEqual([
-      { title: "sender@example.invalid", body: "Code 482 913", path: "/m/mail_code" },
+      {
+        title: "sender@example.invalid",
+        body: "Code 482 913",
+        path: "/m/mail_code?copy=code",
+        tag: "from:sender@example.invalid",
+        copy: "code",
+      },
       {
         title: "sender@example.invalid",
         body: "Sign-in link · app.example.invalid",
         path: "/m/mail_link",
+        tag: "from:sender@example.invalid",
+      },
+      {
+        title: "Sender@EXAMPLE.invalid",
+        body: "Code 112233",
+        path: "/m/mail_upper-case?copy=code",
+        tag: "from:sender@example.invalid",
+        copy: "code",
+      },
+      // A sender that is not authenticated replaces nothing: its From may be forged.
+      {
+        title: "Sender@Elsewhere.invalid",
+        body: "Code 135790",
+        path: "/m/mail_other-domain?copy=code",
+        copy: "code",
+      },
+      {
+        title: "sender@example.invalid",
+        body: "Code 246802",
+        path: "/m/mail_unread?copy=code",
+        copy: "code",
       },
     ]);
     // The URL itself never leaves fumi in a push.
@@ -491,7 +549,12 @@ describe("mail push (ADR 0017 item 15)", () => {
       { title: "family@example.invalid", body: "週末の 予定", path: "/m/mail_family" },
       { title: "sender@example.invalid", body: "Muted digest", path: "/m/mail_muted" },
       // A code goes in the text whoever asked for the push.
-      { title: "sender@example.invalid", body: "Code 482913", path: "/m/mail_muted-code" },
+      {
+        title: "sender@example.invalid",
+        body: "Code 482913",
+        path: "/m/mail_muted-code?copy=code",
+        copy: "code",
+      },
     ]);
     expect(new Headers(fetched.mock.calls[0]![1]?.headers).get("ttl")).toBe(
       String(MAIL_PUSH.subjectTtlSeconds),

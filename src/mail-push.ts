@@ -21,7 +21,7 @@ import { AuthDomainUnavailableError } from "./routing-auth.ts";
 import { signInLinkView, SIGN_IN_LINK_COLUMNS, SIGN_IN_LINK_JOIN } from "./sign-in-link-view.ts";
 import type { SignInLinkRow } from "./sign-in-link-view.ts";
 import type { ShadowRouter } from "./routing.ts";
-import { pushToPrincipal, type WebPushEnvironment } from "./web-push.ts";
+import { pushToPrincipal, type PushNotification, type WebPushEnvironment } from "./web-push.ts";
 
 export interface MailPushEnvironment extends WebPushEnvironment {
   MAIL_ARCHIVE: R2Bucket;
@@ -43,6 +43,8 @@ export const MAIL_PUSH = {
   ttlMinSeconds: 60,
   /** Characters of the sender address in the title. */
   titleCharacters: 120,
+  /** Characters of the sender address in the tag that replaces its older notification. */
+  tagCharacters: 254,
   /** Characters of the link's host in the text. */
   hostCharacters: 100,
   /** Characters of the subject in the text of a rule's push. */
@@ -104,7 +106,7 @@ const HIDDEN =
 
 function clip(value: string, characters: number): string {
   const all = Array.from(value.replace(HIDDEN, ""));
-  return all.length > characters ? `${all.slice(0, characters - 1).join("")}…` : value;
+  return all.length > characters ? `${all.slice(0, characters - 1).join("")}…` : all.join("");
 }
 
 interface Gate {
@@ -300,6 +302,28 @@ async function loadPush(db: D1DatabaseSession, rawKey: string, now: number) {
   return { row, pushCode, pushLink };
 }
 
+/**
+ * Whether Cloudflare's verdict at receipt authenticates the domain of `from`, read as
+ * routing reads `authDomain` (src/routing-auth.ts, ADR 0017 item 9). Not when the
+ * original cannot be read.
+ */
+async function authenticatedSender(
+  env: MailPushEnvironment,
+  db: D1DatabaseSession,
+  rawKey: string,
+  from: string,
+): Promise<boolean> {
+  let metadata;
+  try {
+    metadata = await liveRoutingMetadata(db, rawKey, env);
+  } catch (error) {
+    if (error instanceof AuthDomainUnavailableError) return false;
+    throw error;
+  }
+  const domain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
+  return !!metadata?.authDomain && metadata.authDomain === domain;
+}
+
 /** Claims the mail in `mail_pushes` and sends one notification to the owner's devices. */
 async function deliver(
   env: MailPushEnvironment,
@@ -329,6 +353,15 @@ async function deliver(
           ),
         )
       : null;
+  const from = typeof row.from_address === "string" && row.from_address ? row.from_address : null;
+  // A newer code or sign-in link from the same sender replaces the older one, which is
+  // spent or about to expire. Only a sender Cloudflare authenticated: a forged From would
+  // otherwise take a genuine code's notification away. Read before the claim, as it can
+  // fail.
+  const tag =
+    from && (pushCode || pushLink) && (await authenticatedSender(env, db, rawKey, from))
+      ? `from:${clip(from.toLowerCase(), MAIL_PUSH.tagCharacters)}`
+      : null;
   // Claimed before sending: a retry after a failure in between does not push twice.
   const claimed = await db
     .prepare(`INSERT INTO mail_pushes(raw_key,reason,message_key,created_at) VALUES(?,?,?,?)
@@ -337,17 +370,19 @@ async function deliver(
     .run();
   if (claimed.meta.changes === 0) return { status: "already_pushed" };
 
-  const notification = {
-    title: clip(
-      typeof row.from_address === "string" && row.from_address ? row.from_address : "fumi",
-      MAIL_PUSH.titleCharacters,
-    ),
+  const page = `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`;
+  const notification: PushNotification = {
+    title: clip(from ?? "fumi", MAIL_PUSH.titleCharacters),
     body: pushCode
       ? `Code ${pushCode.display}`
       : pushLink
         ? `Sign-in link · ${clip(pushLink.host, MAIL_PUSH.hostCharacters)}`
         : clip(subjectText(row.subject) || "(no subject)", MAIL_PUSH.subjectCharacters),
-    path: `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`,
+    // A tap on a code opens the mail page, which copies the code as it opens: a service
+    // worker cannot write the clipboard (docs/web-client.md#notifications).
+    path: pushCode ? `${page}?copy=code` : page,
+    ...(tag ? { tag } : {}),
+    ...(pushCode ? { copy: "code" as const } : {}),
   };
   const ttl = Math.min(
     pushCode || pushLink ? MAIL_PUSH.ttlMaxSeconds : MAIL_PUSH.subjectTtlSeconds,
