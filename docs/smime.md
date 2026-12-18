@@ -76,16 +76,18 @@ original or a CRL that fails for now gives `check_failed` (below).
   signed by the certificate's issuer, which may sign CRLs; it is complete (as for BIMI:
   no delta CRL, no unknown critical extension, an issuing distribution point naming
   addresses only); its `thisUpdate` is not in the future and its `nextUpdate` is (read
-  with asn1js allowed 2,000,000 nodes, `parseCrl`, since its default of 10,000 stops at
-  about 1,000 entries); and an issuing distribution point naming addresses names the one
-  fetched (RFC 5280 6.3.3), since a list fetched over `http` could be another partition
-  of the same CA. A certificate is `revoked` only when its `revocationDate` is at or
-  before receipt; one revoked later for key compromise (reason 1) sets
-  `key_compromise_later`, and the result stays as it is. A certificate already expired
-  at the check (no longer listed by its CA) or without a distribution point makes the
-  revocation `unchecked`, and so does a CRL that cannot be had; only a failure for now
-  (network, timeout, HTTP 5xx, 408 or
-  429) sets `revocation_retry`, and so does a lookup that throws (a catalog error). All
+  by `parseCrl`: pkijs reads the list without its entries, checks the signature over the
+  bytes as sent, and the entries are read one at a time, since asn1js stops at 10,000
+  nodes, about 1,000 entries, and a whole 16,000-entry list took over 100 MB; at most
+  100,000 entries; each without a critical extension); and an issuing distribution point
+  naming addresses names the one fetched (RFC 5280 6.3.3), since a list fetched over
+  `http` could be another partition of the same CA. A certificate is `revoked` only when
+  its `revocationDate` is at or before receipt; one revoked later for key compromise
+  (reason 1) sets `key_compromise_later`, and the result stays as it is. A certificate
+  already expired at the check (no longer listed by its CA) or without a distribution
+  point makes the revocation `unchecked`, and so does a CRL that cannot be had; only a
+  failure for now (network, timeout, HTTP 5xx, 408 or 429) sets `revocation_retry`, and
+  so does a lookup that throws (a catalog error). All
   checked gives `good`, with the oldest `thisUpdate` read.
 - **Fetching.** `fetchLinkFile` with `checkBimiUrl` (`http` allowed), at most 5
   redirects each checked, 15 seconds, 4 MiB;

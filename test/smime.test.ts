@@ -593,6 +593,43 @@ describe("checkMailSmime", () => {
     ).toEqual({ n: 3001 });
   });
 
+  it("refuses a CRL with an entry extension marked critical", async () => {
+    const url = "http://crl.example.com/ca.crl";
+    const rootUrl = "http://crl.example.com/root.crl";
+    const authority = await createAuthority({ caCrl: rootUrl });
+    const rootCrl = await createCrl(authority, [], { signer: "root" });
+    const signer = await createSigner(authority, { crl: url });
+    const signature = await sign(bytes(BODY), signer, [
+      signer.certificate,
+      authority.ca.certificate,
+    ]);
+    const crl = await createCrl(authority, [
+      { party: await createSigner(authority), at: RECEIVED, reason: 4, critical: true },
+    ]);
+    const rawKey = await insertMail(signedMail(signature), {
+      attachments: [
+        { mimeType: "application/pkcs7-signature", sha256: await sha256Hex(signature) },
+      ],
+    });
+    const files = { [url]: crl, [rootUrl]: rootCrl };
+    expect(await checkMailSmime(env, rawKey, runtime(authority, files))).toBe("signed");
+    expect(await row(rawKey)).toMatchObject({ revocation: "unchecked", revocation_retry: 0 });
+    // The same list without the critical mark counts.
+    await env.MAIL_CATALOG.exec("DELETE FROM smime_crls; DELETE FROM smime_crl_entries;");
+    const plain = await createCrl(authority, [
+      { party: await createSigner(authority), at: RECEIVED, reason: 4 },
+    ]);
+    const second = await insertMail(signedMail(signature), {
+      attachments: [
+        { mimeType: "application/pkcs7-signature", sha256: await sha256Hex(signature) },
+      ],
+    });
+    expect(await checkMailSmime(env, second, runtime(authority, { ...files, [url]: plain }))).toBe(
+      "signed",
+    );
+    expect(await row(second)).toMatchObject({ revocation: "good" });
+  });
+
   it("refuses a signature part the MIME parser saw differently", async () => {
     const authority = await createAuthority();
     const { signature } = await signed(authority);

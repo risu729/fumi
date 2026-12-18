@@ -12,6 +12,7 @@ import {
   hex,
   parseCrl,
   pemBlocks,
+  plainEntry,
 } from "./bimi-certificate.ts";
 import { type LinkFetchResult, fetchLinkFile } from "./link-fetch.ts";
 import { checkBimiUrl } from "./link-policy.ts";
@@ -91,7 +92,7 @@ export async function readSmimeCrl(
       ? pemBlocks(new TextDecoder().decode(bytes), "X509 CRL")[0]
       : bytes;
     if (!der) return null;
-    const crl = parseCrl(der);
+    const { crl, entries: read } = parseCrl(der);
     if (!crl.issuer.isEqual(issuer.subject) || !canSignCrls(issuer)) return null;
     if (!(await crl.verify({ issuerCertificate: issuer }))) return null;
     if (!crl.nextUpdate || crl.thisUpdate.value > now || crl.nextUpdate.value <= now) return null;
@@ -105,18 +106,17 @@ export async function readSmimeCrl(
       const names = Array.isArray(point.distributionPoint) ? point.distributionPoint : [];
       if (!names.some((name) => name.type === 6 && name.value === address)) return null;
     }
-    const entries = (crl.revokedCertificates ?? []).map(
-      (entry): [string, string, number | null] => {
-        const reason = entry.crlEntryExtensions?.extensions.find(
-          (item) => item.extnID === CRL_REASON,
-        )?.parsedValue as asn1js.Enumerated | undefined;
-        return [
-          hex(entry.userCertificate.valueBlock.valueHexView),
-          entry.revocationDate.value.toISOString(),
-          reason instanceof asn1js.Enumerated ? reason.valueBlock.valueDec : null,
-        ];
-      },
-    );
+    const entries: [string, string, number | null][] = [];
+    for (const entry of read()) {
+      if (!plainEntry(entry)) return null;
+      const reason = entry.crlEntryExtensions?.extensions.find((item) => item.extnID === CRL_REASON)
+        ?.parsedValue as asn1js.Enumerated | undefined;
+      entries.push([
+        hex(entry.userCertificate.valueBlock.valueHexView),
+        entry.revocationDate.value.toISOString(),
+        reason instanceof asn1js.Enumerated ? reason.valueBlock.valueDec : null,
+      ]);
+    }
     return {
       thisUpdate: crl.thisUpdate.value.toISOString(),
       nextUpdate: crl.nextUpdate.value.toISOString(),

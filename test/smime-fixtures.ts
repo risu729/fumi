@@ -316,7 +316,7 @@ export const bytes = (text: string) => encoder.encode(text);
 /** A CRL of the issuing CA (or of the root) listing `revoked` at the given times and reasons. */
 export async function createCrl(
   authority: Authority,
-  revoked: { party: Party; at: Date; reason?: number }[] = [],
+  revoked: { party: Party; at: Date; reason?: number; critical?: boolean }[] = [],
   options: { signer?: "ca" | "root"; distributionPoint?: string; others?: number } = {},
 ): Promise<Uint8Array> {
   const signer = options.signer === "root" ? authority.root : authority.ca;
@@ -336,7 +336,11 @@ export async function createCrl(
             : {
                 crlEntryExtensions: new pkijs.Extensions({
                   extensions: [
-                    extension("2.5.29.21", false, new asn1js.Enumerated({ value: item.reason })),
+                    extension(
+                      "2.5.29.21",
+                      item.critical ?? false,
+                      new asn1js.Enumerated({ value: item.reason }),
+                    ),
                   ],
                 }),
               }),

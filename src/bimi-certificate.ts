@@ -284,7 +284,7 @@ const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
 
 /**
  * Whether a CRL lists every revoked certificate of its issuer: not a delta CRL, no
- * critical extension fumi does not know (on the list or an entry), and an issuing
+ * critical extension fumi does not know (on the list; each entry by `plainEntry`), and an issuing
  * distribution point, if any, that only names addresses (no scope, reasons or indirect
  * issuers), so a missing serial means not revoked.
  */
@@ -583,19 +583,111 @@ export interface CheckedCrl {
   nextUpdate: string;
 }
 
-/**
- * asn1js stops reading at 10,000 nodes unless told otherwise, and a CRL takes about ten
- * per entry: the S/MIME issuing CAs list 11,000 to 16,000 entries (2026-12-18). A list is
- * at most 4 MiB, so this bounds the work as the size does.
- */
-const CRL_MAX_NODES = 2_000_000;
-
-/** A CRL's DER as pkijs reads it, with room for a long list; throws when it does not parse. */
-export function parseCrl(der: Uint8Array): pkijs.CertificateRevocationList {
-  const asn1 = asn1js.fromBER(der, { maxNodes: CRL_MAX_NODES });
-  if (asn1.offset === -1) throw new Error(asn1.result.error);
-  return new pkijs.CertificateRevocationList({ schema: asn1.result });
+/** One DER element: its tag, and where it starts, its content starts and it ends. */
+interface DerElement {
+  tag: number;
+  start: number;
+  content: number;
+  end: number;
 }
+
+/** The DER element at `offset`, which must end by `limit`; definite lengths only. */
+function derElement(der: Uint8Array, offset: number, limit: number): DerElement {
+  if (offset + 2 > limit) throw new Error("truncated");
+  const tag = der[offset]!;
+  if ((tag & 0x1f) === 0x1f) throw new Error("long tag");
+  let length = der[offset + 1]!;
+  let content = offset + 2;
+  if (length & 0x80) {
+    const count = length & 0x7f;
+    if (count === 0 || count > 4 || content + count > limit) throw new Error("length");
+    length = 0;
+    for (let index = 0; index < count; index++) length = length * 256 + der[content + index]!;
+    content += count;
+  }
+  const end = content + length;
+  if (end > limit) throw new Error("truncated");
+  return { tag, start: offset, content, end };
+}
+
+/** The elements inside a constructed one, in order. */
+function derChildren(der: Uint8Array, parent: DerElement): DerElement[] {
+  const out: DerElement[] = [];
+  for (let offset = parent.content; offset < parent.end;) {
+    const child = derElement(der, offset, parent.end);
+    out.push(child);
+    offset = child.end;
+  }
+  return out;
+}
+
+/** A DER length's bytes. */
+function derLength(length: number): number[] {
+  if (length < 0x80) return [length];
+  const bytes: number[] = [];
+  for (let rest = length; rest > 0; rest = Math.floor(rest / 256)) bytes.unshift(rest % 256);
+  return [0x80 | bytes.length, ...bytes];
+}
+
+/** A CRL read for checking, its entries apart; see {@link parseCrl}. */
+export interface ParsedCrl {
+  /** The list without its entries; `verify` still checks the signed bytes as sent. */
+  crl: pkijs.CertificateRevocationList;
+  /** Each entry, read one at a time; throws on one that does not parse. */
+  entries: () => Generator<pkijs.RevokedCertificate>;
+}
+
+/** A list of more entries than this is refused: about 4 MiB, the S/MIME fetch cap. */
+const CRL_MAX_ENTRIES = 100_000;
+
+/**
+ * Reads a CRL's DER without building the whole list as one tree. pkijs reads it through
+ * asn1js, which stops at 10,000 nodes (about 1,000 entries) and keeps every node of every
+ * entry, over 100 MB for the 16,000 entries of an S/MIME CA (2026-12-18). The list is
+ * read by pkijs without its `revokedCertificates`, with the original signed bytes put
+ * back for `verify`, and the entries are read one by one. Throws when it does not parse.
+ */
+export function parseCrl(der: Uint8Array): ParsedCrl {
+  const outer = derElement(der, 0, der.length);
+  if (outer.tag !== 0x30 || outer.end !== der.length) throw new Error("not a CRL");
+  const [tbs, ...rest] = derChildren(der, outer);
+  if (!tbs || tbs.tag !== 0x30 || rest.length !== 2) throw new Error("not a CRL");
+  const fields = derChildren(der, tbs);
+  // version?, signature, issuer, thisUpdate, nextUpdate?, revokedCertificates?, [0]?
+  const timeAt = fields.findIndex((field) => field.tag === 0x17 || field.tag === 0x18);
+  if (timeAt < 2) throw new Error("not a CRL");
+  let listAt = timeAt + 1;
+  const next = fields[listAt];
+  if (next && (next.tag === 0x17 || next.tag === 0x18)) listAt++;
+  const list = fields[listAt]?.tag === 0x30 ? fields[listAt]! : null;
+  const kept = fields.filter((field) => field !== list);
+  const tbsContent = kept.reduce((sum, field) => sum + field.end - field.start, 0);
+  const tbsHeader = [0x30, ...derLength(tbsContent)];
+  const tail = rest.reduce((sum, field) => sum + field.end - field.start, 0);
+  const outerContent = tbsHeader.length + tbsContent + tail;
+  const stripped = new Uint8Array([
+    0x30,
+    ...derLength(outerContent),
+    ...tbsHeader,
+    ...kept.flatMap((field) => [...der.subarray(field.start, field.end)]),
+    ...rest.flatMap((field) => [...der.subarray(field.start, field.end)]),
+  ]);
+  const crl = pkijs.CertificateRevocationList.fromBER(stripped);
+  crl.tbsView = der.subarray(tbs.start, tbs.end);
+  const entries = list ? derChildren(der, list) : [];
+  if (entries.length > CRL_MAX_ENTRIES) throw new Error("too many entries");
+  return {
+    crl,
+    *entries() {
+      for (const entry of entries)
+        yield pkijs.RevokedCertificate.fromBER(der.subarray(entry.start, entry.end));
+    },
+  };
+}
+
+/** An entry fumi can read: no critical extension (RFC 5280 5.3). */
+export const plainEntry = (entry: pkijs.RevokedCertificate) =>
+  !(entry.crlEntryExtensions?.extensions ?? []).some((item) => item.critical);
 
 /**
  * Reads and checks a CRL (DER or PEM) signed by `issuer`, complete and issued by `now`;
@@ -612,15 +704,18 @@ export async function readCrl(
       ? pemBlocks(new TextDecoder().decode(bytes), "X509 CRL")[0]
       : bytes;
     if (!der) return null;
-    const crl = parseCrl(der);
+    const { crl, entries } = parseCrl(der);
     if (!crl.issuer.isEqual(issuer.subject) || !canSignCrls(issuer)) return null;
     if (!(await crl.verify({ issuerCertificate: issuer }))) return null;
     if (!crl.nextUpdate || crl.thisUpdate.value > now || !completeCrl(crl)) return null;
+    const serials: string[] = [];
+    for (const entry of entries()) {
+      if (!plainEntry(entry)) return null;
+      serials.push(hex(entry.userCertificate.valueBlock.valueHexView));
+    }
     return {
       issuer: await certificateSha256(issuer),
-      serials: (crl.revokedCertificates ?? []).map((entry) =>
-        hex(entry.userCertificate.valueBlock.valueHexView),
-      ),
+      serials,
       thisUpdate: crl.thisUpdate.value.toISOString(),
       nextUpdate: crl.nextUpdate.value.toISOString(),
     };
