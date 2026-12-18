@@ -2191,7 +2191,6 @@ export async function listPendingDownloads(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   args: { max_results?: number | undefined; next_page_token?: string | undefined },
-  base: string,
   now = Date.now(),
 ) {
   requireRead(principal);
@@ -2242,7 +2241,6 @@ export async function listPendingDownloads(
         outcome: row.outcome,
         expires_at: row.expires_at,
         expired: Number.isFinite(expires) ? expires <= now : null,
-        message_uri: resourceUri(base, id, "text"),
       };
     }),
     next_page_token: last

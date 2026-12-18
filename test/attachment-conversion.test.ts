@@ -330,11 +330,11 @@ describe("private bounded attachment conversion", () => {
       readAttachmentConversion(new Request(base), env, reader, id, "link_64", derived),
     ).rejects.toThrow("content_unavailable");
     await env.MAIL_CATALOG.prepare(
-      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,outcome,expires_at,created_at) VALUES(?,8,'https://files.example.com/page','pending_html','pending_html','2026-11-12T01:00:00.000Z',1)",
+      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,outcome,expires_at,created_at) VALUES(?,8,'https://files.example.com/page','pending_html','pending_html','2026-11-12T01:00:00.000Z',0)",
     )
       .bind(live.raw)
       .run();
-    const first = await listPendingDownloads(env, reader, { max_results: 1 }, base, now);
+    const first = await listPendingDownloads(env, reader, { max_results: 1 }, now);
     expect(first.downloads).toMatchObject([
       {
         message_id: id,
@@ -348,14 +348,13 @@ describe("private bounded attachment conversion", () => {
       env,
       reader,
       { max_results: 1, next_page_token: first.next_page_token! },
-      base,
       now,
     );
     expect(second).toMatchObject({
       downloads: [{ download_id: "link_7", state: "pending_login", expired: null }],
       next_page_token: null,
     });
-    await expect(listPendingDownloads(env, { ...reader, scopes: [] }, {}, base)).rejects.toThrow(
+    await expect(listPendingDownloads(env, { ...reader, scopes: [] }, {})).rejects.toThrow(
       "forbidden",
     );
     // Converted once: a second run of the step finds nothing new.

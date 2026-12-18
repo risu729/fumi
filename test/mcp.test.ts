@@ -53,6 +53,19 @@ describe("official MCP HTTP transport", () => {
       expect(
         tools.tools.find((t) => t.name === "list_pending_downloads")?.annotations,
       ).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+      // A download id names one of the 64 candidates; part_64 is never read as link_64.
+      const copy = (attachment_id: string) =>
+        v.safeParse(toolSchemas.copy_attachment, {
+          message_id: "mail_x",
+          attachment_id,
+          sha256: "a".repeat(64),
+        }).success;
+      expect([copy("part_0"), copy("part_99"), copy("link_63"), copy("link_64")]).toEqual([
+        true,
+        true,
+        true,
+        false,
+      ]);
       expect(tools.tools.find((t) => t.name === "get_mail_health")?.annotations).toMatchObject({
         readOnlyHint: true,
         destructiveHint: false,

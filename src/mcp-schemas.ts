@@ -170,7 +170,10 @@ export const toolSchemas = {
   }),
   copy_attachment: v.strictObject({
     message_id: identifier,
-    attachment_id: v.pipe(v.string(), v.regex(/^(?:part|link)_(0|[1-9][0-9]?)$/)),
+    attachment_id: v.pipe(
+      v.string(),
+      v.regex(/^(?:part_(?:0|[1-9][0-9]?)|link_(?:[0-9]|[1-5][0-9]|6[0-3]))$/),
+    ),
     sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
   }),
   list_routing_rules: v.strictObject({ rule_set_id: v.optional(ruleSetId) }),

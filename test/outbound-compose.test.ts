@@ -684,6 +684,9 @@ describe("Gmail-style reply and forward composition", () => {
     await expect(
       bindArchivedAttachment(ctx, principal, rawKey, 1003, digest),
     ).rejects.toMatchObject({ code: "attachment_not_found" });
+    await expect(
+      bindArchivedAttachment(ctx, principal, rawKey, 1002, "0".repeat(64)),
+    ).rejects.toMatchObject({ code: "attachment_not_found" });
     await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
   });
 });
