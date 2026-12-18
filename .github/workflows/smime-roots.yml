@@ -57,8 +57,9 @@ jobs:
             echo
             echo "Run \`mise run smime:roots\` and open a PR."
           } > "$RUNNER_TEMP/body.md"
-          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
-            --jq "map(select(.pull_request == null and .title == env.TITLE)) | .[0].number // empty")
+          number=$(gh api -X GET search/issues \
+            -f "q=repo:$GITHUB_REPOSITORY is:issue is:open in:title \"$TITLE\"" \
+            --jq "[.items[] | select(.title == env.TITLE)] | .[0].number // empty")
           if [[ -n $number ]]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -F "body=@$RUNNER_TEMP/body.md" > /dev/null
           else

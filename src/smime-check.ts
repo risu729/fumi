@@ -47,9 +47,12 @@ const SMIME_RETRY_MS = 10 * 60 * 1000;
 const SMIME_REPAIR_MIN_AGE_MS = 10 * 60 * 1000;
 /** The scheduled pass starts no further mail after this long. */
 const SMIME_PASS_BUDGET_MS = 90_000;
+/** How long a CRL past its nextUpdate is kept before the pass drops it. */
+const SMIME_CRL_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** An original larger than MIME extraction reads is not read here either. */
 const RAW_MAX_BYTES = 25 * 1024 * 1024;
 const CRL_REASON = "2.5.29.21";
+const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
 
 /** The production runtime: the global fetch. */
 export function smimeRuntime(): SmimeRuntime {
@@ -69,6 +72,7 @@ export async function readSmimeCrl(
   bytes: Uint8Array,
   issuer: pkijs.Certificate,
   now: Date,
+  address: string,
 ): Promise<{
   thisUpdate: string;
   nextUpdate: string;
@@ -85,6 +89,15 @@ export async function readSmimeCrl(
     if (!(await crl.verify({ issuerCertificate: issuer }))) return null;
     if (!crl.nextUpdate || crl.thisUpdate.value > now || crl.nextUpdate.value <= now) return null;
     if (!completeCrl(crl)) return null;
+    // A list fetched over plain HTTP could be another of the CA's partitioned lists,
+    // validly signed: one naming its addresses must name this one (RFC 5280 6.3.3 b.2.i).
+    const point = crl.crlExtensions?.extensions.find(
+      (item) => item.extnID === ISSUING_DISTRIBUTION_POINT,
+    )?.parsedValue as pkijs.IssuingDistributionPoint | undefined;
+    if (point?.distributionPoint !== undefined) {
+      const names = Array.isArray(point.distributionPoint) ? point.distributionPoint : [];
+      if (!names.some((name) => name.type === 6 && name.value === address)) return null;
+    }
     const entries = (crl.revokedCertificates ?? []).map(
       (entry): [string, string, number | null] => {
         const reason = entry.crlEntryExtensions?.extensions.find(
@@ -149,7 +162,7 @@ function crlLookup(env: SmimeEnvironment, runtime: SmimeRuntime): CrlLookup {
       // retry is the scheduled pass's.
       return { temporary };
     }
-    const crl = await readSmimeCrl(fetched.bytes, issuer, now);
+    const crl = await readSmimeCrl(fetched.bytes, issuer, now, address);
     if (!crl) {
       const failed = { temporary: false };
       read.set(key, failed);
@@ -292,10 +305,11 @@ export async function checkMailSmime(
 }
 
 /**
- * The scheduled pass: live mail of the last two days that has no record or whose check
- * failed for now, a few at a time; then mail received before the check started, live or
- * imported (owner, 2026-12-18 16:56 UTC), newest first, recorded as checked after receipt.
- * Only mail whose extraction found a PKCS #7 signature part is read.
+ * The scheduled pass: live mail of the last two days that has no record, and any mail
+ * whose check failed for now, a few at a time; then mail received before the check
+ * started, live or imported (owner, 2026-12-18 16:56 UTC), newest first, recorded as
+ * checked after receipt. Only mail whose extraction found a PKCS #7 signature part is
+ * read. CRLs a week past their nextUpdate are dropped.
  */
 export async function repairMailSmime(
   env: SmimeEnvironment,
@@ -304,6 +318,14 @@ export async function repairMailSmime(
   const now = runtime.now();
   const retry = `(m.raw_key IS NULL OR ((m.result='check_failed' OR m.revocation_retry=1)
     AND m.attempts<${SMIME_MAX_ATTEMPTS} AND m.checked_at<?))`;
+  // Any source: imported mail checked on import, or after the backfill, is retried here.
+  const retries = await env.MAIL_CATALOG.prepare(
+    `SELECT raw_key FROM mail_smime
+     WHERE (result='check_failed' OR revocation_retry=1) AND attempts<? AND checked_at<?
+     ORDER BY checked_at LIMIT ?`,
+  )
+    .bind(SMIME_MAX_ATTEMPTS, now - SMIME_RETRY_MS, SMIME_REPAIR_LIMIT)
+    .all<{ raw_key: string }>();
   const recent = await env.MAIL_CATALOG.prepare(
     `SELECT s.raw_key FROM smime_settings t CROSS JOIN archive_sources s
        JOIN mail_extractions e ON e.raw_key=s.raw_key AND e.status='complete'
@@ -328,7 +350,6 @@ export async function repairMailSmime(
        AND s.received_at IS NOT NULL AND COALESCE(s.received_at,'')<t.started_at
        AND e.attachments_json LIKE ? AND ${retry}`;
   const older = await env.MAIL_CATALOG.prepare(
-    // COALESCE as in archive_sources_search_order, so the walk follows that index.
     `SELECT s.raw_key ${olderSql} ORDER BY COALESCE(s.received_at,'') DESC LIMIT ?`,
   )
     .bind(SIGNATURE_PART, now - SMIME_RETRY_MS, SMIME_BACKFILL_LIMIT)
@@ -351,14 +372,28 @@ export async function repairMailSmime(
   let backfilled = 0;
   // One pass shares the CRLs it read.
   const lookup = crlLookup(env, runtime);
-  for (const [index, row] of [...recent.results, ...older.results].entries()) {
+  await env.MAIL_CATALOG.batch([
+    env.MAIL_CATALOG.prepare(
+      `DELETE FROM smime_crl_entries WHERE crl_id IN (SELECT id FROM smime_crls WHERE next_update<?)`,
+    ).bind(new Date(now - SMIME_CRL_KEEP_MS).toISOString()),
+    env.MAIL_CATALOG.prepare("DELETE FROM smime_crls WHERE next_update<?").bind(
+      new Date(now - SMIME_CRL_KEEP_MS).toISOString(),
+    ),
+  ]);
+  const fresh = [...new Set([...retries.results, ...recent.results].map((row) => row.raw_key))];
+  const seen = new Set(fresh);
+  const rows = [
+    ...fresh,
+    ...older.results.map((row) => row.raw_key).filter((key) => !seen.has(key)),
+  ];
+  for (const [index, rawKey] of rows.entries()) {
     if (runtime.now() - now > SMIME_PASS_BUDGET_MS) break;
     // oxlint-disable-next-line no-await-in-loop -- A few dozen, sharing the CRLs read.
-    const result = await checkMailSmime(env, row.raw_key, runtime, lookup).catch(
+    const result = await checkMailSmime(env, rawKey, runtime, lookup).catch(
       () => "check_failed" as const,
     );
     if (result === "check_failed") failed++;
-    else if (index < recent.results.length) checked++;
+    else if (index < fresh.length) checked++;
     else backfilled++;
   }
   return { checked, failed, backfilled };

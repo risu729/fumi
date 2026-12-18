@@ -28,8 +28,8 @@ with its result:
 
 | Step | Result when it fails |
 | --- | --- |
-| Exactly one top-level `Content-Type`, `multipart/signed` with a `protocol` of `application/(x-)pkcs7-signature` | `not_signed` (no row is kept) |
-| A boundary of at most 70 characters without trailing space; `7bit`, `8bit` or `binary`; CRLF lines; exactly two parts; the second `application/(x-)pkcs7-signature` in `base64` or binary, at most 64 KiB | `bad_structure` |
+| Exactly one top-level `Content-Type`, `multipart/signed` with a `protocol` of `application/(x-)pkcs7-signature` | `not_signed` (kept, so the mail is not read again) |
+| A strict `Content-Type` (below); a boundary of 1 to 70 RFC 2046 `bchars` without trailing space; `7bit`, `8bit` or `binary`; CRLF lines with no bare CR or LF; exactly two parts; the second `application/(x-)pkcs7-signature` in `base64` or binary, at most 64 KiB | `bad_structure` |
 | CMS `SignedData` (RFC 5652), detached `id-data`, one `SignerInfo`, 1 to 10 certificates, exactly one of them named by the `SignerInfo`'s `sid`, one `contentType` and one `messageDigest` attribute | `bad_structure` |
 | Digest SHA-256, SHA-384 or SHA-512 (SHA-1 and MD5 refused) | `weak_algorithm`, `bad_signature` |
 | `messageDigest` equal to the digest of the body part's bytes | `content_changed` |
@@ -41,19 +41,26 @@ with its result:
 All passed gives `signed`. Any unexpected error gives `bad_structure`; a read of the
 original or a CRL that fails for now gives `check_failed` (below).
 
+- **MIME.** The check reads the parts itself, so it refuses anything postal-mime (which
+  extracts what the web client and `read_email` show) could split elsewhere: a
+  `Content-Type` with a non-ASCII character, a comment, a value that is not exactly one
+  token or one quoted string, a parameter given twice, or an RFC 2231 form of `boundary`
+  or `protocol`; and a bare CR, which postal-mime drops before a line's LF. A line is a
+  delimiter when it is `--` and the boundary, optionally `--`, then optional spaces or
+  tabs, as postal-mime reads it. A test runs both on the same mail.
 - **Path.** From the signer through the signature's other certificates (in any order,
   self-issued ones left out) to one of the roots in `src/smime-roots.ts`, depth first,
-  trying each candidate issuer, at most 5 certificates; the first path that passes
-  counts. Every certificate in the path and the root is inside its validity period at
-  receipt (`archive_sources.received_at`), not at the check. Certificate signatures are
-  RSA, RSA-PSS or ECDSA with SHA-256, SHA-384 or SHA-512 (SHA-1 and MD5 give
-  `weak_algorithm`). No unknown critical extension. The signer is not a CA, has the
-  `emailProtection` extended key usage and may sign (`digitalSignature` or
-  `nonRepudiation`, or no key usage). Each CA has `cA` true, `keyCertSign`, its path
-  length, and, when it has an extended key usage, `emailProtection` or
-  `anyExtendedKeyUsage`. The signer's addresses are within each CA's and the root's
-  `rfc822Name` name constraints. A root with a "Distrust for S/MIME After" date trusts
-  only signers whose `notBefore` is not later than that date.
+  trying each candidate issuer (each pair verified once), at most 5 certificates; the
+  first path that passes counts. Every certificate in the path and the root is inside
+  its validity period at receipt (`archive_sources.received_at`), not at the check.
+  Certificate signatures are RSA, RSA-PSS or ECDSA with SHA-256, SHA-384 or SHA-512
+  (SHA-1 and MD5 give `weak_algorithm`). No unknown critical extension. The signer is
+  not a CA, has the `emailProtection` extended key usage and may sign
+  (`digitalSignature` or `nonRepudiation`, or no key usage). Each CA has `cA` true,
+  `keyCertSign`, its path length (the root's too), and, when it has an extended key
+  usage, `emailProtection` or `anyExtendedKeyUsage`. The signer's addresses are within
+  each CA's and the root's `rfc822Name` name constraints. A root with a "Distrust for
+  S/MIME After" date trusts only signers whose `notBefore` is not later than that date.
 - **Roots.** `src/smime-roots.ts` holds the roots of Mozilla's root store with the Email
   trust bit, from CCADB's report
   (`IncludedCACertificateReportPEMCSV`), with each one's SHA-256 (checked against the
@@ -66,20 +73,23 @@ original or a CRL that fails for now gives `check_failed` (below).
   distribution points name, tried in order until one answers. A CRL counts when it is
   signed by the certificate's issuer, which may sign CRLs; it is complete (as for BIMI:
   no delta CRL, no unknown critical extension, an issuing distribution point naming
-  addresses only); its `thisUpdate` is not in the future and its `nextUpdate` is. A
+  addresses only); its `thisUpdate` is not in the future and its `nextUpdate` is; and an
+  issuing distribution point naming addresses names the one fetched (RFC 5280 6.3.3),
+  since a list fetched over `http` could be another partition of the same CA. A
   certificate is `revoked` only when its `revocationDate` is at or before receipt; one
   revoked later for key compromise (reason 1) sets `key_compromise_later`, and the
   result stays as it is. A certificate already expired at the check (no longer listed by
   its CA) or without a distribution point makes the revocation `unchecked`, and so does
   a CRL that cannot be had; only a failure for now (network, timeout, HTTP 5xx, 408 or
-  429) sets `revocation_retry`. All checked gives `good`, with the oldest `thisUpdate`
-  read.
+  429) sets `revocation_retry`, and so does a lookup that throws (a catalog error). All
+  checked gives `good`, with the oldest `thisUpdate` read.
 - **Fetching.** `fetchLinkFile` with `checkBimiUrl` (`http` allowed), at most 5
   redirects each checked, 15 seconds, 4 MiB;
   `User-Agent: fumi-smime/1 (+https://github.com/risu729/fumi)`. A CRL read is kept in
   `smime_crls` with its entries in `smime_crl_entries` (serial, `revoked_at`, reason)
   until its `nextUpdate`, written in one batch so a list is never kept with only some
-  of its entries; one pass reads each CRL once.
+  of its entries; one pass reads each CRL once. The scheduled pass drops a CRL a week
+  past its `nextUpdate`.
 
 ## What is stored
 
@@ -101,11 +111,15 @@ MIME extraction saw: exactly one PKCS #7 signature attachment with that SHA-256,
 
 ## Scheduled pass
 
-`repairMailSmime`, every five minutes after the BIMI pass: up to 5 live mails received
-since `smime_settings.started_at` (the time the migration ran), between two days and
-10 minutes ago, with no record or one to check again that was last checked over 10
-minutes ago; then up to 30 mails of any source received before `started_at`, newest
-first, recorded with `after_receipt` 1 (owner, 2026-12-18 16:56 UTC). It starts no
-further mail after 90 seconds. Once none of those is left (a mail out of attempts counts
-as done), `backfilled_at` is set and the pass stops looking for them. The log has
-`mail_smime` with `checked`, `failed` and `backfilled`.
+`repairMailSmime`, every five minutes after the BIMI pass: up to 5 mails of any source
+whose record is to be checked again, last checked over 10 minutes ago; up to 5 live
+mails received since `smime_settings.started_at` (the time the migration ran), between
+two days and 10 minutes ago, with no record or one to check again; then up to 30 mails
+of any source received before `started_at`, newest first, recorded with `after_receipt`
+1 (owner, 2026-12-18 16:56 UTC). It starts no further mail after 90 seconds. Once none
+of those is left (a mail out of attempts counts as done), `backfilled_at` is set and the
+pass stops looking for them. Until then each pass reads every complete extraction's
+`attachments_json` to find signed mail (about 50,000 rows in 2026-12), about 70 passes
+for the 2,162 signed mails measured on 2026-12-18; afterwards the query stops at
+`smime_settings`. The log has `mail_smime` with `checked`, `failed` and `backfilled`.
+The Workflow step has a 3 minute timeout and one retry.

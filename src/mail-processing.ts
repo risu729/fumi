@@ -39,6 +39,12 @@ const bimiRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
 };
+// The S/MIME check (ADR 0024) also records a temporary failure itself, but a path may name
+// several CRLs of up to 15 s each and a large list is written in one batch.
+const smimeRetry: WorkflowStepConfig = {
+  retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
+  timeout: "3 minutes",
+};
 // Conversion of a mail's attachments (ADR 0022): up to 32 parts, each with provider calls
 // of up to 30 s, so a long timeout; a busy lease or a failed call is retried with backoff,
 // and the scheduled repair converts what this leaves.
@@ -401,7 +407,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // The S/MIME signature (ADR 0024), only for mail with a PKCS #7 signature part; it
     // fetches CRLs, so nothing above waits on it. A failure is retried by Cron.
     try {
-      await step.do("check-smime-v1", bimiRetry, () =>
+      await step.do("check-smime-v1", smimeRetry, () =>
         redacted(async () => {
           await checkMailSmime(this.env, params.rawKey);
         }),

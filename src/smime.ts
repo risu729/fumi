@@ -211,39 +211,78 @@ function byteString(bytes: Uint8Array): string {
   return text;
 }
 
-/** `type/subtype; name=value; ...` with quoted values; null when it does not parse. */
+/** An RFC 2045 token. */
+const TOKEN = /^[!#$%&'*+\-.0-9A-Z^_`a-z{|}~]+$/;
+
+/**
+ * `type/subtype; name=value; ...`, read strictly: ASCII only, each value exactly one token
+ * or one quoted string, no comment, no parameter given twice, and no RFC 2231 form of
+ * `boundary` or `protocol`. Null when it does not parse. Anything another MIME parser
+ * could read otherwise is refused rather than guessed, so the part checked is always the
+ * part the web client shows.
+ */
 export function contentType(raw: string): { type: string; parameters: Map<string, string> } | null {
   const value = raw.slice(raw.indexOf(":") + 1).replace(/\r\n[ \t]/g, " ");
-  const parts: string[] = [];
+  if (/[^\t\x20-\x7e]/.test(value)) return null;
+  // Split on `;` outside quoted strings, keeping each piece as written.
+  const pieces: string[] = [];
   let current = "";
   let quoted = false;
   for (let index = 0; index < value.length; index++) {
     const char = value[index]!;
     if (quoted && char === "\\") {
-      current += value[index + 1] ?? "";
+      current += char + (value[index + 1] ?? "");
       index++;
-    } else if (char === '"') quoted = !quoted;
-    else if (char === ";" && !quoted) {
-      parts.push(current);
+      continue;
+    }
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && (char === "(" || char === ")")) return null;
+    else if (!quoted && char === ";") {
+      pieces.push(current);
       current = "";
-    } else current += char;
+      continue;
+    }
+    current += char;
   }
   if (quoted) return null;
-  parts.push(current);
-  const type = parts[0]!.trim().toLowerCase();
+  pieces.push(current);
+  const type = pieces[0]!.trim().toLowerCase();
   if (!/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(type)) return null;
   const parameters = new Map<string, string>();
-  for (const part of parts.slice(1)) {
-    if (part.trim() === "") continue;
-    const equals = part.indexOf("=");
+  for (const piece of pieces.slice(1)) {
+    if (piece.trim() === "") continue;
+    const equals = piece.indexOf("=");
     if (equals <= 0) return null;
-    const name = part.slice(0, equals).trim().toLowerCase();
+    const name = piece.slice(0, equals).trim().toLowerCase();
+    if (!TOKEN.test(name)) return null;
+    const base = name.split("*")[0]!;
+    if (name !== base && (base === "boundary" || base === "protocol")) return null;
+    const written = piece.slice(equals + 1).trim();
+    let parsed: string;
+    if (written.startsWith('"')) {
+      // One quoted string and nothing after its closing quote.
+      parsed = "";
+      let index = 1;
+      for (; index < written.length; index++) {
+        const char = written[index]!;
+        if (char === "\\") {
+          parsed += written[index + 1] ?? "";
+          index++;
+        } else if (char === '"') break;
+        else parsed += char;
+      }
+      if (index !== written.length - 1) return null;
+    } else if (TOKEN.test(written)) parsed = written;
+    else return null;
     // A parameter given twice is ambiguous between parsers.
     if (parameters.has(name)) return null;
-    parameters.set(name, part.slice(equals + 1).trim());
+    parameters.set(name, parsed);
   }
   return { type, parameters };
 }
+
+/** An RFC 2046 boundary: 1 to 70 `bchars`, not ending in a space. */
+const BOUNDARY = /^[0-9A-Za-z'()+_,\-./:=? ]{0,69}[0-9A-Za-z'()+_,\-./:=?]$/;
 
 function only(fields: HeaderField[], name: string): HeaderField | null | undefined {
   const found = fields.filter((field) => field.name === name);
@@ -294,13 +333,14 @@ export function signedParts(
   const protocol = type.parameters.get("protocol")?.toLowerCase();
   if (!protocol || !SIGNATURE_TYPES.has(protocol)) return null;
   const boundary = type.parameters.get("boundary");
-  if (!boundary || boundary.length > 70 || /[\r\n]|[ \t]$/.test(boundary))
-    throw new Failed("bad_structure");
+  if (!boundary || !BOUNDARY.test(boundary)) throw new Failed("bad_structure");
   const transfer = only(header.fields, "content-transfer-encoding");
   if (transfer === null || !IDENTITY_ENCODINGS.has(encoding(transfer)))
     throw new Failed("bad_structure");
 
   // The body, line by line with CRLF only: the signed form is canonical (RFC 8551 3.1.1).
+  // A bare CR or LF is refused, since MIME parsers end and trim lines differently around
+  // one (postal-mime drops every CR before a line's LF).
   const body = byteString(raw.subarray(header.bodyOffset));
   const marker = `--${boundary}`;
   const lines: { start: number; end: number; kind: "open" | "close" }[] = [];
@@ -310,6 +350,7 @@ export function signedParts(
     if (end === -1) end = body.length;
     else if (body[end - 1] !== "\r") throw new Failed("bad_structure");
     const line = body.slice(start, end === body.length ? end : end - 1);
+    if (line.includes("\r")) throw new Failed("bad_structure");
     if (line.startsWith(marker)) {
       const rest = line.slice(marker.length);
       if (/^[ \t]*$/.test(rest)) lines.push({ start, end, kind: "open" });
@@ -535,6 +576,15 @@ async function findPath(
   check: (path: pkijs.Certificate[], root: ParsedRoot) => void,
 ): Promise<{ path: pkijs.Certificate[]; root: ParsedRoot }> {
   let failure: SmimeResult = "untrusted";
+  // Each pair is verified once, however many paths go through it.
+  const verified = new Map<pkijs.Certificate, Map<pkijs.Certificate, Promise<boolean>>>();
+  const signs = (child: pkijs.Certificate, parent: pkijs.Certificate) => {
+    let byParent = verified.get(child);
+    if (!byParent) verified.set(child, (byParent = new Map()));
+    let result = byParent.get(parent);
+    if (!result) byParent.set(parent, (result = issuedBy(child, parent)));
+    return result;
+  };
   const walk = async (
     path: pkijs.Certificate[],
   ): Promise<{ path: pkijs.Certificate[]; root: ParsedRoot } | null> => {
@@ -542,7 +592,7 @@ async function findPath(
     for (const root of roots) {
       if (!current.issuer.isEqual(root.certificate.subject)) continue;
       // oxlint-disable-next-line no-await-in-loop -- Roots with the issuer's name only.
-      if (!(await issuedBy(current, root.certificate))) continue;
+      if (!(await signs(current, root.certificate))) continue;
       try {
         check(path, root);
         return { path, root };
@@ -556,7 +606,7 @@ async function findPath(
       if (path.includes(candidate)) continue;
       if (!current.issuer.isEqual(candidate.subject)) continue;
       // oxlint-disable-next-line no-await-in-loop -- At most ten certificates.
-      if (!(await issuedBy(current, candidate))) continue;
+      if (!(await signs(current, candidate))) continue;
       // oxlint-disable-next-line no-await-in-loop -- Depth first, at most five deep.
       const found = await walk([...path, candidate]);
       if (found) return found;
@@ -656,6 +706,8 @@ function checkPath(path: pkijs.Certificate[], root: ParsedRoot, receivedAt: Date
     if (!withinNameConstraints(ca, emails)) throw new Failed("untrusted");
   });
   if (!withinNameConstraints(root.certificate, emails)) throw new Failed("untrusted");
+  const rootLimit = basicConstraints(root.certificate)?.pathLenConstraint;
+  if (typeof rootLimit === "number" && cas.length > rootLimit) throw new Failed("untrusted");
   if (root.root.distrustAfter && leaf!.notBefore.value > new Date(root.root.distrustAfter))
     throw new Failed("untrusted");
 }
@@ -721,16 +773,21 @@ async function checkRevocation(
     let thisUpdate: string | null = null;
     let temporary = false;
     for (const address of crlAddresses(certificate)) {
-      // oxlint-disable-next-line no-await-in-loop -- Tried in order until one answers.
-      const crl = await input.crl(address, issuer);
-      if ("temporary" in crl) {
-        temporary ||= crl.temporary;
-        continue;
+      // A lookup that throws (the catalog, say) failed for now, like a fetch.
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- Tried in order until one answers.
+        const crl = await input.crl(address, issuer);
+        if ("temporary" in crl) {
+          temporary ||= crl.temporary;
+          continue;
+        }
+        // oxlint-disable-next-line no-await-in-loop -- One lookup.
+        found = await crl.entry(serial);
+        ({ thisUpdate } = crl);
+        break;
+      } catch {
+        temporary = true;
       }
-      // oxlint-disable-next-line no-await-in-loop -- One lookup.
-      found = await crl.entry(serial);
-      ({ thisUpdate } = crl);
-      break;
     }
     if (found === undefined) {
       unchecked = true;
@@ -837,7 +894,7 @@ export async function checkSmime(raw: Uint8Array, input: SmimeInput): Promise<Sm
 
     const from = singleFromMailbox(raw.subarray(0, Math.min(raw.byteLength, 256 * 1024)));
     check.result =
-      from?.address && check.signer.emails.includes(from.address) ? "signed" : "address_mismatch";
+      from?.address && emailsOf(leaf).includes(from.address) ? "signed" : "address_mismatch";
     return check;
   } catch (error) {
     check.result = error instanceof Failed ? error.result : "bad_structure";

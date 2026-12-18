@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
+import PostalMime from "postal-mime";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type CrlLookup, checkSmime, contentType } from "../src/smime.ts";
 import {
@@ -203,6 +204,22 @@ describe("checkSmime", () => {
     });
   });
 
+  it("takes a lookup that throws for a CRL to ask again", async () => {
+    const authority = await createAuthority();
+    const signer = await createSigner(authority, { crl: "http://crl.example.com/ca.crl" });
+    const signature = await sign(bytes(BODY), signer, [
+      signer.certificate,
+      authority.ca.certificate,
+    ]);
+    const broken: CrlLookup = async () => {
+      throw new Error("D1 is busy");
+    };
+    expect(await checkSmime(bytes(signedMail(signature)), input(authority, broken))).toMatchObject({
+      result: "signed",
+      revocation: { state: "unchecked", retry: true },
+    });
+  });
+
   it("leaves mail that is not a top-level multipart/signed alone", async () => {
     const authority = await createAuthority();
     const plain = bytes("From: a@example.com\r\nContent-Type: text/plain\r\n\r\nHello\r\n");
@@ -236,6 +253,77 @@ describe("checkSmime", () => {
     ]);
     const raw = bytes(signedMail(signature, { body, boundary: "outer" }));
     expect((await checkSmime(raw, input(authority))).result).toBe("signed");
+  });
+});
+
+describe("checkSmime against the MIME parser", () => {
+  // Whatever the check passes, postal-mime (what the web client and read_email show) must
+  // read the same way: the signed part as the body and the signature as the one attachment.
+  async function shown(raw: Uint8Array) {
+    const email = await PostalMime.parse(raw);
+    return {
+      text: email.text?.trim(),
+      attachments: email.attachments.map((item) => item.mimeType),
+    };
+  }
+
+  it("reads a signed mail as postal-mime does", async () => {
+    const authority = await createAuthority();
+    const { raw } = await signed(authority);
+    expect((await checkSmime(raw, input(authority))).result).toBe("signed");
+    expect(await shown(raw)).toEqual({
+      text: "Synthetic notice.",
+      attachments: ["application/pkcs7-signature"],
+    });
+  });
+
+  it("refuses what postal-mime would split elsewhere", async () => {
+    const authority = await createAuthority();
+    const { signature } = await signed(authority);
+    const mail = (boundary: string) => signedMail(signature, { boundary });
+    const injected = "Content-Type: text/plain\r\n\r\nPAY TO ATTACKER\r\n";
+    const cases = {
+      // postal-mime drops every CR before a line's LF, so this is a delimiter to it.
+      bareCrDelimiter: mail("b1").replace(
+        "This is a cryptographically signed message in MIME format.\r\n",
+        `--b1\r\r\n${injected}`,
+      ),
+      // postal-mime ignores what follows a closing quote: its boundary is `Q`.
+      afterQuote: mail("Q----=_Part").replace('boundary="Q----=_Part"', 'boundary="Q"----=_Part'),
+      // postal-mime drops the comment: its boundary is `BB`.
+      comment: mail("BB").replace('boundary="BB"', "boundary=BB (x)"),
+      // RFC 2231 continuations of the boundary.
+      continuation: mail("b1").replace('boundary="b1"', 'boundary*0="b"; boundary*1="1"'),
+      quotedThenToken: mail("b1").replace('boundary="b1"', 'boundary="b1" x'),
+      nonAscii: mail("b1").replace('boundary="b1"', 'boundary="b1"; name="\u00e9"'),
+    };
+    for (const [name, text] of Object.entries(cases)) {
+      const raw = Uint8Array.from(text, (char) => char.charCodeAt(0));
+      // oxlint-disable-next-line no-await-in-loop -- A handful of cases, in order.
+      expect((await checkSmime(raw, input(authority))).result, name).toBe("bad_structure");
+    }
+  });
+
+  it("reads quoted and token boundaries as postal-mime does", async () => {
+    const authority = await createAuthority();
+    const { signature } = await signed(authority);
+    for (const header of ['boundary="a b:c"', "boundary=simple-1", 'boundary="q\\"x"']) {
+      const boundary = contentType(`Content-Type: multipart/signed; ${header}`)!.parameters.get(
+        "boundary",
+      )!;
+      const raw = bytes(
+        signedMail(signature, { boundary: "PLACEHOLDER" })
+          .replace('boundary="PLACEHOLDER"', header)
+          .replaceAll("--PLACEHOLDER", `--${boundary}`),
+      );
+      // oxlint-disable-next-line no-await-in-loop -- A handful of cases, in order.
+      const result = (await checkSmime(raw, input(authority))).result;
+      if (/^[0-9A-Za-z'()+_,\-./:=? ]+$/.test(boundary)) {
+        expect(result, header).toBe("signed");
+        // oxlint-disable-next-line no-await-in-loop -- As above.
+        expect((await shown(raw)).text, header).toBe("Synthetic notice.");
+      } else expect(result, header).toBe("bad_structure");
+    }
   });
 });
 
@@ -447,6 +535,33 @@ describe("checkMailSmime", () => {
     });
   });
 
+  it("refuses a CRL whose distribution point names another address", async () => {
+    const url = "http://crl.example.com/ca.crl";
+    const authority = await createAuthority();
+    const signer = await createSigner(authority, { crl: url });
+    const signature = await sign(bytes(BODY), signer, [
+      signer.certificate,
+      authority.ca.certificate,
+    ]);
+    const attachments = [
+      { mimeType: "application/pkcs7-signature", sha256: await sha256Hex(signature) },
+    ];
+    const other = await createCrl(authority, [], {
+      distributionPoint: "http://crl.example.com/ca-2.crl",
+    });
+    const wrong = await insertMail(signedMail(signature), { attachments });
+    expect(await checkMailSmime(env, wrong, runtime(authority, { [url]: other }))).toBe("signed");
+    expect(await row(wrong)).toMatchObject({ revocation: "unchecked", revocation_retry: 0 });
+    const own = await createCrl(authority, [], { distributionPoint: url });
+    const right = await insertMail(signedMail(signature), { attachments });
+    await env.MAIL_CATALOG.exec("DELETE FROM smime_crls; DELETE FROM smime_crl_entries;");
+    expect(await checkMailSmime(env, right, runtime(authority, { [url]: own }))).toBe("signed");
+    // The signer's CRL counted; the CA has no distribution point, so still unchecked.
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM smime_crls").first<{ n: number }>(),
+    ).toEqual({ n: 1 });
+  });
+
   it("refuses a signature part the MIME parser saw differently", async () => {
     const authority = await createAuthority();
     const { signature } = await signed(authority);
@@ -489,5 +604,32 @@ describe("repairMailSmime", () => {
       "SELECT backfilled_at FROM smime_settings WHERE id=1",
     ).first<{ backfilled_at: string | null }>();
     expect(settings?.backfilled_at).toBe(NOW.toISOString());
+  });
+
+  it("checks again imported mail that failed for now after the backfill", async () => {
+    const authority = await createAuthority();
+    const { signature } = await signed(authority);
+    const imported = await insertMail(signedMail(signature), {
+      kind: "gmail",
+      receivedAt: "2026-12-15T00:00:00.000Z",
+      attachments: [
+        { mimeType: "application/pkcs7-signature", sha256: await sha256Hex(signature) },
+      ],
+    });
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO mail_smime (raw_key,result,checked_at,after_receipt,attempts)
+       VALUES (?,'check_failed',?,1,1)`,
+    )
+      .bind(imported, NOW.getTime() - 60 * 60 * 1000)
+      .run();
+    await env.MAIL_CATALOG.exec(
+      "UPDATE smime_settings SET backfilled_at='2026-12-17T00:00:00.000Z'",
+    );
+    expect(await repairMailSmime(env, runtime(authority, {}))).toEqual({
+      checked: 1,
+      failed: 0,
+      backfilled: 0,
+    });
+    expect(await row(imported)).toMatchObject({ result: "signed", attempts: 2 });
   });
 });

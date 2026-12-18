@@ -317,7 +317,7 @@ export const bytes = (text: string) => encoder.encode(text);
 export async function createCrl(
   authority: Authority,
   revoked: { party: Party; at: Date; reason?: number }[] = [],
-  options: { signer?: "ca" | "root" } = {},
+  options: { signer?: "ca" | "root"; distributionPoint?: string } = {},
 ): Promise<Uint8Array> {
   const signer = options.signer === "root" ? authority.root : authority.ca;
   const crl = new pkijs.CertificateRevocationList();
@@ -342,6 +342,20 @@ export async function createCrl(
               }),
         }),
     );
+  if (options.distributionPoint)
+    crl.crlExtensions = new pkijs.Extensions({
+      extensions: [
+        extension(
+          "2.5.29.28",
+          true,
+          new pkijs.IssuingDistributionPoint({
+            distributionPoint: [
+              new pkijs.GeneralName({ type: 6, value: options.distributionPoint }),
+            ],
+          }).toSchema(),
+        ),
+      ],
+    });
   await crl.sign(signer.keys.privateKey, "SHA-256");
   return new Uint8Array(crl.toSchema(true).toBER(false));
 }
