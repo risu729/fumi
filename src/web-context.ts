@@ -222,7 +222,8 @@ export interface WebMailState {
 /**
  * The result of a Done, Keep or Back to To do button: `changed` with the state now held;
  * `mismatch` when the state changed since the page read it (the page reads it again);
- * `invalid` for a note fumi refuses; `not_allowed` without `mail:state`.
+ * `invalid` for a change fumi refuses (a note, or To do for an item received before the
+ * start time); `not_allowed` without `mail:state`.
  */
 export type SetMailStateResult =
   | { status: "changed"; state: "new" | "kept" | "done" | null }

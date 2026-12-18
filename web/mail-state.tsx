@@ -11,7 +11,7 @@ import { receivedTime } from "./time.ts";
 const WORDS = { new: "To do", kept: "Kept", done: "Done" } as const;
 const ICONS = { new: ListTodo, kept: Bookmark, done: CircleCheck } as const;
 
-/** Why a change was refused, as the page and the list say it. */
+/** Why a change was refused, as the page says it. */
 export function problemOf(status: "invalid" | "not_allowed" | "not_found" | "unavailable") {
   return status === "not_allowed"
     ? "This sign-in cannot change it."

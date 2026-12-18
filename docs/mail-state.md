@@ -1,7 +1,7 @@
 # Mail state
 
 Each live mail and SMS says whether anything is still owed on it: `new` (nobody has
-decided), `kept` (something is still owed, with a note) or `done`
+decided), `kept` (something is still owed, with an optional note) or `done`
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md)). It replaces Gmail's
 INBOX label as the Grok inbox bot's to-do list.
 
@@ -13,7 +13,7 @@ INBOX label as the Grok inbox bot's to-do list.
 | `set_mail_state` and scope `mail:state` | implemented |
 | `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
-| Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
+| Web client "To do", row marks, page buttons (first Done, Keep and Reopen; since 2026-12-18 Done, Keep and Back to To do), search Status filter | [done](#the-web-client) |
 | `kept` without a note, `new` to take a decision back, page buttons Done, Keep and Back to To do (ADR 0017 amendment of 2026-12-18) | done |
 | `outcome:` search operator and the search's Outcome filter | [done](#searching-by-state) |
 | The search's Spam filter (`is:spam`, `-is:spam`) | [done](web-client.md#filters) |
@@ -99,9 +99,9 @@ web page's buttons appear once mail has a state, that is after the start time is
 
 - Up to 50 IDs. `state` is `kept`, `done` or `new`. `new` takes a decision back: the
   item's row is deleted, so it reads `new` again, and routing never closes it
-  afterwards. An item received before the start time returns `before_start` and is not
-  changed: it would have no state. `new` on an item nobody decided changes nothing (ADR
-  0017 amendment of 2026-12-18).
+  afterwards. A decided item received before the start time (any item while no start
+  time is set) returns `before_start` and is not changed: it would have no state. `new`
+  on an item nobody decided changes nothing (ADR 0017 amendment of 2026-12-18).
 - `actor` matches `^[a-z][a-z0-9_-]{0,63}$`. `web` and `model` are reserved and refused
   as `reserved_actor`; the colon keeps `rule:<id>` and `owner:<pluginId>` for routing.
 - `note` is plain text of 1 to 500 characters with no control or direction characters
