@@ -686,8 +686,9 @@ its subject, the sender's name (its address when it has none), which opens the
 its name is shown above and is not the address itself, then the To, Cc and Bcc
 addresses, one row per field with its word, the first ten of a field until its "and N
 more" is tapped, then "Envelope to", the address fumi received a live mail at, when no
-To, Cc or Bcc address is it: a mailing list, a Bcc or an empty To; the owner could not
-see where a mail with an empty To had arrived, 2026-12-12 17:30 UTC), the
+To, Cc or Bcc address is it (a mailing list, a Bcc or an empty To; never for mail Gmail
+forwarded, which arrived at fumi's own address; the owner could not
+see where a mail with an empty To had arrived, 2026-12-12 17:30 UTC)), the
 [outcome](#outcome) line as the list shows it (imported mail has none), the verification
 code with its copy button ("Expires in 9 min" beside it when the mail stated the
 lifetime; once expired the code struck through and "Code expired", or "Code likely
