@@ -6,7 +6,7 @@ import {
   signInLinkView,
 } from "./sign-in-link-view.ts";
 import type { SignInLinkRow } from "./sign-in-link-view.ts";
-import { ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
+import { CONVERSION_LIMITS, ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
@@ -557,7 +557,8 @@ export async function readAttachmentConversion(
       env.MAIL_ARCHIVE,
       selected.key,
       selected.sha256,
-      2 * 1024 * 1024,
+      // A ZIP member or a decrypted PDF can be as large as its source.
+      CONVERSION_LIMITS.sourceBytes,
       selected.size,
     );
   } catch {

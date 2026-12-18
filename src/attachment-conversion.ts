@@ -50,11 +50,16 @@ export const AttachmentConversionConfigSchema = v.strictObject({
   version: v.literal(1),
   enabled: v.literal(true),
   revision: v.pipe(v.string(), v.regex(/^[\w-]{1,64}$/)),
-  maxCalls: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000)),
+  // A cap on paid calls per policy; absent for live mail, which is converted in full
+  // (ADR 0022).
+  maxCalls: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000))),
   documents: v.boolean(),
   ocr: v.boolean(),
   zip: v.boolean(),
   pdf: v.optional(v.boolean(), false),
+  // Without an allowlist, live mail received before this time is not discovered: new
+  // live mail only (ADR 0022), so turning conversion on does not convert the backlog.
+  liveSince: v.optional(v.pipe(v.string(), v.isoTimestamp())),
   sourceRawKeys: v.optional(
     v.pipe(
       v.array(
@@ -211,13 +216,15 @@ async function candidates(env: AttachmentConversionEnvironment, row: Row) {
   if (!checked.success) throw new ConversionBlocked("invalid_password_candidates");
   return [...new Set([...manual, ...checked.output])].slice(0, 8);
 }
+/** One provider or password RPC; long enough for a 10 MiB upload or conversion. */
+const RPC_TIMEOUT_MS = 30000;
 export async function boundedRpc<T>(request: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       request(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("conversion_timeout")), 5000);
+        timer = setTimeout(() => reject(new Error("conversion_timeout")), RPC_TIMEOUT_MS);
       }),
     ]);
   } finally {
@@ -229,13 +236,20 @@ async function discover(
   cfg: Config,
   policy: string,
   now: number,
+  rawKey?: string,
 ) {
   const scope = sourceScope(cfg, "e.raw_key");
+  // Without an operator's exact allowlist, only live mail is converted (ADR 0022).
+  const live = cfg.sourceRawKeys
+    ? ""
+    : ` AND s.source_kind='email_routing'${cfg.liveSince ? " AND s.received_at>=?" : ""}`;
+  const since = !cfg.sourceRawKeys && cfg.liveSince ? [new Date(cfg.liveSince).toISOString()] : [];
+  const one = rawKey === undefined ? "" : " AND e.raw_key=?";
   const rows = (
     await env.MAIL_CATALOG.prepare(
-      `SELECT e.raw_key,e.manifest_key,e.raw_sha256 AS mime_sha256,e.attachments_json FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL} AND EXISTS(SELECT 1 FROM json_each(e.attachments_json) p WHERE NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=e.raw_key AND a.part_index=json_extract(p.value,'$.index') AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.policy_hash=?)) AND ${scope.sql} ORDER BY e.raw_key LIMIT 3`,
+      `SELECT e.raw_key,e.manifest_key,e.raw_sha256 AS mime_sha256,e.attachments_json FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key WHERE ${CURRENT_EXTRACTION_SQL}${live}${one} AND EXISTS(SELECT 1 FROM json_each(e.attachments_json) p WHERE NOT EXISTS(SELECT 1 FROM attachment_conversions a WHERE a.raw_key=e.raw_key AND a.part_index=json_extract(p.value,'$.index') AND a.manifest_key=e.manifest_key AND a.mime_sha256=e.raw_sha256 AND a.policy_hash=?)) AND ${scope.sql} ORDER BY e.raw_key LIMIT 3`,
     )
-      .bind(policy, ...scope.values)
+      .bind(...since, ...(rawKey === undefined ? [] : [rawKey]), policy, ...scope.values)
       .all<{
         raw_key: string;
         manifest_key: string;
@@ -433,6 +447,17 @@ async function processRow(
       (zip ? !cfg.zip : ocr ? !cfg.ocr || !env.ATTACHMENT_OCR : !cfg.documents || !env.AI)
     )
       throw new ConversionBlocked("backend_disabled");
+    // What the path can take, checked before reading: a ZIP is expanded locally, a PDF
+    // (also an encrypted one, once decrypted) goes to OCR, other formats to their provider.
+    const cap = zip
+      ? CONVERSION_LIMITS.sourceBytes
+      : ocr
+        ? pdf
+          ? CONVERSION_LIMITS.ocrPdfBytes
+          : CONVERSION_LIMITS.ocrImageBytes
+        : CONVERSION_LIMITS.documentBytes;
+    if (row.state !== "submitted" && row.source_size > cap)
+      throw new ConversionBlocked("source_size");
     let output;
     let preprocessing: Record<string, unknown> = row.preprocessing_json
       ? (JSON.parse(row.preprocessing_json) as Record<string, unknown>)
@@ -498,6 +523,7 @@ async function processRow(
         if (zip) {
           output = await convertZip(env.MAIL_ARCHIVE, bytes, lookupPasswords);
         } else {
+          if (bytes.length > cap) throw new ConversionBlocked("source_size");
           if (ocr) await boundedRpc(() => verifyOcr(env.ATTACHMENT_OCR!));
           const reservation = await db.batch([
             db
@@ -510,7 +536,7 @@ async function processRow(
                 row.policy_hash,
                 now,
                 row.policy_hash,
-                cfg.maxCalls,
+                cfg.maxCalls ?? Number.MAX_SAFE_INTEGER,
                 ...values,
                 runToken,
                 Math.max(now, Date.now()),
@@ -527,6 +553,9 @@ async function processRow(
               await restore(attempt);
               return;
             }
+            // Without a cap, a refused reservation means the run lost its lease: the
+            // part waits for the next run instead of being blocked.
+            if (cfg.maxCalls === undefined) throw new Error("conversion_lease_lost");
             throw new ConversionBlocked("call_budget_exhausted");
           }
           attempt = { call_id: token, created_at: now, state: "reserved", receipt_json: null };
@@ -657,39 +686,107 @@ export async function repairAttachmentConversions(
   env: AttachmentConversionEnvironment,
   now = Date.now(),
 ) {
+  const result = await run(env, now, { limit: 2 });
+  return result.enabled
+    ? { enabled: true, processed: result.processed }
+    : { enabled: false, processed: 0 };
+}
+
+/** Another run holds the conversion lease; the receipt step retries later. */
+export class ConversionBusy extends Error {
+  constructor() {
+    super("conversion_busy");
+  }
+}
+
+/**
+ * Convert one new live mail's attachments in its receipt workflow (ADR 0022): discover
+ * its parts, convert the due ones and collect finished OCR items without waiting for
+ * their five-minute poll. `submitted` counts OCR items still processing, for the
+ * workflow to collect later. Throws ConversionBusy while another run holds the lease.
+ */
+export async function convertMailAttachments(
+  env: AttachmentConversionEnvironment,
+  rawKey: string,
+  now = Date.now(),
+) {
+  // Only a live mail with attachments takes the shared lease.
+  const live = await env.MAIL_CATALOG.withSession("first-primary")
+    .prepare(
+      "SELECT 1 FROM archive_sources s JOIN mail_extractions e ON e.raw_key=s.raw_key WHERE s.raw_key=? AND s.source_kind='email_routing' AND e.extractor_version='mime-v1' AND e.attachment_count>0",
+    )
+    .bind(rawKey)
+    .first();
+  if (!live) return { enabled: false, processed: 0, submitted: 0 };
+  const result = await run(env, now, { limit: 32, rawKey });
+  if (result.busy) throw new ConversionBusy();
+  if (!result.enabled) return { enabled: false, processed: 0, submitted: 0 };
+  const submitted = await env.MAIL_CATALOG.withSession("first-primary")
+    .prepare(
+      "SELECT COUNT(*) AS n FROM attachment_conversions WHERE raw_key=? AND state='submitted'",
+    )
+    .bind(rawKey)
+    .first<number>("n");
+  return { enabled: true, processed: result.processed, submitted: submitted ?? 0 };
+}
+
+/** The shared conversion lease, from its start or its renewal before a part: one part
+ * takes at most a password lookup, a PDF unlock and two 30-second provider calls. */
+const CONTROL_LEASE_MS = 180000;
+async function run(
+  env: AttachmentConversionEnvironment,
+  now: number,
+  options: { limit: number; rawKey?: string },
+) {
   const cfg = config(env);
-  if (!cfg) return { enabled: false, processed: 0 };
+  if (!cfg) return { enabled: false, busy: false, processed: 0 };
   // Receipt recovery requires no provider binding. Per-part gates still prohibit paid calls.
   const token = crypto.randomUUID();
   const policy = await digest(new TextEncoder().encode(JSON.stringify(cfg)));
+  // Renewed before each part, so a run of many parts keeps it while it works.
   const lease = await env.MAIL_CATALOG.prepare(
     `INSERT INTO attachment_conversion_control(id,token,lease_until) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,lease_until=excluded.lease_until WHERE attachment_conversion_control.lease_until<=?`,
   )
-    .bind(token, now + 120000, now)
+    .bind(token, now + CONTROL_LEASE_MS, now)
     .run();
-  if (!lease.meta.changes) return { enabled: true, processed: 0 };
+  if (!lease.meta.changes) return { enabled: true, busy: true, processed: 0 };
   try {
     const scope = sourceScope(cfg);
-    await discover(env, cfg, policy, now);
+    await discover(env, cfg, policy, now, options.rawKey);
     await env.MAIL_CATALOG.prepare(
       `UPDATE attachment_conversions SET state='unknown',failure_code='provider_outcome_unknown',lease_token=NULL,lease_until=0 WHERE state='running' AND lease_until<=? AND ${scope.sql}`,
     )
       .bind(now, ...scope.values)
       .run();
+    // A mail's own run collects its submitted OCR items whenever it asks; the shared
+    // repair polls each at most every five minutes.
+    const one = options.rawKey === undefined ? "" : " AND raw_key=?";
+    const due =
+      options.rawKey === undefined
+        ? "next_attempt_at<=?"
+        : "(next_attempt_at<=? OR state='submitted')";
+    const only = options.rawKey === undefined ? [] : [options.rawKey];
     const rows = (
       await env.MAIL_CATALOG.prepare(
-        `SELECT * FROM attachment_conversions WHERE policy_hash=? AND (state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked')))) AND next_attempt_at<=? AND lease_until<=? AND ${scope.sql} AND ${sourceFence} ORDER BY CASE state WHEN 'submitted' THEN 0 ELSE 1 END,next_attempt_at,raw_key,part_index LIMIT 2`,
+        `SELECT * FROM attachment_conversions WHERE policy_hash=?${one} AND (state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked')))) AND ${due} AND lease_until<=? AND ${scope.sql} AND ${sourceFence} ORDER BY CASE state WHEN 'submitted' THEN 0 ELSE 1 END,next_attempt_at,raw_key,part_index LIMIT ?`,
       )
-        .bind(policy, now, now, ...scope.values)
+        .bind(policy, ...only, now, now, ...scope.values, options.limit)
         .all<Row>()
     ).results;
     let processed = 0;
     for (const row of rows) {
       const partToken = crypto.randomUUID();
       const claimTime = Math.max(now, Date.now());
-      // oxlint-disable-next-line no-await-in-loop -- Only two conversions, never concurrent attachment buffers/RPCs.
+      // oxlint-disable-next-line no-await-in-loop -- See below.
+      const renewed = await env.MAIL_CATALOG.prepare(
+        "UPDATE attachment_conversion_control SET lease_until=? WHERE id=1 AND token=?",
+      )
+        .bind(claimTime + CONTROL_LEASE_MS, token)
+        .run();
+      if (!renewed.meta.changes) break;
+      // oxlint-disable-next-line no-await-in-loop -- One part at a time, never concurrent attachment buffers/RPCs.
       const claim = await env.MAIL_CATALOG.prepare(
-        `UPDATE attachment_conversions SET lease_token=?,lease_until=? WHERE raw_key=? AND part_index=? AND policy_hash=? AND state=? AND (state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked')))) AND next_attempt_at<=? AND lease_until<=? AND ${scope.sql} AND ${sourceFence} AND EXISTS(SELECT 1 FROM attachment_conversion_control WHERE id=1 AND token=? AND lease_until>?)`,
+        `UPDATE attachment_conversions SET lease_token=?,lease_until=? WHERE raw_key=? AND part_index=? AND policy_hash=? AND state=? AND (state IN ('pending','submitted') OR (state='blocked' AND failure_code IN ('password_required','password_rejected','invalid_password_config')) OR (state='unknown' AND EXISTS(SELECT 1 FROM attachment_conversion_calls c WHERE c.source_identity=attachment_conversions.attempt_identity AND c.state IN ('submitted','complete','blocked')))) AND ${due} AND lease_until<=? AND ${scope.sql} AND ${sourceFence} AND EXISTS(SELECT 1 FROM attachment_conversion_control WHERE id=1 AND token=? AND lease_until>?)`,
       )
         .bind(
           partToken,
@@ -710,7 +807,7 @@ export async function repairAttachmentConversions(
       await processRow(env, cfg, row, partToken, now, token);
       processed++;
     }
-    return { enabled: true, processed };
+    return { enabled: true, busy: false, processed };
   } finally {
     await env.MAIL_CATALOG.prepare(
       "DELETE FROM attachment_conversion_control WHERE id=1 AND token=?",

@@ -7,7 +7,7 @@ export async function unlockPdf(
   bytes: Uint8Array,
   passwords: readonly string[],
 ) {
-  if (bytes.length > CONVERSION_LIMITS.sourceBytes) throw new ConversionBlocked("pdf_input_limit");
+  if (bytes.length > CONVERSION_LIMITS.pdfBytes) throw new ConversionBlocked("pdf_input_limit");
   if (!passwords.length) throw new ConversionBlocked("password_required");
   const deadline = Date.now() + 10000;
   for (const password of passwords) {
@@ -58,7 +58,7 @@ export async function unlockPdf(
     if (
       response["status"] !== "complete" ||
       !(response["bytes"] instanceof Uint8Array) ||
-      response["bytes"].length > CONVERSION_LIMITS.sourceBytes ||
+      response["bytes"].length > CONVERSION_LIMITS.pdfBytes ||
       !Number.isSafeInteger(response["pages"]) ||
       (response["pages"] as number) > 100 ||
       (response["pages"] as number) < 1 ||
