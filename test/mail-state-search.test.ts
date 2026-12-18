@@ -305,7 +305,12 @@ describe("searching by routing outcome", () => {
       owner: { id: "synthetic-owner", state: "handled" },
     });
     expect(await search("outcome:owner")).toEqual([KEPT]);
-    expect(await search("-outcome:notified")).toContain(KEPT);
+    // The other live mail has no routing record here: not notified either.
+    const notNotified = await search("-outcome:notified");
+    expect(notNotified).toEqual(expect.arrayContaining([KEPT, DONE, UNDECIDED, OLD]));
+    expect(notNotified).not.toContain(IMPORTED);
+    expect(await search("-outcome:owner")).toEqual(expect.arrayContaining([DONE, UNDECIDED, OLD]));
+    expect(await search("-outcome:owner")).not.toContain(KEPT);
   });
 
   it("selects mail marked as spam, and the rest with -is:spam (ADR 0021 decision 4)", async () => {

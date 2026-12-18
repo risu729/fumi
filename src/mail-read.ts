@@ -790,7 +790,7 @@ const CALLER_BOUND_PARAMETERS = 33;
  * Each filter binds at most two values: a from:, to: or subject: value with uppercase
  * non-ASCII, in the archive and the sent statement alike, and after: or before: in the
  * archive walk, which also bounds the walk by it, and rfc822msgid: (two forms). in:,
- * is: and outcome: bind none.
+ * is:, outcome: and -outcome: bind none.
  */
 export const MAX_SEARCH_FILTERS = Math.floor((D1_BOUND_PARAMETERS - CALLER_BOUND_PARAMETERS) / 2);
 /**
@@ -1919,7 +1919,7 @@ export async function searchMail(
     rangeValues.push(cursor.beforeTime);
   }
   // An archive_source walks the order within its kind, so a search of live captures
-  // never reads the Gmail copies around and below them. is: and outcome: select live mail
+  // never reads the Gmail copies around and below them. is: and (-)outcome: select live mail
   // only, so they walk the live captures too, and is:new only those since the start time.
   const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.value] : []));
   const liveOnly =
