@@ -153,7 +153,7 @@ app.all(`/api/mail/${REST}`, sameOrigin, accessJwt, (c) => {
   allowMethods(c.req.raw, ["GET"]);
   const pathname = new URL(c.req.url).pathname;
   const conversion =
-    /^\/api\/mail\/([^/]+)\/conversions\/(part_\d+)\/([a-f0-9]{64})(?:\/members\/([0-7])\/([a-f0-9]{64}))?$/.exec(
+    /^\/api\/mail\/([^/]+)\/conversions\/((?:part|link)_\d+)\/([a-f0-9]{64})(?:\/members\/([0-7])\/([a-f0-9]{64}))?$/.exec(
       pathname,
     );
   if (conversion)

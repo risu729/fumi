@@ -661,4 +661,29 @@ describe("Gmail-style reply and forward composition", () => {
       code: "attachment_unavailable",
     });
   });
+
+  it("copies a file downloaded from the parent's link (ADR 0023)", async () => {
+    const { ctx } = context();
+    await seedParent();
+    const content = encoder.encode("synthetic downloaded receipt");
+    const digest = await sha256(content);
+    const key = `mail-downloads/${rawKey}/${digest}`;
+    await env.MAIL_ARCHIVE.put(key, content);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,object_key,sha256,size,mime_type,filename,created_at) VALUES(?,2,'https://files.example.com/r','fetched',?,?,?,'application/pdf','receipt.pdf',0)",
+    )
+      .bind(rawKey, key, digest, content.byteLength)
+      .run();
+    expect(await bindArchivedAttachment(ctx, principal, rawKey, 1002, digest)).toMatchObject({
+      sha256: digest,
+      size: content.byteLength,
+      filename: "receipt.pdf",
+      content_type: "application/pdf",
+    });
+    // Another link, or a hash the download does not have, is not found.
+    await expect(
+      bindArchivedAttachment(ctx, principal, rawKey, 1003, digest),
+    ).rejects.toMatchObject({ code: "attachment_not_found" });
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
+  });
 });

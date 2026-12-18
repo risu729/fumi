@@ -9,7 +9,13 @@ import {
   type AttachmentConversionEnvironment,
 } from "../src/attachment-conversion.ts";
 import { repairContentSearch, searchMailContent } from "../src/content-search.ts";
-import { readAttachmentConversion, readMail, readMailAttachment } from "../src/mail-read.ts";
+import {
+  listPendingDownloads,
+  readAttachmentConversion,
+  readMail,
+  readMailAttachment,
+  readMailResource,
+} from "../src/mail-read.ts";
 import { digest } from "../src/attachment-conversion-io.ts";
 import {
   Uint8ArrayReader,
@@ -272,6 +278,86 @@ describe("private bounded attachment conversion", () => {
       representation: "managed_document_text",
       original_file_uri: `${base}/api/mail/mail_with-download/attachments/link_3`,
     });
+    // The downloads are read like attachments: listed by read_email, served with their
+    // conversions, and listed while they wait for a browser.
+    await env.MAIL_ARCHIVE.put("synthetic/body-json", JSON.stringify({ text: "Body", html: null }));
+    const id = "mail_with-download";
+    const read = (await readMail(env, reader, id, "full", base)) as { downloads: unknown[] };
+    expect(read.downloads).toMatchObject([
+      {
+        download_id: "link_3",
+        url: "https://files.example.com/s?token=x",
+        state: "fetched",
+        sha256,
+        filename: "statement.xlsx",
+        file_uri: `${base}/api/mail/${id}/attachments/link_3`,
+        conversion: { attachment_id: "link_3", state: "complete" },
+      },
+      { download_id: "link_5", state: "fetched", conversion: { state: "blocked" } },
+      { download_id: "link_7", state: "pending_login", url: "https://files.example.com/p" },
+    ]);
+    expect(read.downloads[2]).not.toHaveProperty("file_uri");
+    const attachment = await readMailAttachment(
+      env,
+      reader,
+      { message_id: id, attachment_id: "link_3" },
+      base,
+    );
+    expect(attachment).toMatchObject({ attachment_id: "link_3", sha256, size: file.length });
+    await expect(
+      readMailAttachment(env, reader, { message_id: id, attachment_id: "link_7" }, base),
+    ).rejects.toThrow("attachment_not_found");
+    const original = await readMailResource(
+      new Request(`${base}/api/mail/${id}/attachments/link_3`),
+      env,
+      reader,
+      id,
+      "attachment",
+      "link_3",
+    );
+    expect(new Uint8Array(await original.arrayBuffer())).toEqual(file);
+    const derived = (attachment.conversion as { sha256: string }).sha256;
+    const converted = await readAttachmentConversion(
+      new Request(base),
+      env,
+      reader,
+      id,
+      "link_3",
+      derived,
+    );
+    expect(converted.headers.get("X-Fumi-Original-SHA256")).toBe(sha256);
+    await expect(
+      readAttachmentConversion(new Request(base), env, reader, id, "link_64", derived),
+    ).rejects.toThrow("content_unavailable");
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,outcome,expires_at,created_at) VALUES(?,8,'https://files.example.com/page','pending_html','pending_html','2026-11-12T01:00:00.000Z',1)",
+    )
+      .bind(live.raw)
+      .run();
+    const first = await listPendingDownloads(env, reader, { max_results: 1 }, base, now);
+    expect(first.downloads).toMatchObject([
+      {
+        message_id: id,
+        download_id: "link_8",
+        url: "https://files.example.com/page",
+        state: "pending_html",
+        expired: true,
+      },
+    ]);
+    const second = await listPendingDownloads(
+      env,
+      reader,
+      { max_results: 1, next_page_token: first.next_page_token! },
+      base,
+      now,
+    );
+    expect(second).toMatchObject({
+      downloads: [{ download_id: "link_7", state: "pending_login", expired: null }],
+      next_page_token: null,
+    });
+    await expect(listPendingDownloads(env, { ...reader, scopes: [] }, {}, base)).rejects.toThrow(
+      "forbidden",
+    );
     // Converted once: a second run of the step finds nothing new.
     expect(await convertMailAttachments(liveAll, live.raw, now)).toMatchObject({ processed: 0 });
     await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");

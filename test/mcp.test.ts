@@ -50,6 +50,9 @@ describe("official MCP HTTP transport", () => {
       const tools = await client.listTools();
       expect(tools.tools.map((t) => t.name)).toContain("read_email");
       expect(tools.tools.map((t) => t.name)).not.toContain("send_email");
+      expect(
+        tools.tools.find((t) => t.name === "list_pending_downloads")?.annotations,
+      ).toMatchObject({ readOnlyHint: true, destructiveHint: false });
       expect(tools.tools.find((t) => t.name === "get_mail_health")?.annotations).toMatchObject({
         readOnlyHint: true,
         destructiveHint: false,
