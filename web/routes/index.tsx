@@ -594,6 +594,7 @@ function List({ listKey }: { listKey: string }) {
                 rows={shown.rows}
                 now={shown.now}
                 timeZone={shown.timeZone}
+                stateChange={loaded.status === "ready" ? loaded.stateChange : null}
                 {...(kind === "sms" ? { empty: "No SMS." } : {})}
               />
               {shown.older === null ? null : (
@@ -718,6 +719,9 @@ function usePull(onPull: () => void): number {
   });
   useEffect(() => {
     let start: number | null = null;
+    let startX = 0;
+    // Decided by the finger's first 8 px: a sideways move is a row's swipe, not a pull.
+    let downwards: boolean | null = null;
     let distance = 0;
     // A sheet open over the list (the filters) takes its own gestures: a finger drawn
     // down it is no pull of the list behind.
@@ -728,12 +732,26 @@ function usePull(onPull: () => void): number {
         window.scrollY <= 0 && event.touches.length === 1 && touch && !sheetOpen()
           ? touch.clientY
           : null;
+      startX = touch?.clientX ?? 0;
+      downwards = null;
       distance = 0;
     };
     const touchMove = (event: TouchEvent) => {
       const touch = event.touches[0];
       if (start === null || !touch) return;
       if (window.scrollY > 0) {
+        start = null;
+        distance = 0;
+        setPulled(0);
+        return;
+      }
+      if (downwards === null) {
+        const across = Math.abs(touch.clientX - startX);
+        const down = Math.abs(touch.clientY - start);
+        if (across <= 8 && down <= 8) return;
+        downwards = down >= across;
+      }
+      if (!downwards) {
         start = null;
         distance = 0;
         setPulled(0);

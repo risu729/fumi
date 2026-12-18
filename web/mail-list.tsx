@@ -1,11 +1,13 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
 import Bookmark from "lucide-react/icons/bookmark";
 import CircleCheck from "lucide-react/icons/circle-check";
 import MessageSquareText from "lucide-react/icons/message-square-text";
 import Paperclip from "lucide-react/icons/paperclip";
-import type { MailListRow, MailSearchRow } from "../src/web-context.ts";
-import { useState } from "react";
+import RotateCcw from "lucide-react/icons/rotate-ccw";
+import type { ListStateChange, MailListRow, MailSearchRow } from "../src/web-context.ts";
+import { type ReactNode, useRef, useState } from "react";
+import { changeMailState, problemOf } from "./mail-state.tsx";
 import { type DetailsKind, MailDetails, useMailDetails } from "./mail-details.tsx";
 import { Code, Glyph, TONES, reasonOf, resultOf } from "./mail-parts.tsx";
 import { SignInLinkLine } from "./sign-in-link.tsx";
@@ -58,6 +60,8 @@ export function Marked({ text, words }: { text: string; words: string | null }) 
  */
 function Row(props: {
   mail: Row;
+  /** The row's state, or the state a swipe just set while the list has not read it. */
+  state: Row["state"];
   words: string | null;
   now: number;
   timeZone: string;
@@ -70,12 +74,14 @@ function Row(props: {
   const result = outcome ? resultOf(outcome.result) : null;
   const reason = outcome ? reasonOf(outcome) : null;
   const tone = outcome ? (TONES[outcome.result] ?? "text-muted") : "text-muted";
-  const marked = mail.state === "kept" || mail.state === "done";
+  const state = props.state;
+  const marked = state === "kept" || state === "done";
+  // New mail is bold, as an unread mail in a mail app (owner, 2026-12-12 17:30 UTC);
+  // done mail is muted.
+  const weight = state === "new" ? "font-semibold" : "font-normal";
+  const ink = state === "done" ? "text-muted" : "";
   return (
-    <li
-      data-mail={mail.id}
-      className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 border-b border-line py-2 pr-3 pl-2 last:border-b-0 hover:bg-hover"
-    >
+    <div className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 py-2 pr-3 pl-2 hover:bg-hover">
       {result && mail.sms ? (
         // An SMS has no sheets yet: its icon is a tooltip, and a tap opens its page. The
         // link says the result for a screen reader, before the reason it shows.
@@ -114,7 +120,7 @@ function Row(props: {
           // link says it, with "SMS", for a screen reader.
           <span
             aria-hidden="true"
-            className="flex min-w-0 items-center gap-1 py-px text-[15px] font-semibold"
+            className={`flex min-w-0 items-center gap-1 py-px text-[15px] ${weight} ${ink}`}
           >
             <Glyph
               icon={MessageSquareText}
@@ -131,7 +137,7 @@ function Row(props: {
             onClick={() => props.onDetails("sender")}
             aria-haspopup="dialog"
             aria-label={`${mail.from ?? "Unknown sender"}, about the sender`}
-            className="relative z-[1] -my-1.5 -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[15px] font-semibold hover:bg-black/5 dark:hover:bg-white/5"
+            className={`relative z-[1] -my-1.5 -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[15px] ${weight} ${ink} hover:bg-black/5 dark:hover:bg-white/5`}
           >
             <SenderLogo logo={mail.logo} />
             <span className="truncate">{mail.from ?? "Unknown sender"}</span>
@@ -141,10 +147,10 @@ function Row(props: {
           // A small mark of the mail state (docs/mail-state.md); "new" has none.
           <span
             aria-hidden="true"
-            title={mail.state === "kept" ? "Kept" : "Done"}
-            className={`ml-auto flex shrink-0 items-center ${mail.state === "kept" ? "text-accent" : "text-muted"}`}
+            title={state === "kept" ? "Kept" : "Done"}
+            className={`ml-auto flex shrink-0 items-center ${state === "kept" ? "text-accent" : "text-muted"}`}
           >
-            {mail.state === "kept" ? (
+            {state === "kept" ? (
               <Bookmark aria-hidden="true" size={14} strokeWidth={1.8} />
             ) : (
               <CircleCheck aria-hidden="true" size={14} strokeWidth={1.8} />
@@ -185,7 +191,13 @@ function Row(props: {
             mail.sms
               ? `SMS from ${mail.from ?? "an unknown sender"}`
               : (mail.from ?? "Unknown sender"),
-            mail.state === "kept" ? "kept" : mail.state === "done" ? "done" : null,
+            state === "new"
+              ? "to do"
+              : state === "kept"
+                ? "kept"
+                : state === "done"
+                  ? "done"
+                  : null,
             mail.files === 0
               ? null
               : mail.files === 1
@@ -202,7 +214,7 @@ function Row(props: {
         {mail.sms ? (
           // An SMS has no subject: its text takes two lines, and why below it.
           <>
-            <span className={`line-clamp-2 ${mail.code ? "pr-36" : ""}`}>
+            <span className={`line-clamp-2 ${weight} ${ink} ${mail.code ? "pr-36" : ""}`}>
               {mail.preview || "(no text)"}
             </span>
             {reason ? (
@@ -210,7 +222,7 @@ function Row(props: {
             ) : null}
           </>
         ) : (
-          <span className={`block truncate ${mail.code ? "pr-36" : ""}`}>
+          <span className={`block truncate ${weight} ${ink} ${mail.code ? "pr-36" : ""}`}>
             {mail.subject || "(no subject)"}
           </span>
         )}
@@ -237,44 +249,277 @@ function Row(props: {
         // width.
         <SignInLinkLine link={mail.signInLink} receivedAt={mail.receivedAt} now={props.now} />
       ) : null}
+    </div>
+  );
+}
+
+type State = "new" | "kept" | "done";
+/** What a swipe sets, and how its side reads under the row. */
+const SWIPES = {
+  done: { word: "Done", icon: CircleCheck, tone: "bg-good text-surface" },
+  kept: { word: "Keep", icon: Bookmark, tone: "bg-accent text-surface" },
+  new: { word: "To do", icon: RotateCcw, tone: "bg-text text-surface" },
+} as const;
+
+/**
+ * A row a finger can swipe (owner, 2026-12-12 17:30 UTC): to the left sets `left`, to
+ * the right `right`; null leaves that side still. Touch only: a mouse, a pen and the
+ * keyboard use the mail's page. Past 30% of the row's width (at most 120 px) on release
+ * it sets the state; short of it the row slides back. A move that starts more up or down
+ * than sideways is the page's scroll.
+ */
+function SwipeRow(props: {
+  id: string;
+  left: State | null;
+  right: State | null;
+  onSwipe: (to: State) => void;
+  children: ReactNode;
+}) {
+  const [dx, setDx] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const gesture = useRef<{ x: number; y: number; pointer: number; sideways: boolean } | null>(null);
+  const offset = useRef(0);
+  const [width, setWidth] = useState(0);
+  // A swipe ends on the row's link; the click that may follow must not open the mail.
+  const swiped = useRef(false);
+  const reach = () => Math.min(120, width * 0.3);
+  const target = (value: number) =>
+    value <= -reach() ? props.left : value >= reach() ? props.right : null;
+  const finish = (pointer: number, commit: boolean) => {
+    const was = gesture.current;
+    if (!was || was.pointer !== pointer) return;
+    gesture.current = null;
+    if (!was.sideways) return;
+    // The click that follows the release comes before this ends; a later one (a key, a
+    // screen reader) is a real tap.
+    swiped.current = true;
+    setTimeout(() => {
+      swiped.current = false;
+    }, 100);
+    const to = commit ? target(offset.current) : null;
+    offset.current = 0;
+    setDragging(false);
+    setDx(0);
+    if (to) props.onSwipe(to);
+  };
+  const shown = dx < 0 ? props.left : dx > 0 ? props.right : null;
+  const side = shown ? SWIPES[shown] : null;
+  return (
+    <li
+      data-mail={props.id}
+      // Sideways moves are the row's; scrolling and zooming stay the browser's. Clipped only
+      // while it slides, so focus rings are not cut.
+      className={[
+        "relative border-b border-line last:border-b-0",
+        props.left || props.right ? "touch-pan-y touch-pinch-zoom" : null,
+        dx === 0 ? null : "overflow-hidden",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      onPointerDown={(event) => {
+        // A second finger leaves the first one's swipe as it is.
+        if (!event.isPrimary) return;
+        swiped.current = false;
+        // A swipe whose release never came (its element went away) starts over.
+        offset.current = 0;
+        setDragging(false);
+        setDx(0);
+        if (event.pointerType !== "touch" || (!props.left && !props.right)) return;
+        gesture.current = {
+          x: event.clientX,
+          y: event.clientY,
+          pointer: event.pointerId,
+          sideways: false,
+        };
+        setWidth(event.currentTarget.offsetWidth);
+      }}
+      onPointerMove={(event) => {
+        const now = gesture.current;
+        if (!now || now.pointer !== event.pointerId) return;
+        const moved = event.clientX - now.x;
+        if (!now.sideways) {
+          const up = Math.abs(event.clientY - now.y);
+          if (Math.abs(moved) > 8 && Math.abs(moved) > up) {
+            now.sideways = true;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setDragging(true);
+          } else {
+            if (up > 8) gesture.current = null;
+            return;
+          }
+        }
+        const value = moved < 0 ? (props.left ? moved : 0) : props.right ? moved : 0;
+        offset.current = value;
+        setDx(value);
+      }}
+      onPointerUp={(event) => finish(event.pointerId, true)}
+      onPointerCancel={(event) => finish(event.pointerId, false)}
+      onClickCapture={(event) => {
+        // A key or a screen reader (detail 0) is never the swipe's own click.
+        if (!swiped.current || event.detail === 0) return;
+        swiped.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
+      {side ? (
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 flex items-center px-5 ${dx < 0 ? "justify-end" : "justify-start"} ${side.tone}`}
+        >
+          <span
+            className={`flex items-center gap-1.5 text-sm font-semibold ${target(dx) ? "" : "opacity-70"}`}
+          >
+            <side.icon aria-hidden="true" size={18} strokeWidth={2} />
+            {side.word}
+          </span>
+        </div>
+      ) : null}
+      <div
+        style={dx === 0 ? undefined : { transform: `translateX(${dx}px)` }}
+        className={`relative bg-surface ${dragging ? "" : "transition-transform duration-200 motion-reduce:transition-none"}`}
+      >
+        {props.children}
+      </div>
     </li>
   );
 }
 
-/** `words`: what a search looked for, marked in the rows' excerpts. */
+/**
+ * `words`: what a search looked for, marked in the rows' excerpts. `stateChange`: rows
+ * can be swiped to Done, Keep or back to To do (docs/mail-state.md#the-web-client).
+ */
 export function MailList(props: {
   rows: Row[];
   now: number;
   timeZone: string;
   words?: string | null;
   empty?: string;
+  stateChange?: ListStateChange;
 }) {
   // One sheet for the list: the mail whose icon or sender was tapped last.
   const details = useMailDetails();
   const [tapped, setTapped] = useState<Row | null>(null);
   const outcome = tapped?.outcome ?? null;
+  const router = useRouter();
+  // States swipes set, shown while a row still reads as before its first swipe (`base`)
+  // or as before its last (`from`, which a read made between two swipes returns): the
+  // list reads again, and rows it does not read again (below its first page) keep
+  // showing the change. A row read with any other state, or gone from the list, drops it.
+  const [swiped, setSwiped] = useState<
+    ReadonlyMap<string, { base: State; from: State; to: State }>
+  >(() => new Map());
+  const [problem, setProblem] = useState<string | null>(null);
+  const shows = (mail: Row, change: { base: State; from: State }) =>
+    mail.state === change.base || mail.state === change.from;
+  const rows = new Map(props.rows.map((mail) => [mail.id, mail]));
+  const stale = [...swiped].filter(([id, change]) => {
+    const mail = rows.get(id);
+    return !mail || !shows(mail, change);
+  });
+  if (stale.length > 0)
+    setSwiped((current) => {
+      const next = new Map(current);
+      for (const [id] of stale) next.delete(id);
+      return next;
+    });
+  const stateOf = (mail: Row) => {
+    const change = swiped.get(mail.id);
+    return change && shows(mail, change) ? change.to : mail.state;
+  };
+  const change = props.stateChange ?? null;
+  // To do only for mail that reads new once its decision is taken back.
+  const reopens = (mail: Row) =>
+    change !== null &&
+    change.start !== null &&
+    mail.receivedAt !== null &&
+    mail.receivedAt >= change.start;
+  const swipe = async (mail: Row, from: State, to: State) => {
+    setProblem(null);
+    const before = swiped.get(mail.id);
+    const base = before?.base ?? (mail.state as State);
+    setSwiped((current) => new Map(current).set(mail.id, { base, from, to }));
+    // Back to what the row showed before this swipe.
+    const undo = () =>
+      setSwiped((current) => {
+        const next = new Map(current);
+        if (before) next.set(mail.id, before);
+        else next.delete(mail.id);
+        return next;
+      });
+    try {
+      const result = await changeMailState(mail.id, to, from);
+      if (result.status === "mismatch") {
+        // What the row showed is out of date: drop it and read the list again.
+        setSwiped((current) => {
+          const next = new Map(current);
+          next.delete(mail.id);
+          return next;
+        });
+        setProblem("Someone changed it meanwhile. Open the mail to see its state.");
+      } else if (result.status !== "changed") {
+        undo();
+        setProblem(problemOf(result.status));
+        return;
+      }
+      await router.invalidate();
+    } catch {
+      undo();
+      setProblem("It could not be changed. Try again.");
+    }
+  };
   return (
     <>
+      {problem ? (
+        <output className="mx-2 mb-2 block rounded-xl border border-line px-3 py-2 text-[13px] text-muted">
+          {problem}
+        </output>
+      ) : null}
       {/* One framed panel of lines: denser than a card for each mail (owner, 16:16 UTC).
           `isolate`: the icons lifted above the rows' links stay below a sticky header. */}
       {props.rows.length === 0 ? (
         <p className="px-5 py-6 text-sm text-muted">{props.empty ?? "No mail."}</p>
       ) : (
         <ul className="isolate mx-2 overflow-hidden rounded-xl border border-line bg-surface">
-          {props.rows.map((mail) => (
-            <Row
-              key={mail.id}
-              mail={mail}
-              words={props.words ?? null}
-              now={props.now}
-              timeZone={props.timeZone}
-              onDetails={(kind) => {
-                setTapped(mail);
-                // Read again once the row shows the mail as handled otherwise.
-                details.show(kind, mail.id, JSON.stringify(mail.outcome));
-              }}
-            />
-          ))}
+          {props.rows.map((mail) => {
+            const state = stateOf(mail);
+            // Left: Done, or back to To do once done; right: Keep. Stateless mail (imported,
+            // or before the start time and undecided) has no swipe, as its page has no
+            // buttons.
+            const left =
+              change === null || state === null
+                ? null
+                : state === "done"
+                  ? reopens(mail)
+                    ? "new"
+                    : null
+                  : "done";
+            const right = change === null || state === null || state === "kept" ? null : "kept";
+            return (
+              <SwipeRow
+                key={mail.id}
+                id={mail.id}
+                left={left}
+                right={right}
+                onSwipe={(to) => {
+                  if (state !== null) void swipe(mail, state, to);
+                }}
+              >
+                <Row
+                  mail={mail}
+                  state={state}
+                  words={props.words ?? null}
+                  now={props.now}
+                  timeZone={props.timeZone}
+                  onDetails={(kind) => {
+                    setTapped(mail);
+                    // Read again once the row shows the mail as handled otherwise.
+                    details.show(kind, mail.id, JSON.stringify(mail.outcome));
+                  }}
+                />
+              </SwipeRow>
+            );
+          })}
         </ul>
       )}
       {/* Kept while the list is empty too, so a sheet open when it emptied stays one. */}

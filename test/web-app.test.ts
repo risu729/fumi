@@ -395,7 +395,8 @@ describe("web client", () => {
       const html = row(id);
       expect(html).toMatch(
         new RegExp(
-          `^<li [^>]*><button type="button" aria-haspopup="dialog" aria-label="How fumi handled it: ${word}${reason ? ` · ${reason}` : ""}" title="${word}" class="[^"]* ${tone}">`,
+          // The row's content sits in the swipe's sliding layer (web/mail-list.tsx).
+          `^<li [^>]*><div [^>]*><div [^>]*><button type="button" aria-haspopup="dialog" aria-label="How fumi handled it: ${word}${reason ? ` · ${reason}` : ""}" title="${word}" class="[^"]* ${tone}">`,
         ),
       );
       if (reason) expect(html).toContain(`<span class="font-medium ${tone}">${reason}</span>`);

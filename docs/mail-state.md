@@ -15,6 +15,7 @@ INBOX label as the Grok inbox bot's to-do list.
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, page buttons (first Done, Keep and Reopen; since 2026-12-18 Done, Keep and Back to To do), search Status filter | [done](#the-web-client) |
 | `kept` without a note, `new` to take a decision back, page buttons Done, Keep and Back to To do (ADR 0017 amendment of 2026-12-18) | done |
+| Bold `new` rows and row swipes (left Done or back to To do, right Keep) | [done](#the-web-client) |
 | `outcome:` search operator and the search's Outcome filter | [done](#searching-by-state) |
 | The search's Spam filter (`is:spam`, `-is:spam`) | [done](web-client.md#filters) |
 | Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
@@ -242,9 +243,22 @@ The [web client](web-client.md) reads and changes the same state:
   like "Not notified" it goes with the type and with no filter of the search's, and its
   chip ("To do", `list-todo`) leads back to `/`. Before the start time it lists only
   `kept` items.
-- **Row marks.** A `kept` row shows `bookmark` and a `done` row `circle-check` at the
-  right of its first line, with "kept" or "done" for a screen reader. `new` and
-  stateless rows show nothing, so the list looks as it did until something is decided.
+- **Row marks.** A `new` row's sender and subject (an SMS's text) are bold, as an unread
+  mail in a mail app; `kept`, `done` and stateless rows are of normal weight, and a
+  `done` row's are muted (owner, 2026-12-12 17:30 UTC: "Gmailみたくnewは太文字").
+  A `kept` row shows `bookmark` and a `done` row `circle-check` at the right of its
+  first line. A screen reader hears "to do", "kept" or "done" in the row's link.
+- **Swipe.** With `mail:state`, a finger swipes a row of the list or of the search
+  (owner, 2026-12-12 17:30 UTC): to the left sets `done`, or `new` on a `done` row
+  (only one received at or after the start time, as on the page); to the right sets
+  `kept`, with no note. A `kept` row has no right swipe, an earlier `done` row no left
+  one, and stateless rows none. Past 30% of the row's width (at most 120 px) on release
+  the row sets the state, with the row's state as `expected_state` and the actor `web`;
+  short of it the row slides back. The coloured side under the row says what it sets
+  (Done, Keep or To do). Only touch swipes: a mouse, a pen and the keyboard use the
+  page's buttons. The row shows the new state at once and the list reads again; a
+  refused change puts the row back and says why above the list. The list and the
+  search carry `stateChange` (`{ start }`, null without `mail:state`) for this.
 - **Page.** A mail or SMS page with a state shows a "Status" region under its header:
   the value ("To do" for `new`), who decided it and when, the `kept` note, and the
   earlier changes behind "History". With `mail:state` (and `sms:read` for an SMS) it has
