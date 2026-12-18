@@ -4,15 +4,12 @@
 // nextUpdate. No routing, classifier or owner decision reads the result.
 
 import * as pkijs from "pkijs";
-import * as asn1js from "asn1js";
 import {
   canSignCrls,
   certificateSha256,
   completeCrl,
-  hex,
   parseCrl,
   pemBlocks,
-  plainEntry,
 } from "./bimi-certificate.ts";
 import { type LinkFetchResult, fetchLinkFile } from "./link-fetch.ts";
 import { checkBimiUrl } from "./link-policy.ts";
@@ -59,7 +56,6 @@ const SMIME_PASS_BUDGET_MS = 90_000;
 const SMIME_CRL_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** An original larger than MIME extraction reads is not read here either. */
 const RAW_MAX_BYTES = 25 * 1024 * 1024;
-const CRL_REASON = "2.5.29.21";
 const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
 
 /** The production runtime: the global fetch. */
@@ -108,14 +104,8 @@ export async function readSmimeCrl(
     }
     const entries: [string, string, number | null][] = [];
     for (const entry of read()) {
-      if (!plainEntry(entry)) return null;
-      const reason = entry.crlEntryExtensions?.extensions.find((item) => item.extnID === CRL_REASON)
-        ?.parsedValue as asn1js.Enumerated | undefined;
-      entries.push([
-        hex(entry.userCertificate.valueBlock.valueHexView),
-        entry.revocationDate.value.toISOString(),
-        reason instanceof asn1js.Enumerated ? reason.valueBlock.valueDec : null,
-      ]);
+      if (entry.critical) return null;
+      entries.push([entry.serial, entry.revokedAt.toISOString(), entry.reason]);
     }
     return {
       thisUpdate: crl.thisUpdate.value.toISOString(),

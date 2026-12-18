@@ -7,9 +7,10 @@ import {
   type SmimeRuntime,
   SMIME_USER_AGENT,
   checkMailSmime,
+  readSmimeCrl,
   repairMailSmime,
 } from "../src/smime-check.ts";
-import { basicConstraints, parseCertificate } from "../src/bimi-certificate.ts";
+import { basicConstraints, parseCertificate, readCrl } from "../src/bimi-certificate.ts";
 import { SMIME_ROOTS } from "../src/smime-roots.ts";
 import {
   type Authority,
@@ -26,6 +27,13 @@ import {
 } from "./smime-fixtures.ts";
 
 // Synthetic certificates, senders and mail only.
+
+const serialHex = async (party: {
+  certificate: { serialNumber: { valueBlock: { valueHexView: Uint8Array } } };
+}) =>
+  [...party.certificate.serialNumber.valueBlock.valueHexView]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
 
 const noCrl: CrlLookup = async () => ({ temporary: false });
 
@@ -644,6 +652,47 @@ describe("checkMailSmime", () => {
     const rawKey = await insertMail("From: a@example.com\r\n\r\nHello\r\n");
     expect(await checkMailSmime(env, rawKey, runtime(authority, {}))).toBe(null);
     expect(await row(rawKey)).toBe(null);
+  });
+});
+
+describe("readSmimeCrl", () => {
+  const url = "http://crl.example.com/ca.crl";
+
+  it("reads each entry's serial, date and reason, and an empty list", async () => {
+    const authority = await createAuthority();
+    const party = await createSigner(authority);
+    const at = new Date("2026-12-01T01:02:03.000Z");
+    const read = await readSmimeCrl(
+      await createCrl(authority, [{ party, at, reason: 1 }]),
+      authority.ca.certificate,
+      NOW,
+      url,
+    );
+    expect(read?.entries).toEqual([[await serialHex(party), "2026-12-01T01:02:03.000Z", 1]]);
+    expect(
+      (await readSmimeCrl(await createCrl(authority), authority.ca.certificate, NOW, url))?.entries,
+    ).toEqual([]);
+  });
+
+  it("refuses a list changed after signing, or with a critical entry, in BIMI too", async () => {
+    const authority = await createAuthority();
+    const party = await createSigner(authority);
+    const crl = await createCrl(authority, [{ party, at: RECEIVED, reason: 4 }]);
+    expect(await readSmimeCrl(crl, authority.ca.certificate, NOW, url)).not.toBeNull();
+    // A digit of a date in the signed part (thisUpdate, nextUpdate or the entry).
+    const at = crl.indexOf(0x5a, crl.length - 200);
+    const changed = crl.slice();
+    changed[at - 1] = changed[at - 1] === 0x30 ? 0x31 : 0x30;
+    expect(await readSmimeCrl(changed, authority.ca.certificate, NOW, url)).toBeNull();
+    expect(await readCrl(changed, authority.ca.certificate, NOW)).toBeNull();
+    const critical = await createCrl(authority, [
+      { party, at: RECEIVED, reason: 4, critical: true },
+    ]);
+    expect(await readSmimeCrl(critical, authority.ca.certificate, NOW, url)).toBeNull();
+    expect(await readCrl(critical, authority.ca.certificate, NOW)).toBeNull();
+    expect(await readCrl(crl, authority.ca.certificate, NOW)).toMatchObject({
+      serials: [await serialHex(party)],
+    });
   });
 });
 

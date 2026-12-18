@@ -284,7 +284,7 @@ const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
 
 /**
  * Whether a CRL lists every revoked certificate of its issuer: not a delta CRL, no
- * critical extension fumi does not know (on the list; each entry by `plainEntry`), and an issuing
+ * critical extension fumi does not know on the list (an entry's: `CrlListEntry.critical`), and an issuing
  * distribution point, if any, that only names addresses (no scope, reasons or indirect
  * issuers), so a missing serial means not revoked.
  */
@@ -305,8 +305,6 @@ export function completeCrl(crl: pkijs.CertificateRevocationList) {
         return false;
     }
   }
-  for (const entry of crl.revokedCertificates ?? [])
-    for (const item of entry.crlEntryExtensions?.extensions ?? []) if (item.critical) return false;
   return true;
 }
 
@@ -629,23 +627,100 @@ function derLength(length: number): number[] {
   return [0x80 | bytes.length, ...bytes];
 }
 
+/** One entry of a CRL, as {@link parseCrl} reads it. */
+export interface CrlListEntry {
+  /** The serial number's content bytes in hex, as a certificate's `serialNumber` gives. */
+  serial: string;
+  revokedAt: Date;
+  /** The CRLReason code; null without one. */
+  reason: number | null;
+  /** It has an extension marked critical, which fumi does not read (RFC 5280 5.3). */
+  critical: boolean;
+}
+
 /** A CRL read for checking, its entries apart; see {@link parseCrl}. */
 export interface ParsedCrl {
   /** The list without its entries; `verify` still checks the signed bytes as sent. */
   crl: pkijs.CertificateRevocationList;
   /** Each entry, read one at a time; throws on one that does not parse. */
-  entries: () => Generator<pkijs.RevokedCertificate>;
+  entries: () => Generator<CrlListEntry>;
 }
 
 /** A list of more entries than this is refused: about 4 MiB, the S/MIME fetch cap. */
 const CRL_MAX_ENTRIES = 100_000;
 
+/** `2.5.29.21`, CRLReason, as DER content. */
+const REASON_OID = [0x55, 0x1d, 0x15];
+
+const digits = (der: Uint8Array, from: number, count: number) => {
+  let value = 0;
+  for (let index = from; index < from + count; index++) {
+    const digit = der[index]! - 0x30;
+    if (digit < 0 || digit > 9) throw new Error("time");
+    value = value * 10 + digit;
+  }
+  return value;
+};
+
+/** A UTCTime (`YYMMDDHHMMSSZ`) or GeneralizedTime (`YYYYMMDDHHMMSSZ`), as RFC 5280 writes them. */
+function derTime(der: Uint8Array, item: DerElement): Date {
+  const length = item.end - item.content;
+  const utc = item.tag === 0x17;
+  if (!(utc ? length === 13 : item.tag === 0x18 && length === 15)) throw new Error("time");
+  if (der[item.end - 1] !== 0x5a) throw new Error("time");
+  let at = item.content;
+  let year = digits(der, at, utc ? 2 : 4);
+  if (utc) year += year < 50 ? 2000 : 1900;
+  at += utc ? 2 : 4;
+  const [month, day, hour, minute, second] = [0, 2, 4, 6, 8].map((offset) =>
+    digits(der, at + offset, 2),
+  );
+  return new Date(Date.UTC(year, month! - 1, day, hour, minute, second));
+}
+
+/** One `revokedCertificates` entry: serial, date, then its extensions if any. */
+function crlEntry(der: Uint8Array, entry: DerElement): CrlListEntry {
+  if (entry.tag !== 0x30) throw new Error("entry");
+  const [serial, date, extensions, ...more] = derChildren(der, entry);
+  if (!serial || serial.tag !== 0x02 || serial.end === serial.content || !date || more.length)
+    throw new Error("entry");
+  let reason: number | null = null;
+  let critical = false;
+  if (extensions) {
+    if (extensions.tag !== 0x30) throw new Error("entry");
+    for (const item of derChildren(der, extensions)) {
+      const [id, flag, value, ...extra] = derChildren(der, item);
+      const octets = value ?? flag;
+      if (!id || id.tag !== 0x06 || !octets || octets.tag !== 0x04 || extra.length)
+        throw new Error("entry");
+      if (value) {
+        if (flag!.tag !== 0x01 || flag!.end - flag!.content !== 1) throw new Error("entry");
+        if (der[flag!.content] !== 0) critical = true;
+      }
+      const oid = der.subarray(id.content, id.end);
+      if (oid.length === 3 && REASON_OID.every((byte, index) => oid[index] === byte)) {
+        const code = derElement(der, octets.content, octets.end);
+        if (code.tag !== 0x0a || code.end !== octets.end || code.end - code.content !== 1)
+          throw new Error("entry");
+        reason = der[code.content]!;
+      }
+    }
+  }
+  return {
+    serial: hex(der.subarray(serial.content, serial.end)),
+    revokedAt: derTime(der, date),
+    reason,
+    critical,
+  };
+}
+
 /**
- * Reads a CRL's DER without building the whole list as one tree. pkijs reads it through
- * asn1js, which stops at 10,000 nodes (about 1,000 entries) and keeps every node of every
- * entry, over 100 MB for the 16,000 entries of an S/MIME CA (2026-12-18). The list is
- * read by pkijs without its `revokedCertificates`, with the original signed bytes put
- * back for `verify`, and the entries are read one by one. Throws when it does not parse.
+ * Reads a CRL's DER without building the list as one tree. pkijs reads through asn1js,
+ * which stops at 10,000 nodes (about 1,000 entries) and keeps every node of every
+ * entry: over 100 MB for the 16,000 entries of an S/MIME CA (2026-12-18). pkijs reads
+ * the list here without its `revokedCertificates`, with the original signed bytes put
+ * back for `verify`, and the entries are read one by one with a DER walker, only after
+ * the caller has checked the signature. Throws when it does not parse.
  */
 export function parseCrl(der: Uint8Array): ParsedCrl {
   const outer = derElement(der, 0, der.length);
@@ -654,6 +729,7 @@ export function parseCrl(der: Uint8Array): ParsedCrl {
   if (!tbs || tbs.tag !== 0x30 || rest.length !== 2) throw new Error("not a CRL");
   const fields = derChildren(der, tbs);
   // version?, signature, issuer, thisUpdate, nextUpdate?, revokedCertificates?, [0]?
+  if (fields.length > 7) throw new Error("not a CRL");
   const timeAt = fields.findIndex((field) => field.tag === 0x17 || field.tag === 0x18);
   if (timeAt < 2) throw new Error("not a CRL");
   let listAt = timeAt + 1;
@@ -661,33 +737,37 @@ export function parseCrl(der: Uint8Array): ParsedCrl {
   if (next && (next.tag === 0x17 || next.tag === 0x18)) listAt++;
   const list = fields[listAt]?.tag === 0x30 ? fields[listAt]! : null;
   const kept = fields.filter((field) => field !== list);
+  // The copy without the list, written into one buffer.
   const tbsContent = kept.reduce((sum, field) => sum + field.end - field.start, 0);
   const tbsHeader = [0x30, ...derLength(tbsContent)];
   const tail = rest.reduce((sum, field) => sum + field.end - field.start, 0);
-  const outerContent = tbsHeader.length + tbsContent + tail;
-  const stripped = new Uint8Array([
-    0x30,
-    ...derLength(outerContent),
-    ...tbsHeader,
-    ...kept.flatMap((field) => [...der.subarray(field.start, field.end)]),
-    ...rest.flatMap((field) => [...der.subarray(field.start, field.end)]),
-  ]);
+  const outerHeader = [0x30, ...derLength(tbsHeader.length + tbsContent + tail)];
+  const stripped = new Uint8Array(outerHeader.length + tbsHeader.length + tbsContent + tail);
+  stripped.set(outerHeader, 0);
+  stripped.set(tbsHeader, outerHeader.length);
+  let offset = outerHeader.length + tbsHeader.length;
+  for (const field of [...kept, ...rest]) {
+    stripped.set(der.subarray(field.start, field.end), offset);
+    offset += field.end - field.start;
+  }
   const crl = pkijs.CertificateRevocationList.fromBER(stripped);
+  // RFC 5280 5.1.1.2: the algorithm inside the signed part is the one outside.
+  if (!crl.signature.isEqual(crl.signatureAlgorithm)) throw new Error("not a CRL");
   crl.tbsView = der.subarray(tbs.start, tbs.end);
-  const entries = list ? derChildren(der, list) : [];
-  if (entries.length > CRL_MAX_ENTRIES) throw new Error("too many entries");
   return {
     crl,
     *entries() {
-      for (const entry of entries)
-        yield pkijs.RevokedCertificate.fromBER(der.subarray(entry.start, entry.end));
+      if (!list) return;
+      let count = 0;
+      for (let at = list.content; at < list.end;) {
+        if (++count > CRL_MAX_ENTRIES) throw new Error("too many entries");
+        const entry = derElement(der, at, list.end);
+        yield crlEntry(der, entry);
+        at = entry.end;
+      }
     },
   };
 }
-
-/** An entry fumi can read: no critical extension (RFC 5280 5.3). */
-export const plainEntry = (entry: pkijs.RevokedCertificate) =>
-  !(entry.crlEntryExtensions?.extensions ?? []).some((item) => item.critical);
 
 /**
  * Reads and checks a CRL (DER or PEM) signed by `issuer`, complete and issued by `now`;
@@ -710,8 +790,8 @@ export async function readCrl(
     if (!crl.nextUpdate || crl.thisUpdate.value > now || !completeCrl(crl)) return null;
     const serials: string[] = [];
     for (const entry of entries()) {
-      if (!plainEntry(entry)) return null;
-      serials.push(hex(entry.userCertificate.valueBlock.valueHexView));
+      if (entry.critical) return null;
+      serials.push(entry.serial);
     }
     return {
       issuer: await certificateSha256(issuer),
