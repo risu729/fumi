@@ -237,6 +237,13 @@ export type SetMailStateResult =
  * `not_allowed`: the principal lacks `mail:read`. `page_gone`: `older` was not a
  * position this list gave out.
  */
+/**
+ * Whether a swipe may change the rows' states (docs/mail-state.md#the-web-client): null
+ * without `mail:state`. `start` is the state start time: a row taken back to To do reads
+ * `new` only when received at or after it, so fumi takes back no earlier row.
+ */
+export type ListStateChange = { start: string | null } | null;
+
 export type MailListResult =
   | {
       status: "ready";
@@ -245,6 +252,7 @@ export type MailListResult =
       newer: string | null;
       now: number;
       timeZone: string;
+      stateChange: ListStateChange;
     }
   | { status: "not_allowed" | "page_gone" | "unavailable" };
 
@@ -490,6 +498,7 @@ export type MailSearchResult =
       older: string | null;
       now: number;
       timeZone: string;
+      stateChange: ListStateChange;
     }
   | { status: "invalid"; reason: MailSearchInvalid }
   | { status: "not_allowed" | "page_gone" | "unavailable" };

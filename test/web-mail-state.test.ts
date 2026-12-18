@@ -136,6 +136,14 @@ describe("web mail state", () => {
     });
     await setStart("2026-12-19T00:00:00.000Z");
     expect(page(await mail().read("mail_web-state-kept"))).toMatchObject({ canReopen: true });
+    // The list and the search say whether rows may be swiped, with the start time.
+    expect(await mail().list(null)).toMatchObject({
+      stateChange: { start: "2026-12-19T00:00:00.000Z" },
+    });
+    expect(await mail().search("is:kept", null)).toMatchObject({
+      stateChange: { start: "2026-12-19T00:00:00.000Z" },
+    });
+    expect(await mail(reader).list(null)).toMatchObject({ stateChange: null });
     expect(page(await mail(reader).read("mail_web-state-kept"))).toMatchObject({
       value: "kept",
       canChange: false,
@@ -150,6 +158,16 @@ describe("web mail state", () => {
     });
     // No state before the start time, so no panel.
     expect(page(await mail().read("mail_web-state-old"))).toBeNull();
+    // Once decided it has a panel, but Back to To do is refused for mail received before the start time.
+    await setMailStates(env, owner, {
+      ids: ["mail_web-state-old"],
+      state: "done",
+      actor: "synthetic",
+    });
+    expect(page(await mail().read("mail_web-state-old"))).toMatchObject({ canReopen: false });
+    expect(await mail().setState("mail_web-state-old", "new", "done", null)).toEqual({
+      status: "invalid",
+    });
   });
 
   it("records Done, Keep and To do with the actor web", async () => {

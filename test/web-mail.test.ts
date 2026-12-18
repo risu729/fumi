@@ -141,6 +141,8 @@ describe("web mail list", () => {
       timeZone: "Asia/Tokyo",
       older: null,
       newer: null,
+      // No swipes without mail:state.
+      stateChange: null,
       rows: [
         {
           id: "mail_synthetic-newer",

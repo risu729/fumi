@@ -594,6 +594,7 @@ function List({ listKey }: { listKey: string }) {
                 rows={shown.rows}
                 now={shown.now}
                 timeZone={shown.timeZone}
+                stateChange={loaded.status === "ready" ? loaded.stateChange : null}
                 {...(kind === "sms" ? { empty: "No SMS." } : {})}
               />
               {shown.older === null ? null : (

@@ -733,7 +733,9 @@ async function visit(size, colorScheme) {
             .slice(0, length)
             .map((item) =>
               [
-                item.querySelector(":scope > button:first-child")?.getAttribute("title") ?? "",
+                item
+                  .querySelector(":scope > div > div > button:first-child")
+                  ?.getAttribute("title") ?? "",
                 item.querySelector("a > span:last-child > span.font-medium")?.textContent ?? "",
               ]
                 .join(" ")
@@ -759,7 +761,7 @@ async function visit(size, colorScheme) {
   // The words of the icons are for a screen reader and the tooltip alone.
   assert.deepEqual(
     await page
-      .locator("li > button:first-child")
+      .locator("li > div > div > button:first-child")
       .evaluateAll((buttons) => [...new Set(buttons.map((button) => button.textContent))]),
     [""],
     name,
@@ -2331,6 +2333,49 @@ async function visit(size, colorScheme) {
   await Promise.all([called(), status.getByRole("button", { name: "Keep" }).click()]);
   await status.getByRole("button", { name: "Back to To do" }).waitFor();
   assert.equal(await status.getByRole("button", { name: "Keep" }).count(), 0, name);
+  if (sizes[size].hasTouch) {
+    // The list with a start time: mail since it is new and bold, the kept mail is not.
+    // A finger swipes the kept row left to Done, left again back to To do (it came after
+    // the start time), and right to Keep; a mouse drag does nothing.
+    await page.goto(`${access.origin}/`);
+    const row = page.locator('li[data-mail="mail_synthetic-1"]');
+    await row.getByRole("link", { name: /, kept, / }).waitFor();
+    await shot("list-states");
+    const cdp = await context.newCDPSession(page);
+    const swipe = async (by) => {
+      const bounds = await row.boundingBox();
+      const middle = bounds.y + bounds.height / 2;
+      const center = bounds.x + bounds.width / 2;
+      const touch = (type, left) =>
+        cdp.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: type === "touchEnd" ? [] : [{ x: left, y: middle }],
+        });
+      await touch("touchStart", center);
+      for (let step = 1; step <= 8; step += 1)
+        // oxlint-disable-next-line no-await-in-loop -- One finger, step by step.
+        await touch("touchMove", center + (by * step) / 8);
+      await touch("touchEnd", center + by);
+    };
+    await swipe(-200);
+    await row.getByRole("link", { name: /, done, / }).waitFor();
+    await swipe(-200);
+    await row.getByRole("link", { name: /, to do, / }).waitFor();
+    // Short of the threshold the row slides back and nothing changes.
+    await swipe(40);
+    await swipe(200);
+    await row.getByRole("link", { name: /, kept, / }).waitFor();
+    const history = await catalog
+      .prepare("SELECT to_state,actor FROM mail_state_changes ORDER BY id")
+      .all();
+    assert.deepEqual(
+      history.results.slice(-3).map((change) => `${change.to_state}:${change.actor}`),
+      ["done:web", "new:web", "kept:web"],
+      name,
+    );
+    // The page did not open: a swipe is no tap.
+    assert.equal(new URL(page.url()).pathname, "/", name);
+  }
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_states"),
     catalog.prepare("DELETE FROM mail_state_changes"),

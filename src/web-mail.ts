@@ -280,7 +280,7 @@ async function list(
   // beside mail where the sign-in may read them (`sms:read`), and the two merged.
   // The rules' labels are read beside the rows; without them rules show by ID. `kind`
   // leaves one of the two out: SMS alone is an empty list to a sign-in without the scope.
-  const [mailRows, smsRows, labels] = await Promise.all([
+  const [mailRows, smsRows, labels, start] = await Promise.all([
     kind === "sms"
       ? []
       : listLiveMail(env, principal, {
@@ -300,6 +300,7 @@ async function list(
         })
       : [],
     readRuleLabels(env),
+    canSetState(principal) ? safeStateStart(env) : null,
   ]);
   const found = [
     ...mailRows.map((row) => ({
@@ -335,6 +336,7 @@ async function list(
     newer: upwards ? (more ? of(first) : null) : at ? (of(first) ?? page) : null,
     now: now(),
     timeZone,
+    stateChange: canSetState(principal) ? { start } : null,
   };
 }
 
@@ -433,6 +435,11 @@ function webState(
       canReopen,
     }
   );
+}
+
+/** Whether the sign-in may change states: as set_mail_state requires. */
+function canSetState(principal: MailPrincipal) {
+  return hasScope(principal, "mail:read") && hasScope(principal, "mail:state");
 }
 
 /** The state start time, or null when it cannot be read (the page then offers no To do). */
@@ -545,11 +552,7 @@ async function read(
       },
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
       logo: mail.logo,
-      state: webState(
-        state,
-        hasScope(principal, "mail:read") && hasScope(principal, "mail:state"),
-        readsNew(mail.received_at, start),
-      ),
+      state: webState(state, canSetState(principal), readsNew(mail.received_at, start)),
       body: mail.body,
       html: mail.html,
       remoteImagesHeld: mail.html && !remoteImages,
@@ -689,13 +692,14 @@ async function search(
     if (refusal) return refusal;
     throw error;
   }
-  const [mails, labels] = await Promise.all([
+  const [mails, labels, start] = await Promise.all([
     readMailRows(
       env,
       principal,
       found.flatMap((entry) => entry.ids),
     ),
     readRuleLabels(env),
+    canSetState(principal) ? safeStateStart(env) : null,
   ]);
   return {
     status: "ready",
@@ -718,6 +722,7 @@ async function search(
     older,
     now: now(),
     timeZone,
+    stateChange: canSetState(principal) ? { start } : null,
   };
 }
 
@@ -905,11 +910,7 @@ async function smsPage(
       text: sms.text,
       code: smsCode(sms.text, sms.received_at, now()),
       outcome: labelled(listed?.routing ? mailOutcome(listed.routing) : null, labels),
-      state: webState(
-        state,
-        hasScope(principal, "mail:read") && hasScope(principal, "mail:state"),
-        readsNew(sms.received_at, start),
-      ),
+      state: webState(state, canSetState(principal), readsNew(sms.received_at, start)),
     },
     now: now(),
     timeZone,

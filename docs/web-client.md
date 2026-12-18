@@ -427,9 +427,10 @@ stays: left, ignored, undecided, pending and failed mail, and mail without an ou
 
 ### To do
 
-`/?show=todo` lists the live mail and SMS still to do, and a `kept` or `done` row has a
-mark; a mail or SMS page has a "Status" region with Done, Keep and Back to To do.
-[Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
+`/?show=todo` lists the live mail and SMS still to do; a `new` row is bold, a `kept` or
+`done` row has a mark, and a finger swipes a row left to Done (or back to To do) and
+right to Keep; a mail or SMS page has a "Status" region with Done, Keep and Back to To
+do. [Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
 2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
 
 ### Filters

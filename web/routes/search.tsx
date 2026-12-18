@@ -121,6 +121,7 @@ function Search() {
                 words={found.words}
                 now={found.now}
                 timeZone={found.timeZone}
+                stateChange={found.stateChange}
                 empty="Nothing found."
               />
               {found.older === null ? null : (
