@@ -21,8 +21,11 @@ export interface Filters {
   spam: boolean | null;
 }
 export type MailStateFilter = "todo" | "new" | "kept" | "done";
+/** A routing result (`outcome:<result>`), or `not-notified`: `-outcome:notified`, every
+ * live mail fumi did not notify (owner, 2026-12-18 15:30 UTC). */
 export type OutcomeFilter =
   | "notified"
+  | "not-notified"
   | "left"
   | "ignored"
   | "owner"
@@ -32,6 +35,8 @@ export type OutcomeFilter =
 const OUTCOMES = new Set(["notified", "left", "ignored", "owner", "unknown", "pending", "failed"]);
 /** As the search reads it: the operator in lower case, its value in any case. */
 const outcomeOf = (token: string): OutcomeFilter | undefined => {
+  if (/^-outcome:(?:notified|"notified")$/i.test(token) && token.startsWith("-outcome:"))
+    return "not-notified";
   if (!token.startsWith("outcome:")) return undefined;
   const value = token.slice(8).toLowerCase();
   return OUTCOMES.has(value) ? (value as OutcomeFilter) : undefined;
@@ -142,7 +147,11 @@ export function writeQuery(rest: string, filters: Filters): string {
     filters.before !== null && isDay(filters.before) ? `before:${filters.before}` : null,
     filters.attachment ? "has:attachment" : null,
     filters.state === null ? null : `is:${filters.state}`,
-    filters.outcome === null ? null : `outcome:${filters.outcome}`,
+    filters.outcome === null
+      ? null
+      : filters.outcome === "not-notified"
+        ? "-outcome:notified"
+        : `outcome:${filters.outcome}`,
     filters.spam === null ? null : filters.spam ? "is:spam" : "-is:spam",
   ].filter((part): part is string => part !== null);
   return [rest.trim(), ...operators].filter((part) => part !== "").join(" ");

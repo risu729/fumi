@@ -209,9 +209,10 @@ when it has none); `read_sms` has no `copies`.
 | `is:spam` | live mail whose routing decision marked it as spam ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 4; `routing_outcome.spam`) |
 | `-is:spam` | every other mail, imported and sent mail included |
 | `outcome:<result>` | live mail whose routing result is `notified`, `left`, `ignored`, `owner`, `unknown`, `pending` or `failed`: `routing_outcome.result` of `read_email` and the list's outcome line |
+| `-outcome:<result>` | every other live mail, mail with no routing result included: `-outcome:notified` is all live mail fumi did not notify, mail an owner handled included |
 
-They select archived mail only, never `sent_` records, except `-is:spam`. `is:` and
-`outcome:` match live mail only;
+They select archived mail only, never `sent_` records, except `-is:spam`. `is:`,
+`outcome:` and `-outcome:` match live mail only;
 imported mail has no state. With copies collapsed, each original is matched first and
 then grouped, so a message is listed by `is:todo` while any live copy is to do, and the
 copy returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail
@@ -223,10 +224,16 @@ MIME extraction, so mail whose extraction is pending or blocked is not found yet
 `src/mail-read.ts` mirrors `mailOutcome`): a delivered notification, then an owner that
 handled the mail, then the job's outcome, then its state. Its value takes any case. The
 owner asked for it on 2026-12-12 at 04:53 UTC, with the state and, later, spam.
+`-outcome:` reads the same result and keeps live mail whose result is another one or
+none (a mail whose routing has no job for its bytes, or whose record says nothing).
+Unlike `-is:spam`, it stays within live mail, as imported mail has no routing. The owner
+chose on 2026-12-18 at 15:30 UTC that "Not notified" means every mail fumi did not
+notify, not only the `left` result, when the list and the search become one screen;
+`-outcome:notified` writes it ([web client filters](web-client.md#filters)).
 
-A search with `is:` or `outcome:` walks only live captures (since the start time for
-`is:new`); one with `rfc822msgid:` or `is:kept` reads its few matches through their own
-indexes instead of walking the page order.
+A search with `is:`, `outcome:` or `-outcome:` walks only live captures (since the start
+time for `is:new`); one with `rfc822msgid:` or `is:kept` reads its few matches through
+their own indexes instead of walking the page order.
 
 `search_sms` takes `state` (`new`, `kept`, `todo` or `done`) with the same meaning.
 `get_mail_health` reports

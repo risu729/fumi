@@ -94,7 +94,7 @@ function followRowLink(event: MouseEvent<HTMLSpanElement>) {
 export const RESULTS = {
   notified: { word: "Notified", icon: Bell },
   // `leave` (ADR 0017): nobody was woken; the inbox sweep reads it.
-  left: { word: "Not notified", icon: BellOff },
+  left: { word: "Left", icon: BellOff },
   // `ignore`: a rule decided nothing is owed.
   ignored: { word: "Ignored", icon: EyeOff },
   owner: { word: "Handled by", icon: UserCheck },

@@ -329,7 +329,7 @@ category is the line's one word in the text colour.
 | Word | Icon (lucide) |
 | --- | --- |
 | "Notified" | `bell`, in the accent colour |
-| "Not notified" | `bell-off`; also on the "Not notified" chip above the rows |
+| "Left" | `bell-off`; also on the "Not notified" chip above the rows |
 | "Ignored" | `eye-off` |
 | "Handled by" | `user-check`, in the accent colour |
 | "Undecided" | `circle-pause`, in the warning colour |
@@ -354,7 +354,7 @@ carries the list's summary, not the `mail:routing` details:
 | --- | --- | --- |
 | the `action` lane is `accepted` or `handled` | `notified` | "Notified", the category, who decided |
 | otherwise an owner lane is `handled` | `owner` | "Handled by" and the plugin's ID |
-| otherwise the job's [outcome](routing-dispatch.md#outcomes) is `leave` | `left` | "Not notified", who decided or why |
+| otherwise the job's [outcome](routing-dispatch.md#outcomes) is `leave` | `left` | "Left", who decided or why |
 | the job's outcome is `ignore` | `ignored` | "Ignored", who decided |
 | the job's outcome is `unknown` (it is `held`) | `unknown` | "Undecided", who decided or why |
 | the job is `waiting`, or `held` with outcome `notify` (its notification is on its way) | `pending` | "Pending" and the job's code |
@@ -450,7 +450,7 @@ address says what is shown, and the MCP tools take the same query
 | Date    | Received: Any time, 7 days, 30 days, dates                                                                | `after:` and `before:` days               |
 | Files   | Has: Files                                                                                                | `has:attachment`                          |
 | Status  | Status: Any, To do, New, Kept, Done (search only)                                                         | `is:todo`, `is:new`, `is:kept`, `is:done` |
-| Outcome | Outcome: Any, Notified, Not notified, Ignored, Handled by owner, Undecided, Pending, Failed (search only) | `outcome:notified`, `outcome:left`, …     |
+| Outcome | Outcome: Any, Notified, Not notified, Left, Ignored, Handled by owner, Undecided, Pending, Failed (search only) | `outcome:notified`, `-outcome:notified`, `outcome:left`, … |
 | Spam    | Spam: Any, Spam, Not spam (search only)                                                                   | `is:spam`, `-is:spam`                     |
 
 - **Chips.** A chip that is not set opens the sheet (Files sets itself, as it has no
@@ -472,15 +472,13 @@ address says what is shown, and the MCP tools take the same query
   Mail alone, the "Mail" chip comes before the others.
 - **On the search.** The box shows the words and the chips the filters: the first
   `from:`, `to:`, `after:`, `before:` (each a `YYYY-MM-DD` day), `has:attachment` and
-  `is:todo`, `is:new`, `is:kept` or `is:done`, `outcome:`, and `is:spam` or `-is:spam`
-  of the query. An operator
-  given more than
-  once (every copy of it), a day not on the calendar, a value quoted only in part,
-  `subject:` and `in:` stay in the box as typed. A search, a chip or the sheet writes
-  the box's words followed by the filters' operators, and starts at the first page; a
-  filter typed in the box (`invoice from:bob`) takes the place of the chip's. A value
-  with a space is quoted, and a quote in a value is dropped, as the search could not
-  read it.
+  `is:todo`, `is:new`, `is:kept` or `is:done`, `outcome:` or `-outcome:notified`, and
+  `is:spam` or `-is:spam` of the query. An operator given more than once (every copy of
+  it), a day not on the calendar, a value quoted only in part, `subject:` and `in:` stay
+  in the box as typed. A search, a chip or the sheet writes the box's words followed by
+  the filters' operators, and starts at the first page; a filter typed in the box
+  (`invoice from:bob`) takes the place of the chip's. A value with a space is quoted,
+  and a quote in a value is dropped, as the search could not read it.
 - **Before the script.** The box is a `GET` form, but it holds the words alone, so a
   search sent before the page's script runs drops the filters, and the chips and the
   sheet need the script.
@@ -526,7 +524,12 @@ address says what is shown, and the MCP tools take the same query
   Handled by an owner, Ignored, Undecided, Failed) and "Has: Code" are later changes.
   The search's Outcome filter (`outcome:`) already selects each of them, but the list
   has no such filter yet. The list's "Not notified" is neither notified nor handled by
-  an owner; the search's Outcome "Not notified" is `outcome:left` alone.
+  an owner; the search's Outcome "Not notified" is `-outcome:notified`, every live mail
+  fumi did not notify, mail an owner handled included, and "Left" is `outcome:left`
+  alone. The owner chose that meaning of "Not notified" on 2026-12-18 at 15:30 UTC, for
+  the one screen of the list and the search that follows; until then the list keeps its
+  own. A `left` row's word is "Left" since then, so that "Not notified" names one set of
+  mail.
 
 ## SMS
 
@@ -589,10 +592,10 @@ within the app. The router reads the other values of an address as JSON where it
 
 - The text is split into tokens as the MCP search tools split it. A token that starts
   with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `in:`, `is:`, `outcome:`
-  or `rfc822msgid:` and has a value, or that is `-is:spam`, is an operator
-  ([content search](content-search.md) has their meaning); every other token is a word.
-  Quotes group words and are not searched for, so `"subject:x y"` is the phrase
-  `subject:x y`.
+  or `rfc822msgid:` and has a value, or that is `-is:spam` or `-outcome:` with a value,
+  is an operator ([content search](content-search.md) has their meaning); every other
+  token is a word. Quotes group words and are not searched for, so `"subject:x y"` is
+  the phrase `subject:x y`.
 - With words, the words joined by one space are searched as one phrase, as typed, in
   bodies and text attachments (`searchMailContent`, at least 3 characters, at most 200),
   and the operators narrow it. Each row shows the mail's first match on the page as an

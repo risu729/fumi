@@ -220,9 +220,7 @@ describe("web client", () => {
     expect(row).toContain(
       '<span class="sr-only">SMS from Bank&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, ',
     );
-    expect(row).toMatch(
-      /&lt;\/script&gt;, \d{1,2} \w{3} \d{4}, \d{2}:\d{2}, Not notified: <\/span>/,
-    );
+    expect(row).toMatch(/&lt;\/script&gt;, \d{1,2} \w{3} \d{4}, \d{2}:\d{2}, Left: <\/span>/);
     expect(row).toContain('aria-label="Copy code 482913"');
     expect(row).toContain(
       '<span class="block truncate text-sm font-medium text-muted">policy exclusion</span>',
@@ -386,7 +384,7 @@ describe("web client", () => {
       ["outcome-1", "Undecided", "text-warn", "body not supported"],
       // A rule whose ID was not kept.
       ["outcome-2", "Ignored", "text-muted", "Rule"],
-      ["outcome-3", "Not notified", "text-muted", "policy exclusion"],
+      ["outcome-3", "Left", "text-muted", "policy exclusion"],
       ["outcome-4", "Pending", "text-muted", "notification pending"],
       ["outcome-5", "Failed", "text-bad", null],
       ["outcome-6", "Ignored", "text-muted", "Spam"],
@@ -417,7 +415,7 @@ describe("web client", () => {
     ].map(([, label, word, names]) => ({ label, names: names!.split(" "), word }));
     const icons = {
       Notified: "bell",
-      "Not notified": "bell-off",
+      Left: "bell-off",
       Ignored: "eye-off",
       "Handled by": "user-check",
       Undecided: "circle-pause",
@@ -633,6 +631,19 @@ describe("web client", () => {
     expect(readQuery("outcome:review")).toEqual({ filters: NO_FILTERS, rest: "outcome:review" });
     expect(writeQuery("x", { ...NO_FILTERS, outcome: "left" })).toBe("x outcome:left");
     expect(withTyped("outcome:owner", { ...NO_FILTERS, outcome: "failed" })).toBe("outcome:owner");
+    // "Not notified" is -outcome:notified: every live mail fumi did not notify. Another
+    // negated outcome stays in the box as typed.
+    expect(readQuery("-outcome:Notified x")).toEqual({
+      filters: { ...NO_FILTERS, outcome: "not-notified" },
+      rest: "x",
+    });
+    expect(readQuery("-outcome:left").rest).toBe("-outcome:left");
+    expect(readQuery("-OUTCOME:notified").rest).toBe("-OUTCOME:notified");
+    expect(writeQuery("x", { ...NO_FILTERS, outcome: "not-notified" })).toBe("x -outcome:notified");
+    expect(readQuery("outcome:left -outcome:notified")).toEqual({
+      filters: NO_FILTERS,
+      rest: "outcome:left -outcome:notified",
+    });
     // The spam flag reads from `is:spam` and `-is:spam`, the value in any case or quoted.
     expect(readQuery("is:Spam is:todo x")).toEqual({
       filters: { ...NO_FILTERS, state: "todo", spam: true },
@@ -756,7 +767,7 @@ describe("web client", () => {
       `Fromfrom${"&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;"}@example.invalid`,
     );
     expect(said).toContain("Cccopy@example.invalidBccblind@example.invalid");
-    expect(said).toContain("Not notified");
+    expect(said).toContain("Left");
     expect(said).toContain("policy exclusion");
     expect(said).not.toContain("Envelope from");
     expect(text).toContain('<button type="button" aria-expanded="false" title="About this mail"');

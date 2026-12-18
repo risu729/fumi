@@ -283,6 +283,34 @@ describe("searching by routing outcome", () => {
     expect(await search("outcome:ignored is:kept")).toEqual([]);
     expect(await search("outcome:notified", { archive_source: "gmail" })).toEqual([]);
     await expect(search("outcome:review")).rejects.toMatchObject({ code: "unsupported_query" });
+    // -outcome: is every other live mail, mail with no routing record included, and never
+    // an imported mail or a sent record (owner, 2026-12-18 15:30 UTC).
+    const notNotified = await search("-outcome:notified");
+    expect(notNotified).toEqual(expect.arrayContaining([DONE, UNDECIDED, OLD]));
+    expect(notNotified).not.toContain(KEPT);
+    expect(notNotified).not.toContain(IMPORTED);
+    expect(await search("-outcome:Notified")).toEqual(notNotified);
+    expect(await search('-outcome:"notified"')).toEqual(notNotified);
+    expect(await search("-outcome:notified outcome:ignored")).toEqual([DONE]);
+    expect(await search("-outcome:ignored is:done")).toEqual([]);
+    expect(await search("-outcome:notified", { archive_source: "gmail" })).toEqual([]);
+    expect(await search("in:sent -outcome:notified")).toEqual([]);
+    await expect(search("-outcome:review")).rejects.toMatchObject({ code: "unsupported_query" });
+    await expect(search("-OUTCOME:left")).rejects.toMatchObject({ code: "unsupported_query" });
+  });
+
+  it("counts an owner's mail as not notified", async () => {
+    await insertOutcome(env.MAIL_CATALOG, rawKey(KEPT), {
+      state: "complete",
+      owner: { id: "synthetic-owner", state: "handled" },
+    });
+    expect(await search("outcome:owner")).toEqual([KEPT]);
+    // The other live mail has no routing record here: not notified either.
+    const notNotified = await search("-outcome:notified");
+    expect(notNotified).toEqual(expect.arrayContaining([KEPT, DONE, UNDECIDED, OLD]));
+    expect(notNotified).not.toContain(IMPORTED);
+    expect(await search("-outcome:owner")).toEqual(expect.arrayContaining([DONE, UNDECIDED, OLD]));
+    expect(await search("-outcome:owner")).not.toContain(KEPT);
   });
 
   it("selects mail marked as spam, and the rest with -is:spam (ADR 0021 decision 4)", async () => {

@@ -38,10 +38,14 @@ export const STATE_FILTER_WORDS: Record<MailStateFilter, string> = {
   kept: "Kept",
   done: "Done",
 };
-/** The words of the outcome filter: the list's outcome line, except "Handled by owner". */
+/**
+ * The words of the outcome filter: "Not notified" (every live mail fumi did not notify,
+ * `-outcome:notified`), then the list's outcome line, except "Handled by owner".
+ */
 export const OUTCOME_FILTER_WORDS: Record<OutcomeFilter, string> = {
   notified: "Notified",
-  left: "Not notified",
+  "not-notified": "Not notified",
+  left: "Left",
   ignored: "Ignored",
   owner: "Handled by owner",
   unknown: "Undecided",

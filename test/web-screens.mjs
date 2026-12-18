@@ -748,13 +748,13 @@ async function visit(size, colorScheme) {
     [
       "Notified security",
       "Notified schedule",
-      "Not notified policy exclusion",
+      "Left policy exclusion",
       "Ignored synthetic shop receipts",
       "Undecided body not supported",
       "Handled by synthetic-owner",
       "Failed",
       "Ignored Rule",
-      "Not notified policy exclusion",
+      "Left policy exclusion",
     ],
     name,
   );
@@ -889,11 +889,7 @@ async function visit(size, colorScheme) {
   await page.getByRole("link", { name: "Not notified: show all mail" }).waitFor();
   assert.deepEqual(
     await handledAs(3),
-    [
-      "Not notified policy exclusion",
-      "Ignored synthetic shop receipts",
-      "Undecided body not supported",
-    ],
+    ["Left policy exclusion", "Ignored synthetic shop receipts", "Undecided body not supported"],
     name,
   );
   assert.equal(await page.getByRole("listitem").count(), 50, name);
@@ -1021,9 +1017,9 @@ async function visit(size, colorScheme) {
   await page
     .getByRole("listitem")
     .nth(2)
-    .getByRole("button", { name: /^How fumi handled it: Not notified/ })
+    .getByRole("button", { name: /^How fumi handled it: Left/ })
     .click();
-  await handling.getByRole("heading", { name: "Not notified", exact: true }).waitFor();
+  await handling.getByRole("heading", { name: "Left", exact: true }).waitFor();
   await handling.getByText("policy exclusion", { exact: true }).waitFor();
   await handling.getByText("Loading").waitFor({ state: "detached" });
   assert.equal(await handling.getByText(/could not be loaded/).count(), 0, name);
@@ -1995,9 +1991,13 @@ async function visit(size, colorScheme) {
   await page.goto(
     `${access.origin}/search?q=${encodeURIComponent("invoice outcome:left -is:spam")}`,
   );
-  await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
+  await page.getByRole("button", { name: "Outcome: Left, take off" }).waitFor();
   // And the spam flag, read from `-is:spam`.
   await page.getByRole("button", { name: "Spam: Not spam, take off" }).waitFor();
+  assert.equal(await box.inputValue(), "invoice", name);
+  // "Not notified" is every live mail fumi did not notify: -outcome:notified.
+  await page.goto(`${access.origin}/search?q=${encodeURIComponent("invoice -outcome:notified")}`);
+  await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
   // From the list, a chip searches with that filter alone, and the sheet narrows the
   // list to "Not notified".
