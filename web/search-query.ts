@@ -188,23 +188,30 @@ export const hasFilters = (filters: Filters) =>
   filters.outcome !== null ||
   filters.spam !== null;
 
+/** A token the list reads: `is:<state>`, `is:spam`, `outcome:<result>` or
+ * `-outcome:<result>`, the operator in lower case and its value in any case, quoted or
+ * not, as `listFilterSql` in src/mail-read.ts takes them. */
+const listToken = (token: string) => {
+  const operator = /^(is|-?outcome):/.exec(token)?.[1];
+  if (operator === undefined) return false;
+  const value = token
+    .slice(operator.length + 1)
+    .replace(/^"(.*)"$/, "$1")
+    .toLowerCase();
+  return operator === "is" ? STATES.has(value) || value === "spam" : OUTCOMES.has(value);
+};
+
 /**
  * Whether the list reads this query itself (docs/web-client.md, "One screen"): nothing,
  * or only the filters that select live mail and SMS by their own records, Status,
- * Outcome and Spam (`is:spam` alone; `-is:spam` keeps imported and sent mail too). Any
- * word or other operator is the search's.
+ * Outcome and Spam (`is:spam` alone; `-is:spam` keeps imported and sent mail too), each
+ * as often as typed. Any word or other operator, or a quote the tokens leave over, is
+ * the search's. It reads the tokens as the server's `listFilterSql` does, which
+ * `test/web-mail.test.ts` compares.
  */
 export function listReads(query: string): boolean {
-  const { filters, rest } = readQuery(query);
-  return (
-    rest === "" &&
-    filters.from === null &&
-    filters.to === null &&
-    filters.after === null &&
-    filters.before === null &&
-    !filters.attachment &&
-    filters.spam !== false
-  );
+  const tokens = tokensOf(query);
+  return query.replace(/(?:[^\s"]+|"[^"]*")+/g, "").trim() === "" && tokens.every(listToken);
 }
 
 /** The filters SMS have: Status, Outcome and Spam; the rest are mail's alone. */

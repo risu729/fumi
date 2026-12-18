@@ -87,10 +87,15 @@ export const Route = createFileRoute("/")({
     };
   },
   beforeLoad: ({ search }) => {
-    const legacy = search.show === undefined ? undefined : LEGACY_SHOW[search.show];
-    if (legacy !== undefined)
+    // The router hands on the raw value beside the validated one, so it is checked again.
+    const show: unknown = search.show;
+    if (typeof show === "string" && Object.hasOwn(LEGACY_SHOW, show))
       // oxlint-disable-next-line only-throw-error -- The router's own redirect is thrown.
-      throw redirect({ to: "/", search: here(legacy, search.type ?? null), replace: true });
+      throw redirect({
+        to: "/",
+        search: here(LEGACY_SHOW[show] ?? "", kindOf(search)),
+        replace: true,
+      });
   },
   // The router hands on what the address held beside the validated value, so each
   // value is taken with the same check everywhere it is read.
@@ -756,9 +761,19 @@ function Results({ resultsKey, found }: { resultsKey: string; found: Found | nul
   const q = queryOf(search);
   const kind = kindOf(search);
   const [restored] = useState(() => (keptResults?.key === resultsKey ? keptResults : null));
-  const [view, setView] = useState<ResultsView | null>(
-    () => restored?.view ?? (found?.status === "ready" ? resultsOf(found) : null),
-  );
+  // A return finds the rows it left; a loader answer newer than them, read before the
+  // screen was drawn again, puts its rows in their place, as the list does.
+  const [view, setView] = useState<ResultsView | null>(() => {
+    const ready = found?.status === "ready" ? found : null;
+    if (!restored) return ready ? resultsOf(ready) : null;
+    if (!ready || ready.now < restored.view.now) return restored.view;
+    const byId = new Map(ready.rows.map((row) => [row.id, row]));
+    return {
+      ...restored.view,
+      now: ready.now,
+      rows: restored.view.rows.map((row) => byId.get(row.id) ?? row),
+    };
+  });
   // The loader's answer once more (a read after a return, or after a swipe): the rows
   // it has take their place, the others stay.
   const [base, setBase] = useState(found);
@@ -815,16 +830,20 @@ function Results({ resultsKey, found }: { resultsKey: string; found: Found | nul
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const reading = useRef(false);
+  // Each "Update now" starts the results afresh: a read of more begun before it is
+  // dropped, as its rows belong to the earlier snapshot.
+  const generation = useRef(0);
   const more = async () => {
     const page = latest.current?.older;
     if (!page || reading.current) return;
+    const started = generation.current;
     reading.current = true;
     setBusy(true);
     setFailed(false);
     try {
       const next = await searchMail({ data: { query: q, page } });
       if (next?.status !== "ready") throw new Error(String(next?.status));
-      if (!live.current) return;
+      if (!live.current || generation.current !== started) return;
       setView((current) => {
         if (!current) return current;
         const known = new Set(current.rows.map((row) => row.id));
@@ -873,6 +892,7 @@ function Results({ resultsKey, found }: { resultsKey: string; found: Found | nul
   const [stale, setStale] = useState(false);
   const update = async () => {
     if (updating || reading.current) return;
+    generation.current += 1;
     setUpdating(true);
     try {
       const next = await searchMail({ data: { query: q, page: null } });

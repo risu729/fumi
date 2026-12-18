@@ -468,6 +468,8 @@ describe("web client", () => {
     // all of the list.
     expect((await send("/?show=not-notified", { as: "reader" })).response.status).toBe(307);
     expect((await send("/?show=synthetic", { as: "reader" })).text).not.toContain(chip);
+    for (const name of ["constructor", "toString", "__proto__"])
+      expect((await send(`/?show=${name}`, { as: "reader" })).response.status).toBe(200);
 
     // A position this list did not give out, and a sign-in that cannot read mail.
     const gone = await send("/?before=synthetic", { as: "reader" });
@@ -564,6 +566,9 @@ describe("web client", () => {
     expect(old.response.status).toBe(307);
     expect(old.response.headers.get("location")).toBe(`/?q=${encodeURIComponent(words)}`);
     expect((await send("/search", { as: "reader" })).response.headers.get("location")).toBe("/");
+    expect((await send("/search?q=%20", { as: "reader" })).response.headers.get("location")).toBe(
+      "/",
+    );
     // A search that cannot run says why.
     expect((await send("/?q=ab", { as: "reader" })).text).toContain(
       "Search for at least 3 characters.",

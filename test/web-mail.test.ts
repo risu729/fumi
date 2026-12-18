@@ -24,6 +24,8 @@ import type { MailListResult, MailSearchResult } from "../src/web-context.ts";
 import { mailOutcome } from "../src/mail-outcome.ts";
 import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
+import { listReads } from "../web/search-query.ts";
+import { listFilterSql, OUTCOME_RESULTS } from "../src/mail-read.ts";
 import {
   clearMail,
   insertMail,
@@ -96,6 +98,41 @@ beforeEach(async () => {
 });
 
 describe("web mail list", () => {
+  it("reads in the browser the queries the server's list reads, and no others", () => {
+    const queries = [
+      "",
+      "is:todo",
+      "is:TODO",
+      'is:"todo"',
+      "is:new is:kept",
+      "is:spam",
+      'is:"spam"',
+      "-is:spam",
+      "-is:todo",
+      "IS:todo",
+      "outcome:left",
+      'outcome:"Left"',
+      "-outcome:notified",
+      "-outcome:left",
+      "-outcome:notified -outcome:owner",
+      "outcome:nope",
+      "outcome:x'y",
+      "is:todo outcome:failed is:spam",
+      'is:todo "',
+      'is:"todo',
+      "is:todo word",
+      "from:bob",
+      "has:attachment is:todo",
+      "subject:x",
+      "in:inbox",
+      ...OUTCOME_RESULTS.flatMap((result) => [`outcome:${result}`, `-outcome:${result}`]),
+    ];
+    for (const query of queries)
+      expect([query, listReads(query)]).toEqual([query, listFilterSql(query) !== null]);
+    expect(listReads("-outcome:left")).toBe(true);
+    expect(listReads('is:todo "')).toBe(false);
+  });
+
   it("lists live mail newest first with sender, recipient, subject, preview and code", async () => {
     await insertMail(env.MAIL_CATALOG, "synthetic-older", {
       receivedAt: "2026-12-10T22:00:00.000Z",
