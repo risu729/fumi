@@ -366,18 +366,57 @@ The selection lowers, but does not remove, the risks under
 link that the hard policy allows is fetched if the model selects it, including a
 link an attacker wrote into the mail and talked the model into choosing.
 
-## Proposed: part C, processing integration
+## Implemented: part C, selection and download at receipt
 
-Steps of the receipt workflow for new live mail (ADR 0023) would
-fetch each selected index once and store the bytes as a derivative of the message,
-with the provenance above. Downloaded files then enter the existing
-[attachment conversion](attachment-conversion.md) and search pipeline. For a
-password-protected ZIP or PDF, password candidates from the same message come
-first, then the existing related-message search and bounded decryption. The
-encrypted original and the verified decrypted file stay separate derivatives.
-`pending_login` and `pending_html` become "download pending" records with the
-stated expiry, for an agent to fetch with a browser. Passwords stay out of logs,
-MCP results and search indexes.
+`src/mail-link-downloads.ts` runs as steps of the receipt workflow
+([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)), after the
+remote-image step and before attachment conversion:
+
+1. `select-links-v1` handles a mail only when it is a current `mime-v1` extraction of an
+   Email Routing message received at most 30 minutes ago, and routing has decided it
+   is not spam (the same gate as remote images, `src/remote-image-gate.ts`). Otherwise
+   it returns `skipped`, `late` or `held` and records nothing. It extracts candidates
+   from the first 1 MiB of each body part, reads HTML labels, and calls the model once.
+   A failure that may pass (`model_http_error`, `model_timeout`, `config_unavailable`,
+   `config_changed`) throws, so the step retries it up to twice. Any other answer is
+   recorded in `mail_link_selections`, with one `pending` row per selected link in
+   `mail_link_downloads`, and is never asked again for that mail. `no_candidates`,
+   `selection_disabled` and `selection_not_configured` call no model and are not
+   recorded, so turning selection on still serves a mail inside its window.
+2. `download-link-v1-<index>`, one step per selected link, checks the window and the
+   spam gate again, then calls `fetchLinkFile` with a 25 MiB cap (conversion's source
+   limit) and 60 seconds for the whole chain. A file is stored in R2 at
+   `mail-downloads/<raw key>/<sha256>` with its SHA-256 and declared type. The step
+   retries once.
+
+Step results carry statuses and indexes only, never URLs.
+
+A `mail_link_downloads` row (migration `0056`) holds the full URL, `final_url` after
+redirects, and one of these states:
+
+| state | meaning |
+| --- | --- |
+| `pending` | selected, not fetched yet |
+| `fetched` | stored; `object_key`, `sha256`, `size`, `mime_type`, `filename` set |
+| `pending_login` | the server asked for authentication |
+| `pending_html` | the link served a web page, for an agent to open with a browser |
+| `blocked` | a redirect hop failed the URL policy (`outcome` says which) |
+| `failed` | `too_large`, `timeout`, `redirect_limit`, `http_<status>` or `network_error` in `outcome` |
+
+`filename` is the `Content-Disposition` name (`filename*` first), else the last path
+segment of the final URL, without control characters and at most 255 characters.
+`expires_at` is the expiry the model read in the mail, at most 366 days ahead, or null.
+The selection row keeps the model, the candidate and selected counts and the call's
+elapsed time. Nothing is deleted (owner decision 8).
+
+## Proposed: part C, conversion of downloaded files
+
+Fetched files would enter the existing [attachment conversion](attachment-conversion.md)
+and search pipeline as derivatives of the message. For a password-protected ZIP or
+PDF, password candidates from the same message come first, then the existing
+related-message search and bounded decryption. The encrypted original and the
+verified decrypted file stay separate derivatives. Passwords stay out of logs, MCP
+results and search indexes.
 
 ## Proposed: part D, MCP exposure
 

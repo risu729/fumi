@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { fetchLinkFile, LINK_FETCH_LIMITS, mediaTypeEssence } from "../src/link-fetch.ts";
+import {
+  dispositionFilename,
+  fetchLinkFile,
+  LINK_FETCH_LIMITS,
+  mediaTypeEssence,
+} from "../src/link-fetch.ts";
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -53,6 +58,7 @@ describe("link fetch", () => {
         size: body.byteLength,
         mimeType: "application/pdf",
         sha256: await sha256(body),
+        filename: null,
       },
     });
     expect(requests).toHaveLength(1);
@@ -363,5 +369,20 @@ describe("link fetch", () => {
     expect(mediaTypeEssence(null)).toBeNull();
     expect(mediaTypeEssence("pdf")).toBeNull();
     expect(mediaTypeEssence("text/html<script>")).toBeNull();
+  });
+  it.each([
+    ['attachment; filename="r-1.pdf"', "r-1.pdf"],
+    [
+      "attachment; filename*=UTF-8''%E9%A0%98%E5%8F%8E%E6%9B%B8.pdf; filename=\"r.pdf\"",
+      "領収書.pdf",
+    ],
+    ["attachment; filename*=iso-8859-1''caf%E9.pdf", "café.pdf"],
+    ['attachment; filename="..\\..\\etc/passwd"', "passwd"],
+    ['attachment; filename="a\u0000b\u001f.pdf"', "ab.pdf"],
+    ['attachment; filename=".."', null],
+    ["inline", null],
+    [null, null],
+  ])("reads the file name of Content-Disposition %j", (header, name) => {
+    expect(dispositionFilename(header)).toBe(name);
   });
 });

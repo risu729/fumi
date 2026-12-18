@@ -42,6 +42,49 @@ export interface LinkFileProvenance {
   /** Media type essence from `Content-Type`, or null when absent or malformed. */
   mimeType: string | null;
   sha256: string;
+  /** The file name `Content-Disposition` gives (`filename*` first), without any path,
+   * control character or over-long tail; null when it gives none. Untrusted text. */
+  filename: string | null;
+}
+
+/** Longest file name kept from `Content-Disposition`, in UTF-16 code units. */
+const FILENAME_LENGTH = 255;
+
+/** The file name of a `Content-Disposition` header: RFC 6266 `filename*` (RFC 8187
+ * UTF-8 or ISO-8859-1), else `filename`, reduced to its last path segment. */
+export function dispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  let name: string | null = null;
+  const extended = /(?:^|;)\s*filename\*\s*=\s*([^']*)'[^']*'([^;]*)/iu.exec(header);
+  if (extended) {
+    const charset = extended[1]!.trim().toLowerCase();
+    const value = extended[2]!.trim();
+    try {
+      if (charset === "utf-8") name = decodeURIComponent(value);
+      else if (charset === "iso-8859-1")
+        name = value.replace(/%([0-9a-f]{2})/giu, (_, code: string) =>
+          String.fromCharCode(Number.parseInt(code, 16)),
+        );
+    } catch {
+      name = null;
+    }
+  }
+  if (name === null) {
+    const plain = /(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/iu.exec(header);
+    if (plain) name = (plain[1]?.replace(/\\(.)/gu, "$1") ?? plain[2] ?? "").trim();
+  }
+  return name === null ? null : safeFilename(name);
+}
+
+/**
+ * The last path segment of a name, without control characters, at most 255 characters;
+ * null when nothing usable is left.
+ */
+export function safeFilename(name: string): string | null {
+  // oxlint-disable-next-line no-control-regex -- Control characters are what is removed.
+  const segment = (name.split(/[\\/]/u).at(-1) ?? "").replace(/[\u0000-\u001f\u007f]/gu, "");
+  const trimmed = segment.trim().slice(0, FILENAME_LENGTH);
+  return trimmed === "" || trimmed === "." || trimmed === ".." ? null : trimmed;
 }
 
 export type LinkFetchResult =
@@ -223,6 +266,7 @@ async function follow(
         size: bytes.byteLength,
         mimeType,
         sha256: digest,
+        filename: dispositionFilename(response.headers.get("Content-Disposition")),
       },
     };
   }
