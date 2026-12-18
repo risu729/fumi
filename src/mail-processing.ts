@@ -16,7 +16,7 @@ import { indexContentSearchSource } from "./content-search.ts";
 import { convertMailAttachments } from "./attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
 import { indexManagedMail } from "./managed-mail-corpus.ts";
-import { downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
+import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { MAIL_PUSH, pushMail } from "./mail-push.ts";
@@ -58,10 +58,10 @@ const linkSelectRetry: WorkflowStepConfig = {
   retries: { limit: 2, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
-// One link's download: a fetch of up to 60 s and a 25 MiB write. Retried once, because a
-// retry after the fetch may fetch a one-time link again.
+// One link's download: a fetch of up to 60 s and a 25 MiB write. A retry refetches only
+// once the failed attempt's claim is 90 s old; before that it waits and tries again.
 const linkDownloadRetry: WorkflowStepConfig = {
-  retries: { limit: 1, delay: "30 seconds", backoff: "constant" },
+  retries: { limit: 2, delay: "1 minute", backoff: "constant" },
   timeout: "3 minutes",
 };
 /** Collections of an OCR item still processing, one minute apart. */
@@ -372,7 +372,15 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
             redacted(() => downloadMailLink(this.env, params.rawKey, index)),
           );
         } catch {
-          console.error(JSON.stringify({ event: "mail_link_download", status: "deferred" }));
+          console.error(JSON.stringify({ event: "mail_link_download", status: "failed" }));
+          try {
+            // oxlint-disable-next-line no-await-in-loop -- Closes this link before the next.
+            await step.do(`abandon-link-v1-${index}`, () =>
+              abandonMailLink(this.env, params.rawKey, index),
+            );
+          } catch {
+            // The row stays open; nothing else depends on it.
+          }
         }
       }
     } catch {

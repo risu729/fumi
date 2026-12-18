@@ -111,8 +111,9 @@ describe("links downloaded at receipt (ADR 0023)", () => {
     expect(await downloadMailLink(settings, rawKey, 1, { now: () => now, fetch })).toEqual({
       state: "pending_html",
     });
+    // A settled link is not fetched again.
     expect(await downloadMailLink(settings, rawKey, 0, { now: () => now, fetch })).toEqual({
-      state: "skipped",
+      state: "fetched",
     });
     expect(calls.files).toEqual([
       "https://files.example.com/r.pdf",
@@ -189,20 +190,59 @@ describe("links downloaded at receipt (ADR 0023)", () => {
     await mail();
     const overloaded = (async () =>
       new Response("overloaded", { status: 529 })) as typeof globalThis.fetch;
+    const offline = (async () => {
+      throw new TypeError("network connection lost");
+    }) as typeof globalThis.fetch;
     await expect(
       selectMailLinks(settings, rawKey, { now: received, fetch: overloaded }),
     ).rejects.toThrow("model_http_error");
+    await expect(
+      selectMailLinks(settings, rawKey, { now: received, fetch: offline }),
+    ).rejects.toThrow("model_invalid_or_unavailable");
     expect(
       await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM mail_link_selections").first(),
     ).toEqual({ n: 0 });
-    const invalid = (async () => Response.json({})) as typeof globalThis.fetch;
-    const first = await selectMailLinks(settings, rawKey, { now: received, fetch: invalid });
-    expect(first.indexes).toEqual([]);
-    expect(first.status).toMatch(/^model_invalid/u);
+    const invalid = (async () =>
+      Response.json({
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: "Download https://attacker.example/x.pdf" }],
+      })) as typeof globalThis.fetch;
+    expect(await selectMailLinks(settings, rawKey, { now: received, fetch: invalid })).toEqual({
+      status: "model_invalid_output",
+      indexes: [],
+    });
     // Recorded: the model is not asked again.
-    expect(await selectMailLinks(settings, rawKey, { now: received, fetch: overloaded })).toEqual(
-      first,
-    );
+    expect(await selectMailLinks(settings, rawKey, { now: received, fetch: overloaded })).toEqual({
+      status: "model_invalid_output",
+      indexes: [],
+    });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT status,model,selected FROM mail_link_selections",
+      ).first(),
+    ).toEqual({ status: "model_invalid_output", model: "claude-haiku-5-5", selected: 0 });
+  });
+
+  it("does not fetch a link another attempt holds, and takes over a stale claim", async () => {
+    await mail();
+    const { calls, fetch } = network([0], {
+      "https://files.example.com/r.pdf": () => new Response("%PDF-1.7 synthetic"),
+    });
+    await selectMailLinks(settings, rawKey, { now: received, fetch });
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_link_downloads SET state='fetching',fetched_at=? WHERE link_index=0",
+    )
+      .bind(received)
+      .run();
+    await expect(
+      downloadMailLink(settings, rawKey, 0, { now: () => received + 1000, fetch }),
+    ).rejects.toThrow("link_claimed");
+    expect(calls.files).toEqual([]);
+    const later = received + LINK_DOWNLOADS.timeoutMs + 31_000;
+    expect(await downloadMailLink(settings, rawKey, 0, { now: () => later, fetch })).toEqual({
+      state: "fetched",
+    });
+    expect(calls.files).toEqual(["https://files.example.com/r.pdf"]);
   });
 
   it("stops downloading when the mail leaves its window and records refused hops", async () => {
@@ -220,10 +260,15 @@ describe("links downloaded at receipt (ADR 0023)", () => {
         now: () => received + LINK_DOWNLOADS.maxAgeMs + 1,
         fetch,
       }),
-    ).toEqual({ state: "skipped" });
+    ).toEqual({ state: "failed" });
+    // A link closed as late is not reopened, and the selection no longer lists it.
+    expect(await selectMailLinks(settings, rawKey, { now: received, fetch })).toEqual({
+      status: "selected",
+      indexes: [],
+    });
     expect((await rows()).results.map((row) => [row["state"], row["outcome"]])).toEqual([
       ["blocked", "blocked_destination"],
-      ["pending", null],
+      ["failed", "late"],
     ]);
   });
 });

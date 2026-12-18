@@ -70,17 +70,25 @@ async function part(bucket: R2Bucket, key: string | null) {
   return (await objectPrefix(bucket, key, LINK_DOWNLOADS.partBytes))?.text ?? null;
 }
 
+/** Selection failures that may pass: thrown so the step retries, never recorded. */
 const TRANSIENT_SELECTION: ReadonlySet<string> = new Set([
   "config_unavailable",
   "config_changed",
   "model_http_error",
   "model_timeout",
+  "model_invalid_or_unavailable",
+]);
+/** Recorded failures that ended before any model was called. */
+const NO_MODEL_CALL: ReadonlySet<string> = new Set([
+  "invalid_config",
+  "model_not_configured",
+  "invalid_input",
 ]);
 
-/** The mail's selected links still to download, by candidate index. */
+/** The mail's selected links not settled yet, by candidate index. */
 async function pendingIndexes(env: MailReadEnvironment, rawKey: string): Promise<number[]> {
   const rows = await env.MAIL_CATALOG.prepare(
-    "SELECT link_index FROM mail_link_downloads WHERE raw_key=? AND state='pending' ORDER BY link_index",
+    "SELECT link_index FROM mail_link_downloads WHERE raw_key=? AND state IN ('pending','fetching') ORDER BY link_index",
   )
     .bind(rawKey)
     .all<{ link_index: number }>();
@@ -137,23 +145,28 @@ export async function selectMailLinks(
     return { status: result.code, indexes: [] };
   const selected = result.ok ? result.selected : [];
   const expiresAt = result.ok ? result.expiresAt : null;
+  const called = result.ok || !NO_MODEL_CALL.has(result.code);
   const statements = [
     env.MAIL_CATALOG.prepare(
       "INSERT OR IGNORE INTO mail_link_selections(raw_key,status,model,candidates,selected,expires_at,elapsed_ms,created_at) VALUES(?,?,?,?,?,?,?,?)",
     ).bind(
       rawKey,
       result.ok ? "selected" : result.code,
-      LINK_SELECTION_MODEL,
+      called ? LINK_SELECTION_MODEL : null,
       extraction.candidates.length,
       selected.length,
       expiresAt,
-      elapsed,
+      called ? elapsed : null,
       now,
     ),
+    // Only when this run's selection row was the one stored: a concurrent run that
+    // stored its own answer first keeps its links, and two answers never merge.
     ...selected.map((entry) =>
       env.MAIL_CATALOG.prepare(
-        "INSERT OR IGNORE INTO mail_link_downloads(raw_key,link_index,url,state,expires_at,created_at) VALUES(?,?,?,'pending',?,?)",
-      ).bind(rawKey, entry.index, entry.url, expiresAt, now),
+        `INSERT OR IGNORE INTO mail_link_downloads(raw_key,link_index,url,state,expires_at,created_at)
+          SELECT ?,?,?,'pending',?,? WHERE EXISTS(SELECT 1 FROM mail_link_selections
+            WHERE raw_key=? AND created_at=? AND elapsed_ms=? AND selected=?)`,
+      ).bind(rawKey, entry.index, entry.url, expiresAt, now, rawKey, now, elapsed, selected.length),
     ),
   ];
   await env.MAIL_CATALOG.batch(statements);
@@ -182,10 +195,40 @@ function urlFilename(url: string): string | null {
   return safeFilename(segment);
 }
 
+/** A claim older than this was left by an attempt that ended; it can be taken over. */
+const CLAIM_STALE_MS = LINK_DOWNLOADS.timeoutMs + 30_000;
+
+/** Close a link that will not be fetched, unless an attempt already settled it. */
+async function settle(
+  env: MailReadEnvironment,
+  rawKey: string,
+  index: number,
+  outcome: string,
+  now: number,
+): Promise<void> {
+  await env.MAIL_CATALOG.prepare(
+    "UPDATE mail_link_downloads SET state='failed',outcome=?,fetched_at=? WHERE raw_key=? AND link_index=? AND state IN ('pending','fetching')",
+  )
+    .bind(outcome, now, rawKey, index)
+    .run();
+}
+
+/** Record that a link's step failed for good (`step_error`), so it does not stay open. */
+export async function abandonMailLink(
+  env: MailReadEnvironment,
+  rawKey: string,
+  index: number,
+): Promise<void> {
+  await settle(env, rawKey, index, "step_error", Date.now());
+}
+
 /**
- * Download one selected link of a mail, store the file and record the outcome. A link
- * already handled, or a mail no longer in its window, is skipped. Returns the state
- * only: a Workflow step's result is kept, and URLs must not be.
+ * Download one selected link of a mail, store the file and record the outcome. The link
+ * is claimed first (`fetching`), so a second attempt or a concurrent run does not fetch
+ * it again while the claim is fresh; a fresh claim held by another attempt throws, so
+ * the step retries after it. A mail no longer in its window closes the link as `late`
+ * or `held`. Returns the state only: a Workflow step's result is kept, and URLs must
+ * not be.
  */
 export async function downloadMailLink(
   env: LinkDownloadEnvironment,
@@ -194,16 +237,39 @@ export async function downloadMailLink(
   options: { now?: () => number; fetch?: typeof fetch } = {},
 ): Promise<{ state: string }> {
   const now = options.now ?? Date.now;
-  const row = await env.MAIL_CATALOG.prepare(
-    "SELECT url FROM mail_link_downloads WHERE raw_key=? AND link_index=? AND state='pending'",
+  const open = await env.MAIL_CATALOG.prepare(
+    "SELECT state,fetched_at FROM mail_link_downloads WHERE raw_key=? AND link_index=?",
   )
     .bind(rawKey, index)
-    .first<{ url: string }>();
-  if (!row) return { state: "skipped" };
+    .first<{ state: string; fetched_at: number | null }>();
+  if (!open) return { state: "skipped" };
+  if (open.state !== "pending" && open.state !== "fetching") return { state: open.state };
   const source = await liveSource(env, rawKey);
   // Checked again for each link: a resumed or retried instance may run past the window.
-  if (!source || (await receiptRefusal(env, source, now()))) return { state: "skipped" };
-  const result = await fetchLinkFile(row.url, {
+  const refusal = source ? await receiptRefusal(env, source, now()) : "skipped";
+  if (refusal) {
+    await settle(env, rawKey, index, refusal, now());
+    return { state: "failed" };
+  }
+  const claimedAt = now();
+  const claim = await env.MAIL_CATALOG.prepare(
+    `UPDATE mail_link_downloads SET state='fetching',fetched_at=?
+      WHERE raw_key=? AND link_index=?
+        AND (state='pending' OR (state='fetching' AND fetched_at<?)) RETURNING url`,
+  )
+    .bind(claimedAt, rawKey, index, claimedAt - CLAIM_STALE_MS)
+    .first<{ url: string }>();
+  if (!claim) {
+    const current = await env.MAIL_CATALOG.prepare(
+      "SELECT state FROM mail_link_downloads WHERE raw_key=? AND link_index=?",
+    )
+      .bind(rawKey, index)
+      .first<{ state: string }>();
+    if (current?.state === "fetching") throw new Error("link_claimed");
+    return { state: current?.state ?? "skipped" };
+  }
+  const mine = "raw_key=? AND link_index=? AND state='fetching' AND fetched_at=?";
+  const result = await fetchLinkFile(claim.url, {
     ...(options.fetch ? { fetch: options.fetch } : {}),
     now,
     limits: { maxBytes: LINK_DOWNLOADS.fileBytes, timeoutMs: LINK_DOWNLOADS.timeoutMs },
@@ -211,9 +277,9 @@ export async function downloadMailLink(
   if (!result.ok) {
     const state = outcomeState(result.outcome);
     await env.MAIL_CATALOG.prepare(
-      "UPDATE mail_link_downloads SET state=?,outcome=?,fetched_at=? WHERE raw_key=? AND link_index=? AND state='pending'",
+      `UPDATE mail_link_downloads SET state=?,outcome=?,fetched_at=? WHERE ${mine}`,
     )
-      .bind(state, result.outcome, now(), rawKey, index)
+      .bind(state, result.outcome, now(), rawKey, index, claimedAt)
       .run();
     return { state };
   }
@@ -224,7 +290,7 @@ export async function downloadMailLink(
     ...(provenance.mimeType ? { httpMetadata: { contentType: provenance.mimeType } } : {}),
   });
   await env.MAIL_CATALOG.prepare(
-    "UPDATE mail_link_downloads SET state='fetched',outcome=NULL,final_url=?,object_key=?,sha256=?,size=?,mime_type=?,filename=?,fetched_at=? WHERE raw_key=? AND link_index=? AND state='pending'",
+    `UPDATE mail_link_downloads SET state='fetched',outcome=NULL,final_url=?,object_key=?,sha256=?,size=?,mime_type=?,filename=?,fetched_at=? WHERE ${mine}`,
   )
     .bind(
       provenance.finalUrl,
@@ -236,6 +302,7 @@ export async function downloadMailLink(
       now(),
       rawKey,
       index,
+      claimedAt,
     )
     .run();
   return { state: "fetched" };

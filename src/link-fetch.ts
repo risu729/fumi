@@ -7,6 +7,7 @@
  * outcome codes never contain a URL, header or body.
  */
 import { type LinkPolicyResult, checkLinkUrl } from "./link-policy.ts";
+import { truncateCodeUnits } from "./utf16.ts";
 
 export const LINK_FETCH_LIMITS = {
   /** Response body cap. Equal to the decoded MIME part cap for attachments. */
@@ -83,7 +84,7 @@ export function dispositionFilename(header: string | null): string | null {
 export function safeFilename(name: string): string | null {
   // oxlint-disable-next-line no-control-regex -- Control characters are what is removed.
   const segment = (name.split(/[\\/]/u).at(-1) ?? "").replace(/[\u0000-\u001f\u007f]/gu, "");
-  const trimmed = segment.trim().slice(0, FILENAME_LENGTH);
+  const trimmed = truncateCodeUnits(segment.trim(), FILENAME_LENGTH);
   return trimmed === "" || trimmed === "." || trimmed === ".." ? null : trimmed;
 }
 
@@ -155,35 +156,41 @@ function aborted(signal: AbortSignal): Promise<never> {
   });
 }
 
-/** Read at most `maxBytes`, stopping at the deadline. Null means the cap was exceeded. */
+/**
+ * Read at most `maxBytes`, stopping at the deadline. Null means the cap was exceeded.
+ * The bytes go into one buffer sized from `expected` (the declared length, which a
+ * compressed response can exceed) and doubled when needed, so a large body is not held
+ * twice while its chunks are joined.
+ */
 async function readCapped(
   body: ReadableStream<Uint8Array>,
   maxBytes: number,
   deadline: Promise<never>,
+  expected: number,
 ): Promise<Uint8Array | null> {
   const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
+  let buffer = new Uint8Array(Math.min(maxBytes, expected > 0 ? expected : 64 * 1024));
   let size = 0;
   try {
     while (true) {
       // oxlint-disable-next-line no-await-in-loop -- One bounded stream, read in order.
       const chunk = await Promise.race([reader.read(), deadline]);
       if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > maxBytes) return null;
-      chunks.push(chunk.value);
+      const end = size + chunk.value.byteLength;
+      if (end > maxBytes) return null;
+      if (end > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(maxBytes, Math.max(end, buffer.byteLength * 2)));
+        grown.set(buffer.subarray(0, size));
+        buffer = grown;
+      }
+      buffer.set(chunk.value, size);
+      size = end;
     }
   } finally {
     await Promise.race([reader.cancel().catch(() => undefined), Promise.resolve()]);
     reader.releaseLock();
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+  return buffer.subarray(0, size);
 }
 
 async function follow(
@@ -241,7 +248,7 @@ async function follow(
       await discard(response);
       return { ok: false, outcome: "pending_html" };
     }
-    const declared = Number(response.headers.get("Content-Length") ?? "");
+    const declared = Number(response.headers.get("Content-Length") ?? Number.NaN);
     if (Number.isFinite(declared) && declared > limits.maxBytes) {
       // oxlint-disable-next-line no-await-in-loop -- Terminal response.
       await discard(response);
@@ -249,7 +256,12 @@ async function follow(
     }
     const bytes = response.body
       ? // oxlint-disable-next-line no-await-in-loop -- Terminal response.
-        await readCapped(response.body, limits.maxBytes, deadline)
+        await readCapped(
+          response.body,
+          limits.maxBytes,
+          deadline,
+          Number.isFinite(declared) ? declared : 0,
+        )
       : new Uint8Array(0);
     if (bytes === null) return { ok: false, outcome: "too_large" };
     if (looksLikeHtml(bytes)) return { ok: false, outcome: "pending_html" };

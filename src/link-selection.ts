@@ -25,9 +25,8 @@ import {
 } from "./routing-policy.ts";
 import { truncateCodeUnits } from "./utf16.ts";
 
-/** The model link selection uses (ADR 0023 decision 2). Provisional until the comparison
- * of Haiku, Sonnet and Opus recorded in docs/link-downloads.md picks the fastest adequate
- * one. */
+/** The model link selection uses (ADR 0023 decision 2): the fastest adequate one in the
+ * comparison of Haiku, Sonnet and Opus recorded in docs/link-downloads.md. */
 export const LINK_SELECTION_MODEL = "claude-haiku-5-5";
 
 export const LINK_SELECTION_LIMITS = {
