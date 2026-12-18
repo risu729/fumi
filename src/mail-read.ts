@@ -962,6 +962,43 @@ export const outcomeSql = (value: OutcomeResult, negated: boolean) =>
   negated
     ? `(+s.source_kind='email_routing' AND COALESCE(${outcomeResultSql("s")},'')<>'${value}')`
     : `(+s.source_kind='email_routing' AND ${outcomeResultSql("s")}='${value}')`;
+/** An SMS row `s` whose routing decision for its bytes is marked as spam. */
+const SMS_SPAM_SQL = `EXISTS(SELECT 1 FROM routing_dispatch_jobs j2
+    WHERE j2.raw_key=s.raw_key AND j2.source_sha256=s.raw_sha256 AND j2.spam=1)`;
+/**
+ * The web list's own reading of a query (docs/web-client.md, "One screen"): when every
+ * operator of it selects live items by their own records (`is:<state>`, `is:spam`,
+ * `outcome:`, `-outcome:`), the list reads it with the clauses the search tools use, over
+ * live mail (`s` of `listLiveMail`) and SMS (`s` of `listSmsRows`), so it keeps its order
+ * of both and pages both ways. Null for any other query, which the search reads.
+ * Bound values: none.
+ */
+export function listFilterSql(query: string): { mail: string[]; sms: string[] } | null {
+  let filters: SearchFilter[];
+  try {
+    filters = parseSearchFilters(query, false);
+  } catch {
+    return null;
+  }
+  const mail: string[] = [];
+  const sms: string[] = [];
+  for (const filter of filters)
+    if (filter.kind === "state") {
+      mail.push(stateSql(filter.value));
+      sms.push(itemStateSql("s", filter.value));
+    } else if (filter.kind === "outcome") {
+      mail.push(outcomeSql(filter.value, filter.negated));
+      sms.push(
+        filter.negated
+          ? `COALESCE(${outcomeResultSql("s")},'')<>'${filter.value}'`
+          : `${outcomeResultSql("s")}='${filter.value}'`,
+      );
+    } else if (filter.kind === "spam" && filter.value) {
+      mail.push(SPAM_SQL);
+      sms.push(SMS_SPAM_SQL);
+    } else return null;
+  return mail.length === 0 ? { mail, sms } : { mail: [balancedAnd(mail)], sms: [balancedAnd(sms)] };
+}
 /** Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. */
 function archiveFilterSql(filters: SearchFilter[]) {
   const clauses: string[] = [];
@@ -1406,14 +1443,6 @@ function webFields(row: WebRow) {
 const webRow = (row: WebRow) => ({ ...summary(row), ...webFields(row) });
 
 /**
- * Neither notified nor taken by an owner plugin, from the same two facts the list's
- * outcome line reads first (`ROUTING_JOINS`), so the filter and the line agree.
- */
-export const NOT_NOTIFIED_SQL = `NOT COALESCE(a.state IN ('accepted','handled'),0)
-       AND NOT EXISTS (SELECT 1 FROM routing_dispatch_outbox o WHERE o.raw_key=j.raw_key
-         AND o.lane>='owner:' AND o.lane<'owner;' AND o.state='handled')`;
-
-/**
  * A place in the list: the time and ID of a row. The list holds SMS too, and where a
  * mail and an SMS share a time the mail comes first (newest first), so a place at an SMS
  * has no mail ID (`null`): it lies below every mail of its time.
@@ -1445,10 +1474,8 @@ export async function listLiveMail(
      * returned newest first as every page is.
      */
     after?: ListPosition | null;
-    /** Only mail whose notification was not accepted and that no owner plugin took. */
-    notNotified?: boolean;
-    /** Only mail still to do (ADR 0017): kept, or new since the state start time. */
-    todo?: boolean;
+    /** Only mail these clauses select (`listFilterSql`); they bind nothing. */
+    where?: string[];
   },
 ) {
   requireRead(principal);
@@ -1467,12 +1494,10 @@ export async function listLiveMail(
            ? " AND COALESCE(s.received_at,'')>=? AND (COALESCE(s.received_at,'')>? OR s.external_id>?)"
            : ""
      }${
-       // Only mail nobody was told about; the walk skips the other rows.
-       args.notNotified ? ` AND ${NOT_NOTIFIED_SQL}` : ""
-     }${
-       // Only mail still to do. The walk reads every live mail below the page when few
-       // are; live mail is a few thousand rows, read with two index lookups each.
-       args.todo ? ` AND ${itemStateSql("s", "todo")}` : ""
+       // Only the mail the query's filters select; the walk skips the other rows. It
+       // reads every live mail below the page when few match; live mail is a few
+       // thousand rows, read with a few index lookups each.
+       (args.where ?? []).map((clause) => ` AND ${clause}`).join("")
      }
      ORDER BY ${after ? OLDEST_FIRST : NEWEST_FIRST} LIMIT ?`,
   )

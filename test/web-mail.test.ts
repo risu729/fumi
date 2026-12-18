@@ -697,7 +697,7 @@ describe("web mail list", () => {
     }
   });
 
-  it("narrows the list to mail that was not notified and that no owner took", async () => {
+  it("narrows the list to mail that was not notified, an owner's included (-outcome:notified)", async () => {
     const outcomes: [string, Parameters<typeof insertOutcome>[2] | null][] = [
       ["notified", { state: "complete", action: { state: "accepted" } }],
       ["handled", { state: "complete", action: { state: "handled" } }],
@@ -729,14 +729,15 @@ describe("web mail list", () => {
       // oxlint-disable-next-line no-await-in-loop -- As above.
       if (outcome) await insertOutcome(env.MAIL_CATALOG, key, outcome);
     }
-    const shown = async (show?: "all" | "not_notified") =>
+    const shown = async (show?: string) =>
       ready(await mail().list(null, show)).rows.map((row) =>
         row.id.slice("mail_synthetic-".length),
       );
     expect(await shown()).toHaveLength(outcomes.length);
-    expect(await shown("all")).toHaveLength(outcomes.length);
-    const narrowed = ready(await mail().list(null, "not_notified"));
-    expect(await shown("not_notified")).toEqual([
+    expect(await shown("")).toHaveLength(outcomes.length);
+    const narrowed = ready(await mail().list(null, "-outcome:notified"));
+    expect(await shown("-outcome:notified")).toEqual([
+      "owner",
       "ignored",
       "declined",
       "gated",
@@ -747,9 +748,16 @@ describe("web mail list", () => {
       "stale-owner",
       "unrouted",
     ]);
-    // The filter and the outcome line agree: no row left in says it was notified or taken.
+    // The filter and the outcome line agree: no row left in says it was notified.
     expect(narrowed.rows.map((row) => row.outcome?.result ?? null)).not.toContain("notified");
-    expect(narrowed.rows.map((row) => row.outcome?.result ?? null)).not.toContain("owner");
+    // The other live operators narrow it the same way the search tools read them.
+    expect(await shown("outcome:owner")).toEqual(["owner"]);
+    expect(await shown("outcome:Failed")).toEqual(["failed"]);
+    expect(await shown("-outcome:notified -outcome:owner")).not.toContain("owner");
+    // Words and operators the list does not read itself are the search's.
+    for (const query of ["invoice", "from:bob", "-is:spam", "has:attachment is:todo", "is:starred"])
+      // oxlint-disable-next-line no-await-in-loop -- A few queries in turn.
+      expect(await mail().list(null, query)).toEqual({ status: "invalid", reason: "operator" });
   });
 
   it("pages through the narrowed list without skipping or repeating mail", async () => {
@@ -774,7 +782,7 @@ describe("web mail list", () => {
     let pages = 0;
     do {
       // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
-      const result = ready(await mail().list(page, "not_notified"));
+      const result = ready(await mail().list(page, "-outcome:notified"));
       ids.push(...result.rows.map((row) => row.id));
       page = result.older;
       pages += 1;
@@ -785,7 +793,9 @@ describe("web mail list", () => {
     // stops at its end: older and imported mail adds nothing to it.
     const cost = async (from: string | null = null) => {
       const { counter, environment } = countingEnvironment();
-      const result = ready(await webMail(environment, reader, "UTC").list(from, "not_notified"));
+      const result = ready(
+        await webMail(environment, reader, "UTC").list(from, "-outcome:notified"),
+      );
       return { rowsRead: counter.rowsRead, older: result.older };
     };
     const { rowsRead: before, older: second } = await cost();
@@ -918,7 +928,7 @@ describe("web mail list", () => {
     let pages = 0;
     while (newer !== null) {
       // oxlint-disable-next-line no-await-in-loop -- Pages follow one another.
-      page = ready(await mail().list(newer, "all", "newer"));
+      page = ready(await mail().list(newer, "", "newer"));
       upwards.unshift(...page.rows.map((row) => row.id));
       expect(page.rows.length).toBeLessThanOrEqual(WEB_MAIL_LIMITS.rows);
       // Downwards from any of them continues below them.
@@ -929,9 +939,7 @@ describe("web mail list", () => {
     expect(pages).toBeGreaterThan(1);
     expect(upwards).toEqual(ids);
     // Above the newest row there is nothing, and the page says where older mail goes on.
-    const top = ready(
-      await mail().list(positionOf([newest, "mail_synthetic-0000"]), "all", "newer"),
-    );
+    const top = ready(await mail().list(positionOf([newest, "mail_synthetic-0000"]), "", "newer"));
     expect(top).toMatchObject({
       rows: [],
       newer: null,
@@ -945,9 +953,9 @@ describe("web mail list", () => {
       newer: bottom,
     });
     // The narrowed list reads upwards too, and a position is checked as downwards.
-    const narrowed = ready(await mail().list(second.older, "not_notified", "newer"));
+    const narrowed = ready(await mail().list(second.older, "-outcome:notified", "newer"));
     expect(narrowed.rows).toEqual([]);
-    expect(await mail().list("not a position", "all", "newer")).toEqual({ status: "page_gone" });
+    expect(await mail().list("not a position", "", "newer")).toEqual({ status: "page_gone" });
   });
 
   it("counts a mail's attachments as files, not its body parts or the images its HTML shows", async () => {
@@ -1733,7 +1741,7 @@ describe("web mail list with SMS", () => {
   /** Every page from the newest down, then from the bottom up, for this sign-in. */
   async function bothWays(
     principal: MailPrincipal,
-    show: "all" | "not_notified" = "all",
+    show = "",
     kind: "all" | "mail" | "sms" = "all",
   ) {
     const down: string[] = [];
@@ -1816,7 +1824,9 @@ describe("web mail list with SMS", () => {
       "mail_synthetic-oldest",
     ]);
     // The narrowed list leaves out the notified SMS as it does notified mail.
-    expect(ready(await mail(both).list(null, "not_notified")).rows.map((row) => row.id)).toEqual([
+    expect(
+      ready(await mail(both).list(null, "-outcome:notified")).rows.map((row) => row.id),
+    ).toEqual([
       "mail_synthetic-newest",
       "mail_synthetic-same",
       same!.id,
@@ -1826,14 +1836,14 @@ describe("web mail list with SMS", () => {
     // Either kind alone, also narrowed; SMS alone is no SMS to a sign-in without the scope.
     const ids = async (...args: Parameters<ReturnType<typeof mail>["list"]>) =>
       ready(await mail(both).list(...args)).rows.map((row) => row.id);
-    expect(await ids(null, "all", "older", "mail")).toEqual([
+    expect(await ids(null, "", "older", "mail")).toEqual([
       "mail_synthetic-newest",
       "mail_synthetic-same",
       "mail_synthetic-oldest",
     ]);
-    expect(await ids(null, "all", "older", "sms")).toEqual([code!.id, same!.id, plain!.id]);
-    expect(await ids(null, "not_notified", "older", "sms")).toEqual([same!.id, plain!.id]);
-    expect(await mail().list(null, "all", "older", "sms")).toMatchObject({
+    expect(await ids(null, "", "older", "sms")).toEqual([code!.id, same!.id, plain!.id]);
+    expect(await ids(null, "-outcome:notified", "older", "sms")).toEqual([same!.id, plain!.id]);
+    expect(await mail().list(null, "", "older", "sms")).toMatchObject({
       status: "ready",
       rows: [],
       older: null,
@@ -1876,13 +1886,13 @@ describe("web mail list with SMS", () => {
       status: "page_gone",
     });
     // Every mail here was notified, so the narrowed list is the SMS alone, in that order.
-    const narrowed = await bothWays(both, "not_notified");
+    const narrowed = await bothWays(both, "-outcome:notified");
     expect(narrowed.down).toEqual(down.filter((id) => id.startsWith("sms_")));
     expect(narrowed.up).toEqual(narrowed.down);
     // Each kind alone pages both ways through its own rows, in the same order.
     for (const kind of ["mail", "sms"] as const) {
       // oxlint-disable-next-line no-await-in-loop -- One kind after the other.
-      const alone = await bothWays(both, "all", kind);
+      const alone = await bothWays(both, "", kind);
       expect(alone.down).toEqual(down.filter((id) => id.startsWith(`${kind}_`)));
       expect(alone.up).toEqual(alone.down);
     }
@@ -1891,7 +1901,7 @@ describe("web mail list with SMS", () => {
     const fromMail = ready(
       await mail(both).list(
         positionOf([minutesBefore(newest, 3), "mail_synthetic-0003"]),
-        "all",
+        "",
         "older",
         "sms",
       ),
@@ -1903,7 +1913,7 @@ describe("web mail list with SMS", () => {
     const aboveSms = ready(
       await mail(both).list(
         positionOf([minutesBefore(newest, 3), sms[1]!.id]),
-        "all",
+        "",
         "newer",
         "mail",
       ),

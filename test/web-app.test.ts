@@ -250,15 +250,26 @@ describe("web client", () => {
     const both = await send("/?type=synthetic", { as: "texts" });
     expect(both.text).toContain(sms!.id);
     expect(both.text).not.toContain("show mail too");
-    // With "Not notified" too, each chip keeps the other narrowing.
-    const twice = await send("/?show=not-notified&type=sms", { as: "texts" });
+    // With "Not notified" too, the type's chip keeps the query, and SMS have the
+    // Status, Outcome and Spam chips alone.
+    const twice = await send(`/?q=${encodeURIComponent("-outcome:notified")}&type=sms`, {
+      as: "texts",
+    });
     expect(twice.text).toContain(sms!.id);
     const chipOf = (label: string) =>
       new RegExp(`<a aria-label="${label}"[^>]*>`).exec(twice.text)![0];
-    expect(chipOf("SMS: show mail too")).toContain('href="/?show=not-notified"');
-    expect(chipOf("Not notified: show all SMS")).toContain('href="/?type=sms"');
-    // Neither is the page itself.
+    expect(chipOf("SMS: show mail too")).toContain('href="/?q=-outcome%3Anotified"');
     expect(chipOf("SMS: show mail too")).not.toContain("aria-current");
+    expect(twice.text).toContain('aria-label="Outcome: Not notified, take off"');
+    expect(twice.text).not.toContain(">From<");
+    // The list's address from before it and the search became one screen leads there.
+    const legacy = await send("/?show=not-notified&type=sms", { as: "texts" });
+    expect(legacy.response.status).toBe(307);
+    expect(legacy.response.headers.get("location")).toBe("/?type=sms&q=-outcome%3Anotified");
+    // Words with SMS alone: the search finds mail alone.
+    expect((await send("/?q=needle&type=sms", { as: "texts" })).text).toContain(
+      "SMS are found by Status, Outcome and Spam alone.",
+    );
     // SMS alone to a sign-in that may not read them is an empty list.
     expect((await send("/?type=sms", { as: "reader" })).text).toContain("No SMS.");
     // The page: the sender, the line, the outcome, the code and the whole text, as text.
@@ -365,9 +376,12 @@ describe("web client", () => {
       expect(text).toContain(shown);
     // The top of the list is the search box, a form that works without the page's
     // script, and when the list was read; no heading and no Refresh button.
-    expect(text).toContain('action="/search" method="get"');
+    expect(text).toContain('action="/" method="get"');
     expect(text).toContain('aria-label="Search mail"');
-    expect(text).toContain('<img src="/icon.svg" alt="fumi" width="28" height="28"');
+    // The app's icon leads to the whole list.
+    expect(text).toMatch(
+      /<a aria-label="All mail"[^>]*href="\/"[^>]*><img src="\/icon.svg" alt=""/,
+    );
     expect(text).toMatch(/<output><\/output><span>Updated \d\d:\d\d<\/span>/);
     expect(text).toContain('aria-label="Update now"');
     expect(text).toContain("data-pull");
@@ -438,17 +452,21 @@ describe("web client", () => {
       '<span class="sr-only">plain@example.invalid, 11 Dec 2026, 06:00: </span>',
     );
 
-    // The list narrowed to what was not notified shows a chip that takes the narrowing
-    // off; the whole list shows none.
-    const chip = 'aria-label="Not notified: show all mail"';
+    // The list narrowed to what was not notified (-outcome:notified, which the list reads
+    // itself) shows its chip, which takes the narrowing off; the whole list shows none.
+    const chip = 'aria-label="Outcome: Not notified, take off"';
     expect(text).not.toContain(chip);
-    const narrowed = await send("/?show=not-notified", { as: "reader" });
+    const narrowed = await send(`/?q=${encodeURIComponent("-outcome:notified")}`, {
+      as: "reader",
+    });
     expect(narrowed.response.status).toBe(200);
     expect(narrowed.text).toContain(chip);
+    expect(narrowed.text).toContain('aria-label="Update now"');
     expect(await spoken(narrowed.text)).toContain("body not supported");
     expect(narrowed.text).not.toContain('aria-label="How fumi handled it: Notified');
-    expect(narrowed.text).not.toContain('aria-label="How fumi handled it: Handled by');
-    // Any other value shows all of it.
+    // The address of the list from before keeps working, and any other value of it shows
+    // all of the list.
+    expect((await send("/?show=not-notified", { as: "reader" })).response.status).toBe(307);
     expect((await send("/?show=synthetic", { as: "reader" })).text).not.toContain(chip);
 
     // A position this list did not give out, and a sign-in that cannot read mail.
@@ -514,7 +532,7 @@ describe("web client", () => {
       }),
     ).toBe(true);
     const words = `needle ${markup}`;
-    const { response, text } = await send(`/search?q=${encodeURIComponent(words)}`, {
+    const { response, text } = await send(`/?q=${encodeURIComponent(words)}`, {
       as: "reader",
     });
     expect(response.status).toBe(200);
@@ -538,12 +556,16 @@ describe("web client", () => {
         ),
       ),
     ).toEqual(["Mail"]);
-    // An empty box asks the Worker nothing and says what can be searched.
-    const empty = await send("/search", { as: "reader" });
-    expect(empty.response.status).toBe(200);
-    expect(empty.text).toContain("Words are looked for in bodies");
+    // The search's own address from before the list and the search became one screen
+    // leads to the same search, or to the list with nothing searched.
+    const old = await send(`/search?q=${encodeURIComponent(words)}&page=synthetic`, {
+      as: "reader",
+    });
+    expect(old.response.status).toBe(307);
+    expect(old.response.headers.get("location")).toBe(`/?q=${encodeURIComponent(words)}`);
+    expect((await send("/search", { as: "reader" })).response.headers.get("location")).toBe("/");
     // A search that cannot run says why.
-    expect((await send("/search?q=ab", { as: "reader" })).text).toContain(
+    expect((await send("/?q=ab", { as: "reader" })).text).toContain(
       "Search for at least 3 characters.",
     );
     // The address holds the search as typed, also where it would read as JSON, as a
@@ -556,22 +578,22 @@ describe("web client", () => {
       ["%22subject%3Ax+y%22", "&quot;subject:x y&quot;"],
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- One render at a time.
-      const typed = await send(`/search?q=${address}`, { as: "reader" });
+      const typed = await send(`/?q=${address}`, { as: "reader" });
       expect(typed.response.status, address).toBe(200);
       expect(typed.text).toContain(`name="q" value="${value}"`);
       expect(typed.text).toContain("Nothing found.");
     }
     // Filters in the query show as chips, and the box keeps the words.
     const filtered = await send(
-      `/search?q=${encodeURIComponent('needle to:"Owner Name" has:attachment')}`,
+      `/?q=${encodeURIComponent('needle to:"Owner Name" has:attachment')}`,
       { as: "reader" },
     );
     expect(filtered.text).toContain('name="q" value="needle"');
     expect(filtered.text).toContain('aria-label="To: Owner Name, take off"');
     expect(filtered.text).toContain('aria-label="Files, take off"');
     expect(filtered.text).toContain('aria-label="All filters, some set"');
-    // The list's top is a form that sends its words to the search.
-    expect((await send("/", { as: "reader" })).text).toContain('action="/search" method="get"');
+    // The top is a form that sends its words to the same screen.
+    expect((await send("/", { as: "reader" })).text).toContain('action="/" method="get"');
   });
 
   it("suggests addresses that start with what is typed before those that hold it", () => {

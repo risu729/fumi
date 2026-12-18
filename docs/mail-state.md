@@ -244,12 +244,13 @@ over seven days.
 
 The [web client](web-client.md) reads and changes the same state:
 
-- **To do.** `/?show=todo` lists the live mail and SMS that are `new` or `kept`, newest
-  first, with the `is:todo` condition of the search (`todo` of `listLiveMail` and of the
-  SMS list). The filter sheet's "Show" section chooses it (Any, Not notified, To do);
-  like "Not notified" it goes with the type and with no filter of the search's, and its
-  chip ("To do", `list-todo`) leads back to `/`. Before the start time it lists only
-  `kept` items.
+- **To do.** `/?q=is:todo` lists the live mail and SMS that are `new` or `kept`, newest
+  first, with the `is:todo` condition of the search tools (`listFilterSql` gives
+  `listLiveMail` and the SMS list the clause). The filter sheet's "Status" section
+  chooses it (Any, To do, New, Kept, Done); it goes with the type, Outcome and Spam on
+  the list, and with any other filter as a search of mail; its chip ("To do", read out
+  as "Status: To do, take off") takes it off. The old `/?show=todo` leads here. Before
+  the start time it lists only `kept` items.
 - **Row marks.** A `new` row's sender and subject (an SMS's text) are bold, as an unread
   mail in a mail app; `kept`, `done` and stateless rows are of normal weight, and a
   `done` row's are muted (owner, 2026-12-12 17:30 UTC: "Gmailみたくnewは太文字").
@@ -276,11 +277,10 @@ The [web client](web-client.md) reads and changes the same state:
   agent is not overwritten: the page reads again and says "Someone changed it meanwhile;
   this is the latest." The buttons are 44 px tall. The actor is `web`, which agents
   cannot claim. Imported mail and stateless items show no region.
-- **Search.** Only the search's filter sheet and chips have "Status" (Any, To do, New,
-  Kept, Done), written as the [`is:` operators](#searching-by-state); a typed `is:todo`
-  sets the chip. A second `is:` state stays in the box as typed, as other repeated
-  operators do. The list has no Status filter, as "Show: To do" narrows it, SMS
-  included; a typed `is:TODO` reads as `is:todo`, as the search reads it.
+- **Status filter.** The filter sheet and chips have "Status" (Any, To do, New, Kept,
+  Done) on every view, written as the [`is:` operators](#searching-by-state); a typed
+  `is:todo` sets the chip, and `is:TODO` reads as `is:todo`, as the search reads it. A
+  second `is:` state stays in the box as typed, as other repeated operators do.
 - **Copies.** Each original keeps its own state, as `set_mail_state` changes one
   original: a message that reached two fumi addresses is two rows of "To do", and Done
   on one leaves the other. The page does not list the copies' states yet; `read_email`

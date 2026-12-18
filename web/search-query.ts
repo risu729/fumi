@@ -188,6 +188,33 @@ export const hasFilters = (filters: Filters) =>
   filters.outcome !== null ||
   filters.spam !== null;
 
+/**
+ * Whether the list reads this query itself (docs/web-client.md, "One screen"): nothing,
+ * or only the filters that select live mail and SMS by their own records, Status,
+ * Outcome and Spam (`is:spam` alone; `-is:spam` keeps imported and sent mail too). Any
+ * word or other operator is the search's.
+ */
+export function listReads(query: string): boolean {
+  const { filters, rest } = readQuery(query);
+  return (
+    rest === "" &&
+    filters.from === null &&
+    filters.to === null &&
+    filters.after === null &&
+    filters.before === null &&
+    !filters.attachment &&
+    filters.spam !== false
+  );
+}
+
+/** The filters SMS have: Status, Outcome and Spam; the rest are mail's alone. */
+export const smsFilters = (filters: Filters): Filters => ({
+  ...NO_FILTERS,
+  state: filters.state,
+  outcome: filters.outcome,
+  spam: filters.spam === true ? true : null,
+});
+
 /** The UTC day `days` before `now`, as `after:` takes it. */
 export function daysBefore(now: number, days: number): string {
   return new Date(now - days * 86_400_000).toISOString().slice(0, 10);

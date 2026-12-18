@@ -254,6 +254,8 @@ export type MailListResult =
       timeZone: string;
       stateChange: ListStateChange;
     }
+  /** `operator`: the query holds an operator the list does not read itself. */
+  | { status: "invalid"; reason: "operator" }
   | { status: "not_allowed" | "page_gone" | "unavailable" };
 
 /** A lane of the routing dispatch: the notification's, or an owner plugin's offer. */
@@ -624,14 +626,15 @@ export type ConversationResult =
 /** Mail for the signed-in principal (src/web-mail.ts). */
 export interface WebMail {
   /**
-   * `show` narrows the list: `not_notified` leaves out mail that was notified or taken
-   * by an owner plugin, `todo` keeps mail and SMS that are new or kept
-   * (docs/mail-state.md). `page` is an `older` value, or a `newer` one with `direction:
+   * `query` narrows the list with the search's operators that select live items by
+   * their own records (`is:<state>`, `is:spam`, `outcome:`, `-outcome:`), as the search
+   * tools read them, for mail and SMS alike; any other operator or a word is `invalid`
+   * (the search reads it). `page` is an `older` value, or a `newer` one with `direction:
    * "newer"`. `kind` keeps mail or SMS alone; SMS show only to a sign-in with `sms:read`.
    */
   list(
     page: string | null,
-    show?: MailListShow,
+    query?: string,
     direction?: MailListDirection,
     kind?: MailListKind,
   ): Promise<MailListResult>;
@@ -663,7 +666,6 @@ export interface WebMail {
     note: string | null,
   ): Promise<SetMailStateResult>;
 }
-export type MailListShow = "all" | "not_notified" | "todo";
 export type MailListDirection = "older" | "newer";
 export type MailListKind = "all" | "mail" | "sms";
 

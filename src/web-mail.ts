@@ -10,6 +10,7 @@ import { partsShownInFrame } from "./mail-html.ts";
 import { mayLoadRemoteImages } from "./remote-image-gate.ts";
 import { readMailHandling } from "./mail-handling.ts";
 import {
+  listFilterSql,
   listLiveMail,
   MailReadError,
   type MailReadEnvironment,
@@ -49,7 +50,6 @@ import type {
   MailDetailsResult,
   MailHandling,
   MailListKind,
-  MailListShow,
   MailPageResult,
   MailSearchInvalid,
   MailSearchResult,
@@ -263,13 +263,17 @@ async function list(
   env: MailReadEnvironment,
   principal: MailPrincipal,
   page: string | null,
-  show: MailListShow,
+  query: string,
   direction: MailListDirection,
   kind: MailListKind,
   timeZone: string,
   now: () => number,
 ): Promise<MailListResult> {
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
+  if (query.length > WEB_MAIL_LIMITS.searchCharacters)
+    return { status: "invalid", reason: "operator" };
+  const where = listFilterSql(query);
+  if (!where) return { status: "invalid", reason: "operator" };
   const at = page === null ? null : position(page);
   if (page !== null && !at) return { status: "page_gone" };
   const upwards = direction === "newer" && at !== null;
@@ -287,16 +291,14 @@ async function list(
           limit: WEB_MAIL_LIMITS.rows + 1,
           before: upwards ? null : mailAt,
           after: upwards ? mailAt : null,
-          notNotified: show === "not_notified",
-          todo: show === "todo",
+          where: where.mail,
         }),
     kind !== "mail" && hasScope(principal, "sms:read")
       ? listSmsRows(env, principal, {
           limit: WEB_MAIL_LIMITS.rows + 1,
           before: upwards ? null : smsAt,
           after: upwards ? smsAt : null,
-          notNotified: show === "not_notified",
-          todo: show === "todo",
+          where: where.sms,
         })
       : [],
     readRuleLabels(env),
@@ -1084,9 +1086,9 @@ export function webMail(
   now: () => number = Date.now,
 ): WebMail {
   return {
-    async list(page, show = "all", direction = "older", kind = "all") {
+    async list(page, query = "", direction = "older", kind = "all") {
       try {
-        return await list(env, principal, page, show, direction, kind, timeZone, now);
+        return await list(env, principal, page, query, direction, kind, timeZone, now);
       } catch (error) {
         // A thrown error would reach the browser with its message, which can quote the
         // catalog's rows or SQL. The screen gets a state instead, and the log the name.

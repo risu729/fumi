@@ -16,11 +16,11 @@ const places = [
  * the left side on a wider window, and the screen beside them.
  */
 export function Shell({ children }: { children: ReactNode }) {
-  // A mail's page and the search belong to the mail list, and a send's page to the sent
+  // A mail's page belongs to the mail list, and a send's page to the sent
   // list, whose links are then no links to this page.
   const within = useLocation({
     select: (location) =>
-      location.pathname.startsWith("/m/") || location.pathname === "/search"
+      location.pathname.startsWith("/m/")
         ? "/"
         : location.pathname.startsWith("/sent/")
           ? "/sent"

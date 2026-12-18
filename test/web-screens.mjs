@@ -883,10 +883,12 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   assert.equal(await page.getByText("The page could not be loaded.").count(), 0, name);
   problems.length = 0;
-  // "Not notified" narrows the list to mail nobody was told about, and its chip undoes
-  // it.
+  // "Not notified" (-outcome:notified) narrows the list to mail nobody was told about,
+  // which the list reads itself, and its chip undoes it. The address of the list from
+  // before it and the search became one screen leads there.
   await page.goto(`${access.origin}/?show=not-notified`);
-  await page.getByRole("link", { name: "Not notified: show all mail" }).waitFor();
+  await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
+  assert.equal(new URL(page.url()).search, "?q=-outcome%3Anotified", name);
   assert.deepEqual(
     await handledAs(3),
     ["Left policy exclusion", "Ignored synthetic shop receipts", "Undecided body not supported"],
@@ -899,9 +901,10 @@ async function visit(size, colorScheme) {
     page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
-  assert.equal(await page.getByRole("listitem").count(), rows - 3, name);
-  assert.equal(new URL(page.url()).search, "?show=not-notified", name);
-  await page.getByRole("link", { name: "Not notified: show all mail" }).click();
+  // Mail an owner handled was not notified either (owner, 2026-12-18 15:30 UTC).
+  assert.equal(await page.getByRole("listitem").count(), rows - 2, name);
+  assert.equal(new URL(page.url()).search, "?q=-outcome%3Anotified", name);
+  await page.getByRole("button", { name: "Outcome: Not notified, take off" }).click();
   await page.getByText("[Example] Please verify your device").waitFor();
   assert.equal(new URL(page.url()).search, "", name);
   assert.deepEqual(problems, [], name);
@@ -1848,17 +1851,20 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
-  // Search, from the box at the top of the list: words are found in bodies, live and
-  // imported, and marked where they were found.
+  // Search, from the box at the top of the list, on the same screen: words are found in
+  // bodies, live and imported, and marked where they were found. The empty box says
+  // what it takes while it has the focus.
   const box = page.getByRole("searchbox", { name: "Search mail" });
-  await box.press("Enter");
-  await page.waitForURL((url) => url.pathname === "/search");
-  assert.equal(new URL(page.url()).pathname, "/search", name);
+  await box.focus();
   await page.getByText("Words are looked for in bodies").waitFor();
   await box.fill("invoice");
+  await page.getByText("Words are looked for in bodies").waitFor({ state: "detached" });
   await Promise.all([called(), box.press("Enter")]);
   await page.getByText("Invoice for September").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/", name);
   assert.equal(new URL(page.url()).search, "?q=invoice", name);
+  // The same top and chips as the list: Status and Outcome are there too.
+  await page.getByRole("button", { name: "Status", exact: true }).waitFor();
   assert.deepEqual(
     await page.getByRole("button", { name: /, about the sender$/ }).allTextContents(),
     ["Example Cloud", "Example Cloud"],
@@ -1982,25 +1988,23 @@ async function visit(size, colorScheme) {
   assert.match(new URL(page.url()).searchParams.get("q"), /^invoice after:/, name);
   // A filter set in the address shows as its chip, and a value with a space is quoted.
   await page.goto(
-    `${access.origin}/search?q=${encodeURIComponent('to:"Owner Name" before:2025-01-02 words')}`,
+    `${access.origin}/?q=${encodeURIComponent('to:"Owner Name" before:2025-01-02 words')}`,
   );
   await page.getByRole("button", { name: "To: Owner Name, take off" }).waitFor();
   await page.getByRole("button", { name: "Date: Before Jan 2, 2025, take off" }).waitFor();
   assert.equal(await box.inputValue(), "words", name);
   // The routing result is a chip of the search too, read from `outcome:`.
-  await page.goto(
-    `${access.origin}/search?q=${encodeURIComponent("invoice outcome:left -is:spam")}`,
-  );
+  await page.goto(`${access.origin}/?q=${encodeURIComponent("invoice outcome:left -is:spam")}`);
   await page.getByRole("button", { name: "Outcome: Left, take off" }).waitFor();
   // And the spam flag, read from `-is:spam`.
   await page.getByRole("button", { name: "Spam: Not spam, take off" }).waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
   // "Not notified" is every live mail fumi did not notify: -outcome:notified.
-  await page.goto(`${access.origin}/search?q=${encodeURIComponent("invoice -outcome:notified")}`);
+  await page.goto(`${access.origin}/?q=${encodeURIComponent("invoice -outcome:notified")}`);
   await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
-  // From the list, a chip searches with that filter alone, and the sheet narrows the
-  // list to "Not notified".
+  // From the list, a chip searches with that filter alone, and the sheet's Outcome "Not
+  // notified" narrows the list itself, which goes on with every other filter.
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   await Promise.all([called(), page.getByRole("button", { name: "Files", exact: true }).click()]);
@@ -2012,15 +2016,24 @@ async function visit(size, colorScheme) {
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   await page.getByRole("button", { name: "All filters" }).click();
   await sheet.getByRole("button", { name: "Not notified" }).click();
+  assert.equal(await sheet.getByRole("combobox", { name: "From" }).count(), 1, name);
+  await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
+  await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
+  assert.equal(new URL(page.url()).search, "?q=-outcome%3Anotified", name);
+  await page.getByRole("button", { name: "From", exact: true }).waitFor();
+  // SMS alone keep Status, Outcome and Spam, and drop mail's own filters.
+  await page.getByRole("button", { name: "All filters, some set" }).click();
+  await sheet.getByRole("button", { name: "SMS", exact: true }).click();
   assert.equal(await sheet.getByRole("combobox", { name: "From" }).count(), 0, name);
   await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
-  await page.getByRole("link", { name: "Not notified: show all mail" }).waitFor();
-  assert.equal(new URL(page.url()).search, "?show=not-notified", name);
-  // Its chip stands alone, as it goes with no other filter.
+  await page.getByRole("link", { name: "SMS: show mail too" }).waitFor();
+  assert.equal(new URL(page.url()).search, "?type=sms&q=-outcome%3Anotified", name);
   assert.equal(await page.getByRole("button", { name: "From", exact: true }).count(), 0, name);
   assert.deepEqual(problems, [], name);
-  // The address alone renders the results on the Worker, and the mail opens from them.
+  // The search's address from before leads to the same screen, which the Worker renders
+  // from the address alone, and the mail opens from the results.
   await page.goto(`${access.origin}/search?q=${encodeURIComponent("billing console")}`);
+  assert.equal(new URL(page.url()).pathname, "/", name);
   await page.locator("main li mark", { hasText: "billing console" }).waitFor();
   await page.getByText("Your invoice for November is available").click();
   await page.getByRole("heading", { name: "Your invoice for November is available" }).waitFor();
@@ -2330,8 +2343,8 @@ async function visit(size, colorScheme) {
     )
     .bind(new Date(start - 47 * 60_000).toISOString(), Date.now() - 60_000)
     .run();
-  await page.goto(`${access.origin}/?show=todo`);
-  await page.getByRole("link", { name: "To do: show all mail" }).waitFor();
+  await page.goto(`${access.origin}/?q=is:todo`);
+  await page.getByRole("button", { name: "Status: To do, take off" }).waitFor();
   assert.equal(await page.getByRole("listitem").count(), 1, name);
   const keptRow = page.locator('li[data-mail="mail_synthetic-1"]');
   await keptRow.getByRole("link", { name: /, kept, / }).waitFor();

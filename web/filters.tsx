@@ -1,5 +1,4 @@
 import AtSign from "lucide-react/icons/at-sign";
-import BellOff from "lucide-react/icons/bell-off";
 import Calendar from "lucide-react/icons/calendar";
 import Check from "lucide-react/icons/check";
 import ListTodo from "lucide-react/icons/list-todo";
@@ -19,6 +18,7 @@ import {
   NO_FILTERS,
   type OutcomeFilter,
   daysBefore,
+  smsFilters,
 } from "./search-query.ts";
 import { SuggestInput, useCorrespondents } from "./suggest-input.tsx";
 
@@ -56,8 +56,8 @@ export const OUTCOME_FILTER_WORDS: Record<OutcomeFilter, string> = {
 export const SPAM_FILTER_WORDS = { spam: "Spam", "not-spam": "Not spam" } as const;
 const spamWords = (spam: boolean | null) =>
   spam === null ? null : SPAM_FILTER_WORDS[spam ? "spam" : "not-spam"];
-/** How the list itself is narrowed: mail nobody was told about, or mail still to do. */
-export type ListShow = "not-notified" | "todo";
+/** Mail or SMS alone (`?type=`), or null for both. */
+export type Kind = "mail" | "sms";
 
 /** `2026-12-04` as `Dec 4`, with the year unless it is known to be this one. */
 function shortDate(day: string, now: number | null) {
@@ -136,87 +136,66 @@ function Chip(props: {
 export function FilterChips(props: {
   filters: Filters;
   now: number | null;
-  /** Whether to show the filters' own chips (else `children` alone). */
-  others?: boolean;
+  /** Whether to show the chips of mail's own filters, From, To, Date and Files: not for
+   * SMS alone. */
+  mail?: boolean;
   onOpen: () => void;
   onChange: (filters: Filters) => void;
-  /** Chips before these, such as the list's "Not notified". */
+  /** Chips before these, such as the type's. */
   children?: ReactNode;
-  /** Only on the search: the Status, Outcome and Spam chips (the list has "To do" and
-   * "Not notified" instead). */
-  withState?: boolean;
 }) {
   const { filters, onOpen, onChange } = props;
+  const chip = (
+    key: FilterKey,
+    icon: Icon,
+    label: string,
+    value: string | null,
+    set: (() => void) | null = null,
+  ) => ({
+    icon,
+    label,
+    value,
+    opens: set === null,
+    onSet: set ?? onOpen,
+    onRemove: () => onChange(without(filters, key)),
+  });
+  // Mail's own filters, and then those of live mail and SMS alike.
+  const chips = [
+    ...(props.mail === false
+      ? []
+      : [
+          chip("from", User, "From", filters.from),
+          chip("to", AtSign, "To", filters.to),
+          chip("date", Calendar, "Date", dateWords(filters, props.now)),
+          chip("attachment", Paperclip, "Files", filters.attachment ? "Files" : null, () =>
+            onChange({ ...filters, attachment: true }),
+          ),
+        ]),
+    chip(
+      "state",
+      ListTodo,
+      "Status",
+      filters.state === null ? null : STATE_FILTER_WORDS[filters.state],
+    ),
+    chip(
+      "outcome",
+      Route,
+      "Outcome",
+      filters.outcome === null ? null : OUTCOME_FILTER_WORDS[filters.outcome],
+    ),
+    chip("spam", ShieldAlert, "Spam", spamWords(filters.spam)),
+  ];
   return (
     <fieldset className="m-0 flex min-w-0 gap-2 overflow-x-auto border-0 px-3 pt-2 pb-2.5 [scrollbar-width:none]">
       <legend className="sr-only">Filters</legend>
       {props.children}
-      {props.others === false ? null : (
-        <>
-          <Chip
-            icon={User}
-            label="From"
-            value={filters.from}
-            opens
-            onSet={onOpen}
-            onRemove={() => onChange(without(filters, "from"))}
-          />
-          <Chip
-            icon={AtSign}
-            label="To"
-            value={filters.to}
-            opens
-            onSet={onOpen}
-            onRemove={() => onChange(without(filters, "to"))}
-          />
-          <Chip
-            icon={Calendar}
-            label="Date"
-            value={dateWords(filters, props.now)}
-            opens
-            onSet={onOpen}
-            onRemove={() => onChange(without(filters, "date"))}
-          />
-          <Chip
-            icon={Paperclip}
-            label="Files"
-            value={filters.attachment ? "Files" : null}
-            opens={false}
-            onSet={() => onChange({ ...filters, attachment: true })}
-            onRemove={() => onChange(without(filters, "attachment"))}
-          />
-          {props.withState ? (
-            <Chip
-              icon={ListTodo}
-              label="Status"
-              value={filters.state === null ? null : STATE_FILTER_WORDS[filters.state]}
-              opens
-              onSet={onOpen}
-              onRemove={() => onChange(without(filters, "state"))}
-            />
-          ) : null}
-          {props.withState ? (
-            <Chip
-              icon={Route}
-              label="Outcome"
-              value={filters.outcome === null ? null : OUTCOME_FILTER_WORDS[filters.outcome]}
-              opens
-              onSet={onOpen}
-              onRemove={() => onChange(without(filters, "outcome"))}
-            />
-          ) : null}
-          {props.withState ? (
-            <Chip
-              icon={ShieldAlert}
-              label="Spam"
-              value={spamWords(filters.spam)}
-              opens
-              onSet={onOpen}
-              onRemove={() => onChange(without(filters, "spam"))}
-            />
-          ) : null}
-        </>
-      )}
+      {/* The filters in force come first, so a narrowed screen shows what narrows it. */}
+      {chips
+        .filter((each) => each.value !== null)
+        .concat(chips.filter((each) => each.value === null))
+        .map((each) => (
+          <Chip key={each.label} {...each} />
+        ))}
     </fieldset>
   );
 }
@@ -298,32 +277,25 @@ const FIELD =
 
 /**
  * The filter sheet: a bottom sheet on a phone and a box in the middle of a wider window,
- * like the mail page's details. The list offers "Not notified", "To do" and the kind (Mail
- * or SMS alone) too, which narrow the list itself (the search finds mail alone and has
- * neither; it has the status filter instead). These go with no other filter: the others
- * are the search's.
+ * like the mail page's details. Every filter, on the one screen of the list and the
+ * search (owner, 2026-12-18 15:24 UTC). SMS alone go with Status, Outcome and Spam only:
+ * the others are mail's.
  */
 export function FilterSheet(props: {
   open: boolean;
   onClose: () => void;
   filters: Filters;
   now: number;
-  /**
-   * Only on the list: how it is narrowed ("Not notified" or "To do" alone), or null
-   * when it is not.
-   */
-  show?: ListShow | null;
-  /** Only on the list: the kind it keeps alone, or null for both. */
-  kind?: "mail" | "sms" | null;
-  onApply: (filters: Filters, show: ListShow | null, kind: "mail" | "sms" | null) => void;
+  /** The kind the screen keeps alone, or null for both. */
+  kind: Kind | null;
+  onApply: (filters: Filters, kind: Kind | null) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const senders = useCorrespondents("from", props.open);
   const recipients = useCorrespondents("to", props.open);
   const [draft, setDraft] = useState(props.filters);
   const [range, setRange] = useState<Range>(() => rangeOf(props.filters, props.now));
-  const [narrow, setNarrow] = useState<ListShow | null>(props.show ?? null);
-  const [kind, setKind] = useState(props.kind ?? null);
+  const [kind, setKind] = useState(props.kind);
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -337,8 +309,7 @@ export function FilterSheet(props: {
     if (props.open) {
       setDraft(props.filters);
       setRange(rangeOf(props.filters, props.now));
-      setNarrow(props.show ?? null);
-      setKind(props.kind ?? null);
+      setKind(props.kind);
     }
   }
   const pick = (next: Range) => {
@@ -349,9 +320,7 @@ export function FilterSheet(props: {
   };
   const text = (key: "from" | "to") => (value: string) =>
     setDraft((current) => ({ ...current, [key]: value.trim() === "" ? null : value }));
-  const list = props.show !== undefined;
-  // "Not notified", "To do" and SMS narrow the list with no filter of the search's.
-  const others = list && (narrow !== null || kind === "sms");
+  const sms = kind === "sms";
   return (
     <dialog
       ref={dialog}
@@ -367,7 +336,7 @@ export function FilterSheet(props: {
             event.preventDefault();
             // Shut first, so that the focus goes back to what opened the sheet.
             dialog.current?.close();
-            props.onApply(others ? NO_FILTERS : draft, list ? narrow : null, list ? kind : null);
+            props.onApply(sms ? smsFilters(draft) : draft, kind);
           }}
           className="flex flex-col"
         >
@@ -384,51 +353,23 @@ export function FilterSheet(props: {
             </button>
           </div>
           <div className="flex flex-col gap-4 px-5 pt-4 pb-5">
-            {list ? (
-              <Section title="Type">
-                <Option on={kind === null} label="Mail and SMS" onClick={() => setKind(null)} />
-                <Option
-                  on={kind === "mail"}
-                  icon={MailIcon}
-                  label="Mail"
-                  onClick={() => setKind("mail")}
-                />
-                <Option
-                  on={kind === "sms"}
-                  icon={MessageSquareText}
-                  label="SMS"
-                  onClick={() => setKind("sms")}
-                />
-              </Section>
-            ) : null}
-            {list ? (
-              <Section title="Show">
-                <Option on={narrow === null} label="Any" onClick={() => setNarrow(null)} />
-                <Option
-                  on={narrow === "not-notified"}
-                  icon={BellOff}
-                  label="Not notified"
-                  onClick={() => setNarrow("not-notified")}
-                />
-                <Option
-                  on={narrow === "todo"}
-                  icon={ListTodo}
-                  label="To do"
-                  onClick={() => setNarrow("todo")}
-                />
-              </Section>
-            ) : null}
-            {others ? (
-              <p className="text-sm text-muted">
-                {narrow === "not-notified" ? (
-                  <>&ldquo;Not notified&rdquo;</>
-                ) : narrow === "todo" ? (
-                  <>&ldquo;To do&rdquo;</>
-                ) : (
-                  "SMS alone"
-                )}{" "}
-                lists the newest and goes with no other filter.
-              </p>
+            <Section title="Type">
+              <Option on={kind === null} label="Mail and SMS" onClick={() => setKind(null)} />
+              <Option
+                on={kind === "mail"}
+                icon={MailIcon}
+                label="Mail"
+                onClick={() => setKind("mail")}
+              />
+              <Option
+                on={kind === "sms"}
+                icon={MessageSquareText}
+                label="SMS"
+                onClick={() => setKind("sms")}
+              />
+            </Section>
+            {sms ? (
+              <p className="text-sm text-muted">SMS are narrowed by Status, Outcome and Spam.</p>
             ) : (
               <>
                 <SuggestInput
@@ -507,66 +448,61 @@ export function FilterSheet(props: {
                     }
                   />
                 </Section>
-                {/* Only on the search, as the list narrows to "To do" itself; live mail only
-                    (docs/mail-state.md#searching-by-state). */}
-                {list ? null : (
-                  <Section title="Status">
-                    <Option
-                      on={draft.state === null}
-                      label="Any"
-                      onClick={() => setDraft((current) => ({ ...current, state: null }))}
-                    />
-                    {(Object.keys(STATE_FILTER_WORDS) as MailStateFilter[]).map((state) => (
-                      <Option
-                        key={state}
-                        on={draft.state === state}
-                        label={STATE_FILTER_WORDS[state]}
-                        onClick={() => setDraft((current) => ({ ...current, state }))}
-                      />
-                    ))}
-                  </Section>
-                )}
-                {/* The routing result the outcome line shows; live mail only. */}
-                {list ? null : (
-                  <Section title="Outcome">
-                    <Option
-                      on={draft.outcome === null}
-                      label="Any"
-                      onClick={() => setDraft((current) => ({ ...current, outcome: null }))}
-                    />
-                    {(Object.keys(OUTCOME_FILTER_WORDS) as OutcomeFilter[]).map((outcome) => (
-                      <Option
-                        key={outcome}
-                        on={draft.outcome === outcome}
-                        label={OUTCOME_FILTER_WORDS[outcome]}
-                        onClick={() => setDraft((current) => ({ ...current, outcome }))}
-                      />
-                    ))}
-                  </Section>
-                )}
-                {/* The spam flag (ADR 0021): Spam is live mail only; Not spam is every other
-                    mail, imported and sent mail included. */}
-                {list ? null : (
-                  <Section title="Spam">
-                    <Option
-                      on={draft.spam === null}
-                      label="Any"
-                      onClick={() => setDraft((current) => ({ ...current, spam: null }))}
-                    />
-                    <Option
-                      on={draft.spam === true}
-                      label={SPAM_FILTER_WORDS.spam}
-                      onClick={() => setDraft((current) => ({ ...current, spam: true }))}
-                    />
-                    <Option
-                      on={draft.spam === false}
-                      label={SPAM_FILTER_WORDS["not-spam"]}
-                      onClick={() => setDraft((current) => ({ ...current, spam: false }))}
-                    />
-                  </Section>
-                )}
               </>
             )}
+            {/* Live mail and SMS only (docs/mail-state.md#searching-by-state). */}
+            <Section title="Status">
+              <Option
+                on={draft.state === null}
+                label="Any"
+                onClick={() => setDraft((current) => ({ ...current, state: null }))}
+              />
+              {(Object.keys(STATE_FILTER_WORDS) as MailStateFilter[]).map((state) => (
+                <Option
+                  key={state}
+                  on={draft.state === state}
+                  label={STATE_FILTER_WORDS[state]}
+                  onClick={() => setDraft((current) => ({ ...current, state }))}
+                />
+              ))}
+            </Section>
+            {/* The routing result the outcome line shows; live mail and SMS only. */}
+            <Section title="Outcome">
+              <Option
+                on={draft.outcome === null}
+                label="Any"
+                onClick={() => setDraft((current) => ({ ...current, outcome: null }))}
+              />
+              {(Object.keys(OUTCOME_FILTER_WORDS) as OutcomeFilter[]).map((outcome) => (
+                <Option
+                  key={outcome}
+                  on={draft.outcome === outcome}
+                  label={OUTCOME_FILTER_WORDS[outcome]}
+                  onClick={() => setDraft((current) => ({ ...current, outcome }))}
+                />
+              ))}
+            </Section>
+            {/* The spam flag (ADR 0021): Spam is live mail and SMS; Not spam is every
+                    other mail, imported and sent mail included, and no SMS. */}
+            <Section title="Spam">
+              <Option
+                on={draft.spam === null}
+                label="Any"
+                onClick={() => setDraft((current) => ({ ...current, spam: null }))}
+              />
+              <Option
+                on={draft.spam === true}
+                label={SPAM_FILTER_WORDS.spam}
+                onClick={() => setDraft((current) => ({ ...current, spam: true }))}
+              />
+              {sms ? null : (
+                <Option
+                  on={draft.spam === false}
+                  label={SPAM_FILTER_WORDS["not-spam"]}
+                  onClick={() => setDraft((current) => ({ ...current, spam: false }))}
+                />
+              )}
+            </Section>
           </div>
           <div className="flex gap-3 border-t border-line px-5 pt-3 pb-5">
             <button
@@ -574,7 +510,6 @@ export function FilterSheet(props: {
               onClick={() => {
                 setDraft(NO_FILTERS);
                 setRange("any");
-                setNarrow(null);
                 setKind(null);
               }}
               className="min-h-12 rounded-xl border border-line px-5 font-semibold hover:bg-hover"

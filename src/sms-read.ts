@@ -6,7 +6,6 @@ import {
   listStateSql,
   type ListPosition,
   MailReadError,
-  NOT_NOTIFIED_SQL,
   ROUTING_COLUMNS,
   ROUTING_JOINS,
   type RoutingRecord,
@@ -234,10 +233,8 @@ export async function listSmsRows(
     before?: ListPosition | null;
     /** Rows newer than this place instead, read upwards; returned newest first. */
     after?: ListPosition | null;
-    /** Only SMS that nobody was notified of and that no owner plugin took. */
-    notNotified?: boolean;
-    /** Only SMS still to do (ADR 0017). */
-    todo?: boolean;
+    /** Only SMS these clauses select (`listFilterSql`); they bind nothing. */
+    where?: string[];
     id?: string;
   },
 ) {
@@ -272,8 +269,7 @@ export async function listSmsRows(
       where.push("s.received_at >= ? AND (s.received_at > ? OR s.sms_id > ?)");
       values.push(after.time, after.time, after.id);
     }
-  if (args.notNotified) where.push(NOT_NOTIFIED_SQL);
-  if (args.todo) where.push(itemStateSql("s", "todo"));
+  where.push(...(args.where ?? []));
   const order = after ? "ASC" : "DESC";
   const { results } = await db(env)
     .prepare(
