@@ -1100,6 +1100,8 @@ async function visit(size, colorScheme) {
       "done · rule set 1<time>",
       "Envelope from",
       "bounce@codehost.exampleThe address the sending server gave for replies about delivery",
+      "Envelope to",
+      "codehost@example.invalidThe address fumi received it at, whatever its To says",
       "Sent by",
       "192.0.2.1called itself mail.codehost.exampleThe server that handed the mail to Cloudflare",
       "DKIM",
