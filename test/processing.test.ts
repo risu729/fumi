@@ -406,6 +406,10 @@ describe("mail processing Workflows in workerd", () => {
     expect(await instance.waitForStepResult({ name: "plan-remote-images-v1" })).toMatchObject({
       keys: [],
     });
+    // Links are selected only moments after receipt (ADR 0023): nothing to download.
+    expect(await instance.waitForStepResult({ name: "select-links-v1" })).toMatchObject({
+      indexes: [],
+    });
     // Attachment conversion and the managed corpus run at receipt (ADR 0022) and do
     // nothing without their private opt-ins.
     expect(await instance.waitForStepResult({ name: "convert-attachments-v1" })).toMatchObject({

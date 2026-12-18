@@ -16,6 +16,7 @@ import { indexContentSearchSource } from "./content-search.ts";
 import { convertMailAttachments } from "./attachment-conversion.ts";
 import { resolveAttachmentPasswords } from "./attachment-passwords.ts";
 import { indexManagedMail } from "./managed-mail-corpus.ts";
+import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
 import { MAIL_PUSH, pushMail } from "./mail-push.ts";
@@ -50,6 +51,18 @@ const conversionRetry: WorkflowStepConfig = {
 const corpusRetry: WorkflowStepConfig = {
   retries: { limit: 2, delay: "10 seconds", backoff: "exponential" },
   timeout: "2 minutes",
+};
+// Link selection (ADR 0023): one model call of at most 20 s; a recorded answer is never
+// asked again, so a retry costs a call only when nothing was recorded.
+const linkSelectRetry: WorkflowStepConfig = {
+  retries: { limit: 2, delay: "10 seconds", backoff: "exponential" },
+  timeout: "1 minute",
+};
+// One link's download: a fetch of up to 60 s and a 25 MiB write. A retry refetches only
+// once the failed attempt's claim is 90 s old; before that it waits and tries again.
+const linkDownloadRetry: WorkflowStepConfig = {
+  retries: { limit: 2, delay: "1 minute", backoff: "constant" },
+  timeout: "3 minutes",
 };
 /** Collections of an OCR item still processing, one minute apart. */
 const OCR_COLLECTIONS = 10;
@@ -344,6 +357,34 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       }
     } catch {
       console.error(JSON.stringify({ event: "mail_remote_images", status: "deferred" }));
+    }
+    // Files the mail links to (ADR 0023): selected by a model once, then each link
+    // downloaded in its own step, after routing has decided whether it is spam and before
+    // conversion. Not repaired by Cron: links are fetched only moments after receipt.
+    try {
+      const links = await step.do("select-links-v1", linkSelectRetry, () =>
+        redacted(() => selectMailLinks(this.env, params.rawKey)),
+      );
+      for (const index of links.indexes) {
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- One link per step, in order.
+          await step.do(`download-link-v1-${index}`, linkDownloadRetry, () =>
+            redacted(() => downloadMailLink(this.env, params.rawKey, index)),
+          );
+        } catch {
+          console.error(JSON.stringify({ event: "mail_link_download", status: "failed" }));
+          try {
+            // oxlint-disable-next-line no-await-in-loop -- Closes this link before the next.
+            await step.do(`abandon-link-v1-${index}`, () =>
+              abandonMailLink(this.env, params.rawKey, index),
+            );
+          } catch {
+            // The row stays open; nothing else depends on it.
+          }
+        }
+      }
+    } catch {
+      console.error(JSON.stringify({ event: "mail_link_selection", status: "deferred" }));
     }
     // The sender's BIMI logo (ADR 0018), after the remote images: nothing above waits on
     // its DNS lookups and fetches. A failure is retried by Cron.

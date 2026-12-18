@@ -252,15 +252,15 @@ Other residual risks:
 `selectLinkDownloads(env, input, runtime)` in `src/link-selection.ts` asks a model
 which extracted candidates download a file. No per-sender allowlist exists (owner,
 2026-11-21 19:55 UTC). The input is the subject, the plain-text body and the
-`extractLinkCandidates` result. Part C will supply them; nothing calls this yet.
+`extractLinkCandidates` result. Part C supplies them at receipt.
 
-The model is the code constant `LINK_SELECTION_MODEL`, provisionally Haiku
-(`claude-haiku-5-5`) until the comparison below picks the fastest adequate model
+The model is the code constant `LINK_SELECTION_MODEL`, Haiku (`claude-haiku-5-5`), the
+fastest adequate model in the [comparison](#result-2026-12-18)
 ([ADR 0023](adr/0023-download-linked-files-at-receipt.md) decision 2). The key is the
 optional `ROUTING_ANTHROPIC_API_KEY` secret that the routing classifier also uses. Calls
 are not counted in routing's `routing_model_budget` and have no cap; part C records each
-one. Selection has its own opt-in in the routing policy (D1 `routing_policies`),
-independent of routing's `enabled`:
+answered call. Selection has its own opt-in in the routing policy (D1
+`routing_policies`), independent of routing's `enabled`:
 
 ```json
 { "linkSelection": { "enabled": true } }
@@ -359,25 +359,104 @@ takes `{"mailIds": ["mail_…"], "models": ["claude-…"]}` (up to 10 live mails
 models), runs the selection on each stored mail with each model, without the policy
 switch, and returns the candidates with their labels and, per model, the chosen indexes
 and the time taken. Nothing is fetched or stored; the answer holds full candidate URLs.
-The comparison of Haiku, Sonnet and Opus on real mail is recorded here once it is run.
+
+#### Result (2026-12-18)
+
+Run from the owner's browser against production on 60 live mails: 40 chosen as likely
+downloads (invoices, receipts, statements, e-tickets, data exports, signing services,
+event slides) or at random, then 20 more found by subject words such as "download",
+"receipt" and 領収書 because the first 40 held too few downloadable links. 54 had
+candidates. Timings are per model call, all three models run in parallel per mail:
+
+| model | median | p90 | max | differs from the expected answer on |
+| --- | --- | --- | --- | --- |
+| `claude-haiku-5-5` | 1.14 s | 1.86 s | 2.33 s | 1 mail (missed a DocuSign "View Completed" page) |
+| `claude-sonnet-5-5` | 1.74 s | 3.29 s | 4.67 s | none |
+| `claude-opus-5-5` | 1.39 s | 2.96 s | 4.78 s | 2 mails (chose a Smooz purchase-detail page and a connpass event page) |
+
+All three chose the same links where a file was linked: the OVH "Access my invoice"
+link, the Stripe "Download receipt" and "Download invoice" links with their dashboard
+and invoice-page variants, and the ChatGPT data export. All three skipped links behind
+a sign-in page (Cloudflare "View invoice", SmartHR payslips, Google Takeout, OpenAI
+privacy report), as the prompt asks. Most "document" mails in the sample attach the
+file or link only to a sign-in page, so positives were few (5 mails). The pages that
+Haiku missed and Opus added are web pages, which the fetcher records as
+`pending_html` without a file. Haiku is the fastest, and its one miss loses no file,
+so `LINK_SELECTION_MODEL` stays `claude-haiku-5-5`.
 
 The selection lowers, but does not remove, the risks under
 [what the code cannot enforce](#what-the-code-cannot-enforce). A public
 link that the hard policy allows is fetched if the model selects it, including a
 link an attacker wrote into the mail and talked the model into choosing.
 
-## Proposed: part C, processing integration
+## Implemented: part C, selection and download at receipt
 
-Steps of the receipt workflow for new live mail (ADR 0023) would
-fetch each selected index once and store the bytes as a derivative of the message,
-with the provenance above. Downloaded files then enter the existing
-[attachment conversion](attachment-conversion.md) and search pipeline. For a
-password-protected ZIP or PDF, password candidates from the same message come
-first, then the existing related-message search and bounded decryption. The
-encrypted original and the verified decrypted file stay separate derivatives.
-`pending_login` and `pending_html` become "download pending" records with the
-stated expiry, for an agent to fetch with a browser. Passwords stay out of logs,
-MCP results and search indexes.
+`src/mail-link-downloads.ts` runs as steps of the receipt workflow
+([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md)), after the
+remote-image step and before attachment conversion:
+
+1. `select-links-v1` handles a mail only when it is a current `mime-v1` extraction of an
+   Email Routing message received at most 30 minutes ago, and routing has decided it
+   is not spam (the same gate as remote images, `src/remote-image-gate.ts`). Otherwise
+   it returns `skipped`, `late` or `held` and records nothing. It extracts candidates
+   from the first 1 MiB of each body part, reads HTML labels, and calls the model once.
+   A failure that may pass (`model_http_error`, `model_timeout`,
+   `model_invalid_or_unavailable`, which includes a network failure,
+   `config_unavailable`, `config_changed`) throws, so the step retries it up to twice,
+   and is not recorded. Any other answer is recorded in `mail_link_selections`, with one
+   `pending` row per selected link in `mail_link_downloads`, and the model is never
+   asked again for that mail. The links are inserted only when this run's selection
+   row is the one stored, so two concurrent runs never merge their answers. The row's
+   `model` and `elapsed_ms` are null for a failure that ended before the call
+   (`invalid_config`, `model_not_configured`, `invalid_input`). `no_candidates`,
+   `selection_disabled` and `selection_not_configured` call no model and are not
+   recorded, so turning selection on still serves a mail inside its window.
+2. `download-link-v1-<index>`, one step per selected link, checks the window and the
+   spam gate again; a mail now outside them closes the link as `failed` with outcome
+   `late`, `held` or `skipped`. It then claims the link (`fetching`, with the claim time
+   in `fetched_at`) and calls `fetchLinkFile` with a 25 MiB cap (conversion's source
+   limit) and 60 seconds for the whole chain. A link another attempt claimed less than
+   90 seconds ago is not fetched: the step throws and retries a minute later, up to
+   twice, and takes over an older claim. So a one-time link is fetched again only when
+   an attempt ended without settling it. A file is stored in R2 at
+   `mail-downloads/<raw key>/<sha256>` with its SHA-256 and declared type; only the
+   attempt holding the claim records the result. When the step fails for good,
+   `abandon-link-v1-<index>` closes the link as `failed` with outcome `step_error`.
+
+Step results carry statuses and indexes only, never URLs.
+
+A `mail_link_downloads` row (migration `0056`) holds the full URL, `final_url` after
+redirects, and one of these states:
+
+| state | meaning |
+| --- | --- |
+| `pending` | selected, not fetched yet |
+| `fetching` | an attempt holds it; `fetched_at` is the claim time |
+| `fetched` | stored; `object_key`, `sha256`, `size`, `mime_type`, `filename` set |
+| `pending_login` | the server asked for authentication |
+| `pending_html` | the link served a web page, for an agent to open with a browser |
+| `blocked` | a redirect hop failed the URL policy (`outcome` says which) |
+| `failed` | `too_large`, `timeout`, `redirect_limit`, `http_<status>` or `network_error` in `outcome`; or never fetched: `late`, `held`, `skipped`, `step_error` |
+
+`filename` is the `Content-Disposition` name (`filename*` first), else the last path
+segment of the final URL, without control characters and at most 255 characters.
+`expires_at` is the expiry the model read in the mail, at most 366 days ahead, or null.
+The selection row keeps the model, the candidate and selected counts and the call's
+elapsed time. It counts answered calls: retried failures are not recorded. Nothing is
+deleted (owner decision 8).
+
+The fetcher reads a body into one buffer sized from `Content-Length` and grown by
+doubling when the length is missing or a compressed body is larger, so a 25 MiB file
+is not held twice while its chunks are joined.
+
+## Proposed: part C, conversion of downloaded files
+
+Fetched files would enter the existing [attachment conversion](attachment-conversion.md)
+and search pipeline as derivatives of the message. For a password-protected ZIP or
+PDF, password candidates from the same message come first, then the existing
+related-message search and bounded decryption. The encrypted original and the
+verified decrypted file stay separate derivatives. Passwords stay out of logs, MCP
+results and search indexes.
 
 ## Proposed: part D, MCP exposure
 

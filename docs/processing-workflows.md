@@ -12,9 +12,13 @@ See [MIME extraction](mime-extraction.md) for limits and rollout, and
 [agent mail](agent-mail.md) for outbound sending and delivery evidence. After routing, a
 live mail received in the last 30 minutes has its remote images fetched into R2
 (`plan-remote-images-v1`, then `fetch-remote-images-v1-<n>` per 8 images; see
-[web client: images fetched at receipt](web-client.md#mail-html)), last of its steps and
-only when routing decided it and did not mark it as spam (ADR 0021 decision 6);
-nothing repairs these steps.
+[web client: images fetched at receipt](web-client.md#mail-html)), only when routing
+decided it and did not mark it as spam (ADR 0021 decision 6). Under the same conditions,
+the links a model selects are downloaded (`select-links-v1`, then
+`download-link-v1-<index>` per link, one after another; see
+[link downloads](link-downloads.md#implemented-part-c-selection-and-download-at-receipt));
+16 slow links can delay the later steps by up to about 16 minutes. Nothing repairs these
+steps.
 
 ## Ownership and identity
 
