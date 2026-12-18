@@ -7,9 +7,10 @@ import {
   type SmimeRuntime,
   SMIME_USER_AGENT,
   checkMailSmime,
+  readSmimeCrl,
   repairMailSmime,
 } from "../src/smime-check.ts";
-import { basicConstraints, parseCertificate } from "../src/bimi-certificate.ts";
+import { basicConstraints, parseCertificate, parseCrl, readCrl } from "../src/bimi-certificate.ts";
 import { SMIME_ROOTS } from "../src/smime-roots.ts";
 import {
   type Authority,
@@ -26,6 +27,13 @@ import {
 } from "./smime-fixtures.ts";
 
 // Synthetic certificates, senders and mail only.
+
+const serialHex = async (party: {
+  certificate: { serialNumber: { valueBlock: { valueHexView: Uint8Array } } };
+}) =>
+  [...party.certificate.serialNumber.valueBlock.valueHexView]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
 
 const noCrl: CrlLookup = async () => ({ temporary: false });
 
@@ -566,6 +574,70 @@ describe("checkMailSmime", () => {
     ).toEqual({ n: 1 });
   });
 
+  it("reads a CRL longer than asn1js reads by default", async () => {
+    const url = "http://crl.example.com/ca.crl";
+    const authority = await createAuthority();
+    const signer = await createSigner(authority, { crl: url });
+    const signature = await sign(bytes(BODY), signer, [
+      signer.certificate,
+      authority.ca.certificate,
+    ]);
+    // 3,000 entries are over 10,000 ASN.1 nodes.
+    const long = await createCrl(
+      authority,
+      [{ party: signer, at: new Date(RECEIVED.getTime() - 1000) }],
+      { others: 3000 },
+    );
+    const rawKey = await insertMail(signedMail(signature), {
+      attachments: [
+        { mimeType: "application/pkcs7-signature", sha256: await sha256Hex(signature) },
+      ],
+    });
+    expect(await checkMailSmime(env, rawKey, runtime(authority, { [url]: long }))).toBe("revoked");
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM smime_crl_entries").first<{
+        n: number;
+      }>(),
+    ).toEqual({ n: 3001 });
+  });
+
+  it("refuses a CRL with an entry extension marked critical", async () => {
+    const url = "http://crl.example.com/ca.crl";
+    const rootUrl = "http://crl.example.com/root.crl";
+    const authority = await createAuthority({ caCrl: rootUrl });
+    const rootCrl = await createCrl(authority, [], { signer: "root" });
+    const signer = await createSigner(authority, { crl: url });
+    const signature = await sign(bytes(BODY), signer, [
+      signer.certificate,
+      authority.ca.certificate,
+    ]);
+    const crl = await createCrl(authority, [
+      { party: await createSigner(authority), at: RECEIVED, reason: 4, critical: true },
+    ]);
+    const rawKey = await insertMail(signedMail(signature), {
+      attachments: [
+        { mimeType: "application/pkcs7-signature", sha256: await sha256Hex(signature) },
+      ],
+    });
+    const files = { [url]: crl, [rootUrl]: rootCrl };
+    expect(await checkMailSmime(env, rawKey, runtime(authority, files))).toBe("signed");
+    expect(await row(rawKey)).toMatchObject({ revocation: "unchecked", revocation_retry: 0 });
+    // The same list without the critical mark counts.
+    await env.MAIL_CATALOG.exec("DELETE FROM smime_crls; DELETE FROM smime_crl_entries;");
+    const plain = await createCrl(authority, [
+      { party: await createSigner(authority), at: RECEIVED, reason: 4 },
+    ]);
+    const second = await insertMail(signedMail(signature), {
+      attachments: [
+        { mimeType: "application/pkcs7-signature", sha256: await sha256Hex(signature) },
+      ],
+    });
+    expect(await checkMailSmime(env, second, runtime(authority, { ...files, [url]: plain }))).toBe(
+      "signed",
+    );
+    expect(await row(second)).toMatchObject({ revocation: "good" });
+  });
+
   it("refuses a signature part the MIME parser saw differently", async () => {
     const authority = await createAuthority();
     const { signature } = await signed(authority);
@@ -580,6 +652,79 @@ describe("checkMailSmime", () => {
     const rawKey = await insertMail("From: a@example.com\r\n\r\nHello\r\n");
     expect(await checkMailSmime(env, rawKey, runtime(authority, {}))).toBe(null);
     expect(await row(rawKey)).toBe(null);
+  });
+});
+
+describe("readSmimeCrl", () => {
+  const url = "http://crl.example.com/ca.crl";
+
+  it("reads each entry's serial, date and reason, and an empty list", async () => {
+    const authority = await createAuthority();
+    const party = await createSigner(authority);
+    const at = new Date("2026-12-01T01:02:03.000Z");
+    const read = await readSmimeCrl(
+      await createCrl(authority, [{ party, at, reason: 1 }]),
+      authority.ca.certificate,
+      NOW,
+      url,
+    );
+    expect(read?.entries).toEqual([[await serialHex(party), "2026-12-01T01:02:03.000Z", 1]]);
+    expect(
+      (await readSmimeCrl(await createCrl(authority), authority.ca.certificate, NOW, url))?.entries,
+    ).toEqual([]);
+  });
+
+  it("refuses a list changed after signing, or with a critical entry, in BIMI too", async () => {
+    const authority = await createAuthority();
+    const party = await createSigner(authority);
+    const crl = await createCrl(authority, [{ party, at: RECEIVED, reason: 4 }]);
+    expect(await readSmimeCrl(crl, authority.ca.certificate, NOW, url)).not.toBeNull();
+    // A digit of a date in the signed part (thisUpdate, nextUpdate or the entry).
+    const at = crl.indexOf(0x5a, crl.length - 200);
+    const changed = crl.slice();
+    changed[at - 1] = changed[at - 1] === 0x30 ? 0x31 : 0x30;
+    expect(await readSmimeCrl(changed, authority.ca.certificate, NOW, url)).toBeNull();
+    expect(await readCrl(changed, authority.ca.certificate, NOW)).toBeNull();
+    const critical = await createCrl(authority, [
+      { party, at: RECEIVED, reason: 4, critical: true },
+    ]);
+    expect(await readSmimeCrl(critical, authority.ca.certificate, NOW, url)).toBeNull();
+    expect(await readCrl(critical, authority.ca.certificate, NOW)).toBeNull();
+    expect(await readCrl(crl, authority.ca.certificate, NOW)).toMatchObject({
+      serials: [await serialHex(party)],
+    });
+  });
+
+  it("refuses an entry with a date that does not exist or a malformed extension", async () => {
+    const authority = await createAuthority();
+    const party = await createSigner(authority);
+    const crl = await createCrl(authority, [
+      { party, at: new Date("2026-12-01T01:02:03.000Z"), reason: 1 },
+    ]);
+    const entries = (der: Uint8Array) => [...parseCrl(der).entries()];
+    expect(entries(crl)).toHaveLength(1);
+    const find = (wanted: number[]) =>
+      crl.findIndex((_, at) => wanted.every((byte, index) => crl[at + index] === byte));
+    // 2026-12-01 → 2026-02-31, which Date.UTC would roll over into March.
+    const date = find([...new TextEncoder().encode("261201010203Z")]);
+    expect(date).toBeGreaterThan(0);
+    const day = crl.slice();
+    day.set(new TextEncoder().encode("0231"), date + 2);
+    expect(() => entries(day)).toThrow("time");
+    // The reason extension's SEQUENCE made a SET.
+    const reason = find([0x06, 0x03, 0x55, 0x1d, 0x15]);
+    expect(crl[reason - 2]).toBe(0x30);
+    const set = crl.slice();
+    set[reason - 2] = 0x31;
+    expect(() => entries(set)).toThrow("entry");
+    // The reason twice, and an empty extension list (RFC 5280: SIZE (1..MAX)).
+    const odd = await Promise.all(
+      [2, 0].map((reasons) => createCrl(authority, [{ party, at: RECEIVED, reason: 1, reasons }])),
+    );
+    for (const list of odd) expect(() => entries(list)).toThrow("entry");
+    expect(
+      await Promise.all(odd.map((list) => readSmimeCrl(list, authority.ca.certificate, NOW, url))),
+    ).toEqual([null, null]);
   });
 });
 

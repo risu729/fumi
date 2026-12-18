@@ -75,16 +75,20 @@ original or a CRL that fails for now gives `check_failed` (below).
   distribution points name, tried in order until one answers. A CRL counts when it is
   signed by the certificate's issuer, which may sign CRLs; it is complete (as for BIMI:
   no delta CRL, no unknown critical extension, an issuing distribution point naming
-  addresses only); its `thisUpdate` is not in the future and its `nextUpdate` is; and an
-  issuing distribution point naming addresses names the one fetched (RFC 5280 6.3.3),
-  since a list fetched over `http` could be another partition of the same CA. A
-  certificate is `revoked` only when its `revocationDate` is at or before receipt; one
-  revoked later for key compromise (reason 1) sets `key_compromise_later`, and the
-  result stays as it is. A certificate already expired at the check (no longer listed by
-  its CA) or without a distribution point makes the revocation `unchecked`, and so does
-  a CRL that cannot be had; only a failure for now (network, timeout, HTTP 5xx, 408 or
-  429) sets `revocation_retry`, and so does a lookup that throws (a catalog error). All
-  checked gives `good`, with the oldest `thisUpdate` read.
+  addresses only); its `thisUpdate` is not in the future and its `nextUpdate` is (read
+  by `parseCrl`: pkijs reads the list without its entries and checks the signature over
+  the bytes as sent, then a DER walker reads each entry's serial, date, reason and
+  critical mark, at most 100,000; asn1js stops at 10,000 nodes, about 1,000 entries, and
+  a whole 16,000-entry list took over 100 MB; an entry with a critical extension refuses
+  the list); and an issuing distribution point naming addresses names the one fetched
+  (RFC 5280 6.3.3), since a list fetched over `http` could be another partition of the
+  same CA. A certificate is `revoked` only when its `revocationDate` is at or before
+  receipt; one revoked later for key compromise (reason 1) sets `key_compromise_later`,
+  and the result stays as it is. A certificate already expired at the check (no longer
+  listed by its CA) or without a distribution point makes the revocation `unchecked`,
+  and so does a CRL that cannot be had; only a failure for now (network, timeout, HTTP
+  5xx, 408 or 429) sets `revocation_retry`, and so does a lookup that throws (a catalog
+  error). All checked gives `good`, with the oldest `thisUpdate` read.
 - **Fetching.** `fetchLinkFile` with `checkBimiUrl` (`http` allowed), at most 5
   redirects each checked, 15 seconds, 4 MiB;
   `User-Agent: fumi-smime/1 (+https://github.com/risu729/fumi)`. A CRL read is kept in
