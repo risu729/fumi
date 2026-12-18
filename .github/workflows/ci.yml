@@ -25,19 +25,19 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install tools
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
       - name: Check repository
         run: mise run ci
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Validate the checked Worker with the shared deploy action
-        uses: risu729/wrangler-deploy-action@c7fc8adbdc5246493dbdecf1983dc88de9aefeae # v4.2.0
+        uses: risu729/wrangler-deploy-action@v4.2.0
         with:
           mode: dry-run
           worker: fumi
@@ -75,7 +75,7 @@ jobs:
       FUMI_ROUTING_RPC_OWNERS: ${{ vars.FUMI_ROUTING_RPC_OWNERS }}
     steps:
       - name: Checkout the checked commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -89,9 +89,9 @@ jobs:
           fi
           echo "::add-mask::${FUMI_CATALOG_DATABASE_ID}"
       - name: Install locked tools
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: "false"
       # Install the locked dependencies before any step that holds the token.
       - name: Install locked dependencies
@@ -192,7 +192,7 @@ jobs:
       # the new version live and fails the job.
       - name: Deploy the checked Worker
         if: ${{ steps.current.outputs.release == 'true' }}
-        uses: risu729/wrangler-deploy-action@c7fc8adbdc5246493dbdecf1983dc88de9aefeae # v4.2.0
+        uses: risu729/wrangler-deploy-action@v4.2.0
         with:
           mode: production
           worker: fumi
@@ -223,4 +223,4 @@ jobs:
     permissions:
       actions: read # Read this run's jobs for the timeline.
     steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
+      - uses: Kesin11/actions-timeline@v4.0.0

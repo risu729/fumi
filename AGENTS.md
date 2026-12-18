@@ -112,7 +112,8 @@ document never overrides a rule here.
 - A migration must work with the Worker version that is already running,
   because the deploy job applies it before the new version goes live. Never
   edit or revert an applied migration; add a new one.
-- Keep tasks in mise rather than package.json scripts. Keep CI actions SHA-pinned.
+- Keep tasks in mise rather than package.json scripts. Reference CI actions by release
+  tag and lock them in `.github/workflows/actions.lock`.
 - Use the locked cf CLI and native cloudflare.config.ts configuration.
 - Use synthetic fixtures. Never commit messages, attachments, passwords, recipient
   addresses, webhook endpoints, account identifiers, tokens, or private rule sets.

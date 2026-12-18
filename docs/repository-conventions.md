@@ -31,7 +31,8 @@ conventions as the owner's other repositories, scaled to one Email Worker.
 - [Kogane CI](https://github.com/risu729/kogane/blob/5342db6a832c3f3a3f6596fcb8386e69e47489d8/.github/workflows/ci.yml)
   and github-notification-cleanup supply the Actions Timeline convention. Local
   checks stay in mise and hk; workflow permissions, credentials and publication
-  stay in GitHub Actions. All action references are pinned to commit SHAs.
+  stay in GitHub Actions. Action references use
+  release tags, and `.github/workflows/actions.lock` records the commit of each.
 
 ## Local tooling and dependencies
 
@@ -45,7 +46,7 @@ Markdown is checked and formatted by rumdl; Python (the Outlook PST tool) is
 checked and formatted by Ruff, targeting Python 3.10 for Ubuntu jammy's
 `python3-pypff`; Pkl configuration is validated and formatted; mise
 configuration is validated. Oxfmt leaves Markdown, YAML, TOML
-and generated lockfiles to their dedicated tools. Existing spelling, hygiene,
+and generated lockfiles to their dedicated tools. Existing hygiene,
 secret scanning and workflow security checks remain enabled. Windows overrides
 only replace POSIX wrappers with equivalent direct tool invocations.
 
