@@ -258,6 +258,16 @@ function runtime(bindings: Record<string, RoutingOfferService>): RoutingDispatch
     gateNotification: async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" }),
   };
 }
+/** Makes the in-place retry waits of dispatchRoutingSource advance the fake clock instead
+ * of sleeping in real time, and records them. */
+function sleeping(run: RoutingDispatchRuntime) {
+  const waits: number[] = [];
+  run.sleep = async (ms) => {
+    waits.push(ms);
+    clock += ms;
+  };
+  return waits;
+}
 async function rows() {
   return (
     await env.MAIL_CATALOG.prepare("SELECT * FROM routing_dispatch_outbox ORDER BY lane").all<{
@@ -4044,14 +4054,6 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
       run,
     );
   }
-  function sleeping(run: RoutingDispatchRuntime) {
-    const waits: number[] = [];
-    run.sleep = async (ms) => {
-      waits.push(ms);
-      clock += ms;
-    };
-    return waits;
-  }
   async function jobRow(rawKey: string) {
     return env.MAIL_CATALOG.prepare(
       "SELECT state,failure_code,extraction_updated_at FROM routing_dispatch_jobs WHERE raw_key=?",
@@ -5302,13 +5304,18 @@ Joe.
     const owner = service("retryable_error"),
       destination = service("handled");
     const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
+    const waits = sleeping(run);
+    const created = clock;
     await dispatchRoutingSource(env, item.rawKey, run);
-    expect(owner.requests).toHaveLength(1);
+    // The owner's quick retries run in place; the next one is not due within four seconds.
+    expect(waits).toEqual([1000, 2000, 4000]);
+    expect(owner.requests).toHaveLength(4);
     expect((await ownerRow())?.state).toBe("retry");
-    clock += 15 * 60_000;
+    // Exactly 15 minutes after the first offer, while the fifth is due.
+    clock = created + 15 * 60_000;
     owner.setOffer("handled");
     await repairRoutingDispatch(env, run);
-    expect(owner.requests).toHaveLength(1);
+    expect(owner.requests).toHaveLength(4);
     const row = await ownerRow();
     expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
     expect(row!.payload_json).not.toContain("123456");
@@ -5549,10 +5556,12 @@ Joe.
     const item = await source(59, atClock());
     const owner = service("retryable_error");
     const run = signInRuntime({ owner: owner.binding });
+    sleeping(run);
+    const created = clock;
     await dispatchRoutingSource(env, item.rawKey, run);
     expect((await ownerRow())?.payload_json).toContain("123456");
     await configure({ ...config, enabled: false });
-    clock += 15 * 60_000;
+    clock = created + 15 * 60_000;
     expect(await repairRoutingDispatch(env, run)).toMatchObject({ status: "disabled" });
     const row = await ownerRow();
     expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
