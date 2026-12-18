@@ -222,7 +222,9 @@ const TOKEN = /^[!#$%&'*+\-.0-9A-Z^_`a-z{|}~]+$/;
  * part the web client shows.
  */
 export function contentType(raw: string): { type: string; parameters: Map<string, string> } | null {
-  const value = raw.slice(raw.indexOf(":") + 1).replace(/\r\n[ \t]/g, " ");
+  // Unfolded as RFC 5322 and postal-mime do: only the line break goes, the space or tab
+  // stays, so a tab folded into a boundary is refused below rather than read as a space.
+  const value = raw.slice(raw.indexOf(":") + 1).replace(/\r\n(?=[ \t])/g, "");
   if (/[^\t\x20-\x7e]/.test(value)) return null;
   // Split on `;` outside quoted strings, keeping each piece as written.
   const pieces: string[] = [];

@@ -320,11 +320,14 @@ export async function repairMailSmime(
     AND m.attempts<${SMIME_MAX_ATTEMPTS} AND m.checked_at<?))`;
   // Any source: imported mail checked on import, or after the backfill, is retried here.
   const retries = await env.MAIL_CATALOG.prepare(
-    `SELECT raw_key FROM mail_smime
-     WHERE (result='check_failed' OR revocation_retry=1) AND attempts<? AND checked_at<?
-     ORDER BY checked_at LIMIT ?`,
+    `SELECT m.raw_key FROM mail_smime m
+       JOIN archive_sources s ON s.raw_key=m.raw_key AND s.raw_state='present'
+       JOIN mail_extractions e ON e.raw_key=m.raw_key AND e.status='complete'
+     WHERE (m.result='check_failed' OR m.revocation_retry=1) AND m.attempts<? AND m.checked_at<?
+       AND e.attachments_json LIKE ?
+     ORDER BY m.checked_at LIMIT ?`,
   )
-    .bind(SMIME_MAX_ATTEMPTS, now - SMIME_RETRY_MS, SMIME_REPAIR_LIMIT)
+    .bind(SMIME_MAX_ATTEMPTS, now - SMIME_RETRY_MS, SIGNATURE_PART, SMIME_REPAIR_LIMIT)
     .all<{ raw_key: string }>();
   const recent = await env.MAIL_CATALOG.prepare(
     `SELECT s.raw_key FROM smime_settings t CROSS JOIN archive_sources s
@@ -372,6 +375,7 @@ export async function repairMailSmime(
   let backfilled = 0;
   // One pass shares the CRLs it read.
   const lookup = crlLookup(env, runtime);
+  // A failed cleanup waits for the next pass; the checks still run.
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare(
       `DELETE FROM smime_crl_entries WHERE crl_id IN (SELECT id FROM smime_crls WHERE next_update<?)`,
@@ -379,7 +383,7 @@ export async function repairMailSmime(
     env.MAIL_CATALOG.prepare("DELETE FROM smime_crls WHERE next_update<?").bind(
       new Date(now - SMIME_CRL_KEEP_MS).toISOString(),
     ),
-  ]);
+  ]).catch(() => undefined);
   const fresh = [...new Set([...retries.results, ...recent.results].map((row) => row.raw_key))];
   const seen = new Set(fresh);
   const rows = [
@@ -392,6 +396,7 @@ export async function repairMailSmime(
     const result = await checkMailSmime(env, rawKey, runtime, lookup).catch(
       () => "check_failed" as const,
     );
+    if (result === null) continue;
     if (result === "check_failed") failed++;
     else if (index < fresh.length) checked++;
     else backfilled++;

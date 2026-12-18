@@ -294,6 +294,10 @@ describe("checkSmime against the MIME parser", () => {
       comment: mail("BB").replace('boundary="BB"', "boundary=BB (x)"),
       // RFC 2231 continuations of the boundary.
       continuation: mail("b1").replace('boundary="b1"', 'boundary*0="b"; boundary*1="1"'),
+      // RFC 2231 boundary alone: postal-mime decodes it to `b1`.
+      extended: mail("b1").replace('boundary="b1"', 'boundary*="b1"'),
+      // A tab folded into a quoted boundary: postal-mime keeps the tab, `b\t1`.
+      foldedTab: mail("b 1").replace('boundary="b 1"', 'boundary="b\r\n\t1"'),
       quotedThenToken: mail("b1").replace('boundary="b1"', 'boundary="b1" x'),
       nonAscii: mail("b1").replace('boundary="b1"', 'boundary="b1"; name="\u00e9"'),
     };

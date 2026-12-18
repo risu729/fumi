@@ -45,7 +45,9 @@ original or a CRL that fails for now gives `check_failed` (below).
   extracts what the web client and `read_email` show) could split elsewhere: a
   `Content-Type` with a non-ASCII character, a comment, a value that is not exactly one
   token or one quoted string, a parameter given twice, or an RFC 2231 form of `boundary`
-  or `protocol`; and a bare CR, which postal-mime drops before a line's LF. A line is a
+  or `protocol`; and a bare CR, which postal-mime drops before a line's LF. A folded
+  header is unfolded by removing only the line break, as postal-mime does, so a tab
+  folded into a boundary is refused rather than read as a space. A line is a
   delimiter when it is `--` and the boundary, optionally `--`, then optional spaces or
   tabs, as postal-mime reads it. A test runs both on the same mail.
 - **Path.** From the signer through the signature's other certificates (in any order,
@@ -112,7 +114,8 @@ MIME extraction saw: exactly one PKCS #7 signature attachment with that SHA-256,
 ## Scheduled pass
 
 `repairMailSmime`, every five minutes after the BIMI pass: up to 5 mails of any source
-whose record is to be checked again, last checked over 10 minutes ago; up to 5 live
+whose record is to be checked again (original present, extraction complete), last
+checked over 10 minutes ago; up to 5 live
 mails received since `smime_settings.started_at` (the time the migration ran), between
 two days and 10 minutes ago, with no record or one to check again; then up to 30 mails
 of any source received before `started_at`, newest first, recorded with `after_receipt`
