@@ -271,15 +271,36 @@ describe("mail push (ADR 0017 item 15)", () => {
     });
     const link = await mail("link");
     await signInLink(link);
+    // Cloudflare authenticated the sender's domain, as routing stored it for these bytes…
+    const authenticated = (rawKey: string, domain: string) =>
+      env.MAIL_CATALOG.prepare(
+        "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES(?,?,?,'pass',0)",
+      )
+        .bind(rawKey, sha256, domain)
+        .run();
+    await authenticated(code, "example.invalid");
+    await authenticated(link, "example.invalid");
+    // …another domain than the From address's…
+    const other = await mail("other-domain", {
+      code: { value: "135790", display: "135790", expiresAt: NOW + 4 * MINUTE },
+      from: "Sender@Elsewhere.invalid",
+    });
+    await authenticated(other, "example.invalid");
+    // …or nothing could be read.
+    const unread = await mail("unread", {
+      code: { value: "246802", display: "246802", expiresAt: NOW + 4 * MINUTE },
+    });
     expect((await push(code)).status).toBe("pushed");
     expect((await push(link)).status).toBe("pushed");
+    expect((await push(other)).status).toBe("pushed");
+    expect((await push(unread)).status).toBe("pushed");
     const sent = await Promise.all(
       fetched.mock.calls.map(async ([, init]) =>
         open(new Uint8Array(await new Response(init!.body).arrayBuffer()), phone),
       ),
     );
     // A tap on a code opens the page with `copy=code`, which copies it; a newer code or
-    // link from the same sender replaces the notification before it.
+    // link from the same authenticated sender replaces the notification before it.
     expect(sent).toEqual([
       {
         title: "sender@example.invalid",
@@ -293,6 +314,19 @@ describe("mail push (ADR 0017 item 15)", () => {
         body: "Sign-in link · app.example.invalid",
         path: "/m/mail_link",
         tag: "from:sender@example.invalid",
+      },
+      // A sender that is not authenticated replaces nothing: its From may be forged.
+      {
+        title: "Sender@Elsewhere.invalid",
+        body: "Code 135790",
+        path: "/m/mail_other-domain?copy=code",
+        copy: "code",
+      },
+      {
+        title: "sender@example.invalid",
+        body: "Code 246802",
+        path: "/m/mail_unread?copy=code",
+        copy: "code",
       },
     ]);
     // The URL itself never leaves fumi in a push.
@@ -504,7 +538,6 @@ describe("mail push (ADR 0017 item 15)", () => {
         title: "sender@example.invalid",
         body: "Code 482913",
         path: "/m/mail_muted-code?copy=code",
-        tag: "from:sender@example.invalid",
         copy: "code",
       },
     ]);

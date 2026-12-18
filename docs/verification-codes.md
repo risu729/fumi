@@ -249,10 +249,15 @@ amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 
   opening fumi. Instead a tap on a code's notification, or its "Copy code" button,
   opens the mail page with `copy=code`, which copies the code as it opens
   ([web client: notifications](web-client.md#notifications)).
-- **One per sender.** The `tag` is the From address in lower case: a newer code or link
-  from the same sender replaces the older notification on the device, which is spent or
-  about to expire, and alerts again (2026-12-18, after three codes from one sender
-  stacked up on the owner's phone). A rule's push of a subject has no tag.
+- **One per sender.** The `tag` is the From address in lower case (at most 254
+  characters): a newer code or link from the same sender replaces the older notification
+  on the device, which is spent or about to expire, and alerts again (2026-12-18, after
+  three codes from one sender stacked up on the owner's phone). Only when Cloudflare's
+  verdict at receipt authenticates the From domain (`authDomain`, read as routing reads
+  it): an unauthenticated From may be forged, and would otherwise take a genuine code's
+  notification away. Without that, without a From address, and for a rule's push of a
+  subject, there is no tag and notifications stack. Two valid codes from one
+  authenticated sender (two accounts) show as the newer one only.
 - **Devices.** Every principal with a subscription whose grant in `MAIL_GRANTS` still
   includes `mail:read`; others get nothing. Without `WEB_PUSH_VAPID` nothing is sent and
   the row records 0 devices.
