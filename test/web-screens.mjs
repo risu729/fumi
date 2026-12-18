@@ -1119,7 +1119,7 @@ async function visit(size, colorScheme) {
   assert.equal(infoFacts.at(-2), "S/MIME", name);
   assert.match(
     infoFacts.at(-1),
-    /^Body signed by Example Code Host, Inc\., USsender@example\.invalidOrganization validatedIssued by Synthetic S\/MIME CA · Synthetic Email RootValid .+ to .+Not revoked \(its CRLs checked\)Checked .+, on arrivalSubject, From and Date are not covered by the signature\.$/,
+    /^Body signed by Example Code Host, Inc\., USsender@example\.invalidOrganization validatedIssued by Synthetic S\/MIME CA · Synthetic Email RootValid .+ to .+Not revoked \(its CRLs checked\)Checked .+, on arrivalSubject, From, To and Date are not covered by the signature\.$/,
     name,
   );
   assert.equal(

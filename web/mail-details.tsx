@@ -529,8 +529,8 @@ function Bimi({ bimi, at }: { bimi: MailBimi; at: { now: number; timeZone: strin
 /** Why the body's signature does not count, as one line. */
 const SMIME_FAILURES: Record<string, string> = {
   address_mismatch: "The certificate is for another address than the From address.",
-  revoked: "Its issuer revoked the certificate before the mail arrived.",
-  expired: "The certificate was not valid when the mail arrived.",
+  revoked: "A certificate of the signature was revoked before the mail arrived.",
+  expired: "A certificate of the signature was not valid when the mail arrived.",
   untrusted: "The certificate does not lead to a root trusted for email.",
   weak_algorithm: "The signature uses an algorithm too weak to trust (SHA-1, MD5 or a small key).",
   bad_signature: "The signature does not verify with the certificate's key.",
@@ -550,7 +550,7 @@ const VALIDATION: Record<string, string> = {
  * The body's S/MIME signature as fumi checked it (ADR 0024 decision 5): who signed the
  * body, from the signer certificate, its issuer, validity and revocation, then the
  * sender's signing time and the check. A failure is one line with its reason, with the
- * signer only when the certificate itself passed (`address_mismatch`).
+ * rest only when the certificate itself passed (`address_mismatch`).
  */
 function Smime({ smime, at }: { smime: MailSmime; at: { now: number; timeZone: string } }) {
   const note = "block text-[13px] text-muted";
@@ -558,13 +558,11 @@ function Smime({ smime, at }: { smime: MailSmime; at: { now: number; timeZone: s
   const time = (iso: string | null) =>
     iso ? (receivedTime(iso, at.now, at.timeZone)?.full ?? iso) : null;
   const checked = time(smime.checkedAt);
+  // The organization the CA validated, else the address: a common name may be unvalidated.
   const name = signer
-    ? [
-        signer.organization ?? signer.commonName,
-        signer.organization && signer.country ? signer.country : null,
-      ]
-        .filter(Boolean)
-        .join(", ")
+    ? signer.organization
+      ? [signer.organization, signer.country].filter(Boolean).join(", ")
+      : (signer.emails[0] ?? null)
     : null;
   return (
     <Row icon={Signature} word="S/MIME">
@@ -577,7 +575,9 @@ function Smime({ smime, at }: { smime: MailSmime; at: { now: number; timeZone: s
       )}
       {signer ? (
         <span className="mt-2 block">
-          {smime.result !== "signed" && name ? <span className="block">{name}</span> : null}
+          {smime.result !== "signed" && signer.organization ? (
+            <span className="block">{name}</span>
+          ) : null}
           {signer.emails.length > 0 ? (
             <span className={note}>{signer.emails.join(", ")}</span>
           ) : null}
@@ -594,9 +594,7 @@ function Smime({ smime, at }: { smime: MailSmime; at: { now: number; timeZone: s
             <span className={note}>
               {smime.revocation === "good"
                 ? "Not revoked (its CRLs checked)"
-                : smime.revocation === "revoked"
-                  ? "Revoked"
-                  : "Revocation not checked: a CRL could not be read, or the certificate has expired"}
+                : "Revocation not checked: a CRL could not be read, or the certificate has expired"}
             </span>
           ) : null}
           {smime.keyCompromiseLater ? (
@@ -606,17 +604,19 @@ function Smime({ smime, at }: { smime: MailSmime; at: { now: number; timeZone: s
           ) : null}
         </span>
       ) : null}
-      {smime.signedAt ? (
+      {signer && smime.signedAt ? (
         <span className={`${note} mt-2`}>{`Signed ${time(smime.signedAt)} (sender's clock)`}</span>
       ) : null}
-      {checked ? (
+      {signer && checked ? (
         <span className={note}>
           {smime.afterReceipt
             ? `Checked ${checked}, after the mail arrived`
             : `Checked ${checked}, on arrival`}
         </span>
       ) : null}
-      <span className={note}>Subject, From and Date are not covered by the signature.</span>
+      {signer ? (
+        <span className={note}>Subject, From, To and Date are not covered by the signature.</span>
+      ) : null}
     </Row>
   );
 }

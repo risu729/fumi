@@ -60,8 +60,9 @@ interface SmimeRow {
 /**
  * The S/MIME record of one mail as it was checked, live or imported; null when it has
  * none (no signature part, not a top-level `multipart/signed`, not checked yet, or a
- * check still failing for now, which says nothing). The signer's facts only when the path
- * to a trusted root passed: a certificate that failed shows none of its words.
+ * check still failing for now, which says nothing). The signer's facts, the signing time
+ * and the revocation only when the path to a trusted root passed: a signature that failed
+ * shows none of its words.
  */
 export async function readMailSmime(db: D1Database, rawKey: string): Promise<MailSmime | null> {
   const row = await db
@@ -90,10 +91,10 @@ export async function readMailSmime(db: D1Database, rawKey: string): Promise<Mai
       notBefore: signer.notBefore,
       notAfter: signer.notAfter,
     },
-    signedAt: row.signed_at,
+    signedAt: signer ? row.signed_at : null,
     revocation: signer ? row.revocation : null,
     revocationCheckedAt: signer ? row.revocation_checked_at : null,
-    keyCompromiseLater: row.key_compromise_later === 1,
+    keyCompromiseLater: signer !== null && row.key_compromise_later === 1,
     checkedAt: new Date(row.checked_at).toISOString(),
     afterReceipt: row.after_receipt === 1,
   };

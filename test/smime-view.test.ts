@@ -115,15 +115,27 @@ describe("S/MIME view", () => {
 
   it("shows no signer facts when the certificate itself did not pass", async () => {
     await insertSmime("ingest/untrusted/raw.eml", "untrusted");
-    expect(await readMailSmime(env.MAIL_CATALOG, "ingest/untrusted/raw.eml")).toMatchObject({
+    // Words of a signature that failed are not shown, the signing time included.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_smime SET key_compromise_later=1, revocation='good' WHERE raw_key=?",
+    )
+      .bind("ingest/untrusted/raw.eml")
+      .run();
+    const untrusted = await readMailSmime(env.MAIL_CATALOG, "ingest/untrusted/raw.eml");
+    expect(untrusted).toMatchObject({
       result: "untrusted",
       signer: null,
+      signedAt: null,
       revocation: null,
+      revocationCheckedAt: null,
+      keyCompromiseLater: false,
     });
+    expect(smimeForMcp(untrusted)).toMatchObject({ signer: null, signed_at: null });
     await insertSmime("ingest/mismatch/raw.eml", "address_mismatch");
     expect(await readMailSmime(env.MAIL_CATALOG, "ingest/mismatch/raw.eml")).toMatchObject({
       result: "address_mismatch",
       signer: { organization: "Example Bank Ltd." },
+      signedAt: "2026-12-11T02:59:00.000Z",
     });
   });
 
@@ -143,21 +155,54 @@ describe("S/MIME view", () => {
       sourceKind: "gmail",
       attachments: [parts[1]],
     });
+    // A signature part other than the one checked (another hash) stays.
+    await insertMail(env.MAIL_CATALOG, "synthetic-other", {
+      rawKey: "ingest/other/raw.eml",
+      receivedAt: "2026-12-11T01:00:00.000Z",
+      attachments: [parts[0]!, { ...parts[1]!, sha256: "8".repeat(64) }],
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-untrusted", {
+      rawKey: "ingest/untrusted/raw.eml",
+      receivedAt: "2026-12-11T00:30:00.000Z",
+      attachments: parts,
+    });
     await insertSmime("ingest/signed/raw.eml", "signed");
     // A malformed mail keeps every part: it may not be what it claims.
     await insertSmime("ingest/malformed/raw.eml", "bad_structure");
     await insertSmime("gmail/imported/raw.eml", "signed", 1);
+    await insertSmime("ingest/other/raw.eml", "signed");
+    // A signature that did not check is still the part fumi read as the signature.
+    await insertSmime("ingest/untrusted/raw.eml", "untrusted");
 
     const list = await mail().list(null);
     if (list.status !== "ready") throw new Error(list.status);
     expect(
-      list.rows
-        .filter((row) => row.id !== "mail_synthetic-imported")
-        .map((row) => [row.id, row.files]),
-    ).toEqual([
-      ["mail_synthetic-signed", 1],
-      ["mail_synthetic-malformed", 2],
-    ]);
+      Object.fromEntries(
+        list.rows
+          .filter((row) => row.id !== "mail_synthetic-imported")
+          .map((row) => [row.id, row.files]),
+      ),
+    ).toEqual({
+      "mail_synthetic-signed": 1,
+      "mail_synthetic-malformed": 2,
+      "mail_synthetic-other": 2,
+      "mail_synthetic-untrusted": 1,
+    });
+    expect(
+      (
+        (await readMail(env, reader, "mail_synthetic-other", "full")) as {
+          attachments: unknown[];
+        }
+      ).attachments,
+    ).toHaveLength(2);
+    expect(
+      (
+        (await readMail(env, reader, "mail_synthetic-untrusted", "full")) as {
+          attachments: unknown[];
+          smime: unknown;
+        }
+      ).attachments,
+    ).toHaveLength(1);
     const page = await mail().read("mail_synthetic-signed");
     expect(page).toMatchObject({
       mail: { attachments: [expect.objectContaining({ name: "statement.pdf" })] },
