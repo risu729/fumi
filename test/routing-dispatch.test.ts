@@ -5305,12 +5305,14 @@ Joe.
       destination = service("handled");
     const run = signInRuntime({ owner: owner.binding, "active-a": destination.binding });
     const waits = sleeping(run);
+    const created = clock;
     await dispatchRoutingSource(env, item.rawKey, run);
     // The owner's quick retries run in place; the next one is not due within four seconds.
     expect(waits).toEqual([1000, 2000, 4000]);
     expect(owner.requests).toHaveLength(4);
     expect((await ownerRow())?.state).toBe("retry");
-    clock += 15 * 60_000;
+    // Exactly 15 minutes after the first offer, while the fifth is due.
+    clock = created + 15 * 60_000;
     owner.setOffer("handled");
     await repairRoutingDispatch(env, run);
     expect(owner.requests).toHaveLength(4);
@@ -5555,10 +5557,11 @@ Joe.
     const owner = service("retryable_error");
     const run = signInRuntime({ owner: owner.binding });
     sleeping(run);
+    const created = clock;
     await dispatchRoutingSource(env, item.rawKey, run);
     expect((await ownerRow())?.payload_json).toContain("123456");
     await configure({ ...config, enabled: false });
-    clock += 15 * 60_000;
+    clock = created + 15 * 60_000;
     expect(await repairRoutingDispatch(env, run)).toMatchObject({ status: "disabled" });
     const row = await ownerRow();
     expect(row).toMatchObject({ state: "dead", failure_code: "sign_in_expired" });
