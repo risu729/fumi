@@ -14,9 +14,16 @@ import Mail from "lucide-react/icons/mail";
 import Reply from "lucide-react/icons/reply";
 import Server from "lucide-react/icons/server";
 import ShieldCheck from "lucide-react/icons/shield-check";
+import Signature from "lucide-react/icons/signature";
 import X from "lucide-react/icons/x";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { MailAuth, MailBimi, MailDetailsResult, MailSender } from "../src/web-context.ts";
+import type {
+  MailAuth,
+  MailBimi,
+  MailDetailsResult,
+  MailSender,
+  MailSmime,
+} from "../src/web-context.ts";
 import { HandlingRows, ROWS, Row } from "./mail-handling.tsx";
 import { getMailDetails } from "./mail.ts";
 import { SenderLogo } from "./sender-logo.tsx";
@@ -294,6 +301,12 @@ function Sender({
           <Bimi bimi={sender.bimi} at={at} />
         </dl>
       ) : null}
+      {sender.smime ? (
+        // fumi's own check of the body's signature, live or imported mail alike.
+        <dl className={`${ROWS} mt-4`}>
+          <Smime smime={sender.smime} at={at} />
+        </dl>
+      ) : null}
     </>
   );
 }
@@ -509,6 +522,101 @@ function Bimi({ bimi, at }: { bimi: MailBimi; at: { now: number; timeZone: strin
             : `Checked ${checked.full}, on arrival`}
         </span>
       ) : null}
+    </Row>
+  );
+}
+
+/** Why the body's signature does not count, as one line. */
+const SMIME_FAILURES: Record<string, string> = {
+  address_mismatch: "The certificate is for another address than the From address.",
+  revoked: "Its issuer revoked the certificate before the mail arrived.",
+  expired: "The certificate was not valid when the mail arrived.",
+  untrusted: "The certificate does not lead to a root trusted for email.",
+  weak_algorithm: "The signature uses an algorithm too weak to trust (SHA-1, MD5 or a small key).",
+  bad_signature: "The signature does not verify with the certificate's key.",
+  content_changed: "The body was changed after it was signed.",
+  bad_structure: "The signed mail is malformed, so fumi did not read its signature.",
+};
+
+/** The validation type of the S/MIME Baseline Requirements, as words. */
+const VALIDATION: Record<string, string> = {
+  mailbox: "Mailbox validated",
+  organization: "Organization validated",
+  sponsor: "Sponsor validated",
+  individual: "Individual validated",
+};
+
+/**
+ * The body's S/MIME signature as fumi checked it (ADR 0024 decision 5): who signed the
+ * body, from the signer certificate, its issuer, validity and revocation, then the
+ * sender's signing time and the check. A failure is one line with its reason, with the
+ * signer only when the certificate itself passed (`address_mismatch`).
+ */
+function Smime({ smime, at }: { smime: MailSmime; at: { now: number; timeZone: string } }) {
+  const note = "block text-[13px] text-muted";
+  const signer = smime.signer;
+  const time = (iso: string | null) =>
+    iso ? (receivedTime(iso, at.now, at.timeZone)?.full ?? iso) : null;
+  const checked = time(smime.checkedAt);
+  const name = signer
+    ? [
+        signer.organization ?? signer.commonName,
+        signer.organization && signer.country ? signer.country : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+    : null;
+  return (
+    <Row icon={Signature} word="S/MIME">
+      {smime.result === "signed" ? (
+        <span className="block font-medium">{`Body signed by ${name || "an unnamed signer"}`}</span>
+      ) : (
+        <span className="block text-muted">
+          {SMIME_FAILURES[smime.result] ?? "The signature did not check."}
+        </span>
+      )}
+      {signer ? (
+        <span className="mt-2 block">
+          {smime.result !== "signed" && name ? <span className="block">{name}</span> : null}
+          {signer.emails.length > 0 ? (
+            <span className={note}>{signer.emails.join(", ")}</span>
+          ) : null}
+          {signer.validation ? <span className={note}>{VALIDATION[signer.validation]}</span> : null}
+          {signer.issuer || signer.root ? (
+            <span className={note}>
+              {`Issued by ${[signer.issuer, signer.root].filter(Boolean).join(" · ")}`}
+            </span>
+          ) : null}
+          <span className={note}>
+            {`Valid ${time(signer.notBefore)} to ${time(signer.notAfter)}`}
+          </span>
+          {smime.revocation ? (
+            <span className={note}>
+              {smime.revocation === "good"
+                ? "Not revoked (its CRLs checked)"
+                : smime.revocation === "revoked"
+                  ? "Revoked"
+                  : "Revocation not checked: a CRL could not be read, or the certificate has expired"}
+            </span>
+          ) : null}
+          {smime.keyCompromiseLater ? (
+            <span className={note}>
+              Revoked after the mail arrived because its key was compromised
+            </span>
+          ) : null}
+        </span>
+      ) : null}
+      {smime.signedAt ? (
+        <span className={`${note} mt-2`}>{`Signed ${time(smime.signedAt)} (sender's clock)`}</span>
+      ) : null}
+      {checked ? (
+        <span className={note}>
+          {smime.afterReceipt
+            ? `Checked ${checked}, after the mail arrived`
+            : `Checked ${checked}, on arrival`}
+        </span>
+      ) : null}
+      <span className={note}>Subject, From and Date are not covered by the signature.</span>
     </Row>
   );
 }

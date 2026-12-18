@@ -413,6 +413,7 @@ async function mailDetails(
       relayed: sender.relayed,
       auth: auth && { found: auth.found, results: auth.results, server: auth.server },
       bimi: sender.bimi,
+      smime: sender.smime,
     },
     handling,
     now: now(),
