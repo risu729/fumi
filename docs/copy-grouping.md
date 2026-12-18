@@ -30,18 +30,25 @@ matches. Grouping instead compares a few header values that hops keep.
 
 ## Identity index
 
-`repairMailIdentity` runs in every scheduled invocation (every five minutes). It selects
-up to 200 present originals that have no `mail_identity` row of the current
-`identity_version`, newest catalog row first, among sources added since its last clean
-pass, and across the whole catalog at the
+The receipt workflow writes a new live original's row in its `index-identity-v2` step,
+beside routing after MIME extraction, so a new copy is grouped seconds after receipt
+([ADR 0022](adr/0022-process-live-mail-in-the-receipt-workflow.md), 2026-12-18); a
+failed step leaves the original to the repair below, and an original that already has a
+current row is left alone. Imported originals, re-extractions and `catalog-v1` sources
+skip the step; the repair indexes imports in its ordered batches.
+
+`repairMailIdentity` runs as a repair in every scheduled invocation (every five
+minutes). It selects up to 200 present originals that have no `mail_identity` row of the
+current `identity_version`, newest catalog row first, among sources added since its last
+clean pass, and across the whole catalog at the
 [scan cadence](processing-workflows.md#scheduled-scan-cadence) (hourly, and at once
-after an `identity_version` change), so new mail is grouped within one interval and the
-backlog drains behind it. For each one it reads only the first 64 KiB of the original
-(the MIME header budget) with a ranged R2 read and writes one row. Rows are never
-updated; a row of an older `identity_version` is replaced by the backfill, and reads use
-only current rows. A read that throws (an R2 outage) writes nothing for that original,
-which stays pending for a later run without holding back the others; the run reports it
-as `deferred`.
+after an `identity_version` change), so mail the step missed is grouped within one
+interval and the backlog drains behind it. For each one it reads only the first 64 KiB
+of the original (the MIME header budget) with a ranged R2 read and writes one row. Rows
+are never updated; a row of an older `identity_version` is replaced by the backfill, and
+reads use only current rows. A read that throws (an R2 outage) writes nothing for that
+original, which stays pending for a later run without holding back the others; the run
+reports it as `deferred`.
 
 | Column | Value |
 | --- | --- |

@@ -51,10 +51,11 @@ Date: 2026-12-18
    A-4 stay as repairs that retry failed or missed items in bounded batches, like the
    preview, reply-link and content-search repairs today. New main work goes into the
    receipt workflow, not into this pass.
-4. (agent) Step order: conversion after MIME extraction and before content search, so
-   the converted text is indexed in the same run; identity right after the catalog step;
-   the managed corpus after content search. Each new step has its own retry settings and
-   catches its failure, so one failing step does not stop the rest of the run.
+4. (agent) Step order: identity beside routing after MIME extraction, for live mail only
+   (imports keep the repair's ordered batches); conversion after content search, which
+   is indexed again once the conversions settle (OCR items are collected in later
+   steps); the managed corpus after conversion. Each new step has its own retry settings
+   and catches its failure, so one failing step does not stop the rest of the run.
 
 ## Consequences
 

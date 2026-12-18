@@ -18,6 +18,7 @@ import { buildMailPreview } from "./mail-preview.ts";
 import { MAIL_PUSH, pushMail } from "./mail-push.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
+import { IDENTITY_VERSION, indexMailIdentity } from "./mail-identity.ts";
 import { checkMailBimi } from "./bimi.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
@@ -268,7 +269,17 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       .catch(() => {
         console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
       });
-    await Promise.all([routing, preview, signIn]);
+    // The header identity and copy group (ADR 0004), now rather than at the next
+    // scheduled pass (ADR 0022), so the list groups a new copy at once. Beside routing:
+    // neither reads what the other writes. A failure is repaired by Cron.
+    const identity = step
+      .do(`index-${IDENTITY_VERSION}`, previewRetry, () =>
+        redacted(() => indexMailIdentity(this.env, params.rawKey)),
+      )
+      .catch(() => {
+        console.error(JSON.stringify({ event: "mail_identity", status: "deferred" }));
+      });
+    await Promise.all([routing, preview, signIn, identity]);
     // Reply links for the mail page's conversation; a failure is repaired by Cron.
     try {
       await step.do("link-replies-v1", previewRetry, () =>

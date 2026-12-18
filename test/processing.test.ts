@@ -434,6 +434,15 @@ describe("mail processing Workflows in workerd", () => {
         .bind(source.key)
         .first(),
     ).toEqual({ n: 1 });
+    // The header identity and copy group are written at receipt too (ADR 0022).
+    expect(await instance.waitForStepResult({ name: "index-identity-v2" })).toBe("indexed");
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT status,identity_version FROM mail_identity WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first(),
+    ).toEqual({ status: "complete", identity_version: "identity-v2" });
     expect(await instance.getOutput()).toEqual({
       status: "extracted",
       attachmentCount: 0,
