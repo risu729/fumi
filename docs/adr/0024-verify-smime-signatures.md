@@ -107,7 +107,8 @@ Date: 2026-12-18
 4. **Roots** (agent). A generated file lists the roots with Mozilla's Email trust bit
    from CCADB's report of Mozilla's included CAs, with their SHA-256 and S/MIME distrust
    dates; a test checks each SHA-256 against its certificate. A monthly GitHub Actions
-   job regenerates the file and opens a pull request when the store changed.
+   job compares the file with CCADB's current report and opens an issue when the store
+   changed, for an agent to regenerate it in a reviewed pull request.
 5. **Showing it.** "How it arrived" on the mail page gets an S/MIME row in the layout of
    the BIMI certificate facts: "Body signed by" the subject's organization and country
    with the certificate's address, the validation type from the S/MIME Baseline
