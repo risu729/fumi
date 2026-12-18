@@ -1,6 +1,6 @@
-amends "https://raw.githubusercontent.com/risu729/hk-config/v5.0.1/presets.pkl"
+amends "https://raw.githubusercontent.com/risu729/hk-config/v7.0.0/presets.pkl"
 
-import "https://raw.githubusercontent.com/risu729/hk-config/v5.0.1/helpers.pkl"
+import "https://raw.githubusercontent.com/risu729/hk-config/v7.0.0/helpers.pkl"
 
 steps =
   helpers.withNativeOxfmt(
@@ -11,7 +11,6 @@ steps =
       "tombi"
       "rumdl"
       "yaml"
-      "typos"
       "ruff"
       "hygiene"
       "mise"

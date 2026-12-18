@@ -31,7 +31,8 @@ conventions as the owner's other repositories, scaled to one Email Worker.
 - [Kogane CI](https://github.com/risu729/kogane/blob/5342db6a832c3f3a3f6596fcb8386e69e47489d8/.github/workflows/ci.yml)
   and github-notification-cleanup supply the Actions Timeline convention. Local
   checks stay in mise and hk; workflow permissions, credentials and publication
-  stay in GitHub Actions. All action references are pinned to commit SHAs.
+  stay in GitHub Actions. Action references use
+  release tags, and `.github/workflows/actions.lock` records the commit of each.
 
 ## Local tooling and dependencies
 
