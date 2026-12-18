@@ -77,6 +77,20 @@ describe("ephemeral related-mail password hints", () => {
       "second-secret",
     ]);
   });
+  it("looks up a password for a file downloaded from the mail's link", async () => {
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
+    const target = await insert("target", "Password: link-secret");
+    const download = { ...input, attachmentSha256: "c".repeat(64) };
+    // Not an attachment, and not a fetched download yet.
+    expect(await resolveAttachmentPasswords(env, download)).toEqual([]);
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,object_key,sha256,size,filename,created_at) VALUES(?,0,'https://files.example.com/r.zip','fetched','synthetic/download',?,1,'r.zip',0)",
+    )
+      .bind(target.rawKey, download.attachmentSha256)
+      .run();
+    expect(await resolveAttachmentPasswords(env, download)).toEqual(["link-secret"]);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_link_downloads");
+  });
   it("does not cross sender, recipient or account even when references match", async () => {
     await insert("target", "No hint here");
     const references = "<target@example.invalid>";

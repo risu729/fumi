@@ -149,7 +149,14 @@ export async function resolveAttachmentPasswords(
     decoded,
   );
   if (!files.success) return [];
-  const attachment = files.output.find((x) => x.sha256 === input.attachmentSha256);
+  // An attachment of the mail, or a file downloaded from one of its links (ADR 0023).
+  const attachment =
+    files.output.find((x) => x.sha256 === input.attachmentSha256) ??
+    (await env.MAIL_CATALOG.prepare(
+      "SELECT filename FROM mail_link_downloads WHERE raw_key=? AND sha256=? AND state='fetched' LIMIT 1",
+    )
+      .bind(input.rawKey, input.attachmentSha256)
+      .first<{ filename: string | null }>());
   if (!attachment) return [];
   const timestamp = Date.parse(source.received_at ?? "");
   if (!Number.isFinite(timestamp)) return [];

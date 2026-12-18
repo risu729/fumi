@@ -7,6 +7,7 @@ import {
 } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { pairBoundary, truncateCodeUnits } from "./utf16.ts";
+import { conversionPartId, DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import {
   BODY_SEARCH_CHARACTERS,
   chunks,
@@ -40,7 +41,9 @@ interface Conversion {
   failure_code: string | null;
   result_key: string | null;
   result_sha256: string | null;
+  source_key: string;
   source_sha256: string;
+  source_size: number;
   representation: string | null;
   policy_hash: string;
 }
@@ -67,7 +70,7 @@ export async function indexMailContent(
   const attachments = JSON.parse(source.attachments_json) as Part[];
   const conversions = (
     await env.MAIL_CATALOG.prepare(
-      "SELECT part_index,state,failure_code,result_key,result_sha256,source_sha256,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND manifest_key=? ORDER BY part_index",
+      "SELECT part_index,state,failure_code,result_key,result_sha256,source_key,source_sha256,source_size,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND manifest_key=? ORDER BY part_index",
     )
       .bind(source.raw_key, source.manifest_key)
       .all<Conversion>()
@@ -78,49 +81,59 @@ export async function indexMailContent(
   let selected = 0;
   let derivedSelected = 0;
   let derivedCharacters = 0;
+  // A converted attachment or downloaded file (ADR 0023): its text joins the index
+  // within one budget of four derivatives and 64,000 characters.
+  const indexConverted = async (
+    id: string,
+    originalSha256: string,
+    converted: Conversion | undefined,
+  ) => {
+    if (converted?.state === "complete" && converted.result_key && converted.result_sha256) {
+      if (["local_zip_manifest", "local_decrypted_pdf"].includes(converted.representation ?? "")) {
+        omitted.push(`${id}:derivative_available_without_searchable_text`);
+        return;
+      }
+      if (derivedSelected >= 4 || derivedCharacters >= 64000) {
+        omitted.push(`${id}:derivative_search_count_or_character_limit`);
+        return;
+      }
+      const text = await verifiedText(
+        env.MAIL_ARCHIVE,
+        converted.result_key,
+        converted.result_sha256,
+        256 * 1024,
+      );
+      const projected = truncateCodeUnits(text, 64000 - derivedCharacters);
+      entries.push(
+        ...chunks(projected, `converted_${id.replace(/^part_/u, "")}`, converted.result_sha256).map(
+          (chunk) => ({
+            ...chunk,
+            original_sha256: originalSha256,
+            representation: converted.representation ?? "derived_text",
+            source_part: id,
+          }),
+        ),
+      );
+      derivedSelected++;
+      derivedCharacters += projected.length;
+      if (projected.length < text.length) {
+        omitted.push(`${id}:derivative_search_truncated`);
+        // A cut moved back to keep a surrogate pair whole still spends the whole budget.
+        derivedCharacters = 64000;
+      }
+    } else
+      omitted.push(
+        `${id}:${converted?.failure_code ?? converted?.state ?? "conversion_not_enabled_or_pending"}`,
+      );
+  };
   for (const part of attachments) {
     if (part.mimeType !== "text/plain") {
-      const converted = conversions.find(
-        (c) => c.part_index === part.index && c.source_sha256 === part.sha256,
+      // oxlint-disable-next-line no-await-in-loop -- At most four immutable, bounded derivative objects per message.
+      await indexConverted(
+        `part_${part.index}`,
+        part.sha256,
+        conversions.find((c) => c.part_index === part.index && c.source_sha256 === part.sha256),
       );
-      if (converted?.state === "complete" && converted.result_key && converted.result_sha256) {
-        if (
-          ["local_zip_manifest", "local_decrypted_pdf"].includes(converted.representation ?? "")
-        ) {
-          omitted.push(`part_${part.index}:derivative_available_without_searchable_text`);
-          continue;
-        }
-        if (derivedSelected >= 4 || derivedCharacters >= 64000) {
-          omitted.push(`part_${part.index}:derivative_search_count_or_character_limit`);
-          continue;
-        }
-        // oxlint-disable-next-line no-await-in-loop -- At most four immutable, bounded derivative objects per message.
-        const text = await verifiedText(
-          env.MAIL_ARCHIVE,
-          converted.result_key,
-          converted.result_sha256,
-          256 * 1024,
-        );
-        const projected = truncateCodeUnits(text, 64000 - derivedCharacters);
-        entries.push(
-          ...chunks(projected, `converted_${part.index}`, converted.result_sha256).map((chunk) => ({
-            ...chunk,
-            original_sha256: part.sha256,
-            representation: converted.representation ?? "derived_text",
-            source_part: `part_${part.index}`,
-          })),
-        );
-        derivedSelected++;
-        derivedCharacters += projected.length;
-        if (projected.length < text.length) {
-          omitted.push(`part_${part.index}:derivative_search_truncated`);
-          // A cut moved back to keep a surrogate pair whole still spends the whole budget.
-          derivedCharacters = 64000;
-        }
-      } else
-        omitted.push(
-          `part_${part.index}:${converted?.failure_code ?? converted?.state ?? "conversion_not_enabled_or_pending"}`,
-        );
       continue;
     }
     if (part.size > 64 * 1024 || selected >= 8) {
@@ -140,6 +153,41 @@ export async function indexMailContent(
     entries.push(...chunks(truncateCodeUnits(text, 16_000), `part_${part.index}`, part.sha256));
     if (text.length > 16_000) omitted.push(`part_${part.index}:truncated`);
   }
+  for (const download of conversions.filter((c) => c.part_index >= DOWNLOAD_PART_BASE)) {
+    const id = conversionPartId(download.part_index);
+    // A plain-text download is not converted: its own text is read, like a text part.
+    if (download.state === "blocked" && download.failure_code === "native_text_indexed") {
+      if (download.source_size > 64 * 1024 || selected >= 8) {
+        omitted.push(`${id}:size_or_count_limit`);
+        continue;
+      }
+      let text: string;
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- Keep reads sequential and bounded.
+        text = await verifiedText(
+          env.MAIL_ARCHIVE,
+          download.source_key,
+          download.source_sha256,
+          64 * 1024,
+        );
+      } catch (error) {
+        if (!(error instanceof UnsupportedEncoding)) throw error;
+        omitted.push(`${id}:unsupported_encoding`);
+        continue;
+      }
+      selected += 1;
+      entries.push(
+        ...chunks(truncateCodeUnits(text, 16_000), id, download.source_sha256).map((chunk) => ({
+          ...chunk,
+          source_part: id,
+        })),
+      );
+      if (text.length > 16_000) omitted.push(`${id}:truncated`);
+      continue;
+    }
+    // oxlint-disable-next-line no-await-in-loop -- Same bounded budget as attachments.
+    await indexConverted(id, download.source_sha256, download);
+  }
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const attempt = processingFence(expectedInstanceId);
   // Only a current extraction is published: its original is still present and unchanged.
@@ -157,7 +205,7 @@ export async function indexMailContent(
     omitted,
     chunks: entries.length,
     conversions: conversions.map((c) => ({
-      part: `part_${c.part_index}`,
+      part: conversionPartId(c.part_index),
       state: c.state,
       failure_code: c.failure_code,
       representation: c.representation,

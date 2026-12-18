@@ -449,14 +449,23 @@ The fetcher reads a body into one buffer sized from `Content-Length` and grown b
 doubling when the length is missing or a compressed body is larger, so a 25 MiB file
 is not held twice while its chunks are joined.
 
-## Proposed: part C, conversion of downloaded files
+## Implemented: part C, conversion of downloaded files
 
-Fetched files would enter the existing [attachment conversion](attachment-conversion.md)
-and search pipeline as derivatives of the message. For a password-protected ZIP or
-PDF, password candidates from the same message come first, then the existing
-related-message search and bounded decryption. The encrypted original and the
-verified decrypted file stay separate derivatives. Passwords stay out of logs, MCP
-results and search indexes.
+Fetched files enter [attachment conversion](attachment-conversion.md) in the same
+`convert-attachments-v1` step, which runs after the download steps, under the same
+policy and limits. A download is converted as part `1000 + <link index>` and shown as
+`link_<index>`; a generic declared type is replaced by the one its file name's
+extension names. For a password-protected ZIP or PDF, password candidates come from the
+same lookup as for attachments: the mail itself, then related mail. The encrypted
+original and the verified decrypted file stay separate derivatives, and passwords stay
+out of logs, MCP results and search indexes.
+
+Converted text joins the mail's lexical search entry within the same budget as
+attachments (four derivatives, 64,000 characters, attachments first), cited as
+`converted_link_<index>` with `original_file_uri`
+`/api/mail/<id>/attachments/link_<index>` and `file_uri`
+`/api/mail/<id>/conversions/link_<index>/<sha256>`. Those two routes are part D. The
+managed (semantic) corpus, which is off, does not include downloads.
 
 ## Proposed: part D, MCP exposure
 
