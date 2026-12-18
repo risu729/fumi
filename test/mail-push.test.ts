@@ -280,6 +280,13 @@ describe("mail push (ADR 0017 item 15)", () => {
         .run();
     await authenticated(code, "example.invalid");
     await authenticated(link, "example.invalid");
+    // …whatever the case of the address (the tag is in lower case; a direction character
+    // never reaches the notification)…
+    const upper = await mail("upper-case", {
+      code: { value: "112233", display: "112233", expiresAt: NOW + 4 * MINUTE },
+      from: "Sen\u202eder@EXAMPLE.invalid",
+    });
+    await authenticated(upper, "example.invalid");
     // …another domain than the From address's…
     const other = await mail("other-domain", {
       code: { value: "135790", display: "135790", expiresAt: NOW + 4 * MINUTE },
@@ -292,6 +299,7 @@ describe("mail push (ADR 0017 item 15)", () => {
     });
     expect((await push(code)).status).toBe("pushed");
     expect((await push(link)).status).toBe("pushed");
+    expect((await push(upper)).status).toBe("pushed");
     expect((await push(other)).status).toBe("pushed");
     expect((await push(unread)).status).toBe("pushed");
     const sent = await Promise.all(
@@ -314,6 +322,13 @@ describe("mail push (ADR 0017 item 15)", () => {
         body: "Sign-in link · app.example.invalid",
         path: "/m/mail_link",
         tag: "from:sender@example.invalid",
+      },
+      {
+        title: "Sender@EXAMPLE.invalid",
+        body: "Code 112233",
+        path: "/m/mail_upper-case?copy=code",
+        tag: "from:sender@example.invalid",
+        copy: "code",
       },
       // A sender that is not authenticated replaces nothing: its From may be forged.
       {

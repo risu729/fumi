@@ -1406,7 +1406,8 @@ the owner's push-only rule for verification codes and sign-in links
   list shows pushes
   `{"title":"<From address>","body":"Code 482 913","path":"/m/mail_<id>?copy=code","tag":"from:<From address>","copy":"code"}`
   (or `"body":"Sign-in link · <host>"`, without `copy` and `?copy=code`; `tag` is the
-  From address in lower case, only for a sender whose domain Cloudflare authenticated) to the devices of every principal whose grant still includes
+  From address in lower case, only for a sender whose domain Cloudflare
+  authenticated) to the devices of every principal whose grant still includes
   `mail:read`, once, unless an owner handled it or an `ignore` rule decides it
   ([verification codes: push](verification-codes.md#push)). A tap opens the mail page.
 - **Copying a code.** A service worker of a web page has no `navigator.clipboard`
@@ -1416,10 +1417,11 @@ the owner's push-only rule for verification codes and sign-in links
   code once as it opens, unless it has expired, and says "Copied 482913" beside it as
   a click does. Chrome writes the clipboard without a click but only for a focused
   page, so when the page is not focused yet it copies on the window's first `focus`.
-  After the copy it replaces its address with the one without `copy` (the mail is not
-  read again), so a reload or a step back copies nothing. When nothing was copied (the
-  code expired, or the window never got focus) the address keeps `copy=code`, and a
-  reload copies a code that is still valid.
+  After the attempt (copied, or "Not copied" when the browser refused) it replaces its
+  address with the one without `copy` (the mail is not read again), so a reload or a
+  step back copies nothing. When no attempt ran (the code expired, or the window never
+  got focus) the address keeps `copy=code`, and a reload copies a code that is still
+  valid.
 - **Same sender.** The `tag` makes a newer code or link from the same authenticated
   sender replace the older notification and alert again (`renotify`), so spent codes do
   not stack up ([verification codes: push](verification-codes.md#push)).

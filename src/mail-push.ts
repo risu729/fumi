@@ -106,7 +106,7 @@ const HIDDEN =
 
 function clip(value: string, characters: number): string {
   const all = Array.from(value.replace(HIDDEN, ""));
-  return all.length > characters ? `${all.slice(0, characters - 1).join("")}…` : value;
+  return all.length > characters ? `${all.slice(0, characters - 1).join("")}…` : all.join("");
 }
 
 interface Gate {
