@@ -217,11 +217,11 @@ in the repository's Actions secret, not source or logs.
 
 The production deployment in CI runs for every main commit whose checks and CodeQL pass,
 applies pending catalog migrations, and skips a commit that is no longer the main head
-([ADR 0002](adr/0002-continuous-deployment.md)). The SHA-pinned shared deploy action
-validates that exact build, uploads a version, activates it, and verifies the returned
-deployment and active version at 100 percent traffic. It preserves existing secrets and
-then synchronizes the configured Cron, Workflows, queue consumer and `fumi.takuk.me`
-Custom Domain (ADR 0002, amended 2026-11-23). See
+([ADR 0002](adr/0002-continuous-deployment.md)). The shared deploy action, at a tag
+locked in `actions.lock`, validates that exact build, uploads a version, activates it,
+and verifies the returned deployment and active version at 100 percent traffic. It
+preserves existing secrets and then synchronizes the configured Cron, Workflows, queue
+consumer and `fumi.takuk.me` Custom Domain (ADR 0002, amended 2026-11-23). See
 [repository conventions](repository-conventions.md) for the comparison with other
 repositories.
 

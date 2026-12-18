@@ -101,7 +101,7 @@ mise run ci
 
 `mise run fix` applies formatting and lint fixes. CI runs the same checks on Linux.
 The foundation includes TypeScript, Oxlint, Oxfmt, hk, YAML/TOML and workflow
-validation, spelling/hygiene checks, secret scanning, and Renovate configuration.
+validation, hygiene checks, secret scanning, and Renovate configuration.
 `package.json` is private to prevent accidental npm publication; the GitHub
 repository is public. GitHub Actions deploys the newest main commit that passes
 CI, applying pending D1 migrations first, using an account token in an Actions

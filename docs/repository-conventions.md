@@ -46,7 +46,7 @@ Markdown is checked and formatted by rumdl; Python (the Outlook PST tool) is
 checked and formatted by Ruff, targeting Python 3.10 for Ubuntu jammy's
 `python3-pypff`; Pkl configuration is validated and formatted; mise
 configuration is validated. Oxfmt leaves Markdown, YAML, TOML
-and generated lockfiles to their dedicated tools. Existing spelling, hygiene,
+and generated lockfiles to their dedicated tools. Existing hygiene,
 secret scanning and workflow security checks remain enabled. Windows overrides
 only replace POSIX wrappers with equivalent direct tool invocations.
 
