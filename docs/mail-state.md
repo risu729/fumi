@@ -71,6 +71,18 @@ of the rules page at 03:38 UTC and later rows):
 - 21:41–21:42 UTC: after Kogane's owner was checked, four of the five login-notice rules
   were removed and `kogane-sbisec-login` became `unresolved`
   ([Kogane login notices](plugins.md#kogane-implementation-and-adoption-status)).
+- 2026-12-18 07:37 UTC (rule set 71, the owner's choice): the `leave` rule
+  `other-recipient` ("Not addressed to takuk.me") reads the envelope recipient
+  (`recipient`) instead of the To header. Mail whose To header was empty (GitHub
+  notices) or named only another address (mail forwarded from other accounts, such as a
+  university mailbox, other Google accounts and public business addresses) went `leave`
+  before; it now goes to the classifier like other mail. Every Email Routing receipt
+  since 2026-12-05 has an envelope recipient on the owner's domain, so the rule now
+  matches only mail Gmail relayed back (`recipient` empty), judged by its To header as
+  before: 32 of the 899 live mails since 2026-12-05, against 67 under the old rule.
+  The rule language has no `?:`, so the two cases are written with `&&` and `||`. Rule
+  sets 69 and 70 were intermediate (70 used the envelope recipient only when To was
+  empty; the rule decided no mail while it was live).
 
 ## Changing it
 
