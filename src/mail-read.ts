@@ -808,7 +808,9 @@ type SearchFilter =
   | { kind: "attachment" }
   | { kind: "mailbox"; label: "INBOX" | "SENT" }
   | { kind: "state"; value: "new" | "kept" | "todo" | "done" }
-  | { kind: "outcome"; value: OutcomeResult }
+  /** `outcome:<result>`, or `-outcome:<result>` (`negated`): every other live mail, mail
+   * with no routing record included. */
+  | { kind: "outcome"; value: OutcomeResult; negated: boolean }
   /** `is:spam` (true) and `-is:spam` (false): the decision's spam flag (ADR 0021). */
   | { kind: "spam"; value: boolean }
   | { kind: "message_id"; ids: string[] };
@@ -834,11 +836,15 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
     throw new MailReadError("unsupported_query");
   if (tokens.length > MAX_SEARCH_FILTERS) throw new MailReadError("query_too_long");
   return tokens.map((token): SearchFilter => {
-    // The one negated operator: mail whose decision is not marked as spam.
-    // Like is:, its value may be quoted and in any case.
+    // The negated operators: mail whose decision is not marked as spam, and live mail
+    // whose routing result is not the one named. Like is:, a value may be quoted and in
+    // any case.
     if (/^-is:(?:[Ss][Pp][Aa][Mm]|"[Ss][Pp][Aa][Mm]")$/.test(token))
       return { kind: "spam", value: false };
-    const match = /^(from|to|subject|after|before|has|in|is|outcome|rfc822msgid):(.+)$/.exec(token);
+    const negated = token.startsWith("-outcome:");
+    const match = /^(from|to|subject|after|before|has|in|is|outcome|rfc822msgid):(.+)$/.exec(
+      negated ? token.slice(1) : token,
+    );
     if (!match) throw new MailReadError("unsupported_query");
     const [, operator, raw] = match;
     const value = raw!.replace(/^"(.*)"$/, "$1");
@@ -864,7 +870,7 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
       const result = value.toLowerCase();
       if (!(OUTCOME_RESULTS as readonly string[]).includes(result))
         throw new MailReadError("unsupported_query");
-      return { kind: "outcome", value: result as OutcomeResult };
+      return { kind: "outcome", value: result as OutcomeResult, negated };
     }
     if (operator === "rfc822msgid") {
       // Extraction keeps the header as written, normally in angle brackets; match the
@@ -947,6 +953,15 @@ function stateSql(value: "new" | "kept" | "todo" | "done") {
  * (`routing_dispatch_jobs.spam`, ADR 0021 decision 4). Bound values: none. */
 const SPAM_SQL = `(+s.source_kind='email_routing' AND EXISTS(SELECT 1 FROM routing_dispatch_jobs j
     WHERE j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256 AND j.spam=1))`;
+/**
+ * A live original `s` whose routing result is `value` (`outcome:`), or is anything else,
+ * no result included (`-outcome:`): the negation stays within live mail, unlike
+ * `-is:spam`. The value is one of OUTCOME_RESULTS, written as a literal: it binds nothing.
+ */
+export const outcomeSql = (value: OutcomeResult, negated: boolean) =>
+  negated
+    ? `(+s.source_kind='email_routing' AND COALESCE(${outcomeResultSql("s")},'')<>'${value}')`
+    : `(+s.source_kind='email_routing' AND ${outcomeResultSql("s")}='${value}')`;
 /** Clauses over archive_sources `s`, mail_extractions `e` and gmail_messages `g`. */
 function archiveFilterSql(filters: SearchFilter[]) {
   const clauses: string[] = [];
@@ -961,11 +976,7 @@ function archiveFilterSql(filters: SearchFilter[]) {
       );
     else if (filter.kind === "attachment") clauses.push("COALESCE(e.attachment_count,0)>0");
     else if (filter.kind === "state") clauses.push(stateSql(filter.value));
-    else if (filter.kind === "outcome")
-      // The value is one of OUTCOME_RESULTS, written as a literal: it binds nothing.
-      clauses.push(
-        `(+s.source_kind='email_routing' AND ${outcomeResultSql("s")}='${filter.value}')`,
-      );
+    else if (filter.kind === "outcome") clauses.push(outcomeSql(filter.value, filter.negated));
     else if (filter.kind === "spam") clauses.push(filter.value ? SPAM_SQL : `NOT ${SPAM_SQL}`);
     else if (filter.kind === "message_id") {
       // The expression must match the index in migrations/0020_thread_lookup.sql.
@@ -2007,6 +2018,7 @@ export async function searchMail(
       "is:spam",
       "-is:spam",
       "outcome:",
+      "-outcome:",
       "rfc822msgid:",
     ],
   };

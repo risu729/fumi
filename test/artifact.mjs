@@ -562,7 +562,7 @@ try {
     "Synthetic &lt;b&gt;subject&lt;/b&gt;",
     // The outcome: the result as an icon with its word, and why before the preview.
     // A tap on the icon opens how fumi handled the mail; so its word is the button's.
-    'aria-label="How fumi handled it: Not notified · policy exclusion" title="Not notified"',
+    'aria-label="How fumi handled it: Left · policy exclusion" title="Left"',
     // The sender opens its own sheet too.
     'aria-label="Synthetic Sender, about the sender"',
     '<span class="font-medium text-muted">policy exclusion</span> · <!-- -->Synthetic preview text.',

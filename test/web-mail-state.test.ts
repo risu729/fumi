@@ -248,6 +248,13 @@ describe("web mail state", () => {
     });
   });
 
+  it("reads -outcome: as an operator of the search", () => {
+    expect(splitSearch("invoice -outcome:notified")).toEqual({
+      words: "invoice",
+      operators: "-outcome:notified",
+    });
+  });
+
   it("reads is:spam and -is:spam as operators, other negated words as words", () => {
     expect(splitSearch("invoice -is:Spam is:spam -is:done")).toEqual({
       words: "invoice -is:done",

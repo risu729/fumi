@@ -35,7 +35,7 @@ const JOB_STATES: Record<string, string> = {
 /** ADR 0017's outcomes, for a job that ended with no notification and for answers. */
 const OUTCOMES: Record<string, string> = {
   notify: "notify",
-  leave: "not notified",
+  leave: "left",
   ignore: "ignored",
   unknown: "undecided",
 };
