@@ -428,7 +428,7 @@ stays: left, ignored, undecided, pending and failed mail, and mail without an ou
 ### To do
 
 `/?show=todo` lists the live mail and SMS still to do, and a `kept` or `done` row has a
-mark; a mail or SMS page has a "Status" region with Done, Keep and Reopen.
+mark; a mail or SMS page has a "Status" region with Done, Keep and Back to To do.
 [Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
 2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
 
@@ -1609,8 +1609,8 @@ those sizes; nothing in the build generates them.
   sheet's Type keeps SMS alone (no other filter offered, its chip showing mail again)
   and Mail alone. Then a kept mail is the one row of `/?show=todo`, marked "kept" for a
   screen reader; its page's "Status" region shows the note, Done records `web` and
-  offers Reopen, and Reopen keeps it again with a new note
-  ([mail state](mail-state.md#the-web-client)). Nothing in `mise run ci` covers the
+  offers Keep, Back to To do takes the decision back, and Keep keeps it again with no
+  note ([mail state](mail-state.md#the-web-client)). Nothing in `mise run ci` covers the
   checks of this paragraph. The task fails on a script error, a policy violation, a
   failed request or sideways scrolling. It is not part of `mise run ci`: it needs a
   Chromium (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).

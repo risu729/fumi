@@ -308,7 +308,7 @@ const mailStateOutput = v.strictObject({
     v.strictObject({
       at: stateTime,
       from: v.nullable(storedState),
-      to: storedState,
+      to: stateValue,
       actor: v.string(),
       note: v.nullable(v.string()),
     }),

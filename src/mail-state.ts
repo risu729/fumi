@@ -1,6 +1,7 @@
 // Whether anything is still owed on a live mail or an SMS (ADR 0017): `new` (nobody has
-// decided), `kept` (something is still owed, with a note) or `done`. Only decisions are
-// stored (migration 0041); `new` is derived from the state start time. Every caller of
+// decided), `kept` (something is still owed, with or without a note) or `done`. Only
+// decisions are stored (migrations 0041, 0055); `new` is derived from the state start
+// time, and setting `new` deletes the decision (amendment of 2026-12-18). Every caller of
 // set_mail_state reports its own `actor`; the verified principal ID is stored beside it,
 // because every Portal client shares one principal.
 import * as v from "valibot";
@@ -39,7 +40,7 @@ export const setMailStateSchema = v.strictObject({
     v.minLength(1),
     v.maxLength(MAIL_STATE_LIMITS.ids),
   ),
-  state: v.picklist(["kept", "done"]),
+  state: v.picklist(["new", "kept", "done"]),
   expected_state: v.optional(v.picklist(["new", "kept", "done"])),
   actor: v.pipe(v.string(), v.regex(ACTOR)),
   note: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(MAIL_STATE_LIMITS.note))),
@@ -49,7 +50,8 @@ export type SetMailStateInput = v.InferOutput<typeof setMailStateSchema>;
 export interface MailStateChange {
   at: string;
   from: StoredState | null;
-  to: StoredState;
+  /** `new`: the decision was taken back. */
+  to: StateValue;
   actor: string;
   note: string | null;
 }
@@ -127,9 +129,14 @@ async function resolve(
   throw new MailReadError("invalid_id");
 }
 
+/** Whether an item nobody decided reads `new`: it was received at or after the start time. */
+export function readsNew(receivedAt: string | null, start: string | null) {
+  return start !== null && receivedAt !== null && receivedAt >= start;
+}
+
 function currentValue(row: StateRow | null, receivedAt: string, start: string | null) {
   if (row) return row.state;
-  return start !== null && receivedAt >= start ? ("new" as const) : null;
+  return readsNew(receivedAt, start) ? ("new" as const) : null;
 }
 
 export interface SetResult {
@@ -140,7 +147,7 @@ export interface SetResult {
 }
 
 /**
- * Sets `kept` or `done` on each ID. Each ID is one original: the same message delivered
+ * Sets `kept`, `done` or `new` (a decision taken back) on each ID. Each ID is one original: the same message delivered
  * to two fumi addresses is two originals, each marked on its own. A change is written
  * only while the item still holds the state that was read (and `expected_state`, when
  * given), so a concurrent decision is never overwritten.
@@ -157,7 +164,6 @@ export async function setMailStates(
   if (options.actor === undefined && RESERVED_ACTORS.has(actor))
     throw new MailReadError("reserved_actor");
   const note = input.note ?? null;
-  if (input.state === "kept" && note === null) throw new MailReadError("note_required");
   if (note !== null && NOTE_FORBIDDEN.test(note)) throw new MailReadError("invalid_note");
   const now = options.now ?? Date.now;
   const start = await stateStart(env);
@@ -197,11 +203,20 @@ async function setOne(
   if (input.expected_state !== undefined && !matches)
     return { id, state: current, changed: false, error: "state_mismatch" };
   // Setting the state an item already has changes nothing, whatever the note, so the
-  // actor that decided it stays recorded (ADR 0017 item 2).
-  if (row && row.state === input.state) return { id, state: current, changed: false };
+  // actor that decided it stays recorded (ADR 0017 item 2). `new` on an item nobody
+  // decided is the same.
+  if (row ? row.state === input.state : input.state === "new")
+    return { id, state: current, changed: false };
   const from = row?.state ?? null;
   // Taken after the reads, so a later write never carries an earlier time.
   const at = now();
+  if (input.state === "new") {
+    // Only an item that reads `new` with no decision can go back to it; one received
+    // before the start time would have no state at all.
+    if (!readsNew(item.receivedAt, start))
+      return { id, state: current, changed: false, error: "before_start" };
+    return takeBack(env, principal, id, item, row!, actor, note, start, at);
+  }
   // The upsert changes a row only while it still holds the state read above; the
   // history row follows only when it did (changes() of the statement before it).
   const results = await db(env).batch([
@@ -248,6 +263,48 @@ async function setOne(
 }
 
 /**
+ * Takes a decision back: deletes the item's row while it still holds the decision read,
+ * and records the change to `new` in the history. The item then reads `new` again, or
+ * no state when it was received before the start time.
+ */
+async function takeBack(
+  env: MailStateEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  item: Item,
+  row: StateRow,
+  actor: string,
+  note: string | null,
+  start: string | null,
+  at: number,
+): Promise<SetResult> {
+  const results = await db(env).batch([
+    db(env)
+      .prepare("DELETE FROM mail_states WHERE raw_key=? AND state=? AND changed_at=?")
+      .bind(item.rawKey, row.state, row.changed_at),
+    db(env)
+      .prepare(
+        `INSERT INTO mail_state_changes(raw_key,changed_at,from_state,to_state,actor,principal,note)
+         SELECT ?,?,?,'new',?,?,? WHERE changes()=1`,
+      )
+      .bind(item.rawKey, at, row.state, actor, principal.id, note),
+  ]);
+  if (results[0]!.meta.changes !== 1) {
+    const latest = await db(env)
+      .prepare("SELECT state,changed_at,actor,note FROM mail_states WHERE raw_key=?")
+      .bind(item.rawKey)
+      .first<StateRow>();
+    return {
+      id,
+      state: currentValue(latest, item.receivedAt, start),
+      changed: false,
+      error: "state_mismatch",
+    };
+  }
+  return { id, state: "new", changed: true };
+}
+
+/**
  * The state of one item by its raw key, or null when it has none: imported mail, sent
  * mail, and live mail or SMS received before the state start time with no decision.
  */
@@ -271,7 +328,7 @@ export async function readMailState(
       .all<{
         changed_at: number;
         from_state: StoredState | null;
-        to_state: StoredState;
+        to_state: StateValue;
         actor: string;
         note: string | null;
       }>(),

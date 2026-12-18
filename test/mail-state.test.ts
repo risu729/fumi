@@ -1,9 +1,11 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import * as v from "valibot";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchMailTool, handleMcp, type McpEnvironment } from "../src/mcp.ts";
 import { readMailState, setMailStates } from "../src/mail-state.ts";
+import { toolOutputSchemas } from "../src/mcp-schemas.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import { clearMail, insertMail, insertSms } from "./synthetic-live-mail.ts";
 
@@ -255,10 +257,63 @@ describe("mail state", () => {
     expect(other["mail_state"]).toBeNull();
   });
 
-  it("needs a note for kept, refuses reserved actors and controls in a note", async () => {
-    await expect(set({ ids: [LIVE], state: "kept", actor: "claude" })).rejects.toMatchObject({
-      code: "note_required",
+  it("keeps without a note, and takes a decision back to new", async () => {
+    await setStart("2026-12-12T00:00:00.000Z");
+    let now = Date.UTC(2026, 11, 12, 5);
+    const at = () => (now += 1000);
+    const mark = (state: string, expected?: string, id = OTHER) =>
+      setMailStates(
+        env,
+        marker,
+        {
+          ids: [id],
+          state: state as never,
+          actor: "owner-swipe",
+          ...(expected ? { expected_state: expected as never } : {}),
+        },
+        { now: at },
+      );
+    // Kept needs no note (owner, 2026-12-12 17:30 UTC).
+    expect((await mark("kept", "new")).results).toEqual([
+      { id: OTHER, state: "kept", changed: true },
+    ]);
+    // Back to new: the row goes, the history keeps the change.
+    expect((await mark("new", "kept")).results).toEqual([
+      { id: OTHER, state: "new", changed: true },
+    ]);
+    const state = await readMailState(env, rawKey(OTHER), "2026-12-12T03:00:00.000Z");
+    expect(state).toMatchObject({ value: "new", at: null, actor: null, note: null });
+    expect(state?.changes.map((c) => [c.from, c.to])).toEqual([
+      ["kept", "new"],
+      [null, "kept"],
+    ]);
+    // read_email's output schema takes the change to new.
+    const read = await dispatchMailTool(
+      "read_email",
+      { message_id: OTHER, format: "metadata" },
+      context(),
+      marker,
+      base,
+    );
+    expect(v.is(toolOutputSchemas.read_email, read)).toBe(true);
+    // New again on an item nobody decided changes nothing.
+    expect((await mark("new")).results).toEqual([{ id: OTHER, state: "new", changed: false }]);
+    // A stale expected state is refused, and nothing is deleted.
+    await mark("done", "new");
+    expect((await mark("new", "kept")).results).toEqual([
+      { id: OTHER, state: "done", changed: false, error: "state_mismatch" },
+    ]);
+    // A mail received before the start time cannot be taken back: it would have no state.
+    await mark("done", undefined, LIVE);
+    expect((await mark("new", "done", LIVE)).results).toEqual([
+      { id: LIVE, state: "done", changed: false, error: "before_start" },
+    ]);
+    expect(await readMailState(env, rawKey(LIVE), "2026-12-11T03:00:00.000Z")).toMatchObject({
+      value: "done",
     });
+  });
+
+  it("refuses reserved actors and controls in a note", async () => {
     await expect(set({ ids: [LIVE], state: "done", actor: "web" })).rejects.toMatchObject({
       code: "reserved_actor",
     });

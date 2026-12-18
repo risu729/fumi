@@ -1099,6 +1099,12 @@ describe("durable routing dispatch in workerd", () => {
     // A note without the closing code, or the code without a note, closes nothing.
     const halfNoted = await source(9, { subject: "Half noted", receivedAt: at(18) });
     const halfCoded = await source(10, { subject: "Half coded", receivedAt: at(19) });
+    // A decision the owner took back to new stays new: routing never closes it again.
+    const back = await source(11, { subject: "Drop", receivedAt: at(20) });
+    await env.MAIL_CATALOG.prepare(`INSERT INTO mail_state_changes(raw_key,changed_at,from_state,to_state,actor,principal,note)
+      VALUES(?,1,'done','new','web','synthetic-principal',NULL)`)
+      .bind(back.rawKey)
+      .run();
     // An agent's decision is never overridden.
     await env.MAIL_CATALOG.prepare(`INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
       VALUES(?,'mail','kept',?,1,'synthetic-agent','synthetic-principal','still owed')`)
@@ -1215,6 +1221,7 @@ describe("durable routing dispatch in workerd", () => {
         actor: "model",
         note: "sender note synthetic-news",
       },
+      { raw_key: back.rawKey, from_state: "done", to_state: "new", actor: "web", note: null },
     ]);
     expect(
       await env.MAIL_CATALOG.prepare(
@@ -1223,6 +1230,11 @@ describe("durable routing dispatch in workerd", () => {
         .bind(noted.rawKey)
         .first(),
     ).toEqual({ outcome: "ignore", failure_code: "model_note_no_value_notice" });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT outcome FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(back.rawKey)
+        .first("outcome"),
+    ).toBe("ignore");
     // Both half cases were decided, and neither closed the mail.
     expect(
       (

@@ -206,20 +206,26 @@ export interface WebMailState {
   changes: {
     at: string;
     from: "kept" | "done" | null;
-    to: "kept" | "done";
+    /** `new`: the decision was taken back. */
+    to: "new" | "kept" | "done";
     actor: string;
     note: string | null;
   }[];
   canChange: boolean;
+  /**
+   * "Back to To do" may be offered: with no decision the item reads `new`, being received
+   * at or after the state start time (fumi refuses it for earlier ones).
+   */
+  canReopen: boolean;
 }
 
 /**
- * The result of a Done, Keep or Reopen button: `changed` with the state now held;
+ * The result of a Done, Keep or Back to To do button: `changed` with the state now held;
  * `mismatch` when the state changed since the page read it (the page reads it again);
  * `invalid` for a note fumi refuses; `not_allowed` without `mail:state`.
  */
 export type SetMailStateResult =
-  | { status: "changed"; state: "kept" | "done" }
+  | { status: "changed"; state: "new" | "kept" | "done" | null }
   | { status: "mismatch" | "invalid" | "not_allowed" | "not_found" | "unavailable" };
 
 /**
@@ -636,12 +642,13 @@ export interface WebMail {
   /** The senders or To addresses to suggest in the filters. */
   correspondents(field: "from" | "to"): Promise<CorrespondentsResult>;
   /**
-   * Done, Keep or Reopen on a `mail_<id>` or `sms_<uuid>`, recorded with the actor `web`.
-   * `expected` is the state the page showed; `note` is required for `kept`.
+   * Done, Keep or To do (`new`, taking a decision back) on a `mail_<id>` or `sms_<uuid>`,
+   * recorded with the actor `web`. `expected` is the state the page showed; `note` is
+   * optional.
    */
   setState(
     id: string,
-    state: "kept" | "done",
+    state: "new" | "kept" | "done",
     expected: "new" | "kept" | "done",
     note: string | null,
   ): Promise<SetMailStateResult>;

@@ -14,6 +14,7 @@ INBOX label as the Grok inbox bot's to-do list.
 | `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
 | `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, Done, Keep and Reopen, search Status filter | [done](#the-web-client) |
+| `kept` without a note, `new` to take a decision back, page buttons Done, Keep and Back to To do (ADR 0017 amendment of 2026-12-18) | done |
 | `outcome:` search operator and the search's Outcome filter | [done](#searching-by-state) |
 | The search's Spam filter (`is:spam`, `-is:spam`) | [done](web-client.md#filters) |
 | Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
@@ -31,8 +32,9 @@ Only decisions are stored. `mail_states` has one row per item that someone marke
 by the item's R2 key (`archive_sources.raw_key` of a live original, or
 `sms_messages.raw_key`), with `kind` (`mail` or `sms`), `state` (`kept` or `done`), the
 item's `received_at`, `changed_at` (milliseconds), the self-reported `actor`, the
-verified `principal` ID and `note` (required for `kept`). `mail_state_changes` keeps
-every change (`from_state` is null for an item with no earlier decision).
+verified `principal` ID and `note` (optional). `mail_state_changes` keeps every change
+(`from_state` is null for an item with no earlier decision; `to_state` `new` when a
+decision was taken back and the item's row deleted, migration 0055).
 
 `mail_state_start` holds at most one row, `start_at`. Without it no item is `new`: an
 unmarked item has no state, and `mail_state` is `null`. With it, an unmarked live mail
@@ -95,11 +97,16 @@ web page's buttons appear once mail has a state, that is after the start time is
 }
 ```
 
-- Up to 50 IDs. `state` is `kept` or `done`; `new` cannot be set.
+- Up to 50 IDs. `state` is `kept`, `done` or `new`. `new` takes a decision back: the
+  item's row is deleted, so it reads `new` again, and routing never closes it
+  afterwards. An item received before the start time returns `before_start` and is not
+  changed: it would have no state. `new` on an item nobody decided changes nothing (ADR
+  0017 amendment of 2026-12-18).
 - `actor` matches `^[a-z][a-z0-9_-]{0,63}$`. `web` and `model` are reserved and refused
   as `reserved_actor`; the colon keeps `rule:<id>` and `owner:<pluginId>` for routing.
 - `note` is plain text of 1 to 500 characters with no control or direction characters
-  (line breaks and tabs are allowed), required for `kept` (`note_required`).
+  (line breaks and tabs are allowed), optional for every state; a note given with `new`
+  is kept only in the history.
 - Each ID changes only that original. Imported mail is refused as `not_live_mail`; a
   `sent_` ID is `invalid_id`.
 - With `expected_state`, an ID whose state differs returns `state_mismatch` and is not
@@ -134,7 +141,8 @@ Routing writes `done` itself in these cases (ADR 0017 item 7, ADR 0021 decision 
 | The classifier answered the reason `spam` for mail, with `allowSpamIgnore` on ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 5) | `model` (note `spam`) |
 
 The row is written in the same D1 batch as the routing job, only when that job update
-held its lease, and only while the item is `new`: no stored decision, and `received_at`
+held its lease, and only while the item is `new` and nobody ever decided it (no stored
+decision and no history, so a decision taken back to `new` stays so), and `received_at`
 at or after the start time. So it never overrides an agent's or the owner's mark, and
 nothing is written while the start time is unset. The principal is `fumi:routing`, the
 note is empty except for the classifier's sender note or `spam`, and
@@ -228,9 +236,9 @@ The [web client](web-client.md) reads and changes the same state:
 - **Page.** A mail or SMS page with a state shows a "Status" region under its header:
   the value ("To do" for `new`), who decided it and when, the `kept` note, and the
   earlier changes behind "History". With `mail:state` (and `sms:read` for an SMS) it has
-  buttons: **Done** (unless `done`), **Keep** while `new` and **Reopen** while `done`.
-  Keep and Reopen ask "What is still owed?" and set `kept` with that note (1 to 500
-  characters); Reopen is `kept`, not `new`, as `new` cannot be set. Each button sends
+  buttons for the two other states, one tap each: **Done**, **Keep** (no note: owner,
+  2026-12-12 17:30 UTC) and **Back to To do** (`new`, only for an item received at or
+  after the start time: `canReopen`). Each button sends
   the state the page showed as `expected_state`, so a decision made meanwhile by an
   agent is not overwritten: the page reads again and says "Someone changed it meanwhile;
   this is the latest." The buttons are 44 px tall. The actor is `web`, which agents

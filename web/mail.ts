@@ -87,20 +87,20 @@ export const getSms = createServerFn({ method: "GET" })
   .handler(({ data }) => requestContext().mail.readSms(data.id));
 
 /**
- * Done, Keep or Reopen on a mail or SMS page (docs/mail-state.md#the-web-client).
- * `expected` is the state the page showed; `note` is required for `kept`.
+ * Done, Keep or Back to To do on a mail or SMS page (docs/mail-state.md#the-web-client).
+ * `expected` is the state the page showed; `note` is optional.
  */
 export const setMailState = createServerFn({ method: "POST" })
   // The Worker checks every value (src/mail-state.ts); this only keeps the types honest.
   .validator(
     (input: {
       id: string;
-      state: "kept" | "done";
+      state: "new" | "kept" | "done";
       expected: "new" | "kept" | "done";
       note: string | null;
     }) => ({
       id: typeof input?.id === "string" ? input.id : "",
-      state: input?.state === "kept" ? ("kept" as const) : ("done" as const),
+      state: input?.state === "kept" || input?.state === "new" ? input.state : ("done" as const),
       expected:
         input?.expected === "kept" || input?.expected === "done"
           ? input.expected
