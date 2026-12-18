@@ -65,6 +65,8 @@ code or evidence shows a better option.
 - [0019: Fetch mail images at receipt, clean once per opening, hold spam images](adr/0019-prefetch-remote-mail-images-at-receipt.md)
 - [0020: Routing rules and the classifier prompt in D1, edited live over MCP](adr/0020-live-routing-configuration-in-d1.md)
 - [0021: Flag spam, close it, and give rules and the classifier the signals](adr/0021-flag-and-close-spam.md)
+- [0022: Process live mail in the receipt workflow, not the five-minute pass](adr/0022-process-live-mail-in-the-receipt-workflow.md)
+- [0023: Download linked files at receipt and treat them like attachments](adr/0023-download-linked-files-at-receipt.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR
