@@ -24,6 +24,7 @@ import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
 import { IDENTITY_VERSION, indexMailIdentity } from "./mail-identity.ts";
 import { checkMailBimi } from "./bimi.ts";
+import { checkMailSmime } from "./smime-check.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
 import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import type { ProcessingParams } from "./processing-jobs.ts";
@@ -37,6 +38,12 @@ const retry: WorkflowStepConfig = {
 const bimiRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
+};
+// The S/MIME check (ADR 0024) also records a temporary failure itself, but a path may name
+// several CRLs of up to 15 s each and a large list is written in one batch.
+const smimeRetry: WorkflowStepConfig = {
+  retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
+  timeout: "3 minutes",
 };
 // Conversion of a mail's attachments (ADR 0022): up to 32 parts, each with provider calls
 // of up to 30 s, so a long timeout; a busy lease or a failed call is retried with backoff,
@@ -396,6 +403,17 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       );
     } catch {
       console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
+    }
+    // The S/MIME signature (ADR 0024), only for mail with a PKCS #7 signature part; it
+    // fetches CRLs, so nothing above waits on it. A failure is retried by Cron.
+    try {
+      await step.do("check-smime-v1", smimeRetry, () =>
+        redacted(async () => {
+          await checkMailSmime(this.env, params.rawKey);
+        }),
+      );
+    } catch {
+      console.error(JSON.stringify({ event: "mail_smime", status: "deferred" }));
     }
     // Attachment text for search, converted now rather than by the scheduled repair (ADR
     // 0022), last: OCR collections can take minutes and nothing above waits for them. A

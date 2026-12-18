@@ -6,7 +6,9 @@ for S/MIME support to start on 2026-12-18 16:00 JST ("fri 4 pm jstになった�
 UTC the recommended option ("推奨どおり進める"): check imported mail as well as live
 mail, and trust the roots of Mozilla's root store that carry the Email trust bit. The
 check order, the limits, the storage, the wording and the points marked (agent) were
-chosen by agents and are not confirmed by the owner. Not implemented yet.
+chosen by agents and are not confirmed by the owner. The check, its storage and the
+roots refresh are implemented ([S/MIME signatures](../smime.md)); the display is not
+yet.
 
 Date: 2026-12-18
 

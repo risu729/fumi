@@ -91,6 +91,10 @@ depends = ["build", "build:attachment-fixtures"]
 # PLAYWRIGHT_CHROMIUM_EXECUTABLE set to an installed one.
 run = "node test/web-screens.mjs"
 
+[tasks."smime:roots"]
+description = "Regenerate src/smime-roots.ts from Mozilla's root store (CCADB), the roots trusted for S/MIME."
+run = "node tools/smime-roots.mjs"
+
 [tasks."deploy:bootstrap"]
 description = "Explicitly deploy the full built Worker for bootstrap or configuration changes."
 run = "cf deploy --prebuilt --mode production --no-provision"
