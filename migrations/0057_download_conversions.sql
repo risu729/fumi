@@ -58,3 +58,7 @@ CREATE TRIGGER attachment_conversion_extraction_update AFTER UPDATE ON mail_extr
 WHEN new.status!='complete' OR new.manifest_key IS NOT old.manifest_key BEGIN
   DELETE FROM attachment_conversions WHERE raw_key=old.raw_key;
 END;
+
+-- Conversion discovery looks for fetched downloads.
+CREATE INDEX mail_link_downloads_fetched ON mail_link_downloads (raw_key, link_index)
+WHERE state = 'fetched';

@@ -421,7 +421,8 @@ const EXTENSION_TYPES: Readonly<Record<string, string>> = {
 export function downloadMime(declared: string | null, filename: string | null): string {
   const type = (declared ?? "").trim().toLowerCase();
   if (!GENERIC_TYPES.has(type)) return type;
-  const extension = filename?.split(".").at(-1)?.toLowerCase() ?? "";
+  const dot = filename?.lastIndexOf(".") ?? -1;
+  const extension = dot > 0 ? filename!.slice(dot + 1).toLowerCase() : "";
   return Object.hasOwn(EXTENSION_TYPES, extension)
     ? EXTENSION_TYPES[extension]!
     : "application/octet-stream";

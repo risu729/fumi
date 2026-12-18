@@ -199,10 +199,26 @@ describe("private bounded attachment conversion", () => {
     )
       .bind(live.raw, key, sha256, file.length)
       .run();
-    const toMarkdown = vi.fn(async (file: { name: string }) => ({
-      name: file.name,
+    // A plain-text download is read as it is, like a text part.
+    const note = encode("synthetic plain note 24,680");
+    const noteSha256 = await digest(note);
+    const noteKey = `mail-downloads/${live.raw}/${noteSha256}`;
+    await env.MAIL_ARCHIVE.put(noteKey, note, { sha256: noteSha256 });
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,object_key,sha256,size,mime_type,filename,created_at) VALUES(?,5,'https://files.example.com/n.txt','fetched',?,?,?,'text/plain','n.txt',0)",
+    )
+      .bind(live.raw, noteKey, noteSha256, note.length)
+      .run();
+    // A link that was not fetched has nothing to convert.
+    await env.MAIL_CATALOG.prepare(
+      "INSERT INTO mail_link_downloads(raw_key,link_index,url,state,created_at) VALUES(?,7,'https://files.example.com/p','pending_login',0)",
+    )
+      .bind(live.raw)
+      .run();
+    const toMarkdown = vi.fn(async (upload: { name: string }) => ({
+      name: upload.name,
       format: "text",
-      data: file.name.endsWith(".xlsx")
+      data: upload.name.endsWith(".xlsx")
         ? "Downloaded statement balance 67,890"
         : "Attached synthetic document",
     }));
@@ -213,13 +229,13 @@ describe("private bounded attachment conversion", () => {
     });
     expect(await convertMailAttachments(liveAll, live.raw, now)).toEqual({
       enabled: true,
-      processed: 2,
+      processed: 3,
       submitted: 0,
     });
     expect(
       (
         await env.MAIL_CATALOG.prepare(
-          "SELECT part_index,source_key,source_mime,state FROM attachment_conversions ORDER BY part_index",
+          "SELECT part_index,source_key,source_mime,state FROM attachment_conversions WHERE part_index!=1005 ORDER BY part_index",
         ).all()
       ).results,
     ).toEqual([
@@ -237,6 +253,17 @@ describe("private bounded attachment conversion", () => {
       },
     ]);
     expect(await repairContentSearch(env)).toEqual({ indexed: 1, deferred: 0 });
+    // The attachment's text is indexed as before, beside both downloads.
+    expect(
+      (await searchMailContent(env, reader, { query: "Attached synthetic" }, base)).matches[0]!
+        .citation,
+    ).toMatchObject({ part: "converted_0" });
+    expect(
+      (await searchMailContent(env, reader, { query: "24,680" }, base)).matches[0]!.citation,
+    ).toMatchObject({
+      part: "link_5",
+      original_file_uri: `${base}/api/mail/mail_with-download/attachments/link_5`,
+    });
     const matches = (await searchMailContent(env, reader, { query: "67,890" }, base)).matches;
     expect(matches).toHaveLength(1);
     expect(matches[0]!.citation).toMatchObject({
@@ -257,6 +284,9 @@ describe("private bounded attachment conversion", () => {
       "application/octet-stream",
     );
     expect(downloadMime(null, null)).toBe("application/octet-stream");
+    // A name without an extension names no type.
+    expect(downloadMime(null, "pdf")).toBe("application/octet-stream");
+    expect(downloadMime(null, ".zip")).toBe("application/octet-stream");
   });
   it("does not discover live mail received before liveSince or mail without attachments", async () => {
     const old = await source(undefined, undefined, "old-live");

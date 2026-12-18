@@ -41,7 +41,9 @@ interface Conversion {
   failure_code: string | null;
   result_key: string | null;
   result_sha256: string | null;
+  source_key: string;
   source_sha256: string;
+  source_size: number;
   representation: string | null;
   policy_hash: string;
 }
@@ -68,7 +70,7 @@ export async function indexMailContent(
   const attachments = JSON.parse(source.attachments_json) as Part[];
   const conversions = (
     await env.MAIL_CATALOG.prepare(
-      "SELECT part_index,state,failure_code,result_key,result_sha256,source_sha256,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND manifest_key=? ORDER BY part_index",
+      "SELECT part_index,state,failure_code,result_key,result_sha256,source_key,source_sha256,source_size,representation,policy_hash FROM attachment_conversions WHERE raw_key=? AND manifest_key=? ORDER BY part_index",
     )
       .bind(source.raw_key, source.manifest_key)
       .all<Conversion>()
@@ -151,9 +153,41 @@ export async function indexMailContent(
     entries.push(...chunks(truncateCodeUnits(text, 16_000), `part_${part.index}`, part.sha256));
     if (text.length > 16_000) omitted.push(`part_${part.index}:truncated`);
   }
-  for (const download of conversions.filter((c) => c.part_index >= DOWNLOAD_PART_BASE))
+  for (const download of conversions.filter((c) => c.part_index >= DOWNLOAD_PART_BASE)) {
+    const id = conversionPartId(download.part_index);
+    // A plain-text download is not converted: its own text is read, like a text part.
+    if (download.state === "blocked" && download.failure_code === "native_text_indexed") {
+      if (download.source_size > 64 * 1024 || selected >= 8) {
+        omitted.push(`${id}:size_or_count_limit`);
+        continue;
+      }
+      let text: string;
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- Keep reads sequential and bounded.
+        text = await verifiedText(
+          env.MAIL_ARCHIVE,
+          download.source_key,
+          download.source_sha256,
+          64 * 1024,
+        );
+      } catch (error) {
+        if (!(error instanceof UnsupportedEncoding)) throw error;
+        omitted.push(`${id}:unsupported_encoding`);
+        continue;
+      }
+      selected += 1;
+      entries.push(
+        ...chunks(truncateCodeUnits(text, 16_000), id, download.source_sha256).map((chunk) => ({
+          ...chunk,
+          source_part: id,
+        })),
+      );
+      if (text.length > 16_000) omitted.push(`${id}:truncated`);
+      continue;
+    }
     // oxlint-disable-next-line no-await-in-loop -- Same bounded budget as attachments.
-    await indexConverted(conversionPartId(download.part_index), download.source_sha256, download);
+    await indexConverted(id, download.source_sha256, download);
+  }
   const db = env.MAIL_CATALOG.withSession("first-primary");
   const attempt = processingFence(expectedInstanceId);
   // Only a current extraction is published: its original is still present and unchanged.
