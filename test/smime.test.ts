@@ -566,6 +566,33 @@ describe("checkMailSmime", () => {
     ).toEqual({ n: 1 });
   });
 
+  it("reads a CRL longer than asn1js reads by default", async () => {
+    const url = "http://crl.example.com/ca.crl";
+    const authority = await createAuthority();
+    const signer = await createSigner(authority, { crl: url });
+    const signature = await sign(bytes(BODY), signer, [
+      signer.certificate,
+      authority.ca.certificate,
+    ]);
+    // 3,000 entries are over 10,000 ASN.1 nodes.
+    const long = await createCrl(
+      authority,
+      [{ party: signer, at: new Date(RECEIVED.getTime() - 1000) }],
+      { others: 3000 },
+    );
+    const rawKey = await insertMail(signedMail(signature), {
+      attachments: [
+        { mimeType: "application/pkcs7-signature", sha256: await sha256Hex(signature) },
+      ],
+    });
+    expect(await checkMailSmime(env, rawKey, runtime(authority, { [url]: long }))).toBe("revoked");
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT COUNT(*) AS n FROM smime_crl_entries").first<{
+        n: number;
+      }>(),
+    ).toEqual({ n: 3001 });
+  });
+
   it("refuses a signature part the MIME parser saw differently", async () => {
     const authority = await createAuthority();
     const { signature } = await signed(authority);

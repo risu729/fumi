@@ -584,6 +584,20 @@ export interface CheckedCrl {
 }
 
 /**
+ * asn1js stops reading at 10,000 nodes unless told otherwise, and a CRL takes about ten
+ * per entry: the S/MIME issuing CAs list 11,000 to 16,000 entries (2026-12-18). A list is
+ * at most 4 MiB, so this bounds the work as the size does.
+ */
+const CRL_MAX_NODES = 2_000_000;
+
+/** A CRL's DER as pkijs reads it, with room for a long list; throws when it does not parse. */
+export function parseCrl(der: Uint8Array): pkijs.CertificateRevocationList {
+  const asn1 = asn1js.fromBER(der, { maxNodes: CRL_MAX_NODES });
+  if (asn1.offset === -1) throw new Error(asn1.result.error);
+  return new pkijs.CertificateRevocationList({ schema: asn1.result });
+}
+
+/**
  * Reads and checks a CRL (DER or PEM) signed by `issuer`, complete and issued by `now`;
  * null when it does not check.
  */
@@ -598,7 +612,7 @@ export async function readCrl(
       ? pemBlocks(new TextDecoder().decode(bytes), "X509 CRL")[0]
       : bytes;
     if (!der) return null;
-    const crl = pkijs.CertificateRevocationList.fromBER(der);
+    const crl = parseCrl(der);
     if (!crl.issuer.isEqual(issuer.subject) || !canSignCrls(issuer)) return null;
     if (!(await crl.verify({ issuerCertificate: issuer }))) return null;
     if (!crl.nextUpdate || crl.thisUpdate.value > now || !completeCrl(crl)) return null;

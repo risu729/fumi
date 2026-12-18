@@ -317,7 +317,7 @@ export const bytes = (text: string) => encoder.encode(text);
 export async function createCrl(
   authority: Authority,
   revoked: { party: Party; at: Date; reason?: number }[] = [],
-  options: { signer?: "ca" | "root"; distributionPoint?: string } = {},
+  options: { signer?: "ca" | "root"; distributionPoint?: string; others?: number } = {},
 ): Promise<Uint8Array> {
   const signer = options.signer === "root" ? authority.root : authority.ca;
   const crl = new pkijs.CertificateRevocationList();
@@ -341,6 +341,17 @@ export async function createCrl(
                 }),
               }),
         }),
+    );
+  // Entries of other certificates, as a CA's long list has (with a reason, as most do).
+  for (let index = 0; index < (options.others ?? 0); index++)
+    (crl.revokedCertificates ??= []).push(
+      new pkijs.RevokedCertificate({
+        userCertificate: new asn1js.Integer({ value: 1_000_000 + index }),
+        revocationDate: new pkijs.Time({ type: 0, value: new Date(NOW.getTime() - 2 * DAY) }),
+        crlEntryExtensions: new pkijs.Extensions({
+          extensions: [extension("2.5.29.21", false, new asn1js.Enumerated({ value: 4 }))],
+        }),
+      }),
     );
   if (options.distributionPoint)
     crl.crlExtensions = new pkijs.Extensions({

@@ -5,7 +5,14 @@
 
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
-import { canSignCrls, certificateSha256, completeCrl, hex, pemBlocks } from "./bimi-certificate.ts";
+import {
+  canSignCrls,
+  certificateSha256,
+  completeCrl,
+  hex,
+  parseCrl,
+  pemBlocks,
+} from "./bimi-certificate.ts";
 import { type LinkFetchResult, fetchLinkFile } from "./link-fetch.ts";
 import { checkBimiUrl } from "./link-policy.ts";
 import { type CrlEntry, type CrlLookup, type SmimeResult, checkSmime } from "./smime.ts";
@@ -84,7 +91,7 @@ export async function readSmimeCrl(
       ? pemBlocks(new TextDecoder().decode(bytes), "X509 CRL")[0]
       : bytes;
     if (!der) return null;
-    const crl = pkijs.CertificateRevocationList.fromBER(der);
+    const crl = parseCrl(der);
     if (!crl.issuer.isEqual(issuer.subject) || !canSignCrls(issuer)) return null;
     if (!(await crl.verify({ issuerCertificate: issuer }))) return null;
     if (!crl.nextUpdate || crl.thisUpdate.value > now || crl.nextUpdate.value <= now) return null;
