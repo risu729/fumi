@@ -34,34 +34,37 @@ jobs:
       - name: Compare with Mozilla's root store
         id: compare
         # Exit 3 means the roots changed; any other failure fails the job.
-        run: |
+        run: |-
           set +e
-          mise exec --no-deps -- node tools/smime-roots.mjs --check > "$RUNNER_TEMP/roots.md"
+          mise exec --no-deps -- node tools/smime-roots.mjs --check > "${RUNNER_TEMP}/roots.md"
           status=$?
           set -e
-          if [[ $status -eq 3 ]]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          elif [[ $status -ne 0 ]]; then
-            exit "$status"
+          if [[ "${status}" -eq 3 ]]; then
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          elif [[ "${status}" -ne 0 ]]; then
+            exit "${status}"
           fi
       - name: Open or update the issue
         if: ${{ steps.compare.outputs.changed == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TITLE: Update the S/MIME roots from Mozilla's root store
-        run: |
+        run: |-
+          body="${RUNNER_TEMP}/body.md"
           {
             echo "Mozilla's root store no longer matches \`src/smime-roots.ts\` (ADR 0024)."
             echo
-            cat "$RUNNER_TEMP/roots.md"
+            cat "${RUNNER_TEMP}/roots.md"
             echo
             echo "Run \`mise run smime:roots\` and open a PR."
-          } > "$RUNNER_TEMP/body.md"
-          number=$(gh api -X GET search/issues \
-            -f "q=repo:$GITHUB_REPOSITORY is:issue is:open in:title \"$TITLE\"" \
-            --jq "[.items[] | select(.title == env.TITLE)] | .[0].number // empty")
-          if [[ -n $number ]]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -F "body=@$RUNNER_TEMP/body.md" > /dev/null
+          } > "${body}"
+          query="repo:${GITHUB_REPOSITORY} is:issue is:open in:title \"${TITLE}\""
+          number="$(gh api -X GET search/issues -f "q=${query}" \
+            --jq '[.items[] | select(.title == env.TITLE)] | .[0].number // empty')"
+          if [[ -n "${number}" ]]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${number}" \
+              -F "body=@${body}" > /dev/null
           else
-            gh api "repos/$GITHUB_REPOSITORY/issues" -f "title=$TITLE" -F "body=@$RUNNER_TEMP/body.md" > /dev/null
+            gh api "repos/${GITHUB_REPOSITORY}/issues" -f "title=${TITLE}" \
+              -F "body=@${body}" > /dev/null
           fi
