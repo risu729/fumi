@@ -9,6 +9,7 @@ import { projectSentReplyParents, projectSentSearch } from "./outbound.ts";
 import { repairMailReplyLinks } from "./mail-reply-links.ts";
 import { repairMailCorrespondents } from "./mail-correspondents.ts";
 import { repairMailBimi } from "./bimi.ts";
+import { repairMailSmime } from "./smime-check.ts";
 import { indexSentBodies } from "./sent-body-search.ts";
 import { cleanupAttachmentUploads } from "./attachment-upload.ts";
 import { reconcileSms } from "./sms-ingest.ts";
@@ -499,6 +500,14 @@ export default {
       console.log(JSON.stringify({ event: "mail_bimi", ...bimi }));
     } catch {
       console.error(JSON.stringify({ event: "mail_bimi", status: "deferred" }));
+      failed = true;
+    }
+    // S/MIME signatures (ADR 0024): retries and mail archived before the check started.
+    try {
+      const smime = await repairMailSmime(env);
+      console.log(JSON.stringify({ event: "mail_smime", ...smime }));
+    } catch {
+      console.error(JSON.stringify({ event: "mail_smime", status: "deferred" }));
       failed = true;
     }
     if (failed) throw new Error("Archive reconciliation did not complete");

@@ -141,7 +141,7 @@ export function pemBlocks(pem: string, label = "CERTIFICATE"): Uint8Array[] {
   );
 }
 
-function parseCertificate(der: Uint8Array): pkijs.Certificate {
+export function parseCertificate(der: Uint8Array): pkijs.Certificate {
   try {
     return pkijs.Certificate.fromBER(der);
   } catch {
@@ -163,18 +163,18 @@ function trustedRoots(list: readonly Pick<BimiRoot, "name" | "pem">[]): TrustedR
   return roots;
 }
 
-function extension(certificate: pkijs.Certificate, id: string): pkijs.Extension | undefined {
+export function extension(certificate: pkijs.Certificate, id: string): pkijs.Extension | undefined {
   return certificate.extensions?.find((item) => item.extnID === id);
 }
 
-function attribute(name: pkijs.RelativeDistinguishedNames, id: string): string | null {
+export function attribute(name: pkijs.RelativeDistinguishedNames, id: string): string | null {
   const found = name.typesAndValues.find((item) => item.type === id);
   const value = (found?.value as { valueBlock?: { value?: unknown } } | undefined)?.valueBlock
     ?.value;
   return typeof value === "string" && value.length > 0 ? value.slice(0, 512) : null;
 }
 
-const hex = (bytes: ArrayBuffer | Uint8Array) =>
+export const hex = (bytes: ArrayBuffer | Uint8Array) =>
   Array.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
@@ -184,7 +184,7 @@ export async function certificateSha256(certificate: pkijs.Certificate): Promise
   return hex(await crypto.subtle.digest("SHA-256", certificate.toSchema().toBER()));
 }
 
-async function issuedBy(child: pkijs.Certificate, issuer: pkijs.Certificate) {
+export async function issuedBy(child: pkijs.Certificate, issuer: pkijs.Certificate) {
   if (!child.issuer.isEqual(issuer.subject)) return false;
   try {
     return await child.verify(issuer);
@@ -252,21 +252,21 @@ function hasBimiUsage(certificate: pkijs.Certificate) {
   return usage?.keyPurposes.includes(OID.bimiEku) ?? false;
 }
 
-function basicConstraints(certificate: pkijs.Certificate) {
+export function basicConstraints(certificate: pkijs.Certificate) {
   return extension(certificate, OID.basicConstraints)?.parsedValue as
     | pkijs.BasicConstraints
     | undefined;
 }
 
 /** `keyCertSign` is bit 5 of the key usage bit string. */
-function canSignCertificates(certificate: pkijs.Certificate) {
+export function canSignCertificates(certificate: pkijs.Certificate) {
   const usage = extension(certificate, OID.keyUsage)?.parsedValue as asn1js.BitString | undefined;
   const bytes = usage?.valueBlock.valueHexView;
   return bytes !== undefined && bytes.length > 0 && (bytes[0]! & 0x04) !== 0;
 }
 
 /** `cRLSign` is bit 6; an issuer without a key usage extension may sign CRLs. */
-function canSignCrls(certificate: pkijs.Certificate) {
+export function canSignCrls(certificate: pkijs.Certificate) {
   const usage = extension(certificate, OID.keyUsage)?.parsedValue as asn1js.BitString | undefined;
   if (!usage) return extension(certificate, OID.keyUsage) === undefined;
   const bytes = usage.valueBlock.valueHexView;
@@ -288,7 +288,7 @@ const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
  * distribution point, if any, that only names addresses (no scope, reasons or indirect
  * issuers), so a missing serial means not revoked.
  */
-function completeCrl(crl: pkijs.CertificateRevocationList) {
+export function completeCrl(crl: pkijs.CertificateRevocationList) {
   for (const item of crl.crlExtensions?.extensions ?? []) {
     if (item.extnID === DELTA_CRL_INDICATOR) return false;
     if (item.critical && !CRL_EXTENSIONS.has(item.extnID)) return false;

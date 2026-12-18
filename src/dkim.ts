@@ -59,7 +59,7 @@ const PIECE_BYTES = 64 * 1024;
 const CR = 0x0d;
 const LF = 0x0a;
 
-interface HeaderField {
+export interface HeaderField {
   /** Lowercase field name. */
   name: string;
   /** The field as written, folding kept, without its final CRLF (byte string). */
@@ -410,23 +410,51 @@ function parseHeaderFields(header: string): HeaderField[] | null {
 }
 
 /**
+ * The header fields of an original's first bytes, in order, and the offset of the first
+ * body byte; null when a line is not a field or the bytes end before the header does.
+ * Lines are read with CRLF or a bare LF.
+ */
+export function rawHeaderFields(
+  bytes: Uint8Array,
+): { fields: HeaderField[]; bodyOffset: number } | null {
+  const end = headerEnd(bytes, 0);
+  if (!end) return null;
+  const header = byteString(bytes.subarray(0, end.header)).replace(/\r?\n/g, "\r\n");
+  const fields = parseHeaderFields(header);
+  return fields ? { fields, bodyOffset: end.body } : null;
+}
+
+/**
  * The From domain of an original's first bytes when its header block holds exactly one
  * `From` field naming exactly one mailbox, read on the raw bytes
  * (`From :` refused); null otherwise, also when the bytes end before the header
  * does. Shared with the BIMI check (ADR 0018).
  */
 export function singleFromDomain(bytes: Uint8Array): string | null {
-  const end = headerEnd(bytes, 0);
-  if (!end) return null;
-  const header = byteString(bytes.subarray(0, end.header)).replace(/\r?\n/g, "\r\n");
-  const fields = parseHeaderFields(header);
-  const from = fields?.filter((field) => field.name === "from");
-  return from?.length === 1 && from[0] ? singleMailboxDomain(from[0].raw) : null;
+  return singleFromMailbox(bytes)?.domain ?? null;
+}
+
+/**
+ * The mailbox of the single `From` field, as {@link singleFromDomain} reads it: `address`
+ * is the lowercase address, or null when its local part is quoted (S/MIME, ADR 0024).
+ */
+export function singleFromMailbox(
+  bytes: Uint8Array,
+): { address: string | null; domain: string } | null {
+  const from = rawHeaderFields(bytes)?.fields.filter((field) => field.name === "from");
+  return from?.length === 1 && from[0] ? singleMailbox(from[0].raw) : null;
 }
 
 /** The domain of a `From` field (as written, its name included, as a byte string) that
  * names exactly one mailbox, in punycode; `null` otherwise. */
 export function singleMailboxDomain(raw: string): string | null {
+  return singleMailbox(raw)?.domain ?? null;
+}
+
+/** Stands for each character of a quoted string in the skeleton below. */
+const QUOTED = "\u0001";
+
+function singleMailbox(raw: string): { address: string | null; domain: string } | null {
   let value: string;
   try {
     value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
@@ -443,12 +471,12 @@ export function singleMailboxDomain(raw: string): string | null {
     const char = value[index];
     if (char === "\\" && (quoted || depth > 0)) {
       index++;
-      if (quoted) skeleton += "q";
+      if (quoted) skeleton += QUOTED;
       continue;
     }
     if (quoted) {
       if (char === '"') quoted = false;
-      skeleton += "q";
+      skeleton += QUOTED;
     } else if (char === "(") depth++;
     else if (char === ")") {
       if (depth === 0) return null;
@@ -456,7 +484,7 @@ export function singleMailboxDomain(raw: string): string | null {
     } else if (depth > 0) continue;
     else if (char === '"') {
       quoted = true;
-      skeleton += "q";
+      skeleton += QUOTED;
     } else skeleton += char;
   }
   if (quoted || depth > 0) return null;
@@ -477,7 +505,10 @@ export function singleMailboxDomain(raw: string): string | null {
   const at = address.indexOf("@");
   if (at <= 0 || address.indexOf("@", at + 1) !== -1) return null;
   if (/[ \t\r\n]/.test(address)) return null;
-  return asciiDomain(address.slice(at + 1));
+  const domain = asciiDomain(address.slice(at + 1));
+  if (!domain) return null;
+  const local = address.slice(0, at);
+  return { address: local.includes(QUOTED) ? null : `${local.toLowerCase()}@${domain}`, domain };
 }
 
 const HOST_NAME =
