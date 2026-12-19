@@ -25,6 +25,7 @@ jobs:
         language:
           - javascript-typescript
           - actions
+          - python
     steps:
       - uses: actions/checkout@v7.0.1
         with:
