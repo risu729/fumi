@@ -65,10 +65,6 @@ document never overrides a rule here.
 
 ## Dependencies
 
-- Outside CI, `mise install` also installs the pre-commit hook: the
-  `[hooks] postinstall` in `mise.toml` runs `hk install --mise`. Commit through
-  the pre-commit hook, which runs the hk checks on the staged files before CI
-  does; do not bypass it with `git commit --no-verify` or `HK=0`.
 - Only the mise deps provider `[deps.bun]` in `mise.toml` installs the
   `package.json` dependencies. With `auto = true`, `mise run` and `mise exec`
   (including the `hk install --mise` git hooks) run its frozen `bun install` first,
@@ -92,6 +88,10 @@ document never overrides a rule here.
 - Keep each PR to one independently reviewable scope. Keep the necessary
   implementation, tests and owning documentation together.
 - Run `mise run fix` and `mise run ci` before pushing. Use the locked tools.
+- Outside CI, `mise install` also installs the pre-commit hook: the
+  `[hooks] postinstall` in `mise.toml` runs `hk install --mise`. Commit through
+  the pre-commit hook, which runs the hk checks on the staged files before CI
+  does; do not bypass it with `git commit --no-verify` or `HK=0`.
   State in the PR body which commands ran and what was not run.
 - Have an independent subagent review every PR that changes implementation or
   tests. A documentation-only PR needs passing checks, plus the plan review
