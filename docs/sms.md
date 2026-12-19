@@ -15,6 +15,46 @@ phone and keeps it as its own record type, separate from mail. Agents read it ov
 with the `sms:read` scope. The web client shows it among the mail of its list, with a
 page for each SMS, to a sign-in with `sms:read` ([web client](web-client.md#sms)).
 
+## Choosing a relay for an existing number
+
+The December 2026 comparison assumed that an existing Japanese mobile number
+must remain usable while its owner is abroad. There are two independent
+deliveries. The carrier must deliver the SMS to the phone, then the phone
+must reach the ingest service over a data connection. A working webhook
+cannot repair a roaming or subscription problem.
+
+| Option | Existing number | Operational consequence |
+| --- | --- | --- |
+| Android receiver with a local-mode webhook | Yes | The phone can travel with the owner. The app must remain able to receive and retry in the background. |
+| Google Messages for Web | Yes | Useful as a manual fallback. Automated reading depends on a paired browser session. |
+| A second phone left at home | Yes, with the line on that phone | Removes the roaming dependency but makes local recovery harder if the phone stops. |
+| Carrier forwarding | Unconfirmed | The review found no suitable documented automatic forwarding service. Recheck with the specific carrier. |
+| Hosted SMS gateway or relay cloud mode | Depends on the service | Adds another party that may handle message content. |
+| Rent a new number or use a shared inbox | No | A different number cannot receive messages addressed to the existing line. A shared inbox also exposes messages to others. |
+
+For ahamo and povo, check roaming eligibility, the SIM generation, receipt of SMS in the
+destination country and any contract maintenance requirements before relying on the
+setup. Consult the [ahamo overseas guide](https://ahamo.com/services/roaming-data/) and
+[povo conditions](https://povo.jp/explanation/). Test the actual line with an ordinary
+message. Keep the device reachable for a permission reset or app restart. Avoid testing
+with a verification code.
+
+The
+[Android gateway release](https://github.com/capcom6/android-sms-gateway/releases/tag/v1.79.6)
+was the version studied. Local mode avoids a cloud account for the relay. It still
+requires protecting the device's management interface. Receive-only ingest does not need
+permission to send SMS. Distinguish permission to receive a broadcast from permission to
+read stored history.
+
+To test a replacement, send a synthetic envelope twice with the same ID, then a second
+envelope with a new ID and the same content. For one device, expect the first and third
+deliveries to create records. The second is a duplicate. Exercise a missing recipient,
+an unknown SIM, a delayed delivery, a changed body and an interrupted acknowledgement.
+Test notification deduplication as well as storage. The early one-line filter and
+mail-conversion ideas were superseded by
+[ADR 0010](adr/0010-sms-from-the-owners-phone.md). See the ingest contract below for the
+implemented behavior.
+
 ## Flow
 
 ```mermaid
