@@ -95,9 +95,10 @@ Install [mise](https://mise.jdx.dev/getting-started.html), then run:
 ```sh
 mise trust
 mise install
-mise run hooks:install
 mise run ci
 ```
+
+Outside CI, `mise install` also installs the pre-commit hook (`hk install --mise`).
 
 `mise run fix` applies formatting and lint fixes. CI runs the same checks on Linux.
 The foundation includes TypeScript, Oxlint, Oxfmt, hk, YAML/TOML and workflow
