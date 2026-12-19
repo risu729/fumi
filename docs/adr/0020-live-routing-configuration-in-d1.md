@@ -15,8 +15,9 @@ on 2026-12-12 at 09:00 UTC after D1 was checked to hold the same content, and th
 candidate and shadow code are removed with `routing_rule_usage` and `explain_routing`
 reading the D1 rule sets
 ([reading rules over MCP](../routing-shadow.md#reading-rules-and-their-usage-over-mcp)).
-Dropping the two empty shadow tables (a later release) and step 4 are not yet. The
-owner's decisions:
+Dropping the two empty shadow tables (a later release) and step 4 are not yet.
+Amended on 2026-12-19: a rule set holds at most 128 rules instead of 32
+([amendment](#amendment-2026-12-19-at-most-128-rules)). The owner's decisions:
 
 - 2026-12-12 03:37 UTC, on a decision card: the rule MCP tools write the live dispatch
   configuration as a new revision and activate it, instead of the candidate (shadow)
@@ -289,3 +290,42 @@ Tool names are kept where they exist, so the Portal's aliases
   both.
 - **Call the activation route from a write.** Clears a deliberate drain and starts a
   full scan; rejected in decision 2.
+
+## Amendment 2026-12-19: at most 128 rules
+
+Status: asked for by the owner on 2026-12-19 at 06:25 UTC ("ルールの数の上限を上げてほしい",
+"please raise the limit on the number of rules"); the new number is the agent's, not
+confirmed by the owner. Implemented in this amendment's PR.
+
+**Context.** Live rule set 73 holds 32 rules, the cap of decision 1 ("Bounds stay"), and
+the cap was first reached on 2026-12-18 when `saison-am-promo` was added. A new ignore
+rule for another sender's promotions could not be added without retiring one. The 32 was
+carried over from the R2 artifact, where the whole configuration was one 64 KiB object;
+nothing in the D1 tables or the CEL evaluation depends on it.
+
+**Decision.** A rule set holds at most 128 rules (`ROUTING_LIMITS.rules`), and the
+routing configuration JSON that the loader compiles is at most 128 KiB
+(`ROUTING_LIMITS.configBytes`, also the bound of the dispatch artifact's `configJson`)
+instead of 64 KiB. The whole dispatch artifact stays at most 256 KiB, so a set of
+long rules can still fail with `configuration_too_large` before it reaches 128. Every
+other bound stays: per expression 2048 bytes, 128 nodes and depth 16; 16 owners.
+
+Measured on 2026-12-19: the 32 stored rules of rule set 73 take about 13 KB as D1 rows,
+about 400 bytes a rule, so 128 such rules make a configuration of about 52 KB, well
+inside both bounds.
+
+**Consequences.**
+
+- Each mail is evaluated against at most 128 rules and 16 owners: 144 bounded predicates
+  instead of 48. The subset has no loops or regular expressions, so this is still a
+  fixed, small amount of work per mail, `routing_rule_usage` included.
+- A rule change writes at most 128 rule rows; 1,000 writes are at most 128,000 small
+  rows, still no pruning.
+- **Worker rollback.** A Worker from before this amendment refuses a stored rule set
+  with more than 32 rules (or a configuration over 64 KiB) as invalid and dispatches
+  nothing. Roll back past it only after the newest set is back to at most 32 rules.
+
+**Alternatives.** Keep 32 and merge rules (for example one ignore rule per category of
+promotion): the cap was what blocked the owner, and merged rules lose the per-rule
+label and usage. Remove the count limit and keep only the byte bounds: the count is
+the clearer error for a caller and bounds the work per mail on its own.

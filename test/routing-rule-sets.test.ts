@@ -14,7 +14,7 @@ import {
   observeRoutingDispatch,
   repairRoutingDispatch,
 } from "../src/routing-dispatch.ts";
-import { compileShadowRouter, routingLabelSchema } from "../src/routing.ts";
+import { compileShadowRouter, ROUTING_LIMITS, routingLabelSchema } from "../src/routing.ts";
 import { listRoutingRules } from "../src/routing-rules.ts";
 import { changeRuleSet } from "../src/routing-rule-sets.ts";
 import { storeRuleSet } from "./routing-store.ts";
@@ -1040,13 +1040,17 @@ describe("live rule set change validation", () => {
     expect((await listRoutingRules(env)).rule_set.fallback).toBe("leave");
   });
 
-  it("enforces the 32-rule cap and accepts a proposal after a retirement", async () => {
+  it("enforces the 128-rule cap and accepts a proposal after a retirement", async () => {
+    expect(ROUTING_LIMITS.rules).toBe(128);
+    // About the size of a stored rule today (rule set 73: 13 KB of rows for 32 rules), so
+    // a full set also stays inside the byte bounds.
+    const terms = Array.from({ length: 12 }, (_, term) => `subject.contains("promo-${term}")`);
     await seed({
       ...baseConfig,
-      rules: Array.from({ length: 32 }, (_, index) => ({
+      rules: Array.from({ length: ROUTING_LIMITS.rules }, (_, index) => ({
         id: `synthetic-${index}`,
         priority: index,
-        match: `subject.contains("${index}")`,
+        match: `from == "news-${index}@example.com" && (${terms.join(" || ")})`,
         outcome: "notify",
       })),
     });
@@ -1056,7 +1060,7 @@ describe("live rule set change validation", () => {
     await call("retire_routing_rule", { expected_rule_set_id: 3, rule_id: "synthetic-0" });
     expect(
       await call("propose_routing_rule", { expected_rule_set_id: 4, rule: secretRule }),
-    ).toMatchObject({ rule_count: 32 });
+    ).toMatchObject({ rule_count: ROUTING_LIMITS.rules });
   });
 });
 

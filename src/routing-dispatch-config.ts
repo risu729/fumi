@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { compileShadowRouter, readRoutingConfig } from "./routing.ts";
+import { compileShadowRouter, readRoutingConfig, ROUTING_LIMITS } from "./routing.ts";
 import { notificationAdapterSchema, dispatchDigest } from "./plugin-offer.ts";
 import { artifactJson, readRuleSet } from "./routing-config-store.ts";
 
@@ -39,7 +39,7 @@ const artifactSchema = v.strictObject({
   generation: positive,
   enabled: v.boolean(),
   routing: v.strictObject({
-    configJson: v.pipe(v.string(), v.maxLength(64 * 1024)),
+    configJson: v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.configBytes)),
     manifests: v.pipe(
       v.array(v.strictObject({ json: v.pipe(v.string(), v.maxLength(8192)) })),
       v.maxLength(16),

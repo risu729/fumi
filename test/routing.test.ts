@@ -693,7 +693,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       compileShadowRouter("{".repeat(ROUTING_LIMITS.configBytes + 1), []),
     ).rejects.toThrow();
     await expect(compileShadowRouter("{}", [])).rejects.toThrow();
-    const rules = Array.from({ length: 33 }, (_, index) => ({
+    const rules = Array.from({ length: ROUTING_LIMITS.rules + 1 }, (_, index) => ({
       id: `rule-${index}`,
       priority: 1,
       match: "true",
