@@ -166,18 +166,22 @@ async function routingGate(
     return { status: "push", rulePush: false };
   }
   if (!config) return { status: "push", rulePush: false };
-  let metadata;
+  let live;
   try {
     // A rule that names authDomain needs it, read as routing reads it (ADR 0017 item 9).
-    metadata = await liveRoutingMetadata(db, rawKey, config.router.readsSignals ? env : undefined);
+    live = await liveRoutingMetadata(db, rawKey, config.router.readsSignals ? env : undefined);
   } catch (error) {
     // The original cannot be read: routing holds the mail too, and no rule can be read
     // for it. Any other error fails the step, which is retried, as before.
     if (!(error instanceof AuthDomainUnavailableError)) throw error;
     return { status: "push", rulePush: false };
   }
-  if (!metadata) return { status: "push", rulePush: false };
-  const decision = config.router.evaluate({ ...metadata, ...pushInputs }, "live");
+  if (!live) return { status: "push", rulePush: false };
+  const decision = config.router.evaluate(
+    { ...live.metadata, ...pushInputs },
+    "live",
+    live.receivedAt,
+  );
   if (decision.status !== "shadow") return { status: "push", rulePush: false };
   const rulePush = decision.fallback.push === true;
   // Dispatch switched off routes nothing, so no owner holds the mail; the rules still say
@@ -313,15 +317,15 @@ async function authenticatedSender(
   rawKey: string,
   from: string,
 ): Promise<boolean> {
-  let metadata;
+  let live;
   try {
-    metadata = await liveRoutingMetadata(db, rawKey, env);
+    live = await liveRoutingMetadata(db, rawKey, env);
   } catch (error) {
     if (error instanceof AuthDomainUnavailableError) return false;
     throw error;
   }
   const domain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
-  return !!metadata?.authDomain && metadata.authDomain === domain;
+  return !!live?.metadata.authDomain && live.metadata.authDomain === domain;
 }
 
 /** Claims the mail in `mail_pushes` and sends one notification to the owner's devices. */

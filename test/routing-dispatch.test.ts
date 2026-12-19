@@ -1257,6 +1257,46 @@ describe("durable routing dispatch in workerd", () => {
     ).toEqual([{ outcome: "ignore" }, { outcome: "ignore" }]);
     expect(owner.requests.length).toBeGreaterThan(0);
   });
+  it("routes by an expiring rule only the mail received before its expiry (fumi#500)", async () => {
+    const at = (minute: number) => `2026-11-12T00:${String(minute).padStart(2, "0")}:00.000Z`;
+    const config: Artifact = artifact();
+    config.routing.configJson = JSON.stringify({
+      ...(JSON.parse(config.routing.configJson) as object),
+      rules: [
+        {
+          id: "synthetic-campaign",
+          priority: 1,
+          match: 'subject == "Campaign"',
+          outcome: "ignore",
+          expiresAt: at(12),
+        },
+      ],
+      fallback: "unresolved",
+    });
+    await configure(config);
+    const before = await source(1, { subject: "Campaign", receivedAt: at(11) });
+    const atExpiry = await source(2, { subject: "Campaign", receivedAt: at(12) });
+    const run = runtime({ "active-a": service().binding });
+    run.resolveFallback = async () => ({
+      outcome: "leave",
+      category: null,
+      urgent: false,
+      evidenceCode: "synthetic",
+    });
+    for (let pass = 0; pass < 3; pass++) {
+      // oxlint-disable-next-line no-await-in-loop -- Each pass routes the next sources.
+      await repairRoutingDispatch(env, run);
+      // oxlint-disable-next-line no-await-in-loop -- Lets the next pass take new leases.
+      await advance();
+    }
+    const job = (rawKey: string) =>
+      env.MAIL_CATALOG.prepare("SELECT outcome,rule_id FROM routing_dispatch_jobs WHERE raw_key=?")
+        .bind(rawKey)
+        .first();
+    expect(await job(before.rawKey)).toEqual({ outcome: "ignore", rule_id: "synthetic-campaign" });
+    // Received at the expiry: routed as if the rule were not there, by the classifier.
+    expect(await job(atExpiry.rawKey)).toEqual({ outcome: "leave", rule_id: null });
+  });
   it("stores the spam flag with the decision and closes spam the switch allowed (ADR 0021 decisions 4 and 5)", async () => {
     const config: Artifact = await withOwner(artifact());
     config.routing.configJson = JSON.stringify({

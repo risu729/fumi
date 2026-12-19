@@ -1,0 +1,11 @@
+-- Rule expiry (fumi#500).
+--
+-- routing_rules.expires_at: milliseconds; the rule decides only mail received before
+-- it, and mail received at or after it is routed as if the rule were not there. NULL
+-- for a rule that does not expire.
+--
+-- A running Worker without this column names only its own: a rule set it writes leaves
+-- it NULL, so it drops the expiry of every rule it copies into that set. A Worker from
+-- before it reads a stored expiring rule as one that never expires. Set no expiry until
+-- the new Worker serves every request, and roll back no further while one is stored.
+ALTER TABLE routing_rules ADD COLUMN expires_at INTEGER;

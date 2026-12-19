@@ -49,14 +49,28 @@ function stored(rule: RoutingRule, addedAt: number | null, changedAt: number | n
     ...(rule.label !== undefined ? { label: rule.label } : {}),
     ...(rule.push ? { push: true } : {}),
     ...(rule.spam ? { spam: true } : {}),
+    ...(rule.expiresAt !== undefined ? { expiresAt: Date.parse(rule.expiresAt) } : {}),
     addedAt,
     changedAt,
   };
 }
 const publicRule = (rule: StoredRule): RoutingRule => {
-  const { addedAt: _added, changedAt: _changed, ...fields } = rule;
-  return normalized(fields);
+  const { addedAt: _added, changedAt: _changed, expiresAt, ...fields } = rule;
+  return normalized({
+    ...fields,
+    ...(expiresAt !== undefined ? { expiresAt: new Date(expiresAt).toISOString() } : {}),
+  });
 };
+
+/** A new expiry must be a real instant later than now: one that has passed would never
+ * apply (fumi#500). */
+function checkExpiry(rule: RoutingRule, now: number) {
+  if (rule.expiresAt === undefined) return;
+  if (!v.is(instant, rule.expiresAt))
+    throw new RuleChangeError("invalid_arguments", "rule.expires_at");
+  if (Date.parse(rule.expiresAt) <= now)
+    throw new RuleChangeError("rule_expiry_past", "rule.expires_at");
+}
 
 /** The next rule set: `current` with the change applied, as id `current.id + 1`, with
  * rules in the order `readRuleSet` returns them (priority, then ID), so its hash is the
@@ -102,6 +116,7 @@ async function buildRuleSet(
         throw new RuleChangeError("rule_limit_exceeded", "rule");
       const rule = normalized(change.rule);
       checkRule(rule);
+      checkExpiry(rule, now);
       return { ...next, ruleId: rule.id, rules: [...rules, stored(rule, now, now)] };
     }
     case "update":
@@ -117,6 +132,9 @@ async function buildRuleSet(
       const before = rules[index]!;
       if (JSON.stringify(rule) === JSON.stringify(publicRule(before)))
         throw new RuleChangeError("rule_unchanged", "rule");
+      // An expiry the rule already has may stay as it is, passed or not: the rule's other
+      // fields can still be changed (for example its label before it is retired).
+      if (rule.expiresAt !== publicRule(before).expiresAt) checkExpiry(rule, now);
       rules[index] = stored(rule, before.addedAt, now);
       return { ...next, ruleId: change.ruleId, rules };
     }

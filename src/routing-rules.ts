@@ -13,7 +13,7 @@ import {
   loadDispatchConfiguration,
   parseDispatchArtifact,
 } from "./routing-dispatch-config.ts";
-import { routingMetadata, routingRecipient } from "./routing-dispatch.ts";
+import { routingMetadata, routingReceivedAt, routingRecipient } from "./routing-dispatch.ts";
 import { MailReadError } from "./mail-read.ts";
 import {
   artifactJson,
@@ -146,7 +146,7 @@ export async function loadRuleSet(env: RoutingRulesEnvironment, id?: number): Pr
 
 const iso = (time: number | null) => (time === null ? null : new Date(time).toISOString());
 
-function publicRuleSet(set: RuleSet) {
+function publicRuleSet(set: RuleSet, now: number) {
   const stored = set.stored;
   const times = new Map((stored?.rules ?? []).map((rule) => [rule.id, rule]));
   return {
@@ -175,6 +175,10 @@ function publicRuleSet(set: RuleSet) {
       label: rule.label ?? null,
       push: rule.push ?? null,
       spam: rule.spam ?? null,
+      // An expired rule stays listed until it is retired; it decides no mail received
+      // since (fumi#500).
+      expires_at: rule.expiresAt ?? null,
+      expired: rule.expiresAt !== undefined && now >= Date.parse(rule.expiresAt),
       // null when the rule existed before the rule sets moved to D1 (ADR 0020).
       added_at: iso(times.get(rule.id)?.addedAt ?? null),
       changed_at: iso(times.get(rule.id)?.changedAt ?? null),
@@ -199,7 +203,7 @@ export async function listRoutingRules(env: RoutingRulesEnvironment, ruleSetId?:
     listRuleSets(env.MAIL_CATALOG, ROUTING_RULE_SET_HISTORY).catch(() => null),
   ]);
   return {
-    rule_set: publicRuleSet(set),
+    rule_set: publicRuleSet(set, Date.now()),
     // The rule sets in D1, newest first; empty when none is stored, null when storage
     // could not be read. The first id is the expected_rule_set_id of the next change.
     rule_sets: ruleSets,
@@ -417,6 +421,7 @@ export async function routingRuleUsage(
             recipient: routingRecipient(row),
           },
           "live",
+          routingReceivedAt(row.received_at),
         )
       : null;
     if (!decision || decision.status !== "shadow") {
@@ -686,6 +691,31 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
         updated_at: new Date(job.updated_at).toISOString(),
       }
     : null;
+  // The expiring rules of the rule set the job was decided under, and whether each still
+  // applied to this mail (received before its expiry, fumi#500): null without a job or
+  // when that set cannot be read.
+  let expiringRules: { rule_id: string; expires_at: string; applied: boolean }[] | null = null;
+  if (job) {
+    try {
+      const set = await readRuleSet(env.MAIL_CATALOG, job.revision);
+      const received = routingReceivedAt(source.received_at);
+      expiringRules = set
+        ? set.rules.flatMap((rule) =>
+            rule.expiresAt === undefined
+              ? []
+              : [
+                  {
+                    rule_id: rule.id,
+                    expires_at: new Date(rule.expiresAt).toISOString(),
+                    applied: received !== null && received < rule.expiresAt,
+                  },
+                ],
+          )
+        : null;
+    } catch {
+      expiringRules = null;
+    }
+  }
 
   return {
     message_id: `mail_${source.external_id}`,
@@ -698,6 +728,7 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
     dispatch: { job: dispatchJob, offers, offers_truncated: offerRows.length > limit },
     classifications,
     classifications_truncated: classificationRows.length > limit,
+    expiring_rules: expiringRules,
     rule_id_note: RULE_ID_NOTE,
   };
 }

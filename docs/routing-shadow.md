@@ -183,9 +183,9 @@ scopes do not grant them, and the tools are not listed for a principal without
 
 | Tool | Returns |
 | --- | --- |
-| `list_routing_rules` | The newest rule set, or `rule_set_id`: its id, time, principal and operation, rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`, `label`, `push`, `added_at`, `changed_at`, owners, fallback, cutoff, destination id, generation, `enabled`, `activated` and router SHA-256; and the newest 20 rule sets |
+| `list_routing_rules` | The newest rule set, or `rule_set_id`: its id, time, principal and operation, rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`, `label`, `push`, `spam`, `expires_at`, `expired`, `added_at`, `changed_at`, owners, fallback, cutoff, destination id, generation, `enabled`, `activated` and router SHA-256; and the newest 20 rule sets |
 | `routing_rule_usage` | The newest rule set, or `rule_set_id`, evaluated on the stored metadata of recent live mail: per-rule match count, first and last matched receipt time, sample `mail_` IDs and unmatched rules over a window; plugin candidates, mail it could not evaluate, classifier outcomes by category and dispatch states |
-| `explain_routing` | For one `mail_` ID: the deciding rule, plugin or classifier outcome with the rule set revision it was decided under, and the dispatch and classification rows behind it |
+| `explain_routing` | For one `mail_` ID: the deciding rule, plugin or classifier outcome with the rule set revision it was decided under, the dispatch and classification rows behind it, and `expiring_rules`: that rule set's rules with an expiry, each with `applied` ([rule expiry](routing-dispatch.md#changing-rules-over-mcp)) |
 
 Exposure. `match` expressions can contain private addresses. These tools are the
 only path that returns rule bodies, and they return them only to an authenticated
