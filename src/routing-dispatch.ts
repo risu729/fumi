@@ -5,7 +5,12 @@ import {
   routingSignals,
 } from "./routing-auth.ts";
 import * as v from "valibot";
-import { OWNER_FAILED_CATEGORY, ROUTING_LIMITS, routingCategorySchema } from "./routing.ts";
+import {
+  OWNER_FAILED_CATEGORY,
+  ROUTING_LIMITS,
+  routingCategorySchema,
+  routingReceivedAt,
+} from "./routing.ts";
 import type { RoutingMetadata, ShadowCandidate, ShadowDecision } from "./routing.ts";
 import { parseReceipt } from "./receipt-schema.ts";
 import { inboundMessageId } from "./mail-read.ts";
@@ -533,14 +538,6 @@ export function routingMetadata(row: {
   } catch {
     return null;
   }
-}
-
-/** The receive time a rule's expiry is judged by (fumi#500): `received_at` in
- * milliseconds, null when unknown or unreadable. */
-export function routingReceivedAt(receivedAt: string | null): number | null {
-  if (receivedAt === null) return null;
-  const time = Date.parse(receivedAt);
-  return Number.isFinite(time) ? time : null;
 }
 
 async function source(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {

@@ -11,6 +11,20 @@ import {
 } from "./routing-config-store.ts";
 import { POLICY_BYTES, routingPolicyConfigSchema } from "./routing-policy.ts";
 import { RuleChangeError } from "./routing-rule-changes.ts";
+import { routingInstantSchema } from "./routing.ts";
+
+/** Sender notes as the tools take them, with `expires_at` as a `toISOString` instant,
+ * as stored notes (milliseconds). A date that does not exist is `invalid_arguments`. */
+export function senderNotesFromInput(
+  notes: readonly (Omit<SenderNote, "expiresAt"> & { expires_at?: string | undefined })[],
+): SenderNote[] {
+  return notes.map(({ expires_at, ...note }) => {
+    if (expires_at === undefined) return { ...note, ignore: [...note.ignore] };
+    if (!v.is(routingInstantSchema, expires_at))
+      throw new RuleChangeError("invalid_arguments", "sender_notes");
+    return { ...note, ignore: [...note.ignore], expiresAt: Date.parse(expires_at) };
+  });
+}
 
 /**
  * The live classifier policy over MCP (ADR 0020). Each change reads the newest policy,
@@ -40,7 +54,7 @@ const POLICY_LIST_LIMIT = 20;
 /** The content columns, compared to tell an unchanged policy and the call's own write. */
 const content = (policy: StoredPolicy) => policyJson(policy);
 
-function publicPolicy(policy: StoredPolicy, policySha256: string) {
+function publicPolicy(policy: StoredPolicy, policySha256: string, now: number) {
   return {
     id: policy.id,
     created_at: new Date(policy.createdAt).toISOString(),
@@ -56,7 +70,14 @@ function publicPolicy(policy: StoredPolicy, policySha256: string) {
     allow_model_ignore: policy.allowModelIgnore,
     allow_spam_ignore: policy.allowSpamIgnore,
     link_selection_enabled: policy.linkSelectionEnabled,
-    sender_notes: policy.senderNotes.map((note) => ({ ...note, ignore: [...note.ignore] })),
+    // An expired note stays listed until it is removed; the classifier reads it for no
+    // mail received since (fumi#500).
+    sender_notes: policy.senderNotes.map(({ expiresAt, ...note }) => ({
+      ...note,
+      ignore: [...note.ignore],
+      expires_at: expiresAt === undefined ? null : new Date(expiresAt).toISOString(),
+      expired: expiresAt !== undefined && now >= expiresAt,
+    })),
     policy_sha256: policySha256,
   };
 }
@@ -91,7 +112,7 @@ export async function getRoutingPolicy(
     return { status: policyId === undefined ? "absent" : "not_found", policy: null, policies };
   const sha = await checked(policy);
   if (!sha) return { status: "unreadable", policy: null, policies };
-  return { status: "configured", policy: publicPolicy(policy, sha), policies };
+  return { status: "configured", policy: publicPolicy(policy, sha, Date.now()), policies };
 }
 
 function nextPolicy(
@@ -188,6 +209,20 @@ export async function changeRoutingPolicy(
   if (!current) throw new RuleChangeError("configuration_absent");
   if (current.id !== change.expectedPolicyId)
     throw new RuleChangeError("configuration_conflict", "expected_policy_id");
+  // A new or changed expiry must be later than now; a note may keep the one it has,
+  // passed or not (fumi#500).
+  if (change.operation === "update") {
+    const kept = new Map(current.senderNotes.map((note) => [note.id, note.expiresAt]));
+    if (
+      change.senderNotes?.some(
+        (note) =>
+          note.expiresAt !== undefined &&
+          note.expiresAt !== kept.get(note.id) &&
+          note.expiresAt <= now,
+      )
+    )
+      throw new RuleChangeError("rule_expiry_past", "sender_notes");
+  }
   const next = nextPolicy(current, target, change, principal, now);
   const path =
     change.operation === "rollback"

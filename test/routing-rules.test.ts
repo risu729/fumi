@@ -14,7 +14,9 @@ import {
   routingRuleUsage,
   USAGE_SQL,
 } from "../src/routing-rules.ts";
-import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
+import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
+import { loadRoutingPolicy } from "../src/routing-policy.ts";
+import { sha256Hex } from "../src/model-request.ts";
 
 // Synthetic rules only. The marker stands in for a private address in a rule body.
 const SECRET = "rule-secret-marker@example.invalid";
@@ -926,6 +928,63 @@ describe("explain_routing", () => {
     expect((await explainRouting(env, after.messageId)).expiring_rules).toEqual([
       { rule_id: "synthetic-beta", expires_at: expiresAt, applied: false },
     ]);
+  });
+
+  it("lists the expiring sender notes of the newest policy that classified the mail (fumi#500)", async () => {
+    await configure();
+    const expiresAt = `${day(0)}T10:00:00.000Z`;
+    const note = { id: "synthetic-news", field: "from", value: "a@example.invalid", text: "N." };
+    await storePolicy({
+      schemaVersion: 1,
+      enabled: true,
+      provider: "anthropic",
+      model: "claude-haiku-5-5",
+      instructions: "Synthetic instructions.",
+      maxCallsPerDay: 10,
+      minimumConfidence: 0.65,
+      allowModelIgnore: false,
+      senderNotes: [
+        { ...note, ignore: [], expiresAt },
+        { ...note, id: "synthetic-forever", ignore: [] },
+      ],
+    });
+    const loaded = (await loadRoutingPolicy(env))!;
+    const sha = await sha256Hex(loaded.input.bytes);
+    const classify = async (message: { rawKey: string }, policySha: string) =>
+      env.MAIL_CATALOG.prepare(`INSERT INTO routing_classifications(raw_key,policy_sha256,source_sha256,
+        manifest_key,state,result_json,updated_at) VALUES (?,?,?,?,'complete',?,?)`)
+        .bind(
+          message.rawKey,
+          policySha,
+          "a".repeat(64),
+          `${message.rawKey}.manifest`,
+          JSON.stringify({
+            outcome: "leave",
+            category: null,
+            urgent: false,
+            evidenceCode: "model_uncertain",
+          }),
+          NOW,
+        )
+        .run();
+    const before = await source(day(0), "before", { hour: "09" });
+    const after = await source(day(0), "after", { hour: "10" });
+    const older = await source(day(0), "older", { hour: "09" });
+    await classify(before, sha);
+    await classify(after, sha);
+    await classify(older, "b".repeat(64));
+    const explained = await explainRouting(env, before.messageId);
+    expect(v.is(toolOutputSchemas.explain_routing, explained)).toBe(true);
+    expect(explained.expiring_sender_notes).toEqual([
+      { note_id: "synthetic-news", expires_at: expiresAt, applied: true },
+    ]);
+    expect((await explainRouting(env, after.messageId)).expiring_sender_notes).toEqual([
+      { note_id: "synthetic-news", expires_at: expiresAt, applied: false },
+    ]);
+    // Classified under another policy, or not classified: unknown.
+    expect((await explainRouting(env, older.messageId)).expiring_sender_notes).toBeNull();
+    const unclassified = await source(day(0), "unclassified");
+    expect((await explainRouting(env, unclassified.messageId)).expiring_sender_notes).toBeNull();
   });
 
   it("names no rule for a static-rule decision stored without one", async () => {

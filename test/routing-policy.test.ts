@@ -756,6 +756,58 @@ describe("bounded private routing policy in workerd", () => {
     ).toMatchObject({ outcome: "unknown", evidenceCode: "auth_domain_unavailable" });
     expect(never).not.toHaveBeenCalled();
   });
+  it("reads an expiring sender note only for mail received before its expiry (fumi#500)", async () => {
+    const expiresAt = "2026-11-12T00:00:00.000Z";
+    const note = {
+      id: "synthetic-news",
+      field: "authDomain",
+      value: "news.example",
+      text: 'Synthetic News: ignore a promotion (reasonCode "no_value_notice").',
+      ignore: ["no_value_notice"],
+      expiresAt,
+    };
+    await configure({ maxCallsPerDay: 20, senderNotes: [note] });
+    const ignore = {
+      outcome: "ignore",
+      category: null,
+      urgent: false,
+      confidence: 0.99,
+      reasonCode: "no_value_notice",
+    };
+    const received = async (id: string, receivedAt: string | null) => {
+      const input = { ...(await source(id)), receivedAt };
+      await env.MAIL_CATALOG.prepare(
+        "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES (?,?,?,'pass',?)",
+      )
+        .bind(input.rawKey, input.rawSha256, "news.example", now)
+        .run();
+      return input;
+    };
+    const run = async (input: PolicySource) => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(output(ignore));
+      const result = await resolveRoutingPolicy(modelEnv(), input, {
+        fetch: fetcher,
+        now: () => now + 86_400_000,
+      });
+      return { result, system: JSON.parse(String(fetcher.mock.calls[0]![1]?.body)).system };
+    };
+    // One millisecond before the expiry the note is read and allows the ignore, even
+    // when classified later.
+    const before = await run(await received("note-before", "2026-11-11T23:59:59.999Z"));
+    expect(before.result).toMatchObject({ outcome: "ignore", senderNote: "synthetic-news" });
+    expect(before.system).toContain("Synthetic News");
+    // At the expiry, after it, and with an unknown receive time: no note, so no ignore.
+    for (const [id, at] of [
+      ["note-at", expiresAt],
+      ["note-after", "2026-11-12T00:00:00.001Z"],
+      ["note-unknown", null],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- One model call at a time.
+      const after = await run(await received(id, at));
+      expect(after.system).not.toContain("Synthetic News");
+      expect(after.result).toMatchObject({ outcome: "unknown" });
+    }
+  });
   it("never lets a sender note close an SMS: it is matched by number only", async () => {
     await configure({
       senderNotes: [

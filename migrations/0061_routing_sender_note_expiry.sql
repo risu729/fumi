@@ -1,0 +1,11 @@
+-- Sender note expiry (fumi#500).
+--
+-- routing_sender_notes.expires_at: milliseconds; the classifier reads the note only for
+-- mail received before it. NULL for a note that does not expire.
+--
+-- A running Worker without this column lists only its own columns: a policy it writes
+-- leaves it NULL, so it drops the expiry of every note it copies into that policy. A
+-- Worker from before it reads a stored expiring note as one that never expires. Set no
+-- expiry until the new Worker serves every request, and roll back no further while one
+-- is stored.
+ALTER TABLE routing_sender_notes ADD COLUMN expires_at INTEGER;

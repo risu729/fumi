@@ -4,6 +4,7 @@ import {
   type RoutingConfig,
   outcomeName,
   readRoutingConfig,
+  routingReceivedAt,
   routingRuleSchema,
 } from "./routing.ts";
 import { classifierOutcome, jobOutcome, type RoutingOutcome } from "./routing-outcome.ts";
@@ -13,8 +14,10 @@ import {
   loadDispatchConfiguration,
   parseDispatchArtifact,
 } from "./routing-dispatch-config.ts";
-import { routingMetadata, routingReceivedAt, routingRecipient } from "./routing-dispatch.ts";
+import { routingMetadata, routingRecipient } from "./routing-dispatch.ts";
 import { MailReadError } from "./mail-read.ts";
+import { sha256Hex } from "./model-request.ts";
+import { loadRoutingPolicy, routingPolicyConfigSchema } from "./routing-policy.ts";
 import {
   artifactJson,
   listRuleSets,
@@ -716,6 +719,31 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
       expiringRules = null;
     }
   }
+  // The same for the sender notes of the policy that classified the mail, while it is
+  // still the newest policy (classifications name a policy only by its hash).
+  let expiringNotes: { note_id: string; expires_at: string; applied: boolean }[] | null = null;
+  if (classificationRows.length)
+    try {
+      const loaded = await loadRoutingPolicy(env);
+      const sha = loaded ? await sha256Hex(loaded.input.bytes) : null;
+      if (loaded && classificationRows.some((row) => row.policy_sha256 === sha)) {
+        const policy = v.parse(routingPolicyConfigSchema, JSON.parse(loaded.input.text));
+        const received = routingReceivedAt(source.received_at);
+        expiringNotes = (policy.senderNotes ?? []).flatMap((note) =>
+          note.expiresAt === undefined
+            ? []
+            : [
+                {
+                  note_id: note.id,
+                  expires_at: note.expiresAt,
+                  applied: received !== null && received < Date.parse(note.expiresAt),
+                },
+              ],
+        );
+      }
+    } catch {
+      expiringNotes = null;
+    }
 
   return {
     message_id: `mail_${source.external_id}`,
@@ -729,6 +757,7 @@ async function explanation(env: RoutingRulesEnvironment, messageId: string) {
     classifications,
     classifications_truncated: classificationRows.length > limit,
     expiring_rules: expiringRules,
+    expiring_sender_notes: expiringNotes,
     rule_id_note: RULE_ID_NOTE,
   };
 }

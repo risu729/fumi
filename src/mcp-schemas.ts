@@ -24,6 +24,10 @@ const ruleInput = v.strictObject({
     v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
   ),
 });
+/** A sender note as the tools take it: `expires_at` in `toISOString` form; the policy
+ * writer checks that it is a real date. */
+const { expiresAt: senderNoteExpiry, ...senderNoteEntries } = senderNoteFields.entries;
+const senderNoteInput = v.strictObject({ ...senderNoteEntries, expires_at: senderNoteExpiry });
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
 const address = v.pipe(v.string(), v.minLength(3), v.maxLength(254));
@@ -248,7 +252,7 @@ export const toolSchemas = {
     allow_spam_ignore: v.optional(v.boolean()),
     link_selection_enabled: v.optional(v.boolean()),
     // The whole list; the policy validator checks the rest (`senderNoteSchema`, unique ids).
-    sender_notes: v.optional(v.pipe(v.array(senderNoteFields), v.maxLength(SENDER_NOTE_LIMIT))),
+    sender_notes: v.optional(v.pipe(v.array(senderNoteInput), v.maxLength(SENDER_NOTE_LIMIT))),
   }),
   rollback_routing_policy: v.strictObject({
     expected_policy_id: ruleSetId,
@@ -501,7 +505,13 @@ const getPolicyOutput = v.strictObject({
       allow_model_ignore: v.boolean(),
       allow_spam_ignore: v.boolean(),
       link_selection_enabled: v.nullable(v.boolean()),
-      sender_notes: v.array(senderNoteFields),
+      sender_notes: v.array(
+        v.strictObject({
+          ...senderNoteEntries,
+          expires_at: v.nullable(isoTime),
+          expired: v.boolean(),
+        }),
+      ),
       policy_sha256: sha256,
     }),
   ),
@@ -654,6 +664,9 @@ const routingOutputs = {
     classifications_truncated: v.boolean(),
     expiring_rules: v.nullable(
       v.array(v.strictObject({ rule_id: routingId, expires_at: isoTime, applied: v.boolean() })),
+    ),
+    expiring_sender_notes: v.nullable(
+      v.array(v.strictObject({ note_id: routingId, expires_at: isoTime, applied: v.boolean() })),
     ),
     rule_id_note: v.string(),
   }),
