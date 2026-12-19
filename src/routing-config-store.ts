@@ -457,6 +457,9 @@ export interface SenderNote {
   value: string;
   text: string;
   ignore: string[];
+  /** Milliseconds: the classifier reads the note only for mail received before it
+   * (fumi#500, migration 0061). */
+  expiresAt?: number;
 }
 interface NoteRow {
   note_id: string;
@@ -464,6 +467,7 @@ interface NoteRow {
   match_value: string;
   text: string;
   ignore_json: string;
+  expires_at: number | null;
 }
 interface PolicyRow {
   id: number;
@@ -497,7 +501,7 @@ export async function readPolicy(database: D1Database, id?: number): Promise<Sto
     .first<PolicyRow>();
   if (!row) return null;
   const notes = await db
-    .prepare(`SELECT n.note_id,n.match_field,n.match_value,n.text,
+    .prepare(`SELECT n.note_id,n.match_field,n.match_value,n.text,n.expires_at,
       (SELECT json_group_array(reason_code) FROM (SELECT reason_code FROM routing_sender_note_ignores i
         WHERE i.policy_id=n.policy_id AND i.note_id=n.note_id ORDER BY i.position)) AS ignore_json
       FROM routing_sender_notes n WHERE n.policy_id=? ORDER BY n.position`)
@@ -525,6 +529,7 @@ export async function readPolicy(database: D1Database, id?: number): Promise<Sto
       value: note.match_value,
       text: note.text,
       ignore: JSON.parse(note.ignore_json) as string[],
+      ...(note.expires_at !== null ? { expiresAt: note.expires_at } : {}),
     })),
   };
 }
@@ -580,6 +585,10 @@ export function policyJson(policy: StoredPolicy): string {
             value: note.value,
             text: note.text,
             ignore: note.ignore,
+            // Left out without one, so a note without expiry keeps the policy's hash.
+            ...(note.expiresAt !== undefined
+              ? { expiresAt: new Date(note.expiresAt).toISOString() }
+              : {}),
           })),
         }),
   });
@@ -618,9 +627,17 @@ export function policyStatements(
       ),
     ...policy.senderNotes.flatMap((note, position) => [
       database
-        .prepare(`INSERT INTO routing_sender_notes(policy_id,position,note_id,match_field,match_value,text)
-        VALUES(?,?,?,?,?,?)`)
-        .bind(policy.id, position, note.id, note.field, note.value, note.text),
+        .prepare(`INSERT INTO routing_sender_notes(policy_id,position,note_id,match_field,match_value,text,
+        expires_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(
+          policy.id,
+          position,
+          note.id,
+          note.field,
+          note.value,
+          note.text,
+          note.expiresAt ?? null,
+        ),
       ...note.ignore.map((code, index) =>
         database
           .prepare(`INSERT INTO routing_sender_note_ignores(policy_id,note_id,position,reason_code)

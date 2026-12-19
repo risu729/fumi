@@ -99,7 +99,15 @@ export async function storePolicy(
     allowModelIgnore: config["allowModelIgnore"] as boolean,
     allowSpamIgnore: config["allowSpamIgnore"] === true,
     linkSelectionEnabled: linkSelection ? linkSelection.enabled : null,
-    senderNotes: (config["senderNotes"] as StoredPolicy["senderNotes"] | undefined) ?? [],
+    // Notes in the policy object's shape: `expiresAt` as a `toISOString` instant.
+    senderNotes: (
+      (config["senderNotes"] as
+        | (Omit<StoredPolicy["senderNotes"][number], "expiresAt"> & { expiresAt?: string })[]
+        | undefined) ?? []
+    ).map(({ expiresAt, ...note }) => ({
+      ...note,
+      ...(expiresAt !== undefined ? { expiresAt: Date.parse(expiresAt) } : {}),
+    })),
   };
   await db.batch(policyStatements(db, policy, newest?.id ?? null));
   return policy;

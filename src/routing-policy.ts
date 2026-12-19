@@ -8,7 +8,7 @@ import {
   sha256Hex as sha256,
 } from "./model-request.ts";
 import { htmlToText } from "./html-text.ts";
-import { OWNER_FAILED_CATEGORY } from "./routing.ts";
+import { OWNER_FAILED_CATEGORY, routingInstantSchema, routingReceivedAt } from "./routing.ts";
 import { policyJson, readPolicy } from "./routing-config-store.ts";
 import type { RoutingMetadata } from "./routing.ts";
 import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from "./routing-auth.ts";
@@ -44,9 +44,15 @@ export const senderNoteFields = v.strictObject({
   value: v.pipe(v.string(), v.regex(/^[^\sA-Z,]+$/), v.maxLength(320)),
   text: v.pipe(v.string(), v.regex(/^[^\r\n]+$/), v.maxLength(500)),
   ignore: v.pipe(v.array(v.pipe(v.string(), v.regex(/^[a-z][a-z0-9_]{0,31}$/))), v.maxLength(8)),
+  /** The classifier reads the note only for mail received before this UTC instant
+   * (`toISOString` form; fumi#500). Absent: it does not expire. */
+  expiresAt: v.optional(
+    v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
+  ),
 });
 /** `senderNoteFields` with the checks JSON Schema cannot say: lowercase, no built-in or
- * repeated code, and ignore codes only on an `authDomain` note. */
+ * repeated code, ignore codes only on an `authDomain` note, and an expiry that is a real
+ * date. */
 export const senderNoteSchema = v.pipe(
   senderNoteFields,
   v.check(
@@ -62,7 +68,8 @@ export const senderNoteSchema = v.pipe(
       ) &&
       (note.ignore.length === 0 || note.field === "authDomain") &&
       // `authDomain` is lowercase punycode (src/dkim.ts): anything else never matches.
-      (note.field !== "authDomain" || /^[a-z0-9.-]+$/.test(note.value)),
+      (note.field !== "authDomain" || /^[a-z0-9.-]+$/.test(note.value)) &&
+      (note.expiresAt === undefined || v.is(routingInstantSchema, note.expiresAt)),
   ),
 );
 /** Also holds the opt-in of link selection (`link-selection.ts`). */
@@ -147,10 +154,24 @@ const outputSchema = (reasonCodes: readonly string[]) => ({
   additionalProperties: false,
 });
 type SenderNoteConfig = v.InferOutput<typeof senderNoteSchema>;
+/** The notes in force for mail received at `receivedAt` (milliseconds, null when
+ * unknown): a note with `expiresAt` only for mail received before it (fumi#500). */
+export function activeSenderNotes(
+  notes: readonly SenderNoteConfig[],
+  receivedAt: number | null,
+): SenderNoteConfig[] {
+  return notes.filter(
+    (note) =>
+      note.expiresAt === undefined ||
+      (receivedAt !== null && receivedAt < Date.parse(note.expiresAt)),
+  );
+}
+
 /**
  * The notes that apply to this mail or SMS, in policy order (ADR 0017 item 11): a
  * note's value equals the `authDomain` (mail only), the From address or sender, or one
- * of the To addresses or the line number, compared lowercase.
+ * of the To addresses or the line number, compared lowercase. Pass the notes in force
+ * (`activeSenderNotes`).
  */
 export function matchedSenderNotes(
   notes: readonly SenderNoteConfig[],
@@ -305,7 +326,12 @@ export async function resolveRoutingPolicy(
       ? storedResolution(JSON.parse(previous.result_json) as PolicyResolution)
       : held("policy_or_source_changed");
   if (!env.ROUTING_ANTHROPIC_API_KEY) return held("model_not_configured");
-  const notes = config.senderNotes ?? [];
+  // Only the notes in force when the mail was received (fumi#500): the same mail always
+  // reads the same notes, so a cached answer under this policy stays right.
+  const notes = activeSenderNotes(
+    config.senderNotes ?? [],
+    routingReceivedAt(source.receivedAt ?? null),
+  );
   // The sender signals of every mail (ADR 0021 decision 3). Once a note matches by
   // `authDomain`, an original that cannot be read holds the mail; otherwise the classifier
   // reads empty signals then. An SMS has none.

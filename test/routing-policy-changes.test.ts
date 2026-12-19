@@ -405,6 +405,68 @@ describe("live classifier policy changes", () => {
     expect(await policyCount()).toBe(1);
   });
 
+  it("stores a sender note's expiry, lists whether it passed, and refuses a past one (fumi#500)", async () => {
+    await seed();
+    const day = 86_400_000;
+    const second = Math.floor(Date.now() / 1000) * 1000;
+    const future = new Date(second + day).toISOString();
+    const past = new Date(second - day).toISOString();
+    const note = {
+      id: "synthetic-news",
+      field: "authDomain",
+      value: "news.example",
+      text: "Synthetic note.",
+      ignore: ["no_value_notice"],
+    };
+    const update = (expected: number, notes: unknown[]) =>
+      call("update_routing_policy", { expected_policy_id: expected, sender_notes: notes });
+    expect(await rejected(update(1, [{ ...note, expires_at: past }]))).toMatchObject({
+      code: "rule_expiry_past",
+      path: "sender_notes",
+    });
+    expect(
+      await rejected(update(1, [{ ...note, expires_at: "2999-02-30T00:00:00.000Z" }])),
+    ).toMatchObject({ code: "invalid_arguments", path: "sender_notes" });
+    expect(
+      await rejected(update(1, [{ ...note, expires_at: future.replace(".000Z", "Z") }])),
+    ).toMatchObject({ code: "invalid_arguments" });
+    expect(await policyCount()).toBe(1);
+    await update(1, [{ ...note, expires_at: future }]);
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT expires_at FROM routing_sender_notes WHERE policy_id=2",
+      ).first("expires_at"),
+    ).toBe(Date.parse(future));
+    expect(JSON.parse((await loadRoutingPolicy(env))!.input.text).senderNotes).toEqual([
+      { ...note, expiresAt: future },
+    ]);
+    const listed = (await call("get_routing_policy", {})) as {
+      policy: { sender_notes: unknown[] };
+    };
+    expect(v.is(toolOutputSchemas.get_routing_policy, listed)).toBe(true);
+    expect(listed.policy.sender_notes).toEqual([{ ...note, expires_at: future, expired: false }]);
+    // Removing the expiry is a change; a note without one lists null.
+    await update(2, [note]);
+    expect(
+      ((await call("get_routing_policy", {})) as { policy: { sender_notes: unknown[] } }).policy
+        .sender_notes,
+    ).toEqual([{ ...note, expires_at: null, expired: false }]);
+    // A note whose expiry has passed (as a rollback could bring back) may keep it while
+    // the list changes, and lists as expired.
+    expect((await storePolicy({ ...policy, senderNotes: [{ ...note, expiresAt: past }] })).id).toBe(
+      4,
+    );
+    const other = { ...note, id: "synthetic-other", value: "other.example", ignore: [] };
+    await update(4, [{ ...note, expires_at: past }, other]);
+    expect(
+      ((await call("get_routing_policy", {})) as { policy: { sender_notes: unknown[] } }).policy
+        .sender_notes,
+    ).toEqual([
+      { ...note, expires_at: past, expired: true },
+      { ...other, expires_at: null, expired: false },
+    ]);
+  });
+
   it("refuses two sender notes with one id", async () => {
     await seed();
     const note = {

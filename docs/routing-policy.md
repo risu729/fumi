@@ -179,6 +179,27 @@ note costs no extra tokens:
   and the answers compared before the classifier closes anything (the rules page's
   evaluation step). The policy imported on 2026-12-12 has it on, when it had no effect:
   turn it off before adding the first note that lists codes, until that evaluation.
+- **Expiry.** A note's optional `expiresAt` (`expires_at` in the MCP tools; a UTC
+  instant in `toISOString` form, [fumi#500](https://github.com/risu729/fumi/issues/500),
+  asked for by the owner on 2026-12-19 at 06:25 UTC with rule expiry) limits it to mail
+  received before that instant, as for a
+  [rule's expiry](routing-dispatch.md#changing-rules-over-mcp): for mail received at or
+  after it, or whose receive time is unknown, the classifier neither reads its text nor
+  offers its `ignore` codes, so it can no longer close mail. It is judged by the mail's
+  own `received_at`, not by when the classifier runs: mail received just before the
+  expiry and classified later (held by the budget or a model error) still reads the
+  note, the same mail always reads the same notes, and a cached answer under the policy
+  stays right. An expired note stays in the policy until a change removes it (a
+  rollback can bring one back): `get_routing_policy` lists `expires_at` and `expired`,
+  and `explain_routing` `expiring_sender_notes` lists the expiring notes of the policy
+  that classified the mail, each with `applied`, while that policy is still the newest
+  (classifications name a policy only by its hash). A new or changed expiry must be
+  later than the change (`rule_expiry_past`, path `sender_notes`); a note may keep the
+  expiry it has, passed or not. Stored as `routing_sender_notes.expires_at`
+  (milliseconds, migration 0061); a note without one keeps the policy's hash. A Worker
+  older than migration 0061 reads an expiring note as one that never expires and drops
+  the expiry from any policy it writes: remove such notes before rolling back past it.
+  The details are the agent's, not confirmed by the owner one by one.
 
 ## Changing the policy over MCP
 
@@ -216,7 +237,8 @@ scopes as the rule tools (no new gate, per
 - `link_selection_enabled` can be set to `true` or `false`, which changes the hash; only
   a rollback returns it to unset.
 - `sender_notes` replaces the whole list (`[]` removes every note); notes are kept by a
-  change that leaves it out, and a rollback copies the target's notes.
+  change that leaves it out, and a rollback copies the target's notes. A note's
+  `expires_at` that is not a real date is `invalid_arguments`, path `sender_notes`.
 - Each write logs `event: "routing_policy_change"` with the operation, principal and
   the two policy ids; the instructions are never logged.
 

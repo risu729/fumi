@@ -76,6 +76,14 @@ const offerFieldsSchema = v.pipe(
 );
 const prioritySchema = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 const matchSchema = v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.expressionBytes));
+/** The receive time a rule's or sender note's expiry is judged by (fumi#500):
+ * `received_at` in milliseconds, null when unknown or unreadable. */
+export function routingReceivedAt(receivedAt: string | null): number | null {
+  if (receivedAt === null) return null;
+  const time = Date.parse(receivedAt);
+  return Number.isFinite(time) ? time : null;
+}
+
 /** A UTC instant in `toISOString` form, such as `2027-02-01T00:00:00.000Z`. */
 export const routingInstantSchema = v.pipe(
   v.string(),
