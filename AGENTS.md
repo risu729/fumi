@@ -65,6 +65,10 @@ document never overrides a rule here.
 
 ## Dependencies
 
+- Outside CI, `mise install` also installs the pre-commit hook: the
+  `[hooks] postinstall` in `mise.toml` runs `hk install --mise`. Commit through
+  the pre-commit hook, which runs the hk checks on the staged files before CI
+  does; do not bypass it with `git commit --no-verify` or `HK=0`.
 - Only the mise deps provider `[deps.bun]` in `mise.toml` installs the
   `package.json` dependencies. With `auto = true`, `mise run` and `mise exec`
   (including the `hk install --mise` git hooks) run its frozen `bun install` first,

@@ -111,6 +111,9 @@ depends = ["check", "test", "test:artifact", "check:output"]
 description = "Apply formatter and linter fixes."
 run = "hk fix --all --no-progress --no-fail-fast"
 
-[tasks."hooks:install"]
-description = "Install the local pre-commit hook."
-run = "hk install --mise"
+[hooks]
+postinstall = """
+{% if env.CI is undefined %}
+  hk install --mise
+{% endif %}
+"""
