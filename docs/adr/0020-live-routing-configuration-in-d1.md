@@ -295,7 +295,7 @@ Tool names are kept where they exist, so the Portal's aliases
 
 Status: asked for by the owner on 2026-12-19 at 06:25 UTC ("ルールの数の上限を上げてほしい",
 "please raise the limit on the number of rules"); the new number is the agent's, not
-confirmed by the owner. Implemented in this amendment's PR.
+confirmed by the owner. Implemented in [fumi#566](https://github.com/risu729/fumi/pull/566).
 
 **Context.** Live rule set 73 holds 32 rules, the cap of decision 1 ("Bounds stay"), and
 the cap was first reached on 2026-12-18 when `saison-am-promo` was added. A new ignore
