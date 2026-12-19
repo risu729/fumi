@@ -35,6 +35,8 @@ jobs:
       - name: Check repository
         run: mise run ci
         env:
+          # hk profile for the checks that call the GitHub API (hk-config ADR 0004).
+          HK_PROFILE: ci
           GITHUB_TOKEN: ${{ github.token }}
       - name: Validate the checked Worker with the shared deploy action
         uses: risu729/wrangler-deploy-action@v4.2.0
