@@ -76,16 +76,18 @@ describe("bounded shadow CEL routing in workerd", () => {
       },
     );
     const router = await reading.router();
-    expect(router.evaluate({ ...sms, channel: "sms" }, "live").candidates).toHaveLength(1);
+    expect(router.evaluate({ ...sms, channel: "sms" }, "live", null).candidates).toHaveLength(1);
     // Mail leaves `channel` out and reads as "mail".
-    expect(router.evaluate(mail, "live").candidates).toHaveLength(1);
+    expect(router.evaluate(mail, "live", null).candidates).toHaveLength(1);
     expect(
-      router.evaluate({ ...mail, subject: "合成", channel: "mail" }, "live").candidates,
+      router.evaluate({ ...mail, subject: "合成", channel: "mail" }, "live", null).candidates,
     ).toHaveLength(0);
     const mailOnly = await (await adopted({}, { match: "true" })).router();
-    expect(mailOnly.evaluate({ ...sms, channel: "sms" }, "live").candidates).toHaveLength(0);
-    expect(mailOnly.evaluate(sms, "live").candidates).toHaveLength(1);
-    expect(mailOnly.evaluate({ ...sms, channel: "fax" }, "live").status).toBe("invalid_metadata");
+    expect(mailOnly.evaluate({ ...sms, channel: "sms" }, "live", null).candidates).toHaveLength(0);
+    expect(mailOnly.evaluate(sms, "live", null).candidates).toHaveLength(1);
+    expect(mailOnly.evaluate({ ...sms, channel: "fax" }, "live", null).status).toBe(
+      "invalid_metadata",
+    );
     // A manifest that reads `channel` must also be offered it, so an SMS is always marked.
     await expect(
       (
@@ -135,20 +137,23 @@ describe("bounded shadow CEL routing in workerd", () => {
     );
     expect(router.readsSignals).toBe(true);
     // Without a value, authDomain is empty and a domain rule does not match.
-    expect(router.evaluate(mail, "live").fallback.ruleId).toBe("catch-all");
-    expect(router.evaluate({ ...mail, authDomain: "example.com" }, "live").fallback).toEqual({
+    expect(router.evaluate(mail, "live", null).fallback.ruleId).toBe("catch-all");
+    expect(router.evaluate({ ...mail, authDomain: "example.com" }, "live", null).fallback).toEqual({
       outcome: "ignore",
       ruleId: "by-domain",
     });
     // A mail rule, even a catch-all, never decides an SMS.
-    expect(router.evaluate(sms, "live").fallback.ruleId).toBe("sms-sender");
-    expect(router.evaluate({ ...sms, from: "+81000000008" }, "live").fallback).toEqual({
+    expect(router.evaluate(sms, "live", null).fallback.ruleId).toBe("sms-sender");
+    expect(router.evaluate({ ...sms, from: "+81000000008" }, "live", null).fallback).toEqual({
       outcome: "unresolved",
       ruleId: null,
     });
     expect(
-      router.evaluate({ ...mail, authDomain: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) }, "live")
-        .status,
+      router.evaluate(
+        { ...mail, authDomain: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) },
+        "live",
+        null,
+      ).status,
     ).toBe("invalid_metadata");
     expect((await compileShadowRouter(JSON.stringify(baseConfig), [])).readsSignals).toBe(false);
     expect(isValidRoutingRuleMatch('authDomain.endsWith(".example.com")')).toBe(true);
@@ -174,12 +179,12 @@ describe("bounded shadow CEL routing in workerd", () => {
     );
     expect(router.readsSignals).toBe(true);
     const sent = { ...mail, recipient: "service@example.test" };
-    expect(router.evaluate({ ...sent, dmarc: "fail" }, "live").fallback.ruleId).toBe(
+    expect(router.evaluate({ ...sent, dmarc: "fail" }, "live", null).fallback.ruleId).toBe(
       "service-spam",
     );
-    expect(router.evaluate({ ...sent, dmarc: "pass" }, "live").fallback.ruleId).toBe(null);
+    expect(router.evaluate({ ...sent, dmarc: "pass" }, "live", null).fallback.ruleId).toBe(null);
     // Without values both are empty.
-    expect(router.evaluate(mail, "live").fallback.ruleId).toBe(null);
+    expect(router.evaluate(mail, "live", null).fallback.ruleId).toBe(null);
     // recipient alone needs no read of the original.
     expect(
       (
@@ -194,8 +199,11 @@ describe("bounded shadow CEL routing in workerd", () => {
     ).toBe(false);
     expect(isValidRoutingRuleMatch('dmarc == "none"')).toBe(true);
     expect(
-      router.evaluate({ ...mail, recipient: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) }, "live")
-        .status,
+      router.evaluate(
+        { ...mail, recipient: "x".repeat(ROUTING_LIMITS.fieldBytes + 1) },
+        "live",
+        null,
+      ).status,
     ).toBe("invalid_metadata");
   });
   it("pushes for push-only rules without letting them decide the outcome", async () => {
@@ -217,39 +225,47 @@ describe("bounded shadow CEL routing in workerd", () => {
     };
     const router = await compileShadowRouter(JSON.stringify(config), []);
     const plain = { ...mail, subject: "kept" };
-    expect(router.evaluate({ ...plain, hasCode: true }, "live").fallback).toEqual({
+    expect(router.evaluate({ ...plain, hasCode: true }, "live", null).fallback).toEqual({
       outcome: "leave",
       ruleId: "kept",
       push: true,
     });
-    expect(router.evaluate({ ...plain, hasSignInLink: true }, "live").fallback.push).toBe(true);
+    expect(router.evaluate({ ...plain, hasSignInLink: true }, "live", null).fallback.push).toBe(
+      true,
+    );
     // Routing has neither input: the push-only rule does not match and decides nothing.
-    expect(router.evaluate(plain, "live").fallback).toEqual({ outcome: "leave", ruleId: "kept" });
+    expect(router.evaluate(plain, "live", null).fallback).toEqual({
+      outcome: "leave",
+      ruleId: "kept",
+    });
     // No rule decides: the fallback, still pushed.
-    expect(router.evaluate({ ...mail, hasCode: true }, "live").fallback).toEqual({
+    expect(router.evaluate({ ...mail, hasCode: true }, "live", null).fallback).toEqual({
       outcome: "unresolved",
       ruleId: null,
       push: true,
     });
     // An ignore rule without push stops it; one with push pushes.
     expect(
-      router.evaluate({ ...mail, from: "noise@example.invalid", hasCode: true }, "live").fallback,
+      router.evaluate({ ...mail, from: "noise@example.invalid", hasCode: true }, "live", null)
+        .fallback,
     ).toEqual({ outcome: "ignore", ruleId: "noise" });
-    expect(router.evaluate({ ...mail, from: "loud@example.invalid" }, "live").fallback).toEqual({
+    expect(
+      router.evaluate({ ...mail, from: "loud@example.invalid" }, "live", null).fallback,
+    ).toEqual({
       outcome: "ignore",
       ruleId: "noise-pushed",
       push: true,
     });
     // Never for an SMS.
     expect(
-      router.evaluate({ ...mail, channel: "sms", hasCode: true }, "live").fallback.push,
+      router.evaluate({ ...mail, channel: "sms", hasCode: true }, "live", null).fallback.push,
     ).toBeUndefined();
     // An ignore fallback stops it too.
     const ignoring = await compileShadowRouter(
       JSON.stringify({ ...config, rules: [config.rules[0]], fallback: "ignore" }),
       [],
     );
-    expect(ignoring.evaluate({ ...mail, hasCode: true }, "live").fallback).toEqual({
+    expect(ignoring.evaluate({ ...mail, hasCode: true }, "live", null).fallback).toEqual({
       outcome: "ignore",
       ruleId: null,
     });
@@ -289,9 +305,9 @@ describe("bounded shadow CEL routing in workerd", () => {
       [],
     );
     expect(
-      router.evaluate({ ...mail, recipient: "service@example.test" }, "live").fallback,
+      router.evaluate({ ...mail, recipient: "service@example.test" }, "live", null).fallback,
     ).toEqual({ outcome: "ignore", ruleId: "service-spam", spam: true });
-    expect(router.evaluate({ ...mail, subject: "noise" }, "live").fallback).toEqual({
+    expect(router.evaluate({ ...mail, subject: "noise" }, "live", null).fallback).toEqual({
       outcome: "ignore",
       ruleId: "plain-ignore",
     });
@@ -309,9 +325,84 @@ describe("bounded shadow CEL routing in workerd", () => {
       ),
     );
   });
+  it("applies an expiring rule only to mail received before its expiry (fumi#500)", async () => {
+    const expiresAt = "2027-02-01T00:00:00.000Z";
+    const deadline = Date.parse(expiresAt);
+    const router = await compileShadowRouter(
+      JSON.stringify({
+        ...baseConfig,
+        rules: [
+          {
+            id: "campaign-ignore",
+            priority: 1,
+            match: 'subject == "campaign"',
+            outcome: "ignore",
+            expiresAt,
+          },
+          {
+            id: "campaign-push",
+            priority: 2,
+            match: 'subject == "campaign"',
+            push: true,
+            expiresAt,
+          },
+          { id: "campaign-notify", priority: 3, match: 'subject == "campaign"', outcome: "notify" },
+        ],
+      }),
+      [],
+    );
+    const campaign = { ...mail, subject: "campaign" };
+    // One millisecond before the deadline the rule decides.
+    expect(router.evaluate(campaign, "live", deadline - 1).fallback).toEqual({
+      outcome: "ignore",
+      ruleId: "campaign-ignore",
+    });
+    // At the deadline and after it, the mail is routed as if the rules were not there:
+    // the next rule decides and the expired push-only rule pushes nothing. No cleanup ran.
+    for (const receivedAt of [deadline, deadline + 1, deadline + 86_400_000]) {
+      const decision = router.evaluate(campaign, "live", receivedAt);
+      expect(decision.fallback).toEqual({ outcome: "notify", ruleId: "campaign-notify" });
+      expect(decision.pushOnlyMatched).toBeUndefined();
+    }
+    // An unknown receive time cannot be shown to be before the expiry.
+    expect(router.evaluate(campaign, "live", null).fallback.ruleId).toBe("campaign-notify");
+    // Before the deadline the push-only rule pushes what the notify rule decides.
+    const noIgnore = await compileShadowRouter(
+      JSON.stringify({
+        ...baseConfig,
+        rules: [
+          {
+            id: "campaign-push",
+            priority: 2,
+            match: 'subject == "campaign"',
+            push: true,
+            expiresAt,
+          },
+          { id: "campaign-notify", priority: 3, match: 'subject == "campaign"', outcome: "notify" },
+        ],
+      }),
+      [],
+    );
+    expect(noIgnore.evaluate(campaign, "live", deadline - 1).fallback.push).toBe(true);
+    expect(noIgnore.evaluate(campaign, "live", deadline).fallback.push).toBeUndefined();
+    // Only a toISOString instant is an expiry.
+    await Promise.all(
+      ["2027-02-01T00:00:00Z", "2027-02-01", "2027-02-30T00:00:00.000Z", "tomorrow"].map((value) =>
+        expect(
+          compileShadowRouter(
+            JSON.stringify({
+              ...baseConfig,
+              rules: [{ id: "x", priority: 1, match: "true", outcome: "ignore", expiresAt: value }],
+            }),
+            [],
+          ),
+        ).rejects.toBeInstanceOf(RoutingConfigError),
+      ),
+    );
+  });
   it("reads a legacy review rule as notify and supports explicit generic categories and urgency", async () => {
     const legacy = await compileShadowRouter(JSON.stringify(baseConfig), []);
-    expect(legacy.evaluate(mail, "live").fallback).toEqual({
+    expect(legacy.evaluate(mail, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "synthetic-review",
     });
@@ -322,7 +413,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       }),
       [],
     );
-    expect(router.evaluate(mail, "live").fallback).toEqual({
+    expect(router.evaluate(mail, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "synthetic-review",
       category: "security",
@@ -341,11 +432,11 @@ describe("bounded shadow CEL routing in workerd", () => {
       }),
       [],
     );
-    expect(router.evaluate(mail, "live").fallback).toEqual({
+    expect(router.evaluate(mail, "live", null).fallback).toEqual({
       outcome: "leave",
       ruleId: "synthetic-leave",
     });
-    expect(router.evaluate({ ...mail, hasAttachments: false }, "live").fallback).toEqual({
+    expect(router.evaluate({ ...mail, hasAttachments: false }, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "synthetic-notify",
     });
@@ -396,7 +487,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       }),
       [],
     );
-    expect(router.evaluate(mail, "live").fallback).toEqual({
+    expect(router.evaluate(mail, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "synthetic-subset",
     });
@@ -409,7 +500,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     try {
       const setup = await adopted();
       const router = await setup.router();
-      const decision = router.evaluate(mail, "live");
+      const decision = router.evaluate(mail, "live", null);
       expect(decision).toMatchObject({
         status: "shadow",
         dispatchAllowed: false,
@@ -445,7 +536,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       { id: "a-first", priority: 1, match: "true", outcome: "review" },
     ];
     const router = await compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []);
-    expect(router.evaluate(mail, "live").fallback).toEqual({
+    expect(router.evaluate(mail, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "a-first",
     });
@@ -453,7 +544,7 @@ describe("bounded shadow CEL routing in workerd", () => {
 
   it("never treats a static match as a durable owner claim or ambiguous failure as fallback", async () => {
     const router = await (await adopted()).router();
-    const decision = router.evaluate(mail, "live");
+    const decision = router.evaluate(mail, "live", null);
     for (const result of [
       "handled",
       "not_applicable",
@@ -487,7 +578,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     });
     first.published.push({ json: secondJson });
     const router = await first.router();
-    const decision = router.evaluate(mail, "live");
+    const decision = router.evaluate(mail, "live", null);
     expect(decision.candidates.map((candidate) => candidate.pluginId)).toEqual([
       manifest.pluginId,
       "second-owner",
@@ -505,7 +596,7 @@ describe("bounded shadow CEL routing in workerd", () => {
 
   it("suppresses historical mail before exposing candidates or fallback rules", async () => {
     const router = await (await adopted()).router();
-    const decision = router.evaluate(mail, "historical");
+    const decision = router.evaluate(mail, "historical", null);
     expect(decision).toMatchObject({
       status: "historical_suppressed",
       dispatchAllowed: false,
@@ -518,14 +609,15 @@ describe("bounded shadow CEL routing in workerd", () => {
   it("treats message text as data and rejects injected configuration fields", async () => {
     const router = await (await adopted()).router();
     expect(
-      router.evaluate({ ...mail, subject: 'true; fetch("https://evil.invalid")' }, "live")
+      router.evaluate({ ...mail, subject: 'true; fetch("https://evil.invalid")' }, "live", null)
         .candidates,
     ).toEqual([]);
     expect(
-      router.evaluate({ ...mail, handlerRef: "attacker", source: "live" }, "live").status,
+      router.evaluate({ ...mail, handlerRef: "attacker", source: "live" }, "live", null).status,
     ).toBe("invalid_metadata");
     expect(
-      router.evaluate({ ...mail, subject: "あ".repeat(ROUTING_LIMITS.fieldBytes) }, "live").status,
+      router.evaluate({ ...mail, subject: "あ".repeat(ROUTING_LIMITS.fieldBytes) }, "live", null)
+        .status,
     ).toBe("invalid_metadata");
   });
 
@@ -579,7 +671,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         offerInputFields: ["subject", "channel", "signIn"],
       },
     ]);
-    expect(router.evaluate(mail, "live").candidates).toEqual([
+    expect(router.evaluate(mail, "live", null).candidates).toEqual([
       {
         pluginId: manifest.pluginId,
         manifestVersion: "1.0.0",
@@ -606,7 +698,7 @@ describe("bounded shadow CEL routing in workerd", () => {
       JSON.stringify({ ...baseConfig, adoptions: [{ ...named, enabled: false }] }),
       [{ json }],
     );
-    expect(disabled.evaluate(mail, "live").candidates).toEqual([]);
+    expect(disabled.evaluate(mail, "live", null).candidates).toEqual([]);
     expect(disabled.adoptions[0]?.enabled).toBe(false);
     // The manifest still cannot read a field the rule language lacks, nor read
     // `channel` without being offered it.
@@ -639,7 +731,7 @@ describe("bounded shadow CEL routing in workerd", () => {
 
   it("revocation keeps the pinned manifest but never evaluates the owner", async () => {
     const router = await (await adopted({ enabled: false })).router();
-    expect(router.evaluate(mail, "live").candidates).toEqual([]);
+    expect(router.evaluate(mail, "live", null).candidates).toEqual([]);
     expect(router.adoptions[0]?.enabled).toBe(false);
   });
 
@@ -716,7 +808,7 @@ describe("bounded shadow CEL routing in workerd", () => {
     const router = await compileShadowRouter(JSON.stringify({ ...baseConfig, rules }), []);
     const largeMail = { ...mail, subject: "a".repeat(ROUTING_LIMITS.fieldBytes) };
     for (let index = 0; index < 100; index++) {
-      expect(router.evaluate(largeMail, "live")).toMatchObject({
+      expect(router.evaluate(largeMail, "live", null)).toMatchObject({
         status: "shadow",
         dispatchAllowed: false,
         fallback: { outcome: "unresolved", ruleId: null },

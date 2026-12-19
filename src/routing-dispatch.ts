@@ -535,6 +535,14 @@ export function routingMetadata(row: {
   }
 }
 
+/** The receive time a rule's expiry is judged by (fumi#500): `received_at` in
+ * milliseconds, null when unknown or unreadable. */
+export function routingReceivedAt(receivedAt: string | null): number | null {
+  if (receivedAt === null) return null;
+  const time = Date.parse(receivedAt);
+  return Number.isFinite(time) ? time : null;
+}
+
 async function source(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
   if (rawKey.startsWith(SMS_PREFIX)) return smsSource(db, rawKey);
   const row = await db
@@ -1971,7 +1979,7 @@ async function routeOne(
   else if (ownerFailed) fixed = OWNER_FAILURE_RESOLUTION;
   else {
     // Owners never read authDomain: it is added just before the rules decide, below.
-    decision = config.router.evaluate(item.metadata, "live");
+    decision = config.router.evaluate(item.metadata, "live", routingReceivedAt(item.receivedAt));
     if (decision.status !== "shadow") {
       await job(db, item, config.artifact.revision, "held", "invalid_metadata", now, token);
       return;
@@ -2182,6 +2190,7 @@ async function routeOne(
       decision = config.router.evaluate(
         { ...item.metadata, authDomain: signals.authDomain, dmarc: signals.dmarc },
         "live",
+        routingReceivedAt(item.receivedAt),
       );
     } catch (error) {
       if (!(error instanceof AuthDomainUnavailableError)) throw error;
@@ -2663,20 +2672,25 @@ export async function liveRoutingMetadata(
   db: Session,
   rawKey: string,
   auth?: RoutingAuthEnvironment,
-): Promise<RoutingMetadata | null> {
+): Promise<{ metadata: RoutingMetadata; receivedAt: number | null } | null> {
   if (rawKey.startsWith(SMS_PREFIX)) return null;
   const item = await source(db, rawKey);
   if (item?.basis !== "mime") return null;
-  if (!auth) return item.metadata;
+  const receivedAt = routingReceivedAt(item.receivedAt);
+  if (!auth) return { metadata: item.metadata, receivedAt };
   const signals = await routingSignals(auth, item.rawKey, item.rawSha256);
-  return { ...item.metadata, authDomain: signals.authDomain, dmarc: signals.dmarc };
+  return {
+    metadata: { ...item.metadata, authDomain: signals.authDomain, dmarc: signals.dmarc },
+    receivedAt,
+  };
 }
 
 /** The exclusive owners this live metadata would be offered to, in CEL priority order:
  * candidates with an enabled adoption and a provisioned adapter, as routeOne offers them.
  * Empty when none matches. */
 export function ingressOwnerMatches(config: DispatchConfiguration, metadata: RoutingMetadata) {
-  const decision = config.router.evaluate(metadata, "live");
+  // Only the owners' candidates are read, and an owner's match has no expiry.
+  const decision = config.router.evaluate(metadata, "live", null);
   if (decision.status !== "shadow") return [];
   return decision.candidates.flatMap((candidate) => {
     if (candidate.mode !== "exclusive") return [];

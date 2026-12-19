@@ -12,10 +12,17 @@ import { routingOutcomeInputSchema, routingRuleSchema } from "./routing.ts";
 import { LINE_NUMBER } from "./sms-ingest.ts";
 import { setMailStateSchema } from "./mail-state.ts";
 
-/** A rule as the tools take it: the validator's own shape with ADR 0017 outcome names. */
+/** A rule as the tools take it: the validator's own shape with ADR 0017 outcome names,
+ * and its expiry as `expires_at`, as the tools name times. JSON Schema cannot say "a
+ * real date", so the expiry is the `toISOString` form here and the writer checks the
+ * date (invalid_arguments, path rule.expires_at). */
+const { expiresAt: _expiresAt, ...ruleEntries } = routingRuleSchema.entries;
 const ruleInput = v.strictObject({
-  ...routingRuleSchema.entries,
+  ...ruleEntries,
   outcome: v.optional(routingOutcomeInputSchema),
+  expires_at: v.optional(
+    v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)),
+  ),
 });
 export const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const shortText = v.pipe(v.string(), v.maxLength(1000));
@@ -434,6 +441,8 @@ const ruleSetOutput = v.strictObject({
       label: v.nullable(v.string()),
       push: v.nullable(v.boolean()),
       spam: v.nullable(v.boolean()),
+      expires_at: v.nullable(isoTime),
+      expired: v.boolean(),
       added_at: v.nullable(isoTime),
       changed_at: v.nullable(isoTime),
     }),
@@ -643,6 +652,9 @@ const routingOutputs = {
       }),
     ),
     classifications_truncated: v.boolean(),
+    expiring_rules: v.nullable(
+      v.array(v.strictObject({ rule_id: routingId, expires_at: isoTime, applied: v.boolean() })),
+    ),
     rule_id_note: v.string(),
   }),
 };

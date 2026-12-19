@@ -850,8 +850,11 @@ describe("live rule set change validation", () => {
     ).toEqual({ push: 1 });
     const config = await loadDispatchConfiguration(env);
     expect(
-      config?.router.evaluate({ subject: "", from: SECRET, to: "", hasAttachments: false }, "live")
-        .fallback,
+      config?.router.evaluate(
+        { subject: "", from: SECRET, to: "", hasAttachments: false },
+        "live",
+        null,
+      ).fallback,
     ).toEqual({ outcome: "ignore", ruleId: "synthetic-secret", push: true });
     expect(config?.artifact.routing.configJson).toContain('"push":true');
     // Rules without it keep the hash they had: an unset push is not written as false.
@@ -903,8 +906,11 @@ describe("live rule set change validation", () => {
     ).toEqual({ spam: 1 });
     const config = await loadDispatchConfiguration(env);
     expect(
-      config?.router.evaluate({ subject: "", from: SECRET, to: "", hasAttachments: false }, "live")
-        .fallback,
+      config?.router.evaluate(
+        { subject: "", from: SECRET, to: "", hasAttachments: false },
+        "live",
+        null,
+      ).fallback,
     ).toEqual({ outcome: "ignore", ruleId: "synthetic-secret", spam: true });
     // Rules without it keep their hash: an unset flag is stored as NULL.
     expect(
@@ -933,6 +939,110 @@ describe("live rule set change validation", () => {
     expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({ spam: null });
   });
 
+  it("stores a rule's expiry, lists whether it has passed, and refuses a past one (fumi#500)", async () => {
+    const day = 86_400_000;
+    const future = new Date(Math.floor(Date.now() / 1000) * 1000 + day).toISOString();
+    const past = new Date(Math.floor(Date.now() / 1000) * 1000 - day).toISOString();
+    // An already-expired rule, as a rollback can bring one back.
+    await seed({
+      ...baseConfig,
+      rules: [{ ...baseConfig.rules[1], expiresAt: past }, baseConfig.rules[0]],
+    });
+    const { id: _id, ...fields } = secretRule;
+    // A new expiry must be in the future.
+    expect(
+      await rejected(
+        call("propose_routing_rule", {
+          expected_rule_set_id: 3,
+          rule: { ...secretRule, expires_at: past },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_expiry_past", path: "rule.expires_at" });
+    // Only the toISOString form.
+    expect(
+      await rejected(
+        call("propose_routing_rule", {
+          expected_rule_set_id: 3,
+          rule: { ...secretRule, expires_at: future.replace(".000Z", "Z") },
+        }),
+      ),
+    ).toMatchObject({ code: "invalid_arguments" });
+    // A date that does not exist.
+    expect(
+      await rejected(
+        call("propose_routing_rule", {
+          expected_rule_set_id: 3,
+          rule: { ...secretRule, expires_at: "2999-02-30T00:00:00.000Z" },
+        }),
+      ),
+    ).toMatchObject({ code: "invalid_arguments", path: "rule.expires_at" });
+    expect(await setCount()).toBe(1);
+    const proposed = await call("propose_routing_rule", {
+      expected_rule_set_id: 3,
+      rule: { ...secretRule, expires_at: future },
+    });
+    expect(v.is(toolOutputSchemas.propose_routing_rule, proposed)).toBe(true);
+    // The same expiry again is no change.
+    expect(
+      await rejected(
+        call("update_routing_rule", {
+          expected_rule_set_id: 4,
+          rule_id: "synthetic-secret",
+          rule: { ...fields, expires_at: future },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_unchanged" });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT rule_id,expires_at FROM routing_rules WHERE rule_set_id=4 AND expires_at IS NOT NULL ORDER BY rule_id",
+      ).all(),
+    ).toMatchObject({
+      results: [
+        { rule_id: "synthetic-beta", expires_at: Date.parse(past) },
+        { rule_id: "synthetic-secret", expires_at: Date.parse(future) },
+      ],
+    });
+    const listed = await listRoutingRules(env);
+    expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
+    const byId = new Map(listed.rule_set.rules.map((rule) => [rule.id, rule]));
+    expect(byId.get("synthetic-secret")).toMatchObject({ expires_at: future, expired: false });
+    expect(byId.get("synthetic-beta")).toMatchObject({ expires_at: past, expired: true });
+    expect(byId.get("synthetic-alpha")).toMatchObject({ expires_at: null, expired: false });
+    // The expired rule's other fields can still change while its expiry stays; moving
+    // it to another past time is refused.
+    const { id: _beta, ...beta } = baseConfig.rules[1]!;
+    await call("update_routing_rule", {
+      expected_rule_set_id: 4,
+      rule_id: "synthetic-beta",
+      rule: { ...beta, label: "Old campaign", expires_at: past },
+    });
+    expect(
+      await rejected(
+        call("update_routing_rule", {
+          expected_rule_set_id: 5,
+          rule_id: "synthetic-beta",
+          rule: { ...beta, expires_at: new Date(Date.parse(past) - day).toISOString() },
+        }),
+      ),
+    ).toMatchObject({ code: "rule_expiry_past", path: "rule.expires_at" });
+    // An update without expires_at removes the expiry.
+    await call("update_routing_rule", {
+      expected_rule_set_id: 5,
+      rule_id: "synthetic-secret",
+      rule: fields,
+    });
+    expect(
+      (await listRoutingRules(env)).rule_set.rules.find((rule) => rule.id === "synthetic-secret"),
+    ).toMatchObject({ expires_at: null, expired: false });
+    // The router applies the stored expiry by the mail's receive time.
+    const config = await loadDispatchConfiguration(env);
+    const betaMail = { subject: "beta", from: "", to: "", hasAttachments: false };
+    expect(config?.router.evaluate(betaMail, "live", Date.parse(past) - 1).fallback.ruleId).toBe(
+      "synthetic-beta",
+    );
+    expect(config?.router.evaluate(betaMail, "live", Date.parse(past)).fallback.ruleId).toBeNull();
+  });
+
   it("stores a push-only rule without an outcome and refuses one without push", async () => {
     await seed();
     const pushOnly = { id: "synthetic-code", priority: 1, match: "hasCode", push: true };
@@ -950,12 +1060,12 @@ describe("live rule set change validation", () => {
     const config = await loadDispatchConfiguration(env);
     const metadata = { subject: "alpha", from: "", to: "", hasAttachments: false };
     // The next rule decides; the push-only rule adds the push.
-    expect(config?.router.evaluate({ ...metadata, hasCode: true }, "live").fallback).toEqual({
+    expect(config?.router.evaluate({ ...metadata, hasCode: true }, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "synthetic-alpha",
       push: true,
     });
-    expect(config?.router.evaluate(metadata, "live").fallback).toEqual({
+    expect(config?.router.evaluate(metadata, "live", null).fallback).toEqual({
       outcome: "notify",
       ruleId: "synthetic-alpha",
     });

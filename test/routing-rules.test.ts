@@ -299,6 +299,8 @@ describe("list_routing_rules", () => {
       label: null,
       push: null,
       spam: null,
+      expires_at: null,
+      expired: false,
       added_at: null,
       changed_at: null,
     });
@@ -413,6 +415,30 @@ describe("routing_rule_usage", () => {
     );
     expect(report.evaluation.unmatched_rule_ids).not.toContain("synthetic-code");
     expect(report.evaluation.unmatched_rule_ids).toContain("synthetic-stale");
+  });
+
+  it("counts an expiring rule only for mail received before its expiry (fumi#500)", async () => {
+    const expiresAt = `${day(0)}T10:00:00.000Z`;
+    await configure({
+      ...config,
+      rules: [
+        { ...config.rules[1], priority: 5, match: 'subject.contains("alpha")', expiresAt },
+        config.rules[0],
+      ],
+    });
+    const before = await source(day(0), "alpha before", { hour: "09" });
+    const at = await source(day(0), "alpha at", { hour: "10" });
+    const report = await usage({});
+    expect(v.is(toolOutputSchemas.routing_rule_usage, report)).toBe(true);
+    expect(report.evaluation.rules).toContainEqual(
+      expect.objectContaining({
+        rule_id: "synthetic-beta",
+        sample_message_ids: [before.messageId],
+      }),
+    );
+    expect(report.evaluation.rules).toContainEqual(
+      expect.objectContaining({ rule_id: "synthetic-alpha", sample_message_ids: [at.messageId] }),
+    );
   });
 
   it("counts matches per rule over a UTC-day window with times, samples and unmatched rules", async () => {
@@ -879,6 +905,27 @@ describe("explain_routing", () => {
     });
     const historical = await source(day(0), "alpha", { notify: 0 });
     expect((await explainRouting(env, historical.messageId)).provenance).toBe("historical");
+  });
+
+  it("lists the expiring rules of the deciding rule set and whether each applied (fumi#500)", async () => {
+    const expiresAt = `${day(0)}T10:00:00.000Z`;
+    await configure({ ...config, rules: [{ ...config.rules[1], expiresAt }, config.rules[0]] });
+    const before = await source(day(0), "beta before", { hour: "09" });
+    const after = await source(day(0), "beta after", { hour: "11" });
+    const withoutJob = await explainRouting(env, before.messageId);
+    expect(withoutJob.expiring_rules).toBeNull();
+    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,
+        revision,state,failure_code,updated_at) VALUES (?,?,1,3,'complete',NULL,?),(?,?,1,3,'complete',NULL,?)`)
+      .bind(before.rawKey, "a".repeat(64), NOW, after.rawKey, "a".repeat(64), NOW)
+      .run();
+    const applied = await explainRouting(env, before.messageId);
+    expect(v.is(toolOutputSchemas.explain_routing, applied)).toBe(true);
+    expect(applied.expiring_rules).toEqual([
+      { rule_id: "synthetic-beta", expires_at: expiresAt, applied: true },
+    ]);
+    expect((await explainRouting(env, after.messageId)).expiring_rules).toEqual([
+      { rule_id: "synthetic-beta", expires_at: expiresAt, applied: false },
+    ]);
   });
 
   it("names no rule for a static-rule decision stored without one", async () => {

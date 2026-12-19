@@ -76,6 +76,15 @@ const offerFieldsSchema = v.pipe(
 );
 const prioritySchema = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(1000));
 const matchSchema = v.pipe(v.string(), v.maxLength(ROUTING_LIMITS.expressionBytes));
+/** A UTC instant in `toISOString` form, such as `2027-02-01T00:00:00.000Z`. */
+export const routingInstantSchema = v.pipe(
+  v.string(),
+  v.regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+  v.check((value) => {
+    const time = Date.parse(value);
+    return Number.isFinite(time) && new Date(time).toISOString() === value;
+  }),
+);
 /**
  * A rule's outcome (ADR 0017 item 7): `notify` wakes the bot, `leave` lets the sweep
  * read it, `ignore` closes it, `unresolved` hands it to the classifier. `review` is the
@@ -165,6 +174,10 @@ export const routingRuleSchema = v.strictObject({
   /** Marks the mail this `ignore` rule decides as spam (ADR 0021 decisions 2 and 4); only
    * an `ignore` rule may set it. */
   spam: v.optional(v.boolean()),
+  /** The rule decides only mail received before this instant (fumi#500): mail received
+   * at or after it, or whose receive time is unknown, is routed as if the rule were not
+   * there. It stays in the set, expired, until it is retired. */
+  expiresAt: v.optional(routingInstantSchema),
 });
 const configSchema = v.strictObject({
   schemaVersion: v.literal(1),
@@ -426,7 +439,13 @@ export interface ShadowRouter {
   /** Whether any rule names `authDomain` or `dmarc`, so a reader must read the
    * original's signals (`routingSignals`) and supply them. */
   readsSignals: boolean;
-  evaluate(metadata: unknown, provenance: "live" | "historical"): ShadowDecision;
+  /** `receivedAt` is when fumi received the mail or SMS (milliseconds), null when
+   * unknown: a rule with `expiresAt` applies only to mail received before it. */
+  evaluate(
+    metadata: unknown,
+    provenance: "live" | "historical",
+    receivedAt: number | null,
+  ): ShadowDecision;
 }
 
 /** Compile trusted administrator configuration; invalid adoption fails closed. */
@@ -539,7 +558,16 @@ export async function compileShadowRouter(
           used,
         );
         for (const field of used) ruleFields.add(field);
-        return { ...rule, sms: used.has("channel"), matches };
+        const expires = rule.expiresAt === undefined ? null : Date.parse(rule.expiresAt);
+        return {
+          ...rule,
+          sms: used.has("channel"),
+          matches,
+          // Expiry is decided from the mail's own receive time, so a decision never
+          // depends on when it is made or on a cleanup having run (fumi#500).
+          activeFor: (receivedAt: number | null) =>
+            expires === null || (receivedAt !== null && receivedAt < expires),
+        };
       })
       .sort(order);
     const rules = compiled.flatMap((rule) =>
@@ -564,7 +592,11 @@ export async function compileShadowRouter(
       configurationSha256,
       adoptions: Object.freeze(adoptions.map((adoption) => Object.freeze(adoption))),
       readsSignals: ruleFields.has("authDomain") || ruleFields.has("dmarc"),
-      evaluate(metadata: unknown, provenance: "live" | "historical"): ShadowDecision {
+      evaluate(
+        metadata: unknown,
+        provenance: "live" | "historical",
+        receivedAt: number | null,
+      ): ShadowDecision {
         const decision: ShadowDecision = {
           version: ROUTING_VERSION,
           configurationSha256,
@@ -601,7 +633,10 @@ export async function compileShadowRouter(
             )
             .map((plugin) => ({ ...plugin.candidate }));
           const rule = rules.find(
-            (item) => (parsed.output.channel === "mail" || item.sms) && item.matches(parsed.output),
+            (item) =>
+              (parsed.output.channel === "mail" || item.sms) &&
+              item.activeFor(receivedAt) &&
+              item.matches(parsed.output),
           );
           if (rule)
             decision.fallback = {
@@ -618,7 +653,7 @@ export async function compileShadowRouter(
             parsed.output.channel === "mail" &&
             pushRules.some((item) => {
               try {
-                return item.matches(parsed.output);
+                return item.activeFor(receivedAt) && item.matches(parsed.output);
               } catch {
                 return false;
               }

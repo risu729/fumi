@@ -24,6 +24,9 @@ export interface StoredRule {
   push?: boolean;
   /** An `ignore` rule that marks its mail as spam (ADR 0021, migration 0054). */
   spam?: boolean;
+  /** Milliseconds: the rule decides only mail received before it (fumi#500, migration
+   * 0060). */
+  expiresAt?: number;
   /** Milliseconds; null when unknown (rules that existed before the import). */
   addedAt: number | null;
   changedAt: number | null;
@@ -97,6 +100,8 @@ interface RuleRow {
   push?: number | null;
   /** Migration 0054; absent (undefined) before it is applied. */
   spam?: number | null;
+  /** Migration 0060; absent (undefined) before it is applied. */
+  expires_at?: number | null;
   added_at: number | null;
   changed_at: number | null;
 }
@@ -192,6 +197,9 @@ export async function readRuleSet(
       ...(rule.label !== null ? { label: rule.label } : {}),
       ...(rule.push !== null && rule.push !== undefined ? { push: rule.push === 1 } : {}),
       ...(rule.spam !== null && rule.spam !== undefined ? { spam: rule.spam === 1 } : {}),
+      ...(rule.expires_at !== null && rule.expires_at !== undefined
+        ? { expiresAt: rule.expires_at }
+        : {}),
       addedAt: rule.added_at,
       changedAt: rule.changed_at,
     })),
@@ -251,6 +259,9 @@ export function artifactJson(set: StoredRuleSet): string {
       ...(rule.label !== undefined ? { label: rule.label } : {}),
       ...(rule.push !== undefined ? { push: rule.push } : {}),
       ...(rule.spam !== undefined ? { spam: rule.spam } : {}),
+      ...(rule.expiresAt !== undefined
+        ? { expiresAt: new Date(rule.expiresAt).toISOString() }
+        : {}),
     })),
     fallback: set.fallback,
   });
@@ -310,6 +321,7 @@ export function ruleSetFromArtifact(
       ...(rule.label !== undefined ? { label: rule.label } : {}),
       ...(rule.push !== undefined ? { push: rule.push } : {}),
       ...(rule.spam !== undefined ? { spam: rule.spam } : {}),
+      ...(rule.expiresAt !== undefined ? { expiresAt: Date.parse(rule.expiresAt) } : {}),
       addedAt: times.get(rule.id)?.addedAt ?? null,
       changedAt: times.get(rule.id)?.changedAt ?? null,
     })),
@@ -383,7 +395,7 @@ export function ruleSetStatements(
     ...set.rules.map((rule) =>
       database
         .prepare(`INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label,
-        push,spam,added_at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+        push,spam,expires_at,added_at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(
           set.id,
           rule.id,
@@ -395,6 +407,7 @@ export function ruleSetStatements(
           rule.label ?? null,
           rule.push === undefined ? null : rule.push ? 1 : 0,
           rule.spam === undefined ? null : rule.spam ? 1 : 0,
+          rule.expiresAt ?? null,
           rule.addedAt,
           rule.changedAt,
         ),

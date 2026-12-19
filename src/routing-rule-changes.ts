@@ -20,6 +20,7 @@ export type RuleChangeCode =
   | "rule_match_invalid"
   | "rule_category_not_allowed"
   | "rule_outcome_required"
+  | "rule_expiry_past"
   | "rule_set_not_found"
   | "policy_not_found"
   | "configuration_unchanged"
@@ -49,6 +50,7 @@ export function normalized(rule: RoutingRule): RoutingRule {
     ...(rule.push ? { push: true } : {}),
     // Likewise false is no spam flag.
     ...(rule.spam ? { spam: true } : {}),
+    ...(rule.expiresAt !== undefined ? { expiresAt: rule.expiresAt } : {}),
   };
 }
 

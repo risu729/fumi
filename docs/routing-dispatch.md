@@ -281,7 +281,8 @@ than one column, unlike the ADR's sketch.
   `offerFields` in order.
 - `routing_rules` holds the rules of each set (`rule_id`, `priority`, `match`,
   `outcome` (NULL for a push-only rule, migration 0050), `category`, `urgent`, `label`,
-  `push` (migration 0047), `spam` (migration 0054), `added_at`, `changed_at`), and
+  `push` (migration 0047), `spam` (migration 0054), `expires_at` (milliseconds,
+  migration 0060), `added_at`, `changed_at`), and
   `routing_owners` its adoptions with the pinned manifest bytes (`plugin_id`, `ref`,
   `priority`, `enabled`, `manifest_json`).
 - The tables check structure only. The decision-relevant values (outcomes, fallback,
@@ -317,8 +318,8 @@ change is a new rule set whose principal and time are kept.
 
 | Tool | Change |
 | --- | --- |
-| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`; left out for a push-only rule), optional `category`, `urgent`, `label`, `push` and `spam` |
-| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label`, `push` and `spam` of `rule_id`; omitted `category`, `urgent`, `label`, `push` and `spam` are removed; an omitted `outcome` makes it push-only |
+| `propose_routing_rule` | Add one rule: `id`, `priority`, `match`, `outcome` (`notify`, `leave`, `ignore` or `unresolved`; left out for a push-only rule), optional `category`, `urgent`, `label`, `push`, `spam` and `expires_at` |
+| `update_routing_rule` | Replace `priority`, `match`, `outcome`, `category`, `urgent`, `label`, `push`, `spam` and `expires_at` of `rule_id`; omitted `category`, `urgent`, `label`, `push`, `spam` and `expires_at` are removed; an omitted `outcome` makes it push-only |
 | `retire_routing_rule` | Remove `rule_id` |
 | `rollback_routing_rules` | Copy the rules and `fallback` of `to_rule_set_id`; owners, destination, cutoff, `enabled` and generation stay |
 | `update_routing_settings` | Change `enabled`, `fallback` (one of the rule outcomes) or `notify_received_after`; omitted fields stay |
@@ -390,6 +391,26 @@ change is a new rule set whose principal and time are kept.
   and left out of the rule, so other rules keep their configuration hash; a Worker older
   than migration 0054 drops it from any rule set it writes and reads that set with
   another hash, so remove `spam` before rolling back past it.
+- **Expiry.** A rule's optional `expires_at` (a UTC instant in `toISOString` form, such
+  as `2027-02-01T00:00:00.000Z`; [fumi#500](https://github.com/risu729/fumi/issues/500),
+  asked for by the owner on 2026-12-19 at 06:25 UTC for campaign and other temporary
+  rules) limits it to mail received before that instant. Mail received at or after it,
+  or whose receive time is unknown, is routed as if the rule were not there: the next
+  matching rule or the fallback decides, and an expired push-only rule pushes nothing.
+  The receive time is the source's `received_at` (fumi's receipt of the mail or SMS), so
+  a decision does not depend on when a pass runs, and no cleanup job is needed for it.
+  An expired rule stays in the set until it is retired: `list_routing_rules` shows
+  `expires_at` and `expired` (whether it has passed now), it still counts toward the 128
+  rules, and a rollback can bring one back. A new expiry must be later than the change
+  (`rule_expiry_past`, path `rule.expires_at`); an update may keep a rule's existing
+  expiry, passed or not. `routing_rule_usage` evaluates each mail by its own receive
+  time, and `explain_routing` `expiring_rules` lists the expiring rules of the rule set
+  the mail was decided under, each with `applied` (received before its expiry). A Worker
+  older than migration 0060 reads an expiring rule as one that never expires, with
+  another configuration hash (dispatch reports `stale`), and drops every expiry from any
+  rule set it writes: retire or update such rules before rolling back past it. No
+  notification before an expiry is sent (the issue makes it optional); the details above
+  are the agent's, not confirmed by the owner one by one.
 - **Push-only rules.** A rule without `outcome` and with `push: true` decides nothing:
   the first matching rule with an outcome decides, or the fallback. It pushes the new
   mail it matches unless `ignore` decided it, from a rule without `push` or the fallback
@@ -410,6 +431,7 @@ change is a new rule set whose principal and time are kept.
 | `invalid_arguments` | The input does not match the tool schema, or `notify_received_after` is not a real date |
 | `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset (or names `hasCode` or `hasSignInLink` in a rule with an outcome); `category` or `urgent` on a rule that is not `notify`, or `spam` on one that is not `ignore` |
 | `rule_outcome_required` | A rule without `outcome` that does not set `push: true` |
+| `rule_expiry_past` | A new `expires_at` that is not later than the change |
 | `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 128 rules already |
 | `rule_set_not_found`, `configuration_unchanged` | Unknown `to_rule_set_id`; a rollback or settings change with no effect |
 | `configuration_too_large`, `configuration_invalid` | The new set exceeds a byte bound or fails the loader |
