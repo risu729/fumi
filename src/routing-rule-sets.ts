@@ -245,7 +245,15 @@ export async function changeRuleSet(
     throw new RuleChangeError("configuration_unavailable");
   }
   const json = artifactJson(next);
-  if (new TextEncoder().encode(json).byteLength > 256 * 1024)
+  // Both byte bounds of the loader: the whole artifact, and the routing configuration
+  // inside it (`ROUTING_LIMITS.configBytes`), so a set of long rules gets the size error
+  // rather than configuration_invalid.
+  const encoder = new TextEncoder();
+  const { configJson } = (JSON.parse(json) as { routing: { configJson: string } }).routing;
+  if (
+    encoder.encode(json).byteLength > 256 * 1024 ||
+    encoder.encode(configJson).byteLength > ROUTING_LIMITS.configBytes
+  )
     throw new RuleChangeError("configuration_too_large", "rule");
   let parsed;
   try {

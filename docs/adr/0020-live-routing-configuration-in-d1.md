@@ -293,12 +293,13 @@ Tool names are kept where they exist, so the Portal's aliases
 
 ## Amendment 2026-12-19: at most 128 rules
 
-Status: asked for by the owner on 2026-12-19 at 06:25 UTC ("ルールの数の上限を上げてほしい",
-"please raise the limit on the number of rules"); the new number is the agent's, not
-confirmed by the owner. Implemented in [fumi#566](https://github.com/risu729/fumi/pull/566).
+Status: asked for by the owner on 2026-12-19 at 06:25 UTC
+("ルールの数の上限を上げてほしい", "please raise the limit on the number of rules"); the
+new number is the agent's, not confirmed by the owner. Implemented in
+[fumi#566](https://github.com/risu729/fumi/pull/566).
 
 **Context.** Live rule set 73 holds 32 rules, the cap of decision 1 ("Bounds stay"), and
-the cap was first reached on 2026-12-18 when `saison-am-promo` was added. A new ignore
+the cap was first reached on 2026-12-18 when a promotion rule was added. A new ignore
 rule for another sender's promotions could not be added without retiring one. The 32 was
 carried over from the R2 artifact, where the whole configuration was one 64 KiB object;
 nothing in the D1 tables or the CEL evaluation depends on it.
@@ -306,9 +307,12 @@ nothing in the D1 tables or the CEL evaluation depends on it.
 **Decision.** A rule set holds at most 128 rules (`ROUTING_LIMITS.rules`), and the
 routing configuration JSON that the loader compiles is at most 128 KiB
 (`ROUTING_LIMITS.configBytes`, also the bound of the dispatch artifact's `configJson`)
-instead of 64 KiB. The whole dispatch artifact stays at most 256 KiB, so a set of
-long rules can still fail with `configuration_too_large` before it reaches 128. Every
-other bound stays: per expression 2048 bytes, 128 nodes and depth 16; 16 owners.
+instead of 64 KiB. The whole dispatch artifact stays at most 256 KiB. A rule change
+that would exceed either byte bound fails with `configuration_too_large` (the
+configuration bound used to surface as `configuration_invalid`), so a set of long rules
+can stop before it reaches 128: rules with expressions near the 2048-byte limit reach
+128 KiB at about 70. Every other bound stays: per expression 2048 bytes, 128 nodes and
+depth 16; 16 owners.
 
 Measured on 2026-12-19: the 32 stored rules of rule set 73 take about 13 KB as D1 rows,
 about 400 bytes a rule, so 128 such rules make a configuration of about 52 KB, well
@@ -317,8 +321,17 @@ inside both bounds.
 **Consequences.**
 
 - Each mail is evaluated against at most 128 rules and 16 owners: 144 bounded predicates
-  instead of 48. The subset has no loops or regular expressions, so this is still a
-  fixed, small amount of work per mail, `routing_rule_usage` included.
+  instead of 48. The subset has no loops or regular expressions, so the work per mail
+  stays bounded. Measured by the PR review in Bun (not workerd, so approximate): one
+  mail against 128 rules of today's size takes about 1 ms (about 2 ms for the densest
+  allowed set), so `routing_rule_usage`, which evaluates up to 2,000 mails a call, takes
+  up to about 4 s of CPU instead of about 1 s.
+- Compiling the rule set grows with it: about 115 ms for 128 rules of today's size
+  (about 190 ms for the densest set) against 35 to 50 ms for 32, measured the same way.
+  It runs each time the dispatch configuration is loaded: once per received mail
+  (owner offers), each dispatch pass, the push step, and twice per rule change. This
+  is within the Workers CPU limit; caching the compiled router per rule set is the
+  remedy if it ever matters.
 - A rule change writes at most 128 rule rows; 1,000 writes are at most 128,000 small
   rows, still no pruning.
 - **Worker rollback.** A Worker from before this amendment refuses a stored rule set

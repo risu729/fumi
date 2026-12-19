@@ -104,18 +104,19 @@ the Basic Multilingual Plane is written directly. A string literal directly
 followed by `"` is rejected, so the token check and the CEL parser always split
 string literals the same way.
 
-Before parsing, a token allowlist limits expression UTF-8 bytes to 2048, nesting to
-16 and tokens to 384. AST checking then limits nodes to 128 and depth to 16. This
-prevents using rejected macros to expand arbitrary programs during parsing.
-Configuration is at most 128 KiB; each manifest at most 8 KiB; there are at most
-16 plugins and 128 ordinary rules (32 until 2026-12-19, see
-[ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2026-12-19-at-most-128-rules)). Each mail string is at most 4096 UTF-8 bytes.
-With no loops, regex or string construction in the subset, each decision has a fixed
-upper bound of 144 predicates with at most 128 AST nodes each over bounded strings.
-This is a structural operation/input bound, not a hard millisecond deadline or a
-promise about elapsed time under platform contention. A promise race cannot cancel
-synchronous CEL execution; the library does not pretend to impose such a timeout.
-`timeoutMs` is an adoption contract for a future asynchronous owner adapter only.
+Before parsing, a token allowlist limits expression UTF-8 bytes to 2048, nesting to 16
+and tokens to 384. AST checking then limits nodes to 128 and depth to 16. This prevents
+using rejected macros to expand arbitrary programs during parsing. Configuration is at
+most 128 KiB; each manifest at most 8 KiB; there are at most 16 plugins and 128 ordinary
+rules (32 until 2026-12-19, see
+[ADR 0020](adr/0020-live-routing-configuration-in-d1.md#amendment-2026-12-19-at-most-128-rules)).
+Each mail string is at most 4096 UTF-8 bytes. With no loops, regex or string
+construction in the subset, each decision has a fixed upper bound of 144 predicates with
+at most 128 AST nodes each over bounded strings. This is a structural operation/input
+bound, not a hard millisecond deadline or a promise about elapsed time under platform
+contention. A promise race cannot cancel synchronous CEL execution; the library does not
+pretend to impose such a timeout. `timeoutMs` is an adoption contract for a future
+asynchronous owner adapter only.
 
 Synthetic tests run this exact package inside local workerd, including Japanese
 text, malformed input, forbidden constructs, parser/AST/aggregate bounds and
