@@ -330,7 +330,7 @@ change is a new rule set whose principal and time are kept.
   condition and the primary key, so of two concurrent changes exactly one commits,
   including against the manifest pass.
 - **Validation.** The whole next set is built from the newest rows plus the change and
-  checked with the dispatch loader (at most 32 rules, the bounded CEL subset over
+  checked with the dispatch loader (at most 128 rules, the bounded CEL subset over
   `subject`, `from`, `to`, `hasAttachments`, `channel`, `authDomain`, `recipient` and
   `dmarc`, plus
   `hasCode` and `hasSignInLink` in a push-only rule, labels as below). Errors are
@@ -410,7 +410,7 @@ change is a new rule set whose principal and time are kept.
 | `invalid_arguments` | The input does not match the tool schema, or `notify_received_after` is not a real date |
 | `rule_match_invalid`, `rule_category_not_allowed` | The expression is outside the CEL subset (or names `hasCode` or `hasSignInLink` in a rule with an outcome); `category` or `urgent` on a rule that is not `notify`, or `spam` on one that is not `ignore` |
 | `rule_outcome_required` | A rule without `outcome` that does not set `push: true` |
-| `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 32 rules already |
+| `rule_id_exists`, `rule_not_found`, `rule_unchanged`, `rule_limit_exceeded` | Duplicate ID, unknown ID, an update with no effect, 128 rules already |
 | `rule_set_not_found`, `configuration_unchanged` | Unknown `to_rule_set_id`; a rollback or settings change with no effect |
 | `configuration_too_large`, `configuration_invalid` | The new set exceeds a byte bound or fails the loader |
 | `configuration_absent`, `configuration_unavailable` | No rule set in D1 yet (before the import), or D1 unreachable |

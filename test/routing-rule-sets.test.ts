@@ -14,7 +14,7 @@ import {
   observeRoutingDispatch,
   repairRoutingDispatch,
 } from "../src/routing-dispatch.ts";
-import { compileShadowRouter, routingLabelSchema } from "../src/routing.ts";
+import { compileShadowRouter, ROUTING_LIMITS, routingLabelSchema } from "../src/routing.ts";
 import { listRoutingRules } from "../src/routing-rules.ts";
 import { changeRuleSet } from "../src/routing-rule-sets.ts";
 import { storeRuleSet } from "./routing-store.ts";
@@ -1040,13 +1040,17 @@ describe("live rule set change validation", () => {
     expect((await listRoutingRules(env)).rule_set.fallback).toBe("leave");
   });
 
-  it("enforces the 32-rule cap and accepts a proposal after a retirement", async () => {
+  it("enforces the 128-rule cap and accepts a proposal after a retirement", async () => {
+    expect(ROUTING_LIMITS.rules).toBe(128);
+    // About the size of a stored rule today (rule set 73: 13 KB of rows for 32 rules), so
+    // a full set also stays inside the byte bounds.
+    const terms = Array.from({ length: 12 }, (_, term) => `subject.contains("promo-${term}")`);
     await seed({
       ...baseConfig,
-      rules: Array.from({ length: 32 }, (_, index) => ({
+      rules: Array.from({ length: ROUTING_LIMITS.rules }, (_, index) => ({
         id: `synthetic-${index}`,
         priority: index,
-        match: `subject.contains("${index}")`,
+        match: `from == "news-${index}@example.com" && (${terms.join(" || ")})`,
         outcome: "notify",
       })),
     });
@@ -1056,7 +1060,41 @@ describe("live rule set change validation", () => {
     await call("retire_routing_rule", { expected_rule_set_id: 3, rule_id: "synthetic-0" });
     expect(
       await call("propose_routing_rule", { expected_rule_set_id: 4, rule: secretRule }),
-    ).toMatchObject({ rule_count: 32 });
+    ).toMatchObject({ rule_count: ROUTING_LIMITS.rules });
+  });
+  it("accepts a configuration over 64 KiB and refuses one over 128 KiB as too large", async () => {
+    // Expressions near the 2048-byte bound: about 2 KB of configuration a rule.
+    const long = (index: number) => ({
+      id: `synthetic-long-${index}`,
+      priority: index,
+      match: `subject.contains("${String(index).padStart(4, "0")}${"x".repeat(1900)}")`,
+      outcome: "ignore",
+    });
+    const configBytes = async () =>
+      new TextEncoder().encode(
+        JSON.stringify({ rules: (await newest()).rules.map((rule) => rule.match) }),
+      ).byteLength;
+    await seed({ ...baseConfig, rules: Array.from({ length: 60 }, (_, index) => long(index)) });
+    expect(await configBytes()).toBeGreaterThan(64 * 1024);
+    let expected = 3;
+    let refusal;
+    for (let index = 60; index < ROUTING_LIMITS.rules && !refusal; index++) {
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- Each change builds on the one before.
+        await call("propose_routing_rule", {
+          expected_rule_set_id: expected,
+          rule: long(index),
+        });
+        expected += 1;
+      } catch (error) {
+        refusal = error;
+      }
+    }
+    expect(refusal).toMatchObject({ code: "configuration_too_large", path: "rule" });
+    // Refused well before the 128-rule cap, with nothing written.
+    expect((await newest()).id).toBe(expected);
+    expect((await newest()).rules.length).toBeLessThan(ROUTING_LIMITS.rules);
+    expect(expected).toBeGreaterThan(3);
   });
 });
 

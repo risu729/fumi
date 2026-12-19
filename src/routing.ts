@@ -4,13 +4,13 @@ import { ROUTING_RPC_OWNER_REF } from "./routing-rpc-owners.ts";
 
 export const ROUTING_VERSION = "shadow-cel-v1";
 export const ROUTING_LIMITS = {
-  configBytes: 64 * 1024,
+  configBytes: 128 * 1024,
   manifestBytes: 8 * 1024,
   expressionBytes: 2048,
   expressionDepth: 16,
   expressionNodes: 128,
   plugins: 16,
-  rules: 32,
+  rules: 128,
   fieldBytes: 4096,
 } as const;
 
