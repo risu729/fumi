@@ -1,9 +1,9 @@
 # Mail state
 
-Each live mail and SMS says whether anything is still owed on it: `new` (nobody has
-decided), `kept` (something is still owed, with an optional note) or `done`
-([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md)). It replaces Gmail's
-INBOX label as the Grok inbox bot's to-do list.
+Each live mail and SMS says whether anything is still owed on it: `new` (nobody
+has decided), `kept` (something is still owed, with an optional note) or `done`
+([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md)). It replaces
+Gmail's INBOX label as the Grok inbox bot's to-do list.
 
 ## Status
 
@@ -29,18 +29,19 @@ INBOX label as the Grok inbox bot's to-do list.
 
 ## Storage
 
-Only decisions are stored. `mail_states` has one row per item that someone marked, keyed
-by the item's R2 key (`archive_sources.raw_key` of a live original, or
-`sms_messages.raw_key`), with `kind` (`mail` or `sms`), `state` (`kept` or `done`), the
-item's `received_at`, `changed_at` (milliseconds), the self-reported `actor`, the
-verified `principal` ID and `note` (optional). `mail_state_changes` keeps every change
-(`from_state` is null for an item with no earlier decision; `to_state` `new` when a
-decision was taken back and the item's row deleted, migration 0055).
+Only decisions are stored. `mail_states` has one row per item that someone
+marked, keyed by the item's R2 key (`archive_sources.raw_key` of a live
+original, or `sms_messages.raw_key`), with `kind` (`mail` or `sms`), `state`
+(`kept` or `done`), the item's `received_at`, `changed_at` (milliseconds), the
+self-reported `actor`, the verified `principal` ID and `note` (optional).
+`mail_state_changes` keeps every change (`from_state` is null for an item with
+no earlier decision; `to_state` `new` when a decision was taken back and the
+item's row deleted, migration 0055).
 
-`mail_state_start` holds at most one row, `start_at`. Without it no item is `new`: an
-unmarked item has no state, and `mail_state` is `null`. With it, an unmarked live mail
-or SMS whose `received_at` is at or after `start_at` is `new`. The administrator writes
-the row when the new routing goes live:
+`mail_state_start` holds at most one row, `start_at`. Without it no item is
+`new`: an unmarked item has no state, and `mail_state` is `null`. With it, an
+unmarked live mail or SMS whose `received_at` is at or after `start_at` is
+`new`. The administrator writes the row when the new routing goes live:
 
 ```sql
 INSERT INTO mail_state_start(id, start_at) VALUES (1, '2026-12-20T00:00:00.000Z');
@@ -48,57 +49,64 @@ INSERT INTO mail_state_start(id, start_at) VALUES (1, '2026-12-20T00:00:00.000Z'
 
 ### Production rollout
 
-Step (c) of ADR 0017 item 20 went live on 2026-12-12 (agents, under the owner's approval
-of the rules page at 03:38 UTC and later rows):
+Step (c) of ADR 0017 item 20 went live on 2026-12-12 (agents, under the owner's
+approval of the rules page at 03:38 UTC and later rows):
 
-- 14:07–14:11 UTC: rule set 38, the rules page's order (sender rules, then the urgent
-  subject rules, then the `leave` rules by sender or recipient). The rules page's
-  `anthropic-usage` rule is not added, because no real mail gave its subject. The five
-  rules for Kogane's login notices stay until Kogane's owner is checked.
-- 14:12 UTC: classifier policy 2, the rules page's common rules, `allowModelIgnore`
-  off until the evaluation the rules page puts before the classifier closes mail.
-  14:18 UTC: policy 3 adds nine sender notes matched by `authDomain`. MonotaRO has none,
-  as it sends from a domain other senders share.
-- 15:1x UTC: the evaluation. The live prompt classified the 92 mails since 2026-11-28
-  that matched a note: 47 `ignore` answers with a note's code, 44 within the note (all
-  36 SBI login notices split by channel as the note says). The other three were two UNSW
-  Students newsletters and one Findy Student monthly report, which triage had archived
-  without telling anyone. The owner chose (15:32 UTC) to name both in their notes and
-  turn the switch on: policy 4 (15:34 UTC) adds the codes `student_newsletter` (UNSW)
-  and `monthly_report` (Findy Student) with `allowModelIgnore` on.
-- 14:16:08.898 UTC: the start time, set with the statement above and `strftime('now')`,
-  after the rules were live, so routing closes what it should from the first `new` mail.
-- 14:19 UTC (step (d)): the newest live copy of each of the 10 threads then in Gmail
-  INBOX was marked `kept` (actor `claude-step-d`, note "Gmail INBOX at step (d)"),
-  found with `rfc822msgid:`. Gmail was not changed.
-- 21:41–21:42 UTC: after Kogane's owner was checked, four of the five login-notice rules
-  were removed and `kogane-sbisec-login` became `unresolved`
+- 14:07–14:11 UTC: rule set 38, the rules page's order (sender rules, then the
+  urgent subject rules, then the `leave` rules by sender or recipient). The
+  rules page's `anthropic-usage` rule is not added, because no real mail gave
+  its subject. The five rules for Kogane's login notices stay until Kogane's
+  owner is checked.
+- 14:12 UTC: classifier policy 2, the rules page's common rules,
+  `allowModelIgnore` off until the evaluation the rules page puts before the
+  classifier closes mail. 14:18 UTC: policy 3 adds nine sender notes matched by
+  `authDomain`. MonotaRO has none, as it sends from a domain other senders
+  share.
+- 15:1x UTC: the evaluation. The live prompt classified the 92 mails since
+  2026-11-28 that matched a note: 47 `ignore` answers with a note's code, 44
+  within the note (all 36 SBI login notices split by channel as the note says).
+  The other three were two UNSW Students newsletters and one Findy Student
+  monthly report, which triage had archived without telling anyone. The owner
+  chose (15:32 UTC) to name both in their notes and turn the switch on: policy 4
+  (15:34 UTC) adds the codes `student_newsletter` (UNSW) and `monthly_report`
+  (Findy Student) with `allowModelIgnore` on.
+- 14:16:08.898 UTC: the start time, set with the statement above and
+  `strftime('now')`, after the rules were live, so routing closes what it should
+  from the first `new` mail.
+- 14:19 UTC (step (d)): the newest live copy of each of the 10 threads then in
+  Gmail INBOX was marked `kept` (actor `claude-step-d`, note "Gmail INBOX at
+  step (d)"), found with `rfc822msgid:`. Gmail was not changed.
+- 21:41–21:42 UTC: after Kogane's owner was checked, four of the five
+  login-notice rules were removed and `kogane-sbisec-login` became `unresolved`
   ([Kogane login notices](plugins.md#kogane-implementation-and-adoption-status)).
 - 2026-12-18 07:37 UTC (rule set 71, the owner's choice): the `leave` rule
   `other-recipient` ("Not addressed to takuk.me") reads the envelope recipient
   (`recipient`) instead of the To header. Mail whose To header was empty (GitHub
-  notices) or named only another address (mail forwarded from other accounts, such as a
-  university mailbox, other Google accounts and public business addresses) went `leave`
-  before; it now goes to the classifier like other mail. Every Email Routing receipt
-  since 2026-12-05 has an envelope recipient on the owner's domain, so the rule now
-  matches only mail Gmail relayed back (`recipient` empty), judged by its To header as
-  before: 32 of the 899 live mails since 2026-12-05, against 67 under the old rule.
-  The rule language has no `?:`, so the two cases are written with `&&` and `||`. Rule
-  sets 69 and 70 were intermediate (70 used the envelope recipient only when To was
-  empty; the rule decided no mail while it was live).
+  notices) or named only another address (mail forwarded from other accounts,
+  such as a university mailbox, other Google accounts and public business
+  addresses) went `leave` before; it now goes to the classifier like other mail.
+  Every Email Routing receipt since 2026-12-05 has an envelope recipient on the
+  owner's domain, so the rule now matches only mail Gmail relayed back
+  (`recipient` empty), judged by its To header as before: 32 of the 899 live
+  mails since 2026-12-05, against 67 under the old rule. The rule language has
+  no `?:`, so the two cases are written with `&&` and `||`. Rule sets 69 and 70
+  were intermediate (70 used the envelope recipient only when To was empty; the
+  rule decided no mail while it was live).
 
 ## Changing it
 
-`set_mail_state` needs `mail:read` and `mail:state`; an `sms_` ID also needs `sms:read`,
-checked per ID (mail scopes grant no SMS). Deploy before adding `mail:state` to
-`MAIL_GRANTS` ([agent mail](agent-mail.md#authentication-and-sender-policy)).
+`set_mail_state` needs `mail:read` and `mail:state`; an `sms_` ID also needs
+`sms:read`, checked per ID (mail scopes grant no SMS). Deploy before adding
+`mail:state` to `MAIL_GRANTS`
+([agent mail](agent-mail.md#authentication-and-sender-policy)).
 
-Production: on 2026-12-12 at 09:53 UTC an agent added `mail:state` to the owner's
-grant, keeping its other scopes and sender domains (owner, decision card at 09:52 UTC).
-The secret is write-only, so it was rebuilt from `get_profile`; only the owner's
-principal can pass the Access policy of `fumi.takuk.me`, so the grant holds no other
-principal. The Portal server was synced at 09:54 UTC so `set_mail_state` is listed. The
-web page's buttons appear once mail has a state, that is after the start time is set.
+Production: on 2026-12-12 at 09:53 UTC an agent added `mail:state` to the
+owner's grant, keeping its other scopes and sender domains (owner, decision card
+at 09:52 UTC). The secret is write-only, so it was rebuilt from `get_profile`;
+only the owner's principal can pass the Access policy of `fumi.takuk.me`, so the
+grant holds no other principal. The Portal server was synced at 09:54 UTC so
+`set_mail_state` is listed. The web page's buttons appear once mail has a state,
+that is after the start time is set.
 
 ```json
 {
@@ -110,26 +118,28 @@ web page's buttons appear once mail has a state, that is after the start time is
 }
 ```
 
-- Up to 50 IDs. `state` is `kept`, `done` or `new`. `new` takes a decision back: the
-  item's row is deleted, so it reads `new` again, and routing never closes it
-  afterwards. A decided item received before the start time (any item while no start
-  time is set) returns `before_start` and is not changed: it would have no state. `new`
-  on an item nobody decided changes nothing (ADR 0017 amendment of 2026-12-18).
-- `actor` matches `^[a-z][a-z0-9_-]{0,63}$`. `web` and `model` are reserved and refused
-  as `reserved_actor`; the colon keeps `rule:<id>` and `owner:<pluginId>` for routing.
-- `note` is plain text of 1 to 500 characters with no control or direction characters
-  (line breaks and tabs are allowed), optional for every state; a note given with `new`
-  is kept only in the history.
-- Each ID changes only that original. Imported mail is refused as `not_live_mail`; a
-  `sent_` ID is `invalid_id`.
-- With `expected_state`, an ID whose state differs returns `state_mismatch` and is not
-  changed. `new` matches an ID nobody has decided yet, also before the start time is
-  set. Without `expected_state`, the write still applies only while the item holds the
-  row just read, so a concurrent decision returns `state_mismatch` instead of being
-  overwritten.
+- Up to 50 IDs. `state` is `kept`, `done` or `new`. `new` takes a decision back:
+  the item's row is deleted, so it reads `new` again, and routing never closes
+  it afterwards. A decided item received before the start time (any item while
+  no start time is set) returns `before_start` and is not changed: it would have
+  no state. `new` on an item nobody decided changes nothing (ADR 0017 amendment
+  of 2026-12-18).
+- `actor` matches `^[a-z][a-z0-9_-]{0,63}$`. `web` and `model` are reserved and
+  refused as `reserved_actor`; the colon keeps `rule:<id>` and
+  `owner:<pluginId>` for routing.
+- `note` is plain text of 1 to 500 characters with no control or direction
+  characters (line breaks and tabs are allowed), optional for every state; a
+  note given with `new` is kept only in the history.
+- Each ID changes only that original. Imported mail is refused as
+  `not_live_mail`; a `sent_` ID is `invalid_id`.
+- With `expected_state`, an ID whose state differs returns `state_mismatch` and
+  is not changed. `new` matches an ID nobody has decided yet, also before the
+  start time is set. Without `expected_state`, the write still applies only
+  while the item holds the row just read, so a concurrent decision returns
+  `state_mismatch` instead of being overwritten.
 - Setting the state an ID already has changes nothing, whatever the note
-  (`changed: false`), so the actor that decided it stays recorded. To change a `kept`
-  note, set `done` and then `kept`.
+  (`changed: false`), so the actor that decided it stays recorded. To change a
+  `kept` note, set `done` and then `kept`.
 
 Each ID gets its own result, so one bad ID does not stop the others:
 
@@ -144,7 +154,8 @@ Each ID gets its own result, so one bad ID does not stop the others:
 
 ## Routing closes mail
 
-Routing writes `done` itself in these cases (ADR 0017 item 7, ADR 0021 decision 5):
+Routing writes `done` itself in these cases (ADR 0017 item 7, ADR 0021 decision
+5):
 
 | Decision | Actor |
 | --- | --- |
@@ -153,26 +164,27 @@ Routing writes `done` itself in these cases (ADR 0017 item 7, ADR 0021 decision 
 | The classifier answered `ignore` with a reason that a matched `authDomain` sender note allows, with `allowModelIgnore` on | `model` (note `sender note <id>`) |
 | The classifier answered the reason `spam` for mail, with `allowSpamIgnore` on ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 5) | `model` (note `spam`) |
 
-The row is written in the same D1 batch as the routing job, only when that job update
-held its lease, and only while the item is `new` and nobody ever decided it (no stored
-decision and no history, so a decision taken back to `new` stays so), and `received_at`
-at or after the start time. So it never overrides an agent's or the owner's mark, and
-nothing is written while the start time is unset. The principal is `fumi:routing`, the
-note is empty except for the classifier's sender note or `spam`, and
-`mail_state_changes` gets the matching row. A `leave` rule, a notification, any other
-classifier answer, the cutoff, the notification gate, an `ignore` fallback, dead jobs
-and owner failures write nothing, so the mail stays `new`. Rules run only when a
-notification destination is configured (and, for an SMS, when it is a generic webhook),
-so without one an `ignore` rule closes nothing either. A `handled` answer that arrives
-after the job has already ended (for example after an owner-failure notification was
+The row is written in the same D1 batch as the routing job, only when that job
+update held its lease, and only while the item is `new` and nobody ever decided
+it (no stored decision and no history, so a decision taken back to `new` stays
+so), and `received_at` at or after the start time. So it never overrides an
+agent's or the owner's mark, and nothing is written while the start time is
+unset. The principal is `fumi:routing`, the note is empty except for the
+classifier's sender note or `spam`, and `mail_state_changes` gets the matching
+row. A `leave` rule, a notification, any other classifier answer, the cutoff,
+the notification gate, an `ignore` fallback, dead jobs and owner failures write
+nothing, so the mail stays `new`. Rules run only when a notification destination
+is configured (and, for an SMS, when it is a generic webhook), so without one an
+`ignore` rule closes nothing either. A `handled` answer that arrives after the
+job has already ended (for example after an owner-failure notification was
 delivered) closes nothing; an agent or the owner closes such mail.
 
 ## Reading it
 
 `read_email` and `batch_read_email` (formats `full` and `metadata`) return
-`mail_state` for a `mail_` ID, and `read_sms` for an SMS; `sent_` records keep their own
-`state` (the send state) and return `mail_state: null`. A failed state lookup also gives
-`null` rather than failing the read:
+`mail_state` for a `mail_` ID, and `read_sms` for an SMS; `sent_` records keep
+their own `state` (the send state) and return `mail_state: null`. A failed state
+lookup also gives `null` rather than failing the read:
 
 ```json
 {
@@ -188,11 +200,11 @@ delivered) closes nothing; an agent or the owner closes such mail.
 }
 ```
 
-`changes` holds the last 10, newest first. `mail_state` is `null` for imported mail and
-for unmarked items when there is no start time or they arrived before it. For mail,
-`copies` lists up to 10 other live originals of the same message that
-[copy grouping](copy-grouping.md) links with this one, each with its own value (`null`
-when it has none); `read_sms` has no `copies`.
+`changes` holds the last 10, newest first. `mail_state` is `null` for imported
+mail and for unmarked items when there is no start time or they arrived before
+it. For mail, `copies` lists up to 10 other live originals of the same message
+that [copy grouping](copy-grouping.md) links with this one, each with its own
+value (`null` when it has none); `read_sms` has no `copies`.
 
 ## Searching by state
 
@@ -212,84 +224,91 @@ when it has none); `read_sms` has no `copies`.
 | `-outcome:<result>` | every other live mail, mail with no routing result included: `-outcome:notified` is all live mail fumi did not notify, mail an owner handled included |
 
 They select archived mail only, never `sent_` records, except `-is:spam`. `is:`,
-`outcome:` and `-outcome:` match live mail only;
-imported mail has no state. With copies collapsed, each original is matched first and
-then grouped, so a message is listed by `is:todo` while any live copy is to do, and the
-copy returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail
-`INBOX` mail); it is not the to-do list. Before the start time is set, `is:new` matches
-nothing and `is:todo` matches only `kept` mail. `rfc822msgid:` reads the header from the
-MIME extraction, so mail whose extraction is pending or blocked is not found yet.
+`outcome:` and `-outcome:` match live mail only; imported mail has no state.
+With copies collapsed, each original is matched first and then grouped, so a
+message is listed by `is:todo` while any live copy is to do, and the copy
+returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail
+`INBOX` mail); it is not the to-do list. Before the start time is set, `is:new`
+matches nothing and `is:todo` matches only `kept` mail. `rfc822msgid:` reads the
+header from the MIME extraction, so mail whose extraction is pending or blocked
+is not found yet.
 
 `outcome:` reads the same records as the outcome line (`outcomeResultSql` in
-`src/mail-read.ts` mirrors `mailOutcome`): a delivered notification, then an owner that
-handled the mail, then the job's outcome, then its state. Its value takes any case. The
-owner asked for it on 2026-12-12 at 04:53 UTC, with the state and, later, spam.
-`-outcome:` reads the same result and keeps live mail whose result is another one or
-none (a mail whose routing has no job for its bytes, or whose record says nothing).
-Unlike `-is:spam`, it stays within live mail, as imported mail has no routing. The owner
-chose on 2026-12-18 at 15:30 UTC that "Not notified" means every mail fumi did not
-notify, not only the `left` result, when the list and the search become one screen;
+`src/mail-read.ts` mirrors `mailOutcome`): a delivered notification, then an
+owner that handled the mail, then the job's outcome, then its state. Its value
+takes any case. The owner asked for it on 2026-12-12 at 04:53 UTC, with the
+state and, later, spam. `-outcome:` reads the same result and keeps live mail
+whose result is another one or none (a mail whose routing has no job for its
+bytes, or whose record says nothing). Unlike `-is:spam`, it stays within live
+mail, as imported mail has no routing. The owner chose on 2026-12-18 at 15:30
+UTC that "Not notified" means every mail fumi did not notify, not only the
+`left` result, when the list and the search become one screen;
 `-outcome:notified` writes it ([web client filters](web-client.md#filters)).
 
-A search with `is:`, `outcome:` or `-outcome:` walks only live captures (since the start
-time for `is:new`); one with `rfc822msgid:` or `is:kept` reads its few matches through
-their own indexes instead of walking the page order.
+A search with `is:`, `outcome:` or `-outcome:` walks only live captures (since
+the start time for `is:new`); one with `rfc822msgid:` or `is:kept` reads its few
+matches through their own indexes instead of walking the page order.
 
-`search_sms` takes `state` (`new`, `kept`, `todo` or `done`) with the same meaning.
-`get_mail_health` reports
-[`sections.mail_state`](archive-health.md): new, new for over a day, kept, and kept for
-over seven days.
+`search_sms` takes `state` (`new`, `kept`, `todo` or `done`) with the same
+meaning. `get_mail_health` reports [`sections.mail_state`](archive-health.md):
+new, new for over a day, kept, and kept for over seven days.
 
 ## The web client
 
 The [web client](web-client.md) reads and changes the same state:
 
-- **To do.** `/?q=is:todo` lists the live mail and SMS that are `new` or `kept`, newest
-  first, with the `is:todo` condition of the search tools (`listFilterSql` gives
-  `listLiveMail` and the SMS list the clause). The filter sheet's "Status" section
-  chooses it (Any, To do, New, Kept, Done); it goes with the type, Outcome and Spam on
-  the list, and with any other filter as a search of mail; its chip ("To do", read out
-  as "Status: To do, take off") takes it off. The old `/?show=todo` leads here. Before
-  the start time it lists only `kept` items.
-- **Row marks.** A `new` row's sender and subject (an SMS's text) are bold, as an unread
-  mail in a mail app; `kept`, `done` and stateless rows are of normal weight, and a
-  `done` row's are muted (owner, 2026-12-12 17:30 UTC: "Gmailみたくnewは太文字").
-  A `kept` row shows `bookmark` and a `done` row `circle-check` at the right of its
-  first line. A screen reader hears "to do", "kept" or "done" in the row's link.
-- **Swipe.** With `mail:state`, a finger swipes a row of the list or of the search
-  (owner, 2026-12-12 17:30 UTC): to the left sets `done`, or `new` on a `done` row
-  (only one received at or after the start time, as on the page); to the right sets
-  `kept`, with no note. A `kept` row has no right swipe, an earlier `done` row no left
-  one, and stateless rows none. Past 30% of the row's width (at most 120 px) on release
-  the row sets the state, with the row's state as `expected_state` and the actor `web`;
-  short of it the row slides back. The coloured side under the row says what it sets
-  (Done, Keep or To do). Only touch swipes: a mouse, a pen and the keyboard use the
-  page's buttons. The row shows the new state at once and the list reads again; a
-  refused change puts the row back and says why above the list. The list and the
-  search carry `stateChange` (`{ start }`, null without `mail:state`) for this.
-- **Page.** A mail or SMS page with a state shows a "Status" region under its header:
-  the value ("To do" for `new`), who decided it and when, the `kept` note, and the
-  earlier changes behind "History". With `mail:state` (and `sms:read` for an SMS) it has
-  buttons for the two other states, one tap each: **Done**, **Keep** (no note: owner,
-  2026-12-12 17:30 UTC) and **Back to To do** (`new`, only for an item received at or
-  after the start time: `canReopen`). Each button sends
-  the state the page showed as `expected_state`, so a decision made meanwhile by an
-  agent is not overwritten: the page reads again and says "Someone changed it meanwhile;
-  this is the latest." The buttons are 44 px tall. The actor is `web`, which agents
-  cannot claim. Imported mail and stateless items show no region.
-- **Status filter.** The filter sheet and chips have "Status" (Any, To do, New, Kept,
-  Done) on every view, written as the [`is:` operators](#searching-by-state); a typed
-  `is:todo` sets the chip, and `is:TODO` reads as `is:todo`, as the search reads it. A
-  second `is:` state stays in the box as typed, as other repeated operators do.
+- **To do.** `/?q=is:todo` lists the live mail and SMS that are `new` or `kept`,
+  newest first, with the `is:todo` condition of the search tools
+  (`listFilterSql` gives `listLiveMail` and the SMS list the clause). The filter
+  sheet's "Status" section chooses it (Any, To do, New, Kept, Done); it goes
+  with the type, Outcome and Spam on the list, and with any other filter as a
+  search of mail; its chip ("To do", read out as "Status: To do, take off")
+  takes it off. The old `/?show=todo` leads here. Before the start time it lists
+  only `kept` items.
+- **Row marks.** A `new` row's sender and subject (an SMS's text) are bold, as
+  an unread mail in a mail app; `kept`, `done` and stateless rows are of normal
+  weight, and a `done` row's are muted (owner, 2026-12-12 17:30 UTC:
+  "Gmailみたくnewは太文字"). A `kept` row shows `bookmark` and a `done` row
+  `circle-check` at the right of its first line. A screen reader hears "to do",
+  "kept" or "done" in the row's link.
+- **Swipe.** With `mail:state`, a finger swipes a row of the list or of the
+  search (owner, 2026-12-12 17:30 UTC): to the left sets `done`, or `new` on a
+  `done` row (only one received at or after the start time, as on the page); to
+  the right sets `kept`, with no note. A `kept` row has no right swipe, an
+  earlier `done` row no left one, and stateless rows none. Past 30% of the row's
+  width (at most 120 px) on release the row sets the state, with the row's state
+  as `expected_state` and the actor `web`; short of it the row slides back. The
+  coloured side under the row says what it sets (Done, Keep or To do). Only
+  touch swipes: a mouse, a pen and the keyboard use the page's buttons. The row
+  shows the new state at once and the list reads again; a refused change puts
+  the row back and says why above the list. The list and the search carry
+  `stateChange` (`{ start }`, null without `mail:state`) for this.
+- **Page.** A mail or SMS page with a state shows a "Status" region under its
+  header: the value ("To do" for `new`), who decided it and when, the `kept`
+  note, and the earlier changes behind "History". With `mail:state` (and
+  `sms:read` for an SMS) it has buttons for the two other states, one tap each:
+  **Done**, **Keep** (no note: owner, 2026-12-12 17:30 UTC) and
+  **Back to To do** (`new`, only for an item received at or after the start
+  time: `canReopen`). Each button sends the state the page showed as
+  `expected_state`, so a decision made meanwhile by an agent is not overwritten:
+  the page reads again and says "Someone changed it meanwhile; this is the
+  latest." The buttons are 44 px tall. The actor is `web`, which agents cannot
+  claim. Imported mail and stateless items show no region.
+- **Status filter.** The filter sheet and chips have "Status" (Any, To do, New,
+  Kept, Done) on every view, written as the
+  [`is:` operators](#searching-by-state); a typed `is:todo` sets the chip, and
+  `is:TODO` reads as `is:todo`, as the search reads it. A second `is:` state
+  stays in the box as typed, as other repeated operators do.
 - **Copies.** Each original keeps its own state, as `set_mail_state` changes one
-  original: a message that reached two fumi addresses is two rows of "To do", and Done
-  on one leaves the other. The page does not list the copies' states yet; `read_email`
-  does (`copies`).
-- **Known limit.** Back on a list after Done, the newest 50 rows are read again, but
-  rows the screen had loaded further down keep the mark they had until the list is
-  opened again.
+  original: a message that reached two fumi addresses is two rows of "To do",
+  and Done on one leaves the other. The page does not list the copies' states
+  yet; `read_email` does (`copies`).
+- **Known limit.** Back on a list after Done, the newest 50 rows are read again,
+  but rows the screen had loaded further down keep the mark they had until the
+  list is opened again.
 
-The page's buttons go through `setState` of the web mail object (`src/web-mail.ts`),
-which checks the same scopes and values as `set_mail_state` and maps its errors to
-`changed`, `mismatch`, `invalid`, `not_allowed` and `not_found`. Until `mail:state` is
-in the owner's grant, the page shows the state without buttons.
+The page's buttons go through `setState` of the web mail object
+(`src/web-mail.ts`), which checks the same scopes and values as `set_mail_state`
+and maps its errors to `changed`, `mismatch`, `invalid`, `not_allowed` and
+`not_found`. Until `mail:state` is in the owner's grant, the page shows the
+state without buttons.

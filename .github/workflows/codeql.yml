@@ -1,9 +1,9 @@
 name: CodeQL
 # CI calls this on every main run before deploying, so main pushes need no own trigger.
-"on":
+'on':
   pull_request: {}
   schedule:
-    - cron: "23 3 * * 2"
+    - cron: '23 3 * * 2'
   workflow_dispatch: {}
   workflow_call: {}
 concurrency:
@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      security-events: write # Publish CodeQL results to code scanning.
+      security-events: write  # Publish CodeQL results to code scanning.
     strategy:
       fail-fast: false
       matrix:

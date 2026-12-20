@@ -1,7 +1,7 @@
 # Verification codes
 
-The owner's web client shows the verification code of a mail or SMS with a copy button
-and pushes code mail to the owner's devices
+The owner's web client shows the verification code of a mail or SMS with a copy
+button and pushes code mail to the owner's devices
 ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md)).
 
 ## Status
@@ -20,87 +20,93 @@ and pushes code mail to the owner's devices
 
 ## Extractor
 
-`extractVerificationCode(subject, body)` returns `{value, display}` or `null`. For an
-SMS the subject is empty. It examines the first 300 characters of the subject and the
-first 3,500 of the body; HTML-only mail is passed through `htmlToText` first. Mail and
-SMS text is untrusted, so far candidate pairs are skipped before any other work, and a
-call stays far below a second even on long text.
+`extractVerificationCode(subject, body)` returns `{value, display}` or `null`.
+For an SMS the subject is empty. It examines the first 300 characters of the
+subject and the first 3,500 of the body; HTML-only mail is passed through
+`htmlToText` first. Mail and SMS text is untrusted, so far candidate pairs are
+skipped before any other work, and a call stays far below a second even on long
+text.
 
 1. The subject or the first 800 body characters must name a code: `認証コード`,
    `確認コード`, `検証コード`, `ワンタイムパスワード`, `セキュリティコード`,
-   `verification code`, `one-time code`, `sign-in code`, `passcode`, `OTP` and similar.
-   `確認番号`, `confirmation code`, `access code`, `your code` and `code:` also name
-   booking or coupon numbers, so they count only with a typing or expiry cue (`入力`,
-   `有効期限`, `expire`, `enter the code`, `ログイン`, `do not share`, ...).
+   `verification code`, `one-time code`, `sign-in code`, `passcode`, `OTP` and
+   similar. `確認番号`, `confirmation code`, `access code`, `your code` and
+   `code:` also name booking or coupon numbers, so they count only with a typing
+   or expiry cue (`入力`, `有効期限`, `expire`, `enter the code`, `ログイン`,
+   `do not share`, ...).
 2. Subjects of notices about codes ("recovery codes were viewed",
-   "2段階認証が設定されました") give no code, and so does text with signs of joining a
-   meeting (`meeting ID`, `join the meeting`, `ミーティングID`, `会議に参加`), whose
-   passcode is not a sign-in code.
-3. Candidates are digit groups (`123 456`, `1234-5678`), 4 to 10 digits, either with an
-   optional short letter prefix (`L-236213`), letter groups such as `ABC-D1E`, and 5 to
-   10 letters and digits with at least one of each (`VXN4Y67L`, `t7YbVQ`). Times
-   (`12:30`), amounts (`¥3000`, `1,234`), counts (`3200件`), longer digit runs
-   (`03 1234 5678`), toll-free numbers (`0120123456`) and user names such as `abc123`
-   are never candidates. A number labelled as something else is skipped: card approval,
-   member, account, booking, order, ticket, case and inquiry numbers, `#123`, card
-   endings (`末尾`, `ending`), postal codes (`〒`, `postal code`) and numbers after
+   "2段階認証が設定されました") give no code, and so does text with signs of
+   joining a meeting (`meeting ID`, `join the meeting`, `ミーティングID`,
+   `会議に参加`), whose passcode is not a sign-in code.
+3. Candidates are digit groups (`123 456`, `1234-5678`), 4 to 10 digits, either
+   with an optional short letter prefix (`L-236213`), letter groups such as
+   `ABC-D1E`, and 5 to 10 letters and digits with at least one of each
+   (`VXN4Y67L`, `t7YbVQ`). Times (`12:30`), amounts (`¥3000`, `1,234`), counts
+   (`3200件`), longer digit runs (`03 1234 5678`), toll-free numbers
+   (`0120123456`) and user names such as `abc123` are never candidates. A number
+   labelled as something else is skipped: card approval, member, account,
+   booking, order, ticket, case and inquiry numbers, `#123`, card endings
+   (`末尾`, `ending`), postal codes (`〒`, `postal code`) and numbers after
    `tel` or `電話`. A year or a date counts only right after a code label
    (`認証コード：1987`).
-4. Ranks, strongest first: in the subject (or an SMS's first line), right after the code
-   word or linked to it by a verb (`482913 is your code`, `認証コードは482913です`);
-   right after a label in the body (`認証コード：482913`,
-   `【ワンタイムパスワード】 482913`); alone on its own line near the code word; in the
-   same body sentence (`Your code is 482913.`). A bare `code` and the booking-like words
-   of step 1 rank one lower. Subject and body compete on rank, and different values at
-   the best rank give `null`. When the best candidates all come from booking-like words,
-   another value from a code word ranked at most one lower also gives `null`.
-5. `value` drops digit-group separators and a letter prefix: `L-236213` copies `236213`
-   (one bank's mail says to type the digits only; for other senders' prefixes, such as
-   `M-` or four lower-case letters, this is unverified).
+4. Ranks, strongest first: in the subject (or an SMS's first line), right after
+   the code word or linked to it by a verb (`482913 is your code`,
+   `認証コードは482913です`); right after a label in the body
+   (`認証コード：482913`, `【ワンタイムパスワード】 482913`); alone on its own
+   line near the code word; in the same body sentence (`Your code is 482913.`).
+   A bare `code` and the booking-like words of step 1 rank one lower. Subject
+   and body compete on rank, and different values at the best rank give `null`.
+   When the best candidates all come from booking-like words, another value from
+   a code word ranked at most one lower also gives `null`.
+5. `value` drops digit-group separators and a letter prefix: `L-236213` copies
+   `236213` (one bank's mail says to type the digits only; for other senders'
+   prefixes, such as `M-` or four lower-case letters, this is unverified).
 
 `VERIFICATION_CODE_VERSION` changes with the patterns, the expiry patterns
 ([below](#expiry)) included; 2 added them.
 
 ## Expiry
 
-The owner asked on 2026-12-12 05:33 UTC that codes expire like sign-in links, and at
-05:34 UTC that an expired code or link stay shown as expired for 12 hours. The web
-client shows a code until it stops working, then for 12 hours as expired without Copy,
-then not at all. The mail keeps its text: only the code's chip and line go.
+The owner asked on 2026-12-12 05:33 UTC that codes expire like sign-in links,
+and at 05:34 UTC that an expired code or link stay shown as expired for 12
+hours. The web client shows a code until it stops working, then for 12 hours as
+expired without Copy, then not at all. The mail keeps its text: only the code's
+chip and line go.
 
-`codeExpiresAt(subject, text, receivedAt)` (`src/code-expiry.ts`) reads when the code
-stops working from the first 8,000 characters of the subject and the text (for
-HTML-only mail, the HTML's text), with fixed patterns:
+`codeExpiresAt(subject, text, receivedAt)` (`src/code-expiry.ts`) reads when the
+code stops working from the first 8,000 characters of the subject and the text
+(for HTML-only mail, the HTML's text), with fixed patterns:
 
 - A lifetime, by the sign-in link patterns
-  ([sign-in links](sign-in-links.md#in-the-web-client)): "Your code will expire in 10
-  minutes", "It expires in 15 minutes.", "The code will only work for 10 minutes",
-  "valid within 5 minutes", `有効期限は10分です`, `有効期限は発行から2分間です`,
+  ([sign-in links](sign-in-links.md#in-the-web-client)): "Your code will expire
+  in 10 minutes", "It expires in 15 minutes.", "The code will only work for 10
+  minutes", "valid within 5 minutes", `有効期限は10分です`,
+  `有効期限は発行から2分間です`,
   `このワンタイム パスワードは 10 分後に使えなくなります`,
-  `10分間の有効期限を設けています`, `30分以内にご入力ください`. Unlike a link's, the
-  sentence need not name the code, since code mail often says "It expires in 15
-  minutes." alone; a sentence that names a link, a coupon, an offer, points, a delivery,
-  support or `窓口` is skipped, and so is a clause about another period (`if`, `場合`,
-  `再発行`, a new code). "This code expires after 10 minutes or if you request a new
-  code" ends its clause at "or".
+  `10分間の有効期限を設けています`, `30分以内にご入力ください`. Unlike a link's,
+  the sentence need not name the code, since code mail often says "It expires in
+  15 minutes." alone; a sentence that names a link, a coupon, an offer, points,
+  a delivery, support or `窓口` is skipped, and so is a clause about another
+  period (`if`, `場合`, `再発行`, a new code). "This code expires after 10
+  minutes or if you request a new code" ends its clause at "or".
 - A time of day after a Japanese expiry label, read as Japan time:
   `有効期限：2026/11/12 18:49:37`, `有効期間： 11月12日17時19分まで`,
-  `[有効期限] 12/07 04:56`, or the label alone on its line with the time on the next.
-  Without a year, the year nearest receipt (so `1月1日 00:10` in a mail of 31 December
-  is the next year's). A time more than 10 minutes before receipt is a misreading or a
-  code already dead and is skipped, and so is one more than 25 hours after receipt,
-  which is about something else (a gift card, a password).
+  `[有効期限] 12/07 04:56`, or the label alone on its line with the time on the
+  next. Without a year, the year nearest receipt (so `1月1日 00:10` in a mail of
+  31 December is the next year's). A time more than 10 minutes before receipt is
+  a misreading or a code already dead and is skipped, and so is one more than 25
+  hours after receipt, which is about something else (a gift card, a password).
 
-The earliest wins, at most 24 hours after receipt. When the text states none, the code
-is taken to expire 30 minutes after receipt and the page says it has likely expired
-(grey, not red), for the same 12 hours, as are sign-in links without a stated lifetime
-(owner, 2026-12-12 09:51 UTC).
+The earliest wins, at most 24 hours after receipt. When the text states none,
+the code is taken to expire 30 minutes after receipt and the page says it has
+likely expired (grey, not red), for the same 12 hours, as are sign-in links
+without a stated lifetime (owner, 2026-12-12 09:51 UTC).
 
-Measured 2026-12-12 on the 188 stored codes (live mail of 2026-11-11 to 2026-12-12): 135
-state an expiry (2 minutes to 48 hours, read as 24), 53 do not (X, Slack, Luma,
-ゆうちょ銀行's `一定時間経過後`, and others). No reading was wrong when checked against
-the texts; the time-of-day forms are from MUFG, JR West, NTT docomo and one more
-sender.
+Measured 2026-12-12 on the 188 stored codes (live mail of 2026-11-11 to
+2026-12-12): 135 state an expiry (2 minutes to 48 hours, read as 24), 53 do not
+(X, Slack, Luma, ゆうちょ銀行's `一定時間経過後`, and others). No reading was
+wrong when checked against the texts; the time-of-day forms are from MUFG, JR
+West, NTT docomo and one more sender.
 
 ## Storage
 
@@ -120,118 +126,128 @@ sender.
 }
 ```
 
-`code_expires_at` (migration `0045`, epoch milliseconds) is receipt plus the stated
-lifetime, or plus 30 minutes with `code_lifetime_stated` 0; both are null without a
-code, and on rows built before the migration, which readers take as receipt plus 30
-minutes. Nothing clears a stored code at expiry: the text and the preview hold it
-anyway, and readers apply the time themselves.
+`code_expires_at` (migration `0045`, epoch milliseconds) is receipt plus the
+stated lifetime, or plus 30 minutes with `code_lifetime_stated` 0; both are null
+without a code, and on rows built before the migration, which readers take as
+receipt plus 30 minutes. Nothing clears a stored code at expiry: the text and
+the preview hold it anyway, and readers apply the time themselves.
 
-- **Source.** The first 21,000 bytes of the text part (the 7,000 UTF-16 units the
-  extractor reads before normalizing, at up to 3 bytes each), or, for HTML-only mail,
-  the first 512 KiB of the HTML part through `htmlToText`. `preview` is its first 160
-  characters with whitespace runs collapsed. A row is written only while the extraction
-  it was built from is current. When the body object is missing, the row has a null
-  `preview` and no code, and no pass reads it again until the extraction or the
-  patterns change.
-- **Workflow step.** `extract-preview-v1` runs at the same time as `dispatch-routing-v1`
-  (`Promise.all`, each with its own catch), so the code does not wait for the classifier
-  and the notification webhook, and a preview failure cannot delay a notification
-  ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md), changed 2026-12-11).
-  The preview step retries twice (5 s, then 10 s), returns only `{status}`, and a
-  failure only logs `{"event":"mail_preview","status":"deferred"}`. The reply-link step
-  `link-replies-v1` ([web client: conversation](web-client.md#conversation)) follows
-  both, then lexical indexing. The sign-in link step `sign-in-link-v1`
+- **Source.** The first 21,000 bytes of the text part (the 7,000 UTF-16 units
+  the extractor reads before normalizing, at up to 3 bytes each), or, for
+  HTML-only mail, the first 512 KiB of the HTML part through `htmlToText`.
+  `preview` is its first 160 characters with whitespace runs collapsed. A row is
+  written only while the extraction it was built from is current. When the body
+  object is missing, the row has a null `preview` and no code, and no pass reads
+  it again until the extraction or the patterns change.
+- **Workflow step.** `extract-preview-v1` runs at the same time as
+  `dispatch-routing-v1` (`Promise.all`, each with its own catch), so the code
+  does not wait for the classifier and the notification webhook, and a preview
+  failure cannot delay a notification
+  ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md), changed
+  2026-12-11). The preview step retries twice (5 s, then 10 s), returns only
+  `{status}`, and a failure only logs
+  `{"event":"mail_preview","status":"deferred"}`. The reply-link step
+  `link-replies-v1` ([web client: conversation](web-client.md#conversation))
+  follows both, then lexical indexing. The sign-in link step `sign-in-link-v1`
   ([sign-in links](sign-in-links.md#storage)) runs beside these two, and the
   [push](#push) follows the preview and the sign-in link, still beside routing.
 - **Scheduled fill.** `repairMailPreviews` runs every five minutes on the
   [scan cadence](processing-workflows.md#scheduled-scan-cadence) under the name
-  `mail_previews`, newest mail first, 50 rows a run. It builds rows that are missing for
-  mail received since 2026-11-11 00:00 UTC (the approved backfill; about 2,400 rows, so
-  the backfill takes about four hours), rows built from another extraction, and, for
-  mail of the last 7 days, rows built by an older `VERIFICATION_CODE_VERSION`. A new
-  version changes the scan fingerprint, so the next pass is full. A full pass walks the
-  `email_routing` sources through the `archive_sources_search_kind_order` index (named
-  with `INDEXED BY`), a cheap pass only the new rowid window; neither reads imported
-  mail. A transient error
-  keeps the scan open. It reads only stored derivatives and sends nothing.
+  `mail_previews`, newest mail first, 50 rows a run. It builds rows that are
+  missing for mail received since 2026-11-11 00:00 UTC (the approved backfill;
+  about 2,400 rows, so the backfill takes about four hours), rows built from
+  another extraction, and, for mail of the last 7 days, rows built by an older
+  `VERIFICATION_CODE_VERSION`. A new version changes the scan fingerprint, so
+  the next pass is full. A full pass walks the `email_routing` sources through
+  the `archive_sources_search_kind_order` index (named with `INDEXED BY`), a
+  cheap pass only the new rowid window; neither reads imported mail. A transient
+  error keeps the scan open. It reads only stored derivatives and sends nothing.
 - **Readers.** The web client's list rows read `preview` and `code`
   ([web client](web-client.md#mail-list)), and the mail page reads `code`
   ([web client](web-client.md#mail-page)), each with `expiresAt`, `stated` and
-  `expired` as of the request and no code once 12 hours past its expiry. An SMS's code
-  and expiry are read from its text at the time of the request. A reader needs
-  `mail:read` and takes only a row whose `manifest_key` names the current extraction
-  (`CURRENT_EXTRACTION_SQL`): a row stays behind when its extraction later stops being
-  current. MCP tools do not return them.
+  `expired` as of the request and no code once 12 hours past its expiry. An
+  SMS's code and expiry are read from its text at the time of the request. A
+  reader needs `mail:read` and takes only a row whose `manifest_key` names the
+  current extraction (`CURRENT_EXTRACTION_SQL`): a row stays behind when its
+  extraction later stops being current. MCP tools do not return them.
 
 ## Push
 
-A new live mail is pushed to the owner's devices when a routing rule asks for it: since
-2026-12-12 (owner, 11:10–11:20 UTC) the code and sign-in-link push is the live
-push-only rule `code-or-sign-in-link` (`hasCode || hasSignInLink`, rule set 11, added
-12:48 UTC), not fixed code
+A new live mail is pushed to the owner's devices when a routing rule asks for
+it: since 2026-12-12 (owner, 11:10–11:20 UTC) the code and sign-in-link push is
+the live push-only rule `code-or-sign-in-link` (`hasCode || hasSignInLink`, rule
+set 11, added 12:48 UTC), not fixed code
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16 as
-amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 4 and 5;
-[web client: notifications](web-client.md#notifications)). `src/mail-push.ts`, D1
-`mail_pushes` (migration `0046`). Without such a rule nothing pushes.
+amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions
+4 and 5; [web client: notifications](web-client.md#notifications)).
+`src/mail-push.ts`, D1 `mail_pushes` (migration `0046`). Without such a rule
+nothing pushes.
 
-- **When.** The Workflow steps `push-mail-v1-<round>` run once `extract-preview-v1`
-  and `sign-in-link-v1` have ended, beside `dispatch-routing-v1`. A mail can push when
-  it is a live (`email_routing`) original that may notify and it was received at most
-  10 minutes before the step. The step sets `hasCode` (a code that has not expired) and
-  `hasSignInLink` (a sign-in link of the list's strict reading that has not expired,
-  [sign-in links](sign-in-links.md#in-the-web-client)) for push-only rules. A mail with
-  both pushes its code. SMS do not push: the phone shows them already.
-- **Routing.** The step reads the owner lanes routing has written and evaluates the
-  current rule set for the mail itself, in routing's order: an owner lane that answered
-  `handled` (or `accepted`; under any configuration, at ingress too) stops the push; an
-  exclusive owner of the mail that has not answered yet (no lane, or `ready`, `sending`,
-  `retry`, `uncertain` or `revoked`, which routing offers again) makes the step wait (3,
-  5, 10, 15 and 30 seconds) and ask again while a rule could still push (a matching
-  push-only rule counts even under `ignore`, since a failed owner would let it through),
-  and after the last wait the rules decide as if no owner held it; so does an offer
-  still in flight to an owner the configuration no longer names; an owner that answered
-  `not_applicable` passes the mail on; an owner that failed (`rejected` or `dead`, a
-  candidate or not) is notified instead of the rule, so only a matching push-only rule
-  pushes, whatever the deciding rule says. Otherwise the deciding rule's `push`, or a
-  matching push-only rule unless `ignore` without `push` decided the mail, pushes. The
-  classifier is never consulted or waited for. Dispatch switched off routes nothing, so
-  no owner holds the mail and the rules still decide; a configuration, metadata or
-  authenticated domain that cannot be read or evaluated pushes nothing. Push never
-  changes the mail's state. The step starts only once the sign-in-link step has ended,
-  so a link step that keeps failing (up to about two and a half minutes of retries)
-  delays the push of a code too, and nothing else in the Workflow waits for the push
+- **When.** The Workflow steps `push-mail-v1-<round>` run once
+  `extract-preview-v1` and `sign-in-link-v1` have ended, beside
+  `dispatch-routing-v1`. A mail can push when it is a live (`email_routing`)
+  original that may notify and it was received at most 10 minutes before the
+  step. The step sets `hasCode` (a code that has not expired) and
+  `hasSignInLink` (a sign-in link of the list's strict reading that has not
+  expired, [sign-in links](sign-in-links.md#in-the-web-client)) for push-only
+  rules. A mail with both pushes its code. SMS do not push: the phone shows them
+  already.
+- **Routing.** The step reads the owner lanes routing has written and evaluates
+  the current rule set for the mail itself, in routing's order: an owner lane
+  that answered `handled` (or `accepted`; under any configuration, at ingress
+  too) stops the push; an exclusive owner of the mail that has not answered yet
+  (no lane, or `ready`, `sending`, `retry`, `uncertain` or `revoked`, which
+  routing offers again) makes the step wait (3, 5, 10, 15 and 30 seconds) and
+  ask again while a rule could still push (a matching push-only rule counts even
+  under `ignore`, since a failed owner would let it through), and after the last
+  wait the rules decide as if no owner held it; so does an offer still in flight
+  to an owner the configuration no longer names; an owner that answered
+  `not_applicable` passes the mail on; an owner that failed (`rejected` or
+  `dead`, a candidate or not) is notified instead of the rule, so only a
+  matching push-only rule pushes, whatever the deciding rule says. Otherwise the
+  deciding rule's `push`, or a matching push-only rule unless `ignore` without
+  `push` decided the mail, pushes. The classifier is never consulted or waited
+  for. Dispatch switched off routes nothing, so no owner holds the mail and the
+  rules still decide; a configuration, metadata or authenticated domain that
+  cannot be read or evaluated pushes nothing. Push never changes the mail's
+  state. The step starts only once the sign-in-link step has ended, so a link
+  step that keeps failing (up to about two and a half minutes of retries) delays
+  the push of a code too, and nothing else in the Workflow waits for the push
   until its end.
-- **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason` `code`,
-  `sign_in_link` or `rule`, `created_at`) before sending, so a retry,
-  a later round or a new processing attempt never pushes it again; then it records how
-  many subscriptions it sent to (`devices`) and how many the push service accepted
-  (`accepted`). A copy of the same message (the same Message-ID with the same code or
-  link, for example one delivered to two addresses, or relayed from Gmail) is pushed
-  once: `message_key` is the SHA-256 of the Message-ID, the kind (`code`, `sign_in_link`
-  or `subject`) and the code, link or subject, unique when present. The table holds no
-  sender, and the code or link only inside that hash (a code could be found from it by
-  trying every value, as from `mail_previews` directly).
+- **Once.** The step claims the mail in `mail_pushes` (`raw_key`, `reason`
+  `code`, `sign_in_link` or `rule`, `created_at`) before sending, so a retry, a
+  later round or a new processing attempt never pushes it again; then it records
+  how many subscriptions it sent to (`devices`) and how many the push service
+  accepted (`accepted`). A copy of the same message (the same Message-ID with
+  the same code or link, for example one delivered to two addresses, or relayed
+  from Gmail) is pushed once: `message_key` is the SHA-256 of the Message-ID,
+  the kind (`code`, `sign_in_link` or `subject`) and the code, link or subject,
+  unique when present. The table holds no sender, and the code or link only
+  inside that hash (a code could be found from it by trying every value, as from
+  `mail_previews` directly).
 - **Rules with `push`.** A rule with `push: true`
-  ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)) pushes the new mail
-  it decides, with any outcome, `ignore` included, under the same steps, owner order,
-  10-minute window and once-per-mail record (`reason` `rule`, or `code` / `sign_in_link`
-  when the mail has one). An owner that handled the mail stops it; one that failed (so
-  routing notifies the failure, not the rule) stops the deciding rule's push, but a
-  matching push-only rule still pushes. The text carries the code or link when the mail
-  has one, with its lifetime as below; otherwise the subject (whitespace collapsed,
-  control, direction and invisible characters removed, at most 120 characters,
-  `(no subject)` when empty), kept by the push service for an hour. The message key then
-  hashes the Message-ID, `subject` and the subject. The step reads the configuration
-  only when the newest rule set has a rule with `push`.
-- **Push-only rules.** A rule with `push: true` and no outcome pushes the mail it
-  matches without deciding its outcome, unless `ignore` without `push` decided it (a
-  rule's or the fallback's)
+  ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)) pushes the
+  new mail it decides, with any outcome, `ignore` included, under the same
+  steps, owner order, 10-minute window and once-per-mail record (`reason`
+  `rule`, or `code` / `sign_in_link` when the mail has one). An owner that
+  handled the mail stops it; one that failed (so routing notifies the failure,
+  not the rule) stops the deciding rule's push, but a matching push-only rule
+  still pushes. The text carries the code or link when the mail has one, with
+  its lifetime as below; otherwise the subject (whitespace collapsed, control,
+  direction and invisible characters removed, at most 120 characters,
+  `(no subject)` when empty), kept by the push service for an hour. The message
+  key then hashes the Message-ID, `subject` and the subject. The step reads the
+  configuration only when the newest rule set has a rule with `push`.
+- **Push-only rules.** A rule with `push: true` and no outcome pushes the mail
+  it matches without deciding its outcome, unless `ignore` without `push`
+  decided it (a rule's or the fallback's)
   ([routing dispatch](routing-dispatch.md#changing-rules-over-mcp)). It may read
-  `hasCode` (the mail has an unexpired code, as the list shows it) and `hasSignInLink`
-  (the mail has the sign-in link the list shows), which the push step sets from what it
-  loaded. The owner decided on 2026-12-12 at 11:10–11:20 UTC that codes and links push
-  through such a rule rather than fixed code (ADR 0017 item 15 as amended);
-  the live rule `code-or-sign-in-link` (`hasCode || hasSignInLink`) is that rule.
+  `hasCode` (the mail has an unexpired code, as the list shows it) and
+  `hasSignInLink` (the mail has the sign-in link the list shows), which the push
+  step sets from what it loaded. The owner decided on 2026-12-12 at 11:10–11:20
+  UTC that codes and links push through such a rule rather than fixed code (ADR
+  0017 item 15 as amended); the live rule `code-or-sign-in-link`
+  (`hasCode || hasSignInLink`) is that rule.
 - **No classifier push.** The classifier's `security_alert` does not push: it is
   always `notify` and urgent, so the Grok bot already warns the owner (owner,
   2026-12-12 11:10 UTC, amending ADR 0017 item 16).
@@ -240,38 +256,39 @@ amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions 
   for a code (the From address, at most 120 characters, and the code as the list
   displays it), and
   `{"title":"sender@example.com","body":"Sign-in link · app.example.com","path":"/m/mail_<id>","tag":"from:sender@example.com"}`
-  for a link: its host, never the URL. A tap opens the mail page. The push service keeps
-  it for an offline device until the code or link expires, at least 1 and at most 15
-  minutes.
+  for a link: its host, never the URL. A tap opens the mail page. The push
+  service keeps it for an offline device until the code or link expires, at
+  least 1 and at most 15 minutes.
 - **Copy.** The owner asked for codes to copy from the notification (2026-12-18
-  14:44 UTC). A web page's service worker cannot write the clipboard (Chromium exposes
-  `navigator.clipboard` to extension service workers only), so nothing copies without
-  opening fumi. Instead a tap on a code's notification, or its "Copy code" button,
-  opens the mail page with `copy=code`, which copies the code as it opens
-  ([web client: notifications](web-client.md#notifications)).
+  14:44 UTC). A web page's service worker cannot write the clipboard (Chromium
+  exposes `navigator.clipboard` to extension service workers only), so nothing
+  copies without opening fumi. Instead a tap on a code's notification, or its
+  "Copy code" button, opens the mail page with `copy=code`, which copies the
+  code as it opens ([web client: notifications](web-client.md#notifications)).
 - **One per sender.** The `tag` is the From address in lower case (at most 254
-  characters): a newer code or link from the same sender replaces the older notification
-  on the device, which is spent or about to expire, and alerts again (2026-12-18, after
-  three codes from one sender stacked up on the owner's phone). Only when Cloudflare's
-  verdict at receipt authenticates the From domain (`authDomain`, read as routing reads
-  it): an unauthenticated From may be forged, and would otherwise take a genuine code's
-  notification away. Without that, without a From address, and for a rule's push of a
-  subject, there is no tag and notifications stack. Two valid codes from one
+  characters): a newer code or link from the same sender replaces the older
+  notification on the device, which is spent or about to expire, and alerts
+  again (2026-12-18, after three codes from one sender stacked up on the owner's
+  phone). Only when Cloudflare's verdict at receipt authenticates the From
+  domain (`authDomain`, read as routing reads it): an unauthenticated From may
+  be forged, and would otherwise take a genuine code's notification away.
+  Without that, without a From address, and for a rule's push of a subject,
+  there is no tag and notifications stack. Two valid codes from one
   authenticated sender (two accounts) show as the newer one only.
-- **Devices.** Every principal with a subscription whose grant in `MAIL_GRANTS` still
-  includes `mail:read`; others get nothing. Without `WEB_PUSH_VAPID` nothing is sent and
-  the row records 0 devices.
+- **Devices.** Every principal with a subscription whose grant in `MAIL_GRANTS`
+  still includes `mail:read`; others get nothing. Without `WEB_PUSH_VAPID`
+  nothing is sent and the row records 0 devices.
 - **Failures.** Each round retries once after 5 seconds; a failure only logs
-  `{"event":"mail_push","status":"deferred"}`, and nothing repairs it later: a code is
-  worth minutes. A push service refusal is handled as for the test notification. Step
-  state holds only `{status}`.
+  `{"event":"mail_push","status":"deferred"}`, and nothing repairs it later: a
+  code is worth minutes. A push service refusal is handled as for the test
+  notification. Step state holds only `{status}`.
 
 ## Evaluation
 
-On the live mail of 2026-11-11 00:07 to 2026-12-11 03:18 UTC (2,357 messages; text from
-the first body search chunk, HTML-only mail through `htmlToText`), the extractor found
-170 codes from 61 senders, 54 of them in HTML-only mail. Each was checked by hand and
-none was wrong. It missed 7 mails from one sender whose code is pictures named in words,
-which cannot be typed. The patterns were tuned on the same month, so a new sender's
-format can be missed. The one stored SMS (a login code) was found. The evaluation data
-stays private.
+On the live mail of 2026-11-11 00:07 to 2026-12-11 03:18 UTC (2,357 messages;
+text from the first body search chunk, HTML-only mail through `htmlToText`), the
+extractor found 170 codes from 61 senders, 54 of them in HTML-only mail. Each
+was checked by hand and none was wrong. It missed 7 mails from one sender whose
+code is pictures named in words, which cannot be typed. The patterns were tuned
+on the same month, so a new sender's format can be missed. The one stored SMS (a
+login code) was found. The evaluation data stays private.

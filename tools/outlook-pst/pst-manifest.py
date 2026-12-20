@@ -74,7 +74,7 @@ def string_entry(item, entry_type):
     value = entry(item, entry_type)
     try:
         return value.data_as_string if value is not None else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         # pypff documents no exception types; an unreadable value counts as missing.
         return None
 
@@ -163,9 +163,9 @@ def folders(folder, path, dirs):
         if directory in ("", ".", ".."):
             raise Stop("unsafe_folder_name")
         if directory.lower() in seen:
-            raise Stop("ambiguous_folder_name", "/".join(path + [name]))
+            raise Stop("ambiguous_folder_name", "/".join([*path, name]))
         seen.add(directory.lower())
-        yield from folders(sub, path + [name], dirs + [directory])
+        yield from folders(sub, [*path, name], [*dirs, directory])
 
 
 def ipm_subtree(pst):
@@ -255,7 +255,7 @@ def plan(args):
                     try:
                         parsed = email.utils.parsedate_to_datetime(date)
                     except (TypeError, ValueError):
-                        raise Stop("pair_mismatch", f"{label} date")
+                        raise Stop("pair_mismatch", f"{label} date") from None
                     if (
                         abs(
                             (

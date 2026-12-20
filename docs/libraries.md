@@ -2,22 +2,23 @@
 
 Status: selected decisions and proposals checked against primary sources on
 2026-11-07. Valibot, Cloudflare Email Sending and CEL are selected for later
-stages. The initial R2/Gmail handler uses native platform APIs with no third-party
-application dependencies; the cf build and Workers runtime tests are installed.
+stages. The initial R2/Gmail handler uses native platform APIs with no
+third-party application dependencies; the cf build and Workers runtime tests are
+installed.
 
 ## Installed foundation
 
 Bun 1.4.4, Node 26.13.0, mise tasks/lockfile, hk 2.11.1 with
-[hk-config v3.1.0](https://github.com/risu729/hk-config/tree/v3.1.0), TypeScript 7.0.2,
-[@risu729/tsconfigs 3.0.1](https://github.com/risu729/tsconfigs), Oxlint 1.91.0, Oxfmt
-0.75.0, shared
-[Renovate configuration](https://github.com/risu729/renovate-config/tree/3.23.0). The
-task graph and pinned actions follow
+[hk-config v3.1.0](https://github.com/risu729/hk-config/tree/v3.1.0), TypeScript
+7.0.2, [@risu729/tsconfigs 3.0.1](https://github.com/risu729/tsconfigs), Oxlint
+1.91.0, Oxfmt 0.75.0, shared
+[Renovate configuration](https://github.com/risu729/renovate-config/tree/3.23.0).
+The task graph and pinned actions follow
 [pateat](https://github.com/risu729/pateat/blob/b5da8bc93903323478b04cb94c12b12ad28dbc65/mise.toml)
 and
 [kogane](https://github.com/risu729/kogane/blob/02a915ac67bb28412e1294fe531ea4c4ba121089/mise.toml).
-Bun installs are selected for this small package, as in Kogane; Pateat's aube installer
-and monorepo-specific checks are not copied.
+Bun installs are selected for this small package, as in Kogane; Pateat's aube
+installer and monorepo-specific checks are not copied.
 
 ## Runtime stack
 
@@ -39,11 +40,11 @@ and monorepo-specific checks are not copied.
 ## Web client
 
 Selected by the owner on 2026-12-11
-([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)). Installed so far:
-`hono`, React, TanStack Start and Router, Tailwind CSS, `lucide-react`,
-`@block65/webcrypto-web-push`, `pdfjs-dist` and Playwright, at the versions below;
-[web client](web-client.md) says what they do today. The other rows are npm `latest` on
-2026-12-11, and the installing PR pins what is current then.
+([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)). Installed
+so far: `hono`, React, TanStack Start and Router, Tailwind CSS, `lucide-react`,
+`@block65/webcrypto-web-push`, `pdfjs-dist` and Playwright, at the versions
+below; [web client](web-client.md) says what they do today. The other rows are
+npm `latest` on 2026-12-11, and the installing PR pins what is current then.
 
 | Area | Selected | Version | Role |
 | --- | --- | --- | --- |
@@ -60,24 +61,25 @@ Selected by the owner on 2026-12-11
 | UI checks | Playwright | `playwright` 1.66.0 | Screenshots at 412 × 915 and 1440 × 900, light and dark, with synthetic fixtures (`mise run test:screens`); the library without the `@playwright/test` runner, because the check is one Node script |
 | Lint | Oxlint `react` and `jsx-a11y` plugins | installed Oxlint | |
 
-Added only if a screen needs it: TanStack Query (`@tanstack/react-query` 5.108.7 with
-`@tanstack/react-router-ssr-query` 1.167.3) for "load 50 more" paging. Not used: a state
-library, a form library, a rich-text editor, a date library, list virtualization, a
-translation library.
+Added only if a screen needs it: TanStack Query (`@tanstack/react-query` 5.108.7
+with `@tanstack/react-router-ssr-query` 1.167.3) for "load 50 more" paging. Not
+used: a state library, a form library, a rich-text editor, a date library, list
+virtualization, a translation library.
 
 ## Rule language
 
 **CEL is the Google-origin library/language family.** Google moved the official
 repositories to `cel-expr` in June 2026. Its listed official implementations are
-Go/C++/C/Java/Python; this review did not establish an official Google TS runtime. Buf's
-ECMAScript package below is an independent implementation, not Google's TypeScript SDK.
+Go/C++/C/Java/Python; this review did not establish an official Google TS
+runtime. Buf's ECMAScript package below is an independent implementation, not
+Google's TypeScript SDK.
 [Google announcement](https://opensource.googleblog.com/2026/06/cel-finds-a-new-home-at-githubcomcel-expr.html),
 [official implementations](https://cel.dev/reference/api-reference).
 
 **CEL is selected, subject to a review before routing implementation.** The
 language choice is provisional until the evaluator, supported subset, resource
-limits and owner-plugin contract pass the gates below. No CEL runtime is installed
-in the initial R2 sink. It expresses typed predicates with familiar
+limits and owner-plugin contract pass the gates below. No CEL runtime is
+installed in the initial R2 sink. It expresses typed predicates with familiar
 operators and separates matching from privileged actions. A manifest can carry
 an upstream-owned expression such as this synthetic candidate selector:
 
@@ -95,29 +97,32 @@ authorize a destination or cause an action; the owner validates current state.
 | [JSON Logic](https://jsonlogic.com/)                 | JSON AST works well with a future visual editor     | Verbose to author; coercion/typing semantics need care                                                |
 
 Spike [@bufbuild/cel](https://github.com/bufbuild/cel-es) first, compare
-[@marcbachmann/cel-js](https://github.com/marcbachmann/cel-js) for size and runtime
-compatibility. CEL as a language does not guarantee any particular JS engine is
-safe, conformant or cost-metered. Verify the used subset, no dynamic code/native
-addons, bounded AST/input/comprehension/regex evaluation, prototype escape
-resistance, startup/bundle size and Workers CPU. Pin the evaluator version with
-the adopted manifest. Do not run arbitrary plugin JS in fumi. An official Go
-runtime would require another execution strategy; do not add a server just for
-predicates. WASM would be a separate evaluated option, not a presumed drop-in.
+[@marcbachmann/cel-js](https://github.com/marcbachmann/cel-js) for size and
+runtime compatibility. CEL as a language does not guarantee any particular JS
+engine is safe, conformant or cost-metered. Verify the used subset, no dynamic
+code/native addons, bounded AST/input/comprehension/regex evaluation, prototype
+escape resistance, startup/bundle size and Workers CPU. Pin the evaluator
+version with the adopted manifest. Do not run arbitrary plugin JS in fumi. An
+official Go runtime would require another execution strategy; do not add a
+server just for predicates. WASM would be a separate evaluated option, not a
+presumed drop-in.
 
 ## Outbound and mailbox reuse
 
 Cloudflare Email Sending's native binding is selected; see
-[outbound MCP](outbound-mcp.md). Historical Gmail SENT backfill is included; ongoing
-Gmail SENT capture was dropped (owner, 2026-11-29 15:35 UTC). For mailbox and UI reuse
-rather than individual backend libraries, see [existing projects](existing-projects.md)
-and [maintained UI options](web-client-options.md).
+[outbound MCP](outbound-mcp.md). Historical Gmail SENT backfill is included;
+ongoing Gmail SENT capture was dropped (owner, 2026-11-29 15:35 UTC). For
+mailbox and UI reuse rather than individual backend libraries, see
+[existing projects](existing-projects.md) and
+[maintained UI options](web-client-options.md).
 
 ## Schema boundaries and attachment representations
 
-Use Valibot internally and Standard Schema at reusable validation boundaries. Hono's
-standard validator accepts Valibot directly; MCP and model APIs also need JSON Schema
-conversion. This keeps integrations replaceable without pretending all library semantics
-are identical. [Schema policy and repository evidence](schema-boundaries.md).
+Use Valibot internally and Standard Schema at reusable validation boundaries.
+Hono's standard validator accepts Valibot directly; MCP and model APIs also need
+JSON Schema conversion. This keeps integrations replaceable without pretending
+all library semantics are identical.
+[Schema policy and repository evidence](schema-boundaries.md).
 
 Attachment RAG does not require fumi to turn every file into `.txt`. Supported
 objects can use managed conversion/OCR, and visual retrieval can use image
@@ -130,9 +135,9 @@ Implementation update, 2026-11-12: `@zip.js/zip.js` 2.24.0 is pinned and tested
 with native streams, AES and ZipCrypto in local workerd, without browser workers
 or WASM. `@libpdf/core` 0.5.3 is pinned only inside a build-time bundled Dynamic
 Worker with no network/bindings, bounded input/output and fixed resource limits.
-It does not execute in the archive isolate. Synthetic compressed AES-256 fixtures,
-authentication failures and structure/resource failures are covered; hosted limit
-acceptance and real-document activation remain separate. See
+It does not execute in the archive isolate. Synthetic compressed AES-256
+fixtures, authentication failures and structure/resource failures are covered;
+hosted limit acceptance and real-document activation remain separate. See
 [conversion limits and activation](attachment-conversion.md).
 
 | Format                 | Candidate                                                                 | Gate                                                                                                                                |
@@ -143,8 +148,8 @@ acceptance and real-document activation remain separate. See
 
 [pdf-lib explicitly does not decrypt](https://github.com/Hopding/pdf-lib#encryption-handling);
 `ignoreEncryption` is not a solution. Native qpdf cannot run directly inside an
-isolate; a WASM port would require its own audit. Do not promise universal Office,
-RAR, PDF or OCR support within Workers before measuring it.
+isolate; a WASM port would require its own audit. Do not promise universal
+Office, RAR, PDF or OCR support within Workers before measuring it.
 
 ## Minimum experiments before adopting runtime dependencies
 
@@ -152,7 +157,8 @@ RAR, PDF or OCR support within Workers before measuring it.
 2. MIME stress corpus and attachment size/CPU/memory measurements in Workers.
 3. CEL subset tests and plugin replay with side effects disabled.
 4. Hybrid versus DecisionRAG retrieval on cited bilingual evidence.
-5. Classifier schema failures, prompt injection, provider errors and cost ceilings.
+5. Classifier schema failures, prompt injection, provider errors and cost
+   ceilings.
 6. Encrypted ZIP/PDF corpus: wrong passwords, corrupt files, nested archives,
    bombs, Unicode passwords and high-memory documents.
 

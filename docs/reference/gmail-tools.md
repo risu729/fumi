@@ -1,16 +1,18 @@
 # Gmail connector tool reference
 
-Captured on 2026-11-08 from the Gmail tool definitions exposed to this Codex chat.
-This is a reference snapshot for fumi's future mail-tool design and historical
-Gmail import, not a runtime dependency or a commitment to keep Gmail forwarding.
-The [roadmap](../roadmap.md) keeps Gmail as a backup that is not used day to day.
+Captured on 2026-11-08 from the Gmail tool definitions exposed to this Codex
+chat. This is a reference snapshot for fumi's future mail-tool design and
+historical Gmail import, not a runtime dependency or a commitment to keep Gmail
+forwarding. The [roadmap](../roadmap.md) keeps Gmail as a backup that is not
+used day to day.
 
 The snapshot contains all 21 visible tools, their exact descriptions, and the
 TypeScript declarations exposed by the connector, including argument names,
 required/optional markers, types, defaults and documented behavior. These are
 connector interfaces, not the public Gmail REST API or independently retrieved
 JSON Schemas. Response declarations are preserved as provided; no missing fields
-or response schemas have been inferred. Tool availability and signatures can change.
+or response schemas have been inferred. Tool availability and signatures can
+change.
 
 No Gmail operation was invoked to collect this reference. It contains tool
 metadata only, with no mailbox content, account identifiers or credentials.
@@ -45,14 +47,14 @@ metadata only, with no mailbox content, account identifiers or credentials.
 
 Tool name: `mcp__codex_apps__gmail_apply_labels_to_emails`
 
-Apply labels to Gmail messages using label names rather than Gmail label IDs. This is
-the preferred labeling action for models because it avoids a separate label-id lookup
-step. Prefer this when the user refers to labels by name. This tool is part of plugin
-`Gmail`.
+Apply labels to Gmail messages using label names rather than Gmail label IDs.
+This is the preferred labeling action for models because it avoids a separate
+label-id lookup step. Prefer this when the user refers to labels by name. This
+tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -73,13 +75,13 @@ declare const tools: { mcp__codex_apps__gmail_apply_labels_to_emails(args: {
 
 Tool name: `mcp__codex_apps__gmail_archive_emails`
 
-Archive Gmail threads while keeping their messages available in Gmail. The INBOX label
-is removed from every message currently in each thread, so the thread disappears from
-the inbox. This tool is part of plugin `Gmail`.
+Archive Gmail threads while keeping their messages available in Gmail. The INBOX
+label is removed from every message currently in each thread, so the thread
+disappears from the inbox. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -94,13 +96,14 @@ declare const tools: { mcp__codex_apps__gmail_archive_emails(args: {
 
 Tool name: `mcp__codex_apps__gmail_batch_modify_email`
 
-Add or remove Gmail labels on a batch of individual messages. This modifies messages,
-not whole threads. To label by subject, sender, or search query, search first or use
-bulk_label_matching_emails/apply_labels_to_emails. This tool is part of plugin `Gmail`.
+Add or remove Gmail labels on a batch of individual messages. This modifies
+messages, not whole threads. To label by subject, sender, or search query,
+search first or use bulk_label_matching_emails/apply_labels_to_emails. This tool
+is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -119,13 +122,13 @@ declare const tools: { mcp__codex_apps__gmail_batch_modify_email(args: {
 
 Tool name: `mcp__codex_apps__gmail_batch_read_email`
 
-Read up to 100 Gmail messages as MIME trees, preserving request order. Later IDs are
-ignored. The action fails if the combined serialized response exceeds 100 MB. This tool
-is part of plugin `Gmail`.
+Read up to 100 Gmail messages as MIME trees, preserving request order. Later IDs
+are ignored. The action fails if the combined serialized response exceeds 100
+MB. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -140,16 +143,17 @@ declare const tools: { mcp__codex_apps__gmail_batch_read_email(args: {
 
 Tool name: `mcp__codex_apps__gmail_batch_read_email_threads`
 
-Read recent messages from threads identified by message IDs or thread IDs. Supply at
-least one non-empty `message_ids` or `thread_ids` list; `message_ids` take precedence
-when both are supplied. Exact duplicate input IDs and duplicate resolved thread IDs are
-coalesced, preserving the first occurrence. Each thread contains at most `max_messages`
-messages, ordered from oldest to newest. Later IDs are ignored. The action fails if the
-combined serialized response exceeds 100 MB. This tool is part of plugin `Gmail`.
+Read recent messages from threads identified by message IDs or thread IDs.
+Supply at least one non-empty `message_ids` or `thread_ids` list; `message_ids`
+take precedence when both are supplied. Exact duplicate input IDs and duplicate
+resolved thread IDs are coalesced, preserving the first occurrence. Each thread
+contains at most `max_messages` messages, ordered from oldest to newest. Later
+IDs are ignored. The action fails if the combined serialized response exceeds
+100 MB. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -168,14 +172,14 @@ declare const tools: { mcp__codex_apps__gmail_batch_read_email_threads(args: {
 
 Tool name: `mcp__codex_apps__gmail_bulk_label_matching_emails`
 
-Apply a label to every Gmail message matching a Gmail search query. This action performs
-the search and label batching server-side, so it is suitable for very large backfills
-without sending message IDs through the model context. This tool is part of plugin
-`Gmail`.
+Apply a label to every Gmail message matching a Gmail search query. This action
+performs the search and label batching server-side, so it is suitable for very
+large backfills without sending message IDs through the model context. This tool
+is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -196,13 +200,13 @@ declare const tools: { mcp__codex_apps__gmail_bulk_label_matching_emails(args: {
 
 Tool name: `mcp__codex_apps__gmail_create_draft`
 
-Create an unsent Gmail draft from message headers and a MIME tree. Prefer `text/html` by
-default, even for simple messages; use `text/plain` when the user requests plain text.
-This tool is part of plugin `Gmail`.
+Create an unsent Gmail draft from message headers and a MIME tree. Prefer
+`text/html` by default, even for simple messages; use `text/plain` when the user
+requests plain text. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -214,13 +218,13 @@ declare const tools: { mcp__codex_apps__gmail_create_draft(args: { bcc?: string;
 
 Tool name: `mcp__codex_apps__gmail_create_label`
 
-Create a Gmail label. Use this when the user wants a new organizational label. If the
-label already exists, the existing label is returned instead of creating a duplicate.
-This tool is part of plugin `Gmail`.
+Create a Gmail label. Use this when the user wants a new organizational label.
+If the label already exists, the existing label is returned instead of creating
+a duplicate. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -239,13 +243,13 @@ declare const tools: { mcp__codex_apps__gmail_create_label(args: {
 
 Tool name: `mcp__codex_apps__gmail_delete_emails`
 
-Move one or more existing Gmail messages to Trash. Use this when the user wants messages
-deleted from Gmail. This matches Gmail delete behavior and does not permanently delete
-the messages. This tool is part of plugin `Gmail`.
+Move one or more existing Gmail messages to Trash. Use this when the user wants
+messages deleted from Gmail. This matches Gmail delete behavior and does not
+permanently delete the messages. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -260,14 +264,14 @@ declare const tools: { mcp__codex_apps__gmail_delete_emails(args: {
 
 Tool name: `mcp__codex_apps__gmail_forward_emails`
 
-Forward Gmail messages with structured MIME content. Each source is sent separately as a
-`message/rfc822` attachment so its original MIME content and attachments are preserved.
-Optional `payload` content appears before that attachment and is not parsed as Markdown.
-This tool is part of plugin `Gmail`.
+Forward Gmail messages with structured MIME content. Each source is sent
+separately as a `message/rfc822` attachment so its original MIME content and
+attachments are preserved. Optional `payload` content appears before that
+attachment and is not parsed as Markdown. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -336,8 +340,8 @@ Return the current Gmail user's profile information. This tool is part of plugin
 `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -349,13 +353,13 @@ declare const tools: { mcp__codex_apps__gmail_get_profile(args: { [key: string]:
 
 Tool name: `mcp__codex_apps__gmail_list_drafts`
 
-List Gmail drafts with summarized metadata so they can be reviewed or selected. Use this
-to review pending drafts or find a draft the user asked about. This tool is part of
-plugin `Gmail`.
+List Gmail drafts with summarized metadata so they can be reviewed or selected.
+Use this to review pending drafts or find a draft the user asked about. This
+tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -372,15 +376,16 @@ declare const tools: { mcp__codex_apps__gmail_list_drafts(args: {
 
 Tool name: `mcp__codex_apps__gmail_list_labels`
 
-List Gmail labels with per-label counts. Use this for questions like how many emails are
-in the inbox or unread, because Gmail exposes those totals directly on labels without
-paging through messages. For unread counts within a specific label, request that label
-and use its unread totals rather than requesting UNREAD. For search label filters, copy
-labels[].id, not labels[].name. This tool is part of plugin `Gmail`.
+List Gmail labels with per-label counts. Use this for questions like how many
+emails are in the inbox or unread, because Gmail exposes those totals directly
+on labels without paging through messages. For unread counts within a specific
+label, request that label and use its unread totals rather than requesting
+UNREAD. For search label filters, copy labels[].id, not labels[].name. This tool
+is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -395,22 +400,23 @@ declare const tools: { mcp__codex_apps__gmail_list_labels(args: {
 
 Tool name: `mcp__codex_apps__gmail_read_attachment`
 
-Read one attachment from a Gmail message. First read/search the parent message and
-select an entry from its attachments, inline_images, or API-content MIME parts. For an
-attachments entry or downloadable MIME part, call this action only when its
-read_attachment_supported field is true; when false, do not call this action because the
-MIME type is unsupported. Pass the parent message id as message_id. Prefer the entry's
-non-null attachment_id or MIME part's body.attachment_id when its complete value is
-available; when it is absent or marked truncated, pass the exact filename instead. Do
-not synthesize attachment IDs from filenames, content IDs, x-attachment IDs, URLs, or
-user text. The original attachment is returned as file_uri. Small extracted content and
-images are included inline. If content_truncated is true, the inline text is only a
-preview; read extraction_file_uri for the complete extracted content and images as JSON.
-This tool is part of plugin `Gmail`.
+Read one attachment from a Gmail message. First read/search the parent message
+and select an entry from its attachments, inline_images, or API-content MIME
+parts. For an attachments entry or downloadable MIME part, call this action only
+when its read_attachment_supported field is true; when false, do not call this
+action because the MIME type is unsupported. Pass the parent message id as
+message_id. Prefer the entry's non-null attachment_id or MIME part's
+body.attachment_id when its complete value is available; when it is absent or
+marked truncated, pass the exact filename instead. Do not synthesize attachment
+IDs from filenames, content IDs, x-attachment IDs, URLs, or user text. The
+original attachment is returned as file_uri. Small extracted content and images
+are included inline. If content_truncated is true, the inline text is only a
+preview; read extraction_file_uri for the complete extracted content and images
+as JSON. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -429,14 +435,14 @@ declare const tools: { mcp__codex_apps__gmail_read_attachment(args: {
 
 Tool name: `mcp__codex_apps__gmail_read_email`
 
-Read one Gmail message in the requested Gmail API representation. In `full` format, text
-MIME bodies are returned in `content`, non-text body bytes are returned in
-`base64_url_content`, and an `attachment_id` identifies content that must be fetched
-separately. This tool is part of plugin `Gmail`.
+Read one Gmail message in the requested Gmail API representation. In `full`
+format, text MIME bodies are returned in `content`, non-text body bytes are
+returned in `base64_url_content`, and an `attachment_id` identifies content that
+must be fetched separately. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -453,14 +459,14 @@ declare const tools: { mcp__codex_apps__gmail_read_email(args: {
 
 Tool name: `mcp__codex_apps__gmail_read_email_thread`
 
-Read the most recent messages in a Gmail thread as headers and MIME parts. Supply at
-least one of `message_id` or `thread_id`; when both are supplied, `message_id` takes
-precedence. The response contains at most `max_messages` messages, ordered from oldest
-to newest. This tool is part of plugin `Gmail`.
+Read the most recent messages in a Gmail thread as headers and MIME parts.
+Supply at least one of `message_id` or `thread_id`; when both are supplied,
+`message_id` takes precedence. The response contains at most `max_messages`
+messages, ordered from oldest to newest. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -479,14 +485,15 @@ declare const tools: { mcp__codex_apps__gmail_read_email_thread(args: {
 
 Tool name: `mcp__codex_apps__gmail_search_email_ids`
 
-Retrieve Gmail message IDs that match a search. If the user asks for important emails,
-search likely candidates and read/interpret them instead of treating Gmail system labels
-as the answer. Prefer list_labels for label counts. Put Gmail search operators in query,
-not label_ids. This tool is part of plugin `Gmail`.
+Retrieve Gmail message IDs that match a search. If the user asks for important
+emails, search likely candidates and read/interpret them instead of treating
+Gmail system labels as the answer. Prefer list_labels for label counts. Put
+Gmail search operators in query, not label_ids. This tool is part of plugin
+`Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -507,19 +514,21 @@ declare const tools: { mcp__codex_apps__gmail_search_email_ids(args: {
 
 Tool name: `mcp__codex_apps__gmail_search_emails`
 
-Search Gmail for emails matching a query or exact label IDs. If the user asks for
-important emails, search likely candidates and read/interpret them instead of treating
-Gmail system labels as the answer. Prefer list_labels for count questions about inbox,
-unread, or other label totals. Put all Gmail search operators in query, including
-after:, before:, from:, to:, subject:, has:attachment, -in:spam, -in:trash,
--category:promotions, and label:<display name>. Examples: query="-in:spam -in:trash",
-label_ids=None; query="", label_ids=["INBOX", "UNREAD"]; query="label:Newsletters
+Search Gmail for emails matching a query or exact label IDs. If the user asks
+for important emails, search likely candidates and read/interpret them instead
+of treating Gmail system labels as the answer. Prefer list_labels for count
+questions about inbox, unread, or other label totals. Put all Gmail search
+operators in query, including after:, before:, from:, to:, subject:,
+has:attachment, -in:spam, -in:trash, -category:promotions, and
+label:<display name>. Examples: query="-in:spam -in:trash", label_ids=None;
+query="", label_ids=["INBOX", "UNREAD"]; query="label:Newsletters
 newer_than:30d", label_ids=None. Non-examples: label_ids=["-in:spam"],
-label_ids=["ALL"], label_ids=["Newsletters"]. This tool is part of plugin `Gmail`.
+label_ids=["ALL"], label_ids=["Newsletters"]. This tool is part of plugin
+`Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -540,13 +549,13 @@ declare const tools: { mcp__codex_apps__gmail_search_emails(args: {
 
 Tool name: `mcp__codex_apps__gmail_send_draft`
 
-Send an existing Gmail draft as currently stored. Use this only after the user has
-reviewed the saved draft or explicitly asked to send that draft. This tool is part of
-plugin `Gmail`.
+Send an existing Gmail draft as currently stored. Use this only after the user
+has reviewed the saved draft or explicitly asked to send that draft. This tool
+is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -561,15 +570,15 @@ declare const tools: { mcp__codex_apps__gmail_send_draft(args: {
 
 Tool name: `mcp__codex_apps__gmail_send_email`
 
-Send a Gmail message now from the authenticated account. Supply message headers and a
-MIME tree. Set `to` to `me` to send to the authenticated Gmail account. Use
-`create_draft` if the user should review the message first. Prefer `text/html` by
-default, even for simple messages; use `text/plain` when the user requests plain text.
-This tool is part of plugin `Gmail`.
+Send a Gmail message now from the authenticated account. Supply message headers
+and a MIME tree. Set `to` to `me` to send to the authenticated Gmail account.
+Use `create_draft` if the user should review the message first. Prefer
+`text/html` by default, even for simple messages; use `text/plain` when the user
+requests plain text. This tool is part of plugin `Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 
@@ -582,15 +591,16 @@ declare const tools: { mcp__codex_apps__gmail_send_email(args: { bcc?: string; c
 Tool name: `mcp__codex_apps__gmail_update_draft`
 
 Patch selected fields in an existing Gmail draft. This action has sparse patch
-semantics: omitted or null fields preserve the current draft. An empty string clears a
-supplied header. Omitting `payload` preserves the complete MIME tree, including
-attachments; supplying `payload` replaces that MIME tree. When replacing `payload`,
-prefer `text/html` by default, even for simple messages; use `text/plain` when the user
-requests plain text. This tool is part of plugin `Gmail`.
+semantics: omitted or null fields preserve the current draft. An empty string
+clears a supplied header. Omitting `payload` preserves the complete MIME tree,
+including attachments; supplying `payload` replaces that MIME tree. When
+replacing `payload`, prefer `text/html` by default, even for simple messages;
+use `text/plain` when the user requests plain text. This tool is part of plugin
+`Gmail`.
 
 Gmail tools for label counts, searching and reading emails/threads/attachments,
-reviewing drafts, and explicit mail changes like send, draft, forward, archive, Trash,
-and label actions.
+reviewing drafts, and explicit mail changes like send, draft, forward, archive,
+Trash, and label actions.
 
 exec tool declaration:
 

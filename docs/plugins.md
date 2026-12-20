@@ -4,7 +4,8 @@ Status: strict owner manifest/adoption contracts have a
 [bounded CEL router](routing-shadow.md) and a private-configured
 [durable offer and dispatch runtime](routing-dispatch.md). Production endpoint
 configuration, specialist-owner activation and real acceptance remain separate.
-No plugin is called without explicit private configuration and capability grants.
+No plugin is called without explicit private configuration and capability
+grants.
 
 ## Ownership and adoption
 
@@ -13,40 +14,42 @@ parsers and state. It publishes a versioned manifest from its own repository or
 authenticated Worker. fumi does not become the source of truth for those rules.
 
 fumi holds an adoption record that names the owner once
-([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)): plugin ID, the
-reference of its deploy-time Service Binding, priority and enabled state. The binding
-authenticates the owner, and the pinned manifest is trusted for everything else: its
-version, digest, input fields and the fields it is offered. Credentials and private
-configuration are not part of the public repository. A new version is pinned by fumi's
-scheduled pass, never fetched per message: the owner's binding must return the same
-bytes on two passes, with the same `pluginId`, `mode: "exclusive"` and a higher
-`version`, and the result is a new revision of the dispatch artifact
+([ADR 0015](adr/0015-name-owners-once-and-trust-their-manifests.md)): plugin ID,
+the reference of its deploy-time Service Binding, priority and enabled state.
+The binding authenticates the owner, and the pinned manifest is trusted for
+everything else: its version, digest, input fields and the fields it is offered.
+Credentials and private configuration are not part of the public repository. A
+new version is pinned by fumi's scheduled pass, never fetched per message: the
+owner's binding must return the same bytes on two passes, with the same
+`pluginId`, `mode: "exclusive"` and a higher `version`, and the result is a new
+revision of the dispatch artifact
 ([owner manifest updates](routing-dispatch.md#owner-manifest-updates)).
 
 The manifest can contain declarative CEL expressions for cheap static matching,
 its input schema, requested capabilities, supported protocol version and handler
 contract. Rules are authored and released upstream. fumi may keep a validated
-immutable runtime cache for availability; it is a derived artifact, not an edited
-fork of the plugin's rules. A digest pins bytes but does not authenticate the
-publisher: fumi takes the bytes only from the owner's own binding.
+immutable runtime cache for availability; it is a derived artifact, not an
+edited fork of the plugin's rules. A digest pins bytes but does not authenticate
+the publisher: fumi takes the bytes only from the owner's own binding.
 
 No arbitrary JavaScript is evaluated in the fumi isolate. Domain-specific code
 runs in the owner's Worker through a Service Binding (when available) or an
 authenticated HTTPS adapter. A manifest cannot grant itself capabilities, select
-new destinations, fetch arbitrary URLs or read the whole archive. The fields an owner
-named once is offered are the ones its own manifest requests, inside the fixed list
-fumi allows any owner.
+new destinations, fetch arbitrary URLs or read the whole archive. The fields an
+owner named once is offered are the ones its own manifest requests, inside the
+fixed list fumi allows any owner.
 
 ## Offer and claim protocol
 
-1. Apply fumi's global safety and privacy policy, then bounded adopted match rules
-   over the fields that owner has been allowed to see.
-2. Offer only the necessary data with a stable event/idempotency key and manifest
-   version. Keep logical operation identity separate from manifest version and
-   attempt number so an upgrade does not replay an external action. Attachments
-   are permission-scoped references, not bulk inline data.
-3. The owner atomically checks current state and claims/handles the offer. For OTP,
-   matching an active, unexpired request belongs to the owner, not to fumi or an LLM.
+1. Apply fumi's global safety and privacy policy, then bounded adopted match
+   rules over the fields that owner has been allowed to see.
+2. Offer only the necessary data with a stable event/idempotency key and
+   manifest version. Keep logical operation identity separate from manifest
+   version and attempt number so an upgrade does not replay an external action.
+   Attachments are permission-scoped references, not bulk inline data.
+3. The owner atomically checks current state and claims/handles the offer. For
+   OTP, matching an active, unexpired request belongs to the owner, not to fumi
+   or an LLM.
 4. Interpret the result according to the declared contract:
 
 | Result                                      | Meaning                                                           | fumi action                                                                    |
@@ -63,10 +66,11 @@ specified retention. Plugins must not use a separate check-then-act call as a
 claim: an OTP can expire or be consumed between those calls.
 
 Distinguish exclusive consumers (such as OTP handling) from explicitly permitted
-observers. Use deterministic priority; do not broadcast authentication codes to every
-plugin. Limit the number of offers, hop count, evaluation cost and overall time. fumi
-retains ownership of normal fallback; plugins do not recursively forward mail back to
-fumi. Revoking an adoption immediately blocks further data disclosure.
+observers. Use deterministic priority; do not broadcast authentication codes to
+every plugin. Limit the number of offers, hop count, evaluation cost and overall
+time. fumi retains ownership of normal fallback; plugins do not recursively
+forward mail back to fumi. Revoking an adoption immediately blocks further data
+disclosure.
 
 Gmail forwarding and archival are independent delivery lanes. A plugin's
 `handled` result suppresses the ordinary action webhook for that lane; it does
@@ -76,49 +80,52 @@ archival and normal webhook fallback without requiring a Gmail delivery lane.
 
 ## Kogane implementation and adoption status
 
-The owner adapter in [Kogane PR #1317](https://github.com/risu729/kogane/pull/1317)
-is implemented and deployed as of 2026-11-12. Its private `FumiOffer` service
-entrypoint publishes a manifest and exposes offer/receipt methods. The owner
-atomically claims the active challenge and stable operation before accepting
+The owner adapter in
+[Kogane PR #1317](https://github.com/risu729/kogane/pull/1317) is implemented
+and deployed as of 2026-11-12. Its private `FumiOffer` service entrypoint
+publishes a manifest and exposes offer/receipt methods. The owner atomically
+claims the active challenge and stable operation before accepting
 responsibility; the legacy email path shares the claim gate. A durable `handled`
-receipt means the owner accepted responsibility, not that authentication succeeded.
+receipt means the owner accepted responsibility, not that authentication
+succeeded.
 
-A private owner-only adoption was activated on 2026-11-12 using a verified native
-RPC binding, authenticated manifest publication, pinned bytes and explicit input
-grants. A controlled incoming synthetic message matched the owner predicate but
-contained no verification code. Its first production readback confirmed one
-durable `not_applicable` receipt with one offer attempt, a held source with
-`notification_not_configured`, and no ordinary action operation. This verifies
-the configured RPC path and durable decline. Repeat-receipt verification remains
-pending. No financial login was initiated; handled OTP or completed financial
-authentication has not been demonstrated. The ordinary webhook receiver and
-classifier credentials remain deferred.
+A private owner-only adoption was activated on 2026-11-12 using a verified
+native RPC binding, authenticated manifest publication, pinned bytes and
+explicit input grants. A controlled incoming synthetic message matched the owner
+predicate but contained no verification code. Its first production readback
+confirmed one durable `not_applicable` receipt with one offer attempt, a held
+source with `notification_not_configured`, and no ordinary action operation.
+This verifies the configured RPC path and durable decline. Repeat-receipt
+verification remains pending. No financial login was initiated; handled OTP or
+completed financial authentication has not been demonstrated. The ordinary
+webhook receiver and classifier credentials remain deferred.
 
 The no-code check precedes the owner's challenge-freshness checks. This probe
 establishes safe transport and durable decline, not expiry as the cause of the
-decline or acceptance of a valid OTP. Its first database readback is an observation,
-not a measurement of capture-to-offer latency.
+decline or acceptance of a valid OTP. Its first database readback is an
+observation, not a measurement of capture-to-offer latency.
 
 Decision (owner, 2026-12-11 03:17 UTC in the Kogane project, asked of fumi at
-03:33 UTC): V Point code mail moves from Kogane's direct Email Routing rule to fumi,
-after the offer delay is fixed. Owner offers used to run after MIME processing on the
-shared archive Workflow: on seven quiet mornings (2026-12-03 to 12-10) fumi's receipt
-to offer took 16.1 to 20.6 seconds, and a historical backlog could push it past the
-owner's sixty-second window. Since
-[ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md) the email handler offers a
-matching exclusive owner from the original bytes without waiting for the Workflow
-([owner offers at ingress](routing-dispatch.md#owner-offers-at-ingress)). Acceptance
-proposed by the owner: receipt to offer within 5 seconds when idle, and send to offer
-within 30 seconds while a historical import runs. The change does not weaken the
-owner's freshness checks.
+03:33 UTC): V Point code mail moves from Kogane's direct Email Routing rule to
+fumi, after the offer delay is fixed. Owner offers used to run after MIME
+processing on the shared archive Workflow: on seven quiet mornings (2026-12-03
+to 12-10) fumi's receipt to offer took 16.1 to 20.6 seconds, and a historical
+backlog could push it past the owner's sixty-second window. Since
+[ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md) the email handler
+offers a matching exclusive owner from the original bytes without waiting for
+the Workflow
+([owner offers at ingress](routing-dispatch.md#owner-offers-at-ingress)).
+Acceptance proposed by the owner: receipt to offer within 5 seconds when idle,
+and send to offer within 30 seconds while a historical import runs. The change
+does not weaken the owner's freshness checks.
 
-Cutover (owner, 2026-12-11 04:46 UTC): the Email Routing rule for the V Point code
-address keeps its name and match and now runs the fumi Worker instead of Kogane's
-collector; pointing its action back restores the old path. fumi is the only forwarder
-to Gmail for that address. The rule was changed through the Cloudflare API while the
-infrastructure repository's Terraform runs were suspended, and is reconciled there
-later. Measured in production from the stored outbox row, the `owner_ingress` log and
-Kogane's collection status:
+Cutover (owner, 2026-12-11 04:46 UTC): the Email Routing rule for the V Point
+code address keeps its name and match and now runs the fumi Worker instead of
+Kogane's collector; pointing its action back restores the old path. fumi is the
+only forwarder to Gmail for that address. The rule was changed through the
+Cloudflare API while the infrastructure repository's Terraform runs were
+suspended, and is reconciled there later. Measured in production from the stored
+outbox row, the `owner_ingress` log and Kogane's collection status:
 
 | Receipt (UTC) | Path | Receipt to first offer | Result | Kogane `vpoint` run |
 | --- | --- | --- | --- | --- |
@@ -126,61 +133,64 @@ Kogane's collection status:
 | 2026-12-11 12:10:34 | direct, at ingress | 5.7 s (log), 7.2 s (attempt stamped) | `handled`, one offer | succeeded |
 | 2026-12-11 21:15:13 | direct, at ingress | 2.7 s (log), 4.0 s (attempt stamped) | `handled`, one offer | succeeded 21:15:21 after `reauthentication_pending` |
 
-The log's `firstOfferMs` is taken when the owner round starts; the attempt stamp is
-the offer's expiry minus the adapter's five-second timeout, set just before the D1
-claim, so the offer leaves between the two. The 12:10 message still waited for the
-Gmail forward before the offer started; since
+The log's `firstOfferMs` is taken when the owner round starts; the attempt stamp
+is the offer's expiry minus the adapter's five-second timeout, set just before
+the D1 claim, so the offer leaves between the two. The 12:10 message still
+waited for the Gmail forward before the offer started; since
 [fumi#397](https://github.com/risu729/fumi/pull/397) (17:49 UTC) the receipt is
-written and the offer started without waiting for it. The idle criterion (5 seconds)
-is met on the 21:15 message. The login notice that follows each code arrived and was
-forwarded. The backlog criterion (send to offer within 30 seconds during a historical
-import) is not measured yet: no import ran during these messages.
+written and the offer started without waiting for it. The idle criterion (5
+seconds) is met on the 21:15 message. The login notice that follows each code
+arrived and was forwarded. The backlog criterion (send to offer within 30
+seconds during a historical import) is not measured yet: no import ran during
+these messages.
 
-Login notices (owner, 2026-12-11 17:19 UTC in thread "Let Kogane claim its own login
-notices"): Kogane's second owner `kogane-login-notice` (Worker
-`kogane-observation-pipeline`, entrypoint `FumiLoginNotice`, ref `kogane-login`) is
-offered the login notices its manifest matches, with `from`, `subject`, `text` and
-`authenticatedDomain`. It answers `handled` only for a login Kogane made, and
-`not_applicable` for any other. Adopted at priority 3 (after `kogane-vpoint-otp` and
-`pateat`) on 2026-12-12 at 02:06 UTC (owner, 01:47 UTC); the GitHub variable
-`FUMI_ROUTING_RPC_OWNERS` names it. Before adoption, a sample of 261 live notices
-(2026-11-11 to 12-11) all had a text part (at most 3.6 KiB) and an authenticated sender
-domain. Checked in production on 2026-12-12: Kogane's own logins of its scheduled runs
-(SBI VC Trade 09:15 UTC, JR East ID 21:10, Money Forward 21:15, V Point 21:15, SMBC
-Trust Bank 21:35, added by manifest 1.1.0) were `handled`; the four evening ones were
-recorded 2 to 5 seconds after receipt. Two notices from 2026-11-30, offered when the new
-revision routed old mail again, were `rejected`. They were received before the cutoff,
-so no owner failure was notified.
+Login notices (owner, 2026-12-11 17:19 UTC in thread "Let Kogane claim its own
+login notices"): Kogane's second owner `kogane-login-notice` (Worker
+`kogane-observation-pipeline`, entrypoint `FumiLoginNotice`, ref `kogane-login`)
+is offered the login notices its manifest matches, with `from`, `subject`,
+`text` and `authenticatedDomain`. It answers `handled` only for a login Kogane
+made, and `not_applicable` for any other. Adopted at priority 3 (after
+`kogane-vpoint-otp` and `pateat`) on 2026-12-12 at 02:06 UTC (owner, 01:47 UTC);
+the GitHub variable `FUMI_ROUTING_RPC_OWNERS` names it. Before adoption, a
+sample of 261 live notices (2026-11-11 to 12-11) all had a text part (at most
+3.6 KiB) and an authenticated sender domain. Checked in production on
+2026-12-12: Kogane's own logins of its scheduled runs (SBI VC Trade 09:15 UTC,
+JR East ID 21:10, Money Forward 21:15, V Point 21:15, SMBC Trust Bank 21:35,
+added by manifest 1.1.0) were `handled`; the four evening ones were recorded 2
+to 5 seconds after receipt. Two notices from 2026-11-30, offered when the new
+revision routed old mail again, were `rejected`. They were received before the
+cutoff, so no owner failure was notified.
 
-Then (owner, decision card at 10:19 UTC, following the rules page decisions of 02:27 to
-02:29 UTC) the per-sender rules that had dropped every such notice were changed at
-21:41 to 21:42 UTC (rule sets 58 to 62):
+Then (owner, decision card at 10:19 UTC, following the rules page decisions of
+02:27 to 02:29 UTC) the per-sender rules that had dropped every such notice were
+changed at 21:41 to 21:42 UTC (rule sets 58 to 62):
 
-- `kogane-sbivc-login`, `kogane-jre-login`, `kogane-mf-login` and `kogane-vpoint` were
-  removed, so a login Kogane did not make reaches the security rule and notifies, and
-  other V Point mail goes to the classifier.
-- `kogane-sbisec-login` now sends its mail on to the classifier (`unresolved`). The
-  classifier's SBI Securities sender note ignores the owner's app logins (channel
-  米国株アプリ or 株アプリ, named only in the body) and treats other channels as a
-  security notice.
+- `kogane-sbivc-login`, `kogane-jre-login`, `kogane-mf-login` and
+  `kogane-vpoint` were removed, so a login Kogane did not make reaches the
+  security rule and notifies, and other V Point mail goes to the classifier.
+- `kogane-sbisec-login` now sends its mail on to the classifier (`unresolved`).
+  The classifier's SBI Securities sender note ignores the owner's app logins
+  (channel 米国株アプリ or 株アプリ, named only in the body) and treats other
+  channels as a security notice.
 
-SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is offered
-only to owners whose manifest reads `channel`, from the ingest request itself right
-after fumi stores it (the five-minute scheduled pass only repairs what that did not
-finish), and never through the mail Workflow, so a mail backlog does not delay it. Its
-receive-to-answer time is logged as `sms_owner`. Measured in production from that log
-for the 12 SMS offered to `pateat` between 2026-12-15 09:26 and 12-17 15:19 UTC (Pateat
-had no code wait, so each answer was `not_applicable`; Kogane's manifest does not read
-`channel`):
+SMS ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)): an SMS is
+offered only to owners whose manifest reads `channel`, from the ingest request
+itself right after fumi stores it (the five-minute scheduled pass only repairs
+what that did not finish), and never through the mail Workflow, so a mail
+backlog does not delay it. Its receive-to-answer time is logged as `sms_owner`.
+Measured in production from that log for the 12 SMS offered to `pateat` between
+2026-12-15 09:26 and 12-17 15:19 UTC (Pateat had no code wait, so each answer
+was `not_applicable`; Kogane's manifest does not read `channel`):
 
 | From fumi's receipt | Median | Range |
 | --- | --- | --- |
 | to the first offer (`firstOfferMs`) | 0.8 s | 0.6 to 1.3 s |
 | to the owner's answer (`elapsedMs`) | 2.1 s | 1.9 to 2.5 s |
 
-The phone's own receive time (`device_received_at`, on the phone's clock) was 1.9 to
-3.7 s before fumi's receipt for these SMS. Two more SMS in the same days were declined
-without an offer (`no_sign_in`), and the log ended 1.4 s after receipt.
+The phone's own receive time (`device_received_at`, on the phone's clock) was
+1.9 to 3.7 s before fumi's receipt for these SMS. Two more SMS in the same days
+were declined without an offer (`no_sign_in`), and the log ended 1.4 s after
+receipt.
 
 While Gmail forwarding remains enabled, designate exactly one forwarding owner
 to prevent duplicate delivery. Retirement must also remove specialist forwarding
@@ -188,10 +198,10 @@ so adopted routes do not retain a hidden Gmail dependency.
 
 ## Acceptance cases
 
-Requested OTP is handled once; unrelated OTP falls through; expired request is not
-accepted; two simultaneous offers cannot consume one request twice; a timeout after
-commit does not fall through to rules or the classifier, and is notified as an owner
-failure once it is exhausted or 15 minutes old
-([owner failures](routing-dispatch.md#owner-failures)); revoked adoption leaks no
-payload; version or digest mismatch is held for review; invalid rules cannot block the
-Gmail lane; plugin upgrade and rollback remain reproducible.
+Requested OTP is handled once; unrelated OTP falls through; expired request is
+not accepted; two simultaneous offers cannot consume one request twice; a
+timeout after commit does not fall through to rules or the classifier, and is
+notified as an owner failure once it is exhausted or 15 minutes old
+([owner failures](routing-dispatch.md#owner-failures)); revoked adoption leaks
+no payload; version or digest mismatch is held for review; invalid rules cannot
+block the Gmail lane; plugin upgrade and rollback remain reproducible.
