@@ -40,7 +40,7 @@ steps = (helpers.withWorkerTypes(picked, "types")) {
         ),
     )
   ["oxfmt"] {
-    exclude = picked["oxfmt"].exclude + List("bun.lock", "mise.lock", "web/routeTree.gen.ts")
+    exclude = picked["oxfmt"].exclude + List("web/routeTree.gen.ts")
   }
-  ["rumdl"] = helpers.markdown(helpers.prose, List("node_modules/**", ".cloudflare/**"))
+  ["rumdl"] = helpers.markdown(helpers.prose, List())
 }
