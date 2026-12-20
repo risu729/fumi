@@ -1,6 +1,6 @@
-amends "https://raw.githubusercontent.com/risu729/hk-config/v9.1.0/presets.pkl"
+amends "https://raw.githubusercontent.com/risu729/hk-config/v9.3.0/presets.pkl"
 
-import "https://raw.githubusercontent.com/risu729/hk-config/v9.1.0/helpers.pkl"
+import "https://raw.githubusercontent.com/risu729/hk-config/v9.3.0/helpers.pkl"
 
 local picked =
   helpers.withNativeOxfmt(
@@ -19,25 +19,28 @@ local picked =
       "hk-validate"
       "pkl"
       "betterleaks"
-      // Last, so the types step below joins its run group: hk ignores `depends` on a step
-      // outside the group, and a step added to `picked` goes after every picked one.
       "tsc"
     }),
   )
 
-local tsc = picked["tsc"] as Step
-
-steps = (picked) {
-  // tsc reads the Worker types that `cf workers types` writes to .cloudflare/types, which Git
-  // ignores. The mise task also installs node_modules first ([deps.bun]), which has tsc.
-  ["types"] = new Step {
-    glob = tsc.glob
-    check = "mise run types"
-    hide = true
+steps = (helpers.withWorkerTypes(picked, "types")) {
+  // The documented Ubuntu Jammy python3-pypff import uses Python 3.10.
+  ["ruff"] = helpers.ruffFor("py310", "")
+  // The web tsconfig uses the automatic JSX runtime.
+  ["oxlint"] =
+    helpers.oxlintWith(
+      helpers.workerLint
+        + List(
+          "--disable-oxc-plugin",
+          "--disable-unicorn-plugin",
+          "--react-plugin",
+          "--jsx-a11y-plugin",
+          "-A",
+          "react/react-in-jsx-scope",
+        ),
+    )
+  ["oxfmt"] {
+    exclude = picked["oxfmt"].exclude + List("bun.lock", "mise.lock", "web/routeTree.gen.ts")
   }
-  // tsc runs once per tsconfig.json that holds a changed file: the Worker's at the root and
-  // the browser's in web/ (with the DOM library), two programs (docs/web-client.md).
-  ["tsc"] = (tsc) {
-    depends = List("types")
-  }
+  ["rumdl"] = helpers.markdown(helpers.prose, List("node_modules/**", ".cloudflare/**"))
 }
