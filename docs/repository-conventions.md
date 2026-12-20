@@ -5,6 +5,11 @@ conventions as the owner's other repositories, scaled to one Email Worker.
 
 ## CI and deployment
 
+- The optional `Audit mise tools` job runs on PRs that change mise TOML
+  files, `mise.lock` or the audit workflow, on every push to `main`, daily
+  and on manual dispatch. It checks supported project tools against
+  OSV. Review warnings and code scanning alerts when adding or updating
+  tools. Findings do not block merging. An incomplete audit fails the job.
 - The shared
   [deploy action v4](https://github.com/risu729/wrangler-deploy-action/tree/52b0bb0f6c0969897cb84b47f4d5ebc3650f2d0c)
   uses the caller's pinned `cf` package despite its historical repository name,
