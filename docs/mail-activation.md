@@ -53,7 +53,8 @@ they are not retained indefinitely.
 ## Email Sending subscriptions
 
 Create one subscription per enabled sending domain, even when both use the same
-queue. In the ignored `work/` directory, prepare `delivery-subscription.json`
+queue. Create a private temporary directory outside the checkout with
+`subscription_dir=$(mktemp -d)`. Prepare `$subscription_dir/delivery-subscription.json`
 with the verified zone ID, exact sending domain and main queue ID replacing the
 uppercase values:
 
@@ -82,8 +83,8 @@ uppercase values:
 ```
 
 ```sh
-mise exec -- cf queues subscriptions create --body @work/delivery-subscription.json --dry-run
-mise exec -- cf queues subscriptions create --body @work/delivery-subscription.json
+mise exec -- cf queues subscriptions create --body "@$subscription_dir/delivery-subscription.json" --dry-run
+mise exec -- cf queues subscriptions create --body "@$subscription_dir/delivery-subscription.json"
 ```
 
 The endpoint is `POST /accounts/{account}/event_subscriptions/subscriptions`.
@@ -91,6 +92,7 @@ The pinned cf version's source flags omit `email.sending`; raw `--body` supports
 the request. Subscription configuration uses `zone_id`, while delivered event
 envelopes use `zoneId`. Read back the enabled subscription, source domain and
 zone, queue ID and six event names. Repeat for the other sending domain.
+Delete the temporary JSON and its directory after verification.
 
 ## Protected hostname and trigger synchronization
 
