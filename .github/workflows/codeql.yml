@@ -1,5 +1,6 @@
 name: CodeQL
-# CI calls this on every main run before deploying, so main pushes need no own trigger.
+# CI calls this on every main run before deploying, so main pushes need no own
+# trigger.
 'on':
   pull_request: {}
   schedule:
@@ -7,7 +8,9 @@ name: CodeQL
   workflow_dispatch: {}
   workflow_call: {}
 concurrency:
-  group: codeql-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: >-
+    codeql-${{ github.workflow }}-${{ github.event.pull_request.number ||
+    github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions: {}
 cache-mode: none

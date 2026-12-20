@@ -14,7 +14,9 @@ defaults:
 # a time in push order; GitHub keeps only the latest queued run, which is the
 # newest main commit, so the newest commit is always deployed last.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref
+    }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
@@ -46,10 +48,13 @@ jobs:
   security:
     name: Security
     # The CodeQL gate before a production deployment.
-    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      }}
     permissions:
       contents: read
-      security-events: write  # Allow the called CodeQL workflow to publish results.
+      # Allow the called CodeQL workflow to publish results.
+      security-events: write
     uses: $/.github/workflows/codeql.yml
   deploy:
     name: Deploy Worker
@@ -58,7 +63,9 @@ jobs:
     needs:
       - checks
       - security
-    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -67,7 +74,8 @@ jobs:
     env:
       FUMI_CATALOG_DATABASE_ID: ${{ vars.FUMI_CATALOG_DATABASE_ID }}
       FUMI_PDF_PARSER_ENABLED: ${{ vars.FUMI_PDF_PARSER_ENABLED }}
-      FUMI_DOCUMENT_CONVERSION_ENABLED: ${{ vars.FUMI_DOCUMENT_CONVERSION_ENABLED }}
+      FUMI_DOCUMENT_CONVERSION_ENABLED: >-
+        ${{ vars.FUMI_DOCUMENT_CONVERSION_ENABLED }}
       FUMI_ATTACHMENT_OCR_INSTANCE: ${{ vars.FUMI_ATTACHMENT_OCR_INSTANCE }}
       FUMI_MANAGED_SEARCH_INSTANCE: ${{ vars.FUMI_MANAGED_SEARCH_INSTANCE }}
       FUMI_ROUTING_RPC_WORKER: ${{ vars.FUMI_ROUTING_RPC_WORKER }}
@@ -82,8 +90,10 @@ jobs:
       - name: Require the provisioned catalog database
         run: |-
           if [[ ! "${FUMI_CATALOG_DATABASE_ID}" =~ \
-            ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
-            echo '::error::Set the production FUMI_CATALOG_DATABASE_ID variable after' \
+            ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; \
+              then
+            echo '::error::Set the production' \
+              'FUMI_CATALOG_DATABASE_ID variable after' \
               'provisioning the catalog database.'
             exit 1
           fi
@@ -139,9 +149,10 @@ jobs:
                     .filter(Number.isSafeInteger);
                 }
               } catch {
-                // Never print response bodies, URLs, headers, or credential-bearing errors.
+                // Never print bodies, URLs, headers or errors with credentials.
               }
-              console.log(`${label}: HTTP ${status}; error codes: ${codes.join(",") || "none"}`);
+              const list = codes.join(",") || "none";
+              console.log(`${label}: HTTP ${status}; error codes: ${list}`);
             }
           }
           NODE
@@ -150,13 +161,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |-
-          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          current_sha="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           if [[ "${current_sha}" == "${GITHUB_SHA}" ]]; then
             echo "release=true" >> "${GITHUB_OUTPUT}"
           else
-            # The newer main head's CI run is queued behind this one and deploys it.
+            # The newer main head's CI run is queued behind this one and deploys
+            # it.
             echo "release=false" >> "${GITHUB_OUTPUT}"
-            echo "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." \
+            echo \
+              "Main moved to ${current_sha}; ${GITHUB_SHA} is not deployed." \
               >> "${GITHUB_STEP_SUMMARY}"
           fi
       - name: Apply pending catalog migrations
@@ -167,29 +181,40 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CF_QUIET: '1'
         run: |-
-          # Even `migrations list` writes: it creates the d1_migrations table when absent.
+          # Even `migrations list` writes: it creates the d1_migrations table
+          # when absent.
           cf=(mise exec -- cf)
-          # Verify the target before changing it: the exact ID and its expected name.
+          # Verify the target before changing it: the exact ID and its expected
+          # name.
           "${cf[@]}" d1 get "${FUMI_CATALOG_DATABASE_ID}" |
             jq -e \
               --arg id "${FUMI_CATALOG_DATABASE_ID}" \
-              '(.result // .) | .uuid == $id and .name == "fumi-catalog"' > /dev/null
-          pending="$("${cf[@]}" d1 migrations list "${FUMI_CATALOG_DATABASE_ID}")"
+              '(.result // .) | .uuid == $id and .name == "fumi-catalog"' > \
+                /dev/null
+          pending="$("${cf[@]}" d1 migrations list \
+            "${FUMI_CATALOG_DATABASE_ID}")"
           fence="\`\`\`"
-          printf '### Catalog migrations\n\nPending before this run:\n\n%sjson\n%s\n%s\n\n' \
-            "${fence}" "${pending}" "${fence}" >> "${GITHUB_STEP_SUMMARY}"
+          {
+            printf '### Catalog migrations\n\nPending before this run:\n\n'
+            printf '%sjson\n%s\n%s\n\n' "${fence}" "${pending}" "${fence}"
+          } >> "${GITHUB_STEP_SUMMARY}"
           if jq -e 'length > 0' <<< "${pending}" > /dev/null; then
             # A Time Travel restore point taken just before the first change.
-            bookmark="$("${cf[@]}" d1 time-travel get-bookmark "${FUMI_CATALOG_DATABASE_ID}")"
-            printf 'Time Travel bookmark before applying:\n\n%sjson\n%s\n%s\n\n' "${fence}" \
-              "${bookmark}" "${fence}" >> "${GITHUB_STEP_SUMMARY}"
+            bookmark="$("${cf[@]}" d1 time-travel \
+              get-bookmark "${FUMI_CATALOG_DATABASE_ID}")"
+            {
+              printf 'Time Travel bookmark before applying:\n\n'
+              printf '%sjson\n%s\n%s\n\n' \
+                "${fence}" "${bookmark}" "${fence}"
+            } >> "${GITHUB_STEP_SUMMARY}"
             "${cf[@]}" d1 migrations apply "${FUMI_CATALOG_DATABASE_ID}"
           fi
-          "${cf[@]}" d1 migrations list "${FUMI_CATALOG_DATABASE_ID}" | jq -e 'length == 0' \
+          "${cf[@]}" d1 migrations list "${FUMI_CATALOG_DATABASE_ID}" | jq -e \
+            'length == 0' \
             > /dev/null
-      # After the version is live, synchronize the configured Cron, Workflows, queue
-      # consumer and Custom Domain (ADR 0002, amended 2026-11-23). A failure there leaves
-      # the new version live and fails the job.
+      # After the version is live, synchronize the configured Cron, Workflows,
+      # queue consumer and Custom Domain (ADR 0002, amended 2026-11-23). A
+      # failure there leaves the new version live and fails the job.
       - name: Deploy the checked Worker
         if: ${{ steps.current.outputs.release == 'true' }}
         uses: risu729/wrangler-deploy-action@v4.2.0
@@ -207,10 +232,13 @@ jobs:
           {
             printf '### Worker deployment\n\n'
             printf 'Commit: %s\n\n' "${GITHUB_SHA}"
-            printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" \
+            printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" \
+              "${GITHUB_REPOSITORY}" \
               "${GITHUB_RUN_ID}"
-            echo 'The shared action verified the uploaded Worker version at 100% traffic and' \
-              'synchronized its triggers. Email routes and message delivery require separate' \
+            echo 'The shared action verified the uploaded' \
+              'Worker version at 100% traffic and' \
+              'synchronized its triggers. Email routes' \
+                'and message delivery require separate' \
               'verification.'
           } >> "${GITHUB_STEP_SUMMARY}"
   actions-timeline:
