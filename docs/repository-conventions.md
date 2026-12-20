@@ -3,6 +3,17 @@
 Comparison refreshed on 2026-11-07. Fumi follows the same tooling and delivery
 conventions as the owner's other repositories, scaled to one Email Worker.
 
+## Issue labels
+
+Recorded 2026-12-20 at 17:36 UTC. Apply the
+[issue rules](../AGENTS.md#issue-labels) and choose the affected area.
+
+- Use `area: mail` for message handling, delivery, storage and attachments.
+- Use `area: routing` for rules, plugins, triage and notifications.
+- Use `area: web` for the browser interface and `area: mcp` for client tools.
+- Use `area: ci` for build and release workflows and `area: dependencies` for
+  dependency updates.
+
 ## CI and deployment
 
 - The optional `Audit mise tools` job runs on PRs that change mise TOML
