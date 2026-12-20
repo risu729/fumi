@@ -1,24 +1,26 @@
 # Mail processing with Cloudflare Workflows
 
-Status: catalog-stage production activation verified on 2026-11-10, including synthetic
-Gmail forwarding, R2 byte comparison, D1 completion and scheduled repair. Private
-rollout evidence is retained outside this public repository. The `mime-v1` pipeline adds
-bounded body and attachment extraction; production migration and byte-level acceptance
-were verified on 2026-11-11. Bounded lexical [search](content-search.md) also has
-bounded scheduled repair. Successful MIME processing attempts separate owner dispatch
-and lexical indexing steps, and last the [BIMI check](bimi.md) (`check-bimi-v1`, live
-mail only); optional OCR and model classification have separately configured pipelines.
-See [MIME extraction](mime-extraction.md) for limits and rollout, and
-[agent mail](agent-mail.md) for outbound sending and delivery evidence. After routing, a
-live mail received in the last 30 minutes has its remote images fetched into R2
-(`plan-remote-images-v1`, then `fetch-remote-images-v1-<n>` per 8 images; see
-[web client: images fetched at receipt](web-client.md#mail-html)), only when routing
-decided it and did not mark it as spam (ADR 0021 decision 6). Under the same conditions,
-the links a model selects are downloaded (`select-links-v1`, then
-`download-link-v1-<index>` per link, one after another; see
+Status: catalog-stage production activation verified on 2026-11-10, including
+synthetic Gmail forwarding, R2 byte comparison, D1 completion and scheduled
+repair. Private rollout evidence is retained outside this public repository. The
+`mime-v1` pipeline adds bounded body and attachment extraction; production
+migration and byte-level acceptance were verified on 2026-11-11. Bounded lexical
+[search](content-search.md) also has bounded scheduled repair. Successful MIME
+processing attempts separate owner dispatch and lexical indexing steps, and last
+the [BIMI check](bimi.md) (`check-bimi-v1`, live mail only); optional OCR and
+model classification have separately configured pipelines. See
+[MIME extraction](mime-extraction.md) for limits and rollout, and
+[agent mail](agent-mail.md) for outbound sending and delivery evidence. After
+routing, a live mail received in the last 30 minutes has its remote images
+fetched into R2 (`plan-remote-images-v1`, then `fetch-remote-images-v1-<n>` per
+8 images; see [web client: images fetched at receipt](web-client.md#mail-html)),
+only when routing decided it and did not mark it as spam (ADR 0021 decision 6).
+Under the same conditions, the links a model selects are downloaded
+(`select-links-v1`, then `download-link-v1-<index>` per link, one after another;
+see
 [link downloads](link-downloads.md#implemented-part-c-selection-and-download-at-receipt));
-16 slow links can delay the later steps by up to about 16 minutes. Nothing repairs these
-steps.
+16 slow links can delay the later steps by up to about 16 minutes. Nothing
+repairs these steps.
 
 ## Ownership and identity
 
@@ -28,63 +30,68 @@ address, receipt content, attachment or secret enters Workflow parameters or
 results: only the validated raw object key, pipeline version, attempt number and
 small outcome counters/states. Service errors become fixed diagnostics.
 
-The ledger key is `(raw_key, pipeline_version)`. `catalog-v1` means catalog observation;
-`mime-v1` means catalog observation followed by bounded MIME decoding and derivative
-storage. Neither means searchable mail. Each attempt has a deterministic instance ID
-containing the version, ingress date, UUID and attempt. Message-ID and content hashes
-are not deduplication keys. Separate ingress invocations remain separate sources.
-Existing `catalog-v1` jobs keep their original steps, identities and terminal state. New
-requests and discovery create `mime-v1` jobs; repair checks pending/running jobs from
-both versions under the same ten-job limit.
+The ledger key is `(raw_key, pipeline_version)`. `catalog-v1` means catalog
+observation; `mime-v1` means catalog observation followed by bounded MIME
+decoding and derivative storage. Neither means searchable mail. Each attempt has
+a deterministic instance ID containing the version, ingress date, UUID and
+attempt. Message-ID and content hashes are not deduplication keys. Separate
+ingress invocations remain separate sources. Existing `catalog-v1` jobs keep
+their original steps, identities and terminal state. New requests and discovery
+create `mime-v1` jobs; repair checks pending/running jobs from both versions
+under the same ten-job limit.
 
 ## Execution and repair
 
-Once the original and receipt writes settle, the Email handler schedules a background
-start using `waitUntil`; in forwarding mode it does not wait for the Gmail forward first
-([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). Neither D1
-nor Workflows changes the forwarding result. This best-effort start is not the durable
-recovery mechanism: the existing R2 sweep discovers raw-only and receipt-only sources if
-invocation time runs out. Every scheduled invocation also discovers up to 10 catalog
-sources without jobs (among sources added since the last clean pass, and across the
-whole catalog at the [scan cadence](#scheduled-scan-cadence)) and checks up to 10 due
-jobs. A failed scan does not suppress repair of known jobs. More generally, every stage
-of the scheduled handler, from the archive sweep through outbound delivery-event
-reconciliation and MCP Events delivery, is isolated: a failed stage logs only its event
-name and a fixed status, later stages still run, and the run is reported failed. Failed
-dispatches move behind other due jobs before remote calls, with a five-minute check
-interval. These bounds are for the small live archive, not bulk import: the
-[Takeout import](gmail-import.md#google-takeout-transport) starts its own jobs in
-batches of up to 100 (`dispatchProcessingJobs`), and each of its steps first starts up
-to 100 due jobs that were never started (`dispatchDueProcessingJobs`), so leftovers do
-not wait for these ten per run. That query reads only the partial index
-`processing_jobs_undispatched` (migration 0025), not the started jobs that wait for a
-Workflow slot.
+Once the original and receipt writes settle, the Email handler schedules a
+background start using `waitUntil`; in forwarding mode it does not wait for the
+Gmail forward first
+([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)).
+Neither D1 nor Workflows changes the forwarding result. This best-effort start
+is not the durable recovery mechanism: the existing R2 sweep discovers raw-only
+and receipt-only sources if invocation time runs out. Every scheduled invocation
+also discovers up to 10 catalog sources without jobs (among sources added since
+the last clean pass, and across the whole catalog at the
+[scan cadence](#scheduled-scan-cadence)) and checks up to 10 due jobs. A failed
+scan does not suppress repair of known jobs. More generally, every stage of the
+scheduled handler, from the archive sweep through outbound delivery-event
+reconciliation and MCP Events delivery, is isolated: a failed stage logs only
+its event name and a fixed status, later stages still run, and the run is
+reported failed. Failed dispatches move behind other due jobs before remote
+calls, with a five-minute check interval. These bounds are for the small live
+archive, not bulk import: the
+[Takeout import](gmail-import.md#google-takeout-transport) starts its own jobs
+in batches of up to 100 (`dispatchProcessingJobs`), and each of its steps first
+starts up to 100 due jobs that were never started (`dispatchDueProcessingJobs`),
+so leftovers do not wait for these ten per run. That query reads only the
+partial index `processing_jobs_undispatched` (migration 0025), not the started
+jobs that wait for a Workflow slot.
 
 ### Scheduled scan cadence
 
-The scheduled repairs look for catalog rows that lack a derived row: sources without
-a processing job, present originals without a current `mail_identity` row, extracted
-messages without a current search projection, live sources without a current
-routing dispatch job, live sources without a current `mail_previews` row,
-extracted sources whose reply links were not parsed from their current extraction,
-and extracted sources whose From and To addresses were not read from it
-(`mail_correspondents`).
-When such a query finds nothing, SQLite reads its whole driving table, so at 6,210
-sources the first four queries read about 3.4 million D1 rows every
-five hours while the archive was idle (D1 query insights, 2026-11-23 08:00 to 13:00
-UTC), and the Gmail Takeout backfill multiplies the table size.
+The scheduled repairs look for catalog rows that lack a derived row: sources
+without a processing job, present originals without a current `mail_identity`
+row, extracted messages without a current search projection, live sources
+without a current routing dispatch job, live sources without a current
+`mail_previews` row, extracted sources whose reply links were not parsed from
+their current extraction, and extracted sources whose From and To addresses were
+not read from it (`mail_correspondents`). When such a query finds nothing,
+SQLite reads its whole driving table, so at 6,210 sources the first four queries
+read about 3.4 million D1 rows every five hours while the archive was idle (D1
+query insights, 2026-11-23 08:00 to 13:00 UTC), and the Gmail Takeout backfill
+multiplies the table size.
 
-`src/scan-schedule.ts` therefore keeps one `catalog_scans` row per scan (migration
-`0022`). A scheduled run makes a full pass only when one is due: no row yet, the scan's
-fingerprint changed (the pipeline version, the identity version or the routing
-configuration revision), the last full pass is an hour old (`FULL_SCAN_INTERVAL`), or
-the highest `archive_sources` rowid is below the recorded mark (a rebuilt table).
-Routing dispatch also makes its next pass full whenever the Workflow hook or Cron finds
-its configuration disabled, or dispatch paused, draining or stale, and when dispatch is
-activated, because sources that arrive meanwhile get no job row. A full pass that
-started before such a request does not cancel it. A missing or invalid configuration
-object touches no D1, so sources that arrive then wait for the hourly pass. Between full
-passes a run reads only the cheap part:
+`src/scan-schedule.ts` therefore keeps one `catalog_scans` row per scan
+(migration `0022`). A scheduled run makes a full pass only when one is due: no
+row yet, the scan's fingerprint changed (the pipeline version, the identity
+version or the routing configuration revision), the last full pass is an hour
+old (`FULL_SCAN_INTERVAL`), or the highest `archive_sources` rowid is below the
+recorded mark (a rebuilt table). Routing dispatch also makes its next pass full
+whenever the Workflow hook or Cron finds its configuration disabled, or dispatch
+paused, draining or stale, and when dispatch is activated, because sources that
+arrive meanwhile get no job row. A full pass that started before such a request
+does not cancel it. A missing or invalid configuration object touches no D1, so
+sources that arrive then wait for the hourly pass. Between full passes a run
+reads only the cheap part:
 
 | Scan | Between full passes |
 | --- | --- |
@@ -95,121 +102,132 @@ passes a run reads only the cheap part:
 | `repairMailPreviews` | sources with `rowid` above `scanned_rowid` ([verification codes](verification-codes.md#storage)) |
 | `repairMailReplyLinks` | sources with `rowid` above `scanned_rowid` ([web client: conversation](web-client.md#conversation)) |
 
-A full content-search or routing pass looks only for rows without a current derived row
-(no projection or another manifest; no job or a stale one) and fills its remaining
-budget from the cheap query, so retries that stay due cannot keep every pass full.
+A full content-search or routing pass looks only for rows without a current
+derived row (no projection or another manifest; no job or a stale one) and fills
+its remaining budget from the cheap query, so retries that stay due cannot keep
+every pass full.
 
-An attachment conversion or extraction change removes a message's search projection
-through the existing triggers; the `mail_search_document_removed` trigger then adds the
-message to `mail_search_pending`, so it is indexed again within five minutes. Each
-scheduled content-search pass drops pending rows whose message has a current
-projection, a recorded retry or no current extraction.
+An attachment conversion or extraction change removes a message's search
+projection through the existing triggers; the `mail_search_document_removed`
+trigger then adds the message to `mail_search_pending`, so it is indexed again
+within five minutes. Each scheduled content-search pass drops pending rows whose
+message has a current projection, a recorded retry or no current extraction.
 
 A pass records itself only when it comes back below its limit and left nothing
-unrecorded behind: a full pass sets the next full pass an hour later and `scanned_rowid`
-to the highest source rowid it covered, and a cheap processing, identity or preview pass
-only moves `scanned_rowid` forward. Cheap content-search and routing passes record
-nothing. A pass that hit its limit, or an identity read or preview build that was
-deferred, records nothing, so the next run repeats the same window and a backlog drains
-every five minutes as before.
+unrecorded behind: a full pass sets the next full pass an hour later and
+`scanned_rowid` to the highest source rowid it covered, and a cheap processing,
+identity or preview pass only moves `scanned_rowid` forward. Cheap
+content-search and routing passes record nothing. A pass that hit its limit, or
+an identity read or preview build that was deferred, records nothing, so the
+next run repeats the same window and a backlog drains every five minutes as
+before.
 
-The live paths do not wait for these passes: ingress, the Gmail imports and the Takeout
-import create the processing job, and the MIME Workflow indexes content and dispatches
-routing for each message itself. What only a full pass finds now waits up to an hour
-instead of five minutes: a source whose job creation failed at ingress and that the R2
-sweep catalogued below the mark, an older catalog row that changed after its pass, a
-message the MIME Workflow never indexed without recording a retry, a live source whose
-Workflow dispatch never ran, and a live message whose preview step was deferred after a
-cheap pass had already moved past it while its extraction was still running. The
-operator repair route (`POST /api/admin/archive/repair`) always runs the full processing
-and content-search queries, and the Workflow hooks read only their own source.
+The live paths do not wait for these passes: ingress, the Gmail imports and the
+Takeout import create the processing job, and the MIME Workflow indexes content
+and dispatches routing for each message itself. What only a full pass finds now
+waits up to an hour instead of five minutes: a source whose job creation failed
+at ingress and that the R2 sweep catalogued below the mark, an older catalog row
+that changed after its pass, a message the MIME Workflow never indexed without
+recording a retry, a live source whose Workflow dispatch never ran, and a live
+message whose preview step was deferred after a cheap pass had already moved
+past it while its extraction was still running. The operator repair route
+(`POST /api/admin/archive/repair`) always runs the full processing and
+content-search queries, and the Workflow hooks read only their own source.
 
-Production evidence (D1 analytics for `fumi-catalog`, rows read per hour, 2026-11-23):
-675,372 to 739,780 per hour from 08:00 to 13:00 UTC, before this cadence was deployed
-at 15:12 UTC ([#184](https://github.com/risu729/fumi/pull/184)); 134,551 at 16:00 and
-128,403 at 17:00 UTC after it. The 14:00 and 18:00 UTC hours read about 3.1 million rows
-each, nearly all of it from the routing dispatch hook query, which read every extraction
-for each MIME completion (382 calls at 18:00) until it read its source by key
+Production evidence (D1 analytics for `fumi-catalog`, rows read per hour,
+2026-11-23): 675,372 to 739,780 per hour from 08:00 to 13:00 UTC, before this
+cadence was deployed at 15:12 UTC
+([#184](https://github.com/risu729/fumi/pull/184)); 134,551 at 16:00 and 128,403
+at 17:00 UTC after it. The 14:00 and 18:00 UTC hours read about 3.1 million rows
+each, nearly all of it from the routing dispatch hook query, which read every
+extraction for each MIME completion (382 calls at 18:00) until it read its
+source by key
 ([routing dispatch](routing-dispatch.md#runtime-and-ownership)).
 
-The catalog Workflow has three checkpointed stages: begin, observe/catalog, complete.
-MIME jobs insert a separate extraction stage before completion. Only small outcome
-counters leave that stage; message content stays in R2/D1. A durable blocked
-extraction fails the job with its coverage reason retained in `mail_extractions`.
-Each stage has five retries with exponential delay starting at ten seconds and a
-one-minute timeout. A stage that finds its attempt no longer active fails at once
-without those retries: before observation (another attempt owns the ledger row or the
-job is no longer `running`), after extraction (`attempt_inactive`) and at completion
-(the ledger row belongs to another attempt or has already failed). Retrying the same
-attempt cannot change that answer; an operator retry gets a new instance identity. The
-failure stage that follows only updates a ledger row that still has this attempt's
-instance and is pending or running, so a newer attempt's row and a terminal state stay
-as they are. D1 and R2 request failures inside a stage, including the ledger read
-itself, keep the five retries. Catalog writes and checkpoint changes use one D1 batch
-guarded by both observation revision and the currently running instance. Single-source
-observations advance the revision without advancing the sweep cursor or pass.
-They fence stale scans; superseded attempts cannot write stale observations.
-Retries are idempotent, including completion writes repeated after a lost response.
+The catalog Workflow has three checkpointed stages: begin, observe/catalog,
+complete. MIME jobs insert a separate extraction stage before completion. Only
+small outcome counters leave that stage; message content stays in R2/D1. A
+durable blocked extraction fails the job with its coverage reason retained in
+`mail_extractions`. Each stage has five retries with exponential delay starting
+at ten seconds and a one-minute timeout. A stage that finds its attempt no
+longer active fails at once without those retries: before observation (another
+attempt owns the ledger row or the job is no longer `running`), after extraction
+(`attempt_inactive`) and at completion (the ledger row belongs to another
+attempt or has already failed). Retrying the same attempt cannot change that
+answer; an operator retry gets a new instance identity. The failure stage that
+follows only updates a ledger row that still has this attempt's instance and is
+pending or running, so a newer attempt's row and a terminal state stay as they
+are. D1 and R2 request failures inside a stage, including the ledger read
+itself, keep the five retries. Catalog writes and checkpoint changes use one D1
+batch guarded by both observation revision and the currently running instance.
+Single-source observations advance the revision without advancing the sweep
+cursor or pass. They fence stale scans; superseded attempts cannot write stale
+observations. Retries are idempotent, including completion writes repeated after
+a lost response.
 
-The repository declares a per-Workflow concurrency limit of 25, increased from the
-initial five so an authorized archive backlog can use more bounded processing slots.
-This caps running instances; it does not create additional jobs, increase per-instance
-MIME/memory/retry bounds, change paid-provider call budgets, or enable optional
-providers. The importer separately overlaps at most three durable-source dispatches
-and retains serial original reads. Its dispatch acknowledgment does not mean the
-Workflow has started or the message is searchable.
+The repository declares a per-Workflow concurrency limit of 25, increased from
+the initial five so an authorized archive backlog can use more bounded
+processing slots. This caps running instances; it does not create additional
+jobs, increase per-instance MIME/memory/retry bounds, change paid-provider call
+budgets, or enable optional providers. The importer separately overlaps at most
+three durable-source dispatches and retains serial original reads. Its dispatch
+acknowledgment does not mean the Workflow has started or the message is
+searchable.
 
-Live ingress and historical import share `MAIL_PROCESSING`, and the declared limit of
-25 and catalog compare-and-swap improvements do not reserve live capacity or prioritize
-live mail. Exclusive owners therefore do not wait for this Workflow: since
-[ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md) the email handler catalogues
-a message that an adopted owner rule matches and offers it from the original bytes
-without waiting for the Workflow ([owner offers at
-ingress](routing-dispatch.md#owner-offers-at-ingress)). The Workflow still runs for
-that message and returns or retries the same frozen offer. A message the handler could
-not offer (no text within 16 KiB, a missing catalog row, an original over 256 KiB) is
-offered by the Workflow after extraction as before, and a historical backlog can still
-delay that past Kogane's sixty-second challenge window.
+Live ingress and historical import share `MAIL_PROCESSING`, and the declared
+limit of 25 and catalog compare-and-swap improvements do not reserve live
+capacity or prioritize live mail. Exclusive owners therefore do not wait for
+this Workflow: since [ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)
+the email handler catalogues a message that an adopted owner rule matches and
+offers it from the original bytes without waiting for the Workflow
+([owner offers at ingress](routing-dispatch.md#owner-offers-at-ingress)). The
+Workflow still runs for that message and returns or retries the same frozen
+offer. A message the handler could not offer (no text within 16 KiB, a missing
+catalog row, an original over 256 KiB) is offered by the Workflow after
+extraction as before, and a historical backlog can still delay that past
+Kogane's sixty-second challenge window.
 
 ### Where instances run
 
-Since the owner's request (2026-12-11 16:33 UTC), every processing instance is created
-with `locationHint: "apac"`
-(`PROCESSING_LOCATION_HINT` in `src/processing-jobs.ts`), by the email handler's
-dispatch, the scheduled repair and the bulk importers' `dispatchProcessingJobs` alike.
-The catalog's D1 primary (served by HKG) and the `fumi-mail` bucket are in APAC, and one
-instance makes about sixty sequential D1 and R2 calls. Without the hint, 36 of the 61
-live mails received on 2026-12-11 from 04:42 to 15:54 UTC ran slowly: sampled trace
-spans of an instance in EWR show D1 calls at a median of 249 ms and R2 reads at 389 ms,
-against 66 ms and 52 ms for an instance in NRT. Those mails reached their preview and
-verification code at a median of 24.3 s after receipt, the other 25 at 15.4 s, and the
-routing step alone took 9.2 s against 4.0 s.
+Since the owner's request (2026-12-11 16:33 UTC), every processing instance is
+created with `locationHint: "apac"` (`PROCESSING_LOCATION_HINT` in
+`src/processing-jobs.ts`), by the email handler's dispatch, the scheduled repair
+and the bulk importers' `dispatchProcessingJobs` alike. The catalog's D1 primary
+(served by HKG) and the `fumi-mail` bucket are in APAC, and one instance makes
+about sixty sequential D1 and R2 calls. Without the hint, 36 of the 61 live
+mails received on 2026-12-11 from 04:42 to 15:54 UTC ran slowly: sampled trace
+spans of an instance in EWR show D1 calls at a median of 249 ms and R2 reads at
+389 ms, against 66 ms and 52 ms for an instance in NRT. Those mails reached
+their preview and verification code at a median of 24.3 s after receipt, the
+other 25 at 15.4 s, and the routing step alone took 9.2 s against 4.0 s.
 
-The hint is best effort, as for the [Takeout run](gmail-import.md#import-speed). A
-`createBatch` call that throws, and any instance it refuses for another reason than an
-existing ID (code 10405), is created once more without the hint and runs wherever
-Workflows places it; the log says
-`{"event":"processing_create","status":"retry_without_hint"}` with the error's kind
-only. A retry of an instance the first call did create answers 10405, which counts as
-acknowledged, so the retry never makes a second instance. When both calls fail, the job
-stays pending with `dispatch_unavailable` for the repair loop, as before.
+The hint is best effort, as for the [Takeout run](gmail-import.md#import-speed).
+A `createBatch` call that throws, and any instance it refuses for another reason
+than an existing ID (code 10405), is created once more without the hint and runs
+wherever Workflows places it; the log says
+`{"event":"processing_create","status":"retry_without_hint"}` with the error's
+kind only. A retry of an instance the first call did create answers 10405, which
+counts as acknowledged, so the retry never makes a second instance. When both
+calls fail, the job stays pending with `dispatch_unavailable` for the repair
+loop, as before.
 
 The platform queues instances above available capacity on a best-effort basis.
-Account and Workflow capacity both apply; 25 reserves no slots and cannot raise the
-account limit. This is not a live/backfill priority mechanism or measured throughput
-claim. Verify queue age, completion rate and catalog failures after an authorized
-rollout. Local development does not enforce concurrency limits: the artifact check
-asserts that the native build emits the exact Workflow identity, limit and retention,
-not that local scheduling reproduces production capacity. The CI
-deployment applies the Workflow resource configuration (limit and retention) through
-trigger synchronization since 2026-11-23 (ADR 0002). The Workflow GET API does not
-return the limit, so a successful synchronizing deployment is the evidence that 25 was
-sent.
+Account and Workflow capacity both apply; 25 reserves no slots and cannot raise
+the account limit. This is not a live/backfill priority mechanism or measured
+throughput claim. Verify queue age, completion rate and catalog failures after
+an authorized rollout. Local development does not enforce concurrency limits:
+the artifact check asserts that the native build emits the exact Workflow
+identity, limit and retention, not that local scheduling reproduces production
+capacity. The CI deployment applies the Workflow resource configuration (limit
+and retention) through trigger synchronization since 2026-11-23 (ADR 0002). The
+Workflow GET API does not return the limit, so a successful synchronizing
+deployment is the evidence that 25 was sent.
 
-States are `pending`, `running`, `complete`, and `failed`. A catalog operation may
-complete while recording missing or invalid R2 evidence: inspect catalog issues
-and source states separately. This stage does not recreate missing originals.
-Late receipts are picked up by the regular sweep without rerunning terminal jobs.
+States are `pending`, `running`, `complete`, and `failed`. A catalog operation
+may complete while recording missing or invalid R2 evidence: inspect catalog
+issues and source states separately. This stage does not recreate missing
+originals. Late receipts are picked up by the regular sweep without rerunning
+terminal jobs.
 
 `createBatch` retries use the same instance ID; already-existing responses count
 as acknowledgment. Workflow execution can acknowledge itself before the start
@@ -219,105 +237,114 @@ absence or success. Platform completion without the D1 completion record is a
 failure requiring investigation.
 
 Workflow history retention is configured to three days for success and failure.
-The D1 terminal ledger has no automatic expiry and prevents recreation after that
-history disappears. Unacknowledged creation retries stop after 24 hours, before
-history retention can permit accidental recreation. Already acknowledged jobs
-are never recreated because `get` fails; they retain `status_unavailable` for
-investigation. No automatic alert delivery is implemented yet.
+The D1 terminal ledger has no automatic expiry and prevents recreation after
+that history disappears. Unacknowledged creation retries stop after 24 hours,
+before history retention can permit accidental recreation. Already acknowledged
+jobs are never recreated because `get` fails; they retain `status_unavailable`
+for investigation. No automatic alert delivery is implemented yet.
 
 ## Operator retry
 
 An authenticated operator with `mail:import` can request a retry of one existing
 canonical source through `POST /api/admin/archive/retry/mail_<uuid>`. Send an
-explicit `Origin` equal to the configured API origin, `Content-Type:
-application/json`, and the strict body `{"expectedAttempt":0}` using the verified
-current failed attempt. No query parameters, extra properties, raw object keys,
-bulk selection or pipeline override are accepted. The JSON is limited to 128
-bytes with a one-second read deadline; authorization precedes body reads.
+explicit `Origin` equal to the configured API origin,
+`Content-Type: application/json`, and the strict body `{"expectedAttempt":0}`
+using the verified current failed attempt. No query parameters, extra
+properties, raw object keys, bulk selection or pipeline override are accepted.
+The JSON is limited to 128 bytes with a one-second read deadline; authorization
+precedes body reads.
 
-The route calls `retryFailedProcessing`, which requires a failed `mime-v1` ledger
-row, the expected attempt, and a confirmed `errored` or `terminated` Workflow. A
-conditional update advances the attempt once and gives it a new instance ID.
-Concurrent requests and replays of the old expected attempt cannot create another
-retry. Pending, running, complete, stale-attempt and unresolved-status cases remain
-held. Historical source provenance and notification suppression are unchanged.
+The route calls `retryFailedProcessing`, which requires a failed `mime-v1`
+ledger row, the expected attempt, and a confirmed `errored` or `terminated`
+Workflow. A conditional update advances the attempt once and gives it a new
+instance ID. Concurrent requests and replays of the old expected attempt cannot
+create another retry. Pending, running, complete, stale-attempt and
+unresolved-status cases remain held. Historical source provenance and
+notification suppression are unchanged.
 
-A `202` response with `{"status":"accepted","attempt":1}` acknowledges the durable
-new attempt, not Workflow execution, MIME completion or search availability. An
-unavailable start remains pending for bounded scheduled repair. A `409
-retry_conflict` means the requested transition was not accepted; `503
-processing_retry_unavailable` leaves the request outcome unresolved. A lost or
-unavailable response can follow a committed transition: inspect the authenticated
-message extraction view and authorized processing evidence before choosing a new
-expected attempt; never increment it blindly. Unknown or expired Workflow status
-fails closed and requires investigation.
+A `202` response with `{"status":"accepted","attempt":1}` acknowledges the
+durable new attempt, not Workflow execution, MIME completion or search
+availability. An unavailable start remains pending for bounded scheduled repair.
+A `409 retry_conflict` means the requested transition was not accepted;
+`503 processing_retry_unavailable` leaves the request outcome unresolved. A lost
+or unavailable response can follow a committed transition: inspect the
+authenticated message extraction view and authorized processing evidence before
+choosing a new expected attempt; never increment it blindly. Unknown or expired
+Workflow status fails closed and requires investigation.
 
 Resolve the failure cause before requesting a retry. Direct dashboard restart is
 unsupported because it bypasses the attempt ledger. Do not reset terminal ledger
-rows or restore an old ledger backup against live instances without reconciliation.
+rows or restore an old ledger backup against live instances without
+reconciliation.
 
 ## Operator re-extraction
 
 An operator with `mail:import` can extract a complete mail again through
 `POST /api/admin/archive/reextract/mail_<uuid>`, with the same headers, body
-(`{"expectedAttempt":N}`, the current complete attempt) and answers as the retry above.
-It is for mail extracted before an extraction fix, such as the
+(`{"expectedAttempt":N}`, the current complete attempt) and answers as the retry
+above. It is for mail extracted before an extraction fix, such as the
 [ISO-2022-JP escape pairs](mime-extraction.md#iso-2022-jp-escape-pairs) (owner,
-2026-12-12 09:52 UTC: re-extract only the affected mail, the original unchanged). The
-original in R2 is never written.
+2026-12-12 09:52 UTC: re-extract only the affected mail, the original
+unchanged). The original in R2 is never written.
 
 `reextractProcessing` accepts a `mime-v1` job that is `complete` at the expected
-attempt, whose extraction is complete for the catalog's current original, and whose
-routing has decided and is at rest: the mail has no routing job, or one that is
-`complete`, `ignored` or `dead` and holds no lease, and no outbox row of the mail is
-`ready`, `sending`, `retry` or `uncertain`. An undecided job (`waiting`, `held`) is
-refused: its next attempt routes the mail again with the extraction it then finds, so
-the classifier would read the new extraction. One conditional update checks all of
-this, advances the attempt with a new instance ID and marks it `keep_routing = 1`
-(migration 0051); anything else is `409 retry_conflict` and changes nothing.
+attempt, whose extraction is complete for the catalog's current original, and
+whose routing has decided and is at rest: the mail has no routing job, or one
+that is `complete`, `ignored` or `dead` and holds no lease, and no outbox row of
+the mail is `ready`, `sending`, `retry` or `uncertain`. An undecided job
+(`waiting`, `held`) is refused: its next attempt routes the mail again with the
+extraction it then finds, so the classifier would read the new extraction. One
+conditional update checks all of this, advances the attempt with a new instance
+ID and marks it `keep_routing = 1` (migration 0051); anything else is
+`409 retry_conflict` and changes nothing.
 
-A new mime-v1 extraction changes `mail_extractions.updated_at`, and routing takes a job
-whose `extraction_updated_at` differs for one to route again: exclusive owners would be
-offered the mail again and the classifier would judge it again. A `keep_routing` attempt
-therefore:
+A new mime-v1 extraction changes `mail_extractions.updated_at`, and routing
+takes a job whose `extraction_updated_at` differs for one to route again:
+exclusive owners would be offered the mail again and the classifier would judge
+it again. A `keep_routing` attempt therefore:
 
-- writes the new extraction and, in the same D1 transaction, moves the routing job's
-  `extraction_updated_at` onto it while that job is still decided, unleased, and was
-  decided for the extraction being replaced and the same original, so no dispatch finds
-  the mail stale. The job's state, outcome and `updated_at` stay as they were. A mail
-  without a job keeps none; a job already stale stays stale and is routed as it would
-  have been anyway;
-- leaves the complete extraction in place when it cannot finish (a blocked extraction is
-  not recorded over it), and its failure step reads the mark itself and dispatches no
-  routing, even when the attempt failed before the Workflow read the mark: the mail
-  stays readable and its failure notifies nothing;
+- writes the new extraction and, in the same D1 transaction, moves the routing
+  job's `extraction_updated_at` onto it while that job is still decided,
+  unleased, and was decided for the extraction being replaced and the same
+  original, so no dispatch finds the mail stale. The job's state, outcome and
+  `updated_at` stay as they were. A mail without a job keeps none; a job already
+  stale stays stale and is routed as it would have been anyway;
+- leaves the complete extraction in place when it cannot finish (a blocked
+  extraction is not recorded over it), and its failure step reads the mark
+  itself and dispatches no routing, even when the attempt failed before the
+  Workflow read the mark: the mail stays readable and its failure notifies
+  nothing;
 - writes no `email.ready` or `email.processing_failed` event;
-- runs, after completion, the preview and code, reply-link, correspondent and lexical
-  index steps, each repaired by Cron like a new mail's. It runs no routing, owner offer,
-  push, sign-in link, remote image or BIMI step: the mail is not new.
+- runs, after completion, the preview and code, reply-link, correspondent and
+  lexical index steps, each repaired by Cron like a new mail's. It runs no
+  routing, owner offer, push, sign-in link, remote image or BIMI step: the mail
+  is not new.
 
-Attachment conversions and semantic search follow the new `manifest_key` through their
-own repair paths: each attachment is converted again (a provider call per attachment).
-The retry route keeps an attempt's mark, so a failed re-extraction retried there still
-keeps the routing. Do not roll the Worker back past this change while a re-extraction is
-pending: an earlier Worker processes it as a new mail and routes it.
+Attachment conversions and semantic search follow the new `manifest_key` through
+their own repair paths: each attachment is converted again (a provider call per
+attachment). The retry route keeps an attempt's mark, so a failed re-extraction
+retried there still keeps the routing. Do not roll the Worker back past this
+change while a re-extraction is pending: an earlier Worker processes it as a new
+mail and routes it.
 
 ## Production rollout
 
 The initial catalog rollout is complete. MIME rollout additionally requires
-`0003_mail_extractions.sql` before activating the new Worker. The bounded discovery loop
-will also create MIME jobs for previously cataloged originals; review that processing
-scope before production activation. For a new environment or configuration rollout:
+`0003_mail_extractions.sql` before activating the new Worker. The bounded
+discovery loop will also create MIME jobs for previously cataloged originals;
+review that processing scope before production activation. For a new environment
+or configuration rollout:
 
-1. Verify the target Worker, R2 bucket and existing D1 database. Apply the additive
-   `0002_processing_jobs.sql` migration with separately authorized access and
-   verify its table and indexes. Preserve all existing archive data.
+1. Verify the target Worker, R2 bucket and existing D1 database. Apply the
+   additive `0002_processing_jobs.sql` migration with separately authorized
+   access and verify its table and indexes. Preserve all existing archive data.
 2. Provision/verify `fumi-mail-processing`, exported class `MailProcessing`, the
    `MAIL_PROCESSING` binding, and three-day success/error retention. Since
-   2026-11-23 the CI deployment registers every declared Workflow with its limit and
-   retention after the version is live (ADR 0002). Before that, routine deployment
-   never created Workflows, so `fumi-gmail-takeout` was missing until it was created
-   by hand. Only the local `deploy:bootstrap` task explicitly uses `--no-provision`.
+   2026-11-23 the CI deployment registers every declared Workflow with its limit
+   and retention after the version is live (ADR 0002). Before that, routine
+   deployment never created Workflows, so `fumi-gmail-takeout` was missing until
+   it was created by hand. Only the local `deploy:bootstrap` task explicitly
+   uses `--no-provision`.
 3. Verify the active Worker version, binding and unchanged email routes. Run an
    approved synthetic acceptance message; independently verify forwarding, R2
    bytes, immediate catalog registration and the completed D1 job/Workflow.
@@ -325,19 +352,19 @@ scope before production activation. For a new environment or configuration rollo
    account identifiers private. Never infer mail delivery from CI or deployment.
 
 The additive schema supports rollback to the previous Worker without deleting
-originals or ledger rows. Inspect and resolve active instances before changing or
-removing their exported class; do not blindly roll back while jobs are executing.
-Existing catalog repair alone cannot recover failed live archival.
+originals or ledger rows. Inspect and resolve active instances before changing
+or removing their exported class; do not blindly roll back while jobs are
+executing. Existing catalog repair alone cannot recover failed live archival.
 
 ## Validation and references
 
-Local tests use synthetic mail and the actual Workers Workflow engine. They cover
-step retries, exhausted failure, controlled retry, stale-attempt fencing without step
-retries, lost start responses, completion persistence, retention boundaries and scan
-failure.
-The built-artifact test runs native Email/Cron events, recovers a pre-migration
-message, then verifies immediate processing of a second message without a scan.
-No real mail is sent and no provisioned resource is accessed by these tests.
+Local tests use synthetic mail and the actual Workers Workflow engine. They
+cover step retries, exhausted failure, controlled retry, stale-attempt fencing
+without step retries, lost start responses, completion persistence, retention
+boundaries and scan failure. The built-artifact test runs native Email/Cron
+events, recovers a pre-migration message, then verifies immediate processing of
+a second message without a scan. No real mail is sent and no provisioned
+resource is accessed by these tests.
 
 - [Workflows Workers API](https://developers.cloudflare.com/workflows/build/workers-api/)
 - [Workflow execution rules](https://developers.cloudflare.com/workflows/build/rules-of-workflows/)

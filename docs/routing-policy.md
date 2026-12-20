@@ -1,142 +1,155 @@
 # Private classification and notification context
 
-Unresolved mail may use a bounded Claude classification after deterministic rules and
-exclusive owner offers. Configuration is private and opt-in: the newest row of D1
-`routing_policies` (once the R2 object `config/routing-policy-v1.json`) selects a model,
-administrator instructions, minimum confidence, daily call cap, `allowModelIgnore` (the
-switch for the classifier's `ignore`), `allowSpamIgnore` (the switch for its spam
-answer, [spam](#spam)) and [sender notes](#sender-notes)
+Unresolved mail may use a bounded Claude classification after deterministic
+rules and exclusive owner offers. Configuration is private and opt-in: the
+newest row of D1 `routing_policies` (once the R2 object
+`config/routing-policy-v1.json`) selects a model, administrator instructions,
+minimum confidence, daily call cap, `allowModelIgnore` (the switch for the
+classifier's `ignore`), `allowSpamIgnore` (the switch for its spam answer,
+[spam](#spam)) and [sender notes](#sender-notes)
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 11 and 12).
-`ROUTING_ANTHROPIC_API_KEY` is an optional Worker secret. Absent, disabled or invalid
-configuration holds unresolved mail without calling a provider.
+`ROUTING_ANTHROPIC_API_KEY` is an optional Worker secret. Absent, disabled or
+invalid configuration holds unresolved mail without calling a provider.
 
-The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`, `model`,
-`instructions`, `maxCallsPerDay` (1–1000), `minimumConfidence` (0.5–1), and
-`allowModelIgnore`, an optional `allowSpamIgnore: true` (absent while off), an optional
-`senderNotes` list (absent when there are none), plus an
-optional `linkSelection: { "enabled": boolean }` that routing ignores and that only
-[link selection](link-downloads.md#implemented-model-selection) reads. Link selection
-uses the same `model`, key and daily budget whatever `enabled` says; it is off unless
-`linkSelection.enabled` is `true`. Because the classification cache is keyed by the
-policy object's SHA-256, changing that field also stops reuse of earlier
-classifications.
+The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`,
+`model`, `instructions`, `maxCallsPerDay` (1–1000), `minimumConfidence` (0.5–1),
+and `allowModelIgnore`, an optional `allowSpamIgnore: true` (absent while off),
+an optional `senderNotes` list (absent when there are none), plus an optional
+`linkSelection: { "enabled": boolean }` that routing ignores and that only
+[link selection](link-downloads.md#implemented-model-selection) reads. Link
+selection uses the same `model`, key and daily budget whatever `enabled` says;
+it is off unless `linkSelection.enabled` is `true`. Because the classification
+cache is keyed by the policy object's SHA-256, changing that field also stops
+reuse of earlier classifications.
 
-Since migration 0044 ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md)) the
-policy lives in D1 `routing_policies`: the newest row is in force, and the R2 object
-(copied into policy 1 on 2026-12-12 at 07:47 UTC) is no longer read. Each row has the
-fields above as columns (`enabled`, `provider`, `model`, `instructions`,
-`minimum_confidence`, `max_calls_per_day`, `allow_model_ignore`, `allow_spam_ignore`
-(migration 0054; NULL while off), `link_selection_enabled`) plus `id`, `created_at`,
-`created_by`, `operation` (`import`, `update` or `rollback`) and `rolled_back_to`; its
-sender notes are rows of `routing_sender_notes` and `routing_sender_note_ignores`
-(migration 0052) keyed by the policy id. fumi turns the rows back into the object above,
-so the cache key is a hash over those columns: the import itself started a new key once.
-A policy without notes leaves `senderNotes` out and keeps the hash it had before notes
-existed, and one with `allowSpamIgnore` off leaves it out likewise.
+Since migration 0044 ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md))
+the policy lives in D1 `routing_policies`: the newest row is in force, and the
+R2 object (copied into policy 1 on 2026-12-12 at 07:47 UTC) is no longer read.
+Each row has the fields above as columns (`enabled`, `provider`, `model`,
+`instructions`, `minimum_confidence`, `max_calls_per_day`, `allow_model_ignore`,
+`allow_spam_ignore` (migration 0054; NULL while off), `link_selection_enabled`)
+plus `id`, `created_at`, `created_by`, `operation` (`import`, `update` or
+`rollback`) and `rolled_back_to`; its sender notes are rows of
+`routing_sender_notes` and `routing_sender_note_ignores` (migration 0052) keyed
+by the policy id. fumi turns the rows back into the object above, so the cache
+key is a hash over those columns: the import itself started a new key once. A
+policy without notes leaves `senderNotes` out and keeps the hash it had before
+notes existed, and one with `allowSpamIgnore` off leaves it out likewise.
 
-No account, endpoint, password or private policy belongs in the
-repository. Operators choose the model and budget before activation; the implementation
-does not select a paid model or provision credentials implicitly.
+No account, endpoint, password or private policy belongs in the repository.
+Operators choose the model and budget before activation; the implementation does
+not select a paid model or provision credentials implicitly.
 
-Fumi forwards review decisions to one administrator-configured generic webhook or
-adapter. Descriptive categories do not choose a bot, account or endpoint. Downstream
-routing, including Grok Bot account selection, belongs to the receiver: a webhook
-proxy Worker that this project's agents build (see
+Fumi forwards review decisions to one administrator-configured generic webhook
+or adapter. Descriptive categories do not choose a bot, account or endpoint.
+Downstream routing, including Grok Bot account selection, belongs to the
+receiver: a webhook proxy Worker that this project's agents build (see
 [routing dispatch](routing-dispatch.md)).
 
-The API origin is fixed to Anthropic. Requests have no tools, no URL fetches and no
-ability to select credentials or notification endpoints. Administrator policy is
-separate from JSON-encoded untrusted mail metadata and body (`untrustedMail`). Beside
-it, `fumiChecks` carries fumi's own readings, never the mail's
-([ADR 0021](adr/0021-flag-and-close-spam.md) decision 3): `recipient` (the address the
-mail was delivered to, as rules read it), `authDomain`, `dmarc` (Cloudflare's DMARC
-result word) and `spamScore` (Cloudflare's `X-CF-SpamH-Score` when exactly one such
-field of digits is in its run, else null; a weak hint, which a sender can write when
-Cloudflare wrote none, since its own field right below Cloudflare's joins the run), with
-empty values when unknown; the system prompt says so in one sentence. An SMS has none.
-The output is a strict schema of symbolic outcome, descriptive category, urgency,
-confidence and a fixed reason code. Validation rejects extra fields, refusal, partial
-output, invalid classification combinations and oversized responses. The model still
-answers `review` or `ignore`; fumi turns the answer into a
-[routing outcome](routing-dispatch.md#outcomes) in this order (ADR 0017 items 7, 8):
+The API origin is fixed to Anthropic. Requests have no tools, no URL fetches and
+no ability to select credentials or notification endpoints. Administrator policy
+is separate from JSON-encoded untrusted mail metadata and body
+(`untrustedMail`). Beside it, `fumiChecks` carries fumi's own readings, never
+the mail's ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 3): `recipient`
+(the address the mail was delivered to, as rules read it), `authDomain`, `dmarc`
+(Cloudflare's DMARC result word) and `spamScore` (Cloudflare's
+`X-CF-SpamH-Score` when exactly one such field of digits is in its run, else
+null; a weak hint, which a sender can write when Cloudflare wrote none, since
+its own field right below Cloudflare's joins the run), with empty values when
+unknown; the system prompt says so in one sentence. An SMS has none. The output
+is a strict schema of symbolic outcome, descriptive category, urgency,
+confidence and a fixed reason code. Validation rejects extra fields, refusal,
+partial output, invalid classification combinations and oversized responses. The
+model still answers `review` or `ignore`; fumi turns the answer into a
+[routing outcome](routing-dispatch.md#outcomes) in this order (ADR 0017 items 7,
+8):
 
-1. A `security_alert` reason is `notify`, category `security`, urgent, whatever the
-   answer's outcome, category or confidence. It is not pushed to the owner's devices:
-   the Grok bot already warns (owner, 2026-12-12 11:10 UTC; ADR 0017 item 16 amended).
-2. A `review` answer with `urgent: true` is `notify`, even with low confidence, and so
-   is an urgent answer with the reason `spam`, whatever its outcome.
-3. Low confidence (under `minimumConfidence`) or the reason `uncertain` is `leave`
-   (`model_uncertain`): the inbox sweep reads it, so it is not held for a retry.
-4. The reason `spam` is `ignore` (`model_spam`), which closes the mail, only when
-   `allowSpamIgnore` is on and the item is mail, not an SMS; otherwise `leave`
-   (`model_spam`), whether the model answered `review` or `ignore`
+1. A `security_alert` reason is `notify`, category `security`, urgent, whatever
+   the answer's outcome, category or confidence. It is not pushed to the owner's
+   devices: the Grok bot already warns (owner, 2026-12-12 11:10 UTC; ADR 0017
+   item 16 amended).
+2. A `review` answer with `urgent: true` is `notify`, even with low confidence,
+   and so is an urgent answer with the reason `spam`, whatever its outcome.
+3. Low confidence (under `minimumConfidence`) or the reason `uncertain` is
+   `leave` (`model_uncertain`): the inbox sweep reads it, so it is not held for
+   a retry.
+4. The reason `spam` is `ignore` (`model_spam`), which closes the mail, only
+   when `allowSpamIgnore` is on and the item is mail, not an SMS; otherwise
+   `leave` (`model_spam`), whether the model answered `review` or `ignore`
    ([spam](#spam)).
-5. An `ignore` answer is `ignore` (`model_note_<reason>`), which closes the mail, only
-   when `allowModelIgnore` is on and a note matched by `authDomain` lists that reason
-   (ADR 0017 item 12). Any other `ignore` answer is `leave` (`model_<reason>`).
+5. An `ignore` answer is `ignore` (`model_note_<reason>`), which closes the
+   mail, only when `allowModelIgnore` is on and a note matched by `authDomain`
+   lists that reason (ADR 0017 item 12). Any other `ignore` answer is `leave`
+   (`model_<reason>`).
 6. Any other `review` answer is `notify` with its category and urgency.
 
-A refusal, an invalid answer, a provider error or a spent budget is `unknown` and is
-retried as before. A decision cached before ADR 0017 is read by its new name: `review`
-→ `notify`, `ignore` → `leave`, `hold` → `unknown`. A cached `ignore` is `ignore` only
-when its code starts with `model_note_` or is `model_spam`.
+A refusal, an invalid answer, a provider error or a spent budget is `unknown`
+and is retried as before. A decision cached before ADR 0017 is read by its new
+name: `review` → `notify`, `ignore` → `leave`, `hold` → `unknown`. A cached
+`ignore` is `ignore` only when its code starts with `model_note_` or is
+`model_spam`.
 
 ## Spam
 
 The reason code `spam` is one of the built-in codes
-([ADR 0021](adr/0021-flag-and-close-spam.md) decisions 3 to 5), so a sender note cannot
-list it. Every answer with it carries the spam flag, which dispatch stores with the
-decision (`routing_dispatch_jobs.spam`, [outcomes](routing-dispatch.md#outcomes)): the
-closed `ignore`, the `leave` while the switch is off, a low-confidence answer
-(`model_uncertain`, `leave`) and an urgent one (`notify`). An SMS is never closed by it.
-`allowSpamIgnore` started off: the owner's policy got its spam paragraph, and the switch
-was turned on, only after a Message Batches run of the prompt over the period's live
-mail listed every spam answer for the owner (decision 7). Both are live since 2026-12-12
-15:52 UTC (policy 6; the run is in the ADR's "Rollout"). A wrongly closed mail is
-reopened with `set_mail_state`. From migration 0054 until the paragraph went live the
-code was offered on its name alone; such mail was left (or notified when urgent) with
-the flag, never closed. `read_email` shows the flag as `routing_outcome.spam`, the web
-client's outcome line as "Spam", and search selects it with `is:spam` and `-is:spam`; a
-flagged live mail loads no remote images by itself
+([ADR 0021](adr/0021-flag-and-close-spam.md) decisions 3 to 5), so a sender note
+cannot list it. Every answer with it carries the spam flag, which dispatch
+stores with the decision (`routing_dispatch_jobs.spam`,
+[outcomes](routing-dispatch.md#outcomes)): the closed `ignore`, the `leave`
+while the switch is off, a low-confidence answer (`model_uncertain`, `leave`)
+and an urgent one (`notify`). An SMS is never closed by it. `allowSpamIgnore`
+started off: the owner's policy got its spam paragraph, and the switch was
+turned on, only after a Message Batches run of the prompt over the period's live
+mail listed every spam answer for the owner (decision 7). Both are live since
+2026-12-12 15:52 UTC (policy 6; the run is in the ADR's "Rollout"). A wrongly
+closed mail is reopened with `set_mail_state`. From migration 0054 until the
+paragraph went live the code was offered on its name alone; such mail was left
+(or notified when urgent) with the flag, never closed. `read_email` shows the
+flag as `routing_outcome.spam`, the web client's outcome line as "Spam", and
+search selects it with `is:spam` and `-is:spam`; a flagged live mail loads no
+remote images by itself
 ([web client](web-client.md#mail-html)).
 
-Input is complete UTF-8 plain text of at most 24 KiB, verified against its stored
-SHA-256. Mail without a text/plain part uses the text of its stored HTML part instead
-(owner, 2026-12-10 09:45 UTC): fumi reads at most 512 KiB of HTML, verifies its SHA-256
-and converts it with `htmlToText` (`src/html-text.ts`). The converter keeps the text a
-reader sees, image `alt` text and line breaks at block elements, and shows the content
-of `noscript`, `textarea`, `xmp` and `plaintext`. It drops `head`, `title`, `script`,
-`style`, `iframe`, `noembed`, `noframes`, `template`, `svg`, `math` and link targets,
-decodes character references and removes format characters such as zero-width spaces.
-CSS is not applied, so hidden text such as a `display:none` preheader is kept, as a
-divergent text/plain part could carry it anyway. Mail with a text part keeps using it,
-even an empty one. Larger messages hold for review rather than silently classifying a
-truncated prefix: text over 24 KiB as `body_exceeds_bound`; HTML over 512 KiB, or its
-text over 24 KiB, as `html_exceeds_bound`. As on the text path, a failed or timed-out
-read is reported with the same exceeds code, a missing object as `body_unavailable` and
+Input is complete UTF-8 plain text of at most 24 KiB, verified against its
+stored SHA-256. Mail without a text/plain part uses the text of its stored HTML
+part instead (owner, 2026-12-10 09:45 UTC): fumi reads at most 512 KiB of HTML,
+verifies its SHA-256 and converts it with `htmlToText` (`src/html-text.ts`). The
+converter keeps the text a reader sees, image `alt` text and line breaks at
+block elements, and shows the content of `noscript`, `textarea`, `xmp` and
+`plaintext`. It drops `head`, `title`, `script`, `style`, `iframe`, `noembed`,
+`noframes`, `template`, `svg`, `math` and link targets, decodes character
+references and removes format characters such as zero-width spaces. CSS is not
+applied, so hidden text such as a `display:none` preheader is kept, as a
+divergent text/plain part could carry it anyway. Mail with a text part keeps
+using it, even an empty one. Larger messages hold for review rather than
+silently classifying a truncated prefix: text over 24 KiB as
+`body_exceeds_bound`; HTML over 512 KiB, or its text over 24 KiB, as
+`html_exceeds_bound`. As on the text path, a failed or timed-out read is
+reported with the same exceeds code, a missing object as `body_unavailable` and
 a digest mismatch as `body_changed`; a conversion error holds as
-`html_conversion_failed`. The private policy is at most 64 KiB; responses are at most 64
-KiB (thinking blocks come first), with a twenty-second request/body deadline. Redirects
-are not followed. Provider failures and invalid outputs use fixed error codes; neither
-prompts nor provider responses appear in logs or durable result records.
+`html_conversion_failed`. The private policy is at most 64 KiB; responses are at
+most 64 KiB (thinking blocks come first), with a twenty-second request/body
+deadline. Redirects are not followed. Provider failures and invalid outputs use
+fixed error codes; neither prompts nor provider responses appear in logs or
+durable result records.
 
 Migration `0012_routing_policy.sql` persists classification leases, results,
-attempt counts and a shared UTC-day budget. A
-sixty-second lease excludes overlapping calls for the same source/policy. Calls
-reserve budget atomically before submission; link selection reserves from the same
-UTC-day row, so the cap covers both, and only for mail with at least one link that
-passes its URL policy. Errors retry no sooner than fifteen
-minutes and at most three submitted attempts per source/policy; ambiguous provider
-requests consume budget. Changing policy cannot reset the shared daily budget.
-Completed decisions are reused only for the same source and MIME manifest.
-Concurrent policy revocation, source changes or lost leases invalidate the answer.
-Historical provenance is rejected before any provider request.
+attempt counts and a shared UTC-day budget. A sixty-second lease excludes
+overlapping calls for the same source/policy. Calls reserve budget atomically
+before submission; link selection reserves from the same UTC-day row, so the cap
+covers both, and only for mail with at least one link that passes its URL
+policy. Errors retry no sooner than fifteen minutes and at most three submitted
+attempts per source/policy; ambiguous provider requests consume budget. Changing
+policy cannot reset the shared daily budget. Completed decisions are reused only
+for the same source and MIME manifest. Concurrent policy revocation, source
+changes or lost leases invalidate the answer. Historical provenance is rejected
+before any provider request.
 
 ## Sender notes
 
-A sender note is administrator text the classifier reads only for mail it matches
-(ADR 0017 item 11), so one sender's note never applies to another and mail matching no
-note costs no extra tokens:
+A sender note is administrator text the classifier reads only for mail it
+matches (ADR 0017 item 11), so one sender's note never applies to another and
+mail matching no note costs no extra tokens:
 
 ```json
 {
@@ -148,58 +161,64 @@ note costs no extra tokens:
 }
 ```
 
-- `field` is `authDomain` (the From domain Cloudflare's verdict authenticates, the
-  [rule input](routing-shadow.md#cel-implementation-and-bounds)), `from` (the From
-  address, or an SMS sender) or `to` (one To address, or the SMS line number). `value`
-  is compared lowercase and exactly; `id` is lowercase letters, digits and `-`; `text`
-  is one line of at most 500 characters. A policy has at most 64 notes with unique ids.
+- `field` is `authDomain` (the From domain Cloudflare's verdict authenticates,
+  the [rule input](routing-shadow.md#cel-implementation-and-bounds)), `from`
+  (the From address, or an SMS sender) or `to` (one To address, or the SMS line
+  number). `value` is compared lowercase and exactly; `id` is lowercase letters,
+  digits and `-`; `text` is one line of at most 500 characters. A policy has at
+  most 64 notes with unique ids.
 - The matched notes' texts follow the instructions in the system prompt, under
-  `Sender notes for this email:` (or `SMS:`), in policy order. Mail content never enters
-  the system prompt.
-- `ignore` lists up to 8 reason codes (lowercase letters, digits and `_`, none of the
-  six built-in ones, `spam` included, and none starting with `note_`). An `authDomain`
-  value is ASCII (lowercase punycode for an internationalized domain), as `authDomain`
-  is. The output schema of a call offers the built-in codes plus the codes of the
-  matched `authDomain` notes, so the model cannot answer with another sender's code.
-  Only an `authDomain` note may list codes, because From and To can be forged: a mail
-  can close itself only when it is authenticated as the noted domain, and an SMS, which
-  has no `authDomain`, is never closed by the classifier (item 12). A note trusts
-  everyone who can send authenticated mail from its domain, so it should name a sender's
-  own domain, not a shared mail provider's.
+  `Sender notes for this email:` (or `SMS:`), in policy order. Mail content
+  never enters the system prompt.
+- `ignore` lists up to 8 reason codes (lowercase letters, digits and `_`, none
+  of the six built-in ones, `spam` included, and none starting with `note_`). An
+  `authDomain` value is ASCII (lowercase punycode for an internationalized
+  domain), as `authDomain` is. The output schema of a call offers the built-in
+  codes plus the codes of the matched `authDomain` notes, so the model cannot
+  answer with another sender's code. Only an `authDomain` note may list codes,
+  because From and To can be forged: a mail can close itself only when it is
+  authenticated as the noted domain, and an SMS, which has no `authDomain`, is
+  never closed by the classifier (item 12). A note trusts everyone who can send
+  authenticated mail from its domain, so it should name a sender's own domain,
+  not a shared mail provider's.
 - An `ignore` answer the model marks `urgent` is never closed.
 - The original of every mail that reaches the classifier is read for its sender
-  signals, through the same cache as rules (`routing_auth_domains`). Once any note
-  matches by `authDomain`, an original that cannot be read holds the mail as
-  `auth_domain_unavailable`; otherwise the classifier then reads empty signals.
+  signals, through the same cache as rules (`routing_auth_domains`). Once any
+  note matches by `authDomain`, an original that cannot be read holds the mail
+  as `auth_domain_unavailable`; otherwise the classifier then reads empty
+  signals.
 - A closing `ignore` is stored in the job as outcome `ignore` with
   `model_note_<reason>`; routing writes `done` with actor `model` and the note
   `sender note <id>` (see [mail state](mail-state.md#routing-closes-mail)).
 - With `allowModelIgnore` off, every `ignore` answer but a spam answer under
-  `allowSpamIgnore` is `leave`, so notes can be tried
-  and the answers compared before the classifier closes anything (the rules page's
-  evaluation step). The policy imported on 2026-12-12 has it on, when it had no effect:
-  turn it off before adding the first note that lists codes, until that evaluation.
-- **Expiry.** A note's optional `expiresAt` (`expires_at` in the MCP tools; a UTC
-  instant in `toISOString` form, [fumi#500](https://github.com/risu729/fumi/issues/500),
-  asked for by the owner on 2026-12-19 at 06:25 UTC with rule expiry) limits it to mail
-  received before that instant, as for a
-  [rule's expiry](routing-dispatch.md#changing-rules-over-mcp): for mail received at or
-  after it, or whose receive time is unknown, the classifier neither reads its text nor
-  offers its `ignore` codes, so it can no longer close mail. It is judged by the mail's
-  own `received_at`, not by when the classifier runs: mail received just before the
-  expiry and classified later (held by the budget or a model error) still reads the
-  note, the same mail always reads the same notes, and a cached answer under the policy
-  stays right. An expired note stays in the policy until a change removes it (a
-  rollback can bring one back): `get_routing_policy` lists `expires_at` and `expired`,
-  and `explain_routing` `expiring_sender_notes` lists the expiring notes of the policy
-  that classified the mail, each with `applied`, while that policy is still the newest
-  (classifications name a policy only by its hash). A new or changed expiry must be
-  later than the change (`rule_expiry_past`, path `sender_notes`); a note may keep the
-  expiry it has, passed or not. Stored as `routing_sender_notes.expires_at`
-  (milliseconds, migration 0061); a note without one keeps the policy's hash. A Worker
-  older than migration 0061 reads an expiring note as one that never expires and drops
-  the expiry from any policy it writes: remove such notes before rolling back past it.
-  The details are the agent's, not confirmed by the owner one by one.
+  `allowSpamIgnore` is `leave`, so notes can be tried and the answers compared
+  before the classifier closes anything (the rules page's evaluation step). The
+  policy imported on 2026-12-12 has it on, when it had no effect: turn it off
+  before adding the first note that lists codes, until that evaluation.
+- **Expiry.** A note's optional `expiresAt` (`expires_at` in the MCP tools; a
+  UTC instant in `toISOString` form,
+  [fumi#500](https://github.com/risu729/fumi/issues/500), asked for by the owner
+  on 2026-12-19 at 06:25 UTC with rule expiry) limits it to mail received before
+  that instant, as for a
+  [rule's expiry](routing-dispatch.md#changing-rules-over-mcp): for mail
+  received at or after it, or whose receive time is unknown, the classifier
+  neither reads its text nor offers its `ignore` codes, so it can no longer
+  close mail. It is judged by the mail's own `received_at`, not by when the
+  classifier runs: mail received just before the expiry and classified later
+  (held by the budget or a model error) still reads the note, the same mail
+  always reads the same notes, and a cached answer under the policy stays right.
+  An expired note stays in the policy until a change removes it (a rollback can
+  bring one back): `get_routing_policy` lists `expires_at` and `expired`, and
+  `explain_routing` `expiring_sender_notes` lists the expiring notes of the
+  policy that classified the mail, each with `applied`, while that policy is
+  still the newest (classifications name a policy only by its hash). A new or
+  changed expiry must be later than the change (`rule_expiry_past`, path
+  `sender_notes`); a note may keep the expiry it has, passed or not. Stored as
+  `routing_sender_notes.expires_at` (milliseconds, migration 0061); a note
+  without one keeps the policy's hash. A Worker older than migration 0061 reads
+  an expiring note as one that never expires and drops the expiry from any
+  policy it writes: remove such notes before rolling back past it. The details
+  are the agent's, not confirmed by the owner one by one.
 
 ## Changing the policy over MCP
 
@@ -213,39 +232,42 @@ scopes as the rule tools (no new gate, per
 | `update_routing_policy` | `mail:routing`, `mail:routing:write` | A new policy with the given fields replaced and the rest kept |
 | `rollback_routing_policy` | `mail:routing`, `mail:routing:write` | A new policy copied from `to_policy_id` |
 
-- A write takes `expected_policy_id`, the newest id the caller read, and inserts the
-  new row as id `expected + 1`. Another writer that came first makes the primary key
-  refuse the insert: `configuration_conflict`, nothing written.
-- The whole new policy is checked with the classifier's validator and the 64 KiB bound
-  before it is written. An input error returns `invalid_arguments` with the input path,
-  never the value; a policy over the bound returns `configuration_too_large`.
-- A write that changes nothing returns `configuration_unchanged`; an unknown rollback
-  target returns `policy_not_found`; with no policy stored at all,
+- A write takes `expected_policy_id`, the newest id the caller read, and inserts
+  the new row as id `expected + 1`. Another writer that came first makes the
+  primary key refuse the insert: `configuration_conflict`, nothing written.
+- The whole new policy is checked with the classifier's validator and the 64 KiB
+  bound before it is written. An input error returns `invalid_arguments` with
+  the input path, never the value; a policy over the bound returns
+  `configuration_too_large`.
+- A write that changes nothing returns `configuration_unchanged`; an unknown
+  rollback target returns `policy_not_found`; with no policy stored at all,
   `configuration_absent`.
-- When the insert fails, the tool reads the row at the id it tried to write: if it is
-  its own (same principal, time, operation and content, so the error came after the
-  commit) it reports success, otherwise `configuration_conflict` or
+- When the insert fails, the tool reads the row at the id it tried to write: if
+  it is its own (same principal, time, operation and content, so the error came
+  after the commit) it reports success, otherwise `configuration_conflict` or
   `configuration_unavailable`.
-- The next classification uses the new policy. Mail being classified while the change
-  lands is held, and a later scheduled dispatch pass (every five minutes, three sources
-  per pass) classifies it under the new policy; after a rollback within 15 minutes, mail
-  held under the restored policy waits out that policy's model retry delay first. A
-  rollback to an earlier policy has that policy's hash again, so
-  classifications made under it are reused.
-- Instructions must be well-formed Unicode (no lone surrogate), because D1 would store
-  a replacement character and the stored policy would hash differently.
-- `link_selection_enabled` can be set to `true` or `false`, which changes the hash; only
-  a rollback returns it to unset.
-- `sender_notes` replaces the whole list (`[]` removes every note); notes are kept by a
-  change that leaves it out, and a rollback copies the target's notes. A note's
-  `expires_at` that is not a real date is `invalid_arguments`, path `sender_notes`.
-- Each write logs `event: "routing_policy_change"` with the operation, principal and
-  the two policy ids; the instructions are never logged.
+- The next classification uses the new policy. Mail being classified while the
+  change lands is held, and a later scheduled dispatch pass (every five minutes,
+  three sources per pass) classifies it under the new policy; after a rollback
+  within 15 minutes, mail held under the restored policy waits out that policy's
+  model retry delay first. A rollback to an earlier policy has that policy's
+  hash again, so classifications made under it are reused.
+- Instructions must be well-formed Unicode (no lone surrogate), because D1 would
+  store a replacement character and the stored policy would hash differently.
+- `link_selection_enabled` can be set to `true` or `false`, which changes the
+  hash; only a rollback returns it to unset.
+- `sender_notes` replaces the whole list (`[]` removes every note); notes are
+  kept by a change that leaves it out, and a rollback copies the target's notes.
+  A note's `expires_at` that is not a real date is `invalid_arguments`, path
+  `sender_notes`.
+- Each write logs `event: "routing_policy_change"` with the operation, principal
+  and the two policy ids; the instructions are never logged.
 
 ## Operator status and the notification gate
 
-Only an authenticated `mail:routing` operator can read classification status. The
-parent HTTP handler enforces origin and JWT authentication before this route:
+Only an authenticated `mail:routing` operator can read classification status.
+The parent HTTP handler enforces origin and JWT authentication before this
+route:
 
 | Method | Path | Behavior |
 | --- | --- | --- |
@@ -256,12 +278,13 @@ was resolved (`source_changed`) and otherwise allows it (`current_source`).
 
 Case and acknowledgement context was removed on 2026-12-12 at 02:33 UTC (risu's
 decision). Migration 0012 had added a `routing_context` table, written through
-`GET`/`PUT /api/admin/routing/context/<mail_id>`, so that an outside case system could
-suppress repeat notifications (`source_already_notified`, `acknowledged_case`). No
-system ever wrote it, and production held 0 rows, so those checks never ran. The
-per-mail state proposal (new, kept, done) takes over the job of recording that nothing
-is left to do. Migration `0040_drop_routing_context.sql` drops the empty table; it was
-applied only after the Worker that no longer reads it was live.
+`GET`/`PUT /api/admin/routing/context/<mail_id>`, so that an outside case system
+could suppress repeat notifications (`source_already_notified`,
+`acknowledged_case`). No system ever wrote it, and production held 0 rows, so
+those checks never ran. The per-mail state proposal (new, kept, done) takes over
+the job of recording that nothing is left to do. Migration
+`0040_drop_routing_context.sql` drops the empty table; it was applied only after
+the Worker that no longer reads it was live.
 
 ## Validation and activation
 

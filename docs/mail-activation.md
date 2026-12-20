@@ -8,16 +8,17 @@ sender addresses, grants and acceptance evidence outside Git.
 ## Prepare and deploy
 
 Apply the catalog migrations and configure the secrets described in the
-[agent mail API](agent-mail.md#authentication-and-sender-policy) before deploying the
-new code. `API_ORIGIN` must be `https://fumi.takuk.me`, with no trailing slash. `/mcp`,
-`/api/mail/*` and `/api/admin/gmail-import/*` must be covered by the owner-only Access
-application; retain the Worker's JWT checks. Keep Workers.dev and preview URLs disabled.
+[agent mail API](agent-mail.md#authentication-and-sender-policy) before
+deploying the new code. `API_ORIGIN` must be `https://fumi.takuk.me`, with no
+trailing slash. `/mcp`, `/api/mail/*` and `/api/admin/gmail-import/*` must be
+covered by the owner-only Access application; retain the Worker's JWT checks.
+Keep Workers.dev and preview URLs disabled.
 
 This hostname is the requested target configuration. Before changing the current
 deployment, reconcile its Worker domain, Access application and protected paths,
 and `API_ORIGIN` together. Verify denied anonymous access and authenticated MCP
-at the new hostname. Editing configuration alone does not move an existing endpoint
-or change secrets, DNS or Access policy.
+at the new hostname. Editing configuration alone does not move an existing
+endpoint or change secrets, DNS or Access policy.
 
 Verify the intended sending domains are enabled and review current quotas.
 Inspect existing Queues, consumers and subscriptions before creating anything;
@@ -34,8 +35,8 @@ mise exec -- cf queues create --queue-name fumi-delivery-events
 ```
 
 Keep the returned IDs private. After the new Worker code is deployed, create the
-consumer only if one is absent. Set `DELIVERY_QUEUE_ID` to the verified main queue
-ID in the operator's environment:
+consumer only if one is absent. Set `DELIVERY_QUEUE_ID` to the verified main
+queue ID in the operator's environment:
 
 ```sh
 mise exec -- cf queues consumers create "$DELIVERY_QUEUE_ID" \
@@ -54,9 +55,9 @@ they are not retained indefinitely.
 
 Create one subscription per enabled sending domain, even when both use the same
 queue. Create a private temporary directory outside the checkout with
-`subscription_dir=$(mktemp -d)`. Prepare `$subscription_dir/delivery-subscription.json`
-with the verified zone ID, exact sending domain and main queue ID replacing the
-uppercase values:
+`subscription_dir=$(mktemp -d)`. Prepare
+`$subscription_dir/delivery-subscription.json` with the verified zone ID, exact
+sending domain and main queue ID replacing the uppercase values:
 
 ```json
 {
@@ -96,8 +97,8 @@ Delete the temporary JSON and its directory after verification.
 
 ## Protected hostname and trigger synchronization
 
-After the Access policy, secrets and code are ready, inspect the domain's DNS and
-current Worker association. The native `worker.domains` configuration can be
+After the Access policy, secrets and code are ready, inspect the domain's DNS
+and current Worker association. The native `worker.domains` configuration can be
 applied with the full trigger command:
 
 ```sh
@@ -109,26 +110,26 @@ mise exec -- cf workers triggers deploy --prebuilt --mode production --worker fu
 This synchronizes all configured trigger categories, including Cron, Workflows,
 queue consumers and domains. A dry run does not prove remote configuration.
 Review the complete desired configuration before using it. When applying only
-the hostname, the targeted API is
-`PUT /accounts/{account}/workers/domains`, with `hostname`, `service: "fumi"`,
-the verified `zone_id`, `enabled: true` and `previews_enabled: false`. The pinned
-cf version does not expose a `workers domains` command. Read back the hostname
-association and verify unauthenticated access is blocked before owner testing.
-An existing Cloudflare One/WARP owner session can authenticate a direct request
-without an explicit token header. That request is not a negative authentication
-test; use a separate genuinely unauthenticated context to check denial.
-Since 2026-11-23 the CI deployment runs the same trigger synchronization after every
-production version ([ADR 0002](adr/0002-continuous-deployment.md)), so these
-declarations are applied on each deploy. The commands above remain for a new
-environment or a maintenance run outside CI.
+the hostname, the targeted API is `PUT /accounts/{account}/workers/domains`,
+with `hostname`, `service: "fumi"`, the verified `zone_id`, `enabled: true` and
+`previews_enabled: false`. The pinned cf version does not expose a
+`workers domains` command. Read back the hostname association and verify
+unauthenticated access is blocked before owner testing. An existing Cloudflare
+One/WARP owner session can authenticate a direct request without an explicit
+token header. That request is not a negative authentication test; use a separate
+genuinely unauthenticated context to check denial. Since 2026-11-23 the CI
+deployment runs the same trigger synchronization after every production version
+([ADR 0002](adr/0002-continuous-deployment.md)), so these declarations are
+applied on each deploy. The commands above remain for a new environment or a
+maintenance run outside CI.
 
 ## Owner login and acceptance
 
-First reuse an existing owner Access session, including an accepted WARP session,
-and verify the authenticated profile. A new login is unnecessary when that works.
-Otherwise, the pinned cf CLI manages its cloudflared helper; a separate executable
-on PATH is not required. Use the existing Access user policy and complete the
-browser login as the owner. Quiet login suppresses JWT output:
+First reuse an existing owner Access session, including an accepted WARP
+session, and verify the authenticated profile. A new login is unnecessary when
+that works. Otherwise, the pinned cf CLI manages its cloudflared helper; a
+separate executable on PATH is not required. Use the existing Access user policy
+and complete the browser login as the owner. Quiet login suppresses JWT output:
 
 ```sh
 mise exec -- cf access login --quiet https://fumi.takuk.me
@@ -138,11 +139,12 @@ mise exec -- cf access curl https://fumi.takuk.me/mcp -- \
   --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fumi-owner-check","version":"1"}}}'
 ```
 
-`access curl` injects the application token. Do not print or copy it into logs or
-create a service token for this interactive test. An allowed Access identity
+`access curl` injects the application token. Do not print or copy it into logs
+or create a service token for this interactive test. An allowed Access identity
 still needs its server-side `MAIL_GRANTS` entry. Verify MCP initialization and
-scoped tools, authenticated downloads, one authorized send and its received copy,
-then provider-event projection. Signed MCP notifications are deferred; see the
+scoped tools, authenticated downloads, one authorized send and its received
+copy, then provider-event projection. Signed MCP notifications are deferred; see
+the
 [roadmap](roadmap.md).
 
 Email Sending events exclude Email Routing forwards, routing replies and

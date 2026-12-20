@@ -1,11 +1,11 @@
 # Agent mail API
 
 Status: authenticated production MCP reads, sends, replies, Gmail receipt and
-provider delivery-event projection were verified on 2026-11-11. Private acceptance
-evidence is retained outside this repository. Real signed MCP webhook acceptance
-remains deferred. Historical Gmail import is implemented with synthetic tests;
-OAuth setup, import activation and real-mail migration remain separate steps.
-No UI is required.
+provider delivery-event projection were verified on 2026-11-11. Private
+acceptance evidence is retained outside this repository. Real signed MCP webhook
+acceptance remains deferred. Historical Gmail import is implemented with
+synthetic tests; OAuth setup, import activation and real-mail migration remain
+separate steps. No UI is required.
 
 ## Authentication and sender policy
 
@@ -23,11 +23,11 @@ Two paths are exceptions, and Access bypasses exactly these:
   [ADR 0009](adr/0009-attachment-upload-target.md)): a single-use token from
   `create_attachment_upload` is its only credential.
 - `POST /api/sms/ingest` ([SMS](sms.md),
-  [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): the HMAC signature from the
-  owner's phone is its only credential.
+  [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): the HMAC signature from
+  the owner's phone is its only credential.
 
-The Worker answers these two paths without the Access assertion and nothing else;
-every other path still verifies it.
+The Worker answers these two paths without the Access assertion and nothing
+else; every other path still verifies it.
 
 Server secrets:
 
@@ -42,32 +42,34 @@ Server secrets:
 | `GMAIL_IMPORT_ACCESS_TOKEN` | Optional manually provisioned Gmail read-only access token |
 | `WEB_PUSH_VAPID` | Optional VAPID key pair for the web client's [notifications](web-client.md#notifications) |
 
-Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An unlisted
-principal has no access. Grants contain `scopes`, `fromAddresses` and optional
-`fromDomains`; every field is validated. The scopes are `mail:read`, `mail:draft`,
-`mail:send`, `mail:events`, `mail:import`, `mail:routing`, `mail:routing:write`,
-`mail:state` ([mail state](mail-state.md#changing-it)) and `sms:read`. `mail:import`
-grants only server-configured historical import operations; it does not authorize a
-caller to select credentials or import scope. See
-[historical Gmail import](gmail-import.md). `mail:routing` is the operator scope for the
-`/api/admin/routing/*` routes, including activation, and the routing rule read tools
-below; it grants no mail read or send. Without it, `mail:read` still shows the
-[outcome of each live mail](web-client.md#outcome) in the web client's list: whether it
-was notified, the deciding rule's label or ID or the classifier's reason code, the
-category and the owner plugin's ID, but no rule's expression and no policy text (owner,
-2026-12-09 16:44 UTC). The MCP `read_email`, `batch_read_email` and `read_email_thread`
-tools return the same outcome as `routing_outcome` to any `mail:read` principal, service
-principals included (2026-12-11, with the owner's ask that the MCP read show what the
-mail page shows). The live rule change tools need `mail:routing:write` in addition to
-`mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants only the
-[SMS](sms.md) tools and the last SMS time in `get_profile`; no mail scope grants SMS,
-and `sms:read` grants no mail. `mail:state` adds `set_mail_state` to `mail:read`
-([mail state](mail-state.md)); setting an SMS's state also needs `sms:read`. Deploy a
-release that knows a new scope before adding it to `MAIL_GRANTS`: the whole secret is
-validated at once, so a scope the running code does not know makes every principal's
-grant fail. A domain grant permits any local part at that exact domain, without
-permitting its subdomains or unrelated addresses. The provider must also have verified
-the sending domain.
+Principal IDs are `user:<verified sub>` or `service:<verified common_name>`. An
+unlisted principal has no access. Grants contain `scopes`, `fromAddresses` and
+optional `fromDomains`; every field is validated. The scopes are `mail:read`,
+`mail:draft`, `mail:send`, `mail:events`, `mail:import`, `mail:routing`,
+`mail:routing:write`, `mail:state` ([mail state](mail-state.md#changing-it)) and
+`sms:read`. `mail:import` grants only server-configured historical import
+operations; it does not authorize a caller to select credentials or import
+scope. See [historical Gmail import](gmail-import.md). `mail:routing` is the
+operator scope for the `/api/admin/routing/*` routes, including activation, and
+the routing rule read tools below; it grants no mail read or send. Without it,
+`mail:read` still shows the [outcome of each live mail](web-client.md#outcome)
+in the web client's list: whether it was notified, the deciding rule's label or
+ID or the classifier's reason code, the category and the owner plugin's ID, but
+no rule's expression and no policy text (owner, 2026-12-09 16:44 UTC). The MCP
+`read_email`, `batch_read_email` and `read_email_thread` tools return the same
+outcome as `routing_outcome` to any `mail:read` principal, service principals
+included (2026-12-11, with the owner's ask that the MCP read show what the mail
+page shows). The live rule change tools need `mail:routing:write` in addition to
+`mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants
+only the [SMS](sms.md) tools and the last SMS time in `get_profile`; no mail
+scope grants SMS, and `sms:read` grants no mail. `mail:state` adds
+`set_mail_state` to `mail:read` ([mail state](mail-state.md)); setting an SMS's
+state also needs `sms:read`. Deploy a release that knows a new scope before
+adding it to `MAIL_GRANTS`: the whole secret is validated at once, so a scope
+the running code does not know makes every principal's grant fail. A domain
+grant permits any local part at that exact domain, without permitting its
+subdomains or unrelated addresses. The provider must also have verified the
+sending domain.
 
 This is a single-owner inbound archive: `mail:read` permits all inbound records.
 Drafts, staged attachments, outgoing records and outbound notifications remain
@@ -75,22 +77,23 @@ principal-owned. Scope checks run on the server even if a caller bypasses tool
 discovery. Missing or malformed grants fail closed. Requests and downloads are
 uncacheable; HTML is downloaded as opaque content and never rendered. Both hold
 for `/mcp` and `/api/mail/*`; the [web client](web-client.md) has its own pages,
-caches its own script and style files, and renders a mail's HTML after cleaning it,
-in a frame that runs no scripts, with its remote images fetched by the Worker and
-cached on the device for a day ([mail HTML](web-client.md#mail-html)). A
-`/api/mail/*` download the caller cannot read, such as a missing message, a
-`sent_` record of another principal or any message without `mail:read`, answers
-HTTP 404 with `{"error":{"code":"mail_unavailable"}}`.
+caches its own script and style files, and renders a mail's HTML after cleaning
+it, in a frame that runs no scripts, with its remote images fetched by the
+Worker and cached on the device for a day
+([mail HTML](web-client.md#mail-html)). A `/api/mail/*` download the caller
+cannot read, such as a missing message, a `sent_` record of another principal or
+any message without `mail:read`, answers HTTP 404 with
+`{"error":{"code":"mail_unavailable"}}`.
 
 For replies, omitting `from_address` selects the original SMTP envelope
 recipient recorded by Fumi. Header `To` cannot choose this default. Explicit
 `from_address` overrides it within the caller's configured sender policy.
 Imported Gmail has no trusted SMTP envelope and requires an explicit permitted
-sender when replying. So does mail [Gmail forwarded to fumi](gmail-relay.md), whose
-envelope recipient is fumi's forwarding address; its provenance shows
-`via: gmail_forwarding`. Header To/From never supplies it. New messages require an
-explicit sender. Recipients are always explicit;
-replying never infers reply-all or adds an archive CC/BCC.
+sender when replying. So does mail [Gmail forwarded to fumi](gmail-relay.md),
+whose envelope recipient is fumi's forwarding address; its provenance shows
+`via: gmail_forwarding`. Header To/From never supplies it. New messages require
+an explicit sender. Recipients are always explicit; replying never infers
+reply-all or adds an archive CC/BCC.
 
 ## Tools and bounded results
 
@@ -117,71 +120,76 @@ replying never infers reply-all or adds an archive CC/BCC.
 | `set_mail_state` | `mail:read` and `mail:state` (an `sms_` ID also `sms:read`): set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |
 
 Schemas are generated from Valibot through Standard Schema and Standard JSON
-Schema. Results include structured data and machine-readable error codes.
-Mail, headers, attachment filenames and HTML are untrusted data. Tool annotations
-are client hints, not authorization.
+Schema. Results include structured data and machine-readable error codes. Mail,
+headers, attachment filenames and HTML are untrusted data. Tool annotations are
+client hints, not authorization.
 
 Metadata search supports AND combinations of `from:`, `to:`, `subject:`,
-`after:YYYY-MM-DD` (inclusive), `before:YYYY-MM-DD` (exclusive), `has:attachment` and,
-in `search_emails` and `search_email_ids` only, `in:inbox` and `in:sent` (see
-[searching sent mail](#searching-sent-mail)), plus `is:new`, `is:kept`, `is:todo`,
-`is:done`, `is:spam`, `-is:spam`, `outcome:`, `-outcome:` and `rfc822msgid:`
-([mail state](mail-state.md#searching-by-state)). Quote values containing spaces.
-`from:`, `to:` and `subject:` match literal substrings of any length within the query
-limit, through SQLite `instr()` rather than `LIKE`, whose patterns D1 caps at 50 bytes;
-`%`, `_` and `\` have no special meaning. They ignore ASCII letter case. Other
-characters, such as full-width `ＰＤＦ` or `Ä`, match stored text as written in the
-filter or in lowercase: `subject:Änderung` matches `Änderung` and `änderung`, but
-`subject:änderung` does not match `Änderung`. A query has at most 1,000 characters and
-33 operators, counting repeated ones; a longer query or more operators fail with
-`query_too_long`, and `get_profile` reports the operator cap as `limits.search_filters`.
-The cap keeps every search, including the `filters` of `search_mail_content` and
-`search_mail_semantic`, within D1's 100 bound parameters per statement: a `from:`, `to:`
-or `subject:` value with uppercase non-ASCII binds two values (in the archive and the
-sent statement alike), `rfc822msgid:` two (the value with and without angle brackets),
-and `in:`, `is:`, `outcome:` and `-outcome:` none, and `search_mail_semantic` binds up
-to 33 of its own (item key, policy, ten approved sources, archive source and two per
-label). Operators join as a balanced `AND` tree, so 33 of them nest six levels deep
-instead of 33 and stay within D1's expression depth limit of 100. It searches extracted
-metadata, not full bodies or attachments. Without a source filter it includes live and
-imported archive sources and the caller's own sent mail. `archive_source` can be `all`,
-`gmail`, `email_routing` or `mailbox_export`; giving it searches only those archive
-sources. A `mailbox_export` original ([Outlook PST import](outlook-pst-import.md)) has
-no labels, so `label_ids` and `in:inbox` never select it (`in:sent` does in a sent
-folder, below); its `provenance` carries the mailbox `folder` (the PST's own, possibly
-localized names), `item_kind`, `headers` (`synthesized` when the converter built them
-from item properties) and `mime_rebuilt: true`. Its thread read follows header links
-among the PST originals of the same mailbox (every export of one mailbox shares its
-namespace). Up to ten `label_ids` combine with AND: imported messages retain provider
-label IDs; live ingress has `INBOX` and a `sent_` record `SENT`. Gmail SENT messages
-imported through the Gmail API carry `SENT`; `in:sent` finds them together with
-fumi-sent mail; `SENT` in `label_ids` still means the Gmail API label only. For
-compatibility, `SENT` in `label_ids` without `archive_source` still lists every outgoing
-operation of the caller over MCP and accepts only an empty query. Continuation tokens
-bind query, source, labels and `expand_copies`; changing filters requires a new search.
-Other Gmail query syntax is rejected. Pending/blocked extraction remains visible. Gmail
-threads use retained account and thread IDs, with a Fumi message anchor as public thread
-ID. Live thread links are direct untrusted header hints. Neither claims a complete
-conversation model.
+`after:YYYY-MM-DD` (inclusive), `before:YYYY-MM-DD` (exclusive),
+`has:attachment` and, in `search_emails` and `search_email_ids` only, `in:inbox`
+and `in:sent` (see [searching sent mail](#searching-sent-mail)), plus `is:new`,
+`is:kept`, `is:todo`, `is:done`, `is:spam`, `-is:spam`, `outcome:`, `-outcome:`
+and `rfc822msgid:` ([mail state](mail-state.md#searching-by-state)). Quote
+values containing spaces. `from:`, `to:` and `subject:` match literal substrings
+of any length within the query limit, through SQLite `instr()` rather than
+`LIKE`, whose patterns D1 caps at 50 bytes; `%`, `_` and `\` have no special
+meaning. They ignore ASCII letter case. Other characters, such as full-width
+`ＰＤＦ` or `Ä`, match stored text as written in the filter or in lowercase:
+`subject:Änderung` matches `Änderung` and `änderung`, but `subject:änderung`
+does not match `Änderung`. A query has at most 1,000 characters and 33
+operators, counting repeated ones; a longer query or more operators fail with
+`query_too_long`, and `get_profile` reports the operator cap as
+`limits.search_filters`. The cap keeps every search, including the `filters` of
+`search_mail_content` and `search_mail_semantic`, within D1's 100 bound
+parameters per statement: a `from:`, `to:` or `subject:` value with uppercase
+non-ASCII binds two values (in the archive and the sent statement alike),
+`rfc822msgid:` two (the value with and without angle brackets), and `in:`,
+`is:`, `outcome:` and `-outcome:` none, and `search_mail_semantic` binds up to
+33 of its own (item key, policy, ten approved sources, archive source and two
+per label). Operators join as a balanced `AND` tree, so 33 of them nest six
+levels deep instead of 33 and stay within D1's expression depth limit of 100. It
+searches extracted metadata, not full bodies or attachments. Without a source
+filter it includes live and imported archive sources and the caller's own sent
+mail. `archive_source` can be `all`, `gmail`, `email_routing` or
+`mailbox_export`; giving it searches only those archive sources. A
+`mailbox_export` original ([Outlook PST import](outlook-pst-import.md)) has no
+labels, so `label_ids` and `in:inbox` never select it (`in:sent` does in a sent
+folder, below); its `provenance` carries the mailbox `folder` (the PST's own,
+possibly localized names), `item_kind`, `headers` (`synthesized` when the
+converter built them from item properties) and `mime_rebuilt: true`. Its thread
+read follows header links among the PST originals of the same mailbox (every
+export of one mailbox shares its namespace). Up to ten `label_ids` combine with
+AND: imported messages retain provider label IDs; live ingress has `INBOX` and a
+`sent_` record `SENT`. Gmail SENT messages imported through the Gmail API carry
+`SENT`; `in:sent` finds them together with fumi-sent mail; `SENT` in `label_ids`
+still means the Gmail API label only. For compatibility, `SENT` in `label_ids`
+without `archive_source` still lists every outgoing operation of the caller over
+MCP and accepts only an empty query. Continuation tokens bind query, source,
+labels and `expand_copies`; changing filters requires a new search. Other Gmail
+query syntax is rejected. Pending/blocked extraction remains visible. Gmail
+threads use retained account and thread IDs, with a Fumi message anchor as
+public thread ID. Live thread links are direct untrusted header hints. Neither
+claims a complete conversation model.
 
-`search_mail_content` is a separate lexical baseline over bounded plain-text bodies and
-supported UTF-8 text attachments. It returns citations and explicit
-indexing/representation coverage. See [content search](content-search.md) for limits,
-phrase syntax and activation. Metadata search semantics are unchanged. It also searches
-the plain-text bodies of the caller's own fumi-sent mail, and its `filters` accept
-`in:sent` and `in:inbox` ([sent mail body search](sent-body-search.md)).
+`search_mail_content` is a separate lexical baseline over bounded plain-text
+bodies and supported UTF-8 text attachments. It returns citations and explicit
+indexing/representation coverage. See [content search](content-search.md) for
+limits, phrase syntax and activation. Metadata search semantics are unchanged.
+It also searches the plain-text bodies of the caller's own fumi-sent mail, and
+its `filters` accept `in:sent` and `in:inbox`
+([sent mail body search](sent-body-search.md)).
 
 ## Searching sent mail
 
-Owner request (2026-11-23, before 00:14 UTC): make sent mail searchable over MCP too.
-Part 1, metadata search, is implemented with synthetic tests; part 2, body search, is
-described in [sent mail body search](sent-body-search.md). On 2026-11-23 the owner
-approved part 1 as designed, including sent mail in the default search; `in:inbox`
-narrows to received mail. The legacy `label_ids:["SENT"]` listing stays for now, to be
-revisited separately.
+Owner request (2026-11-23, before 00:14 UTC): make sent mail searchable over MCP
+too. Part 1, metadata search, is implemented with synthetic tests; part 2, body
+search, is described in [sent mail body search](sent-body-search.md). On
+2026-11-23 the owner approved part 1 as designed, including sent mail in the
+default search; `in:inbox` narrows to received mail. The legacy
+`label_ids:["SENT"]` listing stays for now, to be revisited separately.
 
-`search_emails` and `search_email_ids` return mail the caller sent through fumi as
-`sent_` IDs beside archived `mail_` IDs, newest first, in one page:
+`search_emails` and `search_email_ids` return mail the caller sent through fumi
+as `sent_` IDs beside archived `mail_` IDs, newest first, in one page:
 
 ```json
 {
@@ -202,158 +210,171 @@ revisited separately.
 }
 ```
 
-This is the `minimal` shape `read_email` returns for a `sent_` ID, plus `metadata`
-from D1. `group_id` and `copies` appear only when copies are collapsed, as for
-`mail_` results: a sent record is never grouped with archived copies. Bcc recipients
-are neither returned nor searched; `read_email` on the `sent_` ID shows them to their
-owner. Coverage adds `sent_operations`: `{ searched, principal: "this_principal_only",
-states, metadata_unavailable }`, or `{ searched: false }` when the filters exclude
-sent mail.
+This is the `minimal` shape `read_email` returns for a `sent_` ID, plus
+`metadata` from D1. `group_id` and `copies` appear only when copies are
+collapsed, as for `mail_` results: a sent record is never grouped with archived
+copies. Bcc recipients are neither returned nor searched; `read_email` on the
+`sent_` ID shows them to their owner. Coverage adds `sent_operations`:
+`{ searched, principal: "this_principal_only", states, metadata_unavailable }`,
+or `{ searched: false }` when the filters exclude sent mail.
 
-- **Mailboxes.** `in:sent` selects `sent_` records, imported Gmail mail labeled `SENT`,
-  Takeout mail whose labels include the whole label `Sent`, and
-  PST items whose top-level folder is `Sent Items` (or `送信済みアイテム`). The owner
-  chose the Takeout and PST part on 2026-12-11 at 15:32 UTC, for the web client's sent
-  list and MCP alike; production then held 2,808 Takeout `Sent` and 33 PST `Sent Items`
-  messages. `in:inbox` selects live ingress and Gmail mail labeled `INBOX`. Values
-  ignore case; other values fail with `unsupported_query`. Without `in:` both are
-  searched, as Gmail's search box searches All Mail, Sent included. Imported Gmail SENT
-  already appeared in the default search, so leaving fumi-sent mail out by default would
-  split one person's sent mail by the path it took. Giving `archive_source` excludes
-  sent records, so `archive_source: "all"` keeps returning archived `mail_` IDs only, as
-  before this change; callers that pass search results to `forward_emails`,
-  `copy_attachment`, `read_attachment` or a reply, which take `mail_` IDs, can use it.
-- **Authorization.** `mail:read` is required, as for `read_email` on a `sent_` ID. Sent
-  records are principal-owned: the query filters on the caller's principal ID, so
-  another principal's sends never appear or match. Archived mail keeps its
-  single-owner scope.
-- **States.** Searched: `accepted` (whatever its recipients' delivered, bounced or
-  failed events say) and `unknown`, including a surviving `submitting` claim, which
-  reads as `unknown` everywhere. An uncertain submission may have reached the provider,
-  and fumi never treats it as not sent. Not searched: `prepared` (never submitted),
-  `rejected` (refused by the provider) and drafts, which are not operations. The
-  compatibility listing above still shows every state.
-- **Operators.** `from:` matches the sender address, `to:` To and Cc addresses (the
-  caller addressed both; archived mail matches only the To header), `subject:` the
-  composed subject (with `Re:` or `Fwd:`), `after:` and `before:` the operation's
-  `created_at` (when the send was requested, in UTC), and `has:attachment` any attached
-  file, including a forward's original attachments. Text matching follows the rules
-  above. Sent records have no display names.
+- **Mailboxes.** `in:sent` selects `sent_` records, imported Gmail mail labeled
+  `SENT`, Takeout mail whose labels include the whole label `Sent`, and PST
+  items whose top-level folder is `Sent Items` (or `送信済みアイテム`). The
+  owner chose the Takeout and PST part on 2026-12-11 at 15:32 UTC, for the web
+  client's sent list and MCP alike; production then held 2,808 Takeout `Sent`
+  and 33 PST `Sent Items` messages. `in:inbox` selects live ingress and Gmail
+  mail labeled `INBOX`. Values ignore case; other values fail with
+  `unsupported_query`. Without `in:` both are searched, as Gmail's search box
+  searches All Mail, Sent included. Imported Gmail SENT already appeared in the
+  default search, so leaving fumi-sent mail out by default would split one
+  person's sent mail by the path it took. Giving `archive_source` excludes sent
+  records, so `archive_source: "all"` keeps returning archived `mail_` IDs only,
+  as before this change; callers that pass search results to `forward_emails`,
+  `copy_attachment`, `read_attachment` or a reply, which take `mail_` IDs, can
+  use it.
+- **Authorization.** `mail:read` is required, as for `read_email` on a `sent_`
+  ID. Sent records are principal-owned: the query filters on the caller's
+  principal ID, so another principal's sends never appear or match. Archived
+  mail keeps its single-owner scope.
+- **States.** Searched: `accepted` (whatever its recipients' delivered, bounced
+  or failed events say) and `unknown`, including a surviving `submitting` claim,
+  which reads as `unknown` everywhere. An uncertain submission may have reached
+  the provider, and fumi never treats it as not sent. Not searched: `prepared`
+  (never submitted), `rejected` (refused by the provider) and drafts, which are
+  not operations. The compatibility listing above still shows every state.
+- **Operators.** `from:` matches the sender address, `to:` To and Cc addresses
+  (the caller addressed both; archived mail matches only the To header),
+  `subject:` the composed subject (with `Re:` or `Fwd:`), `after:` and `before:`
+  the operation's `created_at` (when the send was requested, in UTC), and
+  `has:attachment` any attached file, including a forward's original
+  attachments. Text matching follows the rules above. Sent records have no
+  display names.
 - **Pagination.** One token covers both sources. Each page takes at most
-  `max_results + 1` results from each source after the token's position (archived mail
-  with a bounded walk, see [page cost](copy-grouping.md#page-cost)) and merges them by
-  time, then public ID, both descending; archived mail is ordered by `received_at` and
-  sent mail by `created_at` as an ISO string, so the order is total and a row is never
-  returned twice. The token fixes the archive and copy group rowids and the rowid of the
-  caller's latest sent operation, so mail that arrives during a traversal is not part of
-  it. That rowid counts every principal's operations up to the caller's latest send, as
-  the `label_ids: ["SENT"]` listing cursor does, so it moves only when the caller sends.
-  Tokens issued before sent mail joined the search fail with `invalid_page_token`; start
-  a new search.
-- **Limits.** The sent statement binds the principal, a snapshot, four cursor values,
-  the limit and at most two values per operator, so the 33-operator cap above holds.
+  `max_results + 1` results from each source after the token's position
+  (archived mail with a bounded walk, see
+  [page cost](copy-grouping.md#page-cost)) and merges them by time, then public
+  ID, both descending; archived mail is ordered by `received_at` and sent mail
+  by `created_at` as an ISO string, so the order is total and a row is never
+  returned twice. The token fixes the archive and copy group rowids and the
+  rowid of the caller's latest sent operation, so mail that arrives during a
+  traversal is not part of it. That rowid counts every principal's operations up
+  to the caller's latest send, as the `label_ids: ["SENT"]` listing cursor does,
+  so it moves only when the caller sends. Tokens issued before sent mail joined
+  the search fail with `invalid_page_token`; start a new search.
+- **Limits.** The sent statement binds the principal, a snapshot, four cursor
+  values, the limit and at most two values per operator, so the 33-operator cap
+  above holds.
 
 Migration `0021` adds nullable `subject` and `attachment_count` columns to
-`outbound_operations`, an index for one principal's sends by time, and a partial index
-of unprojected rows. The subject and attachment count were only in each operation's R2
-`input.json`; recipients and the sender were already in D1. The Worker writes both
-columns with each new operation. Rows stored before the migration, or by the running
-Worker while the deploy job applies it, stay `NULL` until the scheduled
-`sent_search_projection` step copies them from their SHA-256-verified `input.json`, at
-most 20 rows per five-minute run. An input that is missing or fails its digest gets
-`attachment_count` -1 and is not read again. Until then such a row is still found
-without `subject:` and `has:attachment`, which it never matches, and
-`metadata_unavailable` counts the caller's searchable rows in this state.
+`outbound_operations`, an index for one principal's sends by time, and a partial
+index of unprojected rows. The subject and attachment count were only in each
+operation's R2 `input.json`; recipients and the sender were already in D1. The
+Worker writes both columns with each new operation. Rows stored before the
+migration, or by the running Worker while the deploy job applies it, stay `NULL`
+until the scheduled `sent_search_projection` step copies them from their
+SHA-256-verified `input.json`, at most 20 rows per five-minute run. An input
+that is missing or fails its digest gets `attachment_count` -1 and is not read
+again. Until then such a row is still found without `subject:` and
+`has:attachment`, which it never matches, and `metadata_unavailable` counts the
+caller's searchable rows in this state.
 
 Known gaps:
 
-- Mail imported from Google Takeout has no label IDs (Takeout holds localized label
-  names, [ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)), so `in:inbox`
-  and `label_ids` do not find its messages; `in:sent` finds those labeled `Sent` (see
-  Mailboxes above).
-- A fumi send that also reached ingress, such as one to an owner address, appears both
-  as its `sent_` record and as the archived `mail_` copy.
+- Mail imported from Google Takeout has no label IDs (Takeout holds localized
+  label names, [ADR 0004](adr/0004-gmail-takeout-import-and-copy-grouping.md)),
+  so `in:inbox` and `label_ids` do not find its messages; `in:sent` finds those
+  labeled `Sent` (see Mailboxes above).
+- A fumi send that also reached ingress, such as one to an owner address,
+  appears both as its `sent_` record and as the archived `mail_` copy.
 - `read_email_thread` does not accept `sent_` IDs.
 
-Part 2, searching the bodies of sent mail, was approved by the owner on 2026-11-24 and
-is implemented and verified in production on 2026-11-24: `search_mail_content` also
-searches the caller's own sent plain-text bodies and accepts `in:sent` and `in:inbox`;
-see [sent mail body search](sent-body-search.md). `search_mail_semantic` covers archived
-mail only.
+Part 2, searching the bodies of sent mail, was approved by the owner on
+2026-11-24 and is implemented and verified in production on 2026-11-24:
+`search_mail_content` also searches the caller's own sent plain-text bodies and
+accepts `in:sent` and `in:inbox`; see
+[sent mail body search](sent-body-search.md). `search_mail_semantic` covers
+archived mail only.
 
-Search pages contain at most 50 records; batches contain at most ten messages; thread
-reads contain at most 20. Bodies of `mail_` and `sent_` messages inline at most 16,000
-UTF-16 code units per representation, one fewer when the cut would split a surrogate
-pair, with authenticated full-content links when truncated. Attachments use descriptors
-rather than embedding arbitrary bytes in model context. A body text part too large for
-the body is listed among them with `body_text_part: true` and its declared `charset`
+Search pages contain at most 50 records; batches contain at most ten messages;
+thread reads contain at most 20. Bodies of `mail_` and `sent_` messages inline
+at most 16,000 UTF-16 code units per representation, one fewer when the cut
+would split a surrogate pair, with authenticated full-content links when
+truncated. Attachments use descriptors rather than embedding arbitrary bytes in
+model context. A body text part too large for the body is listed among them with
+`body_text_part: true` and its declared `charset`
 ([large text parts](mime-extraction.md#large-text-parts)); its bytes are in that
 charset, which is not necessarily UTF-8.
 
 A message's `metadata` holds its extraction's selected headers, with
-`metadata_source: "mime"`. A message without extraction metadata, such as one whose
-extraction is pending, blocked or failed, returns the header fields of its current
-original's complete `identity-v2` row instead, with `metadata_source: "headers"`:
-`subject` (encoded words decoded; collapsed whitespace, cut at 4,096 characters before
-decoding), `from: {address}`, `to: [{address}]` (lowercased, unique and sorted, at most
-100), `date` and `messageId` (without angle brackets). Without either, both are `null`
-([ADR 0007](adr/0007-notify-failed-mime-processing.md)). Thread links still follow
-extraction headers only. The `minimal` format omits both fields.
+`metadata_source: "mime"`. A message without extraction metadata, such as one
+whose extraction is pending, blocked or failed, returns the header fields of its
+current original's complete `identity-v2` row instead, with
+`metadata_source: "headers"`: `subject` (encoded words decoded; collapsed
+whitespace, cut at 4,096 characters before decoding), `from: {address}`,
+`to: [{address}]` (lowercased, unique and sorted, at most 100), `date` and
+`messageId` (without angle brackets). Without either, both are `null`
+([ADR 0007](adr/0007-notify-failed-mime-processing.md)). Thread links still
+follow extraction headers only. The `minimal` format omits both fields.
 
-Inline bodies, `read_attachment_supported`, `read_attachment` and the body, text,
-attachment and conversion downloads use only a current extraction: status `complete`,
-original `present` in the catalog, and the extraction's original SHA-256 equal to the
-catalog's, the definition `get_mail_health` counts as current. When a completed
-extraction is later blocked (such as `source_changed` on a retry), or its original goes
-missing or changes, inline content is `null`, `read_attachment_supported` is `false`,
-`read_attachment` fails with `extraction_incomplete`, and the downloads fail with
-`content_unavailable` (HTTP 404 `mail_unavailable`), even though the old derived objects
-remain in R2. `/raw` still serves the archived original while R2 holds it.
+Inline bodies, `read_attachment_supported`, `read_attachment` and the body,
+text, attachment and conversion downloads use only a current extraction: status
+`complete`, original `present` in the catalog, and the extraction's original
+SHA-256 equal to the catalog's, the definition `get_mail_health` counts as
+current. When a completed extraction is later blocked (such as `source_changed`
+on a retry), or its original goes missing or changes, inline content is `null`,
+`read_attachment_supported` is `false`, `read_attachment` fails with
+`extraction_incomplete`, and the downloads fail with `content_unavailable` (HTTP
+404 `mail_unavailable`), even though the old derived objects remain in R2.
+`/raw` still serves the archived original while R2 holds it.
 `search_mail_content` returns no match from such a message
-([content search](content-search.md)), and `search_mail_semantic` cites none of its
-parts ([managed retrieval](managed-mail-search.md)). `copy_attachment` fails with
-`attachment_not_found`, and replies and forwards follow
-[reply quoting and forwarding](#reply-quoting-and-forwarding). A message ID whose
-external ID matches more than one catalog source fails with `message_conflict` instead
-of choosing one.
+([content search](content-search.md)), and `search_mail_semantic` cites none of
+its parts ([managed retrieval](managed-mail-search.md)). `copy_attachment` fails
+with `attachment_not_found`, and replies and forwards follow
+[reply quoting and forwarding](#reply-quoting-and-forwarding). A message ID
+whose external ID matches more than one catalog source fails with
+`message_conflict` instead of choosing one.
 
 ### Thread reads
 
-`read_email_thread` finds its messages by key, so its D1 cost does not grow with the
-archive. A live thread is the anchor plus every live original whose `mime-v1`
-extraction metadata has `messageId` equal to the anchor's `messageId` or `inReplyTo`,
-or `inReplyTo` equal to the anchor's `messageId`. These links come from the stored
-extraction even when it is no longer current; such messages are listed with `null`
-content. Metadata that is not valid JSON matches no link. A Gmail thread is the anchor
-plus the originals of the same account and Gmail thread ID. The lookups use
+`read_email_thread` finds its messages by key, so its D1 cost does not grow with
+the archive. A live thread is the anchor plus every live original whose
+`mime-v1` extraction metadata has `messageId` equal to the anchor's `messageId`
+or `inReplyTo`, or `inReplyTo` equal to the anchor's `messageId`. These links
+come from the stored extraction even when it is no longer current; such messages
+are listed with `null` content. Metadata that is not valid JSON matches no link.
+A Gmail thread is the anchor plus the originals of the same account and Gmail
+thread ID. The lookups use
 [`0020_thread_lookup.sql`](../migrations/0020_thread_lookup.sql): an index on
 `archive_sources.external_id`, which every `mail_` ID read uses, and expression
-indexes on the two metadata fields. The query must repeat the indexed expressions
-exactly.
+indexes on the two metadata fields. The query must repeat the indexed
+expressions exactly.
 
-Evidence, 2026-11-23 00:59 UTC, synthetic local D1 with 2,004 sources: a two-message
-live thread read 8,045 rows before these indexes and 44 after; a two-message Gmail
-thread read 8,074 and 73. Before, each message read scanned every source for its
-external ID and the thread query scanned every source of its kind.
+Evidence, 2026-11-23 00:59 UTC, synthetic local D1 with 2,004 sources: a
+two-message live thread read 8,045 rows before these indexes and 44 after; a
+two-message Gmail thread read 8,074 and 73. Before, each message read scanned
+every source for its external ID and the thread query scanned every source of
+its kind.
 
 ### Conversation
 
-The owner asked on 2026-12-11 at 15:33 UTC that MCP reads also return a mail's replies
-and related mail. `read_email` in `full` and `metadata` carries `conversation`: the web
-client's [conversation](web-client.md#conversation) of the `mail_` or `sent_` message
-without the message itself, oldest first, as
-`{ messages: [{ id, at, from, to, subject }], truncated }`: mail linked by In-Reply-To
-and References Message-IDs, fumi-sent mail, and mail of the same Gmail thread (by its
-thread ID), with copies collapsed to one. `at` is when a mail was received or a send was
-sent. `from` is a mail's sender address, `to` a send's first To address (in address
-order); the other is null. `from` and `subject` are the senders' untrusted text. Sends
-are this principal's only. `truncated` says only part may be listed (the limits of the
-web client's walk, or a member that could not be read). It is null when the message has
-no conversation to read (such as a send that was never sent) or the read failed (logged
-as `mcp_conversation_failed`); the message itself is returned either way.
-`batch_read_email`, `minimal` and `raw` carry none, and `read_email_thread` keeps its
-own rules above. Links are the senders' header claims: they never prove that mails
-belong together or grant access.
+The owner asked on 2026-12-11 at 15:33 UTC that MCP reads also return a mail's
+replies and related mail. `read_email` in `full` and `metadata` carries
+`conversation`: the web client's [conversation](web-client.md#conversation) of
+the `mail_` or `sent_` message without the message itself, oldest first, as
+`{ messages: [{ id, at, from, to, subject }], truncated }`: mail linked by
+In-Reply-To and References Message-IDs, fumi-sent mail, and mail of the same
+Gmail thread (by its thread ID), with copies collapsed to one. `at` is when a
+mail was received or a send was sent. `from` is a mail's sender address, `to` a
+send's first To address (in address order); the other is null. `from` and
+`subject` are the senders' untrusted text. Sends are this principal's only.
+`truncated` says only part may be listed (the limits of the web client's walk,
+or a member that could not be read). It is null when the message has no
+conversation to read (such as a send that was never sent) or the read failed
+(logged as `mcp_conversation_failed`); the message itself is returned either
+way. `batch_read_email`, `minimal` and `raw` carry none, and `read_email_thread`
+keeps its own rules above. Links are the senders' header claims: they never
+prove that mails belong together or grant access.
 
 ## Attachment limits
 
@@ -372,28 +393,30 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 
 - Decision by the owner, 2026-12-08 06:07 UTC: the size limits are enough, so
   fumi sets no attachment count. The earlier limit of 8 per message, which the
-  2026-11-18 decision kept, is removed. Cloudflare Email Sending still rejects more
-  than 32 attachments with `E_TOO_MANY_ATTACHMENTS`
+  2026-11-18 decision kept, is removed. Cloudflare Email Sending still rejects
+  more than 32 attachments with `E_TOO_MANY_ATTACHMENTS`
   ([Workers API error codes](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/)),
-  so fumi checks that count before the provider sees the message. The tool schemas
-  list `payload.attachments` with `maxItems` 32 and refuse a 33rd of the caller's own
-  attachments as `invalid_arguments`. A reply or forward whose original attachments
-  take the message past 32 fails at `preview_email` and send with
-  `original_attachments_too_large`; drafts check only the caller's own attachments.
-  `get_profile` reports the limit as `attachments`. The count does not bound memory
-  or encoded size: the Worker holds at most the 16 MiB of attachment bytes,
-  and each attachment adds at most about 1.8 KB to the encoded estimate.
+  so fumi checks that count before the provider sees the message. The tool
+  schemas list `payload.attachments` with `maxItems` 32 and refuse a 33rd of the
+  caller's own attachments as `invalid_arguments`. A reply or forward whose
+  original attachments take the message past 32 fails at `preview_email` and
+  send with `original_attachments_too_large`; drafts check only the caller's own
+  attachments. `get_profile` reports the limit as `attachments`. The count does
+  not bound memory or encoded size: the Worker holds at most the 16 MiB of
+  attachment bytes, and each attachment adds at most about 1.8 KB to the encoded
+  estimate.
 - Cloudflare Email Sending rejects messages over 25 MiB including attachments.
-  16 MiB of attachments is about 21.9 MiB as base64 with line breaks, which leaves
-  room for a 256 KiB body (about 800 KiB as worst-case quoted-printable), 50 recipients
-  and headers. 18 MiB would encode to about 24.6 MiB and leave none.
+  16 MiB of attachments is about 21.9 MiB as base64 with line breaks, which
+  leaves room for a 256 KiB body (about 800 KiB as worst-case quoted-printable),
+  50 recipients and headers. 18 MiB would encode to about 24.6 MiB and leave
+  none.
 - `preview_email` and the send tools also check an upper estimate of the encoded
   message (attachments as base64 lines, bodies as worst-case quoted-printable,
   header values at twice their bytes, plus a fixed allowance) against 24 MiB and
-  fail with `message_too_large`. Within the limits above the estimate stays under
-  24 MiB, so this check guards later limit changes.
-- Many receiving servers refuse messages over 10 to 20 MB, so a message under the
-  provider limit can still bounce.
+  fail with `message_too_large`. Within the limits above the estimate stays
+  under 24 MiB, so this check guards later limit changes.
+- Many receiving servers refuse messages over 10 to 20 MB, so a message under
+  the provider limit can still bounce.
 - A model that types base64 spends about one token per byte, so these limits
   matter only for clients that substitute file contents into the call.
 - The base64 cap is 13,981,016 characters for 10 MiB plus room for a CRLF every
@@ -403,78 +426,84 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 - `copy_attachment` copies the archived object inside fumi after checking its
   SHA-256, without base64. Archived attachments are at most 25 MiB
   ([MIME extraction](mime-extraction.md)), and one over 10 MiB is refused as
-  `attachment_limit`. It names the copy with the forward rules
-  below instead of failing on an unusual filename or type, and copies 0-byte parts,
-  as forwards already include them.
-- The Grok bot substitutes at most 8,388,608 bytes per `$file:` argument (checked
-  on 2026-11-18 at 13:06 UTC), so from Grok one attachment is at most 6 MiB, written
-  with `base64 -w0`. Wrapped `base64` output for 6 MiB is 8,498,985 bytes and is
-  refused by Grok before the call. 16 MiB from Grok takes three attachments, for
-  example 6, 6 and 4 MiB. fumi keeps 10 MiB for clients without this cap.
-- Grok keeps its own copy of the tool list, so it may show an older description and
-  `maxLength` after the portal has synced. It does not enforce that `maxLength`: a
-  3 MiB upload passed while Grok listed 1,398,104 characters.
+  `attachment_limit`. It names the copy with the forward rules below instead of
+  failing on an unusual filename or type, and copies 0-byte parts, as forwards
+  already include them.
+- The Grok bot substitutes at most 8,388,608 bytes per `$file:` argument
+  (checked on 2026-11-18 at 13:06 UTC), so from Grok one attachment is at most 6
+  MiB, written with `base64 -w0`. Wrapped `base64` output for 6 MiB is 8,498,985
+  bytes and is refused by Grok before the call. 16 MiB from Grok takes three
+  attachments, for example 6, 6 and 4 MiB. fumi keeps 10 MiB for clients without
+  this cap.
+- Grok keeps its own copy of the tool list, so it may show an older description
+  and `maxLength` after the portal has synced. It does not enforce that
+  `maxLength`: a 3 MiB upload passed while Grok listed 1,398,104 characters.
 - Checked in production on 2026-11-18: from Grok, three uploads (6, 6 and 4 MiB,
   each about 8.4 MB or 5.6 MB of base64 through the portal) and one send of all
   16 MiB to a fumi address. The provider accepted the send and reported it
-  delivered 15 seconds later. The received raw message was 22,964,018 bytes (about
-  21.9 MiB), under the estimate fumi computes for it (about 23.4 MB). The received
-  copy is archived with extraction blocked as `input_too_large`, because MIME
-  extraction then stopped at 4 MiB of input (25 MiB since 2026-11-28, see
-  [MIME extraction](mime-extraction.md)).
-- Not yet checked in production: that the MCP portal passes a 14.9 MB request (no
-  client fumi uses sends one), and the Worker's peak memory for a 10 MiB upload.
-  Decoding uses `Uint8Array.fromBase64`, which avoids a 10 MB binary string.
+  delivered 15 seconds later. The received raw message was 22,964,018 bytes
+  (about 21.9 MiB), under the estimate fumi computes for it (about 23.4 MB). The
+  received copy is archived with extraction blocked as `input_too_large`,
+  because MIME extraction then stopped at 4 MiB of input (25 MiB since
+  2026-11-28, see [MIME extraction](mime-extraction.md)).
+- Not yet checked in production: that the MCP portal passes a 14.9 MB request
+  (no client fumi uses sends one), and the Worker's peak memory for a 10 MiB
+  upload. Decoding uses `Uint8Array.fromBase64`, which avoids a 10 MB binary
+  string.
 
 ## Uploading attachment bytes
 
-Decision by the owner, 2026-12-09 ([ADR 0009](adr/0009-attachment-upload-target.md)):
-a client that holds a file and can run a command uploads it out of band instead of
-typing base64. The Claude app's and Claude Code's code sandboxes reach
-`fumi.takuk.me` (checked on 2026-12-09), so this is their path for real files.
+Decision by the owner, 2026-12-09
+([ADR 0009](adr/0009-attachment-upload-target.md)): a client that holds a file
+and can run a command uploads it out of band instead of typing base64. The
+Claude app's and Claude Code's code sandboxes reach `fumi.takuk.me` (checked on
+2026-12-09), so this is their path for real files.
 
-1. Call `create_attachment_upload` with `filename`, `content_type`, the exact `size`
-   in bytes and the `sha256` as 64 lowercase hex digits (`sha256sum` output). It
-   returns `attachment_id`, `status: "pending_upload"` and
+1. Call `create_attachment_upload` with `filename`, `content_type`, the exact
+   `size` in bytes and the `sha256` as 64 lowercase hex digits (`sha256sum`
+   output). It returns `attachment_id`, `status: "pending_upload"` and
    `upload: { url, method: "PUT", headers: { "X-Fumi-Upload-Token": … }, expires_at }`.
 2. Within 15 minutes, PUT the bytes:
    `curl -sS --fail-with-body -T <file> -H "X-Fumi-Upload-Token: <token>" <url>`.
-   A 200 response is `{ attachment_id, sha256, size, filename, content_type,
-   status: "stored" }`.
+   A 200 response is
+   `{ attachment_id, sha256, size, filename, content_type, status: "stored" }`.
 3. Use `attachment_id` and `sha256` in a draft or send payload, as with
-   `upload_attachment`. Before step 2 succeeds they fail with `attachment_not_found`.
+   `upload_attachment`. Before step 2 succeeds they fail with
+   `attachment_not_found`.
 
 The PUT handler:
 
 - answers only `PUT` on `/api/uploads/att_<uuid>` without a query string, at the
-  configured `API_ORIGIN` (the workers.dev hostname and a foreign `Origin` header get
-  403), and sends no CORS headers;
-- requires `Content-Length` (411 without it, so no chunked body) of 1 byte to 10 MiB
-  (413), and refuses any `Content-Encoding` (415); the request's `Content-Type` is
-  ignored;
+  configured `API_ORIGIN` (the workers.dev hostname and a foreign `Origin`
+  header get 403), and sends no CORS headers;
+- requires `Content-Length` (411 without it, so no chunked body) of 1 byte to 10
+  MiB (413), and refuses any `Content-Encoding` (415); the request's
+  `Content-Type` is ignored;
 - checks method, path, length, encoding and token format before reading D1, then
-  answers 404 `upload_not_found` alike for an unknown, expired, already stored or
-  exhausted upload and for a wrong token. A repeated PUT after a 200 therefore gets
-  404; after a 5xx, check whether the attachment is stored with `preview_email` before
-  creating a new upload;
+  answers 404 `upload_not_found` alike for an unknown, expired, already stored
+  or exhausted upload and for a wrong token. A repeated PUT after a 200
+  therefore gets 404; after a 5xx, check whether the attachment is stored with
+  `preview_email` before creating a new upload;
 - counts a wrong token, a length other than the declared size (409
   `size_mismatch`) and bytes with another SHA-256 (422 `content_mismatch`) as
   failures; five end the upload. A failure does not consume the token. A storage
   error or a dropped connection is a 500 and is not counted;
-- re-resolves the creating principal's grant (403 `grant_required` if it no longer
-  has `mail:draft` or `mail:send`);
-- streams the body to R2 `outbound/attachments/<attachment_id>` with the declared
-  `sha256`, so R2 refuses other bytes, and `onlyIf: { etagDoesNotMatch: "*" }`, so it
-  never overwrites. If an earlier PUT already wrote matching bytes but failed before
-  D1, the retry finalizes them; other bytes there give 409 `upload_conflict`;
-- moves the pending row into `outbound_attachments` in one D1 batch, only while the
-  upload is unexpired; otherwise it deletes the object it wrote and answers 404.
+- re-resolves the creating principal's grant (403 `grant_required` if it no
+  longer has `mail:draft` or `mail:send`);
+- streams the body to R2 `outbound/attachments/<attachment_id>` with the
+  declared `sha256`, so R2 refuses other bytes, and
+  `onlyIf: { etagDoesNotMatch: "*" }`, so it never overwrites. If an earlier PUT
+  already wrote matching bytes but failed before D1, the retry finalizes them;
+  other bytes there give 409 `upload_conflict`;
+- moves the pending row into `outbound_attachments` in one D1 batch, only while
+  the upload is unexpired; otherwise it deletes the object it wrote and answers
+  404.
 
-D1 table `outbound_uploads` (migration `0029`) keeps the pending rows with the token's
-SHA-256, never the token. A principal may have 16 unexpired uploads
-(`upload_limit`); `get_profile` reports `pending_uploads` and `upload_ttl_seconds`.
-The five-minute schedule deletes uploads 15 minutes after they expired, with any R2
-object they left.
+D1 table `outbound_uploads` (migration `0029`) keeps the pending rows with the
+token's SHA-256, never the token. A principal may have 16 unexpired uploads
+(`upload_limit`); `get_profile` reports `pending_uploads` and
+`upload_ttl_seconds`. The five-minute schedule deletes uploads 15 minutes after
+they expired, with any R2 object they left.
 
 ## Reply quoting and forwarding
 
@@ -495,11 +524,11 @@ On Tue, Nov 17, 2026 at 11:13 PM Parent Sender <parent@example.invalid> wrote:
 > Last line
 ```
 
-- The quote joins each part the author wrote: `text` gets lines prefixed with `>` and a
-  space (`>` alone for blank lines, `>>` for lines that were already quoted); `html`
-  gets Gmail's `<div class="gmail_quote">` attribution and
-  `<blockquote class="gmail_quote">`, inserted before `</body>` when the author sent a
-  full document.
+- The quote joins each part the author wrote: `text` gets lines prefixed with
+  `>` and a space (`>` alone for blank lines, `>>` for lines that were already
+  quoted); `html` gets Gmail's `<div class="gmail_quote">` attribution and
+  `<blockquote class="gmail_quote">`, inserted before `</body>` when the author
+  sent a full document.
 - The quoted content is the parent's extracted plain text, or a tag-stripped
   rendering of an HTML-only parent. The HTML quote is that text, escaped. fumi
   does not embed the parent's HTML because it has no HTML sanitizer, and the
@@ -540,55 +569,60 @@ Cc: Copied <copied@example.invalid>
 First line
 ```
 
-- The parent's Bcc is never shown. The subject follows the reply rule with `Fwd:`
-  (unchanged when it already starts with `Fwd:` or `Fw:`).
+- The parent's Bcc is never shown. The subject follows the reply rule with
+  `Fwd:` (unchanged when it already starts with `Fwd:` or `Fw:`).
 - Original attachments are referenced by their content-addressed extraction
   objects and verified by SHA-256 at send time, like uploaded attachments.
   `include_attachments: false` leaves them out. Filenames have `/`, `\` and
-  control characters replaced with `_` and are cut to 200 bytes; a MIME type that
-  is not a valid token or is over 100 bytes becomes `application/octet-stream`.
+  control characters replaced with `_` and are cut to 200 bytes; a MIME type
+  that is not a valid token or is over 100 bytes becomes
+  `application/octet-stream`.
 - A forward is never shortened: a body over 256 KiB fails with
   `forward_too_large`, and attachments over the send limits (10 MiB each, 16 MiB
   total and the provider's 32, including uploaded ones) fail with
   `original_attachments_too_large`.
   The original is the content of a forward, so a cut copy would misrepresent it.
-- A parent over the limits of the time (more than eight attachments, or one over the
-  then 1 MiB per-attachment limit) used to forward without them. A parent over the
-  current limits now fails unless `include_attachments: false` is set. Keeping only the
-  attachments that fit would forward an incomplete original without saying so.
+- A parent over the limits of the time (more than eight attachments, or one over
+  the then 1 MiB per-attachment limit) used to forward without them. A parent
+  over the current limits now fails unless `include_attachments: false` is set.
+  Keeping only the attachments that fit would forward an incomplete original
+  without saying so.
 - Inline blocks were chosen over attaching the original MIME as
-  `message/rfc822`: they match Gmail's default and read the same in every client.
+  `message/rfc822`: they match Gmail's default and read the same in every
+  client.
 - `preview_email` has no forward mode and there are no forward drafts, so a
   forward's composed block is visible only in its sent record.
 
-Drafts store the author's own input, including `quote`. `preview_email`, sends and the
-sent archive (`input.json`, `read_email` on `sent_` IDs) contain the composed message,
-so the archive matches what was submitted. A parent whose extracted body is missing or
-fails its digest check fails with `original_unavailable` rather than sending without the
-quote. Composition, drafts and previews use only a current parent extraction (see
-[tools and bounded results](#tools-and-bounded-results)): when the parent's extraction
-is blocked, or its original has gone missing or changed, a reply, draft or preview fails
-with `reply_not_found` and a forward with `message_not_found`, as for a parent that was
-never extracted. A draft or preview that omits `from_address` fails earlier with
-`reply_sender_unavailable`, because its default sender also needs a current extraction.
-Reply drafts saved before this change have no `quote` field and are
-quoted when sent.
+Drafts store the author's own input, including `quote`. `preview_email`, sends
+and the sent archive (`input.json`, `read_email` on `sent_` IDs) contain the
+composed message, so the archive matches what was submitted. A parent whose
+extracted body is missing or fails its digest check fails with
+`original_unavailable` rather than sending without the quote. Composition,
+drafts and previews use only a current parent extraction (see
+[tools and bounded results](#tools-and-bounded-results)): when the parent's
+extraction is blocked, or its original has gone missing or changed, a reply,
+draft or preview fails with `reply_not_found` and a forward with
+`message_not_found`, as for a parent that was never extracted. A draft or
+preview that omits `from_address` fails earlier with `reply_sender_unavailable`,
+because its default sender also needs a current extraction. Reply drafts saved
+before this change have no `quote` field and are quoted when sent.
 
 Idempotency compares `request_hash`, a digest of the caller's own input, draft
-revision and forwarded parent, before anything is composed. A same-key retry of a
-settled operation therefore returns its status even if the parent became
-unreadable or a later fumi release composes differently. `input_hash` remains the
-digest of the archived `input.json`. Operations created before `request_hash`
-existed (migration `0015`) compare `input_hash` with the digest of the uncomposed
-input, which is how they were hashed. A `prepared` operation resumes from its
-archived `input.json` and is never composed again. The current-extraction check runs
-when composing, after this lookup, so a parent that stops being current does not
-change a request's digest or stop a same-key retry. The send paths still read reply
-headers, and the default sender when `from_address` is omitted, from any completed
-extraction for that reason; a new send then fails at composition.
+revision and forwarded parent, before anything is composed. A same-key retry of
+a settled operation therefore returns its status even if the parent became
+unreadable or a later fumi release composes differently. `input_hash` remains
+the digest of the archived `input.json`. Operations created before
+`request_hash` existed (migration `0015`) compare `input_hash` with the digest
+of the uncomposed input, which is how they were hashed. A `prepared` operation
+resumes from its archived `input.json` and is never composed again. The
+current-extraction check runs when composing, after this lookup, so a parent
+that stops being current does not change a request's digest or stop a same-key
+retry. The send paths still read reply headers, and the default sender when
+`from_address` is omitted, from any completed extraction for that reason; a new
+send then fails at composition.
 
-The digest includes the reply's `In-Reply-To` and `References`, which are derived
-from the parent's stored headers. The `References` rule above changed on
+The digest includes the reply's `In-Reply-To` and `References`, which are
+derived from the parent's stored headers. The `References` rule above changed on
 2026-11-20 for parents whose own `References` is missing or holds more than 20
 IDs. Before then, `References` was the parent's newest 20 `References` IDs and
 its `Message-ID`. A same-key retry of a reply submitted under that rule is also
@@ -597,17 +631,18 @@ operation.
 
 ## Sending and recovery
 
-The native `EMAIL` binding is used only after immutable R2 input persistence,
-D1 operation creation and a compare-and-swap submission claim. The operation
+The native `EMAIL` binding is used only after immutable R2 input persistence, D1
+operation creation and a compare-and-swap submission claim. The operation
 identity is scoped to the principal and idempotency key. Reusing a key with
 different normalized input is a conflict. Concurrent identical requests share
-one operation. Draft sends check `expected_revision` before creating the operation.
+one operation. Draft sends check `expected_revision` before creating the
+operation.
 
 Submission states are `prepared`, `submitting`, `accepted`, `rejected` and
 `unknown`. Provider acceptance does not mean delivery. An ambiguous call is
 never automatically resubmitted; repeating the identical key returns existing
-evidence. Never use a new key to resolve an unknown outcome. Keep draft revisions
-and attachment hashes stable across retries.
+evidence. Never use a new key to resolve an unknown outcome. Keep draft
+revisions and attachment hashes stable across retries.
 
 The sent archive contains validated submitted content and provider receipts,
 not a claim to reproduce the provider's final SMTP wire bytes. Original inbound
@@ -618,13 +653,13 @@ there is no public HTTP receipt endpoint. Events are retained before projection,
 deduplicated by provider event ID and reconciled when the provider message ID
 becomes known. Deferred events cannot overwrite terminal recipient outcomes;
 mixed recipient outcomes remain separate. Failed processing retries through the
-Queue after a delay of 30 seconds doubled per attempt, at most 15 minutes, so the
-five retries span about 15 minutes before the message moves to
+Queue after a delay of 30 seconds doubled per attempt, at most 15 minutes, so
+the five retries span about 15 minutes before the message moves to
 `fumi-delivery-events-dlq`, which has no consumer. Scheduled reconciliation
 updates evidence and never sends mail. It runs as its own scheduled stage: its
 failure marks the run failed but does not skip MCP Events delivery in that run.
-`get_send_status` reads the submission and its recipients in one D1 batch, so
-a recipient outcome never appears beside a submission state from before it was
+`get_send_status` reads the submission and its recipients in one D1 batch, so a
+recipient outcome never appears beside a submission state from before it was
 projected.
 
 ## MCP Events
@@ -643,82 +678,85 @@ Lifecycle state and event rows commit atomically; replayed workflow steps do
 not create duplicate event IDs.
 
 Subscriptions require `mail:events` plus the event's read/send scope. Callback
-verification and delivery use Standard Webhooks signatures; subscriptions default
-to 24 hours and are owner-bound. Requested `ttlMs` is bounded to one minute through
-24 hours; `null` still receives a finite 24-hour grant. A principal holds at most
-100 live subscriptions. Expired and stopped ones keep their identity and cursor for
-refresh but free their slot; reviving one needs a free slot. Rotation signs with both
-keys for five minutes. Unsubscribe accepts the original event name, arguments
-and webhook URL. Refresh supports replay from an acknowledged
-subscription cursor, never skipping pending events. Delivery is at least once:
-receivers must deduplicate `eventId`. Only successful HTTP acknowledgement moves
-the cursor. HTTP 410, excessive retries, expiry or lost authorization stops delivery.
+verification and delivery use Standard Webhooks signatures; subscriptions
+default to 24 hours and are owner-bound. Requested `ttlMs` is bounded to one
+minute through 24 hours; `null` still receives a finite 24-hour grant. A
+principal holds at most 100 live subscriptions. Expired and stopped ones keep
+their identity and cursor for refresh but free their slot; reviving one needs a
+free slot. Rotation signs with both keys for five minutes. Unsubscribe accepts
+the original event name, arguments and webhook URL. Refresh supports replay from
+an acknowledged subscription cursor, never skipping pending events. Delivery is
+at least once: receivers must deduplicate `eventId`. Only successful HTTP
+acknowledgement moves the cursor. HTTP 410, excessive retries, expiry or lost
+authorization stops delivery.
 
 The five-minute scheduled handler processes a bounded set of subscriptions, one
 pending event per selected subscription. This is not an immediate notification
 latency guarantee. A run leases each subscription for one minute from the time
 it reaches it and works from the leased row, so an overlapping run neither
-leases it again nor resends an event another run has acknowledged or set a
-retry backoff for. The POST starts only while at least its 10-second timeout
-remains on the lease, and a failed POST's backoff counts from when it ended. A
-run stops leasing subscriptions four minutes after it starts; the rest stay due
-for the next run. No arbitrary callback hosts are accepted: configure only
+leases it again nor resends an event another run has acknowledged or set a retry
+backoff for. The POST starts only while at least its 10-second timeout remains
+on the lease, and a failed POST's backoff counts from when it ended. A run stops
+leasing subscriptions four minutes after it starts; the rest stay due for the
+next run. No arbitrary callback hosts are accepted: configure only
 administrator-trusted origins in `WEBHOOK_ORIGINS`. Workers fetch cannot pin DNS
-answers while retaining TLS SNI, so this adapter explicitly trusts those origins'
-DNS administration. Redirects are never followed. Verification and delivery POST
-with `redirect: "manual"`, because workerd rejects `redirect: "error"` before it
-connects. A 3xx response is then refused: its body is cancelled unread and its
-`Location` is never contacted. It fails callback verification, and a delivery
-retries it like any other non-2xx response.
+answers while retaining TLS SNI, so this adapter explicitly trusts those
+origins' DNS administration. Redirects are never followed. Verification and
+delivery POST with `redirect: "manual"`, because workerd rejects
+`redirect: "error"` before it connects. A 3xx response is then refused: its body
+is cancelled unread and its `Location` is never contacted. It fails callback
+verification, and a delivery retries it like any other non-2xx response.
 
 `WEBHOOK_ORIGINS` unset or `[]` trusts no origin. Any other value that is not a
 JSON array of at most ten exact HTTPS origins, such as
 `["https://receiver.example.com/path"]`, trusts none of its entries. Callback
-verification then fails, the scheduled run leases no subscription (so none spends
-a retry) and fails, and each `/mcp` request and scheduled run logs
+verification then fails, the scheduled run leases no subscription (so none
+spends a retry) and fails, and each `/mcp` request and scheduled run logs
 `{"event":"webhook_origins","status":"invalid"}` without the configured value.
 Other `/mcp` requests are served as usual.
 
-Decision (owner, 2026-11-13 05:53 UTC): no production MCP Events consumer exists.
-Grok Bot notifications use the ordinary routing webhook, not MCP Events, and the
-Grok Bot side cannot verify Standard Webhooks signatures or renew 24-hour
-subscriptions. Production acceptance of signed events therefore uses a temporary
-verification receiver that answers callback verification and records only event
-IDs, signature results and times. It and its `WEBHOOK_ORIGINS` entry are removed
-after acceptance; no permanent receiver is kept. Superseded by the next decision.
+Decision (owner, 2026-11-13 05:53 UTC): no production MCP Events consumer
+exists. Grok Bot notifications use the ordinary routing webhook, not MCP Events,
+and the Grok Bot side cannot verify Standard Webhooks signatures or renew
+24-hour subscriptions. Production acceptance of signed events therefore uses a
+temporary verification receiver that answers callback verification and records
+only event IDs, signature results and times. It and its `WEBHOOK_ORIGINS` entry
+are removed after acceptance; no permanent receiver is kept. Superseded by the
+next decision.
 
-Decision (owner, 2026-11-16 11:59 UTC): MCP Events acceptance is deferred until the
-owner's ChatGPT subscription resumes, and will then use ChatGPT as the real client.
-`events/*` follows a draft (the MCP Tasks and Events working group's unnumbered
-Events proposal, as implemented by ChatGPT), not the 2026-07-28 MCP specification.
-MCP Portals proxy only tools, prompts and resources, so the methods are not
-reachable through the owner's portal. The implementation is kept unused rather than
-removed. With `WEBHOOK_ORIGINS` empty, callback verification fails and nothing is
-delivered. The temporary receiver from
+Decision (owner, 2026-11-16 11:59 UTC): MCP Events acceptance is deferred until
+the owner's ChatGPT subscription resumes, and will then use ChatGPT as the real
+client. `events/*` follows a draft (the MCP Tasks and Events working group's
+unnumbered Events proposal, as implemented by ChatGPT), not the 2026-07-28 MCP
+specification. MCP Portals proxy only tools, prompts and resources, so the
+methods are not reachable through the owner's portal. The implementation is kept
+unused rather than removed. With `WEBHOOK_ORIGINS` empty, callback verification
+fails and nothing is delivered. The temporary receiver from
 [#64](https://github.com/risu729/fumi/pull/64) was removed without being used.
 Grok Bot is the primary notification target through the routing webhook.
 
-Decision (owner, 2026-11-20 17:13 UTC): when MCP Events resumes, subscriptions carry
-a post-routing event instead of `email.received` and `email.ready`, designed at that
-time, and no permanent subscribe tools are added until a subscriber exists.
-See [ADR 0003](adr/0003-signed-notification-webhooks.md).
+Decision (owner, 2026-11-20 17:13 UTC): when MCP Events resumes, subscriptions
+carry a post-routing event instead of `email.received` and `email.ready`,
+designed at that time, and no permanent subscribe tools are added until a
+subscriber exists. See [ADR 0003](adr/0003-signed-notification-webhooks.md).
 
 ## Activation checklist
 
 Follow the [activation runbook](mail-activation.md) for targeted Queue and
 subscription commands, the protected hostname and owner login.
 
-Apply D1 migrations before activating new code. Verify sender domains and current
-account quotas, configure the `EMAIL` binding and private grants, provision the
-delivery Queue/DLQ and Email Sending event subscription, and configure Access and
-the public origin. Do not infer this configuration from a successful build.
+Apply D1 migrations before activating new code. Verify sender domains and
+current account quotas, configure the `EMAIL` binding and private grants,
+provision the delivery Queue/DLQ and Email Sending event subscription, and
+configure Access and the public origin. Do not infer this configuration from a
+successful build.
 
 Use controlled real-message acceptance after deployment: read an incoming
 message over authenticated MCP, send an authorized reply, confirm one received
 copy and its provider ID, inspect sent content, per-recipient events and signed
 MCP webhook delivery. Compare Gmail forwarding and raw R2 capture independently.
-The read/send/reply/provider-event acceptance above passed on 2026-11-11.
-Keep real signed MCP webhook delivery as a separate acceptance gate; local signed
+The read/send/reply/provider-event acceptance above passed on 2026-11-11. Keep
+real signed MCP webhook delivery as a separate acceptance gate; local signed
 callback tests do not establish production callback delivery. Gmail import and
 new retrieval features require their own migration and acceptance evidence.
 

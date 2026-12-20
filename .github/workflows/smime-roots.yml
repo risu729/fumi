@@ -2,9 +2,9 @@ name: S/MIME roots
 # Once a month, compare src/smime-roots.ts with the roots that Mozilla's root store
 # trusts for email (ADR 0024) and open an issue when they differ. The fix is a PR made
 # with `mise run smime:roots`; this workflow never changes the code itself.
-"on":
+'on':
   schedule:
-    - cron: "17 2 3 * *"
+    - cron: '17 2 3 * *'
   workflow_dispatch: {}
 permissions: {}
 defaults:
@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: write # Open or update the issue that reports changed roots.
+      issues: write  # Open or update the issue that reports changed roots.
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1

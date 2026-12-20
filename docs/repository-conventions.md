@@ -7,25 +7,27 @@ conventions as the owner's other repositories, scaled to one Email Worker.
 
 - The shared
   [deploy action v4](https://github.com/risu729/wrangler-deploy-action/tree/52b0bb0f6c0969897cb84b47f4d5ebc3650f2d0c)
-  uses the caller's pinned `cf` package despite its historical repository name, and
-  reads Build Output v1 (`.cloudflare/output/v1`), which `cf` writes from 1.0.0-rc.0.
-  Fumi uses it for credential-free CI validation and production publishing, matching
+  uses the caller's pinned `cf` package despite its historical repository name,
+  and reads Build Output v1 (`.cloudflare/output/v1`), which `cf` writes from
+  1.0.0-rc.0. Fumi uses it for credential-free CI validation and production
+  publishing, matching
   [github-notification-cleanup](https://github.com/risu729/github-notification-cleanup/blob/5ca3542b39ffb8df563773c54b181a18073f849a/.github/workflows/worker-deploy.yml).
-- Every main push or manual CI run on main whose checks and CodeQL pass deploys that
-  commit, as in
+- Every main push or manual CI run on main whose checks and CodeQL pass deploys
+  that commit, as in
   [Pateat's CI](https://github.com/risu729/pateat/blob/200756fda7054e4a7403311402b0ebf2e22dbe33/.github/workflows/ci.yml)
-  ([ADR 0002](adr/0002-continuous-deployment.md)). Main runs are serialized and never
-  cancelled once running. The deploy job skips a commit that is no longer the main head,
-  verifies the catalog database, records pending migrations and a Time Travel bookmark,
-  applies them and requires none to remain. The versions strategy then verifies the
-  uploaded version at 100 percent traffic and preserves existing secrets. It then
-  synchronizes the configured triggers (Cron, Workflows, queue consumer and Custom
-  Domain), as ADR 0002 was amended on 2026-11-23. Version/deployment IDs, commit SHA and
-  run URL appear in the job summaries.
+  ([ADR 0002](adr/0002-continuous-deployment.md)). Main runs are serialized and
+  never cancelled once running. The deploy job skips a commit that is no longer
+  the main head, verifies the catalog database, records pending migrations and a
+  Time Travel bookmark, applies them and requires none to remain. The versions
+  strategy then verifies the uploaded version at 100 percent traffic and
+  preserves existing secrets. It then synchronizes the configured triggers
+  (Cron, Workflows, queue consumer and Custom Domain), as ADR 0002 was amended
+  on 2026-11-23. Version/deployment IDs, commit SHA and run URL appear in the
+  job summaries.
 - [Pateat's CodeQL setup](https://github.com/risu729/pateat/blob/cf2be052bb580a65b92379f268252129bd8637c3/.github/workflows/codeql.yml)
   supplies the JavaScript/TypeScript and Actions analyses with extended security
-  queries, no dependency or TRAP cache, and SHA-pinned actions. Fumi runs them on
-  PRs, main pushes, a weekly schedule, manual requests and before deployment.
+  queries, no dependency or TRAP cache, and SHA-pinned actions. Fumi runs them
+  on PRs, main pushes, a weekly schedule, manual requests and before deployment.
   Successful analysis means the scan completed; review code-scanning findings
   separately, since completion alone does not mean there are no findings.
 - [Kogane CI](https://github.com/risu729/kogane/blob/5342db6a832c3f3a3f6596fcb8386e69e47489d8/.github/workflows/ci.yml)
@@ -50,22 +52,23 @@ and generated lockfiles to their dedicated tools. Existing hygiene,
 secret scanning and workflow security checks remain enabled. Windows overrides
 only replace POSIX wrappers with equivalent direct tool invocations.
 
-Bun records exact dependency versions and uses the frozen isolated lockfile. When it
-resolves a new version (`bun install` after a `package.json` edit, Renovate's lock
-updates), `bunfig.toml` limits it to versions published at least a day ago
-(`minimumReleaseAge`, transitive dependencies included), except `@risu729/tsconfigs`,
-which the shared Renovate preset updates right after a release. Renovate
-follows the shared configuration, groups Cloudflare runtime/build/test dependencies and
-TypeScript dependencies. It followed the Vite plugin's beta tag until `cf` 1.0.0, which
-requires the stable `@cloudflare/vite-plugin` 2.x (2026-12-09).
+Bun records exact dependency versions and uses the frozen isolated lockfile.
+When it resolves a new version (`bun install` after a `package.json` edit,
+Renovate's lock updates), `bunfig.toml` limits it to versions published at least
+a day ago (`minimumReleaseAge`, transitive dependencies included), except
+`@risu729/tsconfigs`, which the shared Renovate preset updates right after a
+release. Renovate follows the shared configuration, groups Cloudflare
+runtime/build/test dependencies and TypeScript dependencies. It followed the
+Vite plugin's beta tag until `cf` 1.0.0, which requires the stable
+`@cloudflare/vite-plugin` 2.x (2026-12-09).
 
-The tool lock covers Linux (x64 and arm64, glibc and musl), Apple silicon macOS and
-Windows (owner decision, 2026-12-18). mise installs Oxfmt as a standalone binary
-via Aqua. It installs Oxlint via its embedded aube: its dependency graph is locked
-under `.mise/locks/`, and each install must show npm provenance from the repository
-`mise.lock` records for it. LF line endings (`.gitattributes`), private mail exclusions
-and generated Cloudflare type exclusions are retained. There is no
-`.editorconfig`; formatting follows each tool's default
+The tool lock covers Linux (x64 and arm64, glibc and musl), Apple silicon macOS
+and Windows (owner decision, 2026-12-18). mise installs Oxfmt as a standalone
+binary via Aqua. It installs Oxlint via its embedded aube: its dependency graph
+is locked under `.mise/locks/`, and each install must show npm provenance from
+the repository `mise.lock` records for it. LF line endings (`.gitattributes`),
+private mail exclusions and generated Cloudflare type exclusions are retained.
+There is no `.editorconfig`; formatting follows each tool's default
 ([hk-config ADR 0002](https://github.com/risu729/hk-config/blob/main/docs/adr/0002-no-editorconfig.md)).
 
 ## Intentional differences
@@ -73,25 +76,28 @@ and generated Cloudflare type exclusions are retained. There is no
 PRs only validate locally: there is no preview mailbox or production-data
 binding exposed to a preview.
 
-The catalog migrations are exercised against local D1 in CI and applied to production by
-the deploy job before upload ([ADR 0002](adr/0002-continuous-deployment.md)).
-Provisioning the database stays a separate step in the
-[catalog runbook](archive-catalog.md). There is no Container rollout, multi-Worker
-release ledger, extension packaging, browser suite, package release or release
-attestation in this single-Worker slice. Those checks belong to the corresponding
-products in Pateat, Kogane or Kuebiko. The deploy job does not reuse an artifact from
-the `CI Check` job: it checks out the same commit after that job passes and rebuilds it
-for publication.
+The catalog migrations are exercised against local D1 in CI and applied to
+production by the deploy job before upload
+([ADR 0002](adr/0002-continuous-deployment.md)). Provisioning the database stays
+a separate step in the [catalog runbook](archive-catalog.md). There is no
+Container rollout, multi-Worker release ledger, extension packaging, browser
+suite, package release or release attestation in this single-Worker slice. Those
+checks belong to the corresponding products in Pateat, Kogane or Kuebiko. The
+deploy job does not reuse an artifact from the `CI Check` job: it checks out the
+same commit after that job passes and rebuilds it for publication.
 
-Branch protection is separate GitHub repository configuration, not a workflow file. The
-aligned default-branch ruleset requires pull requests, the GitHub Actions `CI Check`,
-signed commits, linear history, and CodeQL analysis that blocks every new alert a pull
-request introduces, whatever its severity or level. A push dismisses earlier approvals.
-It prevents deletion and force-pushes, with the same repository-administrator bypass as
-Pateat and Kogane, which works only through a pull request. As in the reference
-repositories, it does not require an approval count or strict up-to-date status checks.
-Contributors must still obtain the independent review that AGENTS.md requires for
-implementation and test changes; a zero approval-count policy does not waive it.
+Branch protection is separate GitHub repository configuration, not a workflow
+file. The aligned default-branch ruleset requires pull requests, the GitHub
+Actions `CI Check`, signed commits, linear history, and CodeQL analysis that
+blocks every new alert a pull request introduces, whatever its severity or
+level. A push dismisses earlier approvals. It prevents deletion and
+force-pushes, with the same repository-administrator bypass as Pateat and
+Kogane, which works only through a pull request. As in the reference
+repositories, it does not require an approval count or strict up-to-date status
+checks. Contributors must still obtain the independent review that AGENTS.md
+requires for implementation and test changes; a zero approval-count policy does
+not waive it.
 
 Mail route acceptance, Gmail inbox placement and original-byte archival are
-verified independently of CI and deployment. See the [ingress runbook](ingress.md).
+verified independently of CI and deployment. See the
+[ingress runbook](ingress.md).

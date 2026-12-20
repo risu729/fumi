@@ -1,8 +1,8 @@
 # ADR 0001: Agent rules in AGENTS.md and decisions in the repository
 
-Status: accepted. The owner gave the rules on 2026-11-12 22:09 UTC: "Record every
-design decision risu makes in the repo: an ADR for large ones, otherwise the
-owning docs/ page. Nothing lives only in a thread or memory. Rules live in
+Status: accepted. The owner gave the rules on 2026-11-12 22:09 UTC: "Record
+every design decision risu makes in the repo: an ADR for large ones, otherwise
+the owning docs/ page. Nothing lives only in a thread or memory. Rules live in
 AGENTS.md only (no CLAUDE.md)." Implemented in
 [#59](https://github.com/risu729/fumi/pull/59).
 Date: 2026-11-12

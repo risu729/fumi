@@ -6,11 +6,11 @@ forwarding-failure receipts
 ([forward failure reasons](ingress.md#forward-failure-reasons)), v4
 [Gmail relay](gmail-relay.md#archived-relays) and v5
 [receipts written before the forward settles](ingress.md#receipts-written-before-the-forward-settles-v5).
-It preserves `ingest/YYYY-MM-DD/<UUID>/raw.eml` and `receipt.json` without rewriting or
-moving them. Production D1 provisioning, migration and schedule activation are separate
-rollout steps; local synthetic tests do not establish production recovery. See
-[standalone ingress](standalone-ingress.md) for migration ordering, skipped-forwarding
-evidence and rollback compatibility.
+It preserves `ingest/YYYY-MM-DD/<UUID>/raw.eml` and `receipt.json` without
+rewriting or moving them. Production D1 provisioning, migration and schedule
+activation are separate rollout steps; local synthetic tests do not establish
+production recovery. See [standalone ingress](standalone-ingress.md) for
+migration ordering, skipped-forwarding evidence and rollback compatibility.
 
 ## Identity and evidence
 
@@ -18,26 +18,26 @@ An ingress UUID identifies an Email Worker invocation, not a logical email.
 Source identity is namespaced by source kind, namespace and external ID.
 Identical bytes from separate deliveries remain separate sources. SHA-256 is
 content evidence, never a unique message identifier. The separate
-[historical Gmail importer](gmail-import.md) retains account/message/thread/label
-provenance with deterministic UUID-shaped Fumi identities. Its `gmail` source kind
-has no SMTP forwarding outcome and never emits historical mail notifications.
-The reconciler restores its provider provenance from the private Gmail receipt;
-incomplete pairs remain coverage issues. Outgoing submissions retain their own
-independent identities. The `mailbox_export` source kind (migration
-`0026_mailbox_export_source.sql`, [ADR 0006](adr/0006-outlook-pst-import.md)) holds
-originals converted from a mailbox export such as an
-[Outlook PST file](outlook-pst-import.md). Like `gmail`, the catalog refuses SMTP
-forwarding evidence and notifications for it. The reconciler restores each
-original's `pst_messages` row from its `outlook-pst-v1` receipt, as it does Gmail
-provenance; a raw object marked `mailbox_export` without a valid receipt is a coverage
-issue. The migration rebuilds `archive_sources`
-with every rowid and index kept and restores both routing tables around the rebuild, as
-`0014` did.
+[historical Gmail importer](gmail-import.md) retains
+account/message/thread/label provenance with deterministic UUID-shaped Fumi
+identities. Its `gmail` source kind has no SMTP forwarding outcome and never
+emits historical mail notifications. The reconciler restores its provider
+provenance from the private Gmail receipt; incomplete pairs remain coverage
+issues. Outgoing submissions retain their own independent identities. The
+`mailbox_export` source kind (migration `0026_mailbox_export_source.sql`,
+[ADR 0006](adr/0006-outlook-pst-import.md)) holds originals converted from a
+mailbox export such as an [Outlook PST file](outlook-pst-import.md). Like
+`gmail`, the catalog refuses SMTP forwarding evidence and notifications for it.
+The reconciler restores each original's `pst_messages` row from its
+`outlook-pst-v1` receipt, as it does Gmail provenance; a raw object marked
+`mailbox_export` without a valid receipt is a coverage issue. The migration
+rebuilds `archive_sources` with every rowid and index kept and restores both
+routing tables around the rebuild, as `0014` did.
 
 The first validated receipt is retained as immutable historical evidence in D1.
-Current R2 observations are separate from that snapshot. Later missing or invalid
-receipts cannot erase known forwarding outcomes. A different valid receipt at
-the same key records a conflict rather than replacing the evidence.
+Current R2 observations are separate from that snapshot. Later missing or
+invalid receipts cannot erase known forwarding outcomes. A different valid
+receipt at the same key records a conflict rather than replacing the evidence.
 
 - Raw only: an object exists, but the forwarding outcome is unknown.
 - Receipt claims stored, raw missing: historical success claim plus a current
@@ -53,38 +53,39 @@ reconstruction cannot recreate evidence absent from R2.
 
 ## Bounded reconciliation
 
-The Email handler schedules background D1/Workflow job creation once the original and
-receipt writes settle, without waiting for the Gmail forward
-([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). A D1 outage
-or schema failure cannot fail Gmail forwarding. See
-[processing Workflows](processing-workflows.md) for immediate indexing and missing-start
-repair. The scheduled handler also performs one R2 list page of at most 20 objects,
-inspecting candidates discovered from either sibling filename. It reads raw metadata
-only and bounds receipt reads to 16 KiB. It validates the schema, ingest ID, date and
-sibling key before indexing. It never follows an arbitrary object reference from a
-receipt.
+The Email handler schedules background D1/Workflow job creation once the
+original and receipt writes settle, without waiting for the Gmail forward
+([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). A D1
+outage or schema failure cannot fail Gmail forwarding. See
+[processing Workflows](processing-workflows.md) for immediate indexing and
+missing-start repair. The scheduled handler also performs one R2 list page of at
+most 20 objects, inspecting candidates discovered from either sibling filename.
+It reads raw metadata only and bounds receipt reads to 16 KiB. It validates the
+schema, ingest ID, date and sibling key before indexing. It never follows an
+arbitrary object reference from a receipt.
 
 Each page's catalog writes and scan-checkpoint advancement share one D1 batch.
 Every mutation is guarded by the checkpoint revision, including the final
-compare-and-swap. A losing concurrent invocation cannot commit stale observations
-or rewind the cursor. Transient R2 or D1 errors prevent checkpoint advancement.
-Invalid evidence receives a durable closed issue code so one bad object does
-not permanently block the scan.
+compare-and-swap. A losing concurrent invocation cannot commit stale
+observations or rewind the cursor. Transient R2 or D1 errors prevent checkpoint
+advancement. Invalid evidence receives a durable closed issue code so one bad
+object does not permanently block the scan.
 
 Immediate single-source observations use the source's last observation revision
 instead of requiring an unchanged global revision across R2 reads. Unrelated
-imports, Workflows or scan pages therefore do not starve a source's catalog step.
-A newer observation of the same raw key still rejects every stale mutation,
-including issues, Gmail provenance, events and the revision increment. Workflow
-attempt ownership remains required when supplied.
+imports, Workflows or scan pages therefore do not starve a source's catalog
+step. A newer observation of the same raw key still rejects every stale
+mutation, including issues, Gmail provenance, events and the revision increment.
+Workflow attempt ownership remains required when supplied.
 
 All source mutations and their global revision increment share one atomic D1
 batch. A committed source's `observed_revision` is strictly below the current
 global revision: the batch stamps the current revision, then increments it. Its
 own stamp remains eligible for later statements inside that batch. This orders
-source/page races without weakening a scan page's strict compare-and-swap. Source
-commits never write the scan cursor or pass, including when another page advanced
-them during observation. No migration or automatic retry of failed jobs is implied.
+source/page races without weakening a scan page's strict compare-and-swap.
+Source commits never write the scan cursor or pass, including when another page
+advanced them during observation. No migration or automatic retry of failed jobs
+is implied.
 
 `observed_revision` identifies a source's last committed scan observation.
 Logged `pass` identifies the traversal just processed; a terminal page persists
@@ -92,10 +93,11 @@ the next pass number. `issues` counts issue rows inserted or refreshed in that
 page, including conflicts. Issue history is retained, so this count is not the
 number of currently unresolved problems across the archive.
 
-Pagination uses R2's opaque cursor and `truncated`, not the returned object count.
-At traversal end, the cursor resets and the pass increments. Repeated sweeps find
-late writes behind an earlier cursor. A completed pass is one traversal, not
-proof that every mail was captured or all siblings existed at the same instant.
+Pagination uses R2's opaque cursor and `truncated`, not the returned object
+count. At traversal end, the cursor resets and the pass increments. Repeated
+sweeps find late writes behind an earlier cursor. A completed pass is one
+traversal, not proof that every mail was captured or all siblings existed at the
+same instant.
 
 The configured cadence is one page every five minutes. This is an initial repair
 mechanism for the small live archive, not low-latency indexing for a large
@@ -109,19 +111,19 @@ The reconciler does not forward mail, recreate R2 receipts, restore MIME from
 Gmail, extract attachments, run models or emit notifications. If both R2 objects
 are absent, it cannot discover the lost invocation. Ingestion-outcome monitoring
 and alert delivery remain future work. Gmail-based recovery is out of scope:
-forwarding is temporary, and the eventual capture/recovery path must work without
-Gmail. Historical Gmail backfill remains a separate migration task.
-Retention/deletion must include catalog
-tombstones before automatic object deletion is introduced.
+forwarding is temporary, and the eventual capture/recovery path must work
+without Gmail. Historical Gmail backfill remains a separate migration task.
+Retention/deletion must include catalog tombstones before automatic object
+deletion is introduced.
 
 ## Verification and rollout
 
 `mise run test` exercises the migration and reconciler against local workerd
-R2/D1 with synthetic fixtures. `mise run test:artifact` executes native Email and
-Cron events against the production bundle. It delivers synthetic mail before the
-D1 schema exists, then applies migrations locally and verifies scheduled recovery
-and Workflow completion. A second message is cataloged without another scan.
-These checks do not access production mail.
+R2/D1 with synthetic fixtures. `mise run test:artifact` executes native Email
+and Cron events against the production bundle. It delivers synthetic mail before
+the D1 schema exists, then applies migrations locally and verifies scheduled
+recovery and Workflow completion. A second message is cataloged without another
+scan. These checks do not access production mail.
 
 The deploy job in CI applies pending migrations to the database that
 `FUMI_CATALOG_DATABASE_ID` names, after checking that it is `fumi-catalog`
@@ -141,23 +143,24 @@ database. Provisioning uses separately authorized credentials.
    bookkeeping table; use explicit read-only queries for inspection.
 4. Deploy the reviewed code and binding to the provisioned database. Existing
    deployment requires the production environment variable
-   `FUMI_CATALOG_DATABASE_ID` in GitHub Actions. Set it to the verified UUID so the
-   Worker-scoped token does not need a D1 API lookup to resolve a name.
-   Local tests and CI dry runs can omit it and use a local database.
-   The
-   CI deployment uses the versions strategy with `deploy-triggers: "true"` (ADR 0002,
-   amended 2026-11-23), so it also applies the configured Cron schedule. Verify
-   resource resolution and deployment credentials separately.
+   `FUMI_CATALOG_DATABASE_ID` in GitHub Actions. Set it to the verified UUID so
+   the Worker-scoped token does not need a D1 API lookup to resolve a name.
+   Local tests and CI dry runs can omit it and use a local database. The CI
+   deployment uses the versions strategy with `deploy-triggers: "true"` (ADR
+   0002, amended 2026-11-23), so it also applies the configured Cron schedule.
+   Verify resource resolution and deployment credentials separately.
 5. The Cron schedule is active (Cloudflare reports it created on 2026-11-08 at
-   03:03 UTC). A change to `triggers` in `cloudflare.config.ts` reaches production
-   with the next deployment, so review it like any other production change. Trigger
-   synchronization does not alter Email Routing.
+   03:03 UTC). A change to `triggers` in `cloudflare.config.ts` reaches
+   production with the next deployment, so review it like any other production
+   change. Trigger synchronization does not alter Email Routing.
 6. Verify scheduled runs, checkpoint progress, catalog rows against R2 evidence,
-   and unchanged Gmail delivery. Production acceptance remains pending until then.
+   and unchanged Gmail delivery. Production acceptance remains pending until
+   then.
 
-Rollback restores the prior Worker version. CI synchronizes triggers on every deploy,
-so to keep the Cron schedule off, remove it from `triggers` in the same change.
-Keep R2 originals and additive D1 data. No destructive rollback migration is needed.
+Rollback restores the prior Worker version. CI synchronizes triggers on every
+deploy, so to keep the Cron schedule off, remove it from `triggers` in the same
+change. Keep R2 originals and additive D1 data. No destructive rollback
+migration is needed.
 
 ## References
 

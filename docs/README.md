@@ -27,8 +27,8 @@ repository.
 
 Record a larger owner decision as an ADR in [`adr/`](adr/), and a smaller one in
 the owning page with the date and UTC time, for example
-`(owner, 2026-11-12 22:09 UTC)`. Land the record with the implementation PR or as
-its own docs PR.
+`(owner, 2026-11-12 22:09 UTC)`. Land the record with the implementation PR or
+as its own docs PR.
 
 A new ADR is named `NNNN-short-title.md`, numbered after the highest existing
 one; check open PRs for the same number first. It starts with `Status:` and
@@ -40,9 +40,9 @@ not confirmed by the owner.
 
 After acceptance, change an ADR only through a dated amendment section, keep the
 accepted text, and note the amendment in its `Status:`. An ADR that amends
-another also updates the other's `Status:`. Add each new ADR to the list below in
-the same PR. An accepted ADR can still be wrong; propose an amendment when the
-code or evidence shows a better option.
+another also updates the other's `Status:`. Add each new ADR to the list below
+in the same PR. An accepted ADR can still be wrong; propose an amendment when
+the code or evidence shows a better option.
 
 - [0001: Agent rules in AGENTS.md and decisions in the repository](adr/0001-rules-and-decision-records.md)
 - [0002: Deploy every main commit and apply its migrations](adr/0002-continuous-deployment.md)
