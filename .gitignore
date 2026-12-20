@@ -1,10 +1,6 @@
 node_modules/
 .wrangler/
-.cf/
 .cloudflare/
-dist/
-coverage/
-*.tsbuildinfo
 .env
 .env.*
 !.env.example
