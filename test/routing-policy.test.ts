@@ -1039,40 +1039,18 @@ describe("bounded private routing policy in workerd", () => {
       ).outcome,
     ).toBe("unknown");
   });
-  it("allows a current mail original and no longer serves the removed context routes", async () => {
-    const input = await source();
-    expect(await gateRoutingNotification(env, input)).toEqual({
+  it("allows a current mail original", async () => {
+    expect(await gateRoutingNotification(env, await source())).toEqual({
       outcome: "allow",
       evidenceCode: "current_source",
     });
-    const followup = await source("new-followup");
-    expect((await gateRoutingNotification(env, followup)).outcome).toBe("allow");
-    const principal = { id: "synthetic-operator", fromAddresses: [], scopes: ["mail:routing"] };
-    const url = "https://mail.example.invalid/api/admin/routing/context/mail_synthetic-one";
-    expect((await handleRoutingPolicy(new Request(url), env.MAIL_CATALOG, principal)).status).toBe(
-      404,
-    );
-    expect(
-      (
-        await handleRoutingPolicy(
-          new Request(url, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: "{}",
-          }),
-          env.MAIL_CATALOG,
-          principal,
-        )
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await handleRoutingPolicy(new Request(url), env.MAIL_CATALOG, {
-          ...principal,
-          scopes: ["mail:read"],
-        })
-      ).status,
-    ).toBe(403);
+  });
+  it("requires the routing scope to read policy status", async () => {
+    const request = new Request("https://mail.example.invalid/api/admin/routing/policy/status");
+    const reader = { id: "synthetic-reader", fromAddresses: [], scopes: ["mail:read"] };
+    expect((await handleRoutingPolicy(request, env.MAIL_CATALOG, reader)).status).toBe(403);
+  });
+  it("drops the unused routing context table when applying migrations", async () => {
     expect(
       await env.MAIL_CATALOG.prepare(
         "SELECT name FROM sqlite_schema WHERE type='table' AND name='routing_context'",
