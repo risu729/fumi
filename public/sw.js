@@ -48,20 +48,34 @@ self.addEventListener("push", (event) => {
   );
 });
 
+// Opens `page` for a tap on a notification, in a window this worker controls when there is
+// one (one on screen first), otherwise in a new one. The window is focused first and then
+// navigated: a client is its document, so after `navigate` the old client is gone and its
+// `focus` rejects, and Chrome allows `focus` only for a few seconds after the tap. In the
+// old order (navigate, then focus) a tap on a code's notification showed nothing on the
+// owner's phone (2026-12-21 04:08 UTC). `clients` is the worker's own; a test passes a
+// stand-in.
+async function openPage(clients, page) {
+  // Only windows this worker controls: it cannot navigate another one.
+  const windows = await clients.matchAll({ type: "window" });
+  const open =
+    windows.find((client) => client.focused) ??
+    windows.find((client) => client.visibilityState === "visible") ??
+    windows[0];
+  if (open) {
+    try {
+      const focused = await open.focus();
+      // null when the page ends on another origin, such as Access's sign-in: that window
+      // is on screen all the same.
+      return await focused.navigate(page);
+    } catch {
+      // Not focusable or not navigable: a new window instead.
+    }
+  }
+  return clients.openWindow(page);
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const page = pageOnThisOrigin(event.notification.data?.page);
-  event.waitUntil(
-    (async () => {
-      // Only windows this worker controls: it cannot navigate another one.
-      const [open] = await self.clients.matchAll({ type: "window" });
-      if (!open) return self.clients.openWindow(page);
-      try {
-        await open.navigate(page);
-      } catch {
-        return self.clients.openWindow(page);
-      }
-      return open.focus();
-    })(),
-  );
+  event.waitUntil(openPage(self.clients, pageOnThisOrigin(event.notification.data?.page)));
 });

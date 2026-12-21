@@ -1614,8 +1614,14 @@ the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 `title`, `body`, `path` and the optional `tag` and `copy`, with the
 [icons](#icons) `icon-192.png` and `badge-96.png` written into it) and
 `notificationclick` (opens that path if the URL parser places it on fumi's own
-origin, otherwise `/`; in a window the worker controls when there is one,
-otherwise in a new one). It has no `fetch` handler and stores nothing.
+origin, otherwise `/`; in a window the worker controls when there is one, one
+on screen first, otherwise in a new one). It focuses that window and then
+navigates the client `focus` returns: a client is its document, so after
+`navigate` the old one is gone and its `focus` rejects, and Chrome allows
+`focus` only for a few seconds after the tap. The earlier order (navigate, then
+focus the old client) left a tap on a code's notification showing nothing on
+the owner's phone (2026-12-21 04:08 UTC). A window that cannot be focused or
+navigated gives way to a new one. It has no `fetch` handler and stores nothing.
 
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch.

@@ -860,6 +860,59 @@ async function visit(size, colorScheme) {
     ].map((path) => new URL(pageOnThisOrigin(path)).pathname),
   );
   assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
+  // A tap focuses a window first and navigates the client `focus` gives back: a client is
+  // its document, so the old one is gone after `navigate`. A window on screen comes
+  // before one in the background; one that cannot be focused gives way to a new window.
+  // Stand-ins for `clients` record the calls: only a real tap may focus or open a window.
+  const taps = await serviceWorker.evaluate(async () => {
+    const tap = async (windows) => {
+      const calls = [];
+      const window = ([id, visibilityState, focusable]) => ({
+        id,
+        focused: false,
+        visibilityState,
+        focus: async () => {
+          if (!focusable) throw new DOMException("Not allowed to focus a window.");
+          calls.push(`focus ${id}`);
+          return {
+            navigate: async (page) => {
+              calls.push(`navigate ${id}' ${page}`);
+              return { id: `${id}'` };
+            },
+          };
+        },
+        navigate: async () => calls.push(`navigate ${id} unfocused`),
+      });
+      const clients = {
+        matchAll: async (options) => {
+          calls.push(`matchAll ${options.type}`);
+          return windows.map(window);
+        },
+        openWindow: async (page) => calls.push(`openWindow ${page}`),
+      };
+      await openPage(clients, "/m/1?copy=code");
+      return calls;
+    };
+    return [
+      await tap([
+        ["hidden", "hidden", true],
+        ["shown", "visible", true],
+      ]),
+      await tap([["hidden", "hidden", true]]),
+      await tap([["denied", "visible", false]]),
+      await tap([]),
+    ];
+  });
+  assert.deepEqual(
+    taps,
+    [
+      ["matchAll window", "focus shown", "navigate shown' /m/1?copy=code"],
+      ["matchAll window", "focus hidden", "navigate hidden' /m/1?copy=code"],
+      ["matchAll window", "openWindow /m/1?copy=code"],
+      ["matchAll window", "openWindow /m/1?copy=code"],
+    ],
+    name,
+  );
   // The notification's images are the files, written into the worker: Access answers a
   // notification's fetch of the files themselves with 401.
   const notificationImages = await serviceWorker.evaluate(() => [ICON, BADGE]);
