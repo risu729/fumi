@@ -262,6 +262,7 @@ describe("list_routing_rules", () => {
       id: null,
       rules: [],
       fallback: null,
+      fallback_suppresses_push_only_rules: null,
       activated: null,
     });
     expect(listed.rule_sets).toEqual([]);
@@ -284,6 +285,7 @@ describe("list_routing_rules", () => {
       notify_received_after: null,
       configuration_sha256: await routerHash(newerConfig),
       fallback: "unresolved",
+      fallback_suppresses_push_only_rules: false,
     });
     expect(listed.rule_set.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
     expect(listed.rule_set.rules.map((rule) => rule.id)).toEqual([
@@ -300,6 +302,7 @@ describe("list_routing_rules", () => {
       urgent: null,
       label: null,
       push: null,
+      suppresses_push_only_rules: true,
       spam: null,
       expires_at: null,
       expired: false,
@@ -322,7 +325,11 @@ describe("list_routing_rules", () => {
       activated: false,
       configuration_sha256: await routerHash(config),
     });
-    expect(older.rule_set.rules[0]).toMatchObject({ id: "synthetic-alpha", label: "Alpha notice" });
+    expect(older.rule_set.rules[0]).toMatchObject({
+      id: "synthetic-alpha",
+      label: "Alpha notice",
+      suppresses_push_only_rules: false,
+    });
     // The newest set named by its id is the same set as without one.
     expect((await listRoutingRules(env, 4)).rule_set).toMatchObject({ id: 4, activated: true });
     const missing = await listRoutingRules(env, 9);

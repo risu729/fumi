@@ -434,6 +434,7 @@ const ruleSetOutput = v.strictObject({
   destination_id: v.nullable(v.string()),
   configuration_sha256: v.nullable(sha256),
   fallback: v.nullable(ruleOutcome),
+  fallback_suppresses_push_only_rules: v.nullable(v.boolean()),
   rules: v.array(
     v.strictObject({
       id: routingId,
@@ -444,6 +445,7 @@ const ruleSetOutput = v.strictObject({
       urgent: v.nullable(v.boolean()),
       label: v.nullable(v.string()),
       push: v.nullable(v.boolean()),
+      suppresses_push_only_rules: v.boolean(),
       spam: v.nullable(v.boolean()),
       expires_at: v.nullable(isoTime),
       expired: v.boolean(),
@@ -474,6 +476,10 @@ const ruleChangeOutput = v.strictObject({
   changed_at: isoTime,
   rule_count: count,
   dispatch: v.picklist(["active", "draining", "paused", "stale", "disabled", "unknown"]),
+});
+const ruleEditOutput = v.strictObject({
+  ...ruleChangeOutput.entries,
+  suppresses_push_only_rules: v.boolean(),
 });
 const policyEntry = v.strictObject({
   id: v.pipe(count, v.minValue(1)),
@@ -518,8 +524,8 @@ const getPolicyOutput = v.strictObject({
   policies: v.nullable(v.array(policyEntry)),
 });
 const routingOutputs = {
-  propose_routing_rule: ruleChangeOutput,
-  update_routing_rule: ruleChangeOutput,
+  propose_routing_rule: ruleEditOutput,
+  update_routing_rule: ruleEditOutput,
   retire_routing_rule: ruleChangeOutput,
   rollback_routing_rules: ruleChangeOutput,
   update_routing_settings: ruleChangeOutput,
