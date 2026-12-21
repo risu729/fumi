@@ -12,6 +12,7 @@ import {
 } from "../src/mcp.ts";
 import { handleHttp } from "../src/http.ts";
 import { bridge, toolSchemas } from "../src/mcp-schemas.ts";
+import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 
 const reader: MailPrincipal = { id: "synthetic-reader", scopes: ["mail:read"], fromAddresses: [] };
@@ -132,6 +133,193 @@ describe("official MCP HTTP transport", () => {
       await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources WHERE external_id=?")
         .bind(id)
         .run();
+    }
+  });
+  it("executes all three SMS searches with the SMS grant and reports only known input paths", async () => {
+    const p = { ...reader, scopes: ["sms:read", "mail:read", "mail:state"] };
+    const { client } = await clientFor(p);
+    try {
+      await client.listTools();
+      const search = (args: Record<string, unknown>) =>
+        client.callTool({ name: "search_sms", arguments: args });
+      const pages = await Promise.all([
+        search({}),
+        search({ state: "new" }),
+        search({ state: "kept" }),
+      ]);
+      for (const page of pages) {
+        expect(page.isError).not.toBe(true);
+        expect(page.structuredContent).toMatchObject({ messages: expect.any(Array) });
+      }
+      const bad = await search({ state: "private-value" });
+      expect(bad).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "invalid_arguments", path: "state" } },
+      });
+      const extra = await search({ "private-key": "private-value" });
+      expect(extra.structuredContent).toEqual({ error: { code: "invalid_arguments" } });
+      const change = await client.callTool({
+        name: "set_mail_state",
+        arguments: {
+          ids: ["mail_synthetic"],
+          actor: "test",
+          state: "private-value",
+        },
+      });
+      expect(change).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "invalid_arguments", path: "state" } },
+      });
+      expect(JSON.stringify([bad, extra, change])).not.toContain("private-");
+    } finally {
+      await client.close();
+    }
+  });
+  it("keeps missing tools and hidden tools indistinguishable even in a stale listing", async () => {
+    const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { client } = await clientFor();
+    try {
+      const tools = await client.listTools();
+      expect(tools.tools.map((t) => t.name)).not.toContain("search_sms");
+      const call = (name: string, args: Record<string, unknown> = {}) =>
+        client.callTool({ name, arguments: args });
+      const rejected = {
+        code: -32602,
+        data: { code: "tool_unavailable", diagnostic_id: expect.any(String) },
+      };
+      await expect(call("search_sms")).rejects.toMatchObject(rejected);
+      await expect(call("search_sms", { state: "new" })).rejects.toMatchObject(rejected);
+      await expect(call("search_sms", { state: "kept" })).rejects.toMatchObject(rejected);
+      await expect(call("set_mail_state", { note: "private-text" })).rejects.toMatchObject(
+        rejected,
+      );
+      await expect(call("private-name")).rejects.toMatchObject(rejected);
+      expect((await client.callTool({ name: "search_emails", arguments: {} })).isError).not.toBe(
+        true,
+      );
+      // A 2025 connection can get this RPC error in an HTTP 200 event stream.
+      const response = await handleMcp(
+        new Request("https://fumi.example.invalid/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": "2025-11-25",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: "private-id",
+            method: "tools/call",
+            params: { name: "search_sms", arguments: {} },
+          }),
+        }),
+        context(),
+        reader,
+      );
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).toContain("tool_unavailable");
+      expect(body).toContain("tools/list");
+      expect(body).not.toContain("search_sms");
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private-");
+      expect(
+        log.mock.calls.filter(([line]) => String(line).includes("tool_unavailable")),
+      ).toHaveLength(6);
+    } finally {
+      log.mockRestore();
+      await client.close();
+    }
+  });
+  it("logs an SDK rejection before dispatch without reflecting its header or body", async () => {
+    const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const response = await handleMcp(
+        new Request("https://fumi.example.invalid/mcp", {
+          method: "POST",
+          headers: { "content-type": "private-type", "mcp-name": "private-name" },
+          body: "private-body",
+        }),
+        context(),
+        reader,
+      );
+      expect(response.status).toBe(415);
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: "mcp_transport_error" }));
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private-");
+    } finally {
+      log.mockRestore();
+    }
+  });
+  it("distinguishes an unavailable SMS search from a state batch that may have committed", async () => {
+    const p = { ...reader, scopes: ["sms:read", "mail:read", "mail:state"] };
+    const log = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const broken = vi.fn(() => {
+      throw new Error("private-query");
+    });
+    const lookup = await clientFor(p, {
+      ...context(),
+      MAIL_CATALOG: { withSession: broken } as unknown as D1Database,
+    });
+    const write = await clientFor(p);
+    const [first, second] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2030-01-01T00:00:00.000Z" },
+      { at: "2030-01-02T00:00:00.000Z" },
+    ]);
+    await env.MAIL_CATALOG.prepare(`CREATE TRIGGER fail_second BEFORE INSERT ON mail_states
+      WHEN NEW.received_at='2030-01-02T00:00:00.000Z'
+      BEGIN SELECT RAISE(ABORT,'private-write'); END`).run();
+    try {
+      const search = await lookup.client.callTool({ name: "search_sms", arguments: {} });
+      expect(search).toMatchObject({
+        isError: true,
+        structuredContent: {
+          error: { code: "sms_search_unavailable", diagnostic_id: expect.any(String) },
+        },
+      });
+      expect(broken).toHaveBeenCalledTimes(1);
+      const before = write.requests.length;
+      const change = await write.client.callTool({
+        name: "set_mail_state",
+        arguments: {
+          ids: [first!.id, second!.id],
+          actor: "test",
+          state: "kept",
+          note: "private-note",
+        },
+      });
+      expect(change).toMatchObject({
+        isError: true,
+        structuredContent: {
+          error: { code: "state_change_unknown", diagnostic_id: expect.any(String) },
+        },
+      });
+      expect(write.requests.length - before).toBe(1);
+      const rows = await env.MAIL_CATALOG.prepare(
+        "SELECT raw_key FROM mail_state_changes WHERE raw_key IN (?,?)",
+      )
+        .bind(first!.rawKey, second!.rawKey)
+        .all();
+      expect(rows.results).toEqual([{ raw_key: first!.rawKey }]);
+      for (const result of [search, change]) {
+        const { error } = v.parse(
+          v.strictObject({
+            error: v.strictObject({
+              code: v.string(),
+              diagnostic_id: v.pipe(v.string(), v.uuid()),
+            }),
+          }),
+          result.structuredContent,
+        );
+        expect(log).toHaveBeenCalledWith(JSON.stringify({ event: "mcp_call_failed", ...error }));
+      }
+      const trace = JSON.stringify([log.mock.calls, search, change]);
+      expect(trace).not.toContain("private-");
+      expect(trace).not.toContain(first!.id);
+      expect(trace).not.toContain(second!.id);
+    } finally {
+      log.mockRestore();
+      await env.MAIL_CATALOG.exec("DROP TRIGGER fail_second");
+      await lookup.client.close();
+      await write.client.close();
     }
   });
   it("rejects unknown arguments and unsupported queries with closed errors", async () => {
