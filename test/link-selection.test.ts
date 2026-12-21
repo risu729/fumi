@@ -535,27 +535,48 @@ describe("link selection", () => {
   it("times out a stalled model request and body", async () => {
     await configure();
     vi.useFakeTimers();
+    const requested = Promise.withResolvers<void>();
     const stalled = mockModel(
       (request) =>
         new Promise<Response>((_resolve, reject) => {
           request.signal.addEventListener("abort", () => reject(request.signal.reason), {
             once: true,
           });
+          requested.resolve();
         }),
     );
     const pending = selectLinkDownloads(modelEnv(), input(), {
       fetch: stalled.send,
       now: () => now,
     });
+    // Policy lookup and reading the mock request body both precede the stalled fetch.
+    // The fake clock cannot drive those operations.
+    await requested.promise;
     await vi.advanceTimersByTimeAsync(LINK_SELECTION_LIMITS.timeoutMs + 1);
     expect(await pending).toEqual({ ok: false, code: "model_timeout" });
 
     const cancel = vi.fn(() => new Promise<void>(() => undefined));
-    const slowBody = mockModel(() => new Response(new ReadableStream({ cancel })));
+    const bodyRead = Promise.withResolvers<void>();
+    const slowBody = mockModel(
+      () =>
+        new Response(
+          new ReadableStream(
+            {
+              pull() {
+                bodyRead.resolve();
+              },
+              cancel,
+            },
+            { highWaterMark: 0 },
+          ),
+        ),
+    );
     const reading = selectLinkDownloads(modelEnv(), input(), {
       fetch: slowBody.send,
       now: () => now,
     });
+    // No read-ahead, so pull signals that the response reader is waiting.
+    await bodyRead.promise;
     await vi.advanceTimersByTimeAsync(LINK_SELECTION_LIMITS.timeoutMs + 1);
     expect(await reading).toEqual({ ok: false, code: "model_timeout" });
     expect(cancel).toHaveBeenCalledTimes(1);
