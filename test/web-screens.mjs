@@ -887,8 +887,8 @@ async function visit(size, colorScheme) {
           }
           calls.push(`focus ${id}`);
           return {
-            navigate: async (page) => {
-              calls.push(`navigate ${id} ${page}`);
+            navigate: async (path) => {
+              calls.push(`navigate ${id} ${path}`);
               // null: the page ended on another origin, such as Access's sign-in.
               return ends === "here" ? { id: `${id} after` } : null;
             },
@@ -901,9 +901,9 @@ async function visit(size, colorScheme) {
           calls.push(`matchAll ${options.type}`);
           return windows.map(window);
         },
-        openWindow: async (page) => {
-          use(`openWindow ${page}`);
-          calls.push(`openWindow ${page}`);
+        openWindow: async (path) => {
+          use(`openWindow ${path}`);
+          calls.push(`openWindow ${path}`);
           return { id: "new" };
         },
       };
