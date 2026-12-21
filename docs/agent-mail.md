@@ -179,6 +179,39 @@ It also searches the plain-text bodies of the caller's own fumi-sent mail, and
 its `filters` accept `in:sent` and `in:inbox`
 ([sent mail body search](sent-body-search.md)).
 
+## Diagnosing an unavailable MCP tool
+
+A caller can get a JSON-RPC error even over HTTP 200. Check the current
+connection's `tools/list` and `get_profile` before relying on an earlier list.
+A portal may prefix `search_sms` as `fumi_search_sms`. The name on the direct
+connection to fumi is `search_sms`. It requires `sms:read`. Mail search can
+work without that scope.
+
+- JSON-RPC `-32602` with `error.data.code: "tool_unavailable"` means fumi
+  did not list that name for this connection. An unknown name and a tool
+  hidden by permissions get the same answer. Check the integration's name
+  mapping and refresh its list. Do not expand the grant to diagnose it.
+- An invoked tool can return `isError: true` with `structuredContent.error`
+  and the same error in its text. For `search_sms` and `set_mail_state`,
+  `invalid_arguments` names the first known schema path when available,
+  without echoing values or extra keys. `sms_search_unavailable` means
+  the search failed unexpectedly. It says nothing about the number of SMS.
+  After `state_change_unknown`, read back **every** ID before deciding
+  whether to try a change again. A batch writes each ID independently.
+- These three availability errors include a server-generated `diagnostic_id`.
+  It matches the code and ID recorded as `mcp_call_failed` in Workers Logs.
+  The SDK's transport error callback records `mcp_transport_error` without
+  the SDK's message. These events omit tool names, caller IDs, arguments,
+  headers and exceptions. Fumi does not replay a failed call.
+
+On 2026-12-21 the
+[reported searches](https://github.com/risu729/fumi/issues/488) with `{}`,
+`{"state":"new"}` and `{"state":"kept"}` succeeded through the portal. A
+synthetic mail-only connection reproduced an RPC rejection for all three while
+mail search worked. A connection with `sms:read` succeeded. The original
+caller's generic message omitted the RPC code. Neither the original grant nor
+the point of rejection can be inferred from that message.
+
 ## Searching sent mail
 
 Owner request (2026-11-23, before 00:14 UTC): make sent mail searchable over MCP
