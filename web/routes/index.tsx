@@ -16,12 +16,25 @@ import {
 } from "react";
 import { newestFirst } from "../../src/list-order.ts";
 import type { MailListRow, MailSearchInvalid } from "../../src/web-context.ts";
-import { FilterButton, FilterChips, FilterSheet, type Kind } from "../filters.tsx";
+import {
+  FilterButton,
+  FilterChips,
+  FilterSheet,
+  type FilterPanel,
+  type Kind,
+} from "../filters.tsx";
 import { MailList } from "../mail-list.tsx";
 import { getMailList, searchMail } from "../mail.ts";
 import { LoadFailed } from "../load-failed.tsx";
 import { SearchBox } from "../search-box.tsx";
-import { hasFilters, listReads, readQuery, withTyped, writeQuery } from "../search-query.ts";
+import {
+  hasFilters,
+  listReads,
+  readQuery,
+  smsQueryRest,
+  withTyped,
+  writeQuery,
+} from "../search-query.ts";
 import { Shell } from "../shell.tsx";
 import { clockTime } from "../time.ts";
 
@@ -237,8 +250,8 @@ function Top(props: { now: number | null; children?: ReactNode }) {
   const go = (query: string, only: Kind | null) =>
     void navigate({ to: "/", search: here(query, only) });
   // When the filter sheet was opened, which its "last days" count from; null when shut.
-  const [sheetAt, setSheetAt] = useState<number | null>(null);
-  const openSheet = () => setSheetAt(Date.now());
+  const [sheet, setSheet] = useState<{ panel: FilterPanel; now: number } | null>(null);
+  const openSheet = (panel: FilterPanel) => setSheet({ panel, now: Date.now() });
   return (
     <>
       <header className="sticky top-0 z-[2] bg-page px-2 pt-2 pb-1">
@@ -258,7 +271,10 @@ function Top(props: { now: number | null; children?: ReactNode }) {
             hint={HINT}
             onSearch={(text) => go(withTyped(text, filters), kind)}
           >
-            <FilterButton on={hasFilters(filters) || kind !== null} onOpen={openSheet} />
+            <FilterButton
+              on={hasFilters(filters) || kind !== null}
+              onOpen={() => openSheet("all")}
+            />
           </SearchBox>
         </div>
         {props.children}
@@ -281,18 +297,20 @@ function Top(props: { now: number | null; children?: ReactNode }) {
           />
         )}
       </FilterChips>
-      <FilterSheet
-        open={sheetAt !== null}
-        onClose={() => setSheetAt(null)}
-        filters={filters}
-        kind={kind}
-        now={sheetAt ?? 0}
-        onApply={(next, only) => {
-          setSheetAt(null);
-          // SMS have no words to search: the box's words go with mail alone.
-          go(writeQuery(only === "sms" ? "" : rest, next), only);
-        }}
-      />
+      {sheet ? (
+        <FilterSheet
+          panel={sheet.panel}
+          filters={filters}
+          kind={kind}
+          now={sheet.now}
+          onApply={(next, only) => {
+            setSheet(null);
+            // An unchanged sheet must not reset a page reached by a cursor.
+            if (only === kind && writeQuery(rest, next) === writeQuery(rest, filters)) return;
+            go(writeQuery(only === "sms" ? smsQueryRest(rest) : rest, next), only);
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -308,8 +326,9 @@ const HINT = (
       Narrow with <code>from:</code>, <code>to:</code>, <code>subject:</code>,{" "}
       <code>after:2026-12-01</code>, <code>before:</code>, <code>has:attachment</code>,{" "}
       <code>in:inbox</code>, <code>in:sent</code>, <code>is:todo</code> (<code>new</code>,{" "}
-      <code>kept</code>, <code>done</code>), <code>outcome:notified</code> (or{" "}
-      <code>-outcome:</code>), <code>is:spam</code> or <code>-is:spam</code>.
+      <code>kept</code>, <code>done</code>, <code>unmarked</code>), <code>outcome:notified</code>{" "}
+      (or <code>-outcome:</code>), <code>is:spam</code> or <code>-is:spam</code>. Use commas for
+      alternatives like <code>is:new,done</code> or <code>outcome:ignored,none</code>.
     </p>
   </>
 );

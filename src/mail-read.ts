@@ -13,6 +13,12 @@ import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
 import { isSmimeSignature, readMailSmime, smimeForMcp, smimeSignatureSql } from "./smime-view.ts";
 import { labelled, mailOutcome } from "./mail-outcome.ts";
+import {
+  searchStates,
+  searchOutcomes,
+  type SearchState,
+  type SearchOutcome,
+} from "./search-values.ts";
 import { readRuleLabels, type DispatchConfigurationSource } from "./routing-dispatch-config.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { truncateCodeUnits } from "./utf16.ts";
@@ -833,25 +839,11 @@ type SearchFilter =
   | { kind: "date"; operator: "after" | "before"; value: string }
   | { kind: "attachment" }
   | { kind: "mailbox"; label: "INBOX" | "SENT" }
-  | { kind: "state"; value: "new" | "kept" | "todo" | "done" }
-  /** `outcome:<result>`, or `-outcome:<result>` (`negated`): every other live mail, mail
-   * with no routing record included. */
-  | { kind: "outcome"; value: OutcomeResult; negated: boolean }
+  | { kind: "state"; values: readonly SearchState[] }
+  | { kind: "outcome"; values: readonly SearchOutcome[]; negated: boolean }
   /** `is:spam` (true) and `-is:spam` (false): the decision's spam flag (ADR 0021). */
   | { kind: "spam"; value: boolean }
   | { kind: "message_id"; ids: string[] };
-const STATE_VALUES = new Set(["new", "kept", "todo", "done"]);
-/** The results `outcome:` takes: `routing_outcome.result` of read_email. */
-export const OUTCOME_RESULTS = [
-  "notified",
-  "left",
-  "ignored",
-  "owner",
-  "unknown",
-  "pending",
-  "failed",
-] as const;
-export type OutcomeResult = (typeof OUTCOME_RESULTS)[number];
 const MAILBOXES: Record<string, "INBOX" | "SENT"> = { inbox: "INBOX", sent: "SENT" };
 /** `in:` is accepted only where sent mail is searched: search_emails, search_email_ids
  * and search_mail_content. */
@@ -887,16 +879,15 @@ function parseSearchFilters(query: string, mailbox: boolean): SearchFilter[] {
       return { kind: "attachment" };
     }
     if (operator === "is") {
-      const state = value.toLowerCase();
-      if (state === "spam") return { kind: "spam", value: true };
-      if (!STATE_VALUES.has(state)) throw new MailReadError("unsupported_query");
-      return { kind: "state", value: state as "new" | "kept" | "todo" | "done" };
+      if (value.toLowerCase() === "spam") return { kind: "spam", value: true };
+      const values = searchStates(value);
+      if (!values) throw new MailReadError("unsupported_query");
+      return { kind: "state", values };
     }
     if (operator === "outcome") {
-      const result = value.toLowerCase();
-      if (!(OUTCOME_RESULTS as readonly string[]).includes(result))
-        throw new MailReadError("unsupported_query");
-      return { kind: "outcome", value: result as OutcomeResult, negated };
+      const values = searchOutcomes(value);
+      if (!values) throw new MailReadError("unsupported_query");
+      return { kind: "outcome", values, negated };
     }
     if (operator === "rfc822msgid") {
       // Extraction keeps the header as written, normally in angle brackets; match the
@@ -964,30 +955,34 @@ const OTHER_COPY_TODO_SQL = `EXISTS(SELECT 1 FROM mail_identity a
     WHERE a.raw_key=s.raw_key AND a.identity_version='${IDENTITY_VERSION}' AND a.status='complete'
       AND s.raw_state='present' AND a.raw_sha256=s.raw_sha256 AND ${todoSql("s2")})`;
 /** The condition that an item of table or alias `alias` holds `value`, ignoring copies. */
-export function itemStateSql(alias: string, value: "new" | "kept" | "todo" | "done") {
+export function itemStateSql(alias: string, value: SearchState | "todo") {
+  if (value === "unmarked") return `${listStateSql(alias, "1")} IS NULL`;
   if (value === "new") return newSql(alias);
   if (value === "todo") return todoSql(alias);
   return stateRow(alias, value);
 }
-function stateSql(value: "new" | "kept" | "todo" | "done") {
-  const live = "+s.source_kind='email_routing'";
-  return value === "done"
-    ? `(${live} AND ${stateRow("s", "done")} AND NOT ${OTHER_COPY_TODO_SQL})`
-    : `(${live} AND ${itemStateSql("s", value)})`;
+function stateSql(values: readonly SearchState[], kind: "mail" | "sms") {
+  const any = values
+    .map((value) =>
+      kind === "mail" && value === "done"
+        ? `(${stateRow("s", "done")} AND NOT ${OTHER_COPY_TODO_SQL})`
+        : itemStateSql("s", value),
+    )
+    .join(" OR ");
+  return kind === "mail" ? `(+s.source_kind='email_routing' AND (${any}))` : `(${any})`;
 }
 /** A live original `s` whose routing decision for its current bytes is marked as spam
  * (`routing_dispatch_jobs.spam`, ADR 0021 decision 4). Bound values: none. */
 const SPAM_SQL = `(+s.source_kind='email_routing' AND EXISTS(SELECT 1 FROM routing_dispatch_jobs j
     WHERE j.raw_key=s.raw_key AND j.source_sha256=s.raw_sha256 AND j.spam=1))`;
-/**
- * A live original `s` whose routing result is `value` (`outcome:`), or is anything else,
- * no result included (`-outcome:`): the negation stays within live mail, unlike
- * `-is:spam`. The value is one of OUTCOME_RESULTS, written as a literal: it binds nothing.
- */
-export const outcomeSql = (value: OutcomeResult, negated: boolean) =>
-  negated
-    ? `(+s.source_kind='email_routing' AND COALESCE(${outcomeResultSql("s")},'')<>'${value}')`
-    : `(+s.source_kind='email_routing' AND ${outcomeResultSql("s")}='${value}')`;
+/** Test the routing result once, even for several choices. Only the constants returned
+ * by searchOutcomes reach SQL. Missing results count as `none`, so `-outcome:notified`
+ * still matches items without a decision. Imported mail never has a live outcome. */
+function outcomeSql(filter: Extract<SearchFilter, { kind: "outcome" }>, kind: "mail" | "sms") {
+  const values = filter.values.map((value) => `'${value}'`).join(",");
+  const match = `COALESCE(${outcomeResultSql("s")},'none') ${filter.negated ? "NOT IN" : "IN"} (${values})`;
+  return kind === "mail" ? `(+s.source_kind='email_routing' AND ${match})` : match;
+}
 /** An SMS row `s` whose routing decision for its bytes is marked as spam. */
 const SMS_SPAM_SQL = `EXISTS(SELECT 1 FROM routing_dispatch_jobs j2
     WHERE j2.raw_key=s.raw_key AND j2.source_sha256=s.raw_sha256 AND j2.spam=1)`;
@@ -1010,15 +1005,11 @@ export function listFilterSql(query: string): { mail: string[]; sms: string[] } 
   const sms: string[] = [];
   for (const filter of filters)
     if (filter.kind === "state") {
-      mail.push(stateSql(filter.value));
-      sms.push(itemStateSql("s", filter.value));
+      mail.push(stateSql(filter.values, "mail"));
+      sms.push(stateSql(filter.values, "sms"));
     } else if (filter.kind === "outcome") {
-      mail.push(outcomeSql(filter.value, filter.negated));
-      sms.push(
-        filter.negated
-          ? `COALESCE(${outcomeResultSql("s")},'')<>'${filter.value}'`
-          : `${outcomeResultSql("s")}='${filter.value}'`,
-      );
+      mail.push(outcomeSql(filter, "mail"));
+      sms.push(outcomeSql(filter, "sms"));
     } else if (filter.kind === "spam" && filter.value) {
       mail.push(SPAM_SQL);
       sms.push(SMS_SPAM_SQL);
@@ -1038,8 +1029,8 @@ function archiveFilterSql(filters: SearchFilter[]) {
           : `(${gmailLabel("SENT")} OR ${IMPORTED_SENT_SQL})`,
       );
     else if (filter.kind === "attachment") clauses.push("COALESCE(e.attachment_count,0)>0");
-    else if (filter.kind === "state") clauses.push(stateSql(filter.value));
-    else if (filter.kind === "outcome") clauses.push(outcomeSql(filter.value, filter.negated));
+    else if (filter.kind === "state") clauses.push(stateSql(filter.values, "mail"));
+    else if (filter.kind === "outcome") clauses.push(outcomeSql(filter, "mail"));
     else if (filter.kind === "spam") clauses.push(filter.value ? SPAM_SQL : `NOT ${SPAM_SQL}`);
     else if (filter.kind === "message_id") {
       // The expression must match the index in migrations/0020_thread_lookup.sql.
@@ -1974,7 +1965,10 @@ export async function searchMail(
   // An archive_source walks the order within its kind, so a search of live captures
   // never reads the Gmail copies around and below them. is: and (-)outcome: select live mail
   // only, so they walk the live captures too, and is:new only those since the start time.
-  const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.value] : []));
+  // A range or index for one state cannot constrain a union with another state.
+  const states = filters.flatMap((filter) => (filter.kind === "state" ? [filter.values] : []));
+  const requiresState = (state: SearchState) =>
+    states.some((group) => group.length === 1 && group[0] === state);
   const liveOnly =
     states.length > 0 ||
     filters.some((filter) => filter.kind === "outcome" || (filter.kind === "spam" && filter.value));
@@ -1983,7 +1977,7 @@ export async function searchMail(
     range.unshift("s.source_kind=?");
     rangeValues.unshift(walkKind);
   }
-  if (states.includes("new"))
+  if (requiresState("new"))
     range.push("COALESCE(s.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)");
   const [archived, sent] = await Promise.all([
     archivePage(env, {
@@ -1991,7 +1985,7 @@ export async function searchMail(
         walkKind === null ? "archive_sources_search_order" : "archive_sources_search_kind_order",
       // A Message-ID or kept mail matches a few originals found through their own
       // indexes; a walk of the page order would read every original before them.
-      direct: filters.some((filter) => filter.kind === "message_id") || states.includes("kept"),
+      direct: filters.some((filter) => filter.kind === "message_id") || requiresState("kept"),
       where: clauses.join(" AND "),
       values,
       range,
@@ -2068,6 +2062,7 @@ export async function searchMail(
       "is:kept",
       "is:todo",
       "is:done",
+      "is:unmarked",
       "is:spam",
       "-is:spam",
       "outcome:",

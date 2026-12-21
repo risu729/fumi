@@ -121,7 +121,8 @@ search without a word.
   the query's words and the chips its filters ([filters](#filters)); every
   filter is offered whatever is shown.
 - **Who reads it.** With nothing in `q`, or only Status (`is:new`, `is:kept`,
-  `is:todo`, `is:done`), Outcome (`outcome:<result>`, `-outcome:<result>`) and
+  `is:todo`, `is:done`, `is:unmarked`), Outcome (`outcome:<result>`,
+  `-outcome:<result>`, including several choices per operator) and
   Spam (`is:spam`), the list reads it itself (`listReads` in
   `web/search-query.ts`, `listFilterSql` in `src/mail-read.ts`): live mail and
   SMS, newest first, both ways, kept up to date, with the clauses the search
@@ -393,7 +394,7 @@ the text colour.
 | Word | Icon (lucide) |
 | --- | --- |
 | "Notified" | `bell`, in the accent colour |
-| "Left" | `bell-off`; also on the "Not notified" chip above the rows |
+| "Left" | `bell-off` |
 | "Ignored" | `eye-off` |
 | "Handled by" | `user-check`, in the accent colour |
 | "Undecided" | `circle-pause`, in the warning colour |
@@ -470,8 +471,8 @@ the job is restated only on the next routing pass.
 
 ### Not notified
 
-`/?q=-outcome:notified` lists the mail and SMS nobody was told about; its chip,
-"Outcome: Not notified" with a cross, leads back to `/` (keeping the
+`/?q=-outcome:notified` lists the mail and SMS nobody was told about.
+The cross on the "Not notified" chip leads back to `/` (keeping the
 [type](#sms), if one is set). The full list shows no such chip: the owner asked
 for "Not notified" not to be shown by default (2026-12-11 16:25 UTC); the
 [filter sheet](#filters)'s Outcome chooses it. It leaves out the mail whose
@@ -520,26 +521,34 @@ says what is shown, and the MCP tools take the same query
 | To      | To, an address                                                                                            | `to:x`                                    |
 | Date    | Received: Any time, 7 days, 30 days, dates                                                                | `after:` and `before:` days               |
 | Files   | Has: Files                                                                                                | `has:attachment`                          |
-| Status  | Status: Any, To do, New, Kept, Done                                                                       | `is:todo`, `is:new`, `is:kept`, `is:done` |
-| Outcome | Outcome: Any, Notified, Not notified, Left, Ignored, Handled by owner, Undecided, Pending, Failed          | `outcome:notified`, `-outcome:notified`, `outcome:left`, … |
+| Status  | Any, To do, New, Kept, Done, Unmarked | `is:todo`, `is:new,done`, `is:unmarked`, … |
+| Outcome | Any, Not notified, Notified, Left, Ignored, Handled by owner, Undecided, Pending, Failed, No result | `outcome:notified`, `-outcome:notified`, `outcome:left,ignored`, `outcome:none`, … |
 | Spam    | Spam: Any, Spam, Not spam                                                                                 | `is:spam`, `-is:spam`                     |
 
-- **Chips.** The set chips come first, so a narrowing is seen without a sideways
-  scroll; a chip that is not set opens the sheet (Files sets itself, as it has
-  no value); a set chip shows its icon, its value ("GitHub", "Last 7 days", "Dec
-  4 – Dec 10") and a cross, and a tap takes it off; a screen reader hears "From:
-  GitHub, take off". They scroll sideways when they do not fit. The sliders
-  button at the end of the box opens the sheet, with a dot while a filter is
-  set.
-- **Sheet.** A bottom sheet on a phone and a box in the middle of a wider
-  window, like the sheets the list opens from a row. "Show results" applies it;
-  "Clear" empties it. It has every filter and "Type" (below) on every view;
-  Status, Outcome and Spam with "Spam" go with SMS too, the others with mail
-  alone.
+- **Chips.** From, Status, Outcome and Spam each open an editor for that field
+  alone
+  ([owner feedback](https://github.com/risu729/fumi/issues/483#issuecomment-7667085971),
+  2026-12-13 at 05:58 UTC). To, Date and Files appear once set. Active chips
+  come first and show their values. Tap the value to edit it or the cross to
+  remove it. The chips scroll sideways. The sliders button opens all filters
+  together, with a dot when any are set.
+- **Sheet.** [The owner asked](https://github.com/risu729/fumi/issues/483)
+  on 2026-12-13 to apply changes on close. Use the cross, Escape, a tap
+  outside or Enter in a text field. The suggestion list handles Escape and
+  selection first. Clear removes the field in a single editor or all filters
+  including Type in the full sheet. Both keep the search words. Clearing the
+  last filter with no words returns to the ordinary inbox.
+- **Multiple selections.** Mail and SMS selects both types. Any checks all
+  values and omits that operator. Choose one to start a selection, then add or
+  remove others. Choosing all or removing the last restores Any. To do checks
+  New and Kept. Not notified checks all outcomes except Notified, including No
+  result. Several values in one field match any of them. Separate fields must
+  all match. See [searching by state](mail-state.md#searching-by-state) for
+  how Unmarked and No result differ from New and Undecided.
 - **The box.** It shows the query's words and operators that are not chips, and
   the chips the filters: the first `from:`, `to:`, `after:`, `before:` (each a
-  `YYYY-MM-DD` day), `has:attachment` and `is:todo`, `is:new`, `is:kept` or
-  `is:done`, `outcome:` or `-outcome:notified`, and `is:spam` or `-is:spam` of
+  `YYYY-MM-DD` day), `has:attachment`, a state operator, `outcome:` or
+  `-outcome:notified`, and `is:spam` or `-is:spam` of
   the query. An operator given more than once (every copy of it), a day not on
   the calendar, a value quoted only in part, `subject:` and `in:` stay in the
   box as typed. A search, a chip or the sheet writes the box's words followed by
@@ -578,21 +587,22 @@ says what is shown, and the MCP tools take the same query
   (`list-correspondents-v1`); a scheduled pass reads at most 1,000 mails, oldest
   source first, between full passes only new sources, and a new extraction is
   read again (`mail_correspondent_sources`). The sheet reads the 1,000 addresses
-  with the most mails for each field once it opens (`getCorrespondents`, under
-  `mail:read`), keeps them for five minutes, and filters them in the browser as
-  the field is typed in, so a key asks the Worker nothing. Each read counts
-  every row of its field, about one per mail. A name is the latest-sorting one
-  an address was given. Header values are claims by the sender: a suggestion
-  only says what mail named. An address that holds a quote, a tab or a line
-  break is left out, so that a picked one is one token of the search. Rows of a
-  mail whose original is no longer present stay until it is extracted again.
+  with the most mails for each visible address field once it opens
+  (`getCorrespondents`, under `mail:read`), keeps them for five minutes, and
+  filters them in the browser as the field is typed in, so a key asks the Worker
+  nothing. Each read counts every row of its field, about one per mail. A name
+  is the latest-sorting one an address was given. Header values are claims by
+  the sender: a suggestion only says what mail named. An address that holds a
+  quote, a tab or a line break is left out, so that a picked one is one token of
+  the search. Rows of a mail whose original is no longer present stay until it
+  is extracted again.
 - **Type.** The sheet also has "Type": Mail and SMS, Mail, or SMS
   (`/?type=mail`, `/?type=sms`), kept beside `q` and not an operator, as
-  [SMS](#sms) describes. With SMS, the sheet keeps Status, Outcome and Spam and
-  says "SMS are narrowed by Status, Outcome and Spam."; its other filters, and
-  "Not spam" (`-is:spam` also finds imported and sent mail in the tools), are
-  taken off. The type has a chip ("SMS", "Mail") that takes it off and keeps the
-  query.
+  [SMS](#sms) describes. With SMS, the sheet keeps Status, Outcome and "Spam
+  only". It keeps repeated state and outcome operators and negated outcomes in
+  the box. It drops words and mail-only filters including "Not spam" (`-is:spam`
+  also finds imported and sent mail in the tools). The type has a chip ("SMS",
+  "Mail") that takes it off and keeps the query.
 - **Later.** "Has: Code" and a "Today" that starts in the owner's time zone. The
   owner chose on 2026-12-18 at 15:30 UTC that "Not notified" is
   `-outcome:notified`, every live mail and SMS fumi did not notify, mail an
@@ -1779,9 +1789,11 @@ paths at those sizes; nothing in the build generates them.
   the arrow keys, Escape shutting the list alone, a tap on a To suggestion) and
   "7 days" (the query it writes, the box keeping the words, the chips, a chip
   taking its filter off), filters in the address shown as chips with a quoted
-  value, the list's Files chip opening the search with `has:attachment`, the
-  sheet choosing "Not notified" beside From, the sheet with SMS keeping Status,
-  Outcome and Spam alone, and results rendered from the address alone opening
+  value, the sheet opening the search with `has:attachment`, the four
+  single-field editors, applying changes on close, selecting several states
+  and outcomes, clearing filters back to the inbox, the sheet choosing "Not
+  notified" beside From, the sheet with SMS keeping Status, Outcome and Spam
+  alone, and results rendered from the address alone opening
   their mail. A sign-in link: the row's Open (its address, new tab and `rel`)
   and Copy, the page's region with the verified sender and a neutral link's
   warning, 44 px targets, and once expired the row's red line and the page's

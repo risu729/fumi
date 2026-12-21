@@ -12,7 +12,7 @@ Gmail's INBOX label as the Grok inbox bot's to-do list.
 | D1 tables `mail_states`, `mail_state_changes`, `mail_state_start` (migration 0041) | implemented |
 | `set_mail_state` and scope `mail:state` | implemented |
 | `mail_state` in `read_email`, `batch_read_email` (`full`, `metadata`) and `read_sms` | implemented |
-| `is:new`, `is:kept`, `is:todo`, `is:done`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
+| `is:new`, `is:kept`, `is:todo`, `is:done`, `is:unmarked`, `rfc822msgid:`, `search_sms` state filter, health counts, other copies' states | [done](#searching-by-state) |
 | Web client "To do", row marks, page buttons (first Done, Keep and Reopen; since 2026-12-18 Done, Keep and Back to To do), search Status filter | [done](#the-web-client) |
 | `kept` without a note, `new` to take a decision back, page buttons Done, Keep and Back to To do (ADR 0017 amendment of 2026-12-18) | done |
 | Bold `new` rows and row swipes (left Done or back to To do, right Keep) | [done](#the-web-client) |
@@ -46,6 +46,13 @@ unmarked live mail or SMS whose `received_at` is at or after `start_at` is
 ```sql
 INSERT INTO mail_state_start(id, start_at) VALUES (1, '2026-12-20T00:00:00.000Z');
 ```
+
+For [issue 484](https://github.com/risu729/fumi/issues/484), the owner chose
+on 2026-12-21 at 14:26 UTC to leave historical ignored mail without a state.
+Keep it outside To do and Done. Search for `outcome:ignored is:unmarked` to
+distinguish it from ignored mail that routing has marked done. This decision
+requires no backfill and leaves [automatic closure](#routing-closes-mail)
+unchanged.
 
 ### Production rollout
 
@@ -217,14 +224,24 @@ value (`null` when it has none); `read_sms` has no `copies`.
 | `is:kept` | live mail marked `kept` |
 | `is:todo` | `is:new` or `is:kept`: what is still to do |
 | `is:done` | live mail marked `done`, unless another live copy of it is still to do |
+| `is:unmarked` | live mail with no decision that predates the start time or has no configured start time |
 | `rfc822msgid:<id>` | mail whose extracted `Message-ID` header is `<id>`, with or without angle brackets |
 | `is:spam` | live mail whose routing decision marked it as spam ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 4; `routing_outcome.spam`) |
 | `-is:spam` | every other mail, imported and sent mail included |
 | `outcome:<result>` | live mail whose routing result is `notified`, `left`, `ignored`, `owner`, `unknown`, `pending` or `failed`: `routing_outcome.result` of `read_email` and the list's outcome line |
-| `-outcome:<result>` | every other live mail, mail with no routing result included: `-outcome:notified` is all live mail fumi did not notify, mail an owner handled included |
+| `outcome:none` | live mail with no routing result for its current bytes |
+| `-outcome:<result>` | live mail excluding the listed results. `-outcome:notified` includes mail with no result and mail an owner handled |
 
-They select archived mail only, never `sent_` records, except `-is:spam`. `is:`,
-`outcome:` and `-outcome:` match live mail only; imported mail has no state.
+Choose several states or results with commas inside one operator.
+`is:new,done` matches either New or Done. `outcome:left,ignored` matches either
+result and `-outcome:left,ignored` excludes both. The values can be in any
+order or case. Use each value once. Keep `is:todo` (equivalent to
+`is:new,kept`) and `is:spam` as separate operators. Separate operators must
+all match. A search changes no records.
+
+Only `-is:spam` among these operators can select a `sent_` record. State and
+outcome operators match live mail only. Imported mail stays outside even
+`is:unmarked` and `outcome:none`.
 With copies collapsed, each original is matched first and then grouped, so a
 message is listed by `is:todo` while any live copy is to do, and the copy
 returned is a to-do one. `in:inbox` keeps its meaning (every live mail and Gmail
@@ -237,10 +254,10 @@ is not found yet.
 `src/mail-read.ts` mirrors `mailOutcome`): a delivered notification, then an
 owner that handled the mail, then the job's outcome, then its state. Its value
 takes any case. The owner asked for it on 2026-12-12 at 04:53 UTC, with the
-state and, later, spam. `-outcome:` reads the same result and keeps live mail
-whose result is another one or none (a mail whose routing has no job for its
-bytes, or whose record says nothing). Unlike `-is:spam`, it stays within live
-mail, as imported mail has no routing. The owner chose on 2026-12-18 at 15:30
+state and, later, spam. `outcome:none` covers mail with no routing job for
+its bytes or a record with no result. `outcome:unknown` means a recorded
+undecided result. Negation keeps mail with no result unless `none` is one of
+the exclusions. The owner chose on 2026-12-18 at 15:30
 UTC that "Not notified" means every mail fumi did not notify, not only the
 `left` result, when the list and the search become one screen;
 `-outcome:notified` writes it ([web client filters](web-client.md#filters)).
@@ -260,11 +277,10 @@ The [web client](web-client.md) reads and changes the same state:
 - **To do.** `/?q=is:todo` lists the live mail and SMS that are `new` or `kept`,
   newest first, with the `is:todo` condition of the search tools
   (`listFilterSql` gives `listLiveMail` and the SMS list the clause). The filter
-  sheet's "Status" section chooses it (Any, To do, New, Kept, Done); it goes
-  with the type, Outcome and Spam on the list, and with any other filter as a
-  search of mail; its chip ("To do", read out as "Status: To do, take off")
-  takes it off. The old `/?show=todo` leads here. Before the start time it lists
-  only `kept` items.
+  sheet's "Status" section selects New and Kept together for To do. It goes with
+  the type, Outcome and Spam on the list, and with any other filter in a mail
+  search. Tap the chip to edit it or the cross to remove it. The old
+  `/?show=todo` leads here. Before the start time it lists only `kept` items.
 - **Row marks.** A `new` row's sender and subject (an SMS's text) are bold, as
   an unread mail in a mail app; `kept`, `done` and stateless rows are of normal
   weight, and a `done` row's are muted (owner, 2026-12-12 17:30 UTC:
@@ -295,7 +311,7 @@ The [web client](web-client.md) reads and changes the same state:
   latest." The buttons are 44 px tall. The actor is `web`, which agents cannot
   claim. Imported mail and stateless items show no region.
 - **Status filter.** The filter sheet and chips have "Status" (Any, To do, New,
-  Kept, Done) on every view, written as the
+  Kept, Done, Unmarked) on every view, written as the
   [`is:` operators](#searching-by-state); a typed `is:todo` sets the chip, and
   `is:TODO` reads as `is:todo`, as the search reads it. A second `is:` state
   stays in the box as typed, as other repeated operators do.

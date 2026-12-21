@@ -102,6 +102,14 @@ describe("web mail state", () => {
     ]);
     await setMailStates(env, owner, { ids: [late!.id], state: "done", actor: "synthetic" });
     expect(rows(await mail().list(null, "is:todo"))).toEqual([["mail_web-state-mail", "new"]]);
+    expect(rows(await mail().list(null, "is:unmarked"))).toEqual([[early!.id, null]]);
+    expect(rows(await mail().list(null, "is:new,done outcome:none,ignored"))).toEqual([
+      [late!.id, "done"],
+      ["mail_web-state-mail", "new"],
+    ]);
+    expect(rows(await mail().list(null, "is:new,unmarked", "older", "sms"))).toEqual([
+      [early!.id, null],
+    ]);
     // To do goes with the type.
     expect(rows(await mail().list(null, "is:todo", "older", "sms"))).toEqual([]);
     expect(rows(await mail().list(null, "is:todo", "older", "mail"))).toEqual([

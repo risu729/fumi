@@ -128,25 +128,28 @@ Metadata search supports AND combinations of `from:`, `to:`, `subject:`,
 `after:YYYY-MM-DD` (inclusive), `before:YYYY-MM-DD` (exclusive),
 `has:attachment` and, in `search_emails` and `search_email_ids` only, `in:inbox`
 and `in:sent` (see [searching sent mail](#searching-sent-mail)), plus `is:new`,
-`is:kept`, `is:todo`, `is:done`, `is:spam`, `-is:spam`, `outcome:`, `-outcome:`
-and `rfc822msgid:` ([mail state](mail-state.md#searching-by-state)). Quote
-values containing spaces. `from:`, `to:` and `subject:` match literal substrings
-of any length within the query limit, through SQLite `instr()` rather than
-`LIKE`, whose patterns D1 caps at 50 bytes; `%`, `_` and `\` have no special
-meaning. They ignore ASCII letter case. Other characters, such as full-width
-`ＰＤＦ` or `Ä`, match stored text as written in the filter or in lowercase:
-`subject:Änderung` matches `Änderung` and `änderung`, but `subject:änderung`
-does not match `Änderung`. A query has at most 1,000 characters and 33
-operators, counting repeated ones; a longer query or more operators fail with
-`query_too_long`, and `get_profile` reports the operator cap as
-`limits.search_filters`. The cap keeps every search, including the `filters` of
-`search_mail_content` and `search_mail_semantic`, within D1's 100 bound
-parameters per statement: a `from:`, `to:` or `subject:` value with uppercase
-non-ASCII binds two values (in the archive and the sent statement alike),
-`rfc822msgid:` two (the value with and without angle brackets), and `in:`,
-`is:`, `outcome:` and `-outcome:` none, and `search_mail_semantic` binds up to
-33 of its own (item key, policy, ten approved sources, archive source and two
-per label). Operators join as a balanced `AND` tree, so 33 of them nest six
+`is:kept`, `is:todo`, `is:done`, `is:unmarked`, `is:spam`, `-is:spam`,
+`outcome:`, `-outcome:` and `rfc822msgid:`
+([mail state](mail-state.md#searching-by-state)). Commas within one state or
+outcome operator select alternatives. For example,
+`is:new,done outcome:left,none` matches new or done live mail that was left for
+the sweep or has no routing result. Quote values containing spaces. `from:`,
+`to:` and `subject:` match literal substrings of any length within the query
+limit, through SQLite `instr()` rather than `LIKE`, whose patterns D1 caps at 50
+bytes; `%`, `_` and `\` have no special meaning. They ignore ASCII letter case.
+Other characters, such as full-width `ＰＤＦ` or `Ä`, match stored text as
+written in the filter or in lowercase: `subject:Änderung` matches `Änderung` and
+`änderung`, but `subject:änderung` does not match `Änderung`. The input schema
+limits a query to 1,000 characters. More than 33 operators, counting repeated
+ones, fail with `query_too_long`. `get_profile` reports the operator cap as
+`limits.search_filters`. The cap keeps every search, including
+the `filters` of `search_mail_content` and `search_mail_semantic`, within D1's
+100 bound parameters per statement: a `from:`, `to:` or `subject:` value with
+uppercase non-ASCII binds two values (in the archive and the sent statement
+alike), `rfc822msgid:` two (the value with and without angle brackets), and
+`in:`, `is:`, `outcome:` and `-outcome:` none, and `search_mail_semantic` binds
+up to 33 of its own (item key, policy, ten approved sources, archive source and
+two per label). Operators join as a balanced `AND` tree, so 33 of them nest six
 levels deep instead of 33 and stay within D1's expression depth limit of 100. It
 searches extracted metadata, not full bodies or attachments. Without a source
 filter it includes live and imported archive sources and the caller's own sent

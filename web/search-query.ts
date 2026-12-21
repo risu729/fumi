@@ -1,3 +1,12 @@
+import {
+  NOT_NOTIFIED,
+  TODO,
+  searchStates,
+  searchOutcomes,
+  type SearchState,
+  type SearchOutcome,
+} from "../src/search-values.ts";
+
 /**
  * The filters of the search box as the operators of the search tools (docs/web-client.md,
  * "Filters"): `from:`, `to:`, `after:`, `before:`, `has:attachment`, `is:` (the mail
@@ -13,41 +22,38 @@ export interface Filters {
   before: string | null;
   attachment: boolean;
   /** The mail state, `is:<state>`: `todo` is new or kept. Live mail only. */
-  state: MailStateFilter | null;
+  state: readonly SearchState[] | null;
   /** The routing result, `outcome:<result>`, as the outcome line shows it. Live mail only. */
-  outcome: OutcomeFilter | null;
+  outcome: readonly SearchOutcome[] | null;
   /** The spam flag: `is:spam` (true, live mail only) or `-is:spam` (false: every other
    * mail, imported and sent mail included). */
   spam: boolean | null;
 }
-export type MailStateFilter = "todo" | "new" | "kept" | "done";
-/** A routing result (`outcome:<result>`), or `not-notified`: `-outcome:notified`, every
- * live mail fumi did not notify (owner, 2026-12-18 15:30 UTC). */
-export type OutcomeFilter =
-  | "notified"
-  | "not-notified"
-  | "left"
-  | "ignored"
-  | "owner"
-  | "unknown"
-  | "pending"
-  | "failed";
-const OUTCOMES = new Set(["notified", "left", "ignored", "owner", "unknown", "pending", "failed"]);
-/** As the search reads it: the operator in lower case, its value in any case. */
-const outcomeOf = (token: string): OutcomeFilter | undefined => {
-  if (/^-outcome:(?:notified|"notified")$/i.test(token) && token.startsWith("-outcome:"))
-    return "not-notified";
-  if (!token.startsWith("outcome:")) return undefined;
-  const value = token.slice(8).toLowerCase();
-  return OUTCOMES.has(value) ? (value as OutcomeFilter) : undefined;
+/** A grouped choice such as To do highlights each of the values it includes. */
+export const sameChoices = (choices: readonly string[] | null, group: readonly string[]) =>
+  choices?.length === group.length && group.every((item) => choices.includes(item));
+
+/** Any includes every value. Picking one starts a set, then individual choices toggle.
+ * Removing the last or selecting them all takes the filter off. */
+export function toggleChoice<T extends string>(
+  all: readonly T[],
+  selected: readonly T[] | null,
+  value: T,
+): readonly T[] | null {
+  if (selected === null) return [value];
+  const next = all.filter((item) => selected.includes(item) !== (item === value));
+  return next.length === 0 || next.length === all.length ? null : next;
+}
+
+/** As the search reads them: an operator in lower case, its value in any case, quoted or not. */
+const valueOf = (token: string) => token.slice(token.indexOf(":") + 1).replace(/^"(.*)"$/, "$1");
+const outcomeOf = (token: string): readonly SearchOutcome[] | undefined => {
+  if (token.startsWith("-outcome:") && valueOf(token).toLowerCase() === "notified")
+    return NOT_NOTIFIED;
+  return token.startsWith("outcome:") ? searchOutcomes(valueOf(token)) : undefined;
 };
-/** As the search reads it: the operator in lower case, its value in any case. */
-const stateOf = (token: string): MailStateFilter | undefined => {
-  if (!token.startsWith("is:")) return undefined;
-  const value = token.slice(3).toLowerCase();
-  return STATES.has(value) ? (value as MailStateFilter) : undefined;
-};
-const STATES = new Set(["todo", "new", "kept", "done"]);
+const stateOf = (token: string) =>
+  token.startsWith("is:") ? searchStates(valueOf(token)) : undefined;
 /** As the search reads it: `is:spam` or `-is:spam`, the value in any case, quoted or not. */
 const spamOf = (token: string): boolean | undefined => {
   const negated = token.startsWith("-is:");
@@ -146,12 +152,16 @@ export function writeQuery(rest: string, filters: Filters): string {
     filters.after !== null && isDay(filters.after) ? `after:${filters.after}` : null,
     filters.before !== null && isDay(filters.before) ? `before:${filters.before}` : null,
     filters.attachment ? "has:attachment" : null,
-    filters.state === null ? null : `is:${filters.state}`,
+    filters.state === null
+      ? null
+      : sameChoices(filters.state, TODO)
+        ? "is:todo"
+        : `is:${filters.state.join(",")}`,
     filters.outcome === null
       ? null
-      : filters.outcome === "not-notified"
+      : sameChoices(filters.outcome, NOT_NOTIFIED)
         ? "-outcome:notified"
-        : `outcome:${filters.outcome}`,
+        : `outcome:${filters.outcome.join(",")}`,
     filters.spam === null ? null : filters.spam ? "is:spam" : "-is:spam",
   ].filter((part): part is string => part !== null);
   return [rest.trim(), ...operators].filter((part) => part !== "").join(" ");
@@ -194,11 +204,10 @@ export const hasFilters = (filters: Filters) =>
 const listToken = (token: string) => {
   const operator = /^(is|-?outcome):/.exec(token)?.[1];
   if (operator === undefined) return false;
-  const value = token
-    .slice(operator.length + 1)
-    .replace(/^"(.*)"$/, "$1")
-    .toLowerCase();
-  return operator === "is" ? STATES.has(value) || value === "spam" : OUTCOMES.has(value);
+  const value = valueOf(token);
+  return operator === "is"
+    ? searchStates(value) !== undefined || value.toLowerCase() === "spam"
+    : searchOutcomes(value) !== undefined;
 };
 
 /**
@@ -213,6 +222,10 @@ export function listReads(query: string): boolean {
   const tokens = tokensOf(query);
   return query.replace(/(?:[^\s"]+|"[^"]*")+/g, "").trim() === "" && tokens.every(listToken);
 }
+
+/** A repeated operator or a negated outcome can stay in the box instead of a chip.
+ * Keep those tokens when editing SMS filters or switching from a mail search to SMS. */
+export const smsQueryRest = (rest: string) => tokensOf(rest).filter(listToken).join(" ");
 
 /** The filters SMS have: Status, Outcome and Spam; the rest are mail's alone. */
 export const smsFilters = (filters: Filters): Filters => ({

@@ -50,6 +50,8 @@ export function SuggestInput(props: {
   placeholder: string;
   className: string;
   suggestions: Correspondent[] | null;
+  /** A single-field editor has no other fields to cover. Let its suggestions size it. */
+  inline?: boolean;
   onChange: (value: string) => void;
 }) {
   const id = useId();
@@ -131,7 +133,7 @@ export function SuggestInput(props: {
         aria-label={`${props.label} suggestions`}
         hidden={shown.length === 0}
         // Over what follows, so that the sheet does not move when the list shuts.
-        className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-line bg-surface shadow-lg"
+        className={`${props.inline ? "" : "absolute inset-x-0 top-full z-10 mt-1"} overflow-hidden rounded-lg border border-line bg-surface shadow-lg`}
       >
         {shown.map((row, index) => (
           // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- The field takes the keys for the list.
