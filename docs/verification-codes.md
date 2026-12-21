@@ -20,9 +20,11 @@ button and pushes code mail to the owner's devices
 
 ## Extractor
 
-`extractVerificationCode(subject, body)` returns `{value, display}` or `null`.
-For an SMS the subject is empty. It examines the first 300 characters of the
-subject and the first 3,500 of the body; HTML-only mail is passed through
+`extractVerificationCode(subject, body, channel)` returns `{value, display}` or
+`null`. The channel defaults to `mail`. SMS callers pass an empty subject and
+`sms` so the extractor can distinguish an SMS from mail without a subject.
+It examines the first 300 characters of the subject and the first 3,500 of
+the body. HTML-only mail is passed through
 `htmlToText` first. Mail and SMS text is untrusted, so far candidate pairs are
 skipped before any other work, and a call stays far below a second even on long
 text.
@@ -62,8 +64,24 @@ text.
    `236213` (one bank's mail says to type the digits only; for other senders'
    prefixes, such as `M-` or four lower-case letters, this is unverified).
 
-`VERIFICATION_CODE_VERSION` changes with the patterns, the expiry patterns
-([below](#expiry)) included; 2 added them.
+A separate pattern recognizes a single `パスワード` field at the start of a
+line. It reads only the digits immediately after the label.
+
+- Mail needs `ワンタイムパスワード` in the subject and eight digits ending
+  the field's line. A merchant name can appear on a preceding line.
+  This pattern skips subjects starting with `Re:`, `Fw:`, `Fwd:`, `返信:`
+  or `転送:` because converting quoted HTML to text can put an old password
+  field on a line of its own. Other code patterns still apply.
+- SMS needs the field and its six digits within the first 800 characters.
+  A transaction amount (including zero) with `金額` or a yen currency marker,
+  then a labelled merchant such as `加盟店` or `ご利用先`, must follow.
+
+The pattern excludes password and account change notices. If a separate
+code conflicts or is ambiguous, the client shows no code. The usual expiry
+and copy rules apply.
+
+`VERIFICATION_CODE_VERSION` changes with the patterns, including
+[expiry](#expiry) in version 2 and the Japanese password field in version 3.
 
 ## Expiry
 
@@ -117,7 +135,7 @@ West, NTT docomo and one more sender.
 {
   "raw_key": "ingest/2026-12-11/<uuid>/raw.eml",
   "manifest_key": "<the MIME extraction it was built from>",
-  "extractor_version": 2,
+  "extractor_version": 3,
   "preview": "Your verification code is 482913. It expires in 10 minutes.",
   "code_value": "482913",
   "code_display": "482913",

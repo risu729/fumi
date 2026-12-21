@@ -18,9 +18,10 @@ export interface VerificationCode {
 
 /**
  * Bump when the patterns change, so stored results can be rebuilt. The lifetime
- * patterns of src/code-expiry.ts count too: 2 added the code's expiry.
+ * patterns of src/code-expiry.ts count too: 2 added the code's expiry,
+ * 3 added Japanese transaction password fields.
  */
-export const VERIFICATION_CODE_VERSION = 2;
+export const VERIFICATION_CODE_VERSION = 3;
 /** Body characters examined, after the subject. */
 export const VERIFICATION_CODE_BODY_CHARACTERS = 3500;
 /** Subject characters examined. */
@@ -191,13 +192,67 @@ function best(found: Candidate[]): VerificationCode | null | undefined {
   return { value: winner.value, display: winner.display };
 }
 
+// A standalone password field is only evidence with a specific subject or transaction.
+// Keep it out of CODE_WORD: it must never select a nearby number, even on its own line.
+const PASSWORD_FIELD = /^[ \t■◆◇●]*(?:【パスワード】|パスワード)[ \t]{0,8}:?[ \t]{0,8}(\d+)/gm;
+// The prefixes in attachment-passwords.ts. NFKC already folded full-width colons.
+const REPLY_OR_FORWARD = /^\s*(?:re|fwd?|返信|転送)\s*:/i;
+const PASSWORD_CHANGE = /(?:パスワード|アカウント)[^\n\d]{0,12}(?:変更|更新|設定|登録|リセット)/;
+const AMOUNT =
+  /^(?:(?:ご)?(?:利用|決済|取引|購入)?金額 ?:? ?)?(?:(?:JPY|¥) ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?: ?(?:円|JPY))? /i;
+const MERCHANT = /^(?:ご)?(?:利用先|利用店舗?|加盟店|店舗?|購入先)名?(?: ?: ?| )[^: ]/;
+
+// A missing field leaves the ordinary candidates alone. A conflicting field or
+// change notice must also stop a nearby code word from selecting its digits.
+function passwordCode(
+  title: string,
+  text: string,
+  channel: "mail" | "sms",
+): VerificationCode | null | undefined {
+  // HTML flattened to text can put an old quoted field on a line of its own.
+  // Skip only this pattern, leaving ordinary verification cues unchanged.
+  if (
+    channel === "mail" &&
+    (!title.includes("ワンタイムパスワード") || REPLY_OR_FORWARD.test(title))
+  )
+    return undefined;
+  const [field, other] = text.matchAll(PASSWORD_FIELD);
+  if (!field) return undefined;
+  if (other || PASSWORD_CHANGE.test(title) || PASSWORD_CHANGE.test(text)) return null;
+  const digits = field[1]!;
+  const after = text.slice(field.index + field[0].length);
+  if (channel === "mail") {
+    // At the read limit we cannot tell whether a field continues with more digits.
+    if (text.length === VERIFICATION_CODE_BODY_CHARACTERS && !after.includes("\n")) return null;
+    if (digits.length !== 8 || !/^[ \t]*(?:\n|$)/.test(after)) return null;
+  } else {
+    if (
+      digits.length !== 6 ||
+      field.index + field[0].length > HEAD_CHARACTERS ||
+      !/^\s/.test(after)
+    )
+      return null;
+    // Require an amount (including zero), identified by its label or currency,
+    // then a named merchant. SMS senders may separate these fields with spaces.
+    const fields = after.trim().replace(/\s+/g, " ");
+    const amount = AMOUNT.exec(fields)?.[0];
+    if (!amount || !/金額|JPY|¥|円/i.test(amount) || !MERCHANT.test(fields.slice(amount.length)))
+      return null;
+  }
+  return { value: digits, display: digits };
+}
+
 function normalize(text: string): string {
   // NFKC turns full-width digits and letters into ASCII.
   return text.normalize("NFKC").replace(/\r\n?/g, "\n");
 }
 
-/** The code in a mail (subject and text body) or an SMS (empty subject, its text). */
-export function extractVerificationCode(subject: string, body: string): VerificationCode | null {
+/** An SMS passes an empty subject and "sms". A mail may have an empty subject too. */
+export function extractVerificationCode(
+  subject: string,
+  body: string,
+  channel: "mail" | "sms" = "mail",
+): VerificationCode | null {
   const title = normalize(subject.slice(0, VERIFICATION_CODE_SUBJECT_CHARACTERS * 2)).slice(
     0,
     VERIFICATION_CODE_SUBJECT_CHARACTERS,
@@ -207,11 +262,17 @@ export function extractVerificationCode(subject: string, body: string): Verifica
     VERIFICATION_CODE_BODY_CHARACTERS,
   );
   const head = `${title}\n${text.slice(0, HEAD_CHARACTERS)}`;
-  if (!STRONG_HEAD.test(head) && !(WEAK_HEAD.test(head) && TYPING_CUE.test(head))) return null;
   if (NOTICE_SUBJECT.test(title) || MEETING.test(head)) return null;
+  const password = passwordCode(title, text, channel);
+  if (password === null) return null;
+  if (!password && !STRONG_HEAD.test(head) && !(WEAK_HEAD.test(head) && TYPING_CUE.test(head)))
+    return null;
   // An SMS has no subject; its first line plays that part ("<#> 482913 is your code").
   const newline = text.indexOf("\n");
   const first = title || (newline < 0 ? text : text.slice(0, newline));
   // Subject and body compete on rank; different values at the best rank give no code.
-  return best([...candidates(first, true), ...candidates(text, false)]) ?? null;
+  const code = best([...candidates(first, true), ...candidates(text, false)]);
+  // A conflicting or ambiguous explicit code rules out the password field too.
+  if (password && code !== undefined && code?.value !== password.value) return null;
+  return code ?? password ?? null;
 }

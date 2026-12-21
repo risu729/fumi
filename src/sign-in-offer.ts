@@ -77,6 +77,7 @@ export async function signInFields(
       const code = extractVerificationCode(
         source.subject,
         body.text ?? (body.html === null ? "" : htmlToText(body.html)),
+        source.channel,
       );
       if (code) codes = [code];
       // A link is only worth reading for an owner that can check it against a verified

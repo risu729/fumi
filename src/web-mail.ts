@@ -220,7 +220,7 @@ function viewed(code: CodeView | null) {
  * expiry its text states, read at the time of the request.
  */
 function smsCode(body: string, receivedAt: string, now: number) {
-  const code = extractVerificationCode("", body);
+  const code = extractVerificationCode("", body, "sms");
   if (code === null) return null;
   const received = Date.parse(receivedAt);
   const stated = Number.isFinite(received) ? codeExpiresAt("", body, received) : null;

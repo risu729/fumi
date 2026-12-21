@@ -80,7 +80,7 @@ describe("mail previews", () => {
     expect(await buildMailPreview(env, rawKey, 1)).toEqual({ status: "built" });
     expect(await row(rawKey)).toEqual({
       manifest_key: "synthetic/manifest/text",
-      extractor_version: 2,
+      extractor_version: 3,
       preview: "Hi, Your verification code is 482913. It expires in 10 minutes.",
       code_value: "482913",
       code_display: "482913",
@@ -104,6 +104,22 @@ describe("mail previews", () => {
       // No lifetime stated: receipt plus 30 minutes.
       code_expires_at: Date.parse("2026-12-11T03:30:00.000Z"),
       code_lifetime_stated: 0,
+    });
+  });
+
+  it("does not give a quoted Japanese password a fresh lifetime on an HTML-only reply", async () => {
+    const digits = "07".repeat(4);
+    const rawKey = await insert("quoted", {
+      subject: "Re: ワンタイムパスワードのお知らせ",
+      html: `<p>Thanks</p><div class="gmail_attr">On Tuesday, Alex wrote:</div>
+        <blockquote class="gmail_quote"><p>サンプル商店</p><p>パスワード：${digits}</p></blockquote>`,
+    });
+    await buildMailPreview(env, rawKey, 1);
+    expect(await row(rawKey)).toMatchObject({
+      preview: expect.stringContaining(digits),
+      code_value: null,
+      code_display: null,
+      code_expires_at: null,
     });
   });
 
@@ -224,9 +240,10 @@ describe("mail previews", () => {
 
   it("rebuilds rows of older patterns only for the last 7 days and restarts on a new version", async () => {
     const now = Date.parse("2026-12-11T04:00:00.000Z");
+    const digits = "07".repeat(4);
     const recent = await insert("recent", {
-      subject: "Hello",
-      text: "Recent",
+      subject: "ワンタイムパスワードのお知らせ",
+      text: `サンプル商店\nパスワード：${digits}\n有効期限は10分です`,
       receivedAt: "2026-12-05T00:00:00.000Z",
     });
     const older = await insert("older", {
@@ -236,7 +253,7 @@ describe("mail previews", () => {
     });
     expect(await repairMailPreviews(env, now, true)).toMatchObject({ built: 2 });
     await env.MAIL_CATALOG.exec(
-      "UPDATE mail_previews SET extractor_version=0, updated_at=0; UPDATE catalog_scans SET fingerprint='v0' WHERE name='mail_previews';",
+      "UPDATE mail_previews SET extractor_version=2, code_value=NULL, code_display=NULL, code_expires_at=NULL, code_lifetime_stated=NULL, updated_at=0; UPDATE catalog_scans SET fingerprint='v2' WHERE name='mail_previews';",
     );
     // The changed fingerprint opens a full pass at once.
     expect(await repairMailPreviews(env, now + 1, true)).toMatchObject({
@@ -244,8 +261,14 @@ describe("mail previews", () => {
       built: 1,
       full: true,
     });
-    expect(await row(recent)).toMatchObject({ extractor_version: 2 });
-    expect(await row(older)).toMatchObject({ extractor_version: 0 });
+    expect(await row(recent)).toMatchObject({
+      extractor_version: 3,
+      code_value: digits,
+      code_display: digits,
+      code_expires_at: Date.parse("2026-12-05T00:10:00.000Z"),
+      code_lifetime_stated: 1,
+    });
+    expect(await row(older)).toMatchObject({ extractor_version: 2 });
   });
 
   it("skips extractions that are not current", async () => {

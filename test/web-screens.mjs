@@ -6,6 +6,7 @@ import { deflateSync } from "node:zlib";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { Miniflare } from "miniflare";
 import { chromium } from "playwright";
+import { buildMailPreview } from "../src/mail-preview.ts";
 import {
   readBuiltWorker,
   syntheticAccess,
@@ -2419,6 +2420,64 @@ async function visit(size, colorScheme) {
   await page.getByRole("link", { name: "Back to the mail list" }).click();
   await smsRow.waitFor();
   assert.equal(new URL(page.url()).pathname, "/", name);
+  // Exercise extraction too. Build the mail's preview from its body, and let the
+  // Worker read the SMS on each request. A zero amount still has a code to copy.
+  const mailDigits = "07".repeat(4);
+  const smsDigits = "09".repeat(3);
+  const passwordKey = await insertMail("synthetic-password", Date.now(), [
+    "SyntheticBank",
+    "owner@example.invalid",
+    "ワンタイムパスワードのお知らせ",
+    undefined,
+    undefined,
+    { text: `ご利用店名：サンプル商店\nパスワード：${mailDigits}\n有効期限は10分です` },
+  ]);
+  await buildMailPreview({ MAIL_CATALOG: catalog, MAIL_ARCHIVE: archive }, passwordKey);
+  await catalog
+    .prepare("UPDATE sms_messages SET body=? WHERE sms_id=?")
+    .bind(
+      `パスワード：${smsDigits}\nご利用金額：${size === "phone" ? "0" : "1,234"}円\n加盟店：サンプル`,
+      smsId,
+    )
+    .run();
+  const checkPassword = async (id, digits, kind) => {
+    await page.goto(`${access.origin}/`);
+    const row = page.locator(`li[data-mail="${id}"]`);
+    const copyDigits = async (container) => {
+      await page.evaluate(() => navigator.clipboard.writeText(""));
+      await container.getByRole("button", { name: `Copy code ${digits}`, exact: true }).click();
+      await container.getByRole("status").getByText(`Copied ${digits}`).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), digits, name);
+    };
+    await copyDigits(row);
+    assert.equal(new URL(page.url()).pathname, "/", name);
+    await row.getByRole("link").click();
+    const copyId = page.getByRole("button", { name: `Copy ${kind} ID` });
+    await copyId.waitFor();
+    await copyDigits(page.getByRole("main"));
+    await copyId.click();
+    await page.getByRole("status").getByText(`Copied ${kind} ID`).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), id, name);
+    assert.equal(await sideways(), false, name);
+  };
+  await checkPassword(smsId, smsDigits, "SMS");
+  await checkPassword("mail_synthetic-password", mailDigits, "mail");
+  await page.getByText(/^Expires in /).waitFor();
+  await catalog
+    .prepare("UPDATE mail_previews SET code_expires_at=? WHERE raw_key=?")
+    .bind(Date.now() - 60_000, passwordKey)
+    .run();
+  await page.reload();
+  await page.getByText("Code expired", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Copy code / }).count(), 0, name);
+  await catalog.batch(
+    ["mail_previews", "mail_extractions", "archive_sources"].map((table) =>
+      catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(passwordKey),
+    ),
+  );
+  await page.goto(`${access.origin}/`);
+  await smsRow.waitFor();
+
   // The sheet keeps SMS alone, with no filter of the search's, and its chip shows mail
   // again; Mail alone leaves the SMS out.
   const mailRows = page.locator('main li[data-mail^="mail_"]');
