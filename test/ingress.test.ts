@@ -172,13 +172,18 @@ describe("archive and forward ingress in workerd", () => {
     "bounds a stalled %s write without claiming it did not commit",
     async (suffix) => {
       vi.useFakeTimers();
+      const started = Promise.withResolvers<void>();
       const put = env.MAIL_ARCHIVE.put.bind(env.MAIL_ARCHIVE);
-      vi.spyOn(env.MAIL_ARCHIVE, "put").mockImplementation((key, value, options) =>
-        key.endsWith(suffix) ? new Promise(() => undefined) : put(key, value, options),
-      );
+      vi.spyOn(env.MAIL_ARCHIVE, "put").mockImplementation((key, value, options) => {
+        if (!key.endsWith(suffix)) return put(key, value, options);
+        started.resolve();
+        return new Promise(() => undefined);
+      });
       const incoming = message();
       const completed = run(incoming, { ...env, INGRESS_MODE: "archive-only" });
-      await vi.advanceTimersByTimeAsync(CAPTURE_TIMEOUT_MS + ARCHIVE_WRITE_TIMEOUT_MS * 2 + 1);
+      // The receipt follows a real R2 write. Advancing the clock cannot complete that I/O.
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(ARCHIVE_WRITE_TIMEOUT_MS + 1);
       await completed;
       expect(incoming.setReject).toHaveBeenCalledTimes(suffix === "raw.eml" ? 1 : 0);
       expect(incoming.forward).not.toHaveBeenCalled();
@@ -365,9 +370,11 @@ describe("archive and forward ingress in workerd", () => {
     "keeps awaiting a slow %s write past the standalone deadline in forwarding mode",
     async (suffix) => {
       vi.useFakeTimers();
+      const started = Promise.withResolvers<void>();
       const put = env.MAIL_ARCHIVE.put.bind(env.MAIL_ARCHIVE);
       vi.spyOn(env.MAIL_ARCHIVE, "put").mockImplementation(async (key, value, options) => {
         if (key.endsWith(suffix)) {
+          started.resolve();
           await new Promise((resolve) => setTimeout(resolve, ARCHIVE_WRITE_TIMEOUT_MS * 2));
         }
         return put(key, value, options);
@@ -375,6 +382,7 @@ describe("archive and forward ingress in workerd", () => {
       const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
       const incoming = message();
       const completed = run(incoming);
+      await started.promise;
       await vi.advanceTimersByTimeAsync(ARCHIVE_WRITE_TIMEOUT_MS * 2 + 1);
       await completed;
       // The ingest outcome must not report an abandoned archive write.
