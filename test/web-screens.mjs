@@ -860,6 +860,89 @@ async function visit(size, colorScheme) {
     ].map((path) => new URL(pageOnThisOrigin(path)).pathname),
   );
   assert.deepEqual(pages, ["/m/1", "/", "/", "/", "/", "/", "/"], name);
+  // A tap focuses a window first, then navigates the client `focus` gives back, never the
+  // old one. A focused window comes before a visible one, and that before one in the
+  // background. The stand-ins for `clients` record the calls and model Chrome: a tap
+  // allows one `focus` or `openWindow`, so after a refused `focus` nothing opens.
+  const taps = await serviceWorker.evaluate(async () => {
+    const tap = async (windows) => {
+      const calls = [];
+      let allowed = true;
+      const use = (call) => {
+        if (!allowed) {
+          calls.push(`${call} refused`);
+          throw new DOMException("Not allowed.", "InvalidAccessError");
+        }
+        allowed = false;
+      };
+      const window = ([id, focused, visibilityState, focusable, ends = "here"]) => ({
+        id,
+        focused,
+        visibilityState,
+        focus: async () => {
+          use(`focus ${id}`);
+          if (!focusable) {
+            calls.push(`focus ${id} failed`);
+            throw new DOMException("The client was not found.", "InvalidStateError");
+          }
+          calls.push(`focus ${id}`);
+          return {
+            navigate: async (path) => {
+              calls.push(`navigate ${id} ${path}`);
+              // null: the page ended on another origin, such as Access's sign-in.
+              return ends === "here" ? { id: `${id} after` } : null;
+            },
+          };
+        },
+        navigate: async () => calls.push(`navigate ${id} unfocused`),
+      });
+      const clients = {
+        matchAll: async (options) => {
+          calls.push(`matchAll ${options.type}`);
+          return windows.map(window);
+        },
+        openWindow: async (path) => {
+          use(`openWindow ${path}`);
+          calls.push(`openWindow ${path}`);
+          return { id: "new" };
+        },
+      };
+      const opened = await openPage(clients, "/m/1?copy=code").catch((error) => error.name);
+      return [...calls, `-> ${opened?.id ?? opened}`];
+    };
+    return [
+      await tap([
+        ["hidden", false, "hidden", true],
+        ["shown", false, "visible", true],
+        ["focused", true, "visible", true],
+      ]),
+      await tap([
+        ["hidden", false, "hidden", true],
+        ["shown", false, "visible", true],
+      ]),
+      await tap([["hidden", false, "hidden", true]]),
+      await tap([["access", false, "hidden", true, "elsewhere"]]),
+      await tap([["gone", false, "hidden", false]]),
+      await tap([]),
+    ];
+  });
+  assert.deepEqual(
+    taps,
+    [
+      ["matchAll window", "focus focused", "navigate focused /m/1?copy=code", "-> focused after"],
+      ["matchAll window", "focus shown", "navigate shown /m/1?copy=code", "-> shown after"],
+      ["matchAll window", "focus hidden", "navigate hidden /m/1?copy=code", "-> hidden after"],
+      ["matchAll window", "focus access", "navigate access /m/1?copy=code", "-> null"],
+      [
+        "matchAll window",
+        "focus gone failed",
+        "openWindow /m/1?copy=code refused",
+        "-> InvalidAccessError",
+      ],
+      ["matchAll window", "openWindow /m/1?copy=code", "-> new"],
+    ],
+    name,
+  );
   // The notification's images are the files, written into the worker: Access answers a
   // notification's fetch of the files themselves with 401.
   const notificationImages = await serviceWorker.evaluate(() => [ICON, BADGE]);
