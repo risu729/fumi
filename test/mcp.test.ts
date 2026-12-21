@@ -406,6 +406,104 @@ describe("official MCP HTTP transport", () => {
       await client.close();
     }
   });
+  it("threads previews, draft changes and sends using a sent ID returned by search", async () => {
+    const send = vi.fn(async (_message: EmailMessageBuilder) => ({
+      messageId: `<${crypto.randomUUID()}@provider.invalid>`,
+    }));
+    const ctx = { ...env, EMAIL: { send } as unknown as SendEmail };
+    const { client } = await clientFor(mailer, ctx);
+    try {
+      const input = {
+        to: ["first@example.invalid"],
+        from_address: mailer.fromAddresses[0],
+        subject: "Synthetic follow-up",
+        payload: { text: "First message" },
+      };
+      const original = await client.callTool({
+        name: "send_email",
+        arguments: { ...input, idempotency_key: "first" },
+      });
+      const first = original.structuredContent as {
+        operation_id: string;
+        provider_message_id: string;
+      };
+      const results = await client.callTool({
+        name: "search_emails",
+        arguments: { query: 'in:sent subject:"Synthetic follow-up"' },
+      });
+      const id = (results.structuredContent as { emails: { id: string }[] }).emails[0]!.id;
+      expect(id).toBe(`sent_${first.operation_id}`);
+      const followUp = { ...input, reply_message_id: id, payload: { text: "Second message" } };
+      const headers = {
+        "In-Reply-To": first.provider_message_id,
+        References: first.provider_message_id,
+      };
+      const preview = await client.callTool({ name: "preview_email", arguments: followUp });
+      expect(preview.structuredContent).toMatchObject({
+        input: {
+          subject: "Re: Synthetic follow-up",
+          reply_message_id: id,
+          headers,
+          payload: { text: expect.stringContaining("> First message") },
+        },
+        submitted: false,
+      });
+      const draft = await client.callTool({ name: "create_draft", arguments: followUp });
+      expect(draft.structuredContent).toMatchObject({
+        input: { reply_message_id: id, payload: followUp.payload },
+      });
+      const draft_id = (draft.structuredContent as { draft_id: string }).draft_id;
+      const updated = await client.callTool({
+        name: "update_draft",
+        arguments: { draft_id, expected_revision: 1, reply_message_id: id, quote: false },
+      });
+      expect(updated.structuredContent).toMatchObject({
+        revision: 2,
+        input: { reply_message_id: id, quote: false },
+      });
+      const saved = await client.callTool({ name: "get_draft", arguments: { draft_id } });
+      expect(saved.structuredContent).toMatchObject({ input: { reply_message_id: id } });
+      expect(send).toHaveBeenCalledTimes(1);
+      const submitted = await client.callTool({
+        name: "send_draft",
+        arguments: { draft_id, expected_revision: 2, idempotency_key: "second" },
+      });
+      const second = submitted.structuredContent as {
+        operation_id: string;
+        provider_message_id: string;
+      };
+      expect(send.mock.calls[1]?.[0]).toMatchObject({ headers, text: "Second message" });
+      const secondId = `sent_${second.operation_id}`;
+      const read = await client.callTool({
+        name: "read_email",
+        arguments: { message_id: secondId },
+      });
+      expect(read.structuredContent).toMatchObject({
+        input: { reply_message_id: id, headers },
+        conversation: { messages: [{ id }] },
+      });
+      const next = await client.callTool({
+        name: "send_email",
+        arguments: {
+          ...input,
+          reply_message_id: secondId,
+          subject: "",
+          payload: { text: "Third message" },
+          idempotency_key: "third",
+        },
+      });
+      expect(next.structuredContent).toMatchObject({ state: "accepted" });
+      expect(send.mock.calls[2]?.[0]).toMatchObject({
+        headers: {
+          "In-Reply-To": second.provider_message_id,
+          References: `${first.provider_message_id} ${second.provider_message_id}`,
+        },
+        subject: "Re: Synthetic follow-up",
+      });
+    } finally {
+      await client.close();
+    }
+  });
   it("never splits a surrogate pair at the sent-mail inline body limit", async () => {
     const ctx = context();
     const text = `${"x".repeat(15_999)}\u{1f600}tail`;

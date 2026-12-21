@@ -103,19 +103,25 @@ private in envelope metadata and out of shared search results and citations.
 Archive the submitted input, attachment hashes, renderer/adapter version and
 provider receipts. A locally generated preview/export MIME is not the provider's
 final transmitted bytes. Cloudflare controls Message-ID, Date and transport/MIME
-headers; save provider IDs separately from RFC Message-ID until their
-relationship is verified.
+headers. The
+[Workers API](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/)
+describes the returned value as a unique email ID. The
+[conversation measurement](web-client.md#conversation) found replies naming
+fumi's provider IDs in their In-Reply-To. For a
+[follow-up](agent-mail.md#following-up-on-sent-mail) accept only a recorded
+provider ID that already has the complete Message-ID form.
 [Header contract](https://developers.cloudflare.com/email-service/reference/headers/).
 
 Replies use stored parent headers for In-Reply-To/References and retain a local
 thread link. Gmail-style reply quoting and forward blocks are composed on the
 server; see
 [reply quoting and forwarding](agent-mail.md#reply-quoting-and-forwarding).
-Quotes, forwarded blocks, original attachments and `copy_attachment` come only
-from a current extraction of the parent, one whose original is still present and
-unchanged. MCP new sends and later replies use the outbound API, not the live
-Email Routing `message.reply()` object. That API is limited to the incoming
-event and has sender, DMARC and reply-count restrictions.
+For archived mail, quotes, forwarded blocks, original attachments and
+`copy_attachment` come only from a current extraction of the parent, one whose
+original is still present and unchanged. MCP new sends and later replies use the
+outbound API, not the live Email Routing `message.reply()` object. That API is
+limited to the incoming event and has sender, DMARC and reply-count
+restrictions.
 [Inbound reply API](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/).
 
 fumi stores its own sent records and does not insert its sends into Gmail. Their

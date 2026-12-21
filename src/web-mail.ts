@@ -19,6 +19,7 @@ import {
   readMailRows,
   readMailSender,
   searchMail,
+  SENT_ID,
 } from "./mail-read.ts";
 import { htmlToText } from "./html-text.ts";
 import { readMailConversation, readSentConversation, sentSummaries } from "./mail-conversation.ts";
@@ -729,7 +730,6 @@ async function search(
   };
 }
 
-const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
 const FAILED_STATES = new Set(["bounced", "rejected", "suppressed", "failed"]);
 /** A complaint comes after delivery: the mail arrived, and was marked as spam. */
 const DELIVERED_STATES = new Set(["delivered", "complained"]);

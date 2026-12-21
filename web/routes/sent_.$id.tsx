@@ -3,7 +3,7 @@ import ArrowLeft from "lucide-react/icons/arrow-left";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { SentPage } from "../../src/web-context.ts";
 import { LoadFailed } from "../load-failed.tsx";
-import { Glyph } from "../mail-parts.tsx";
+import { Copyable, Glyph } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { getConversation, getSentMail } from "../mail.ts";
 import { Delivery } from "../sent-parts.tsx";
@@ -68,7 +68,12 @@ function SentMailPage() {
         </header>
         {loaded.status === "ready" ? (
           <>
-            <Mail mail={loaded.mail} now={loaded.now} timeZone={loaded.timeZone} />
+            <Mail
+              key={loaded.mail.id}
+              mail={loaded.mail}
+              now={loaded.now}
+              timeZone={loaded.timeZone}
+            />
             <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
           </>
         ) : (
@@ -181,6 +186,14 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
           </ul>
         </section>
       ) : null}
+      <footer className="border-t border-line px-5 py-2 text-[13px] text-muted">
+        <Copyable value={mail.id} name="Copy sent mail ID" copied="Copied sent mail ID">
+          <span className="min-w-0 wrap-anywhere">
+            <span className="sr-only">Sent mail ID </span>
+            <code className="font-mono">{mail.id}</code>
+          </span>
+        </Copyable>
+      </footer>
     </main>
   );
 }

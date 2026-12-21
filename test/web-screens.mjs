@@ -2319,6 +2319,22 @@ async function visit(size, colorScheme) {
       headers: {},
     },
   });
+  const followUpInput = JSON.stringify({
+    input: {
+      to: ["next@example.invalid"],
+      cc: [],
+      bcc: [],
+      from_address: "owner@example.invalid",
+      subject: "A second synthetic note",
+      payload: { text: "Following up on the report.", attachments: [] },
+      reply_message_id: "sent_send_synthetic-screens",
+      headers: {
+        "In-Reply-To": "<send-screens@fumi.invalid>",
+        References: "<send-screens@fumi.invalid>",
+      },
+    },
+  });
+  await archive.put("outbound/sent/send_synthetic-follow-up/input.json", followUpInput);
   await archive.put("outbound/sent/send_synthetic-screens/input.json", sentInput);
   await catalog.batch([
     catalog
@@ -2328,6 +2344,14 @@ async function visit(size, colorScheme) {
       .bind(createHash("sha256").update(sentInput).digest("hex"), start - 3_600_000, start),
     catalog.prepare(
       "INSERT OR IGNORE INTO outbound_recipients (operation_id,address,kind,state) VALUES ('send_synthetic-screens','first@example.invalid','to','delivered'),('send_synthetic-screens','second@example.invalid','to','bounced')",
+    ),
+    catalog
+      .prepare(
+        `INSERT OR IGNORE INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,from_address,input_key,receipt_key,state,created_at,updated_at,subject,attachment_count,reply_parent_message_id,provider_message_id) VALUES ('send_synthetic-follow-up','user:synthetic','screens-follow-up',?,'owner@example.invalid','outbound/sent/send_synthetic-follow-up/input.json','outbound/sent/send_synthetic-follow-up/receipt.json','accepted',?,?,'A second synthetic note',0,'<send-screens@fumi.invalid>','<follow-up@fumi.invalid>')`,
+      )
+      .bind(createHash("sha256").update(followUpInput).digest("hex"), start - 2_700_000, start),
+    catalog.prepare(
+      "INSERT OR IGNORE INTO outbound_recipients (operation_id,address,kind,state) VALUES ('send_synthetic-follow-up','next@example.invalid','to','delivered')",
     ),
   ]);
   // A reply to the send, linked by its In-Reply-To as the reply links store it.
@@ -2357,7 +2381,10 @@ async function visit(size, colorScheme) {
       )
       .bind(replyKey),
   ]);
-  await page.getByRole("link", { name: "Sent", exact: true }).click();
+  const [sentList] = await Promise.all([
+    called(),
+    page.getByRole("link", { name: "Sent", exact: true }).click(),
+  ]);
   await page.getByText("Synthetic quarterly report").waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent", name);
   await page.getByText("To first@example.invalid and 1 more").waitFor();
@@ -2368,13 +2395,50 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).pathname, "/sent/sent_send_synthetic-screens", name);
   await page.getByText("The quarterly report is attached in the next mail.").waitFor();
   await page.getByText("Bounced").waitFor();
-  // Its conversation: the send itself, marked, and the reply.
+  // Its conversation includes the send itself, a follow-up and the reply.
   const conversation = page.getByRole("region", { name: "This conversation" });
   await conversation.getByRole("link", { name: /Example Support/ }).waitFor();
   assert.equal(await conversation.locator("li[aria-current='page']").count(), 1, name);
   await shot("sent-page");
-  // Back returns to the list it came from.
+  // Follow up through MCP with just the sent ID, never addresses or the body.
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await page.getByRole("button", { name: "Copy sent mail ID" }).click();
+  await page.getByRole("status").getByText("Copied sent mail ID").waitFor();
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    "sent_send_synthetic-screens",
+    name,
+  );
+  assert.equal(await sideways(), false, name);
+  // A link to another sent message reuses this route. Its feedback must be fresh
+  // even on a slow run where the previous confirmation has already timed out.
+  const previousStatus = await page.locator("main footer output").elementHandle();
+  await conversation.getByRole("link", { name: /next@example.invalid/ }).click();
+  await page.getByRole("heading", { name: "A second synthetic note" }).waitFor();
+  assert.equal(await previousStatus.evaluate((output) => output.isConnected), false, name);
+  await previousStatus.dispose();
+  assert.equal(await page.getByText("Copied sent mail ID").count(), 0, name);
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    "sent_send_synthetic-screens",
+    name,
+  );
+  await page.getByRole("button", { name: "Copy sent mail ID" }).click();
+  await page.getByRole("status").getByText("Copied sent mail ID").waitFor();
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    "sent_send_synthetic-follow-up",
+    name,
+  );
   await page.getByRole("link", { name: "Back to sent mail" }).click();
+  await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
+  assert.equal(await page.getByText("Copied sent mail ID").count(), 0, name);
+  // Back shows the cached list immediately. Wait for its refresh to finish
+  // before page.goto leaves this document and aborts that request.
+  await Promise.all([
+    page.waitForEvent("requestfinished", (request) => request.url() === sentList.url()),
+    page.getByRole("link", { name: "Back to sent mail" }).click(),
+  ]);
   await page.getByText("To first@example.invalid and 1 more").waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent", name);
   // The reply's page shows the send it answers, and opens it.

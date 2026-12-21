@@ -301,6 +301,156 @@ describe("durable outbound submission in workerd", () => {
     });
   });
 
+  it("follows up a delivered send once without copying addresses or attachments", async () => {
+    const { ctx, send } = context(
+      vi.fn(async () => ({ messageId: `<${crypto.randomUUID()}@provider.invalid>` })),
+    );
+    const { attachment_id, sha256 } = await uploadAttachment(ctx, principal, {
+      filename: "synthetic.txt",
+      content_type: "text/plain",
+      content_base64: btoa("Synthetic attachment"),
+    });
+    const original = await sendMail(
+      ctx,
+      principal,
+      {
+        ...input,
+        cc: ["copy@example.invalid"],
+        bcc: ["private@example.invalid"],
+        reply_to: "replies@example.invalid",
+        payload: { html: "<p>Original text</p>", attachments: [{ attachment_id, sha256 }] },
+      },
+      "first",
+    );
+    const delivered = event("delivered");
+    delivered.payload.messageId = original.provider_message_id!;
+    await applyProviderEvent(ctx, delivered);
+    expect((await getSendStatus(ctx, principal, original.operation_id)).recipients).toContainEqual(
+      expect.objectContaining({ address: input.to[0], state: "delivered" }),
+    );
+    const followUp = {
+      ...input,
+      reply_message_id: `sent_${original.operation_id}`,
+      to: ["next@example.invalid"],
+    };
+    const withFiles = await previewMail(ctx, principal, { ...followUp, include_attachments: true });
+    expect(withFiles.input.payload.attachments).toMatchObject([
+      { filename: "synthetic.txt", sha256 },
+    ]);
+    const sent = await Promise.all([
+      sendMail(ctx, principal, followUp, "second"),
+      sendMail(ctx, principal, followUp, "second"),
+    ]);
+    expect(sent[0].operation_id).toBe(sent[1].operation_id);
+    const message = send.mock.calls[1]?.[0] as EmailMessageBuilder;
+    expect(message).toMatchObject({
+      to: followUp.to,
+      cc: [],
+      bcc: [],
+      attachments: [],
+      headers: {
+        "In-Reply-To": original.provider_message_id,
+        References: original.provider_message_id,
+      },
+      text: expect.stringContaining("> Original text"),
+    });
+    expect(message.replyTo).toBeUndefined();
+    expect(JSON.stringify(message)).not.toContain("private@example.invalid");
+    expect(JSON.stringify(message)).not.toContain("recipient@example.invalid");
+    // Losing the parent after submission must not turn a retry into a new send.
+    await env.MAIL_ARCHIVE.delete(`outbound/sent/${original.operation_id}/input.json`);
+    expect((await sendMail(ctx, principal, followUp, "second")).operation_id).toBe(
+      sent[0].operation_id,
+    );
+    await expect(
+      sendMail(
+        ctx,
+        principal,
+        { ...followUp, reply_message_id: `sent_${sent[0].operation_id}` },
+        "second",
+      ),
+    ).rejects.toMatchObject({ code: "idempotency_conflict" });
+    await expect(sendMail(ctx, principal, followUp, "new-attempt")).rejects.toMatchObject({
+      code: "send_content_unavailable",
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires a readable, accepted send, a permitted sender and explicit recipients", async () => {
+    const { ctx, send } = context(
+      vi.fn(async () => ({ messageId: "<original@provider.invalid>" })),
+    );
+    const original = await sendMail(ctx, principal, input, "original");
+    const reply = { ...input, reply_message_id: `sent_${original.operation_id}` };
+    await expect(
+      sendMail(ctx, { ...principal, scopes: ["mail:send"] }, reply, "blind"),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      sendMail(ctx, { ...principal, id: "other" }, reply, "other"),
+    ).rejects.toMatchObject({ code: "send_not_found" });
+    await expect(
+      sendMail(ctx, principal, { ...reply, reply_message_id: "sent_send_missing" }, "missing"),
+    ).rejects.toMatchObject({ code: "send_not_found" });
+    await expect(createDraft(ctx, { ...principal, id: "other" }, reply)).rejects.toMatchObject({
+      code: "send_not_found",
+    });
+    await expect(
+      previewMail(ctx, principal, { ...reply, from_address: undefined }),
+    ).rejects.toMatchObject({ code: "from_address_required" });
+    await expect(
+      previewMail(ctx, principal, { ...reply, from_address: "other@example.invalid" }),
+    ).rejects.toMatchObject({ code: "sender_forbidden" });
+    await expect(previewMail(ctx, principal, { ...reply, to: [] })).rejects.toMatchObject({
+      code: "invalid_recipients",
+    });
+    const draft = await createDraft(ctx, principal, reply);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE outbound_operations SET state='unknown' WHERE operation_id=?",
+    )
+      .bind(original.operation_id)
+      .run();
+    await expect(
+      sendDraft(ctx, principal, draft.draft_id, 1, "stale-parent"),
+    ).rejects.toMatchObject({ code: "reply_headers_unavailable" });
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE outbound_operations SET state='rejected' WHERE operation_id=?",
+    )
+      .bind(original.operation_id)
+      .run();
+    await expect(previewMail(ctx, principal, reply)).rejects.toMatchObject({
+      code: "send_not_found",
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    null,
+    "opaque",
+    "unbracketed@provider.invalid",
+    "<empty..atom@provider.invalid>",
+    `<${"a".repeat(998)}@provider.invalid>`,
+    "<two@hosts@provider.invalid>",
+    "<one@example.invalid> <two@example.invalid>",
+    "<one@example.invalid>\r\nBcc: private@example.invalid",
+  ])("refuses unusable provider IDs for follow-ups (%s)", async (messageId) => {
+    const { ctx, send } = context();
+    const original = await sendMail(ctx, principal, input, "original");
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE outbound_operations SET provider_message_id=? WHERE operation_id=?",
+    )
+      .bind(messageId, original.operation_id)
+      .run();
+    await expect(
+      sendMail(
+        ctx,
+        principal,
+        { ...input, reply_message_id: `sent_${original.operation_id}`, quote: false },
+        "follow-up",
+      ),
+    ).rejects.toMatchObject({ code: "reply_headers_unavailable" });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("resolves reply headers only from stored archive metadata", async () => {
     const { ctx, send } = context();
     const rawKey = "ingest/synthetic/raw.eml";
