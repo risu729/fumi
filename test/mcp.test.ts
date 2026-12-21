@@ -12,6 +12,7 @@ import {
 } from "../src/mcp.ts";
 import { digest } from "../src/attachment-conversion-io.ts";
 import { handleHttp } from "../src/http.ts";
+import { dispatchScheduledSends } from "../src/outbound-schedule.ts";
 import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/principal.ts";
@@ -52,6 +53,8 @@ describe("official MCP HTTP transport", () => {
       const tools = await client.listTools();
       expect(tools.tools.map((t) => t.name)).toContain("read_email");
       expect(tools.tools.map((t) => t.name)).not.toContain("send_email");
+      expect(tools.tools.map((t) => t.name)).not.toContain("list_scheduled_sends");
+      expect(tools.tools.map((t) => t.name)).not.toContain("cancel_scheduled_send");
       expect(
         tools.tools.find((t) => t.name === "list_pending_downloads")?.annotations,
       ).toMatchObject({ readOnlyHint: true, destructiveHint: false });
@@ -500,6 +503,152 @@ describe("official MCP HTTP transport", () => {
         },
         subject: "Re: Synthetic follow-up",
       });
+    } finally {
+      await client.close();
+    }
+  });
+  it("schedules an own sent follow-up over the SDK and submits its frozen headers once", async () => {
+    const principal = { ...mailer, id: "user:scheduled-follow-up" };
+    const send = vi.fn(async (_message: EmailMessageBuilder) => ({
+      messageId: `<${crypto.randomUUID()}@provider.invalid>`,
+    }));
+    const ctx = {
+      ...env,
+      EMAIL: { send } as unknown as SendEmail,
+      MAIL_GRANTS: JSON.stringify({
+        [principal.id]: { scopes: principal.scopes, fromAddresses: principal.fromAddresses },
+      }),
+    };
+    const { client } = await clientFor(principal, ctx);
+    try {
+      const from_address = principal.fromAddresses[0];
+      const original = await client.callTool({
+        name: "send_email",
+        arguments: {
+          from_address,
+          to: ["first@example.invalid"],
+          bcc: ["private@example.invalid"],
+          subject: "Synthetic scheduled follow-up",
+          payload: { text: "Original message" },
+          idempotency_key: "scheduled-parent",
+        },
+      });
+      const parent = original.structuredContent as {
+        operation_id: string;
+        provider_message_id: string;
+      };
+      const due = Date.now() + 60_000;
+      const followUp = {
+        from_address,
+        to: ["next@example.invalid"],
+        reply_message_id: `sent_${parent.operation_id}`,
+        subject: "",
+        payload: { text: "Following up" },
+        idempotency_key: "scheduled-follow-up",
+        send_at: new Date(due).toISOString(),
+      };
+      const queued = await client.callTool({ name: "send_email", arguments: followUp });
+      expect(queued.structuredContent).toMatchObject({ state: "scheduled", recipients: [] });
+      const { operation_id } = queued.structuredContent as { operation_id: string };
+      await dispatchScheduledSends(ctx, () => due - 1);
+      expect(send).toHaveBeenCalledOnce();
+      await dispatchScheduledSends(ctx, () => due);
+      const status = await client.callTool({
+        name: "get_send_status",
+        arguments: { operation_id },
+      });
+      expect(status.structuredContent).toMatchObject({ state: "accepted", operation_id });
+      expect(send.mock.calls[1]?.[0]).toMatchObject({
+        to: followUp.to,
+        cc: [],
+        bcc: [],
+        subject: "Re: Synthetic scheduled follow-up",
+        text: expect.stringContaining("> Original message"),
+        headers: {
+          "In-Reply-To": parent.provider_message_id,
+          References: parent.provider_message_id,
+        },
+      });
+      const retry = await client.callTool({ name: "send_email", arguments: followUp });
+      expect(retry.structuredContent).toEqual(status.structuredContent);
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      await client.close();
+    }
+  });
+  it("schedules direct and draft mail, lists and cancels by ID over the SDK", async () => {
+    const ctx = context();
+    const { client } = await clientFor(mailer, ctx);
+    try {
+      const { tools } = await client.listTools();
+      const hints = (name: string) => tools.find((tool) => tool.name === name)?.annotations;
+      expect(hints("list_scheduled_sends")).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+      });
+      expect(hints("cancel_scheduled_send")).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+      });
+      const mail = {
+        from_address: mailer.fromAddresses[0],
+        to: ["recipient@example.invalid"],
+        subject: "Scheduled",
+        payload: { text: "Only the approved text" },
+      };
+      const send_at = new Date(Date.now() + 60_000).toISOString();
+      const draft = await client.callTool({ name: "create_draft", arguments: mail });
+      const draft_id = (draft.structuredContent as { draft_id: string }).draft_id;
+      const direct = await client.callTool({
+        name: "send_email",
+        arguments: { ...mail, send_at, idempotency_key: "scheduled-direct" },
+      });
+      expect(direct.structuredContent).toMatchObject({
+        state: "scheduled",
+        send_at,
+        recipients: [],
+      });
+      const queued = await client.callTool({
+        name: "send_draft",
+        arguments: { draft_id, expected_revision: 1, send_at, idempotency_key: "scheduled-draft" },
+      });
+      expect(queued.structuredContent).toMatchObject({
+        state: "scheduled",
+        send_at,
+        draft_id,
+        draft_revision: 1,
+      });
+      const first = await client.callTool({
+        name: "list_scheduled_sends",
+        arguments: { max_results: 1 },
+      });
+      const page = first.structuredContent as {
+        scheduled_sends: { operation_id: string }[];
+        next_page_token: string;
+      };
+      expect(page.scheduled_sends).toHaveLength(1);
+      expect(page.next_page_token).toBeTruthy();
+      const next = await client.callTool({
+        name: "list_scheduled_sends",
+        arguments: { next_page_token: page.next_page_token },
+      });
+      expect(next.structuredContent).toMatchObject({
+        scheduled_sends: [{ draft_id }],
+        next_page_token: null,
+      });
+      const operation_id = page.scheduled_sends[0]!.operation_id;
+      const cancelled = await client.callTool({
+        name: "cancel_scheduled_send",
+        arguments: { operation_id },
+      });
+      expect(cancelled.structuredContent).toMatchObject({ state: "cancelled", operation_id });
+      const status = await client.callTool({
+        name: "get_send_status",
+        arguments: { operation_id },
+      });
+      expect(status.structuredContent).toEqual(cancelled.structuredContent);
+      expect(ctx.EMAIL.send).not.toHaveBeenCalled();
     } finally {
       await client.close();
     }

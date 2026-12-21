@@ -189,7 +189,7 @@ async function walk(
     up = [...nextUp];
   }
   if (down.length || up.length) truncated = true;
-  return truncated;
+  return { truncated, known };
 }
 
 /** The members nearest the anchor in time, at most the limit, oldest first. */
@@ -206,15 +206,17 @@ function nearest(all: ConversationMember[], anchor: string) {
   return sorted.slice(from, from + CONVERSATION_LIMITS.members);
 }
 
-async function gather(
+/** The same indexed walk before copy collapse. Scheduled replies need to detect a
+ * newly observed original even when it would collapse under an existing member. */
+export async function discoverConversation(
   env: MailReadEnvironment,
   principal: MailPrincipal,
-  anchor: { id: string; rawKey: string | null },
   start: string[],
   found: Found,
   gmail: { namespace: string; thread: string } | null,
-): Promise<Conversation> {
-  let truncated = await walk(env, principal, start, found);
+) {
+  const result = await walk(env, principal, start, found);
+  let truncated = result.truncated;
   if (gmail) {
     // Gmail's own thread of the account the mail was imported from (as read_email_thread).
     const { results } = await env.MAIL_CATALOG.prepare(
@@ -231,6 +233,18 @@ async function gather(
       found.rawKeys.add(row.raw_key);
     }
   }
+  return { truncated, known: result.known };
+}
+
+async function gather(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  anchor: { id: string; rawKey: string | null },
+  start: string[],
+  found: Found,
+  gmail: { namespace: string; thread: string } | null,
+): Promise<Conversation> {
+  const { truncated } = await discoverConversation(env, principal, start, found, gmail);
   const mail = found.rawKeys.size
     ? await conversationMail(
         env,

@@ -7,6 +7,37 @@ connectivity remain unverified. The sections below preserve the original design
 rationale; the implementation reference takes precedence for current tool names
 and limits.
 
+## Scheduling an approved send
+
+[ADR 0025](adr/0025-schedule-outbound-mail.md) adds
+[scheduled sends](agent-mail.md#scheduled-sends). Migration
+`0062_outbound_schedules.sql` runs before the Worker deployment. Pending content
+has a verified R2 envelope and a separate D1 row. No `outbound_operations` or
+recipient row is visible until claim. D1 triggers also protect reservations
+against older Workers and cancel pending sends on draft revision changes. A
+scheduled pass deletes unused envelopes after cancellation or a hold and keeps
+the key and status in D1. Logs contain counts and fixed states only.
+
+The `scheduled_sends` log counts provider attempts that returned a status
+as `submitted`, including `rejected` and `unknown`. Check `get_send_status`
+for the outcome. An error that escapes the per-message dispatch counts as
+`deferred` and marks the pass failed, even if the claim may have committed.
+Only rows still in `scheduled` can be attempted again.
+
+The dispatch pass checks the grant bound to its Worker version before
+reading the message and checks for visible changes again before claim.
+An in-flight pass can retain an older `MAIL_GRANTS` secret during rotation.
+Use `cancel_scheduled_send` before claim to stop an individual send
+independently of rollout.
+
+For rollback, cancel pending operations or let them finish first. Older
+Workers reject the unknown `send_at` field, cannot dispatch a pending send,
+and do not list those schedules. Keep the additive migration installed.
+After an upgrade, the first pass automatically resumes uncancelled schedules
+within their window. It holds sends beyond 15 minutes for a fresh review.
+A claimed operation uses the ordinary receipt recovery
+path even after rollback.
+
 ## Provider choice
 
 Use the native Cloudflare Email Sending binding. Workers Paid is the deployment

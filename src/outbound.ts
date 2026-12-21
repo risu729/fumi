@@ -47,7 +47,7 @@ export interface MailInput {
   reply_to?: string;
 }
 
-interface NormalizedMail {
+export interface NormalizedMail {
   to: string[];
   cc: string[];
   bcc: string[];
@@ -217,6 +217,17 @@ function address(value: unknown): string {
   return result.slice(0, separator) + result.slice(separator).toLowerCase();
 }
 
+export function authorizedSender(principal: MailPrincipal, sender: unknown) {
+  const from = address(sender);
+  const fromDomain = from.slice(from.lastIndexOf("@") + 1);
+  if (
+    !principal.fromAddresses.some((allowed) => address(allowed) === from) &&
+    !principal.fromDomains?.some((domain) => domain.toLowerCase() === fromDomain)
+  )
+    fail("sender_forbidden");
+  return from;
+}
+
 export async function digest(value: string | Uint8Array): Promise<string> {
   const bytes = typeof value === "string" ? encoder.encode(value) : value;
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) =>
@@ -359,13 +370,7 @@ async function normalize(
       fail("reply_sender_unavailable");
     sender = receipt.envelope.to;
   }
-  const from = address(sender);
-  const fromDomain = from.slice(from.lastIndexOf("@") + 1);
-  if (
-    !principal.fromAddresses.some((allowed) => address(allowed) === from) &&
-    !principal.fromDomains?.some((domain) => domain.toLowerCase() === fromDomain)
-  )
-    fail("sender_forbidden");
+  const from = authorizedSender(principal, sender);
   const seen = new Set<string>();
   function recipients(value: unknown): string[] {
     if (value === undefined) return [];
@@ -962,14 +967,14 @@ async function listDraftsImpl(
   };
 }
 
-function pageLimit(limit = 20): number {
+export function pageLimit(limit = 20): number {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) fail("invalid_limit");
   return limit;
 }
 
-async function pageState(
+export async function pageState(
   ctx: OutboundContext,
-  table: "outbound_drafts" | "outbound_operations",
+  table: "outbound_drafts" | "outbound_operations" | "outbound_schedules",
   owner: string,
   cursor: string | undefined,
 ) {
@@ -997,7 +1002,7 @@ async function pageState(
   }
 }
 
-function pageCursor(snapshot: number, after: number, table: string) {
+export function pageCursor(snapshot: number, after: number, table: string) {
   return btoa(JSON.stringify({ snapshot, after, table }));
 }
 
@@ -1010,8 +1015,19 @@ async function operationFor(
     .prepare("SELECT * FROM outbound_operations WHERE operation_id = ? AND principal_id = ?")
     .bind(operationId, principal.id)
     .first<Operation>();
-  if (!operation) fail("send_not_found");
+  if (!operation || operation.failure_code === "schedule_expired") fail("send_not_found");
   return operation;
+}
+
+export interface ScheduledStatus {
+  operation_id: string;
+  state: "scheduled" | "cancelled" | "needs_review";
+  send_at: number;
+  draft_id: string | null;
+  draft_revision: number | null;
+  failure_code: string | null;
+  created_at: number;
+  updated_at: number;
 }
 
 async function getSendStatusImpl(
@@ -1023,7 +1039,7 @@ async function getSendStatusImpl(
   const session = db(ctx);
   // One batch is one snapshot: an event projected between two separate reads
   // could pair an unknown submission with a delivered recipient.
-  const [operations, recipients] = await session.batch([
+  const [operations, recipients, schedules] = await session.batch([
     session
       .prepare("SELECT * FROM outbound_operations WHERE operation_id = ? AND principal_id = ?")
       .bind(operationId, principal.id),
@@ -1032,8 +1048,22 @@ async function getSendStatusImpl(
         "SELECT address, kind, state, event_timestamp FROM outbound_recipients WHERE operation_id = ? ORDER BY kind, address",
       )
       .bind(operationId),
+    session
+      .prepare(
+        "SELECT operation_id,state,send_at,draft_id,draft_revision,failure_code,created_at,updated_at FROM outbound_schedules WHERE operation_id=? AND principal_id=? AND state<>'dispatched'",
+      )
+      .bind(operationId, principal.id),
   ]);
   const operation = operations?.results[0] as Operation | undefined;
+  const schedule = schedules?.results[0] as ScheduledStatus | undefined;
+  if (schedule) {
+    return {
+      ...schedule,
+      send_at: new Date(schedule.send_at).toISOString(),
+      provider_message_id: null,
+      recipients: [],
+    };
+  }
   if (!operation || !recipients) fail("send_not_found");
   // A process can disappear at any point after claim. A surviving claim is
   // uncertainty, never permission for a second provider call.
@@ -1071,7 +1101,10 @@ async function getSentMailImpl(
 }
 
 /** The composed message archived as the operation's input.json, verified by its digest. */
-async function sentInput(ctx: OutboundContext, operation: Operation) {
+export async function sentInput(
+  ctx: OutboundContext,
+  operation: Pick<Operation, "input_key" | "input_hash">,
+) {
   const object = await ctx.MAIL_ARCHIVE.get(operation.input_key);
   if (!object) fail("send_content_unavailable");
   if (object.size > 6 * 1024 * 1024) {
@@ -1109,7 +1142,7 @@ async function listSentMailImpl(
   const page = await pageState(ctx, "outbound_operations", principal.id, options.cursor);
   const rows = await db(ctx)
     .prepare(
-      "SELECT rowid AS sequence,operation_id, state, created_at, updated_at FROM outbound_operations WHERE principal_id = ? AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
+      "SELECT rowid AS sequence,operation_id, state, created_at, updated_at FROM outbound_operations WHERE principal_id = ? AND failure_code IS NOT 'schedule_expired' AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
     )
     .bind(principal.id, page.after, page.snapshot, limit + 1)
     .all<{
@@ -1220,6 +1253,129 @@ async function providerMessage(
   };
 }
 
+export function validateSendKey(key: string) {
+  if (typeof key !== "string" || !/^[\x21-\x7e]{1,160}$/.test(key)) fail("invalid_idempotency_key");
+}
+
+async function checkReservation(session: D1DatabaseSession, principal: string, key: string) {
+  if (
+    await session
+      .prepare("SELECT 1 FROM outbound_schedules WHERE principal_id=? AND idempotency_key=?")
+      .bind(principal, key)
+      .first()
+  )
+    fail("idempotency_conflict");
+}
+
+/** Shared, atomic operation, recipient and lifecycle writes. A schedule adds its
+ * time, cancellation and reply checks to the same INSERT as the draft fence. */
+export function prepareOperation(
+  session: D1DatabaseSession,
+  principalId: string,
+  input: NormalizedMail,
+  details: {
+    operationId: string;
+    key: string;
+    hash: string;
+    requestHash: string;
+    inputKey: string;
+    receiptKey: string;
+    now: number;
+    draft: { id: string; revision: number } | undefined;
+  },
+  guard?: { sql: string; bindings: (string | number | null)[] },
+) {
+  const { operationId, key, hash, requestHash, inputKey, receiptKey, draft, now } = details;
+  const draftFence = draft
+    ? " AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id = ? AND principal_id = ? AND revision = ?)"
+    : "";
+  return [
+    session
+      .prepare(
+        `INSERT OR IGNORE INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,request_hash,from_address,input_key,receipt_key,state,draft_id,draft_revision,created_at,updated_at,subject,attachment_count,reply_parent_message_id) SELECT ?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?,? WHERE (${guard?.sql ?? "1"})${draftFence}`,
+      )
+      .bind(
+        operationId,
+        principalId,
+        key,
+        hash,
+        requestHash,
+        input.from_address,
+        inputKey,
+        receiptKey,
+        draft?.id ?? null,
+        draft?.revision ?? null,
+        now,
+        now,
+        // Search fields of the composed message, as archived in input.json.
+        input.subject,
+        input.payload.attachments.length,
+        replyParent(input),
+        ...(guard?.bindings ?? []),
+        ...(draft ? [draft.id, principalId, draft.revision] : []),
+      ),
+    ...(["to", "cc", "bcc"] as const).flatMap((kind) =>
+      input[kind].map((recipient) =>
+        session
+          .prepare(
+            "INSERT INTO outbound_recipients (operation_id,address,kind) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM outbound_operations WHERE operation_id = ? AND state='prepared')",
+          )
+          .bind(operationId, recipient, kind, operationId),
+      ),
+    ),
+    lifecycle(session, operationId, principalId, "prepared"),
+  ];
+}
+
+/** Validate and compose once at approval. A later Worker never rebuilds the body. */
+export async function freezeScheduledMail(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  value: unknown,
+) {
+  const input = await compose(
+    ctx,
+    principal,
+    await normalize(ctx, principal, value, { currentParent: true }),
+  );
+  await providerMessage(ctx, input);
+  return input;
+}
+
+/** Apply the current grant and envelope limits to exactly the bytes approved.
+ * The send checks every attachment again, including originals quoted by a reply. */
+export async function scheduledMessage(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  input: NormalizedMail,
+) {
+  scope(principal, "mail:send");
+  if (input.reply_message_id !== undefined) scope(principal, "mail:read");
+  const { to, cc, bcc, from_address, subject, reply_to, payload } = input;
+  await normalize(ctx, principal, {
+    to,
+    cc,
+    bcc,
+    from_address,
+    subject,
+    reply_to,
+    payload: {
+      text: payload.text,
+      html: payload.html,
+      attachments: payload.attachments
+        .filter((file) => !file.attachment_id.startsWith("part_"))
+        .map(({ attachment_id, sha256 }) => ({ attachment_id, sha256 })),
+    },
+  });
+  if (
+    payload.attachments.length > OUTBOUND_LIMITS.attachments ||
+    payload.attachments.reduce((sum, file) => sum + file.size, 0) >
+      OUTBOUND_LIMITS.totalAttachmentBytes
+  )
+    fail("attachment_limit");
+  return providerMessage(ctx, withinMessageSize(input));
+}
+
 async function submit(
   ctx: OutboundContext,
   principal: MailPrincipal,
@@ -1228,7 +1384,7 @@ async function submit(
   draft?: { id: string; revision: number },
   forward?: string,
 ) {
-  if (typeof key !== "string" || !/^[\x21-\x7e]{1,160}$/.test(key)) fail("invalid_idempotency_key");
+  validateSendKey(key);
   const session = db(ctx);
   // The caller's request identifies the operation; the composed message is what is
   // archived and sent. Composition reads the parent and can change between
@@ -1277,6 +1433,7 @@ async function submit(
     if ((await digest(json)) !== hash) fail("send_content_unavailable");
     input = (JSON.parse(json) as { input: NormalizedMail }).input;
   } else {
+    await checkReservation(session, principal.id, key);
     // The archived input is the composed message, so the sent record matches what was submitted.
     input = await compose(ctx, principal, authored, forward);
     json = JSON.stringify({
@@ -1297,51 +1454,31 @@ async function submit(
       sha256: hash,
       httpMetadata: { contentType: "application/json" },
     });
-    const now = Date.now();
-    const draftFence = draft
-      ? " AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id = ? AND principal_id = ? AND revision = ?)"
-      : "";
-    await session.batch([
-      session
-        .prepare(
-          `INSERT OR IGNORE INTO outbound_operations (operation_id,principal_id,idempotency_key,input_hash,request_hash,from_address,input_key,receipt_key,state,draft_id,draft_revision,created_at,updated_at,subject,attachment_count,reply_parent_message_id) SELECT ?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?,? WHERE 1=1${draftFence}`,
-        )
-        .bind(
-          operationId,
-          principal.id,
-          key,
-          hash,
-          requestHash,
-          input.from_address,
-          inputKey,
-          receiptKey,
-          draft?.id ?? null,
-          draft?.revision ?? null,
-          now,
-          now,
-          // Search fields of the composed message, as archived in input.json.
-          input.subject,
-          input.payload.attachments.length,
-          replyParent(input),
-          ...(draft ? [draft.id, principal.id, draft.revision] : []),
-        ),
-      ...(["to", "cc", "bcc"] as const).flatMap((kind) =>
-        input[kind].map((recipient) =>
-          session
-            .prepare(
-              "INSERT INTO outbound_recipients (operation_id,address,kind) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM outbound_operations WHERE operation_id = ?)",
-            )
-            .bind(operationId, recipient, kind, operationId),
-        ),
-      ),
-      lifecycle(session, operationId, principal.id, "prepared"),
-    ]);
+    const [inserted] = await session.batch(
+      prepareOperation(session, principal.id, input, {
+        operationId,
+        key,
+        hash,
+        requestHash,
+        inputKey,
+        receiptKey,
+        draft,
+        now: Date.now(),
+      }),
+    );
+    // A competing schedule or send can win while R2 is being written. Only a
+    // definite lost INSERT makes this fresh input safe to delete.
+    if (inserted?.meta.changes === 0) await ctx.MAIL_ARCHIVE.delete(inputKey);
     operation = await session
       .prepare("SELECT * FROM outbound_operations WHERE principal_id = ? AND idempotency_key = ?")
       .bind(principal.id, key)
       .first<Operation>();
   }
-  if (!operation) fail("draft_conflict");
+  if (!operation) {
+    // The reservation trigger also covers a simultaneous schedule or an older Worker.
+    await checkReservation(session, principal.id, key);
+    fail("draft_conflict");
+  }
   if (!(await sameRequest(operation, hash))) fail("idempotency_conflict");
   if (operation.operation_id !== operationId)
     return getSendStatus(ctx, principal, operation.operation_id);
@@ -1352,15 +1489,62 @@ async function submit(
     (await digest(await archived.text())) !== hash
   )
     fail("send_content_unavailable");
-  const claimed = await session.batch([
+  const claimed = await session.batch(claimOperation(session, operationId, principal.id));
+  if (!claimed[0]?.meta.changes) return getSendStatus(ctx, principal, operationId);
+  return deliverClaimed(ctx, session, principal, operationId, message, hash, receiptKey);
+}
+
+export function claimOperation(
+  session: D1DatabaseSession,
+  operationId: string,
+  principalId: string,
+) {
+  return [
     session
       .prepare(
         "UPDATE outbound_operations SET state = 'submitting', updated_at = ? WHERE operation_id = ? AND state = 'prepared'",
       )
       .bind(Date.now(), operationId),
-    lifecycle(session, operationId, principal.id, "submitting"),
+    lifecycle(session, operationId, principalId, "submitting"),
+  ];
+}
+
+/** Called only by the claim winner before touching the provider. Preserve the
+ * claim's lifecycle evidence, but the approved message remains unsent. */
+export async function rejectExpiredClaim(
+  session: D1DatabaseSession,
+  operationId: string,
+  principalId: string,
+  now: number,
+) {
+  await session.batch([
+    session
+      .prepare(`UPDATE outbound_operations SET state='rejected',failure_code='schedule_expired',updated_at=?
+      WHERE operation_id=? AND principal_id=? AND state='submitting' AND provider_message_id IS NULL`)
+      .bind(now, operationId, principalId),
+    session
+      .prepare(`DELETE FROM outbound_recipients WHERE operation_id=? AND EXISTS (
+      SELECT 1 FROM outbound_operations WHERE operation_id=? AND failure_code='schedule_expired')`)
+      .bind(operationId, operationId),
+    lifecycle(session, operationId, principalId, "rejected"),
+    session
+      .prepare(`UPDATE outbound_schedules SET state='needs_review',failure_code='too_late',updated_at=?
+      WHERE operation_id=? AND state='dispatched' AND EXISTS (
+        SELECT 1 FROM outbound_operations WHERE operation_id=? AND failure_code='schedule_expired')`)
+      .bind(now, operationId, operationId),
   ]);
-  if (!claimed[0]?.meta.changes) return getSendStatus(ctx, principal, operationId);
+}
+
+/** The only provider path, entered once after a successful D1 claim. */
+export async function deliverClaimed(
+  ctx: OutboundContext,
+  session: D1DatabaseSession,
+  principal: MailPrincipal,
+  operationId: string,
+  message: EmailMessageBuilder,
+  hash: string,
+  receiptKey: string,
+) {
   let providerId: string;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

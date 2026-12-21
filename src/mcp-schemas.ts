@@ -37,6 +37,15 @@ const page = {
   max_results: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(50)), 20),
   next_page_token: v.optional(v.pipe(v.string(), v.maxLength(8192))),
 };
+const sendAt = v.optional(
+  v.pipe(
+    v.string(),
+    v.maxLength(29),
+    v.description(
+      "Approved send time in RFC 3339 with Z or an explicit UTC offset, up to 30 days ahead. Omit to submit now.",
+    ),
+  ),
+);
 const archiveSearch = {
   ...page,
   query: v.optional(shortText),
@@ -139,8 +148,11 @@ export const toolSchemas = {
     include_attachments: v.optional(v.boolean()),
     reply_to: v.optional(address),
   }),
-  send_email: v.strictObject({ ...mailInputEntries, idempotency_key: identifier }),
+  send_email: v.strictObject({ ...mailInputEntries, idempotency_key: identifier, send_at: sendAt }),
+  list_scheduled_sends: v.strictObject(page),
+  cancel_scheduled_send: v.strictObject({ operation_id: identifier }),
   send_draft: v.strictObject({
+    send_at: sendAt,
     draft_id: identifier,
     expected_revision: v.pipe(v.number(), v.integer(), v.minValue(1)),
     idempotency_key: identifier,
@@ -296,9 +308,25 @@ const draftOutput = v.looseObject({
   created_at: v.number(),
   updated_at: v.number(),
 });
+const scheduleFields = {
+  send_at: v.pipe(v.string(), v.isoTimestamp()),
+  draft_id: v.nullable(identifier),
+  draft_revision: v.nullable(v.number()),
+};
 const sendOutput = v.looseObject({
   operation_id: identifier,
-  state: v.picklist(["prepared", "accepted", "rejected", "unknown"]),
+  state: v.picklist([
+    "prepared",
+    "accepted",
+    "rejected",
+    "unknown",
+    "scheduled",
+    "cancelled",
+    "needs_review",
+  ]),
+  send_at: v.optional(scheduleFields.send_at),
+  draft_id: v.optional(scheduleFields.draft_id),
+  draft_revision: v.optional(scheduleFields.draft_revision),
   provider_message_id: v.nullable(v.string()),
   failure_code: v.nullable(v.string()),
   recipients: v.array(
@@ -804,6 +832,20 @@ export const toolOutputSchemas = {
   }),
   send_email: sendOutput,
   send_draft: sendOutput,
+  list_scheduled_sends: v.strictObject({
+    scheduled_sends: v.array(
+      v.strictObject({
+        ...scheduleFields,
+        operation_id: identifier,
+        state: v.picklist(["scheduled", "needs_review"]),
+        failure_code: v.nullable(v.string()),
+        created_at: v.number(),
+        updated_at: v.number(),
+      }),
+    ),
+    next_page_token: v.nullable(v.string()),
+  }),
+  cancel_scheduled_send: sendOutput,
   forward_emails: sendOutput,
   get_send_status: sendOutput,
   upload_attachment: attachmentOutput,

@@ -5,6 +5,7 @@ import { reconcileArchive } from "./reconcile.ts";
 import { repairProcessing, requestProcessing } from "./processing-jobs.ts";
 import { handleHttp } from "./http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound-events.ts";
+import { dispatchScheduledSends } from "./outbound-schedule.ts";
 import { projectSentReplyParents, projectSentSearch } from "./outbound.ts";
 import { repairMailReplyLinks } from "./mail-reply-links.ts";
 import { repairMailCorrespondents } from "./mail-correspondents.ts";
@@ -454,6 +455,14 @@ export default {
       console.log(JSON.stringify({ event: "sent_reply_projection", ...sent }));
     } catch {
       console.error(JSON.stringify({ event: "sent_reply_projection", status: "deferred" }));
+      failed = true;
+    }
+    try {
+      const schedules = await dispatchScheduledSends(env);
+      console.log(JSON.stringify({ event: "scheduled_sends", ...schedules }));
+      if (schedules.deferred) failed = true;
+    } catch {
+      console.error(JSON.stringify({ event: "scheduled_sends", status: "deferred" }));
       failed = true;
     }
     try {
