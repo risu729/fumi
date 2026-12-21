@@ -2308,6 +2308,9 @@ async function visit(size, colorScheme) {
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
   // Sent, from the list's header: a send through fumi with its delivery, and its page.
+  const earlier = "On Tue, Nov 17, 2026 Sender <sender@example.invalid> wrote:";
+  const showQuote = page.getByRole("button", { name: "Show quoted text", exact: true });
+  const hideQuote = page.getByRole("button", { name: "Hide quoted text", exact: true });
   const sentInput = JSON.stringify({
     input: {
       to: ["first@example.invalid", "second@example.invalid"],
@@ -2315,7 +2318,10 @@ async function visit(size, colorScheme) {
       bcc: [],
       from_address: "owner@example.invalid",
       subject: "Synthetic quarterly report",
-      payload: { text: "The quarterly report is attached in the next mail.", attachments: [] },
+      payload: {
+        text: `The quarterly report is attached in the next mail.\n\n${earlier}\n\n> When will it arrive?`,
+        attachments: [],
+      },
       headers: {},
     },
   });
@@ -2355,6 +2361,13 @@ async function visit(size, colorScheme) {
     ),
   ]);
   // A reply to the send, linked by its In-Reply-To as the reply links store it.
+  const quotedUrl = "https://example.invalid/earlier";
+  const quotedHtml = `<div class="gmail_quote">
+  <div class="gmail_attr">On Tue, Nov 17, 2026 Sender &lt;sender@example.invalid&gt; wrote:<br></div>
+  <blockquote class="gmail_quote" style="display:block !important">
+  <p>The quarterly report is attached in the next mail.</p>
+  <a href="${quotedUrl}">Earlier report</a><script>parent.quoteScript = true</script>
+  <blockquote>When will it arrive?</blockquote></blockquote></div>`;
   const replyKey = await insertMail("synthetic-sent-reply", start - 1_800_000, [
     "Example Support",
     "owner@example.invalid",
@@ -2362,7 +2375,11 @@ async function visit(size, colorScheme) {
     undefined,
     undefined,
     {
-      text: "Thank you, the report arrived.",
+      text: `Thank you, the report arrived.\n\n${earlier}\n> See ${quotedUrl}\n>> When will it arrive?`,
+      html: `<div>Thank you, the report arrived.</div><br>${quotedHtml}`,
+      attachments: [
+        { filename: "notes.txt", mimeType: "text/plain", bytes: Buffer.from("Report notes") },
+      ],
       headers: {
         messageId: "<reply-screens@example.invalid>",
         inReplyTo: "<send-screens@fumi.invalid>",
@@ -2394,6 +2411,13 @@ async function visit(size, colorScheme) {
   await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent/sent_send_synthetic-screens", name);
   await page.getByText("The quarterly report is attached in the next mail.").waitFor();
+  await showQuote.waitFor();
+  const question = page.getByText("When will it arrive?");
+  assert.equal(await question.isVisible(), false, name);
+  await showQuote.click();
+  await question.waitFor();
+  await hideQuote.click();
+  await question.waitFor({ state: "hidden" });
   await page.getByText("Bounced").waitFor();
   // Its conversation includes the send itself, a follow-up and the reply.
   const conversation = page.getByRole("region", { name: "This conversation" });
@@ -2449,7 +2473,52 @@ async function visit(size, colorScheme) {
     .locator("a")
     .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
   for (const height of rowHeights) assert.ok(height >= 44, `${name} conversation row ${height}`);
+  // Fold only the trailing quote inside the script-free frame. The page's own
+  // keyboard control stays outside it and the separate attachment remains visible.
+  await mailFrame.getByText("Thank you, the report arrived.").waitFor();
+  await showQuote.waitFor();
+  const quoteTarget = await showQuote.boundingBox();
+  assert.ok(quoteTarget.height >= 44 && quoteTarget.width >= 44, name);
+  assert.equal(await showQuote.getAttribute("aria-expanded"), "false", name);
+  const frame = page.locator("iframe");
+  assert.equal(await showQuote.getAttribute("aria-controls"), await frame.getAttribute("id"), name);
+  const report = mailFrame.getByText("Earlier report");
+  await report.waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: "Download notes.txt" }).waitFor();
   await shot("conversation");
+  const folded = await frame.boundingBox();
+  await showQuote.press("Enter");
+  await report.waitFor();
+  assert.equal(await hideQuote.getAttribute("aria-expanded"), "true", name);
+  assert.ok((await frame.boundingBox()).height > folded.height, name);
+  assert.equal(await report.getAttribute("target"), "_blank", name);
+  assert.equal(await report.getAttribute("rel"), "noopener noreferrer", name);
+  assert.equal(await mailFrame.locator("script").count(), 0, name);
+  assert.equal(await page.evaluate(() => window.quoteScript), undefined, name);
+  assert.equal(await sideways(), false, name);
+  await hideQuote.click();
+  await report.waitFor({ state: "hidden" });
+  await page.emulateMedia({ media: "print", colorScheme });
+  await report.waitFor();
+  await page.emulateMedia({ media: "screen", colorScheme });
+  await report.waitFor({ state: "hidden" });
+
+  // Text only keeps the original lines and their safe links, including on paper.
+  await page.getByRole("button", { name: "Text only" }).click();
+  await frame.waitFor({ state: "detached" });
+  await showQuote.waitFor();
+  const earlierLink = page.locator(`main p a[href="${quotedUrl}"]`);
+  assert.equal(await earlierLink.isVisible(), false, name);
+  await showQuote.click();
+  await earlierLink.waitFor();
+  assert.equal(await earlierLink.getAttribute("rel"), "noopener noreferrer", name);
+  assert.equal(await earlierLink.getAttribute("target"), "_blank", name);
+  await hideQuote.press("Space");
+  await earlierLink.waitFor({ state: "hidden" });
+  await page.emulateMedia({ media: "print", colorScheme });
+  await earlierLink.waitFor();
+  await page.emulateMedia({ media: "screen", colorScheme });
+  await earlierLink.waitFor({ state: "hidden" });
   await conversation.getByText("To first@example.invalid and 1 more").click();
   await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent/sent_send_synthetic-screens", name);
@@ -2458,6 +2527,60 @@ async function visit(size, colorScheme) {
     ["mail_reply_links", "mail_reply_link_sources", "mail_extractions", "archive_sources"].map(
       (table) => catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(replyKey),
     ),
+  );
+  await page.goto(`${access.origin}/`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+
+  // A blockquote alone, a forward using Gmail's class and a reply below the
+  // quote all stay visible. None of them is a quoted reply tail.
+  const visibleQuote = async (kind, html, visible) => {
+    const id = `synthetic-quote-${kind}-${name}`;
+    const key = await insertMail(id, start - 410 * 86_400_000, [
+      "Example Support",
+      "owner@example.invalid",
+      "Re: Report",
+      "",
+      undefined,
+      { html },
+    ]);
+    await page.goto(`${access.origin}/m/mail_${id}`);
+    await page.locator("iframe[data-ready]").waitFor();
+    await mailFrame.getByText(visible).waitFor();
+    assert.equal(await showQuote.count(), 0, name);
+    await catalog.batch([
+      catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(key),
+      catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(key),
+    ]);
+  };
+  await visibleQuote(
+    "ordinary",
+    "<p>Read this</p><blockquote>Terms apply</blockquote>",
+    "Terms apply",
+  );
+  await visibleQuote(
+    "prose",
+    '<p>Read this</p><p>On balance, this is what I wrote:</p><blockquote type="cite">My own words</blockquote>',
+    "My own words",
+  );
+  await visibleQuote(
+    "forward",
+    '<p>FYI</p><div class="gmail_quote"><div class="gmail_attr">Forwarded message</div><blockquote>Full report</blockquote></div>',
+    "Full report",
+  );
+  await visibleQuote(
+    "inline",
+    `<div>First answer</div>${quotedHtml}<div>Last answer</div>`,
+    "Earlier report",
+  );
+  await visibleQuote(
+    "extra",
+    `<div>Thanks</div>${quotedHtml.replace("On Tue", "One more answer.<br>On Tue")}`,
+    "One more answer.",
+  );
+  await visibleQuote(
+    "alone",
+    `<div style="display:none">Preview</div><div style="max-height:0;overflow:hidden">Preview</div><div style="opacity:0">Preview</div>${quotedHtml}`,
+    "Earlier report",
   );
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
