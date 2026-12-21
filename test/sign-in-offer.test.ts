@@ -71,6 +71,28 @@ describe("signInFields", () => {
     expect(original).toHaveBeenCalledOnce();
   });
 
+  it("uses the transaction pattern for SMS only and only with the signIn grant", async () => {
+    const digits = "09".repeat(3);
+    const { source, read } = mail(
+      {
+        text: `パスワード：${digits}\nご利用金額：0円\n加盟店：サンプル商店`,
+        html: null,
+        complete: true,
+      },
+      "",
+    );
+    const sms = { ...source, channel: "sms" as const };
+    await expect(signInFields(sms, { signIn: false, authenticatedDomain: false })).resolves.toEqual(
+      {},
+    );
+    expect(read).not.toHaveBeenCalled();
+    const granted = { signIn: true, authenticatedDomain: false };
+    await expect(signInFields(source, granted)).resolves.toBeNull();
+    await expect(signInFields(sms, granted)).resolves.toEqual({
+      signIn: { codes: [{ value: digits, display: digits }], links: [] },
+    });
+  });
+
   it("gives an SMS a code and a null domain, and never reads a link from it", async () => {
     const original = vi.fn(async () => null);
     const source: SignInSource = {

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { htmlToText } from "../src/html-text.ts";
-import { extractVerificationCode } from "../src/verification-code.ts";
+import {
+  extractVerificationCode,
+  VERIFICATION_CODE_BODY_CHARACTERS,
+} from "../src/verification-code.ts";
 
 // Synthetic texts in the shapes seen in live mail and SMS (2026-11-11 to 2026-12-11).
 const code = (subject: string, body: string) => extractVerificationCode(subject, body);
@@ -46,6 +49,60 @@ describe("extractVerificationCode", () => {
     expect(code("", "【Example Hotel】\nお客様の認証コードは次の通りです：1987")?.value).toBe(
       "1987",
     );
+  });
+
+  it("reads the password field of a Japanese one-time password mail", () => {
+    const digits = "07".repeat(4);
+    const subject = "【サンプル】ワンタイムパスワードのお知らせ";
+    const body = `ご利用店名：サンプル商店\nパスワード：${digits}`;
+    expect(code(subject, body)).toEqual({ value: digits, display: digits });
+    expect(
+      code(subject, htmlToText(`<p>サンプル商店</p><p>パスワード: ${digits}</p>`))?.value,
+    ).toBe(digits);
+    expect(code("ご利用のお知らせ", body)).toBeNull();
+    for (const prefix of ["Re:", "  FW : ", "Fwd: Re: ", "Ｒｅ：", "返信：", "転送: "])
+      expect(code(prefix + subject, body)).toBeNull();
+    // Reply prefixes exclude only the new field. An explicit code still works.
+    expect(code(`Re: ${subject}`, `認証コード：${digits}`)?.value).toBe(digits);
+    expect(code("ワンタイムパスワードの変更", body)).toBeNull();
+    expect(code(`${subject} アカウント情報の変更が完了しました`, body)).toBeNull();
+    expect(code(subject, body.padStart(VERIFICATION_CODE_BODY_CHARACTERS, "x") + "9")).toBeNull();
+    expect(code(subject, `パスワードを再設定しました。\n${body}`)).toBeNull();
+    expect(code(subject, `ワンタイムパスワードを変更しました。\n${body}`)).toBeNull();
+    expect(code(subject, `ワンタイムパスワード\n${body} 円`)).toBeNull();
+    expect(code(subject, `${body}円`)).toBeNull();
+    expect(code(subject, `${body}-01`)).toBeNull();
+    expect(code(subject, `${body}\nパスワード：${"8".repeat(8)}`)).toBeNull();
+    expect(code(subject, `${body}\n認証コード：${"9".repeat(6)}`)).toBeNull();
+  });
+
+  it("requires both an amount and a merchant after a Japanese transaction SMS password", () => {
+    const digits = "09".repeat(3);
+    const sms = (text: string) => extractVerificationCode("", text, "sms");
+    const fields = "ご利用金額：1,234円\nご利用先：サンプル商店";
+    const body = `パスワード：${digits}\n${fields}`;
+    expect(sms(body)).toEqual({ value: digits, display: digits });
+    expect(sms(`パスワード${digits}\n利用金額：0\n店名：サンプル`)?.value).toBe(digits);
+    expect(sms(`パスワード ${digits} 金額: 0円 加盟店名: サンプル`)?.value).toBe(digits);
+    expect(sms(`【パスワード】${"０９".repeat(3)}\nJPY 0\n利用店名：サンプル`)?.value).toBe(digits);
+    // A mail without a subject is still a mail.
+    expect(code("", body)).toBeNull();
+    expect(sms(`パスワード：${digits}`)).toBeNull();
+    expect(sms(`パスワード：${digits}\nご利用金額：0円`)).toBeNull();
+    expect(sms(`パスワード：${digits}\nご利用先：サンプル商店`)).toBeNull();
+    expect(sms(`ログインパスワード：${digits}\n${fields}`)).toBeNull();
+    expect(sms(`パスワードの変更が完了しました。\n${body}`)).toBeNull();
+    expect(sms(`アカウント情報の変更が完了しました。\n${body}`)).toBeNull();
+    expect(sms(`パスワード：${digits}円\n${fields}`)).toBeNull();
+    expect(sms(`パスワード：${digits} 0000\n${fields}`)).toBeNull();
+    expect(sms(`パスワード：${digits} 0000\n加盟店：サンプル`)).toBeNull();
+    expect(
+      sms(`パスワード：\n電話番号：090-${"0".repeat(4)}-${"1".repeat(4)}\n${fields}`),
+    ).toBeNull();
+    expect(sms(`パスワード：${"8".repeat(6)}\n${body}`)).toBeNull();
+    expect(sms(`${body}\n認証コード：${"9".repeat(6)}`)).toBeNull();
+    // Even when the other code falls outside the 800-character head.
+    expect(sms(`${body}\n${"x".repeat(801)}\n認証コード：${"9".repeat(6)}`)).toBeNull();
   });
 
   it("reads a code in the same sentence", () => {
