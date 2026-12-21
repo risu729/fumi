@@ -57,14 +57,17 @@ export function mailHandling(
   // have used another version of it.
   const rules = ruleSet.config?.rules;
   const rule = ruleId ? rules?.find((item) => item.id === ruleId) : undefined;
-  const sameRules =
-    decided.revision !== null && ruleSet.stored !== null && decided.revision === ruleSet.stored.id;
+  // A later run can keep an earlier notification. Compare the rule with the revision
+  // recorded beside its ID, which can then differ from the last run's revision.
+  const revision = action?.rule_id === ruleId ? action.revision : decided.revision;
+  const newest = ruleSet.stored?.id ?? null;
   const handling: MailHandling = {
     job: job && {
       state: job.state,
       outcome: job.outcome,
       reason: job.reason,
       revision: job.revision,
+      newestRevision: newest,
       at: job.updated_at,
     },
     rule: ruleId
@@ -83,8 +86,8 @@ export function mailHandling(
                 ? "removed"
                 : "unreadable",
           ruleSets:
-            rule !== undefined && !sameRules && decided.revision !== null && ruleSet.stored !== null
-              ? { decided: decided.revision, newest: ruleSet.stored.id }
+            rule !== undefined && revision !== null && newest !== null && revision !== newest
+              ? { decided: revision, newest }
               : null,
         }
       : null,

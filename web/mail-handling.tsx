@@ -6,50 +6,16 @@ import Sparkles from "lucide-react/icons/sparkles";
 import UserCheck from "lucide-react/icons/user-check";
 import type { ReactNode } from "react";
 import type { MailHandling, MailHandlingLane } from "../src/web-context.ts";
+import {
+  classifierAnswer,
+  offerState,
+  reasonText,
+  routingResult,
+  ruleAction,
+  rulesUsed,
+} from "./handling-text.ts";
 import { Glyph, ruleWords } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
-
-/** `policy_exclusion` as words; the line's icon or word says where a `model_` code came from. */
-const words = (code: string) => code.replace(/^model_/, "").replaceAll("_", " ");
-
-/** A lane's state as a person reads it; others as their words. */
-const LANE_STATES: Record<string, string> = {
-  accepted: "accepted",
-  handled: "handled",
-  not_applicable: "declined",
-  rejected: "rejected",
-  revoked: "withdrawn",
-  dead: "gave up",
-  retry: "retrying",
-  uncertain: "result unknown",
-  ready: "sending",
-  sending: "sending",
-};
-const JOB_STATES: Record<string, string> = {
-  complete: "done",
-  ignored: "not notified",
-  held: "undecided",
-  waiting: "waiting",
-  dead: "gave up",
-};
-/** ADR 0017's outcomes, for a job that ended with no notification and for answers. */
-const OUTCOMES: Record<string, string> = {
-  notify: "notify",
-  leave: "left",
-  ignore: "ignored",
-  unknown: "undecided",
-};
-
-type Part = string | null | false | undefined;
-/** Text parts joined by a middle dot, leaving out the missing ones. */
-function joined(parts: Part[]): string {
-  return parts.filter(Boolean).join(" · ");
-}
-/** The parts after a word already shown: ` · security · urgent`, or nothing. */
-function after(parts: Part[]): string {
-  const text = joined(parts);
-  return text ? ` · ${text}` : "";
-}
 
 export type Time = { now: number; timeZone: string };
 
@@ -81,107 +47,106 @@ export function Row(props: {
   );
 }
 
-/**
- * An owner lane's state: fumi's own decline (`no_sign_in`: no fresh code or link) and a
- * lane ended because its granted text could not be built (`input_unavailable`) were never
- * sent; `not_applicable` otherwise is the owner's own answer (the owner asked why only
- * "not offered" showed and what it meant, 2026-12-12 03:12 UTC).
- */
-function ownerState(lane: MailHandlingLane): { state: string; failure: string | null } {
-  if (lane.failure === "no_sign_in") return { state: "not sent", failure: "no fresh code or link" };
-  if (lane.failure === "input_unavailable")
-    return { state: "not sent", failure: "input unavailable" };
-  if (lane.state === "not_applicable") return { state: "declined by owner", failure: null };
-  return laneState(lane);
+function Note({ children }: { children: ReactNode }) {
+  return children ? <span className="block text-[13px] text-muted">{children}</span> : null;
 }
-const laneState = (lane: MailHandlingLane) => ({
-  state: LANE_STATES[lane.state] ?? words(lane.state),
-  failure: lane.failure && words(lane.failure),
-});
 
-/** What a lane carries: its state, classification, failure, attempts and time. */
-function Lane(props: { lane: MailHandlingLane; time: Time; owner?: boolean }) {
-  const { lane, time } = props;
-  const { state, failure } = props.owner ? ownerState(lane) : laneState(lane);
+function Updated({ at, time }: { at: string; time: Time }) {
+  return (
+    <Note>
+      Updated <When at={at} time={time} />
+    </Note>
+  );
+}
+
+function Category({ category, urgent }: { category: string | null; urgent: boolean | null }) {
   return (
     <>
-      <span className="font-medium">{state}</span>
-      {after([
-        lane.category,
-        lane.urgent && "urgent",
-        lane.reason && lane.reason !== "static_rule" && words(lane.reason),
-        failure,
-        lane.attempts > 0 && `${lane.attempts} ${lane.attempts === 1 ? "attempt" : "attempts"}`,
-      ])}
-      <span className="block text-muted">
-        <When at={lane.at} time={time} />
-      </span>
+      {category ? ` · Category ${category.replaceAll("_", " ")}` : null}
+      {urgent ? " · urgent" : null}
     </>
   );
 }
 
-/**
- * The facts fumi recorded about how it handled the mail, one per line in a fixed order:
- * the rule, the classifier, the notification, each owner (with a note on the owners not
- * listed) and the result (the dispatch job). Codes are
- * fumi's symbols, written as words.
- */
+function Lane(props: { lane: MailHandlingLane; time: Time; owner?: boolean }) {
+  const { lane, time, owner = false } = props;
+  return (
+    <>
+      <span className="font-medium">{offerState(lane, owner)}</span>
+      <Category category={lane.category} urgent={lane.urgent} />
+      {lane.attempts > 0
+        ? ` · ${lane.attempts} ${lane.attempts === 1 ? "attempt" : "attempts"}`
+        : null}
+      <Note>{reasonText(lane.reason)}</Note>
+      <Note>
+        {owner && lane.state === "not_applicable" && !lane.failure
+          ? "The plugin reported that it did not handle this mail."
+          : reasonText(lane.failure)}
+      </Note>
+      <Updated at={lane.at} time={time} />
+    </>
+  );
+}
+
+function Rule({ rule }: { rule: NonNullable<MailHandling["rule"]> }) {
+  return (
+    <Row icon={Funnel} word="Rule">
+      <span className="font-medium">{rule.label ?? ruleWords(rule.id)}</span>
+      {rule.match === null ? (
+        <Note>
+          {rule.found === "unreadable"
+            ? "The latest routing rules could not be read."
+            : "This rule is no longer configured."}
+        </Note>
+      ) : (
+        <>
+          <span className="block">
+            {ruleAction(rule.outcome)}
+            <Category category={rule.category} urgent={rule.urgent} />
+          </span>
+          {rule.ruleSets ? (
+            <Note>
+              Showing version {rule.ruleSets.newest}. This rule may differ from version{" "}
+              {rule.ruleSets.decided} used for this mail.
+            </Note>
+          ) : null}
+          <details>
+            <summary className="-my-1 min-h-11 cursor-pointer py-3 text-[13px] font-medium text-accent">
+              Match condition
+            </summary>
+            <code className="block font-mono text-[12px] whitespace-pre-wrap text-muted">
+              {rule.match}
+            </code>
+          </details>
+        </>
+      )}
+    </Row>
+  );
+}
+
+/** The recorded routing decisions and the latest definition of the rule they name. */
 export function HandlingRows(props: { handling: MailHandling; now: number; timeZone: string }) {
   const { handling } = props;
   const time = { now: props.now, timeZone: props.timeZone };
   return (
     <dl className={ROWS}>
-      {handling.rule ? (
-        <Row icon={Funnel} word="Rule">
-          <span className="font-medium">{handling.rule.label ?? ruleWords(handling.rule.id)}</span>
-          {after([handling.rule.outcome, handling.rule.category, handling.rule.urgent && "urgent"])}
-          {handling.rule.match === null ? (
-            <span className="block text-muted">
-              {handling.rule.found === "unreadable"
-                ? "The rules could not be read."
-                : "No longer in the rules."}
-            </span>
-          ) : (
-            <code className="mt-0.5 block font-mono text-[12px] whitespace-pre-wrap text-muted">
-              {handling.rule.match}
-            </code>
-          )}
-          {handling.rule.ruleSets ? (
-            <span className="block text-muted">
-              {`Decided under rule set ${handling.rule.ruleSets.decided}; now rule set ${handling.rule.ruleSets.newest}.`}
-            </span>
-          ) : null}
-        </Row>
-      ) : null}
+      {handling.rule ? <Rule rule={handling.rule} /> : null}
       {handling.classifications.map((row) => (
         <Row key={`${row.policy} ${row.at}`} icon={Sparkles} word="Classifier">
-          <span className="font-medium">
-            {row.state === "pending"
-              ? "pending"
-              : row.outcome === "unknown" || row.state === "held"
-                ? "undecided"
-                : row.outcome
-                  ? (OUTCOMES[row.outcome] ?? words(row.outcome))
-                  : "no answer"}
-          </span>
-          {after([
-            row.category,
-            row.urgent && "urgent",
-            row.reason && words(row.reason),
-            row.hold && row.hold !== row.reason && words(row.hold),
-          ])}
-          <span className="block text-muted">
-            {`${joined([
-              // The owner asked for no policy IDs on screen (2026-12-11 16:05 UTC).
-              row.current === true
-                ? "current policy"
-                : row.current === false
-                  ? "earlier policy"
-                  : null,
-              row.model,
-            ])} · `}
-            <When at={row.at} time={time} />
-          </span>
+          <span className="font-medium">{classifierAnswer(row)}</span>
+          <Category category={row.category} urgent={row.urgent} />
+          <Note>{reasonText(row.reason)}</Note>
+          {row.hold !== row.reason ? <Note>{reasonText(row.hold)}</Note> : null}
+          <Note>
+            {/* The owner asked for no policy IDs on screen (2026-12-11 16:05 UTC). */}
+            {row.current === true
+              ? "Current policy"
+              : row.current === false
+                ? "Earlier policy"
+                : "Policy version unknown"}
+            {row.model ? ` · Model ${row.model}` : null}
+          </Note>
+          <Updated at={row.at} time={time} />
         </Row>
       ))}
       {handling.notification ? (
@@ -191,38 +156,30 @@ export function HandlingRows(props: { handling: MailHandling; now: number; timeZ
       ) : null}
       {handling.owners.map((owner) => (
         <Row key={owner.id} icon={UserCheck} word="Owner">
-          <span className="font-medium">{owner.id}</span>
-          {owner.version ? <span className="text-muted">{` ${owner.version}`}</span> : null}
-          {" · "}
+          <span className="block">
+            {owner.id}
+            {owner.version ? (
+              <span className="text-muted">{` · plugin manifest ${owner.version}`}</span>
+            ) : null}
+          </span>
           <Lane lane={owner} time={time} owner />
         </Row>
       ))}
       {handling.owners.length ? (
-        // An owner is offered only mail its manifest's conditions match, and the owners
-        // that match are offered it in turn until one takes it: the others have no line.
         <>
           <dt className="sr-only">Other owners</dt>
           <dd className="col-start-2 -mt-2 text-[13px] text-muted">
-            Owners not listed did not match this mail, or were not reached: matching owners are
-            offered it in turn until one takes it.
+            fumi tries matching plugins in priority order. Other plugins did not match or were never
+            reached.
           </dd>
         </>
       ) : null}
       {handling.job ? (
-        // The dispatch job's end, named for what it says rather than the machinery.
         <Row icon={Route} word="Result">
-          <span className="font-medium">
-            {(handling.job.outcome && handling.job.outcome !== "notify"
-              ? OUTCOMES[handling.job.outcome]
-              : JOB_STATES[handling.job.state]) ?? words(handling.job.state)}
-          </span>
-          {after([
-            handling.job.reason && words(handling.job.reason),
-            `rule set ${handling.job.revision}`,
-          ])}
-          <span className="block text-muted">
-            <When at={handling.job.at} time={time} />
-          </span>
+          <span className="font-medium">{routingResult(handling.job)}</span>
+          <Note>{reasonText(handling.job.reason)}</Note>
+          <Note>{rulesUsed(handling.job)}</Note>
+          <Updated at={handling.job.at} time={time} />
         </Row>
       ) : null}
     </dl>

@@ -318,6 +318,8 @@ export interface MailHandling {
     outcome: "notify" | "leave" | "ignore" | "unknown" | null;
     reason: string | null;
     revision: number;
+    /** The latest readable rule set, even for a result without a deciding rule. */
+    newestRevision: number | null;
     at: string;
   } | null;
   /**
@@ -326,8 +328,8 @@ export interface MailHandling {
    * read); `match` and `outcome` are null unless configured. `ruleSets`: for a configured
    * rule whose dispatch decision has another revision (rule set id) than the newest set,
    * which may hold another version of it, the decision's and the newest set's ids; null
-   * otherwise. The revision is the latest pass's, so a lane retried
-   * under a newer revision reads as decided under it.
+   * otherwise. The revision is recorded beside the rule ID on the notification or
+   * job. A notification retry may itself update that revision.
    */
   rule: {
     id: string;

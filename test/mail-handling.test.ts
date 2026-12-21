@@ -5,6 +5,14 @@ import { readMailHandling } from "../src/mail-handling.ts";
 import { sha256Hex } from "../src/model-request.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import { webMail } from "../src/web-mail.ts";
+import {
+  classifierAnswer,
+  offerState,
+  reasonText,
+  routingResult,
+  ruleAction,
+  rulesUsed,
+} from "../web/handling-text.ts";
 import { clearMail, insertMail, insertOutcome } from "./synthetic-live-mail.ts";
 import { policyJson } from "../src/routing-config-store.ts";
 import { clearRoutingConfiguration, storePolicy, storeRuleSet } from "./routing-store.ts";
@@ -139,6 +147,7 @@ describe("mail handling", () => {
         reason: null,
         outcome: null,
         revision: 1,
+        newestRevision: 1,
         at: "1970-01-01T00:00:00.000Z",
       },
       rule: {
@@ -186,16 +195,25 @@ describe("mail handling", () => {
       ],
       classifications: [],
     });
+    expect(rulesUsed(handling!.job!)).toBe(
+      "Last run used version 1 of the routing rules. This is the latest version.",
+    );
+    expect(offerState(handling!.owners[0]!, true)).toBe("Not sent");
+    expect(offerState(handling!.owners[1]!, true)).toBe("Declined by owner");
     // The mail fields an owner was offered are never read.
     expect(JSON.stringify(handling)).not.toContain("subject");
 
     // A newer rule set may hold another version of the rule, and the line says which set
     // decided and which is newest; a rule gone from the configuration has no expression.
     await activate(2);
-    expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toMatchObject({
+    const newer = await readMailHandling(env, owner, "mail_synthetic-handled");
+    expect(newer?.rule).toMatchObject({
       ruleSets: { decided: 1, newest: 2 },
       match: `from == "${SECRET}"`,
     });
+    expect(rulesUsed(newer!.job!)).toBe(
+      "Last run used version 1 of the routing rules. The latest version is 2.",
+    );
     await activate(1, { ...rules, rules: [] });
     expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toEqual({
       id: "synthetic-sign-in",
@@ -212,11 +230,33 @@ describe("mail handling", () => {
     await env.MAIL_CATALOG.prepare(
       "UPDATE routing_rule_sets SET fallback='synthetic-invalid'",
     ).run();
-    expect((await readMailHandling(env, owner, "mail_synthetic-handled"))?.rule).toMatchObject({
+    const unreadable = await readMailHandling(env, owner, "mail_synthetic-handled");
+    expect(unreadable?.rule).toMatchObject({
       id: "synthetic-sign-in",
       match: null,
       found: "unreadable",
     });
+    expect(rulesUsed(unreadable!.job!)).toBe(
+      "Last run used version 1 of the routing rules. Latest version unknown.",
+    );
+  });
+
+  it("distinguishes an earlier notification's rule from the last routing pass", async () => {
+    const key = await insertMail(env.MAIL_CATALOG, "synthetic-prior");
+    await insertOutcome(env.MAIL_CATALOG, key, {
+      state: "complete",
+      action: { state: "accepted", ruleId: "synthetic-sign-in", category: "security" },
+    });
+    // The job retained an accepted notification from version 1 on a later run.
+    await activate(2);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE routing_dispatch_jobs SET revision=2, failure_code='prior_routing_outcome' WHERE raw_key=?",
+    )
+      .bind(key)
+      .run();
+    const handling = await readMailHandling(env, owner, "mail_synthetic-prior");
+    expect(handling?.job).toMatchObject({ revision: 2, newestRevision: 2 });
+    expect(handling?.rule?.ruleSets).toEqual({ decided: 1, newest: 2 });
   });
 
   it("shows a rule kept on the job of a mail it decided against notifying", async () => {
@@ -262,7 +302,15 @@ describe("mail handling", () => {
         "held",
       ),
     ]);
+    await activate(9);
     const handling = await readMailHandling(env, owner, "mail_synthetic-classified");
+    // A classifier decision still carries the last routing version.
+    expect(rulesUsed(handling!.job!)).toBe(
+      "Last run used version 1 of the routing rules. The latest version is 9.",
+    );
+    expect(routingResult(handling!.job!)).toBe("Left for routine review");
+    expect(classifierAnswer(handling!.classifications[0]!)).toBe("Leave for routine review");
+    expect(classifierAnswer(handling!.classifications[1]!)).toBe("No decision yet");
     // Answers stored before ADR 0017 read by their new names.
     expect(handling?.rule).toBeNull();
     expect(handling?.classifications).toEqual([
@@ -359,5 +407,41 @@ describe("mail handling", () => {
       JSON.stringify({ event: "web_mail_handling_failed", error: "Error" }),
     );
     error.mockRestore();
+  });
+});
+
+describe("mail handling descriptions", () => {
+  it("distinguishes an unsuccessful alert from a finished run and the mail's own state", () => {
+    const job = {
+      state: "complete",
+      outcome: "notify",
+      reason: null,
+      revision: 9,
+      newestRevision: 9,
+      at: "",
+    } as const;
+    expect(routingResult(job)).toBe("Routing finished");
+    expect(routingResult({ ...job, state: "held" })).toBe("Routing on hold");
+    expect(routingResult({ ...job, state: "dead" })).toBe("Routing stopped after a failure");
+    expect(routingResult({ ...job, state: "ignored", outcome: "ignore" })).toBe(
+      "Skipped routine review",
+    );
+    expect(ruleAction(null)).toBe("Request Web Push only");
+    expect(ruleAction("unresolved")).toBe("Ask the classifier");
+  });
+
+  it("explains reasons without guessing at a new code or a retry", () => {
+    expect(reasonText("model_budget_exhausted")).toContain("daily limit");
+    expect(reasonText("policy_unavailable")).toContain("policy could not be read");
+    expect(reasonText("notification_pending")).toContain("no confirmation");
+    expect(reasonText("model_note_monthly_report")).toBe(
+      'A sender note allowed skipping review for "monthly report".',
+    );
+    expect(reasonText("model_uncertain")).toBe("The classifier was unsure.");
+    expect(reasonText("body_exceeds_bound")).toContain("or could not be read");
+    expect(reasonText("input_unavailable")).toContain("input this plugin needs");
+    expect(reasonText("synthetic_new_code")).toBe('Recorded reason code "synthetic_new_code".');
+    expect(reasonText("constructor")).toBe('Recorded reason code "constructor".');
+    expect(reasonText(null)).toBeNull();
   });
 });

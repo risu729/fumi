@@ -318,12 +318,14 @@ const archive = await worker.getR2Bucket("MAIL_ARCHIVE", config.name);
 await catalog.batch([
   catalog.prepare(
     `INSERT INTO routing_rule_sets(id,created_at,created_by,operation,enabled,generation,fallback)
-     VALUES(1,0,'synthetic','import',1,1,'unresolved')`,
+     VALUES(1,0,'synthetic','import',1,1,'unresolved'),
+           (2,1,'synthetic','update',1,1,'unresolved')`,
   ),
   catalog
     .prepare(
       `INSERT INTO routing_rules(rule_set_id,rule_id,priority,match,outcome,category,urgent,label)
-       VALUES(1,'synthetic-sign-in',10,?,'review','security',1,'Device sign-in')`,
+       VALUES(1,'synthetic-sign-in',10,'true','review','security',1,'Previous label'),
+             (2,'synthetic-sign-in',10,?,'review','security',1,'Device sign-in')`,
     )
     .bind('from.endsWith("@example.invalid") && subject.contains("verify")'),
 ]);
@@ -418,12 +420,13 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
               "accepted",
               { classification: { category: outcome.action[0], evidenceCode: outcome.action[1] } },
               outcome.action[2] ?? null,
+              "http_acceptance_only",
             ],
             outcome.owner && [`owner:${outcome.owner}`, "handled", {}, null],
             ...(outcome.declined ?? []).map(([owner, failure]) => [
               `owner:${owner}`,
               "not_applicable",
-              {},
+              failure ? {} : { manifestVersion: "2026-12-03" },
               null,
               failure,
             ]),
@@ -588,7 +591,7 @@ await catalog
       outcome: "review",
       category: "security",
       urgent: true,
-      evidenceCode: "action_required",
+      evidenceCode: "model_action_required",
     }),
     Date.parse("2026-12-11T09:21:10.000Z"),
   )
@@ -1107,6 +1110,10 @@ async function visit(size, colorScheme) {
   // The handling lines: the notification and the routing job.
   await handling.getByText("Notification", { exact: true }).waitFor();
   await handling.getByText("Result", { exact: true }).waitFor();
+  await handling.getByText("HTTP acceptance does not confirm delivery to the bot.").waitFor();
+  await handling
+    .getByText("Last run used version 1 of the routing rules. The latest version is 2.")
+    .waitFor();
   assert.equal(new URL(page.url()).pathname, "/", name);
   await shot("handling-sheet");
   await page.keyboard.press("Escape");
@@ -1134,6 +1141,8 @@ async function visit(size, colorScheme) {
   await handling.getByRole("heading", { name: "Left", exact: true }).waitFor();
   await handling.getByText("policy exclusion", { exact: true }).waitFor();
   await handling.getByText("Loading").waitFor({ state: "detached" });
+  await handling.getByText("Left for routine review").waitFor();
+  await handling.getByText("The classifier found this outside the alert policy.").waitFor();
   assert.equal(await handling.getByText(/could not be loaded/).count(), 0, name);
   await page.keyboard.press("Escape");
   await handling.waitFor({ state: "hidden" });
@@ -1215,19 +1224,19 @@ async function visit(size, colorScheme) {
     infoFacts.slice(0, -4),
     [
       "Rule",
-      'Device sign-in · notify · security · urgentfrom.endsWith("@example.invalid") && subject.contains("verify")',
+      'Device sign-inNotify the bot now · Category security · urgentShowing version 2. This rule may differ from version 1 used for this mail.Match conditionfrom.endsWith("@example.invalid") && subject.contains("verify")',
       "Classifier",
-      "notify · security · urgent · action requiredcurrent policy · claude-synthetic-model · <time>",
+      "Notify the bot now · Category security · urgentThe classifier found something to act on.Current policy · Model claude-synthetic-modelUpdated <time>",
       "Notification",
-      "accepted · security<time>",
+      "Request accepted · Category securityA routing rule or default applied.HTTP acceptance does not confirm delivery to the bot.Updated <time>",
       "Owner",
-      "synthetic-codes · not sent · no fresh code or link<time>",
+      "synthetic-codesNot sentNo fresh code or sign-in link was available for this plugin.Updated <time>",
       "Owner",
-      "synthetic-login · declined by owner<time>",
+      "synthetic-login · plugin manifest 2026-12-03Declined by ownerThe plugin reported that it did not handle this mail.Updated <time>",
       "Other owners",
-      "Owners not listed did not match this mail, or were not reached: matching owners are offered it in turn until one takes it.",
+      "fumi tries matching plugins in priority order. Other plugins did not match or were never reached.",
       "Result",
-      "done · rule set 1<time>",
+      "Routing finishedLast run used version 1 of the routing rules. The latest version is 2.Updated <time>",
       "Envelope from",
       "bounce@codehost.exampleThe address the sending server gave for replies about delivery",
       "Envelope to",
@@ -1246,7 +1255,21 @@ async function visit(size, colorScheme) {
     name,
   );
   assert.doesNotMatch(await info.textContent(), new RegExp(policySha.slice(0, 8)), name);
+  // The rule expression remains available without crowding the descriptions on a phone.
+  const condition = info.getByText("Match condition", { exact: true });
+  const summaryTarget = await condition.boundingBox();
+  assert.ok(
+    summaryTarget.width >= 44 && summaryTarget.height >= 44,
+    `${name} ${JSON.stringify(summaryTarget)}`,
+  );
+  const expression = info.locator("details code");
+  assert.equal(await expression.isVisible(), false, name);
   await shot("mail-info");
+  await condition.click();
+  assert.equal(await expression.isVisible(), true, name);
+  assert.equal(await sideways(), false, name);
+  await condition.press("Enter");
+  assert.equal(await expression.isVisible(), false, name);
   // A second tap folds it; opened again, it shows what was read without reading again.
   await about.click();
   await info.waitFor({ state: "detached" });
