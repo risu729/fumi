@@ -175,6 +175,8 @@ function bodyPreview(value: string | null): string | null {
   return JSON.parse(JSON.stringify(truncateCodeUnits(value, LIMIT))) as string;
 }
 export const inboundMessageId = (id: string) => `mail_${id}`;
+/** A public sent-record ID. Its suffix names a principal's outbound operation. */
+export const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
 
 function requireRead(principal: MailPrincipal) {
   if (!hasScope(principal, "mail:read")) throw new MailReadError("forbidden");

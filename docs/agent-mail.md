@@ -85,15 +85,17 @@ cannot read, such as a missing message, a `sent_` record of another principal or
 any message without `mail:read`, answers HTTP 404 with
 `{"error":{"code":"mail_unavailable"}}`.
 
-For replies, omitting `from_address` selects the original SMTP envelope
-recipient recorded by Fumi. Header `To` cannot choose this default. Explicit
-`from_address` overrides it within the caller's configured sender policy.
-Imported Gmail has no trusted SMTP envelope and requires an explicit permitted
-sender when replying. So does mail [Gmail forwarded to fumi](gmail-relay.md),
-whose envelope recipient is fumi's forwarding address; its provenance shows
-`via: gmail_forwarding`. Header To/From never supplies it. New messages require
-an explicit sender. Recipients are always explicit; replying never infers
-reply-all or adds an archive CC/BCC.
+For replies to live mail, omitting `from_address` selects the original SMTP
+envelope recipient recorded by Fumi. Header `To` cannot choose this default.
+Explicit `from_address` overrides it within the caller's configured sender
+policy. Imported Gmail has no trusted SMTP envelope and requires an explicit
+permitted sender when replying. So does mail
+[Gmail forwarded to fumi](gmail-relay.md), whose envelope recipient is fumi's
+forwarding address; its provenance shows `via: gmail_forwarding`. Header To/From
+never supplies it. New messages and
+[follow-ups to sent mail](#following-up-on-sent-mail) require an explicit
+sender. Recipients are always explicit; replying never infers reply-all or adds
+an archive CC/BCC.
 
 ## Tools and bounded results
 
@@ -231,8 +233,8 @@ or `{ searched: false }` when the filters exclude sent mail.
   person's sent mail by the path it took. Giving `archive_source` excludes sent
   records, so `archive_source: "all"` keeps returning archived `mail_` IDs only,
   as before this change; callers that pass search results to `forward_emails`,
-  `copy_attachment`, `read_attachment` or a reply, which take `mail_` IDs, can
-  use it.
+  `copy_attachment` or `read_attachment`, which take `mail_` IDs, can use it.
+  [Replies](#following-up-on-sent-mail) also accept eligible `sent_` IDs.
 - **Authorization.** `mail:read` is required, as for `read_email` on a `sent_`
   ID. Sent records are principal-owned: the query filters on the caller's
   principal ID, so another principal's sends never appear or match. Archived
@@ -505,6 +507,32 @@ token's SHA-256, never the token. A principal may have 16 unexpired uploads
 `upload_ttl_seconds`. The five-minute schedule deletes uploads 15 minutes after
 they expired, with any R2 object they left.
 
+## Following up on sent mail
+
+Use the `sent_` ID from `search_emails` or the [Sent page](web-client.md#sent)
+as `reply_message_id` in `preview_email`, `create_draft`, `update_draft` or
+`send_email`. A follow-up can continue the thread before a recipient replies.
+The caller needs `mail:read` and the tool's usual scopes. Supply an allowed
+`from_address` and the intended recipients. Fumi never copies To, Cc, Bcc or
+Reply-To from the parent.
+
+Only the principal's own accepted operation can be a parent. Acceptance and
+recipient delivery are separate. Missing, other principals', unsubmitted and
+rejected operations return `send_not_found`. An uncertain submission or a
+missing, opaque or malformed provider ID returns `reply_headers_unavailable`.
+Fumi uses the recorded ID only when it is a complete bracketed Message-ID
+with a dot-atom on each side of `@`. It never constructs one from an operation
+ID or tracking string.
+
+The verified `input.json` supplies the preceding References, subject, sender,
+body and any explicitly requested attachments. Missing or changed content
+returns `send_content_unavailable`. The
+[reply rules](#reply-quoting-and-forwarding) below apply, using the send's
+creation time in UTC for attribution. Set `quote: false` to omit the quoted
+body. Attachments stay out unless requested with `include_attachments: true`.
+Drafts retain the sent ID and check the parent again on submission. A forward
+still requires an archived parent.
+
 ## Reply quoting and forwarding
 
 Decision by the owner, 2026-11-17 14:13 UTC: replies and forwards follow Gmail.
@@ -598,10 +626,10 @@ and the sent archive (`input.json`, `read_email` on `sent_` IDs) contain the
 composed message, so the archive matches what was submitted. A parent whose
 extracted body is missing or fails its digest check fails with
 `original_unavailable` rather than sending without the quote. Composition,
-drafts and previews use only a current parent extraction (see
-[tools and bounded results](#tools-and-bounded-results)): when the parent's
-extraction is blocked, or its original has gone missing or changed, a reply,
-draft or preview fails with `reply_not_found` and a forward with
+drafts and previews of replies to `mail_` IDs use only a current parent
+extraction (see [tools and bounded results](#tools-and-bounded-results)): when
+the parent's extraction is blocked, or its original has gone missing or changed,
+a reply, draft or preview fails with `reply_not_found` and a forward with
 `message_not_found`, as for a parent that was never extracted. A draft or
 preview that omits `from_address` fails earlier with `reply_sender_unavailable`,
 because its default sender also needs a current extraction. Reply drafts saved
@@ -621,13 +649,18 @@ retry. The send paths still read reply headers, and the default sender when
 `from_address` is omitted, from any completed extraction for that reason; a new
 send then fails at composition.
 
-The digest includes the reply's `In-Reply-To` and `References`, which are
-derived from the parent's stored headers. The `References` rule above changed on
-2026-11-20 for parents whose own `References` is missing or holds more than 20
-IDs. Before then, `References` was the parent's newest 20 `References` IDs and
-its `Message-ID`. A same-key retry of a reply submitted under that rule is also
-compared with a digest that uses those headers, so it still matches its
-operation.
+For a `sent_` follow-up, the request digest includes the immutable sent
+record's ID. Fumi reads that record and builds its threading headers after
+the same-key lookup. A retry can recover the existing operation even if
+the parent content has become unavailable.
+
+For a `mail_` reply the digest includes `In-Reply-To` and `References`, which
+are derived from the parent's stored headers. The `References` rule above
+changed on 2026-11-20 for parents whose own `References` is missing or holds
+more than 20 IDs. Before then, `References` was the parent's newest 20
+`References` IDs and its `Message-ID`. A same-key retry of a reply submitted
+under that rule is also compared with a digest that uses those headers, so it
+still matches its operation.
 
 ## Sending and recovery
 

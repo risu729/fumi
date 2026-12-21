@@ -762,8 +762,10 @@ KiB, so all of it shows. Under `mail:send` it lists each recipient's delivery
 state. Another principal's operation, an operation never handed to the provider
 (`prepared` or `rejected`, which the list leaves out too), or an ID that names
 no send, is "no such sent mail"; an `input.json` that is missing or fails its
-digest says the content is not available. Attachments cannot be downloaded there
-yet. Sending and replying are part C.
+digest says the content is not available. Copy sent mail ID copies just the
+`sent_` ID to use as `reply_message_id` for an
+[MCP follow-up](agent-mail.md#following-up-on-sent-mail). Attachments cannot be
+downloaded there yet. Sending and replying from the browser are part C.
 
 ## Mail page
 
@@ -1443,8 +1445,9 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
   reply, `''` for any other send, written with each new send; a scheduled step
   projects rows stored without it (20 a run) from the verified `input.json`, and
   gives `''` to one whose input is missing or altered. `reply_message_id` in
-  `input.json` is the parent's archive key, not its Message-ID, so it would miss
-  the parent's other copies.
+  `input.json` holds the parent's archive key for a `mail_` reply or its
+  `sent_` ID for a follow-up. The header links the reply to the parent's
+  Message-ID across copies.
 
 Header values are claims by the sender: a link never grants access or proves who
 wrote a mail. `mail_reply_links` has no principal: a reader shows linked mail

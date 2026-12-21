@@ -1,7 +1,7 @@
 import type { MailPrincipal } from "./principal.ts";
 import { eventStatement } from "./event-store.ts";
 import { parseReceipt } from "./receipt-schema.ts";
-import { CURRENT_EXTRACTION_SQL } from "./mail-read.ts";
+import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./mail-read.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import { messageIds } from "./mail-reply-links.ts";
 import { indexSentBody } from "./sent-body-search.ts";
@@ -13,7 +13,9 @@ import {
   composeForward,
   composeReply,
   controlFree,
+  formatMailDate,
   forwardSubject,
+  htmlToText,
   loadParent,
   replySubject,
   truncateBytes,
@@ -325,18 +327,23 @@ async function normalize(
       (item["reply_message_id"] === undefined && !options.forward))
   )
     fail("invalid_input");
+  let reply: string | undefined;
+  if (item["reply_message_id"] !== undefined) {
+    scope(principal, "mail:read");
+    reply = text(item["reply_message_id"], 512, true);
+  }
+  const followsSent = reply !== undefined && SENT_ID.test(reply);
+  if (followsSent && options.forward) fail("invalid_input");
   let sender = item["from_address"];
   if (sender === undefined) {
-    if (item["reply_message_id"] === undefined) fail("from_address_required");
-    scope(principal, "mail:read");
-    const replyKey = text(item["reply_message_id"], 512, true);
+    if (reply === undefined || followsSent) fail("from_address_required");
     // The default sender is part of the request hash like the reply headers below, so sends
     // accept any completed extraction here too; compose() requires a current one.
     const source = await db(ctx)
       .prepare(`SELECT s.receipt_snapshot FROM archive_sources s
       JOIN mail_extractions e ON e.raw_key = s.raw_key
       WHERE s.raw_key = ? AND s.receipt_state = 'valid' AND ${options.currentParent ? CURRENT_EXTRACTION_SQL : "e.status = 'complete'"}`)
-      .bind(replyKey)
+      .bind(reply)
       .first<{ receipt_snapshot: string | null }>();
     const receipt = source?.receipt_snapshot
       ? parseReceipt(JSON.parse(source.receipt_snapshot))
@@ -346,7 +353,7 @@ async function normalize(
     if (
       !receipt ||
       receipt.archive.status !== "stored" ||
-      receipt.archive.key !== replyKey ||
+      receipt.archive.key !== reply ||
       receipt.schemaVersion === 4
     )
       fail("reply_sender_unavailable");
@@ -417,11 +424,10 @@ async function normalize(
   )
     fail("attachment_limit");
   const headers: Record<string, string> = {};
-  let reply: string | undefined;
   let earlier: Record<string, string> | undefined;
-  if (item["reply_message_id"] !== undefined) {
-    scope(principal, "mail:read");
-    reply = text(item["reply_message_id"], 512, true);
+  // A sent ID identifies an immutable operation. Compose its headers after the
+  // idempotency lookup so a retry never depends on re-reading its input.json.
+  if (reply !== undefined && !followsSent) {
     // Sends read the parent's headers from any completed extraction, as they always have:
     // they are part of the request hash, which a same-key retry must reproduce after the
     // parent stops being current. compose() requires a current extraction for new work.
@@ -542,6 +548,53 @@ function parentAttachments(input: NormalizedMail, parent: ParentMail): Attachmen
   return attachments;
 }
 
+/** A follow-up uses only the accepted send's RFC Message-ID and verified input.
+ * Cloudflare may return an opaque tracking ID. Never guess a domain or add brackets. */
+async function sentParent(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  id: string,
+  quote: boolean,
+) {
+  const operation = await operationFor(ctx, principal, id.slice(5));
+  if (operation.state === "prepared" || operation.state === "rejected") fail("send_not_found");
+  const messageId = operation.provider_message_id;
+  // Accept one bracketed pair of dot-atoms. replyHeaders also checks the byte limit.
+  if (operation.state !== "accepted" || !messageId?.startsWith("<") || !messageId.endsWith(">"))
+    fail("reply_headers_unavailable");
+  const parts = messageId.slice(1, -1).split("@");
+  if (
+    parts.length !== 2 ||
+    parts.some((part) =>
+      part.split(".").some((atom) => !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+$/.test(atom)),
+    )
+  )
+    fail("reply_headers_unavailable");
+  const input = await sentInput(ctx, operation);
+  const headers = replyHeaders({
+    messageId,
+    references: input.headers?.["References"],
+    inReplyTo: input.headers?.["In-Reply-To"],
+  });
+  const parent: ParentMail = {
+    subject: input.subject,
+    from: `<${input.from_address}>`,
+    date: formatMailDate(new Date(operation.created_at).toISOString()),
+    to: [],
+    cc: [],
+    text: quote ? (input.payload.text ?? htmlToText(input.payload.html ?? "")) : "",
+    attachments: input.payload.attachments.map((file, index) => ({
+      index,
+      key: file.object_key,
+      size: file.size,
+      sha256: file.sha256,
+      filename: file.filename,
+      mimeType: file.content_type,
+    })),
+  };
+  return { headers, parent };
+}
+
 /**
  * Build the message exactly as it is archived and sent: a Gmail-style quote for
  * replies, or a forwarded-message block (and original attachments) for forwards.
@@ -549,19 +602,25 @@ function parentAttachments(input: NormalizedMail, parent: ParentMail): Attachmen
  */
 async function compose(
   ctx: OutboundContext,
+  principal: MailPrincipal,
   input: NormalizedMail,
   forward?: string,
 ): Promise<NormalizedMail> {
   const parentKey = forward ?? input.reply_message_id;
   if (parentKey === undefined) return withinMessageSize(input);
+  let headers = input.headers;
   let parent: ParentMail | null;
   try {
-    parent = await loadParent(
-      db(ctx),
-      ctx.MAIL_ARCHIVE,
-      parentKey,
-      forward !== undefined || input.quote !== false,
-    );
+    if (forward === undefined && SENT_ID.test(parentKey)) {
+      ({ headers, parent } = await sentParent(ctx, principal, parentKey, input.quote !== false));
+    } else {
+      parent = await loadParent(
+        db(ctx),
+        ctx.MAIL_ARCHIVE,
+        parentKey,
+        forward !== undefined || input.quote !== false,
+      );
+    }
   } catch (error) {
     if (error instanceof ComposeError) fail(error.code);
     throw error;
@@ -585,6 +644,7 @@ async function compose(
   }
   return withinMessageSize({
     ...input,
+    headers,
     subject: forward ? forwardSubject(input.subject, parent) : replySubject(input.subject, parent),
     payload: {
       ...body,
@@ -614,7 +674,11 @@ async function previewMailImpl(ctx: OutboundContext, principal: MailPrincipal, i
     fail("forbidden");
   return {
     input: publicMail(
-      await compose(ctx, await normalize(ctx, principal, input, { currentParent: true })),
+      await compose(
+        ctx,
+        principal,
+        await normalize(ctx, principal, input, { currentParent: true }),
+      ),
     ),
     policy: { allowed: true },
     submitted: false,
@@ -763,7 +827,15 @@ async function bindArchivedAttachmentImpl(
   return stageAttachment(ctx, principal, bytes, sha256, filename, content_type);
 }
 
-function draftInput(input: NormalizedMail): MailInput {
+async function draftInput(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  value: unknown,
+): Promise<MailInput> {
+  const input = await normalize(ctx, principal, value, { currentParent: true });
+  // Validate now and again at send time. A draft keeps only its author's input.
+  if (input.reply_message_id && SENT_ID.test(input.reply_message_id))
+    await sentParent(ctx, principal, input.reply_message_id, false);
   return {
     to: input.to,
     cc: input.cc,
@@ -789,17 +861,17 @@ function draftInput(input: NormalizedMail): MailInput {
 
 async function createDraftImpl(ctx: OutboundContext, principal: MailPrincipal, input: unknown) {
   scope(principal, "mail:draft");
-  const normalized = await normalize(ctx, principal, input, { currentParent: true });
+  const saved = await draftInput(ctx, principal, input);
   const draftId = `draft_${crypto.randomUUID()}`;
   const now = Date.now();
   await db(ctx)
     .prepare("INSERT INTO outbound_drafts VALUES (?, ?, 1, ?, ?, ?)")
-    .bind(draftId, principal.id, JSON.stringify(draftInput(normalized)), now, now)
+    .bind(draftId, principal.id, JSON.stringify(saved), now, now)
     .run();
   return {
     draft_id: draftId,
     revision: 1,
-    input: draftInput(normalized),
+    input: saved,
     created_at: now,
     updated_at: now,
   };
@@ -842,20 +914,20 @@ async function updateDraftImpl(
 ) {
   scope(principal, "mail:draft");
   if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) fail("invalid_revision");
-  const normalized = await normalize(ctx, principal, input, { currentParent: true });
+  const saved = await draftInput(ctx, principal, input);
   const original = await loadDraft(ctx, principal, draftId);
   const now = Date.now();
   const result = await db(ctx)
     .prepare(
       "UPDATE outbound_drafts SET input_json = ?, revision = revision + 1, updated_at = ? WHERE draft_id = ? AND principal_id = ? AND revision = ?",
     )
-    .bind(JSON.stringify(draftInput(normalized)), now, draftId, principal.id, expectedRevision)
+    .bind(JSON.stringify(saved), now, draftId, principal.id, expectedRevision)
     .run();
   if (!result.meta.changes) fail("draft_conflict");
   return {
     draft_id: draftId,
     revision: expectedRevision + 1,
-    input: draftInput(normalized),
+    input: saved,
     created_at: original.created_at,
     updated_at: now,
   };
@@ -1206,7 +1278,7 @@ async function submit(
     input = (JSON.parse(json) as { input: NormalizedMail }).input;
   } else {
     // The archived input is the composed message, so the sent record matches what was submitted.
-    input = await compose(ctx, authored, forward);
+    input = await compose(ctx, principal, authored, forward);
     json = JSON.stringify({
       version: "outbound-v1",
       input,

@@ -223,7 +223,14 @@ describe("historical Gmail retrieval integration", () => {
       "https://mail.example.invalid",
     );
     expect(preview).toMatchObject({
-      input: { from_address: "sender@example.invalid", reply_message_id: imported.id },
+      input: {
+        from_address: "sender@example.invalid",
+        reply_message_id: imported.id,
+        headers: {
+          "In-Reply-To": "<claimed@example.invalid>",
+          References: "<claimed@example.invalid>",
+        },
+      },
       submitted: false,
     });
     expect(email.EMAIL.send).not.toHaveBeenCalled();

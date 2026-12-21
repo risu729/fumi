@@ -16,6 +16,7 @@ import {
   MailReadError,
   type MailReadEnvironment,
   readMailRows,
+  SENT_ID,
   SENT_STATES_SQL,
   SENT_TIME_SQL,
 } from "./mail-read.ts";
@@ -329,8 +330,6 @@ export async function sentSummaries(
     });
   return summaries;
 }
-
-const SENT_ID = /^sent_[A-Za-z0-9_-]{1,200}$/;
 
 /** One other message of a conversation in an MCP read. */
 interface ConversationMessage {
