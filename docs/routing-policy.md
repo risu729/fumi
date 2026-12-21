@@ -300,3 +300,93 @@ Primary references:
 [Claude structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
 and
 [Workers request redirect behavior](https://developers.cloudflare.com/workers/runtime-apis/request/).
+
+## Offline comparison of abstention and closure
+
+On 2026-12-21 at 14:39 UTC the owner approved a synthetic offline comparison
+for [issue 494](https://github.com/risu729/fumi/issues/494) and
+[issue 493](https://github.com/risu729/fumi/issues/493). Approval covers this
+investigation only. The deployed policy, providers, permissions and stored
+outcomes are unchanged.
+
+Run `mise run test -- test/routing-evaluation.test.ts`. The
+[tests](../test/routing-evaluation.test.ts) pass 17 scripted responses through
+the current `resolveRoutingPolicy` with synthetic D1 and R2 data, a 0.65
+minimum, one authenticated digest note and spam closure enabled. They check
+each baseline outcome used in the [comparison](../test/routing-evaluation.ts).
+The same receipt-ordered cases have hand-written answers and reference labels
+for two alternatives. These are deliberately constructed counterexamples.
+No mail, provider, stronger model, live rule set or integration was queried.
+The numbers measure the consequences of the scripts. They cannot estimate
+model accuracy, real savings or production costs.
+
+- **Direct.** A strict answer chooses `notify_now`, `leave_for_sweep`,
+  `close_no_action` or `insufficient_information` with a bounded reason.
+  Confidence and free text are invalid. An abstention is a completed answer
+  that leaves work open. A malformed answer, timeout, HTTP failure or spent
+  budget is a separate technical unknown. A missing contract date stays
+  unresolved until an independently supplied fixture matches both contract
+  and date. Replaying unchanged evidence takes no additional call.
+- **Selective.** Only explicit ambiguity about an action or a proposed
+  closure outside today's permissions can use a second scripted answer.
+  A missing external fact never triggers one. The simulation charges each
+  attempt against the available call count, limits each to 20 seconds and
+  starts a second only with at least 25 seconds of the 45-second fallback
+  remaining. A failed second opinion leaves the first abstention cached
+  with its reason and a separate failure code. A changed source or policy
+  invalidates the result.
+- **Permissions.** Both alternatives project closure only for the synthetic
+  authenticated digest and opted-in mail spam. The fixture's `notice` means
+  exactly the digest's one allowed reason. An SMS stays open. The tests
+  count every valid legacy `ignore` and each alternative's final
+  `close_no_action` as a proposal before checking permissions. A security
+  override, urgency or uncertainty can also block a legacy proposal. No
+  alternative writes mail state, dispatches notifications, loads images or
+  follows links.
+
+| Script | Calls | Missed urgent | Unneeded alerts | Unsafe / proposed closes | Unsafe / permitted closes | Abstentions | Technical unknowns |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Current | 17 | 1 | 1 | 8 / 11 | 0 / 2 | 0 | 2 |
+| Direct | 17 | 2 | 0 | 5 / 8 | 0 / 2 | 3 | 2 |
+| Selective | 25 | 0 | 0 | 1 / 4 | 0 / 2 | 1 | 2 |
+
+Automatically closing every valid legacy `ignore` would hide eight items
+requiring attention. The current policy kept all eight open.
+
+With one simulated second per first call and three per second opinion,
+summed request time is 17, 17 and 41 seconds respectively. Selective review
+adds eight second-opinion charges. All three spare the sweep two items under
+the same permissions. The second opinion catches the payment and deadline
+misses, but both answers would close a promotional lookalike requiring a
+signed acceptance. **Broader closure fails the safety check.** The earlier
+[wakeup comparison](routing-dispatch.md#production-notification-policy) and
+[spam check](adr/0021-flag-and-close-spam.md#rollout-2026-12-12) also cannot
+establish safety for arbitrary mail.
+
+### Before any live trial
+
+An ordinary `leave` can enable [remote images](../src/remote-image-gate.ts) and
+[link downloads](../src/mail-link-downloads.ts) even when an older job's spam
+flag is null. Abstention needs an explicit check there, including on retries.
+Preserve the reason for the sweep and verify
+[To do](mail-state.md#searching-by-state) visibility for eligible new or kept
+mail without changing earlier decisions. The tests check current list
+eligibility. Displaying the new reason through the sweep and after rollback
+still needs verification. The old
+[scheduled shadow pass](routing-shadow.md#the-shadow-removed) is gone.
+
+A separate decision is needed before any private evaluation. Use an
+owner-labeled chronological holdout, keep copies and threads together and
+report unfamiliar senders separately. Keep CEL, owner handling and critical
+notifications intact. Audit every proposed closure, including replies,
+security, payments, deadlines, bookings and misleading promotions. Require
+zero false closures, missed critical alerts, hidden actionable abstentions
+or duplicate effects in the evaluation. Report missed actions, unnecessary
+alerts, sweep work, abstention volume, actual latency and cost. Test failed
+and late second calls against a real remaining budget before any rollout.
+
+Keep historical reasons, sender-note codes, policy hashes and confidence
+settings readable under the old contract. A new decision can share a name
+with a legacy note code. Retain originals and make any future closure
+attributable and reversible. Rollback must restore the current contract for
+future decisions without replaying notifications or rewriting history.
