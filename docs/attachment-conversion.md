@@ -283,6 +283,10 @@ does not retroactively remove password text already present in original mail.
 Completed searchable derivatives enter the existing lexical index. Each message
 adds at most four converted attachments or downloaded files (attachments first)
 and 64,000 derived characters; omitted and truncated projections are explicit.
+[Reading an attached image](agent-mail.md#reading-an-attached-image) with
+`include_image` returns the selected raster file through MCP independently of
+conversion. It does not enable OCR or submit the attachment to a provider.
+
 Search and `read_email`/`read_attachment` expose conversion coverage. A
 conversion-state snapshot fences index replacement so an in-flight rebuild
 cannot publish stale derivative citations.

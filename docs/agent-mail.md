@@ -104,7 +104,7 @@ reply-all or adds an archive CC/BCC.
 | `search_mail_content` | Bounded literal body/text-attachment search with source citations |
 | `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from), `envelope_from` (the SMTP envelope sender) and `envelope_to` (the SMTP envelope recipient, `RCPT TO`: the address fumi received it at, which the To header need not name) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: `notified`, `left` (not notified), `ignored`, `owner` (an owner took it), `unknown` (undecided), `pending` or `failed`, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation), and `downloads` (the files fumi downloaded from a live mail's links, see [link downloads](link-downloads.md#implemented-part-d-mcp-and-http-access)) in full |
 | `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies`; each message as `read_email` full has it (`authentication`, `envelope_from`, `envelope_to`, `routing_outcome`, `downloads`), without `conversation` |
-| `read_attachment` | Parent message plus attachment ID (`part_<n>`, or `link_<n>` for a downloaded file); authenticated download |
+| `read_attachment` | Parent message plus attachment ID (`part_<n>`, or `link_<n>` for a downloaded file); authenticated download and [opt-in image content](#reading-an-attached-image) |
 | `list_pending_downloads` | Links fumi chose to download but could not (`pending_login`, `pending_html`), newest first, with the full URL for a browser |
 | `preview_email` | Validate without sending |
 | `upload_attachment`, `copy_attachment` | Stage new bytes or copy a verified archived part or downloaded file |
@@ -370,6 +370,35 @@ with `attachment_not_found`, and replies and forwards follow
 [reply quoting and forwarding](#reply-quoting-and-forwarding). A message ID
 whose external ID matches more than one catalog source fails with
 `message_conflict` instead of choosing one.
+
+### Reading an attached image
+
+A client behind an MCP relay may be able to call tools but unable to fetch a
+separately authenticated resource. With `mail:read`, select one attachment
+from `read_email` and ask `read_attachment` to include its image.
+
+```json
+{ "message_id": "mail_example", "attachment_id": "part_0", "include_image": true }
+```
+
+The result keeps the authenticated resource link and the original metadata.
+The MCP `image` content block carries the bytes once, encoded as base64. Its
+`mimeType` and the metadata's `image_mime_type` come from the file signature.
+The original `mime_type` is the sender's declaration. Clients must support
+image content blocks to display the image. Omit `include_image` for the usual
+metadata and link alone.
+
+Only PNG, JPEG, GIF and WebP attachments up to 4 MiB qualify. As in the web
+client, an octet-stream part needs a matching image filename. The read checks
+the current extraction and the stored part's size and SHA-256. A missing or
+changed object returns `content_unavailable`. A larger part returns
+`image_too_large`. Other types, body text parts and `link_N` files return
+`image_not_supported`. The download still requires authentication.
+
+The call sends the original bytes, including any embedded metadata, to the
+calling client. Request an image only when needed. Treat it as untrusted mail
+content. The call does not fetch external URLs, sign links, perform OCR or
+change [conversion policy](attachment-conversion.md).
 
 ### Thread reads
 
