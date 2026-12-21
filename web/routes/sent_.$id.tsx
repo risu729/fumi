@@ -6,6 +6,7 @@ import { LoadFailed } from "../load-failed.tsx";
 import { Glyph } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { getConversation, getSentMail } from "../mail.ts";
+import { ReplyText } from "../reply-text.tsx";
 import { Delivery } from "../sent-parts.tsx";
 import { Shell } from "../shell.tsx";
 import { size } from "../size.ts";
@@ -144,9 +145,7 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
           {mail.body.text.trim() === "" ? (
             <p className="text-sm text-muted">This mail has no text.</p>
           ) : (
-            <p className="text-[15px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
-              {mail.body.text}
-            </p>
+            <ReplyText key={mail.id} text={mail.body.text} complete={mail.body.from === "text"} />
           )}
           {mail.body.from === "html" ? (
             <p className="mt-4 text-sm text-muted">This mail was sent as HTML; shown as text.</p>

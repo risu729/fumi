@@ -22,6 +22,8 @@ import { Shell } from "../shell.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
 import { requestContext } from "../request-context.ts";
+import { foldHtml, quotedHtml } from "../frame-quote.ts";
+import { QuoteButton, ReplyText } from "../reply-text.tsx";
 import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
 
@@ -227,7 +229,7 @@ function Mail({
           key={`${mail.id}:${imagesHeld}`}
         />
       ) : (
-        <Body body={mail.body} />
+        <Body key={mail.id} body={mail.body} />
       )}
       {mail.attachments.length > 0 ? (
         // A new mail starts with its own tiles and frees the PDFs of the one before.
@@ -560,9 +562,11 @@ function Body({ body }: { body: Loaded["mail"]["body"] }) {
           <p className="text-sm text-muted">This mail has no text.</p>
         )
       ) : (
-        <p className="text-[15px] leading-relaxed wrap-anywhere whitespace-pre-wrap">
-          <LinkedText text={body.text} />
-        </p>
+        <ReplyText
+          text={body.text}
+          complete={body.from === "text" && !body.truncated && body.omitted === 0}
+          render={(text) => <LinkedText text={text} />}
+        />
       )}
       {body.truncated ? (
         <p className="mt-4 text-sm text-muted">The mail is longer than what is shown here.</p>
@@ -593,6 +597,13 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
   // A held mail's frame again, with the remote images the owner asked for (ADR 0019).
   const src = `/api/web/mail/${id}/html${showImages ? "?images=shown" : ""}`;
   const frame = useRef<HTMLIFrameElement>(null);
+  const frameId = useId();
+  const [quote, setQuote] = useState<{ parts: HTMLElement[]; fit(): void } | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(
+    () => (quote && !expanded ? foldHtml(quote.parts, quote.fit) : undefined),
+    [quote, expanded],
+  );
   useEffect(() => {
     const element = frame.current;
     if (!element) return;
@@ -630,8 +641,12 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
     const scheme = matchMedia("(prefers-color-scheme: dark)");
     // The scheme the frame's document was last drawn in.
     let drawnDark: boolean | undefined;
+    let drawn: Document | null = null;
     const loaded = () => {
       const document = element.contentDocument;
+      // The load event can follow the initial check for a completed document.
+      if (document && drawn === document) return;
+      drawn = document;
       drawnDark = scheme.matches;
       try {
         if (document && drawnDark) darkenMail(document);
@@ -644,8 +659,12 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
       } catch (error) {
         console.error(error);
       }
+      // Measure and recolour the entire mail before folding anything. A reload
+      // replaces the document, so keep only the new frame's own nodes.
       element.setAttribute("data-ready", "");
       fit();
+      const parts = document && quotedHtml(document);
+      setQuote(parts ? { parts, fit } : null);
       observer?.disconnect();
       // Images and fonts settle after the load event.
       const body = element.contentDocument?.body;
@@ -691,6 +710,7 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
     <div className="px-5 py-5">
       <iframe
         ref={frame}
+        id={frameId}
         src={src}
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
@@ -699,6 +719,9 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
         // after 2 s whatever happens (`reveal` in web/app.css), should the script not run.
         className="block h-80 w-full border-0 bg-white dark:bg-surface dark:[&:not([data-ready])]:invisible dark:[&:not([data-ready])]:animate-[reveal_0s_2s_forwards]"
       />
+      {quote ? (
+        <QuoteButton controls={frameId} expanded={expanded} toggle={() => setExpanded(!expanded)} />
+      ) : null}
     </div>
   );
 }

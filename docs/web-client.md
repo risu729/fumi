@@ -768,8 +768,9 @@ alone.
 `input.json` checked against its digest (`getSentMail` of `src/outbound.ts`):
 From, To, Cc, Bcc, subject, the text (or the HTML of an HTML-only send read as
 text, said so), and attachment names and sizes. A send's body is at most 256
-KiB, so all of it shows. Under `mail:send` it lists each recipient's delivery
-state. Another principal's operation, an operation never handed to the provider
+KiB. The full text is available, with [quoted replies](#quoted-replies) folded.
+Under `mail:send` it lists each recipient's delivery state. Another principal's
+operation, an operation never handed to the provider
 (`prepared` or `rejected`, which the list leaves out too), or an ID that names
 no send, is "no such sent mail"; an `input.json` that is missing or fails its
 digest says the content is not available. Attachments cannot be downloaded there
@@ -1139,6 +1140,38 @@ in "How it arrived" ([showing it](bimi.md#showing-it)).
 - **Other mail.** Gmail imports and mailbox exports carry headers other hosts
   wrote: no line (`auth: null`, `authentication: null`), as for a missing
   original.
+
+### Quoted replies
+
+The owner asked to fold quoted replies as Gmail does
+([issue 483](https://github.com/risu729/fumi/issues/483), recorded on 2026-12-13
+at 05:58 UTC). **Show quoted text** reveals the quote in place and **Hide
+quoted text** folds it again. Printing shows the quote in either state. The
+button works by keyboard and names what it controls. Attachments and the
+conversation stay outside the fold.
+
+- For complete plain text on the mail and sent pages,
+  [quotedTextAt](../web/quoted-reply.ts) looks for a reply followed by a short
+  attribution and then only `>` lines or blank lines through the end. It
+  recognizes a sender address (including wrapped addresses and Japanese
+  Gmail dates), fumi's `<unknown sender> wrote:` fallback and short forms
+  such as `On Tuesday, Alex wrote:`. Prose such as "On balance, this is what
+  I wrote" stays visible. The split keeps the original lines and the same
+  link rules. Truncated text, omitted parts and text converted from HTML
+  stay open.
+- For [mail HTML](#mail-html), [quotedHtml](../web/frame-quote.ts) checks the
+  cleaned document inside the frame. Both replies and forwards from
+  [fumi's composer](../src/outbound-compose.ts) use `gmail_quote`. The reader
+  requires a trailing attribution and `blockquote` with Gmail or Thunderbird
+  markers and a visible reply before them. The button lives outside the
+  sandbox. It toggles the two elements in place and refits the frame. No mail
+  markup crosses into the page.
+
+A lone separator such as `-----Original Message-----` gives no boundary for
+later answers. Bare quotations, forward headers and answers between or below
+quoted blocks stay visible. Recognition uses the displayed mail alone. Matching
+repeated text would require reading earlier mail, and signatures repeat too.
+Folding leaves stored bodies, excerpts and search unchanged.
 
 ### Mail HTML
 
