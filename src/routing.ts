@@ -667,7 +667,10 @@ export async function compileShadowRouter(
               }
             });
           if (pushOnly) decision.pushOnlyMatched = true;
-          if (rule?.push === true || (pushOnly && decision.fallback.outcome !== "ignore"))
+          if (
+            rule?.push === true ||
+            (pushOnly && !suppressesPushOnlyRules(rule ?? decision.fallback))
+          )
             decision.fallback.push = true;
           return decision;
         } catch {
@@ -682,6 +685,11 @@ export async function compileShadowRouter(
 
 export type RoutingConfig = v.InferOutput<typeof configSchema>;
 export type RoutingRule = RoutingConfig["rules"][number];
+
+/** What the deciding rule (or fallback) does to matching push-only rules for mail. */
+export function suppressesPushOnlyRules(rule: Pick<RoutingRule, "outcome" | "push">) {
+  return rule.outcome === "ignore" && rule.push !== true;
+}
 
 /** Parse administrator configuration for authorized reads. Rules are returned in
  * evaluation order. The caller compiles it first; this does not replace validation. */

@@ -483,6 +483,29 @@ that ID or is newest), `dispatch_uncertain` (not for a change that only turns
 dispatch off), or `configuration_unavailable`, after which `list_routing_rules`
 shows whether the change committed.
 
+### Keeping Web Push when triage ignores mail
+
+Suppose a priority 1 push-only rule matches `hasCode` and a priority 10 rule
+ignores mail matching `subject == "Example login code"`. The push-only rule
+appears first but never decides the outcome. The priority 10 rule marks the
+mail done. Its `push` setting determines whether to request Web Push.
+
+| Priority 10 rule | `suppresses_push_only_rules` | Same subject with a code | Same subject without a code |
+| --- | --- | --- | --- |
+| `ignore`, `push` omitted or false | true | Priority 1 request suppressed | No request |
+| `ignore`, `push: true` | false | Request a push | Request a push |
+
+Keep `push: true` in each `update_routing_rule` call for that rule to keep
+Web Push. The rule asks for its own push even without a push-only match.
+
+`list_routing_rules` shows `suppresses_push_only_rules` on every rule.
+`propose_routing_rule` and `update_routing_rule` return it for the edited
+rule. It is true only for an `ignore` rule without `push: true`, and applies
+only when that rule decides the mail. An `ignore` fallback also suppresses
+push-only matches (`fallback_suppresses_push_only_rules` in the list).
+Both fields are read-only. [Owner handling and device
+delivery](verification-codes.md#push) still apply.
+
 ### Owner manifest updates
 
 fumi pins an owner's new manifest by itself

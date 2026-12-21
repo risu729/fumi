@@ -6,6 +6,7 @@ import {
   readRoutingConfig,
   routingReceivedAt,
   routingRuleSchema,
+  suppressesPushOnlyRules,
 } from "./routing.ts";
 import { classifierOutcome, jobOutcome, type RoutingOutcome } from "./routing-outcome.ts";
 import { AuthDomainUnavailableError, routingSignals } from "./routing-auth.ts";
@@ -167,6 +168,9 @@ function publicRuleSet(set: RuleSet, now: number) {
     destination_id: stored?.destination?.id ?? null,
     configuration_sha256: set.configurationSha256,
     fallback: set.config ? outcomeName(set.config.fallback) : null,
+    fallback_suppresses_push_only_rules: set.config
+      ? suppressesPushOnlyRules({ outcome: set.config.fallback })
+      : null,
     rules: (set.config?.rules ?? []).map((rule) => ({
       id: rule.id,
       priority: rule.priority,
@@ -177,6 +181,7 @@ function publicRuleSet(set: RuleSet, now: number) {
       urgent: rule.urgent ?? null,
       label: rule.label ?? null,
       push: rule.push ?? null,
+      suppresses_push_only_rules: suppressesPushOnlyRules(rule),
       spam: rule.spam ?? null,
       // An expired rule stays listed until it is retired; it decides no mail received
       // since (fumi#500).

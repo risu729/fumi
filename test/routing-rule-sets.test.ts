@@ -228,6 +228,11 @@ describe("live rule set change authorization", () => {
     const client = await clientFor(operator);
     try {
       const tools = (await client.listTools()).tools;
+      for (const name of ["list_routing_rules", "propose_routing_rule", "update_routing_rule"]) {
+        const description = tools.find((tool) => tool.name === name)?.description;
+        expect(description).toContain("suppresses_push_only_rules");
+        expect(description).toContain("push: true");
+      }
       for (const name of WRITE_TOOLS)
         expect(tools.find((tool) => tool.name === name)?.annotations).toMatchObject({
           readOnlyHint: false,
@@ -273,6 +278,7 @@ describe("live rule set changes", () => {
     expect(proposed).toEqual({
       operation: "propose",
       rule_id: "synthetic-secret",
+      suppresses_push_only_rules: false,
       rule_set_id: 4,
       previous_rule_set_id: 3,
       rolled_back_to: null,
@@ -869,7 +875,10 @@ describe("live rule set change validation", () => {
       rule_id: "synthetic-secret",
       rule: fields,
     });
-    expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({ push: null });
+    expect((await listRoutingRules(env)).rule_set.rules.at(-1)).toMatchObject({
+      push: null,
+      suppresses_push_only_rules: true,
+    });
     // push: false is no push: stored as NULL, so it is no change from the rule without it.
     expect(
       await rejected(
@@ -1041,6 +1050,75 @@ describe("live rule set change validation", () => {
       "synthetic-beta",
     );
     expect(config?.router.evaluate(betaMail, "live", Date.parse(past)).fallback.ruleId).toBeNull();
+  });
+
+  it("shows when an ignore rule suppresses even a higher-priority push-only match", async () => {
+    await seed({
+      ...baseConfig,
+      rules: [{ id: "synthetic-code", priority: 1, match: "hasCode", push: true }],
+      fallback: "ignore",
+    });
+    const id = "synthetic-login";
+    const rule = { priority: 10, match: 'subject == "Example login code"', outcome: "ignore" };
+    const added = await call("propose_routing_rule", {
+      expected_rule_set_id: 3,
+      rule: { id, ...rule, push: false },
+    });
+    expect(v.is(toolOutputSchemas.propose_routing_rule, added)).toBe(true);
+    expect(added).toMatchObject({ suppresses_push_only_rules: true });
+    const listed = await listRoutingRules(env);
+    expect(v.is(toolOutputSchemas.list_routing_rules, listed)).toBe(true);
+    expect(listed.rule_set).toMatchObject({
+      fallback_suppresses_push_only_rules: true,
+      rules: [
+        { id: "synthetic-code", outcome: null, push: true, suppresses_push_only_rules: false },
+        { id, outcome: "ignore", push: null, suppresses_push_only_rules: true },
+      ],
+    });
+    const mail = { subject: "Example login code", from: "", to: "", hasAttachments: false };
+    const before = await loadDispatchConfiguration(env);
+    const matched = before?.router.evaluate({ ...mail, hasCode: true }, "live", null);
+    expect(matched?.pushOnlyMatched).toBe(true);
+    expect(matched?.fallback).toEqual({ outcome: "ignore", ruleId: id });
+    const other = { ...mail, subject: "Another subject", hasCode: true };
+    expect(before?.router.evaluate(other, "live", null).fallback).toEqual({
+      outcome: "ignore",
+      ruleId: null,
+    });
+    // The readout is derived. It cannot change the rule.
+    expect(
+      await rejected(
+        call("update_routing_rule", {
+          expected_rule_set_id: 4,
+          rule_id: id,
+          rule: { ...rule, suppresses_push_only_rules: false },
+        }),
+      ),
+    ).toMatchObject({ code: "invalid_arguments", path: "rule" });
+    const updated = await call("update_routing_rule", {
+      expected_rule_set_id: 4,
+      rule_id: id,
+      rule: { ...rule, push: true },
+    });
+    expect(v.is(toolOutputSchemas.update_routing_rule, updated)).toBe(true);
+    expect(updated).toMatchObject({ suppresses_push_only_rules: false });
+    expect((await listRoutingRules(env)).rule_set.rules[1]).toMatchObject({
+      id,
+      push: true,
+      suppresses_push_only_rules: false,
+    });
+    expect((await listRoutingRules(env, 4)).rule_set.rules[1]).toMatchObject({
+      id,
+      suppresses_push_only_rules: true,
+    });
+    // The ignore rule requests its own push even without a matching code.
+    const after = await loadDispatchConfiguration(env);
+    for (const hasCode of [true, false])
+      expect(after?.router.evaluate({ ...mail, hasCode }, "live", null).fallback).toEqual({
+        outcome: "ignore",
+        ruleId: id,
+        push: true,
+      });
   });
 
   it("stores a push-only rule without an outcome and refuses one without push", async () => {

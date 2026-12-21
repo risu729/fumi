@@ -1,5 +1,5 @@
 import type { MailPrincipal } from "./principal.ts";
-import { type RoutingRule, ROUTING_LIMITS } from "./routing.ts";
+import { type RoutingRule, ROUTING_LIMITS, suppressesPushOnlyRules } from "./routing.ts";
 import {
   artifactJson,
   readRuleSet,
@@ -313,6 +313,9 @@ export async function changeRuleSet(
   return {
     operation: change.operation,
     rule_id: next.ruleId,
+    ...("rule" in change
+      ? { suppresses_push_only_rules: suppressesPushOnlyRules(change.rule) }
+      : {}),
     rule_set_id: next.id,
     previous_rule_set_id: current.id,
     rolled_back_to: next.rolledBackTo,
