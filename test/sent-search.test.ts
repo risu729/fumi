@@ -207,6 +207,16 @@ describe("metadata search over fumi-sent mail", () => {
     const archived = await inbound("gmail-archived", "2026-11-04T00:00:00.000Z", { labels: [] });
     const mine = await sent(owner, "mine", "2026-11-05T00:00:00.000Z");
     expect(await ids(owner, {})).toEqual([mine, archived, gmailSent, gmailInbox, live]);
+    // A missing mark or outcome is a choice within live mail. Any omits the filter.
+    expect(await ids(owner, { query: "is:unmarked,done" })).toEqual([live]);
+    expect(await ids(owner, { query: "outcome:ignored,none" })).toEqual([live]);
+    expect(await ids(owner, { query: "-is:spam" })).toEqual([
+      mine,
+      archived,
+      gmailSent,
+      gmailInbox,
+      live,
+    ]);
     expect(await ids(owner, { query: "in:sent" })).toEqual([mine, gmailSent]);
     expect(await ids(owner, { query: "in:SENT" })).toEqual([mine, gmailSent]);
     expect(await ids(owner, { query: "in:inbox" })).toEqual([gmailInbox, live]);

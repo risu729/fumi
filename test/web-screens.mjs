@@ -2025,6 +2025,17 @@ async function visit(size, colorScheme) {
   await page.getByText("Invoice for September").waitFor();
   await page.getByRole("button", { name: "All filters" }).click();
   const sheet = page.getByRole("dialog", { name: "Filters" });
+  const option = (where, label) => where.getByRole("button", { name: label, exact: true });
+  const checked = (where) => where.locator('button[aria-pressed="true"]').allTextContents();
+  await sheet.waitFor();
+  assert.equal(await option(sheet, "Show results").count(), 0, name);
+  assert.equal(await sheet.getByRole("group", { name: "Show" }).count(), 0, name);
+  const types = sheet.getByRole("group", { name: "Type" });
+  assert.deepEqual(await checked(types), ["Mail and SMS", "Mail", "SMS"], name);
+  await option(types, "Mail").click();
+  assert.deepEqual(await checked(types), ["Mail"], name);
+  await option(types, "Mail and SMS").click();
+  assert.deepEqual(await checked(types), ["Mail and SMS", "Mail", "SMS"], name);
   // From suggests addresses while it is typed in: by name or address, most mails first.
   const fromField = sheet.getByRole("combobox", { name: "From" });
   await fromField.fill("clo");
@@ -2050,7 +2061,7 @@ async function visit(size, colorScheme) {
   await fromField.fill("cloud@example.invalid");
   const sheetBox = await sheet.boundingBox();
   assert.ok(sheetBox.y + sheetBox.height <= sizes[size].viewport.height + 1, name);
-  await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
+  await Promise.all([called(), sheet.getByRole("button", { name: "Close" }).click()]);
   await page.getByRole("button", { name: "From: cloud@example.invalid, take off" }).waitFor();
   assert.equal(
     new URL(page.url()).searchParams.get("q"),
@@ -2076,7 +2087,7 @@ async function visit(size, colorScheme) {
   );
   await sheet.getByRole("combobox", { name: "To" }).fill("");
   await sheet.getByRole("button", { name: "7 days" }).click();
-  await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
+  await Promise.all([called(), page.keyboard.press("Escape")]);
   await page.getByRole("button", { name: "Date: Last 7 days, take off" }).waitFor();
   assert.match(
     new URL(page.url()).searchParams.get("q"),
@@ -2118,11 +2129,118 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/?q=${encodeURIComponent("invoice -outcome:notified")}`);
   await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
-  // From the list, a chip searches with that filter alone, and the sheet's Outcome "Not
-  // notified" narrows the list itself, which goes on with every other filter.
+  // Common fields have small editors of their own. From also narrows a word search,
+  // and clearing just that chip keeps the words and restores the live result.
+  await page.goto(`${access.origin}/?q=invoice`);
+  await page.getByText("Invoice for September").waitFor();
+  const shortcut = async (field, label = field) => {
+    await option(page, label).click();
+    const panel = page.getByRole("dialog", { name: `${field} filter` });
+    await panel.waitFor();
+    assert.equal(await panel.getByRole("group").count(), field === "From" ? 0 : 1, name);
+    assert.equal(await panel.getByRole("combobox").count(), field === "From" ? 1 : 0, name);
+    return panel;
+  };
+  const quickFrom = await shortcut("From");
+  const senderField = quickFrom.getByRole("combobox", { name: "From" });
+  await senderField.fill("clo");
+  await quickFrom.getByRole("option").first().waitFor();
+  // Closing while the suggestions are visible applies the typed value in one tap.
+  await option(quickFrom, "Close").click();
+  await option(page, "Edit From: clo").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("q"), "invoice from:clo", name);
+  await shortcut("From", "Edit From: clo");
+  await quickFrom.getByRole("option").first().click();
+  assert.equal(await senderField.inputValue(), "cloud@example.invalid", name);
+  await senderField.press("Enter");
+  await option(page, "Edit From: cloud@example.invalid").waitFor();
+  assert.equal(
+    new URL(page.url()).searchParams.get("q"),
+    "invoice from:cloud@example.invalid",
+    name,
+  );
+  await shortcut("From", "Edit From: cloud@example.invalid");
+  await senderField.fill("clo");
+  await quickFrom.getByRole("option").first().waitFor();
+  await option(quickFrom, "Clear").click();
+  await option(page, "From").waitFor();
+  await page.getByText("Your invoice for November is available").waitFor();
+  await page.getByText("Invoice for September").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("q"), "invoice", name);
+
+  // Apply on outside click. To do marks both values. Adding or removing individual
+  // values builds a union, with the rest of the query still in force.
+  const quickStatus = await shortcut("Status");
+  await option(quickStatus, "To do").click();
+  assert.deepEqual(await checked(quickStatus), ["To do", "New", "Kept"], name);
+  await shot("filter-status");
+  await option(quickStatus, "Kept").click();
+  await option(quickStatus, "Unmarked").click();
+  assert.deepEqual(await checked(quickStatus), ["New", "Unmarked"], name);
+  await page.mouse.click(4, 4);
+  await option(page, "Edit Status: New, Unmarked").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("q"), "invoice is:new,unmarked", name);
+  assert.equal(await page.getByRole("listitem").count(), 1, name);
+  assert.equal(await page.locator("main li span[title='Imported']").count(), 0, name);
+  await shortcut("Status", "Edit Status: New, Unmarked");
+  assert.deepEqual(await checked(quickStatus), ["New", "Unmarked"], name);
+  await option(quickStatus, "Any").click();
+  assert.deepEqual(await checked(quickStatus), ["Any", "New", "Kept", "Done", "Unmarked"], name);
+  await page.keyboard.press("Escape");
+  await page.getByText("Invoice for September").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("q"), "invoice", name);
+
+  // On the inbox the same editors write the list's query. Clearing all fields returns
+  // to the unfiltered inbox, including the type, without an empty search.
   await page.goto(`${access.origin}/`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
-  await Promise.all([called(), page.getByRole("button", { name: "Files", exact: true }).click()]);
+  assert.deepEqual(
+    await page.locator("fieldset").getByRole("button").allTextContents(),
+    ["From", "Status", "Outcome", "Spam"],
+    name,
+  );
+  const quickOutcome = await shortcut("Outcome");
+  await option(quickOutcome, "Not notified").click();
+  assert.deepEqual(
+    await checked(quickOutcome),
+    [
+      "Not notified",
+      "Left",
+      "Ignored",
+      "Handled by owner",
+      "Undecided",
+      "Pending",
+      "Failed",
+      "No result",
+    ],
+    name,
+  );
+  await option(quickOutcome, "Any").click();
+  await option(quickOutcome, "Left").click();
+  await option(quickOutcome, "Ignored").click();
+  await option(quickOutcome, "Close").click();
+  await option(page, "Edit Outcome: Left, Ignored").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("q"), "outcome:left,ignored", name);
+  assert.deepEqual(
+    await handledAs(2),
+    ["Left policy exclusion", "Ignored synthetic shop receipts"],
+    name,
+  );
+  const quickSpam = await shortcut("Spam");
+  assert.deepEqual(await checked(quickSpam), ["Any", "Spam", "Not spam"], name);
+  await option(quickSpam, "Spam").click();
+  await page.keyboard.press("Escape");
+  await option(page, "Edit Spam").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("q"), "outcome:left,ignored is:spam", name);
+  await option(page, "All filters, some set").click();
+  await option(types, "Mail").click();
+  await option(sheet, "Clear").click();
+  await page.getByText("[Example] Please verify your device").waitFor();
+  assert.equal(new URL(page.url()).search, "", name);
+  // The other fields stay in the full sheet, and get a chip once applied.
+  await option(page, "All filters").click();
+  await option(sheet, "Files").click();
+  await Promise.all([called(), option(sheet, "Close").click()]);
   await page.getByRole("button", { name: "Files, take off" }).waitFor();
   assert.equal(new URL(page.url()).searchParams.get("q"), "has:attachment", name);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
@@ -2132,7 +2250,7 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "All filters" }).click();
   await sheet.getByRole("button", { name: "Not notified" }).click();
   assert.equal(await sheet.getByRole("combobox", { name: "From" }).count(), 1, name);
-  await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
+  await Promise.all([called(), sheet.getByRole("button", { name: "Close" }).click()]);
   await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
   assert.equal(new URL(page.url()).search, "?q=-outcome%3Anotified", name);
   await page.getByRole("button", { name: "From", exact: true }).waitFor();
@@ -2140,11 +2258,19 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "All filters, some set" }).click();
   await sheet.getByRole("button", { name: "SMS", exact: true }).click();
   assert.equal(await sheet.getByRole("combobox", { name: "From" }).count(), 0, name);
-  await Promise.all([called(), sheet.getByRole("button", { name: "Show results" }).click()]);
+  await Promise.all([called(), sheet.getByRole("button", { name: "Close" }).click()]);
   await page.getByRole("link", { name: "SMS: show mail too" }).waitFor();
   assert.equal(new URL(page.url()).search, "?type=sms&q=-outcome%3Anotified", name);
   assert.equal(await page.getByRole("button", { name: "From", exact: true }).count(), 0, name);
   assert.deepEqual(problems, [], name);
+  // A negation left in the box stays in place when an SMS status chip changes.
+  await page.goto(`${access.origin}/?type=sms&q=-outcome:failed`);
+  await shortcut("Status");
+  await option(quickStatus, "New").click();
+  await option(quickStatus, "Close").click();
+  await option(page, "Edit Status: New").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("q"), "-outcome:failed is:new", name);
+  assert.equal(await box.inputValue(), "-outcome:failed", name);
   // The search's address from before leads to the same screen, which the Worker renders
   // from the address alone, and the mail opens from the results.
   await page.goto(`${access.origin}/search?q=${encodeURIComponent("billing console")}`);
@@ -2426,7 +2552,7 @@ async function visit(size, colorScheme) {
   await sheet.getByRole("button", { name: "SMS", exact: true }).click();
   assert.equal(await sheet.getByRole("combobox", { name: "From" }).count(), 0, name);
   await shot("filters-sms");
-  await sheet.getByRole("button", { name: "Show results" }).click();
+  await sheet.getByRole("button", { name: "Close" }).click();
   await page.getByRole("link", { name: "SMS: show mail too" }).waitFor();
   assert.equal(new URL(page.url()).search, "?type=sms", name);
   await smsRow.waitFor();
@@ -2443,7 +2569,7 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).search, "", name);
   await page.getByRole("button", { name: "All filters" }).click();
   await sheet.getByRole("button", { name: "Mail", exact: true }).click();
-  await sheet.getByRole("button", { name: "Show results" }).click();
+  await sheet.getByRole("button", { name: "Close" }).click();
   await page.getByRole("link", { name: "Mail: show SMS too" }).waitFor();
   assert.equal(new URL(page.url()).search, "?type=mail", name);
   await mailRows.first().waitFor();

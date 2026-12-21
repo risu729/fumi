@@ -25,7 +25,8 @@ import { mailOutcome } from "../src/mail-outcome.ts";
 import { requestTimeZone, splitSearch, WEB_MAIL_LIMITS, webMail } from "../src/web-mail.ts";
 import { receivedTime } from "../web/time.ts";
 import { listReads } from "../web/search-query.ts";
-import { listFilterSql, OUTCOME_RESULTS } from "../src/mail-read.ts";
+import { listFilterSql } from "../src/mail-read.ts";
+import { SEARCH_OUTCOMES, SEARCH_STATES } from "../src/search-values.ts";
 import {
   clearMail,
   insertMail,
@@ -125,7 +126,18 @@ describe("web mail list", () => {
       "has:attachment is:todo",
       "subject:x",
       "in:inbox",
-      ...OUTCOME_RESULTS.flatMap((result) => [`outcome:${result}`, `-outcome:${result}`]),
+      "is:new,done",
+      'is:"kept,unmarked"',
+      "is:spam,done",
+      "is:todo,done",
+      "is:done,",
+      "outcome:left,notified",
+      '-outcome:"ignored,None"',
+      "outcome:left,left",
+      "outcome:unknown,other",
+      "outcome:unknown,failed'",
+      ...SEARCH_STATES.map((state) => `is:${state}`),
+      ...SEARCH_OUTCOMES.flatMap((result) => [`outcome:${result}`, `-outcome:${result}`]),
     ];
     for (const query of queries)
       expect([query, listReads(query)]).toEqual([query, listFilterSql(query) !== null]);
@@ -790,6 +802,11 @@ describe("web mail list", () => {
     // The other live operators narrow it the same way the search tools read them.
     expect(await shown("outcome:owner")).toEqual(["owner"]);
     expect(await shown("outcome:Failed")).toEqual(["failed"]);
+    expect(await shown("outcome:failed,owner")).toEqual(["owner", "failed"]);
+    expect(await shown("outcome:none")).toEqual(["stale", "stale-owner", "unrouted"]);
+    expect(await shown("-outcome:notified,owner")).toEqual(
+      await shown("-outcome:notified -outcome:owner"),
+    );
     expect(await shown("-outcome:notified -outcome:owner")).not.toContain("owner");
     // Words and operators the list does not read itself are the search's.
     for (const query of ["invoice", "from:bob", "-is:spam", "has:attachment is:todo", "is:starred"])

@@ -9,7 +9,14 @@ import { clearImageMaps } from "../src/mail-image-map.ts";
 import { MAIL_PAGE_LIMITS } from "../src/mail-read.ts";
 import { indexMailContent } from "../src/content-search.ts";
 import { sendTestPush } from "../web/push.ts";
-import { NO_FILTERS, daysBefore, readQuery, withTyped, writeQuery } from "../web/search-query.ts";
+import {
+  NO_FILTERS,
+  daysBefore,
+  readQuery,
+  smsQueryRest,
+  withTyped,
+  writeQuery,
+} from "../web/search-query.ts";
 import { getSession } from "../web/session.ts";
 import { suggestionsFor } from "../web/suggestions.ts";
 import { newestFirst } from "../src/list-order.ts";
@@ -625,6 +632,38 @@ describe("web client", () => {
     ]);
   });
 
+  it("round-trips several choices per filter without changing repeated operators", () => {
+    const selected = readQuery('invoice is:Done,new outcome:"ignored,none"');
+    expect(selected).toEqual({
+      filters: { ...NO_FILTERS, state: ["new", "done"], outcome: ["ignored", "none"] },
+      rest: "invoice",
+    });
+    expect(writeQuery(selected.rest, selected.filters)).toBe(
+      "invoice is:new,done outcome:ignored,none",
+    );
+    expect(withTyped("receipt is:kept,new", selected.filters)).toBe(
+      "receipt is:todo outcome:ignored,none",
+    );
+    expect(readQuery("is:new,kept is:done").rest).toBe("is:new,kept is:done");
+    expect(readQuery("outcome:left,failed outcome:owner").rest).toBe(
+      "outcome:left,failed outcome:owner",
+    );
+    expect(readQuery("is:done,spam outcome:left,")).toEqual({
+      filters: NO_FILTERS,
+      rest: "is:done,spam outcome:left,",
+    });
+  });
+
+  it("keeps SMS-compatible operators left in the search box when applying a filter", () => {
+    const { rest } = readQuery(
+      'invoice subject:"test mail" -outcome:failed is:new is:kept -is:spam',
+    );
+    expect(smsQueryRest(rest)).toBe("-outcome:failed is:new is:kept");
+    expect(smsQueryRest('from:one from:two -outcome:"left,ignored"')).toBe(
+      '-outcome:"left,ignored"',
+    );
+  });
+
   it("reads the filters of a search and writes them back as its operators", () => {
     expect(readQuery('invoice from:"Example Cloud" after:2026-12-04 has:attachment')).toEqual({
       filters: {
@@ -642,7 +681,7 @@ describe("web client", () => {
     // The state of live mail reads from `is:`; other `is:` words, and two states,
     // stay in the box.
     expect(readQuery("is:todo invoice is:starred")).toEqual({
-      filters: { ...NO_FILTERS, state: "todo" },
+      filters: { ...NO_FILTERS, state: ["new", "kept"] },
       rest: "invoice is:starred",
     });
     expect(readQuery("is:todo is:done")).toEqual({
@@ -650,34 +689,46 @@ describe("web client", () => {
       rest: "is:todo is:done",
     });
     // The value in any case, as the search reads it; not the operator.
-    expect(readQuery("is:Kept").filters.state).toBe("kept");
+    expect(readQuery("is:Kept").filters.state).toEqual(["kept"]);
     expect(readQuery("IS:kept")).toEqual({ filters: NO_FILTERS, rest: "IS:kept" });
-    expect(writeQuery("invoice", { ...NO_FILTERS, state: "kept" })).toBe("invoice is:kept");
-    expect(withTyped("is:new", { ...NO_FILTERS, state: "done", from: "a" })).toBe("from:a is:new");
+    expect(writeQuery("invoice", { ...NO_FILTERS, state: ["kept"] })).toBe("invoice is:kept");
+    expect(withTyped("is:new", { ...NO_FILTERS, state: ["done"], from: "a" })).toBe(
+      "from:a is:new",
+    );
     // The routing result reads from `outcome:` the same way, beside the state.
     expect(readQuery("outcome:Ignored is:done x")).toEqual({
-      filters: { ...NO_FILTERS, state: "done", outcome: "ignored" },
+      filters: { ...NO_FILTERS, state: ["done"], outcome: ["ignored"] },
       rest: "x",
     });
     expect(readQuery("outcome:review")).toEqual({ filters: NO_FILTERS, rest: "outcome:review" });
-    expect(writeQuery("x", { ...NO_FILTERS, outcome: "left" })).toBe("x outcome:left");
-    expect(withTyped("outcome:owner", { ...NO_FILTERS, outcome: "failed" })).toBe("outcome:owner");
+    expect(writeQuery("x", { ...NO_FILTERS, outcome: ["left"] })).toBe("x outcome:left");
+    expect(withTyped("outcome:owner", { ...NO_FILTERS, outcome: ["failed"] })).toBe(
+      "outcome:owner",
+    );
     // "Not notified" is -outcome:notified: every live mail fumi did not notify. Another
     // negated outcome stays in the box as typed.
     expect(readQuery("-outcome:Notified x")).toEqual({
-      filters: { ...NO_FILTERS, outcome: "not-notified" },
+      filters: {
+        ...NO_FILTERS,
+        outcome: ["left", "ignored", "owner", "unknown", "pending", "failed", "none"],
+      },
       rest: "x",
     });
     expect(readQuery("-outcome:left").rest).toBe("-outcome:left");
     expect(readQuery("-OUTCOME:notified").rest).toBe("-OUTCOME:notified");
-    expect(writeQuery("x", { ...NO_FILTERS, outcome: "not-notified" })).toBe("x -outcome:notified");
+    expect(
+      writeQuery("x", {
+        ...NO_FILTERS,
+        outcome: ["left", "ignored", "owner", "unknown", "pending", "failed", "none"],
+      }),
+    ).toBe("x -outcome:notified");
     expect(readQuery("outcome:left -outcome:notified")).toEqual({
       filters: NO_FILTERS,
       rest: "outcome:left -outcome:notified",
     });
     // The spam flag reads from `is:spam` and `-is:spam`, the value in any case or quoted.
     expect(readQuery("is:Spam is:todo x")).toEqual({
-      filters: { ...NO_FILTERS, state: "todo", spam: true },
+      filters: { ...NO_FILTERS, state: ["new", "kept"], spam: true },
       rest: "x",
     });
     expect(readQuery('-is:"spam"').filters.spam).toBe(false);
@@ -686,7 +737,7 @@ describe("web client", () => {
       filters: NO_FILTERS,
       rest: "is:spam -is:spam",
     });
-    expect(writeQuery("x", { ...NO_FILTERS, outcome: "left", spam: false })).toBe(
+    expect(writeQuery("x", { ...NO_FILTERS, outcome: ["left"], spam: false })).toBe(
       "x outcome:left -is:spam",
     );
     expect(withTyped("is:spam", { ...NO_FILTERS, spam: false })).toBe("is:spam");

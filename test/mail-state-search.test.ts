@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getMailHealth } from "../src/mail-health.ts";
+import { MAX_SEARCH_FILTERS } from "../src/mail-read.ts";
 import { setMailStates } from "../src/mail-state.ts";
 import { dispatchMailTool, type McpEnvironment } from "../src/mcp.ts";
 import type { MailPrincipal } from "../src/principal.ts";
@@ -112,6 +113,42 @@ describe("searching by mail state", () => {
     expect(await search("is:todo", { archive_source: "gmail" })).toEqual([]);
   });
 
+  it("combines selected live states without applying the new-only time bound to older mail", async () => {
+    expect(await search("is:unmarked")).toEqual([UNDECIDED, OLD]);
+    await setStart("2026-12-12T00:00:00.000Z");
+    expect(await search("is:unmarked")).toEqual([OLD]);
+    expect(await search("is:unmarked", { archive_source: "gmail" })).toEqual([]);
+    expect(await search("is:new,unmarked")).toEqual([UNDECIDED, OLD]);
+    expect(await search('is:"Done,KEPT"')).toEqual([DONE, KEPT]);
+    expect(await search("is:kept,new")).toEqual(await search("is:todo"));
+    expect(await search("is:new,done is:todo")).toEqual([UNDECIDED]);
+    expect(await search("is:new is:done")).toEqual([]);
+    expect(await search("is:new,kept,done,unmarked")).toEqual([UNDECIDED, DONE, KEPT, OLD]);
+    expect(await search("")).toContain(IMPORTED);
+    await mark([OLD], "done");
+    expect(await search("is:new,done")).toEqual([UNDECIDED, DONE, OLD]);
+  });
+
+  it("keeps multi-select filters within the D1 query limits", async () => {
+    const all = "is:new,kept,done,unmarked";
+    const query = Array.from({ length: MAX_SEARCH_FILTERS }, () => all).join(" ");
+    expect(await search(query)).toEqual([UNDECIDED, DONE, KEPT, OLD]);
+    await expect(search(`${query} ${all}`)).rejects.toMatchObject({ code: "query_too_long" });
+  });
+
+  it.each([
+    "is:new,",
+    "is:done,spam",
+    "is:new,done,new",
+    "is:todo,unmarked",
+    "outcome:left,unknownp",
+    "outcome:left,,owner",
+    "outcome:left,x'y",
+    "-outcome:failed,failed",
+  ])("rejects the entire invalid list %s", async (query) => {
+    await expect(search(query)).rejects.toMatchObject({ code: "unsupported_query" });
+  });
+
   it("refuses other is: values", async () => {
     await expect(search("is:unread")).rejects.toMatchObject({ code: "unsupported_query" });
     await expect(search("rfc822msgid:<a b>")).rejects.toMatchObject({
@@ -125,6 +162,7 @@ describe("searching by mail state", () => {
     await setStart("2026-12-12T00:00:00.000Z");
     // COPY is new, so the message is to do and not done.
     expect(await search("is:done")).toEqual([]);
+    expect(await search("is:done,kept")).toEqual([KEPT]);
     expect(await search("is:todo")).toEqual([UNDECIDED, COPY, KEPT]);
     await mark([COPY], "done");
     expect(await search("is:done")).toEqual([DONE]);
@@ -297,6 +335,26 @@ describe("searching by routing outcome", () => {
     expect(await search("in:sent -outcome:notified")).toEqual([]);
     await expect(search("-outcome:review")).rejects.toMatchObject({ code: "unsupported_query" });
     await expect(search("-OUTCOME:left")).rejects.toMatchObject({ code: "unsupported_query" });
+  });
+
+  it("separates a missing routing record from undecided and combines it with selected outcomes", async () => {
+    await setStart("2026-12-12T00:00:00.000Z");
+    await insertOutcome(env.MAIL_CATALOG, rawKey(OLD), {
+      state: "ignored",
+      failureCode: "static_rule",
+      outcome: "ignore",
+    });
+    await insertOutcome(env.MAIL_CATALOG, rawKey(KEPT), {
+      state: "held",
+      failureCode: "body_not_supported",
+    });
+    expect(await search("outcome:ignored is:unmarked")).toEqual([OLD]);
+    expect(await search("outcome:none")).toEqual([UNDECIDED, DONE]);
+    expect(await search("outcome:ignored,none")).toEqual([UNDECIDED, DONE, OLD]);
+    expect(await search("outcome:ignored,UNKNOWN")).toEqual([KEPT, OLD]);
+    expect(await search("-outcome:ignored,unknown")).toEqual([UNDECIDED, DONE]);
+    expect(await search("outcome:ignored outcome:unknown")).toEqual([]);
+    expect(await search("outcome:none", { archive_source: "gmail" })).toEqual([]);
   });
 
   it("counts an owner's mail as not notified", async () => {
