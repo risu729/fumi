@@ -1617,11 +1617,14 @@ the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 origin, otherwise `/`; in a window the worker controls when there is one, one
 on screen first, otherwise in a new one). It focuses that window and then
 navigates the client `focus` returns: a client is its document, so after
-`navigate` the old one is gone and its `focus` rejects, and Chrome allows
-`focus` only for a few seconds after the tap. The earlier order (navigate, then
-focus the old client) left a tap on a code's notification showing nothing on
-the owner's phone (2026-12-21 04:08 UTC). A window that cannot be focused or
-navigated gives way to a new one. It has no `fetch` handler and stores nothing.
+`navigate` the old one is gone and its `focus` rejects. Chrome lets a tap focus
+or open one window, once, within 10 s; `navigate` needs no such permission, so
+when `navigate` fails the focused window stays on its page, and when `focus`
+fails nothing opens. The earlier order (navigate, then focus the old client)
+left a tap on a code's notification showing nothing on the owner's phone
+(2026-12-21 04:08 UTC). The new order is checked with stand-in clients in
+`test/web-screens.mjs`; a real tap on the phone is not checked yet.
+It has no `fetch` handler and stores nothing.
 
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch.
