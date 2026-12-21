@@ -252,32 +252,43 @@ deployment never changes them. Deploying code does not certify that Email
 Routing, Gmail delivery or archival succeeded; record their acceptance
 separately.
 
-## Migrating the remaining routes
+## Checking Email Routing coverage
 
-An ordinary forwarding rule or catch-all can use the existing handler without a
-code change. Refresh its private snapshot, verify the destination and deployed
-bindings, select **Send to a Worker** with `fumi`, then read the rule back.
-Where Email Routing already handles the domain, this changes the routing action
-rather than the domain's MX records. Repeat the controlled attachment test and
-require both received Gmail provenance and matching R2 bytes before accepting
-cutover. Record activation delay and any capture coverage gaps from the old
-route.
+The staged test below describes 2026-11-07. A
+[later specialist cutover](plugins.md#kogane-implementation-and-adoption-status)
+has its own dated acceptance record. Neither record lists today's routes.
 
-Explicit specialist Worker rules take precedence over the catch-all; switching
-the catch-all does not archive their messages through fumi. Keep them in place
-until the [plugin contract](plugins.md) is implemented in both fumi and the
-specialist Worker. That requires adopting the specialist's versioned rules, an
-authenticated service integration, request correlation and an idempotent
-claim/result protocol. Preserve archival and Gmail as independent delivery
-lanes; designate exactly one Gmail-forwarding owner when replacing the
-specialist's current email handler. Archive before handing off; distinguish
-`handled`, `not_applicable` and `uncertain` outcomes. Only an explicit non-match
-proceeds through normal action routing; timeouts must not silently duplicate
-actions or lose mail. Revisit the CEL evaluator before implementing this routing
-layer. Test pending-request matches, non-matches, retries and ambiguous outcomes
-before migrating a specialist route. The default handler continues forwarding to
-Gmail; the implemented owner/dispatch protocol and current acceptance are
-described in [plugins](plugins.md) and [routing dispatch](routing-dispatch.md).
+To check coverage without changing routing or sending mail, start with
+the private Email Routing adoption record kept with the infrastructure
+declarations. Its ownership section records the observed configuration.
+Keep new snapshots, differences and rollback details private.
+
+1. Enumerate the account's zones and read the Email Routing settings for each.
+   Compare enabled and ready status with the declarations.
+2. Read all pages of the account and zone rules. Read each enabled zone's
+   catch-all separately and match by ID to avoid counting it twice.
+3. Compare enabled state, priority, matcher and all actions with the private
+   snapshot. Check destination verification separately. An explicit match
+   takes precedence over the catch-all.
+4. Determine whether the original goes directly to the intended handler. A later
+   copy relayed by Gmail cannot answer that question. A configuration readback
+   alone cannot prove Gmail delivery, R2 capture or gap-free activation.
+
+### Before an authorized cutover
+
+Refresh the private snapshot and verify the destination and deployed bindings
+first. Where Email Routing already handles the domain, changing a forwarding
+action requires no MX change. Read the action back, repeat the
+[controlled attachment test](#staged-deployment) and record activation delay
+and any coverage gap. Require both received Gmail provenance and matching R2
+bytes before accepting the cutover.
+
+For a specialist integration verify the [plugin contract](plugins.md) on both
+sides. Check the adopted rule version, authenticated handoff, request
+correlation and idempotent claim and result. Preserve archival and designate
+one Gmail forwarder. Test pending requests, non-matches, retries and ambiguous
+results against the [dispatch recovery rules](routing-dispatch.md) so a
+timeout cannot silently lose or duplicate an action.
 
 ## Staged production acceptance: 2026-11-07
 
@@ -297,9 +308,10 @@ including specialist Workers, were read back unchanged. Private route snapshots,
 rollback data, raw messages and detailed acceptance evidence are retained
 outside the repository.
 
-This proves the tested live path. It does not establish automatic archive-gap
-reconciliation, alert delivery, concurrent maximum-size memory behavior, or
-coverage of routes that were not migrated. Those remain explicit follow-up work.
+This test covered only the paths exercised on that date. It did not test
+archive-gap reconciliation, alert delivery or concurrent maximum-size messages.
+Use the [coverage check](#checking-email-routing-coverage) for a fresh
+inventory.
 
 ## Primary references
 

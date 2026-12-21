@@ -119,13 +119,15 @@ Acceptance proposed by the owner: receipt to offer within 5 seconds when idle,
 and send to offer within 30 seconds while a historical import runs. The change
 does not weaken the owner's freshness checks.
 
-Cutover (owner, 2026-12-11 04:46 UTC): the Email Routing rule for the V Point
-code address keeps its name and match and now runs the fumi Worker instead of
-Kogane's collector; pointing its action back restores the old path. fumi is the
-only forwarder to Gmail for that address. The rule was changed through the
-Cloudflare API while the infrastructure repository's Terraform runs were
-suspended, and is reconciled there later. Measured in production from the stored
-outbox row, the `owner_ingress` log and Kogane's collection status:
+At cutover (owner, 2026-12-11 04:46 UTC), the Email Routing rule for the V Point
+code address kept its name and match. Its action switched from Kogane's
+collector to the fumi Worker. fumi became the only Gmail forwarder for that
+address. Reverting the action would have restored the previous path. The rule
+changed through the Cloudflare API while the infrastructure repository's
+Terraform runs were suspended. Use the
+[coverage check](ingress.md#checking-email-routing-coverage) to verify the
+current configuration. The measurements below describe the cutover and come from
+the stored outbox row, the `owner_ingress` log and Kogane's collection status.
 
 | Receipt (UTC) | Path | Receipt to first offer | Result | Kogane `vpoint` run |
 | --- | --- | --- | --- | --- |
