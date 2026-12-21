@@ -10,8 +10,9 @@ import {
   handleMcp,
   type McpEnvironment,
 } from "../src/mcp.ts";
+import { digest } from "../src/attachment-conversion-io.ts";
 import { handleHttp } from "../src/http.ts";
-import { bridge, toolSchemas } from "../src/mcp-schemas.ts";
+import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 
@@ -516,6 +517,130 @@ describe("official MCP HTTP transport", () => {
       reader,
     );
     expect(response.status).toBe(403);
+  });
+  it("returns a single verified image block only for an explicit attachment request", async () => {
+    const id = crypto.randomUUID();
+    const key = `ingest/2026-11-11/${id}/raw.eml`;
+    const file = `synthetic/image/${id}`;
+    const sha = "a".repeat(64);
+    const png = Uint8Array.fromBase64(
+      "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDMDIRjGR0hBg3E/Ornr2kEhAQEBAQEBAQEBAQEBAQSAce2z8siG83n1EAAAAASUVORK5CYII=",
+    );
+    const svg = new TextEncoder().encode("<svg/>");
+    const attachment = {
+      key: file,
+      index: 0,
+      filename: "example.png",
+      mimeType: "application/octet-stream",
+      size: png.length,
+      sha256: await digest(png),
+    };
+    const entries = [
+      attachment,
+      { ...attachment, index: 1, mimeType: "text/plain", filename: "plain.txt" },
+      { ...attachment, index: 2, size: 4 * 1024 * 1024 + 1, filename: "large.png" },
+      {
+        ...attachment,
+        index: 3,
+        key: file + ".svg",
+        filename: "fake.png",
+        mimeType: "image/png",
+        size: svg.length,
+        sha256: await digest(svg),
+      },
+      { ...attachment, index: 4, filename: "body.png", representation: "mime-body-text-part" },
+    ];
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES ('email_routing','ingress-v1',?,?,?,'2026-11-11T00:00:00.000Z','present','missing',?,0,0)`,
+    )
+      .bind(id, key, key + ".receipt", sha)
+      .run();
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,body_json_key,manifest_key,updated_at) VALUES (?,'mime-v1',?,1,?,'complete','{}',?,?,?,0)`,
+    )
+      .bind(key, sha, id, JSON.stringify(entries), file + ".body", file + ".manifest")
+      .run();
+    await env.MAIL_ARCHIVE.put(file, png);
+    await env.MAIL_ARCHIVE.put(file + ".svg", svg);
+    const { client } = await clientFor();
+    const name = "read_attachment";
+    const message_id = `mail_${id}`;
+    const call = (args: Record<string, unknown>) =>
+      client.callTool({ name, arguments: { message_id, ...args } });
+    const image = (attachment_id: string) => call({ attachment_id, include_image: true });
+    try {
+      const tool = (await client.listTools()).tools.find((t) => t.name === name);
+      expect(tool?.inputSchema.properties).toHaveProperty("include_image");
+      expect(tool?.outputSchema?.["properties"]).toHaveProperty("image_mime_type");
+      const metadata = await call({ attachment_id: "part_0" });
+      expect(metadata.content).toMatchObject([{ type: "text" }, { type: "resource_link" }]);
+      expect(JSON.stringify(metadata)).not.toContain(png.toBase64());
+      const descriptor = v.parse(toolOutputSchemas.read_attachment, metadata.structuredContent);
+      const result = await image("part_0");
+      expect(result.content).toEqual([
+        { type: "text", text: JSON.stringify(result.structuredContent) },
+        { type: "image", data: png.toBase64(), mimeType: "image/png" },
+        expect.objectContaining({
+          type: "resource_link",
+          uri: descriptor.file_uri,
+        }),
+      ]);
+      expect(result.structuredContent).toEqual({
+        ...descriptor,
+        image_mime_type: "image/png",
+      });
+      expect(JSON.stringify(result)).not.toContain(file);
+      expect((await call({ filename: "example.png", include_image: true })).content).toEqual(
+        result.content,
+      );
+      await expect(
+        dispatchMailTool(
+          name,
+          { message_id, attachment_id: "part_0", include_image: true },
+          context(),
+          { ...reader, scopes: [] },
+          "https://fumi.example.invalid",
+        ),
+      ).rejects.toThrow("forbidden");
+      for (const [selector, code] of [
+        ["part_1", "image_not_supported"],
+        ["part_2", "image_too_large"],
+        ["part_3", "image_not_supported"],
+        ["part_4", "image_not_supported"],
+        ["part_5", "attachment_not_found"],
+        ["link_0", "image_not_supported"],
+      ] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- Exercise one client request at a time.
+        expect(await image(selector)).toMatchObject({
+          isError: true,
+          content: [{ type: "text" }],
+          structuredContent: { error: { code } },
+        });
+      }
+      const changed = png.slice();
+      changed[12] = 0;
+      await env.MAIL_ARCHIVE.put(file, changed);
+      expect(await image("part_0")).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "content_unavailable" } },
+      });
+      await env.MAIL_ARCHIVE.delete(file);
+      expect(await image("part_0")).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "content_unavailable" } },
+      });
+      await env.MAIL_CATALOG.prepare(
+        "UPDATE archive_sources SET raw_state='missing' WHERE raw_key=?",
+      )
+        .bind(key)
+        .run();
+      expect(await image("part_0")).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "extraction_incomplete" } },
+      });
+    } finally {
+      await client.close();
+    }
   });
   it("defaults replies to the trusted envelope recipient and honors explicit permitted overrides", async () => {
     const p = { ...mailer, fromAddresses: [], fromDomains: ["example.invalid"] };

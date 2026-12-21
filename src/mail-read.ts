@@ -9,6 +9,7 @@ import {
 import type { SignInLinkRow } from "./sign-in-link-view.ts";
 import { CONVERSION_LIMITS, ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
+import { imageType } from "./mail-image.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
 import { isSmimeSignature, readMailSmime, smimeForMcp, smimeSignatureSql } from "./smime-view.ts";
@@ -456,10 +457,36 @@ export async function readMail(
     ...(truncated ? { extraction_file_uri: resourceUri(base, id, "body") } : {}),
   };
 }
+/** One selected raster image per MCP response, before base64 encoding. */
+export const MCP_IMAGE_BYTES = 4 * 1024 * 1024;
+
+async function attachmentImage(env: MailReadEnvironment, item: Attachment) {
+  if (item.size > MCP_IMAGE_BYTES) throw new MailReadError("image_too_large");
+  if (!imagePart(item)) throw new MailReadError("image_not_supported");
+  const bytes = await readVerified(
+    env.MAIL_ARCHIVE,
+    item.key,
+    item.sha256,
+    MCP_IMAGE_BYTES,
+    item.size,
+  ).catch(() => {
+    throw new MailReadError("content_unavailable");
+  });
+  // The headers and filename are untrusted. Never pass their MIME type to the client decoder.
+  const type = imageType(bytes);
+  if (!type || !INLINE_TYPES.has(type)) throw new MailReadError("image_not_supported");
+  return { image_mime_type: type, image_bytes: bytes };
+}
+
 export async function readMailAttachment(
   env: MailReadEnvironment,
   principal: MailPrincipal,
-  args: { message_id: string; attachment_id?: string | undefined; filename?: string | undefined },
+  args: {
+    message_id: string;
+    attachment_id?: string | undefined;
+    filename?: string | undefined;
+    include_image?: boolean | undefined;
+  },
   base: string,
 ) {
   requireRead(principal);
@@ -467,6 +494,7 @@ export async function readMailAttachment(
   if (!extractionCurrent(row)) throw new MailReadError("extraction_incomplete");
   const link = linkIndex(args.attachment_id);
   if (link !== null) {
+    if (args.include_image) throw new MailReadError("image_not_supported");
     const download = (await mailDownloads(env, row.raw_key, link))[0];
     if (download?.state !== "fetched") throw new MailReadError("attachment_not_found");
     const view = downloadView(
@@ -509,6 +537,7 @@ export async function readMailAttachment(
     size: item.size,
     sha256: item.sha256,
     file_uri: resourceUri(base, args.message_id, `attachments/part_${item.index}`),
+    ...(args.include_image ? await attachmentImage(env, item) : {}),
     content_truncated: false,
     conversion,
   };
