@@ -33,7 +33,7 @@ jobs:
       - name: Install tools
         uses: jdx/mise-action@v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
       - name: Check repository
         run: mise run ci
         env:
@@ -101,7 +101,7 @@ jobs:
       - name: Install locked tools
         uses: jdx/mise-action@v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
           cache: 'false'
       # Install the locked dependencies before any step that holds the token.
       - name: Install locked dependencies
