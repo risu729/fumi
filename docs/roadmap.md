@@ -67,8 +67,10 @@ archive gaps from Gmail, and Gmail inbox management are out of scope.
 - [ ] Configure alert delivery and an explicit retention/deletion policy beyond
       the initial keep-all behavior.
 - [x] Complete and record staged production acceptance for selected routes.
-- [ ] Extend capture to remaining routes after checking specialist
-      compatibility.
+- [ ] [Verify direct capture](ingress.md#checking-email-routing-coverage)
+      against the private inventory before extending coverage. Check specialist
+      compatibility for each proposed change. See the
+      [dated adoption record](plugins.md#kogane-implementation-and-adoption-status).
 - [x] Capture mail delivered directly to Gmail: Gmail forwards every incoming
       message to fumi, which never forwards it back and drops the copies it
       already holds ([#161](https://github.com/risu729/fumi/issues/161),
