@@ -1,0 +1,404 @@
+/** Send at or after the approved time (ADR 0025). No session or provider
+ * credential is stored. The scheduled handler resolves the current grant. */
+import { resolveGrant } from "./auth.ts";
+import { MailReadError } from "./mail-read.ts";
+import {
+  authorizedSender,
+  claimOperation,
+  deliverClaimed,
+  digest,
+  freezeScheduledMail,
+  getDraft,
+  getSendStatus,
+  OutboundError,
+  pageCursor,
+  pageLimit,
+  pageState,
+  prepareOperation,
+  rejectExpiredClaim,
+  scheduledMessage,
+  sentInput,
+  validateSendKey,
+  withOutboundErrors,
+  type OutboundContext,
+  type ScheduledStatus,
+} from "./outbound.ts";
+import type { MailPrincipal } from "./principal.ts";
+import { scheduledReply } from "./scheduled-reply.ts";
+
+const HORIZON = 30 * 24 * 60 * 60 * 1000;
+const GRACE = 15 * 60 * 1000;
+const MINUTE = 60_000;
+// Bounded reads and a time budget for the shared cron, no limit on pending mail.
+const PAGE = 20;
+
+function fail(code: string): never {
+  throw new OutboundError(code);
+}
+function authorize(principal: MailPrincipal, draft = false, reply = false) {
+  if (
+    !principal.id ||
+    !principal.scopes.includes("mail:send") ||
+    (draft && !principal.scopes.includes("mail:draft")) ||
+    (reply && !principal.scopes.includes("mail:read"))
+  )
+    fail("forbidden");
+}
+
+/** Require a real calendar date and an explicit offset. Reject finer precision
+ * than the stored millisecond so a send never rounds down to an earlier time. */
+function instant(value: string): number {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i.test(
+      value,
+    ) ||
+    value.endsWith("-00:00")
+  )
+    fail("invalid_send_at");
+  const day = value.slice(0, 10);
+  const calendar = Date.parse(day);
+  const at = Date.parse(value);
+  if (
+    !Number.isFinite(at) ||
+    !Number.isFinite(calendar) ||
+    new Date(calendar).toISOString().slice(0, 10) !== day
+  )
+    fail("invalid_send_at");
+  return at;
+}
+
+type Request =
+  | { draft: { id: string; revision: number } }
+  | { mail: { reply_message_id?: string | undefined }; resolve: () => Promise<unknown> };
+
+async function requestHash(request: Request, at: number) {
+  const input = "draft" in request ? { draft: request.draft } : { mail: request.mail };
+  // Object property order and equivalent UTC offsets carry no intent. Array
+  // order, the exact draft revision, and every authored field do.
+  return digest(
+    JSON.stringify({ version: "scheduled-request-v1", at, ...input }, (_key, value: unknown) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+          )
+        : value,
+    ),
+  );
+}
+
+async function schedule(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  key: string,
+  sendAt: string,
+  request: Request,
+) {
+  const draft = "draft" in request ? request.draft : undefined;
+  authorize(principal, !!draft, "mail" in request && request.mail.reply_message_id !== undefined);
+  validateSendKey(key);
+  const at = instant(sendAt);
+  const hash = await requestHash(request, at);
+  const db = ctx.MAIL_CATALOG.withSession("first-primary");
+  const existing = async () => {
+    // A due schedule can turn into an operation between two independent reads.
+    const [scheduled, immediate] = await db.batch<{ operation_id: string; request_hash: string }>([
+      db
+        .prepare(
+          "SELECT operation_id,request_hash FROM outbound_schedules WHERE principal_id=? AND idempotency_key=?",
+        )
+        .bind(principal.id, key),
+      db
+        .prepare("SELECT 1 FROM outbound_operations WHERE principal_id=? AND idempotency_key=?")
+        .bind(principal.id, key),
+    ]);
+    const row = scheduled?.results[0];
+    if (row) {
+      if (row.request_hash !== hash) fail("idempotency_conflict");
+      return getSendStatus(ctx, principal, row.operation_id);
+    }
+    if (immediate?.results.length) fail("idempotency_conflict");
+    return null;
+  };
+  // A retry is also valid after the time has passed, a draft has changed,
+  // or the original mail needed to compose a reply is no longer readable.
+  const retry = await existing();
+  if (retry) return retry;
+  const now = Date.now();
+  if (at <= now || at > now + HORIZON) fail("invalid_send_at");
+  let author: unknown;
+  if ("draft" in request) {
+    const saved = await getDraft(ctx, principal, request.draft.id);
+    if (saved.revision !== request.draft.revision) fail("draft_conflict");
+    author = saved.input;
+  } else {
+    try {
+      author = await request.resolve();
+    } catch (error) {
+      if (error instanceof MailReadError) fail(error.code);
+      throw error;
+    }
+  }
+  const input = await freezeScheduledMail(ctx, principal, author);
+  const reply = await scheduledReply(ctx, principal, input);
+  const json = JSON.stringify({
+    version: "outbound-v1",
+    input,
+    draft: draft ?? null,
+    forward_message_id: null,
+  });
+  const inputHash = await digest(json);
+  const operation = `send_${crypto.randomUUID()}`;
+  const inputKey = `outbound/sent/${operation}/input.json`;
+  // Only the schedule knows this private key until dispatch creates a Sent row.
+  await ctx.MAIL_ARCHIVE.put(inputKey, json, {
+    sha256: inputHash,
+    httpMetadata: { contentType: "application/json" },
+  });
+  const fence = draft
+    ? "AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id=? AND principal_id=? AND revision=?)"
+    : "";
+  const inserted = await db
+    .prepare(
+      `INSERT OR IGNORE INTO outbound_schedules
+      (operation_id,principal_id,idempotency_key,request_hash,input_key,input_hash,reply_hash,draft_id,draft_revision,
+        send_at,next_attempt_at,state,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,'scheduled',?,? WHERE (${reply.sql}) ${fence}`,
+    )
+    .bind(
+      operation,
+      principal.id,
+      key,
+      hash,
+      inputKey,
+      inputHash,
+      reply.hash,
+      draft?.id ?? null,
+      draft?.revision ?? null,
+      at,
+      at,
+      now,
+      now,
+      ...reply.bindings,
+      ...(draft ? [draft.id, principal.id, draft.revision] : []),
+    )
+    .run();
+  if (inserted.meta.changes) return getSendStatus(ctx, principal, operation);
+  // Only delete on a definite lost race, never after an ambiguous D1 error.
+  await ctx.MAIL_ARCHIVE.delete(inputKey);
+  const winner = await existing();
+  if (winner) return winner;
+  fail(draft ? "draft_conflict" : "reply_context_unavailable");
+}
+
+async function list(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  options: { limit?: number; cursor?: string } = {},
+) {
+  authorize(principal);
+  const limit = pageLimit(options.limit);
+  const page = await pageState(ctx, "outbound_schedules", principal.id, options.cursor);
+  const { results } = await ctx.MAIL_CATALOG.withSession("first-primary")
+    .prepare(
+      `SELECT rowid AS sequence,operation_id,state,send_at,draft_id,draft_revision,failure_code,created_at,updated_at
+      FROM outbound_schedules WHERE principal_id=? AND state IN ('scheduled','needs_review')
+        AND rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`,
+    )
+    .bind(principal.id, page.after, page.snapshot, limit + 1)
+    .all<ScheduledStatus & { sequence: number }>();
+  return {
+    scheduled_sends: results.slice(0, limit).map(({ sequence: _sequence, ...row }) => ({
+      ...row,
+      send_at: new Date(row.send_at).toISOString(),
+    })),
+    next_page_token:
+      results.length > limit
+        ? pageCursor(page.snapshot, results[limit - 1]!.sequence, "outbound_schedules")
+        : null,
+  };
+}
+
+async function cancel(ctx: OutboundContext, principal: MailPrincipal, id: string) {
+  authorize(principal);
+  const db = ctx.MAIL_CATALOG.withSession("first-primary");
+  const [, rows] = await db.batch<{ state: string }>([
+    db
+      .prepare(`UPDATE outbound_schedules SET state='cancelled',failure_code=NULL,updated_at=?
+      WHERE operation_id=? AND principal_id=? AND state IN ('scheduled','needs_review')`)
+      .bind(Date.now(), id, principal.id),
+    db
+      .prepare("SELECT state FROM outbound_schedules WHERE operation_id=? AND principal_id=?")
+      .bind(id, principal.id),
+  ]);
+  const state = rows?.results[0]?.state;
+  if (!state) fail("send_not_found");
+  if (state !== "cancelled") fail("too_late_to_cancel");
+  return getSendStatus(ctx, principal, id);
+}
+
+export const scheduleSend = withOutboundErrors(schedule);
+export const listScheduledSends = withOutboundErrors(list);
+export const cancelScheduledSend = withOutboundErrors(cancel);
+
+interface Pending extends ScheduledStatus {
+  principal_id: string;
+  idempotency_key: string;
+  request_hash: string;
+  input_key: string;
+  input_hash: string;
+  reply_hash: string | null;
+}
+
+type Environment = OutboundContext & { MAIL_GRANTS: string };
+type Clock = () => number;
+
+async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, clock: Clock) {
+  const operationId = row.operation_id;
+  const hold = async (code: string) => {
+    const changed = await db
+      .prepare(`UPDATE outbound_schedules SET state='needs_review',failure_code=?,updated_at=?
+      WHERE operation_id=? AND state='scheduled'`)
+      .bind(code, clock(), operationId)
+      .run();
+    return changed.meta.changes ? ("held" as const) : ("skipped" as const);
+  };
+  if (clock() > row.send_at + GRACE) return hold("too_late");
+  const grants = ctx.MAIL_GRANTS;
+  let principal = resolveGrant(grants, row.principal_id);
+  if (!principal) return hold("permission_changed");
+  let input;
+  let message;
+  let reply;
+  try {
+    authorize(principal, row.draft_id !== null);
+    input = await sentInput(ctx, row);
+    message = await scheduledMessage(ctx, principal, input);
+    reply = await scheduledReply(ctx, principal, input);
+    // Check any rotation visible after preflight. An in-flight Worker can still
+    // have its version's original binding, so cancellation is fenced in D1 too.
+    const current = ctx.MAIL_GRANTS;
+    if (current !== grants) {
+      principal = resolveGrant(current, row.principal_id);
+      if (!principal) return hold("permission_changed");
+      authorize(principal, row.draft_id !== null, input.reply_message_id !== undefined);
+      authorizedSender(principal, input.from_address);
+    }
+  } catch (error) {
+    if (!(error instanceof OutboundError)) throw error;
+    if (["forbidden", "sender_forbidden"].includes(error.code)) return hold("permission_changed");
+    return hold(
+      error.code === "reply_context_unavailable" ? "reply_changed" : "content_unavailable",
+    );
+  }
+  if (reply.hash !== row.reply_hash) return hold("reply_changed");
+  const now = clock();
+  if (now > row.send_at + GRACE) return hold("too_late");
+  const receiptKey = `outbound/sent/${operationId}/receipt.json`;
+  const insert = prepareOperation(
+    db,
+    principal.id,
+    input,
+    {
+      operationId,
+      key: row.idempotency_key,
+      hash: row.input_hash,
+      requestHash: row.request_hash,
+      inputKey: row.input_key,
+      receiptKey,
+      now,
+      draft:
+        row.draft_id === null ? undefined : { id: row.draft_id, revision: row.draft_revision! },
+    },
+    {
+      sql: `EXISTS (SELECT 1 FROM outbound_schedules WHERE operation_id=? AND principal_id=?
+      AND state='scheduled' AND send_at BETWEEN ? AND ?) AND (${reply.sql})`,
+      bindings: [operationId, principal.id, now - GRACE, now, ...reply.bindings],
+    },
+  );
+  // One transaction, including the reply and revision fences. An old Worker
+  // never sees a scheduled operation in a resumable prepared state.
+  const results = await db.batch([
+    ...insert,
+    ...claimOperation(db, operationId, principal.id),
+    db
+      .prepare(`UPDATE outbound_schedules SET state='dispatched',updated_at=?
+      WHERE operation_id=? AND state='scheduled' AND EXISTS (
+        SELECT 1 FROM outbound_operations WHERE operation_id=? AND state='submitting')`)
+      .bind(now, operationId, operationId),
+  ]);
+  if (
+    !results[0]?.meta.changes ||
+    !results[insert.length]?.meta.changes ||
+    !results.at(-1)?.meta.changes
+  ) {
+    return hold(row.reply_hash ? "reply_changed" : "draft_changed");
+  }
+  // A slow D1 round trip can itself cross the deadline. Nothing asynchronous
+  // remains between this final time check and the provider call.
+  const claimedAt = clock();
+  if (claimedAt > row.send_at + GRACE) {
+    await rejectExpiredClaim(db, operationId, principal.id, claimedAt);
+    return "held" as const;
+  }
+  await deliverClaimed(ctx, db, principal, operationId, message, row.input_hash, receiptKey);
+  return "submitted" as const;
+}
+
+/** A full page is followed by another while this stage has time. A transient
+ * read failure goes behind other due work. A claimed operation never comes back. */
+export async function dispatchScheduledSends(ctx: Environment, clock: Clock = Date.now) {
+  // The next page must see every claim, hold and deferral from the previous
+  // page, even when D1 serves subsequent reads from a replica.
+  const db = ctx.MAIL_CATALOG.withSession("first-primary");
+  const start = clock();
+  const totals = { submitted: 0, held: 0, skipped: 0, deferred: 0, removed: 0 };
+  // Expire the entire older backlog in one indexed update even after a rollback.
+  const expired = await db
+    .prepare(`UPDATE outbound_schedules SET state='needs_review',failure_code='too_late',updated_at=?
+    WHERE state='scheduled' AND next_attempt_at<=? AND send_at<?`)
+    .bind(start, start, start - GRACE)
+    .run();
+  totals.held = expired.meta.changes;
+  while (clock() - start < MINUTE) {
+    // oxlint-disable-next-line no-await-in-loop -- Re-read the earliest eligible page after its claims.
+    const { results } = await db
+      .prepare(`SELECT * FROM outbound_schedules WHERE state='scheduled' AND next_attempt_at<=?
+      ORDER BY next_attempt_at,send_at,rowid LIMIT ?`)
+      .bind(start, PAGE)
+      .all<Pending>();
+    for (const row of results) {
+      if (clock() - start >= MINUTE) break;
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- One message's attachment bytes in memory at a time.
+        totals[await dispatch(ctx, db, row, clock)] += 1;
+      } catch {
+        // Storage errors can contain mail. Keep only a count. If the batch committed
+        // the state guard excludes this operation from every subsequent attempt.
+        // oxlint-disable-next-line no-await-in-loop -- Move this row behind other due work before continuing.
+        await db
+          .prepare(`UPDATE outbound_schedules SET next_attempt_at=?
+          WHERE operation_id=? AND state='scheduled'`)
+          .bind(clock() + MINUTE, row.operation_id)
+          .run();
+        totals.deferred += 1;
+      }
+    }
+    if (results.length < PAGE) break;
+  }
+  const abandoned = await db
+    .prepare(`SELECT operation_id,input_key FROM outbound_schedules
+    WHERE input_key IS NOT NULL AND state IN ('cancelled','needs_review') ORDER BY updated_at LIMIT ?`)
+    .bind(PAGE)
+    .all<{ operation_id: string; input_key: string }>();
+  if (abandoned.results.length) {
+    await ctx.MAIL_ARCHIVE.delete(abandoned.results.map((row) => row.input_key));
+    await db
+      .prepare(`UPDATE outbound_schedules SET input_key=NULL
+      WHERE operation_id IN (SELECT value FROM json_each(?)) AND state IN ('cancelled','needs_review')`)
+      .bind(JSON.stringify(abandoned.results.map((row) => row.operation_id)))
+      .run();
+    totals.removed = abandoned.results.length;
+  }
+  return totals;
+}

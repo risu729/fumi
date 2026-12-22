@@ -113,7 +113,8 @@ an archive CC/BCC.
 | `create_attachment_upload` | Declare a file and get a single-use PUT target for its bytes ([uploading attachment bytes](#uploading-attachment-bytes)) |
 | `create_draft`, `get_draft`, `list_drafts`, `update_draft` | Owner isolation and revision checks |
 | `send_email`, `send_draft`, `forward_emails` | Explicit content and stable idempotency key; Gmail-style reply quote and forward block |
-| `get_send_status` | Submission state plus per-recipient delivery evidence |
+| `list_scheduled_sends`, `cancel_scheduled_send` | List or cancel the caller's [scheduled sends](#scheduled-sends) |
+| `get_send_status` | Schedule or submission state plus any per-recipient delivery evidence |
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
 | `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
 | `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule`, `rollback_routing_rules`, `update_routing_settings` | `mail:routing` and `mail:routing:write`: change the live rule set as a new rule set with `expected_rule_set_id` ([changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp)) |
@@ -727,6 +728,79 @@ more than 20 IDs. Before then, `References` was the parent's newest 20
 under that rule is also compared with a digest that uses those headers, so it
 still matches its operation.
 
+## Scheduled sends
+
+[ADR 0025](adr/0025-schedule-outbound-mail.md) allows scheduling through
+`send_email` and `send_draft`. Get explicit approval for both the message and
+the intended time. Pass `send_at` as RFC 3339 with seconds, up to three
+fractional digits, and `Z` or an explicit numeric offset. A new schedule must
+be in the future and at most 30 days away. A missing zone, unknown offset
+(`-00:00`), invalid calendar date or out-of-range time fails with
+`invalid_send_at`. Omit `send_at` to submit now. `forward_emails` only sends
+immediately.
+
+For example, after reviewing revision 3, a `send_draft` call could use
+
+```json
+{
+  "draft_id": "draft_synthetic",
+  "expected_revision": 3,
+  "idempotency_key": "synthetic-review-3",
+  "send_at": "2026-12-22T09:00:00Z"
+}
+```
+
+- The response has `state: "scheduled"`, the UTC `send_at` and a
+  `send_` operation ID. The existing five-minute pass can submit it at or
+  after the requested time through 15 minutes late, inclusive. The queue
+  has no fixed count limit. Work runs in due order, reading small pages
+  within a time budget. A transient storage failure moves behind other
+  eligible work.
+- Scheduling uses the same scopes as sending. The principal's explicit
+  approval survives logout, Access token expiry and Access-only revocation.
+  The Worker stores no token. At dispatch it checks the `MAIL_GRANTS`
+  entry for `mail:send`, the allowed sender, `mail:draft` for a draft and
+  `mail:read` for a reply. It rechecks changes visible before claim.
+  Revoking a required permission prevents dispatch once the Worker sees
+  the new grant. A running Worker can retain its version's old secret.
+  To stop a pending send, cancel it before claim. Neither revocation nor
+  cancellation can recall a claimed submission.
+- The reviewed envelope, including reply headers, quotes and attachment
+  hashes, is frozen. Editing a draft automatically cancels its pending send.
+  The same revision cannot be submitted immediately while scheduled or
+  scheduled again under another key. A fresh approved revision can be
+  scheduled with a new key.
+- A scheduled reply requires an observable [conversation](#conversation).
+  This applies both to archived mail and to
+  [follow-ups on your own sent mail](#following-up-on-sent-mail).
+  Missing identity, an incomplete projection, a shortened chain of reply
+  links or a truncated walk prevents
+  scheduling. Fumi checks again before claiming the operation, including
+  new indexed replies and the principal's own submissions. This check can
+  miss messages that have yet to arrive or be indexed. Untrusted headers
+  cannot edit or approve a send.
+- With `mail:send`, `list_scheduled_sends` returns only this principal's
+  `scheduled` and `needs_review` rows. Follow `next_page_token` for more.
+  `cancel_scheduled_send` takes `operation_id` and returns `cancelled`
+  even on a repeated cancellation. `too_late_to_cancel` means a claim
+  already won. Missing and other principals' operations give
+  `send_not_found`. Scheduling, listing and cancellation show no addresses,
+  bodies or attachment names.
+- `get_send_status` accepts the same operation ID throughout. More than 15
+  minutes late, a permission change, changed observed conversation, or
+  unavailable content holds the operation in `needs_review`. See
+  `failure_code` for the reason. A held operation never resumes. Review
+  again and use a new key for a newly approved send. Submission events start
+  at claim. If the claim itself crosses the deadline, a local rejection
+  closes the claim without contacting the provider and the schedule reports
+  `needs_review`. Once submitted, both a retry and `get_send_status` return
+  the normal submission and per-recipient evidence.
+- Repeat the exact input and key to recover status, even after the due time.
+  Equal UTC instants count as the same time. Changing the time, draft
+  revision or authored fields, or switching between scheduled and immediate,
+  gives `idempotency_conflict`. Cancelled keys stay reserved. An `unknown`
+  submission must never be retried with a new key.
+
 ## Sending and recovery
 
 The native `EMAIL` binding is used only after immutable R2 input persistence, D1
@@ -753,9 +827,10 @@ becomes known. Deferred events cannot overwrite terminal recipient outcomes;
 mixed recipient outcomes remain separate. Failed processing retries through the
 Queue after a delay of 30 seconds doubled per attempt, at most 15 minutes, so
 the five retries span about 15 minutes before the message moves to
-`fumi-delivery-events-dlq`, which has no consumer. Scheduled reconciliation
-updates evidence and never sends mail. It runs as its own scheduled stage: its
-failure marks the run failed but does not skip MCP Events delivery in that run.
+`fumi-delivery-events-dlq`, which has no consumer. Provider-event reconciliation
+updates evidence and never sends mail. It runs separately from
+[scheduled sends](#scheduled-sends). A failure in either stage marks the run
+failed without skipping MCP Events delivery in that run.
 `get_send_status` reads the submission and its recipients in one D1 batch, so a
 recipient outcome never appears beside a submission state from before it was
 projected.

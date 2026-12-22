@@ -45,6 +45,7 @@ import {
   OutboundError,
   type OutboundContext,
 } from "./outbound.ts";
+import { scheduleSend, listScheduledSends, cancelScheduledSend } from "./outbound-schedule.ts";
 import { eventRequestSchemas, handleEventRequest, EventProtocolError } from "./mcp-events.ts";
 import type { EventRuntime } from "./event-delivery.ts";
 import { searchMailContent } from "./content-search.ts";
@@ -100,6 +101,8 @@ const scopes: Record<ToolName, readonly string[]> = {
   send_draft: ["mail:draft", "mail:send"],
   forward_emails: ["mail:read", "mail:send"],
   get_send_status: ["mail:send"],
+  list_scheduled_sends: ["mail:send"],
+  cancel_scheduled_send: ["mail:send"],
   // Private administrator configuration: the same operator scope as /api/admin/routing/*.
   list_routing_rules: ["mail:routing"],
   routing_rule_usage: ["mail:routing"],
@@ -143,6 +146,8 @@ const COPIES_NOTE =
   "The same mail can be archived several times (live capture, Gmail copies of forwarding accounts and mailbox exports such as Outlook PST items); originals are never merged. By default each copy group appears once: the live capture, else the earliest Gmail copy, else a mailbox export, with copies counting the group's originals that matched and group_id naming the group. expand_copies:true returns every original. Groups come from untrusted Message-ID, DKIM body hash and header claims.";
 const REPLY_NOTE =
   "For reply_message_id use a mail_ ID or, for a follow-up, your own accepted sent_ ID with an RFC Message-ID. Replies require mail:read and explicit recipients. Use a permitted from_address for new mail, sent_ follow-ups and replies to imported or Gmail-forwarded mail. Other live replies can default to the trusted SMTP envelope recipient, never MIME To. Fumi quotes the parent Gmail-style below your text unless quote is false. Only include_attachments true adds the parent's attachments. An empty or unchanged subject gets Re: unless already prefixed.";
+const SCHEDULE_NOTE =
+  "Only with explicit approval of this message and time, set send_at to an RFC 3339 timestamp with Z or a numeric UTC offset, up to 30 days ahead. The five-minute pass never sends early. Approval survives logout. Over 15 minutes late, changed permissions or observed reply context require new review and a new key. Reuse the same key, input and time for retries. Omit send_at to submit now.";
 const descriptions: Record<ToolName, string> = {
   get_mail_health:
     "Read bounded private catalog observations for capture failures, original presence, MIME/job backlog and historical import progress. sections.forward_failures lists up to 20 newest failed Gmail forwards recorded in receipts (since 2026-12-11 only those whose original was not stored or whose destination is invalid; others are logged only) as mail_ IDs with a fixed reason code, enhanced SMTP status and whether a later copy with the same Message-ID and envelope sender was forwarded (a retry or a copy to another alias). sections.mail_state counts live mail and SMS that are new (and new for over a day) and kept (and kept for over seven days), see set_mail_state. Counts are explicitly limited windows, not a live R2 audit or proof of archive/mailbox completeness. Missing evidence is unknown, never zero. Does not send, repair, mutate or call external providers.",
@@ -175,14 +180,19 @@ const descriptions: Record<ToolName, string> = {
     "Read this principal's saved draft, including current revision and complete payload, for review before sending.",
   list_drafts:
     "List this principal's saved drafts with bounded pagination. Read a selected draft using get_draft.",
-  update_draft: `Patch a saved draft using expected_revision for conflict protection. Omitted fields preserve the current value. A provided payload replaces the whole MIME payload, including attachment references. Arrays may be empty to clear cc/bcc. ${REPLY_NOTE} Returns the newly saved revision.`,
-  send_email: `Submit the explicit message using a required stable idempotency_key. Use only after user authorization to send. ${REPLY_NOTE} Retries must reuse the identical input/key. accepted is provider acceptance, never proof of recipient delivery. Never retry unknown with a new key.`,
+  update_draft: `Patch a saved draft using expected_revision for conflict protection. Omitted fields preserve the current value. A provided payload replaces the whole MIME payload, including attachment references. Arrays may be empty to clear cc/bcc. ${REPLY_NOTE} Editing cancels any pending send of this revision. Returns the newly saved revision.`,
+  send_email: `Submit the explicit message using a required stable idempotency_key. Use only after user authorization to send. ${REPLY_NOTE} Retries must reuse the identical input/key. accepted is provider acceptance, never proof of recipient delivery. Never retry unknown with a new key. ${SCHEDULE_NOTE}`,
   send_draft:
-    "Send the reviewed draft at expected_revision with a stable idempotency_key. Requires both draft and send scopes. A changed revision is rejected. accepted is not delivery proof.",
+    "Send the reviewed draft at expected_revision with a stable idempotency_key. Requires both draft and send scopes. A changed revision is rejected. Editing the draft cancels a scheduled send. accepted is not delivery proof. " +
+    SCHEDULE_NOTE,
   forward_emails:
     'Forward one selected inbound message Gmail-style. Recipients are never inferred. fumi appends a "---------- Forwarded message ---------" block (From, Date, Subject, To, Cc) and the original text below your optional note, turns an empty subject, or the original\'s own, into "Fwd: <original subject>" and attaches the original attachments unless include_attachments is false. message_id must come from read/search. Requires read and send scopes and a stable idempotency_key; user must authorize sending.',
   get_send_status:
-    "Read this principal's submission and per-recipient delivery event evidence. accepted is provider acceptance. unknown preserves uncertainty and does not authorize another send.",
+    "Read the current schedule state or this principal's submission and per-recipient delivery event evidence. accepted is provider acceptance. unknown preserves uncertainty and does not authorize another send.",
+  list_scheduled_sends:
+    "List your scheduled and needs_review operations by ID and time, including draft revision when applicable. No message content. Follow next_page_token for more.",
+  cancel_scheduled_send:
+    "Cancel your scheduled operation by operation_id before it is claimed. Repeating a cancellation is safe. too_late_to_cancel means submission has started. Check get_send_status.",
   list_routing_rules: `Operator only (mail:routing). ${RULE_PUSH_NOTE} An ignore fallback also suppresses all push-only matches (fallback_suppresses_push_only_rules). Show the newest live rule set (ADR 0020), or the one with rule_set_id, with its rules in evaluation order: id, priority, CEL match, outcome (null for a push-only rule), category, urgency, label (the rule's readable name, or null), push (a Web Push request or null), suppresses_push_only_rules, spam (an ignore rule that marks its mail as spam, or null), expires_at (the rule decides only mail received before it, or null) and expired (expires_at has passed: the rule decides no mail received since; it stays listed until retired), added_at and changed_at (null for a rule that existed before the rule sets moved to D1), and its owners, fallback, cutoff, destination id, generation, enabled and activated (whether dispatch runs this set now). The match expressions are private configuration; do not copy them into mail, notes or public places. rule_set.id of the newest set is the expected_rule_set_id of the rule change tools. rule_sets lists the newest 20 rule sets (id, time, principal, operation, rule, rolled_back_to) for rollback_routing_rules; it is empty when none is stored and null when storage could not be read. A status of unavailable means storage could not be read and a later retry may succeed; unreadable means the stored rule set is invalid; not_found means no rule set has that id. Read-only.`,
   routing_rule_usage: `Operator only (mail:routing). Evaluate the newest rule set, or the one with rule_set_id, now on the stored metadata of the live mail (each mail by its own receive time, so a rule with expires_at matches no mail received at or after it) received in the last window_days UTC days (at most ${ROUTING_USAGE_LIMITS.maxWindowDays}), as the router would, and report per rule the match count, first and last matched receipt time and sample mail_ IDs, plus rules with no match, the fallback's count, plugin candidates and mail it could not evaluate (extraction pending, processing failed, invalid metadata, or, for a rule set that names authDomain or dmarc, signals routing has not read: each call reads up to 50 such originals and stores them). A rule never applied to that mail is counted too. Also reports classifier outcomes by category and dispatch states from stored rows. Each source scans at most max_decisions recent rows (at most ${ROUTING_USAGE_LIMITS.maxDecisions}), newest receipt day first; when truncated is true the counts and unmatched_rule_ids cover only the scanned rows; unmatched_covers_window is false then and while any mail waits for its extraction or its signals. SMS is not counted. Read-only.`,
   explain_routing: `Operator only (mail:routing). Explain how one mail_ message was routed from stored evidence: the deciding rule, plugin or classifier outcome and the rule set revision it was decided under, with the dispatch job and offer state (attempts, owner manifest version, the rule that sent a notification) and classification (at most ${ROUTING_USAGE_LIMITS.explainRows} rows each, newest first), and expiring_rules: the rules with expires_at in the rule set it was decided under, each with applied (the mail was received before its expiry), or null without a decision; and expiring_sender_notes: the same for the sender notes of the policy that classified it, while that policy is still the newest (else null). Dispatch stores the deciding rule ID since 2026-12-11; an older decision by a rule is rule_or_default. Returns no mail content. Read-only.`,
@@ -609,11 +619,20 @@ export async function dispatchMailTool(
       );
     }
     case "send_email": {
-      const { idempotency_key, ...mail } = v.parse(toolSchemas.send_email, input);
+      const { idempotency_key, send_at, ...mail } = v.parse(toolSchemas.send_email, input);
+      if (send_at !== undefined)
+        return scheduleSend(env, p, idempotency_key, send_at, {
+          mail,
+          resolve: () => inputWithReply(env, p, mail),
+        });
       return sendMail(env, p, await inputWithReply(env, p, mail), idempotency_key);
     }
     case "send_draft": {
       const a = v.parse(toolSchemas.send_draft, input);
+      if (a.send_at !== undefined)
+        return scheduleSend(env, p, a.idempotency_key, a.send_at, {
+          draft: { id: a.draft_id, revision: a.expected_revision },
+        });
       return sendDraft(env, p, a.draft_id, a.expected_revision, a.idempotency_key);
     }
     case "forward_emails": {
@@ -626,6 +645,19 @@ export async function dispatchMailTool(
         idempotency_key,
       );
     }
+    case "list_scheduled_sends": {
+      const a = v.parse(toolSchemas.list_scheduled_sends, input);
+      return listScheduledSends(env, p, {
+        limit: a.max_results,
+        ...(a.next_page_token ? { cursor: a.next_page_token } : {}),
+      });
+    }
+    case "cancel_scheduled_send":
+      return cancelScheduledSend(
+        env,
+        p,
+        v.parse(toolSchemas.cancel_scheduled_send, input).operation_id,
+      );
     case "get_send_status":
       return getSendStatus(env, p, v.parse(toolSchemas.get_send_status, input).operation_id);
     case "list_routing_rules":
@@ -761,6 +793,7 @@ export function createMailMcpServer(env: McpEnvironment, p: MailPrincipal, base:
       "list_drafts",
       "list_pending_downloads",
       "get_send_status",
+      "list_scheduled_sends",
       "preview_email",
       "list_routing_rules",
       "routing_rule_usage",
@@ -786,6 +819,7 @@ export function createMailMcpServer(env: McpEnvironment, p: MailPrincipal, base:
             readOnly ||
             name === "send_email" ||
             name === "send_draft" ||
+            name === "cancel_scheduled_send" ||
             name === "forward_emails" ||
             name === "set_mail_state",
           openWorldHint: [

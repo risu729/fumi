@@ -68,6 +68,7 @@ the code or evidence shows a better option.
 - [0022: Process live mail in the receipt workflow, not the five-minute pass](adr/0022-process-live-mail-in-the-receipt-workflow.md)
 - [0023: Download linked files at receipt and treat them like attachments](adr/0023-download-linked-files-at-receipt.md)
 - [0024: Verify S/MIME signatures and show who signed the body](adr/0024-verify-smime-signatures.md)
+- [0025: Schedule an approved email or draft revision](adr/0025-schedule-outbound-mail.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR
