@@ -740,6 +740,49 @@ export async function readAttachmentConversion(
   });
 }
 
+/** The headers of every mail file: saved, never shown, sniffed, cached or run. */
+export const DOWNLOAD_HEADERS = {
+  "Content-Disposition": "attachment",
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "default-src 'none'; sandbox",
+} as const;
+
+/** The stored file of a part_N attachment or a fetched link_N download, or null. */
+async function storedFile(env: MailReadEnvironment, row: MailRow, attachmentId: string) {
+  const link = linkIndex(attachmentId);
+  if (link === null) {
+    const entries = JSON.parse(row.attachments_json ?? "[]") as Attachment[];
+    return entries.find((a) => `part_${a.index}` === attachmentId) ?? null;
+  }
+  const download = (await mailDownloads(env, row.raw_key, link))[0];
+  // A fetched row always has its key, size and hash.
+  return download?.state === "fetched"
+    ? {
+        key: download.object_key!,
+        filename: download.filename,
+        mimeType: download.mime_type ?? "application/octet-stream",
+        size: download.size!,
+        sha256: download.sha256!,
+      }
+    : null;
+}
+
+/** Where the bytes of a part_N attachment or a fetched link_N download are stored. */
+export async function readAttachmentFile(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  messageId: string,
+  attachmentId: string,
+) {
+  requireRead(principal);
+  const row = await mailRow(env, messageId);
+  if (!extractionCurrent(row)) throw new MailReadError("extraction_incomplete");
+  const file = await storedFile(env, row, attachmentId);
+  if (!file) throw new MailReadError("attachment_not_found");
+  return file;
+}
+
 export async function readMailResource(
   request: Request,
   env: MailReadEnvironment,
@@ -762,16 +805,8 @@ export async function readMailResource(
         : kind === "text"
           ? row.body_text_key
           : null;
-  if (kind === "attachment") {
-    const link = linkIndex(attachmentId);
-    if (link === null) {
-      const entries = JSON.parse(row.attachments_json ?? "[]") as Attachment[];
-      key = entries.find((a) => `part_${a.index}` === attachmentId)?.key ?? null;
-    } else {
-      const download = (await mailDownloads(env, row.raw_key, link))[0];
-      key = download?.state === "fetched" ? download.object_key : null;
-    }
-  }
+  if (kind === "attachment" && attachmentId)
+    key = (await storedFile(env, row, attachmentId))?.key ?? null;
   if (!key) throw new MailReadError("content_unavailable");
   // HEAD needs only the size, so it never opens the object body.
   const body = request.method === "HEAD" ? null : await env.MAIL_ARCHIVE.get(key);
@@ -779,12 +814,9 @@ export async function readMailResource(
   if (!object) throw new MailReadError("content_unavailable");
   return new Response(body?.body ?? null, {
     headers: {
+      ...DOWNLOAD_HEADERS,
       "Content-Type": kind === "body" ? "application/json" : "application/octet-stream",
-      "Content-Disposition": "attachment",
       "Content-Length": String(object.size),
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
     },
   });
 }

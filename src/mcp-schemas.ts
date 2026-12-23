@@ -89,6 +89,11 @@ const { quote: _quote, ...forwardInputEntries } = mailInputEntries;
 /** A rule set id: the dispatch revision (ADR 0020). */
 const ruleSetId = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const policy = routingPolicyConfigSchema.entries;
+/** An attachment of an archived mail, or a file fumi downloaded from its links. */
+const archivedAttachmentId = v.pipe(
+  v.string(),
+  v.regex(/^(?:part_(?:0|[1-9][0-9]?)|link_(?:[0-9]|[1-5][0-9]|6[0-3]))$/),
+);
 export const toolSchemas = {
   get_mail_health: v.strictObject({}),
   search_mail_semantic: v.strictObject({
@@ -126,6 +131,10 @@ export const toolSchemas = {
     attachment_id: v.optional(identifier),
     filename: v.optional(shortText),
     include_image: v.optional(v.boolean()),
+  }),
+  create_attachment_download: v.strictObject({
+    message_id: identifier,
+    attachment_id: archivedAttachmentId,
   }),
   search_emails: v.strictObject(archiveSearch),
   search_email_ids: v.strictObject(archiveSearch),
@@ -194,10 +203,7 @@ export const toolSchemas = {
   }),
   copy_attachment: v.strictObject({
     message_id: identifier,
-    attachment_id: v.pipe(
-      v.string(),
-      v.regex(/^(?:part_(?:0|[1-9][0-9]?)|link_(?:[0-9]|[1-5][0-9]|6[0-3]))$/),
-    ),
+    attachment_id: archivedAttachmentId,
     sha256: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
   }),
   list_routing_rules: v.strictObject({ rule_set_id: v.optional(ruleSetId) }),
@@ -810,6 +816,20 @@ export const toolOutputSchemas = {
     sha256: v.string(),
     file_uri: v.string(),
     content_truncated: v.literal(false),
+  }),
+  create_attachment_download: v.looseObject({
+    message_id: identifier,
+    attachment_id: identifier,
+    filename: v.nullable(v.string()),
+    mime_type: v.string(),
+    size: v.number(),
+    sha256: v.string(),
+    download: v.looseObject({
+      url: v.string(),
+      method: v.literal("GET"),
+      headers: v.record(v.string(), v.string()),
+      expires_at: v.string(),
+    }),
   }),
   search_emails: searchOutput,
   search_email_ids: v.looseObject({

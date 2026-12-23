@@ -3,8 +3,9 @@
 Status: accepted by the owner at 2026-12-23 20:29 UTC, who chose
 "第2段階だけ作る" ("build only stage 2") over also returning the bytes inside
 the MCP result and over not building it. The choice said that `/api/downloads/`
-answers without a login and that a leaked token can expose that one file. Not
-implemented yet. Amends [ADR 0009](0009-attachment-upload-target.md) and
+answers without a login and that a leaked token can expose that one file.
+Implemented; not yet checked in production. Amends
+[ADR 0009](0009-attachment-upload-target.md) and
 [ADR 0010](0010-sms-from-the-owners-phone.md), which name the only paths without
 Access, by adding a third. The details below that the owner's choice does not
 name are an agent's.
@@ -82,6 +83,11 @@ Date: 2026-12-23
 - The token goes in a header, not in the URL, so that it stays out of URL logs,
   and a program that opens the bare URL, such as a link preview, neither gets
   the file nor uses up the download.
+- Workers Logs record request headers. They redact the upload token
+  ([ADR 0009](0009-attachment-upload-target.md#verification)); whether they
+  redact `x-fumi-download-token` is to be checked in production. A request
+  refused before the token is used, such as a `HEAD`, leaves a live token in its
+  headers for at most 5 minutes.
 - A client that cannot run a command or reach `fumi.takuk.me` gains nothing.
 
 ## Alternatives

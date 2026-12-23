@@ -13,6 +13,7 @@ import {
 } from "./link-selection-compare.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
+import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "./attachment-download.ts";
 import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.ts";
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import { offerStoredSms } from "./sms-owner.ts";
@@ -106,11 +107,15 @@ function executionContext(c: Context<App>): Pick<ExecutionContext, "waitUntil"> 
   }
 }
 
-// The two routes without an Access JWT. Access bypasses these paths (and their
-// subpaths) in risu729/infra; neither answers a CORS preflight.
+// The three routes without an Access JWT. Access bypasses these paths (and their
+// subpaths) in risu729/infra; none answers a CORS preflight.
 // ADR 0009: the single-use upload token is the credential.
 app.all(`${UPLOAD_PATH_PREFIX}${REST}`, sameOrigin, (c) =>
   handleAttachmentUpload(c.req.raw, c.env),
+);
+// ADR 0028: the single-use download token is the credential.
+app.all(`${DOWNLOAD_PATH_PREFIX}${REST}`, sameOrigin, (c) =>
+  handleAttachmentDownload(c.req.raw, c.env),
 );
 // ADR 0010: the HMAC signature from the owner's phone is the credential.
 // A newly stored SMS is offered to owners after the answer, in waitUntil (ADR 0014).
