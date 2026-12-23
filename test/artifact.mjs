@@ -304,7 +304,12 @@ try {
   );
   assert.ok(second);
   await waitForProcessing(second.key);
-  // The index, extraction, preview, sign-in link, routing, identity and logo steps.
+  // The index, extraction, preview, sign-in link, routing, identity and logo steps. All
+  // are sent by the time the Workflow is complete, but the connection reaches this process
+  // on its own, so the last ones can arrive after that was seen.
+  const noticeDeadline = Date.now() + 10_000;
+  // oxlint-disable-next-line no-await-in-loop -- Bounded local runtime polling.
+  while (notices.length < 7 && Date.now() < noticeDeadline) await setTimeout(50);
   assert.ok(notices.length >= 7, `${notices.length} notices`);
   assert.deepEqual(new Set(notices), new Set(["changed"]));
   connection.webSocket.close();
