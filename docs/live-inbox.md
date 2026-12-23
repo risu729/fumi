@@ -46,6 +46,22 @@ decision.
 
 The object stores only that alarm. Pings are answered without waking it.
 
+### Production check
+
+Read on 2026-12-23 from the Worker's own telemetry, for one real mail that
+arrived at about 20:30:10 UTC, after the deployment of
+[PR 639](https://github.com/risu729/fumi/pull/639):
+
+- Fumi sent nine notices between 20:30:10 and 20:30:27. Every call succeeded, and
+  no `not_notified` was logged since the deployment.
+- The owner's Chrome had connected through Access at 20:30:25.8, which caused
+  its one read. The last notice came at 20:30:27.46, and the page asked for its
+  newest page again at 20:30:27.55, about 0.1 seconds later. No timer was due
+  then.
+- Not observed: the row on the screen, which telemetry does not show, and a
+  notice of the arrival itself, as the page was opened a few seconds after it.
+  `test/web-screens.mjs` covers both in Chromium with synthetic mail.
+
 ## Evaluation
 
 Written on 2026-12-23 for
