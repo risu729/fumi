@@ -69,6 +69,7 @@ the code or evidence shows a better option.
 - [0023: Download linked files at receipt and treat them like attachments](adr/0023-download-linked-files-at-receipt.md)
 - [0024: Verify S/MIME signatures and show who signed the body](adr/0024-verify-smime-signatures.md)
 - [0025: Schedule an approved email or draft revision](adr/0025-schedule-outbound-mail.md)
+- [0026: Tell open lists about changes over a WebSocket](adr/0026-notify-open-lists-over-a-websocket.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR
@@ -136,7 +137,7 @@ Evaluations and research snapshots:
 - [Existing Cloudflare mail projects](existing-projects.md)
 - [Web client options](web-client-options.md)
 - [Remote image timings](remote-image-timings.md)
-- [Claude without a stored key](anthropic-federation.md)
+- [Live inbox updates](live-inbox.md)
 - [File transfer in MCP](mcp-file-transfer.md)
 - [Gmail connector tool reference](reference/gmail-tools.md)
 
