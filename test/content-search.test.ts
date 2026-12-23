@@ -803,7 +803,9 @@ describe("bounded content retrieval", () => {
     ).rejects.toMatchObject({ code: "forbidden" });
     expect(
       await dispatchMailTool("search_mail_content", { query: "needle" }, context, reader, base),
-    ).toMatchObject({ matches: [{ message_id: "mail_mcp" }] });
+    ).toMatchObject({
+      matches: [{ message_id: "mail_mcp", web_url: "https://mail.example.invalid/m/mail_mcp" }],
+    });
   });
 });
 

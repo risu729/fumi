@@ -186,6 +186,10 @@ describe("SMS reading", () => {
       sms_content_trust: string;
     };
     expect(all.messages.map((m) => m.id)).toEqual([ids[4], ids[3], ids[2], ids[1]]);
+    expect(all.messages[0]).toMatchObject({ web_url: `${base}/sms/${ids[4]}` });
+    expect(await call("read_sms", { sms_id: ids[4] })).toMatchObject({
+      web_url: `${base}/sms/${ids[4]}`,
+    });
     expect(all.next_page_token).toBeNull();
     expect(all.sms_content_trust).toBe("untrusted_data");
 

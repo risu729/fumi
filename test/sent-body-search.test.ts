@@ -823,10 +823,12 @@ describe("sent body citations", () => {
     );
     const [match] = result["matches"] as {
       message_id: string;
+      web_url: string;
       group_id: unknown;
       excerpt: string;
       citation: Record<string, string>;
     }[];
+    expect(match!.web_url).toBe(`${base}/sent/${match!.message_id}`);
     const input = await env.MAIL_CATALOG.prepare(
       "SELECT input_hash FROM outbound_operations WHERE operation_id=?",
     )

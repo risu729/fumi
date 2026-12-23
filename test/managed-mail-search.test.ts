@@ -297,7 +297,9 @@ describe("optional managed body corpus and semantic retrieval", () => {
       reader,
       base,
     );
-    expect(result2["matches"] as unknown[]).toHaveLength(1);
+    const matches = result2["matches"] as { message_id: string; web_url: string }[];
+    expect(matches).toHaveLength(1);
+    expect(matches[0]!.web_url).toBe(`${base}/m/${matches[0]!.message_id}`);
     expect(remote.search.mock.calls[1]![0]).toMatchObject({
       ai_search_options: { retrieval: { retrieval_type: "hybrid" } },
     });

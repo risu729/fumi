@@ -374,6 +374,31 @@ with `attachment_not_found`, and replies and forwards follow
 whose external ID matches more than one catalog source fails with
 `message_conflict` instead of choosing one.
 
+### Linking to a message's page
+
+Each message in the results of these tools carries `web_url`, its page in the
+[web client](web-client.md):
+
+- `search_emails`, `search_mail_content` and `search_mail_semantic`
+- `read_email`, `batch_read_email` and `read_email_thread`, in every format
+- `search_sms` and `read_sms`
+
+```json
+{ "id": "mail_example", "web_url": "https://fumi.takuk.me/m/mail_example" }
+```
+
+Hand the URL to the owner as it is when they need to open the message
+themselves, for example to follow a signing link in it. The `file_uri` and
+`extraction_file_uri` values are downloads for a client, not pages. The page
+needs the owner's sign-in, so the URL grants nothing by itself.
+
+A `sent_` ID links to `/sent/<id>` and an `sms_` ID to `/sms/<id>`. `web_url` is
+null for a send that was not submitted or was rejected, because the web client
+has no page for it. A send's page opens only for the principal that sent it, so
+the owner cannot open the page of a send made by a service principal.
+`search_email_ids`, `list_pending_downloads` and the entries of `conversation`
+do not carry `web_url`.
+
 ### Reading an attached image
 
 A client behind an MCP relay may be able to call tools but unable to fetch a
