@@ -1354,7 +1354,8 @@ part of the page's own HTML.
   `Content-Security-Policy: default-src 'none'; sandbox`,
   `Cross-Origin-Resource-Policy: same-origin` and
   `Cache-Control: private, max-age=86400`, so opening the mail again on the same
-  device does not ask the sender. Anything else is 502, and the log has
+  device does not ask the sender ([timings](remote-image-timings.md)). Anything
+  else is 502, and the log has
   `web_mail_image_unavailable` with the outcome (`http_404`, `not_an_image`,
   `too_large`…), never the address. Image hosts see Cloudflare's address and the
   `CF-Worker` header Cloudflare adds, which names fumi's zone. Known limit: the
