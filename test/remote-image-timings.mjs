@@ -16,7 +16,9 @@ import { readBuiltWorker, syntheticAccess, syntheticAccessFront } from "./built-
 // Access, a synthetic sender answers every image after SENDER_DELAY_MS, and Chromium opens
 // each mail in a fresh browser context, again in the same tab, and in a new tab. Prints one
 // JSON summary. This is a measurement, not a test: CI does not run it.
-const SENDER_DELAY_MS = 100;
+const SENDER_DELAY_MS = Number(process.env["SENDER_DELAY_MS"] ?? 100);
+/** An opening that never shows its images fails instead of waiting for ever. */
+const OPEN_TIMEOUT_MS = 30_000;
 const ROUNDS = Number(process.env["ROUNDS"] ?? 12);
 const SIZES = [3, 22];
 const IMAGE_HOST = "img.example.com";
@@ -141,30 +143,34 @@ async function open(page, id, count) {
   const before = asked.length;
   const started = performance.now();
   await page.goto(`${access.origin}/m/mail_${id}`, { waitUntil: "commit" });
-  const loaded = await page.evaluate(async (expected) => {
-    const images = await new Promise((resolve) => {
-      const look = () => {
-        const mail = document.querySelector("iframe")?.contentDocument;
-        const found = mail ? [...mail.images] : [];
-        if (found.length === expected) resolve(found);
-        else requestAnimationFrame(look);
+  const loaded = await page.evaluate(
+    async ({ expected, timeout }) => {
+      const images = await new Promise((resolve, reject) => {
+        const look = () => {
+          const mail = document.querySelector("iframe")?.contentDocument;
+          const found = mail ? [...mail.images] : [];
+          if (found.length === expected) resolve(found);
+          else if (performance.now() > timeout) reject(new Error(`found ${found.length} images`));
+          else requestAnimationFrame(look);
+        };
+        look();
+      });
+      await Promise.all(images.map((shown) => shown.decode()));
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (images.some((shown) => shown.naturalWidth !== 120)) throw new Error("image_not_shown");
+      const entries = document
+        .querySelector("iframe")
+        .contentWindow.performance.getEntriesByType("resource")
+        .filter((entry) => entry.name.includes("/image/"));
+      return {
+        cached: entries.filter((entry) => entry.transferSize === 0).length,
+        protocols: [...new Set(entries.map((entry) => entry.nextHopProtocol))],
       };
-      look();
-    });
-    await Promise.all(images.map((shown) => shown.decode()));
-    await new Promise((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
-    if (images.some((shown) => shown.naturalWidth !== 120)) throw new Error("image_not_shown");
-    const entries = document
-      .querySelector("iframe")
-      .contentWindow.performance.getEntriesByType("resource")
-      .filter((entry) => entry.name.includes("/image/"));
-    return {
-      cached: entries.filter((entry) => entry.transferSize === 0).length,
-      protocols: [...new Set(entries.map((entry) => entry.nextHopProtocol))],
-    };
-  }, count);
+    },
+    { expected: count, timeout: OPEN_TIMEOUT_MS },
+  );
   return { ms: performance.now() - started, ...loaded, sender: asked.length - before };
 }
 
@@ -260,5 +266,16 @@ const faster = SIZES.map((count) => {
   return { images: count, storedFaster: stored.filter((one, i) => one.ms < live[i].ms).length };
 });
 console.log(
-  JSON.stringify({ rounds: ROUNDS, chromium: version, protocols, summary, faster }, null, 2),
+  JSON.stringify(
+    {
+      rounds: ROUNDS,
+      senderDelayMs: SENDER_DELAY_MS,
+      chromium: version,
+      protocols,
+      summary,
+      faster,
+    },
+    null,
+    2,
+  ),
 );
