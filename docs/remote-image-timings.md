@@ -30,7 +30,7 @@ frames have passed.
 | 22 | No | 531 / 546 ms | 83 ms | 103 ms | 264 of 264 |
 
 The first opening was faster with stored images in all 12 rounds at both sizes.
-An earlier run on the same machine gave medians within 10 ms of these.
+Two other runs on the same machine gave first openings within 10 ms of these.
 The browser's cache served no image at a first opening and all of them (36 of 36
 and 264 of 264) at every later one, with no sender request.
 

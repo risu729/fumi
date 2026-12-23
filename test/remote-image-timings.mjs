@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { once } from "node:events";
+import { createHash, createPublicKey } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { connect } from "node:tls";
 import { promisify } from "node:util";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { Miniflare } from "miniflare";
@@ -62,13 +60,31 @@ await promisify(execFile)("bun", [
   "--outfile",
   receipt,
 ]);
+// A certificate of its own, whose key Chromium is told to trust. Chromium must not ignore
+// certificate errors instead: it never writes a response from a connection with an error to
+// its HTTP cache, so every later opening would miss.
+const { stdout: pems } = await promisify(execFile)(
+  "openssl",
+  "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=synthetic -days 1 -keyout - -out -".split(
+    " ",
+  ),
+);
+const [httpsKey, httpsCert] = ["PRIVATE KEY", "CERTIFICATE"].map((label) =>
+  pems
+    .slice(pems.indexOf(`-----BEGIN ${label}`), pems.indexOf(`-----END ${label}`))
+    .concat(`-----END ${label}-----\n`),
+);
+const spki = createHash("sha256")
+  .update(createPublicKey(httpsKey).export({ type: "spki", format: "der" }))
+  .digest("base64");
 // Miniflare shares one D1 between Workers by its ID, which the build leaves out.
 config.env["MAIL_CATALOG"].id = "synthetic-catalog";
 const { MAIL_ARCHIVE, MAIL_CATALOG, API_ORIGIN } = config.env;
 const worker = new Miniflare({
   host: "127.0.0.1",
   port,
-  https: true,
+  httpsKey,
+  httpsCert,
   workers: [
     syntheticAccessFront(config, await access.token("synthetic")),
     { config, dev: { outboundService } },
@@ -174,20 +190,13 @@ async function open(page, id, count) {
   return { ms: performance.now() - started, ...loaded, sender: asked.length - before };
 }
 
-// Miniflare's certificate is self-signed. Chromium must trust its key rather than ignore
-// certificate errors: it never writes a response from a connection with an error to its
-// HTTP cache, so every later opening would miss.
-const socket = connect({ host: "127.0.0.1", port, rejectUnauthorized: false });
-await once(socket, "secureConnect");
-const key = socket.getPeerX509Certificate().publicKey.export({ type: "spki", format: "der" });
-socket.destroy();
 const executablePath = process.env["PLAYWRIGHT_CHROMIUM_EXECUTABLE"];
 const browser = await chromium.launch({
   ...(executablePath ? { executablePath } : {}),
   args: [
     "--host-resolver-rules=MAP * 127.0.0.1",
     "--no-proxy-server",
-    `--ignore-certificate-errors-spki-list=${createHash("sha256").update(key).digest("base64")}`,
+    `--ignore-certificate-errors-spki-list=${spki}`,
   ],
 });
 const cases = SIZES.flatMap((count) => [
