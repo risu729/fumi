@@ -314,7 +314,9 @@ A row, as the server function returns it:
   not thrown to the screen: its message would be sent to the browser, and a
   catalog or parsing error can quote what it read.
 - **Refreshing.** Once the rows reach the newest mail, the list reads its newest
-  page again while it is on screen and when the window comes back to the front:
+  page again while it is on screen: when fumi says over a WebSocket that
+  something changed ([live inbox](live-inbox.md)), when the window comes back to
+  the front, and a minute after the last read. Without that connection it reads
   5 s after the end of the last read while the newest row arrived less than a
   minute ago, else a minute after it, and a minute while reads fail. A new
   mail's preview, code and outcome follow it by about 20 s (median 21 s,

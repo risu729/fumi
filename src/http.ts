@@ -17,6 +17,7 @@ import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import { offerStoredSms } from "./sms-owner.ts";
 import type { MailPrincipal } from "./principal.ts";
+import { MAIL_LIVE_PATH, notifyMailLive, openMailLive } from "./mail-live.ts";
 
 type App = { Bindings: Env };
 // Only a route that lists accessJwt can read c.var.principal: without it the route does
@@ -116,7 +117,13 @@ app.all(SMS_INGEST_PATH, sameOrigin, (c) => {
     c.env,
     undefined,
     ctx
-      ? (rawKey, receivedAt) => ctx.waitUntil(offerStoredSms(c.env, rawKey, receivedAt))
+      ? (rawKey, receivedAt) => {
+          ctx.waitUntil(notifyMailLive(c.env));
+          // An owner's answer is the outcome the list shows.
+          ctx.waitUntil(
+            offerStoredSms(c.env, rawKey, receivedAt).then(() => notifyMailLive(c.env)),
+          );
+        }
       : undefined,
   );
 });
@@ -179,6 +186,11 @@ app.all(`/api/mail/${REST}`, sameOrigin, accessJwt, (c) => {
     match[3],
   );
 });
+
+// The open lists' WebSocket (ADR 0026). It imports none of the UI code.
+app.all(MAIL_LIVE_PATH, sameOrigin, accessJwt, (c) =>
+  openMailLive(c.req.raw, c.env, c.var.principal),
+);
 
 // The web client (ADR 0013): its pages, their files and its server functions under
 // /api/web/. The UI code is imported only here, for a request that has passed the origin

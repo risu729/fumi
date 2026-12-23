@@ -30,6 +30,7 @@ import { ensurePstWorkflow } from "./pst-import.ts";
 import { repairMailIdentity } from "./mail-identity.ts";
 import { INGRESS_OWNER_LIMITS, offerPreparedOwner, prepareOwnerOffer } from "./owner-ingress.ts";
 import { classifyForwardError, type ForwardErrorReason } from "./forward-failure.ts";
+import { notifyMailLive } from "./mail-live.ts";
 import {
   isGmailRelay,
   recordRelay,
@@ -37,6 +38,7 @@ import {
   RELAY_LOOKUP_TIMEOUT_MS,
 } from "./gmail-relay.ts";
 
+export { MailLive } from "./mail-live.ts";
 export { MailProcessing } from "./mail-processing.ts";
 export { TakeoutImport } from "./gmail-takeout-workflow.ts";
 export { PstImport } from "./pst-import-workflow.ts";
@@ -168,6 +170,8 @@ async function afterStore(
     console.error(JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }));
   });
   if (owner && prepared?.status === "ready") {
+    // The mail is catalogued, so an open list can show its row.
+    const noticed = notifyMailLive(env);
     const received = Date.parse(receivedAt);
     try {
       const offered = await offerPreparedOwner(env, prepared, {
@@ -190,6 +194,9 @@ async function afterStore(
     } catch {
       console.error(JSON.stringify({ event: "owner_ingress", status: "deferred", ingestId }));
     }
+    await noticed;
+    // The owner's answer is the outcome the list shows.
+    await notifyMailLive(env);
   } else if (owner && prepared === null) {
     console.error(JSON.stringify({ event: "owner_ingress", status: "deferred", ingestId }));
   }

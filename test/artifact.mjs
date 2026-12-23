@@ -25,6 +25,12 @@ assert.deepEqual(config.exports.MailProcessing, {
   concurrency: { limit: 25 },
   defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
 });
+assert.deepEqual(config.exports.MailLive, { type: "durable-object", storage: "sqlite" });
+assert.deepEqual(config.env.MAIL_LIVE, {
+  type: "durable-object",
+  worker: "fumi",
+  exportName: "MailLive",
+});
 function syntheticOwnerWorker(name, entrypoint) {
   return {
     config: {
@@ -278,6 +284,15 @@ try {
     assert.fail("Workflow did not complete before deadline");
   }
   await waitForProcessing(receipt.archive.key);
+  // An open list hears of a new mail from the Workflow's steps (ADR 0026).
+  const lists = await runtime.getDurableObjectNamespace("MAIL_LIVE");
+  const connection = await lists.get(lists.idFromName("lists")).fetch("http://localhost/", {
+    headers: { Upgrade: "websocket", "x-fumi-expires-at": String(Date.now() + 600_000) },
+  });
+  assert.equal(connection.status, 101);
+  const notices = [];
+  connection.webSocket.addEventListener("message", (event) => notices.push(event.data));
+  connection.webSocket.accept();
   const immediate = await runtime.dispatchFetch(
     "http://localhost/cdn-cgi/local/email?from=envelope@example.invalid&to=bcc@example.invalid&format=json",
     { method: "POST", body: raw },
@@ -289,6 +304,9 @@ try {
   );
   assert.ok(second);
   await waitForProcessing(second.key);
+  assert.ok(notices.length > 0);
+  assert.deepEqual(new Set(notices), new Set(["changed"]));
+  connection.webSocket.close();
   const extraction = await catalog
     .prepare("SELECT * FROM mail_extractions WHERE raw_key = ? AND extractor_version = 'mime-v1'")
     .bind(second.key)

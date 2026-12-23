@@ -32,6 +32,8 @@ export default defineConfig({
     // is served only after the Access JWT check in src/http.ts.
     assets: { runWorkerFirst: true },
     exports: {
+      // The open mail lists' WebSockets (ADR 0026). It stores nothing but its alarm.
+      MailLive: exports.durableObject({ storage: "sqlite" }),
       MailProcessing: exports.workflow({
         name: "fumi-mail-processing",
         concurrency: { limit: 25 },
@@ -106,6 +108,7 @@ export default defineConfig({
       // GMAIL_IMPORT_CONFIG/GMAIL_IMPORT_ACCESS_TOKEN remain optional runtime secrets.
       // cf secret declarations mark credentials required; optional Env types live
       // in gmail-import-http.ts so deployment does not require import activation.
+      MAIL_LIVE: bindings.durableObject({ worker: "fumi", exportName: "MailLive" }),
       MAIL_PROCESSING: bindings.workflow({
         name: "fumi-mail-processing",
         worker: "fumi",

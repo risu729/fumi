@@ -522,20 +522,29 @@ describe("SMS ingest", () => {
 
   it("is the only /api/sms path served without Access, and keeps the origin check", async () => {
     const now = Date.now();
-    const httpEnv = { ...env, ...signingKeys, SMS_INGEST_CONFIG: JSON.stringify(config) } as Env;
+    const changed = vi.fn<() => Promise<number>>(async () => 1);
+    const httpEnv = {
+      ...env,
+      ...signingKeys,
+      SMS_INGEST_CONFIG: JSON.stringify(config),
+      MAIL_LIVE: { getByName: () => ({ changed }) } as unknown as Env["MAIL_LIVE"],
+    } as Env;
     const unsigned = await handleHttp(new Request(url, { method: "POST", body: "{}" }), httpEnv);
     expect(unsigned.status).toBe(401);
     expect(unsigned.headers.get("cache-control")).toBe("no-store");
     expect(await json(unsigned)).toEqual({ error: { code: "signature_invalid" } });
-    // The stored SMS is offered to owners after the answer, in the request's waitUntil.
+    expect(changed).not.toHaveBeenCalled();
+    // The stored SMS is offered to owners after the answer, in the request's waitUntil; open
+    // lists are told of the SMS and then of the owner's answer (ADR 0026).
     const waits: Promise<unknown>[] = [];
     const stored = await handleHttp(await signed(webhook(), now), httpEnv, {
       waitUntil: (promise: Promise<unknown>) => void waits.push(promise),
       passThroughOnException: () => undefined,
     } as unknown as Parameters<typeof handleHttp>[2]);
     expect(await json(stored)).toEqual({ status: "stored" });
-    expect(waits).toHaveLength(1);
+    expect(waits).toHaveLength(2);
     await Promise.all(waits);
+    expect(changed).toHaveBeenCalledTimes(2);
 
     for (const path of ["/api/smsX", "/api/sms/ingest/", "/api/sms/other", "/api/sms"]) {
       // oxlint-disable-next-line no-await-in-loop -- Sequential cases.
