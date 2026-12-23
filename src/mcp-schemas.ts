@@ -358,7 +358,7 @@ const mailStateOutput = v.strictObject({
     }),
   ),
 });
-/** The message's page in the web client; null for a send that never reached the provider. */
+/** The message's page in the web client; null for a send that was not submitted or was rejected. */
 const webUrl = v.nullable(v.string());
 const messageOutput = v.looseObject({
   id: identifier,

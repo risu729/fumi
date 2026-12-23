@@ -393,9 +393,11 @@ themselves, for example to follow a signing link in it. The `file_uri` and
 needs the owner's sign-in, so the URL grants nothing by itself.
 
 A `sent_` ID links to `/sent/<id>` and an `sms_` ID to `/sms/<id>`. `web_url` is
-null for a send that never reached the provider, such as a rejected one, because
-the web client has no page for it. `search_email_ids`, `list_pending_downloads`
-and the entries of `conversation` do not carry it.
+null for a send that was not submitted or was rejected, because the web client
+has no page for it. A send's page opens only for the principal that sent it, so
+the owner cannot open the page of a send made by a service principal.
+`search_email_ids`, `list_pending_downloads` and the entries of `conversation`
+do not carry `web_url`.
 
 ### Reading an attached image
 

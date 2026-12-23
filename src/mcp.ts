@@ -143,7 +143,7 @@ const POLICY_CHANGE_NOTE =
 const MAIL_STATE_NOTE =
   'mail_state says whether anything is still owed on it (ADR 0017): {value: "new" (nobody has decided) | "kept" (something is still owed) | "done", at, actor, note, changes: the last 10 changes, newest first (to "new": a decision taken back); for mail also copies: up to 10 other live copies of the same message (copy grouping) with their value, and copies_truncated}, or null for imported and sent mail and for mail received before the owner\'s state start time that nobody marked. Change it with set_mail_state.';
 const WEB_URL_NOTE =
-  "web_url is the message's page in fumi's web client. Give it to the owner as it is when they need to open the message themselves, for example to follow a link in it; it needs their sign-in. null for a send that never reached the provider.";
+  "web_url is the message's page in fumi's web client. Give it to the owner as it is when they need to open the message themselves, for example to follow a link in it; it needs their sign-in, and a sent_ page opens only for the principal that sent it. null for a send that was not submitted or was rejected.";
 const COPIES_NOTE =
   "The same mail can be archived several times (live capture, Gmail copies of forwarding accounts and mailbox exports such as Outlook PST items); originals are never merged. By default each copy group appears once: the live capture, else the earliest Gmail copy, else a mailbox export, with copies counting the group's originals that matched and group_id naming the group. expand_copies:true returns every original. Groups come from untrusted Message-ID, DKIM body hash and header claims.";
 const REPLY_NOTE =
@@ -419,7 +419,7 @@ async function readAny(
 
 /**
  * The web client's page for a message, for the owner to open in a signed-in browser.
- * A send that never reached the provider has no page (`readSent` in src/web-mail.ts).
+ * A send that was not submitted or was rejected has no page (`readSent` in src/web-mail.ts).
  */
 function webUrl(base: string, id: string, state?: unknown): string | null {
   if (id.startsWith("sent_") && state !== undefined && state !== "accepted" && state !== "unknown")
