@@ -90,6 +90,12 @@ depends = ["build", "build:attachment-fixtures"]
 # PLAYWRIGHT_CHROMIUM_EXECUTABLE set to an installed one.
 run = "node test/web-screens.mjs"
 
+[tasks."measure:images"]
+description = "Time the opening of synthetic mail with and without images stored at receipt."
+depends = ["build"]
+# Needs a Chromium, like test:screens, and openssl.
+run = "node test/remote-image-timings.mjs"
+
 [tasks."smime:roots"]
 description = "Regenerate src/smime-roots.ts from Mozilla's root store (CCADB), the roots trusted for S/MIME."
 run = "node tools/smime-roots.mjs"
