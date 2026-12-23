@@ -2,9 +2,9 @@
 
 Status: accepted by the owner at 2026-12-23 19:17 UTC, who chose
 "WebSocketで通知" over a 10-second poll and over no change, knowing that it adds
-fumi's first Durable Object and a notice at every place that writes. Not
-implemented yet. No other ADR is amended or replaced. The design below is an
-agent choice within that decision.
+fumi's first Durable Object and a notice at every place that writes. Implemented
+by `src/mail-live.ts` and `web/live.ts`. No other ADR is amended or replaced.
+The design below is an agent choice within that decision.
 
 Date: 2026-12-23
 

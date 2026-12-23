@@ -25,6 +25,7 @@ import {
 } from "../filters.tsx";
 import { MailList } from "../mail-list.tsx";
 import { getMailList, searchMail } from "../mail.ts";
+import { followChanges, type Live } from "../live.ts";
 import { LoadFailed } from "../load-failed.tsx";
 import { SearchBox } from "../search-box.tsx";
 import {
@@ -38,11 +39,15 @@ import {
 import { Shell } from "../shell.tsx";
 import { clockTime } from "../time.ts";
 
-/** How often the newest page reads the list again while it is on screen. */
+/**
+ * How often the newest page reads the list again while it is on screen. A change also
+ * says so itself over the WebSocket (web/live.ts); this covers a notice that was lost.
+ */
 const REFRESH_MS = 60_000;
 /**
- * How often instead while the newest mail arrived less than `FRESH_MS` ago: its preview,
- * code and outcome follow it by about 20 s (owner, 2026-12-11 16:38 UTC).
+ * How often instead while there is no WebSocket and the newest mail arrived less than
+ * `FRESH_MS` ago: its preview, code and outcome follow it by about 20 s (owner,
+ * 2026-12-11 16:38 UTC).
  */
 const FAST_MS = 5_000;
 const FRESH_MS = 60_000;
@@ -534,9 +539,10 @@ function List({ listKey, loaded }: { listKey: string; loaded: Loaded }) {
     return () => observer.disconnect();
   }, [hasOlder, hasNewer]);
 
-  // Reads the newest page again and merges it into the screen: every 5 s or every
-  // minute (below) while the screen reaches the newest mail and the page is on screen,
-  // when the window comes back to the front, and when the owner pulls the list down at its top. Away from the
+  // Reads the newest page again and merges it into the screen: when fumi says that
+  // something changed and every 5 s or every minute (below) while the screen reaches the
+  // newest mail and the page is on screen, when the window comes back to the front, and
+  // when the owner pulls the list down at its top. Away from the
   // newest mail, a pull reads the next newer rows instead. A read that fails leaves the
   // rows as they are and says so beside the time of the last read.
   const newest = shown !== null && shown.newer === null;
@@ -553,14 +559,20 @@ function List({ listKey, loaded }: { listKey: string; loaded: Loaded }) {
     };
   }, []);
   const updatingRef = useRef(false);
-  const update = async () => {
+  // A change that came while a read ran, which may have read before it.
+  const again = useRef(false);
+  const update = async (changed = false) => {
     if (!latest.current) return;
     if (latest.current.newer !== null) {
       await load("newer");
       return;
     }
-    if (updatingRef.current) return;
+    if (updatingRef.current) {
+      if (changed) again.current = true;
+      return;
+    }
     updatingRef.current = true;
+    again.current = false;
     setUpdating(true);
     try {
       const next = await getMailList({ data: { page: null, query: q, kind } });
@@ -587,18 +599,43 @@ function List({ listKey, loaded }: { listKey: string; loaded: Loaded }) {
       updatingRef.current = false;
       if (live.current) setUpdating(false);
     }
+    if (again.current && live.current) await updateRef.current();
   };
   const updateRef = useRef(update);
   useEffect(() => {
     updateRef.current = update;
   });
+  // The WebSocket is there only while the page is on screen and reaches the newest mail.
+  const following = useRef<Live | null>(null);
+  useEffect(() => {
+    if (!newest) return undefined;
+    const follow = () => {
+      following.current?.stop();
+      following.current =
+        document.visibilityState === "visible"
+          ? followChanges({
+              connect: () => new WebSocket("/api/web/live"),
+              onChange: () => void updateRef.current(true),
+            })
+          : null;
+    };
+    follow();
+    document.addEventListener("visibilitychange", follow);
+    return () => {
+      document.removeEventListener("visibilitychange", follow);
+      following.current?.stop();
+      following.current = null;
+    };
+  }, [newest]);
   // Each read is timed from the end of the one before, by how new the newest row is; a
-  // new newest row times the next read afresh.
+  // new newest row times the next read afresh. The faster turn passes without a read while
+  // the WebSocket is there, and takes over as soon as it is lost.
   const newestAt = shown?.rows[0]?.receivedAt ?? null;
   useEffect(() => {
     if (!newest) return undefined;
     let timer = 0;
     let stopped = false;
+    let lastRead = Date.now();
     const arm = () => {
       // By the server's clock of the last read, not the device's, which can be off.
       const now = latest.current?.now;
@@ -607,10 +644,14 @@ function List({ listKey, loaded }: { listKey: string; loaded: Loaded }) {
         newestAt !== null &&
         now !== undefined &&
         now - Date.parse(newestAt) < FRESH_MS;
-      timer = window.setTimeout(() => void turn(), fresh ? FAST_MS : REFRESH_MS);
+      timer = window.setTimeout(() => void turn(fresh), fresh ? FAST_MS : REFRESH_MS);
     };
-    const turn = async () => {
-      if (document.visibilityState === "visible") await updateRef.current();
+    const turn = async (fast: boolean) => {
+      const told = fast && following.current?.connected() && Date.now() - lastRead < REFRESH_MS;
+      if (document.visibilityState === "visible" && !told) {
+        await updateRef.current();
+        lastRead = Date.now();
+      }
       if (!stopped) arm();
     };
     const visible = () => {

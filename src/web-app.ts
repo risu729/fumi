@@ -39,6 +39,7 @@ import {
 } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { scriptCallRefusal } from "../web/script-call.ts";
+import type { MailLiveEnvironment } from "./mail-live.ts";
 import type { MailReadEnvironment } from "./mail-read.ts";
 import type { WebContext } from "./web-context.ts";
 import { requestTimeZone, webMail } from "./web-mail.ts";
@@ -257,7 +258,7 @@ function withHeaders(response: Response, headers: Record<string, string>): Respo
 
 export async function handleWeb(
   request: Request,
-  env: Pick<Env, "ASSETS"> & MailReadEnvironment & WebPushEnvironment,
+  env: Pick<Env, "ASSETS"> & MailReadEnvironment & MailLiveEnvironment & WebPushEnvironment,
   principal: MailPrincipal,
 ): Promise<Response> {
   const { pathname, host } = new URL(request.url);

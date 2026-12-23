@@ -121,8 +121,19 @@ function owner(answer: () => Promise<"handled" | "not_applicable">) {
  * only the offer at ingress can reach the owner. */
 async function run(bytes: Uint8Array, service: RoutingOfferService) {
   const createBatch = vi.fn().mockResolvedValue({ created: [], errors: [] });
+  // What open lists can show when each notice is sent (ADR 0026).
+  const notices: { catalogued: boolean; answer: string | null }[] = [];
+  const changed = async () => {
+    const row = await env.MAIL_CATALOG.prepare(
+      `SELECT (SELECT COUNT(*) FROM archive_sources) AS sources,
+        (SELECT state FROM routing_dispatch_outbox) AS answer`,
+    ).first<{ sources: number; answer: string | null }>();
+    notices.push({ catalogued: row!.sources === 1, answer: row!.answer });
+    return 1;
+  };
   const bindings = {
     ...env,
+    MAIL_LIVE: { getByName: () => ({ changed }) } as unknown as Env["MAIL_LIVE"],
     ROUTING_DISPATCH_RPC: service as unknown as NonNullable<Env["ROUTING_DISPATCH_RPC"]>,
     MAIL_PROCESSING: { createBatch, get: vi.fn() } as unknown as Env["MAIL_PROCESSING"],
   };
@@ -133,7 +144,7 @@ async function run(bytes: Uint8Array, service: RoutingOfferService) {
   } finally {
     await waitOnExecutionContext(ctx);
   }
-  return { incoming, createBatch };
+  return { incoming, createBatch, notices };
 }
 
 async function storedSource() {
@@ -164,9 +175,13 @@ describe("exclusive owner offer from the email handler (ADR 0012)", () => {
   it("catalogues a matching message, then requests the Workflow and offers it from the original bytes", async () => {
     const log = vi.spyOn(console, "log");
     const target = owner(async () => "handled");
-    const { incoming, createBatch } = await run(mime(), target.service);
+    const { incoming, createBatch, notices } = await run(mime(), target.service);
     expect(incoming.forward).toHaveBeenCalledOnce();
     expect(incoming.setReject).not.toHaveBeenCalled();
+    // Open lists hear of the mail once it is catalogued, and of the owner's answer.
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toMatchObject({ catalogued: true });
+    expect(notices[1]).toEqual({ catalogued: true, answer: "handled" });
     const stored = await storedSource();
     expect(stored).toMatchObject({ notify_events: 1 });
     expect(target.requests).toHaveLength(1);

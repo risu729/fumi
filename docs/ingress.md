@@ -237,20 +237,19 @@ The production deployment in CI runs for every main commit whose checks and
 CodeQL pass, applies pending catalog migrations, and skips a commit that is no
 longer the main head ([ADR 0002](adr/0002-continuous-deployment.md)). The shared
 deploy action, at a tag locked in `actions.lock`, validates that exact build,
-uploads a version, activates it, and verifies the returned deployment and active
-version at 100 percent traffic. It preserves existing secrets and then
-synchronizes the configured Cron, Workflows, queue consumer and `fumi.takuk.me`
-Custom Domain (ADR 0002, amended 2026-11-23). See
+runs `cf deploy --no-provision` with it, and verifies the active version at 100
+percent traffic. That preserves existing secrets, creates declared Durable
+Object classes, and synchronizes the configured Cron, Workflows, queue consumer
+and `fumi.takuk.me` Custom Domain (ADR 0002, amended 2026-11-23 and 2026-12-23).
+See
 [repository conventions](repository-conventions.md) for the comparison with
 other repositories.
 
-`mise run deploy:bootstrap` retains the full `cf deploy --no-provision` path for
-explicit initial setup or maintenance. Routine production publishing uses the
-workflow's versions strategy, its deployment readback and trigger
-synchronization. The configuration declares no Email Routing rules, so
-deployment never changes them. Deploying code does not certify that Email
-Routing, Gmail delivery or archival succeeded; record their acceptance
-separately.
+`mise run deploy:bootstrap` runs the same command by hand for explicit initial
+setup or maintenance, without the workflow's checks and readback. The
+configuration declares no Email Routing rules, so deployment never changes them.
+Deploying code does not certify that Email Routing, Gmail delivery or archival
+succeeded; record their acceptance separately.
 
 ## Checking Email Routing coverage
 

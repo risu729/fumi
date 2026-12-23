@@ -76,7 +76,7 @@ run = "vitest run"
 [tasks."check:output"]
 description = "Validate production Build Output without contacting deployed resources."
 depends = ["build"]
-run = "cf workers versions create --prebuilt --mode production --worker fumi --dry-run"
+run = "cf deploy --prebuilt --mode production --worker fumi --no-provision --dry-run"
 
 [tasks."test:artifact"]
 description = "Run native synthetic Email/Cron events against the built bundle and local R2/D1."

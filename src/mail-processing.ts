@@ -26,6 +26,7 @@ import { IDENTITY_VERSION, indexMailIdentity } from "./mail-identity.ts";
 import { checkMailBimi } from "./bimi.ts";
 import { checkMailSmime } from "./smime-check.ts";
 import type { WorkflowEvent, WorkflowStep, WorkflowStepConfig } from "cloudflare:workers";
+import { notifyMailLive } from "./mail-live.ts";
 import { IMAGE_PREFETCH, planImagePrefetch, prefetchImages } from "./mail-image-prefetch.ts";
 import type { ProcessingParams } from "./processing-jobs.ts";
 
@@ -119,6 +120,16 @@ async function keepsRouting(db: D1DatabaseSession, rawKey: string, instanceId: s
 }
 
 export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
+  /** A step that writes what the mail list shows: open lists are told once it is written,
+   * inside the step, so a replayed Workflow does not tell them again. */
+  private shown<T>(operation: () => Promise<T>): Promise<T> {
+    return redacted(async () => {
+      const result = await operation();
+      await notifyMailLive(this.env);
+      return result;
+    });
+  }
+
   /** Asks again after each wait while an exclusive owner has not answered; the last
    * round pushes anyway. Each round returns only a status. */
   private async pushSteps(step: WorkflowStep, rawKey: string) {
@@ -157,7 +168,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       try {
         // oxlint-disable-next-line no-await-in-loop -- Steps run in order, as for a new mail.
         await step.do(name, config, () =>
-          redacted(async () => (await build()) as Rpc.Serializable<unknown>),
+          this.shown(async () => (await build()) as Rpc.Serializable<unknown>),
         );
       } catch {
         console.error(
@@ -186,7 +197,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       );
       if (!active) return { status: "skipped" };
       const result = await step.do(`index-${params.pipelineVersion}`, retry, () =>
-        redacted(async () => {
+        this.shown(async () => {
           const current = await readProcessingJob(
             this.env.MAIL_CATALOG.withSession("first-primary"),
             params.rawKey,
@@ -211,7 +222,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
           redacted(() => keepsRouting(session, params.rawKey, event.instanceId)),
         );
         const extraction = await step.do("extract-mime-v1", retry, () =>
-          redacted(() =>
+          this.shown(() =>
             extractArchiveMail(
               this.env.MAIL_ARCHIVE,
               this.env.MAIL_CATALOG,
@@ -252,7 +263,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       if (failed && params.pipelineVersion === "mime-v1" && !keepRouting) {
         try {
           await step.do("dispatch-routing-failure-v1", { ...retry, timeout: "3 minutes" }, () =>
-            redacted(async () =>
+            this.shown(async () =>
               // Read here too: a re-extraction can fail before its mark was read.
               (await keepsRouting(session, params.rawKey, event.instanceId))
                 ? { status: "kept" }
@@ -277,7 +288,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // only a status.
     const preview = step
       .do("extract-preview-v1", previewRetry, () =>
-        redacted(() => buildMailPreview(this.env, params.rawKey)),
+        this.shown(() => buildMailPreview(this.env, params.rawKey)),
       )
       .catch(() => {
         console.error(JSON.stringify({ event: "mail_preview", status: "deferred" }));
@@ -286,7 +297,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // Not repaired by Cron: a link is shown for minutes, so a failed step leaves none.
     const signIn = step
       .do("sign-in-link-v1", signInRetry, () =>
-        redacted(() => buildMailSignInLink(this.env, params.rawKey)),
+        this.shown(() => buildMailSignInLink(this.env, params.rawKey)),
       )
       .catch(() => {
         console.error(JSON.stringify({ event: "mail_sign_in_link", status: "deferred" }));
@@ -303,7 +314,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     );
     const routing = step
       .do("dispatch-routing-v1", { ...retry, timeout: "3 minutes" }, () =>
-        redacted(() => dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env))),
+        this.shown(() => dispatchRoutingSource(this.env, params.rawKey, routingRuntime(this.env))),
       )
       .catch(() => {
         console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
@@ -313,7 +324,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // neither reads what the other writes. A failure is repaired by Cron.
     const identity = step
       .do(`index-${IDENTITY_VERSION}`, previewRetry, () =>
-        redacted(() => indexMailIdentity(this.env, params.rawKey)),
+        this.shown(() => indexMailIdentity(this.env, params.rawKey)),
       )
       .catch(() => {
         console.error(JSON.stringify({ event: "mail_identity", status: "deferred" }));
@@ -397,7 +408,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     // its DNS lookups and fetches. A failure is retried by Cron.
     try {
       await step.do("check-bimi-v1", bimiRetry, () =>
-        redacted(async () => {
+        this.shown(async () => {
           await checkMailBimi(this.env, params.rawKey);
         }),
       );
@@ -409,7 +420,9 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     try {
       await step.do("check-smime-v1", smimeRetry, () =>
         redacted(async () => {
-          await checkMailSmime(this.env, params.rawKey);
+          // The signature part of a checked mail is not counted as a file (ADR 0024).
+          if ((await checkMailSmime(this.env, params.rawKey)) !== null)
+            await notifyMailLive(this.env);
         }),
       );
     } catch {

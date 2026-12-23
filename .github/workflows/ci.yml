@@ -44,7 +44,8 @@ jobs:
           mode: dry-run
           worker: fumi
           build-mode: production
-          production-strategy: versions
+          production-strategy: deploy
+          provision: 'false'
   security:
     name: Security
     # The CodeQL gate before a production deployment.
@@ -212,9 +213,10 @@ jobs:
           "${cf[@]}" d1 migrations list "${FUMI_CATALOG_DATABASE_ID}" | jq -e \
             'length == 0' \
             > /dev/null
-      # After the version is live, synchronize the configured Cron, Workflows,
-      # queue consumer and Custom Domain (ADR 0002, amended 2026-11-23). A
-      # failure there leaves the new version live and fails the job.
+      # One full deployment: the version, Durable Object classes, which a
+      # version upload cannot create (ADR 0002, amended 2026-12-23), and then
+      # the configured Cron, Workflows, queue consumer and Custom Domain. A
+      # failure after the version is live leaves it live and fails the job.
       - name: Deploy the checked Worker
         if: ${{ steps.current.outputs.release == 'true' }}
         uses: risu729/wrangler-deploy-action@v4.2.0
@@ -222,8 +224,9 @@ jobs:
           mode: production
           worker: fumi
           build-mode: production
-          production-strategy: versions
+          production-strategy: deploy
           deploy-triggers: 'true'
+          provision: 'false'
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       - name: Record the deployed commit
@@ -235,7 +238,7 @@ jobs:
             printf 'Run: %s/%s/actions/runs/%s\n\n' "${GITHUB_SERVER_URL}" \
               "${GITHUB_REPOSITORY}" \
               "${GITHUB_RUN_ID}"
-            echo 'The shared action verified the uploaded' \
+            echo 'The shared action verified the deployed' \
               'Worker version at 100% traffic and' \
               'synchronized its triggers. Email routes' \
                 'and message delivery require separate' \

@@ -711,6 +711,13 @@ async function visit(size, colorScheme) {
       request.failure()?.errorText === "net::ERR_ABORTED"
     )
       return;
+    // The list reads itself once its WebSocket is connected (docs/live-inbox.md), which can
+    // be just as the test leaves the page; an answer of 400 or more is a problem below.
+    if (
+      new URL(request.url()).pathname.startsWith("/api/web/fn/") &&
+      request.failure()?.errorText === "net::ERR_ABORTED"
+    )
+      return;
     // The browser's own request for the page's icon, ended when the test leaves the
     // page before it is answered.
     if (
@@ -797,7 +804,9 @@ async function visit(size, colorScheme) {
   );
   // The list reads itself again when it is pulled down at its top, by a finger or a
   // wheel; that works only after React has taken over the server's HTML, and the read
-  // calls a server function from the browser.
+  // calls a server function from the browser. A pull does nothing while the list reads,
+  // which it does once its WebSocket is connected, so that read ends first.
+  await page.waitForLoadState("networkidle");
   await page.getByText(/^Updated \d+ s ago$/).waitFor();
   const pullDown = () =>
     page.evaluate(() => {
@@ -977,15 +986,48 @@ async function visit(size, colorScheme) {
   await page.getByText("Arrived while the list was open").waitFor();
   // It comes on top; the row it pushed off the newest page stays below.
   assert.equal(await page.getByRole("listitem").count(), 51, name);
-  await catalog.batch([
-    catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(arrived),
-    catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(arrived),
+  // fumi tells the open list about a change over its WebSocket (docs/live-inbox.md), and
+  // the list reads again at once. The connection is a new one since the window came back;
+  // it and its first read come before the mail, so that only the notice can show it.
+  const lists = await worker.getDurableObjectNamespace("MAIL_LIVE", config.name);
+  const list = lists.get(lists.idFromName("lists"));
+  // oxlint-disable-next-line no-await-in-loop -- Asks until the page is connected.
+  for (let tries = 0; (await list.changed()) === 0; tries += 1) {
+    assert.ok(tries < 50, name);
+    // oxlint-disable-next-line no-await-in-loop -- Waits for the connection.
+    await page.waitForTimeout(100);
+  }
+  await page.waitForTimeout(2_000);
+  const told = await insertMail(`synthetic-told-${name}`, Date.now(), [
+    "Synthetic Sender",
+    "service@example.invalid",
+    "Told while the list was open",
+    "",
   ]);
-  // While the newest row is less than a minute old, the list reads again every 5 s by
-  // itself.
+  assert.equal(await list.changed(), 1, name);
+  await page.getByText("Told while the list was open").waitFor({ timeout: 4_000 });
+  // Without a WebSocket the list reads again every 5 s by itself while the newest row is
+  // less than a minute old.
+  await page.evaluate(() => {
+    window.nativeWebSocket = window.WebSocket;
+    window.WebSocket = function refuse() {
+      throw new Error("No WebSocket here.");
+    };
+  });
+  await Promise.all([called(), shown()]);
+  await catalog.batch(
+    [arrived, told].flatMap((key) => [
+      catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(key),
+      catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(key),
+    ]),
+  );
   await page
     .getByText("Arrived while the list was open")
     .waitFor({ state: "detached", timeout: 12_000 });
+  assert.equal(await page.getByText("Told while the list was open").count(), 0, name);
+  await page.evaluate(() => {
+    window.WebSocket = window.nativeWebSocket;
+  });
   assert.deepEqual(problems, [], name);
   // When that read fails, the rows stay, and the next one works again.
   await page.route("**/api/web/fn/**", (route) => route.abort());
@@ -1070,7 +1112,8 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("link", { name: "Newest mail" }).count(), 0, name);
   assert.deepEqual(problems, [], name);
   // When a pull cannot read the list, the rows stay and the line under the search box
-  // says so; the next pull works again.
+  // says so; the next pull works again. The read of the new connection ends first.
+  await page.waitForLoadState("networkidle");
   await page.getByText(/^Updated \d+ s ago$/).waitFor();
   await page.route("**/api/web/fn/**", (route) => route.abort());
   await Promise.all([page.waitForEvent("requestfailed"), pullDown()]);

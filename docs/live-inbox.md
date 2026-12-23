@@ -1,17 +1,60 @@
 # Live inbox updates
 
-Evaluation of 2026-12-23 for
-[issue 485](https://github.com/risu729/fumi/issues/485): how an open mail list
-could show changes without a reload. Read from the code and the linked
-documentation; nothing was built or measured for it.
+An open [mail list](web-client.md#mail-list) hears of a change over a WebSocket
+and reads its newest page again
+([ADR 0026](adr/0026-notify-open-lists-over-a-websocket.md), owner, 2026-12-23
+19:17 UTC). The [evaluation](#evaluation) below was written before that
+decision.
 
-**Decision:** the owner chose option 3 below, a WebSocket held by one
-hibernating Durable Object with polling as its fallback, at 2026-12-23 19:17
-UTC. [ADR 0026](adr/0026-notify-open-lists-over-a-websocket.md) holds the
-decision and its design; it is not implemented yet. The evaluation had
-recommended option 1, a shorter poll, as the smaller change.
+## How it works
 
-## What happens today
+1. **A page connects.** While it is on screen and reaches the newest mail, the
+   list opens a WebSocket to `/api/web/live` (`web/live.ts`). `src/http.ts`
+   checks the origin and the Access JWT as for every request, and `openMailLive`
+   (`src/mail-live.ts`) also requires the `Origin` header and `mail:read`. It
+   hands the connection to the Durable Object `MailLive`, one object for all
+   pages, with the JWT's expiry.
+2. **Something the list shows is written.** The writer then calls
+   `notifyMailLive`, or `notifyMailLiveLater` where an API answer should not
+   wait for it. The writers are the ones of a mail's receipt with
+   [exclusive owners](adr/0012-offer-exclusive-owners-at-ingress.md), the
+   [processing Workflow's](processing-workflows.md) steps, the state functions
+   of the web client and of MCP, the routing administration, and SMS ingest.
+3. **The object sends `changed`** to every connection: always that one word,
+   with no ID, reason or content.
+4. **The page reads its newest page** as it does for "Update now", under the
+   same checks. It starts at most one read a second for notices, and one that
+   comes during a read leads to another after it.
+
+- **A new writer** of anything the list shows calls `notifyMailLive` after its
+  write; in a Workflow, inside the step. It never throws and gives up after 2
+  seconds, logging `{"event":"mail_live","status":"not_notified"}`. The
+  scheduled repairs send nothing, nor does a `set_mail_state` call that fails
+  after some of its changes.
+- **Without a notice** the list still reads every 60 seconds. While it has no
+  connection, it reads every 5 seconds as long as its newest row is less than a
+  minute old, as before ADR 0026.
+- **Reconnecting.** The page pings every 30 seconds and gives the connection up
+  when no answer comes within 10. It connects again after 1 second, then twice
+  as long after each failure up to a minute, less a random part of up to half.
+  Only an answered ping ends a series of failures.
+  It reads once after each connection, for the notices it missed. A hidden page
+  closes its connection.
+- **When the sign-in ends** the object closes the connection with code 4401, by
+  an alarm set to the earliest expiry. The page tries to connect again and
+  fails; its next read says "Could not update".
+
+The object stores only that alarm. Pings are answered without waking it.
+
+## Evaluation
+
+Written on 2026-12-23 for
+[issue 485](https://github.com/risu729/fumi/issues/485), before anything was
+built: how an open mail list could show changes without a reload. Read from the
+code and the linked documentation; nothing was measured for it. It recommended
+option 1, a shorter poll, as the smaller change; the owner chose option 3.
+
+### The list before
 
 - The [mail list](web-client.md#mail-list) reads its newest page again 60
   seconds after the last read, or 5 seconds after it while the newest row is
@@ -31,7 +74,7 @@ recommended option 1, a shorter poll, as the smaller change.
   classifier's alerts are not pushed.
 - Every other page reads once, when it opens.
 
-## Transports
+### Transports
 
 "Delay" is what the design should give from the write in D1 to the list's own
 read of it, without the time of that read. None was measured.
@@ -43,7 +86,7 @@ read of it, without the time of that read. None was measured.
 | Server-sent events from the Worker | The same | The same counter and a streaming route | Runtime update, network change, D1's 1,000 queries per invocation (about 17 minutes) |
 | WebSocket from a hibernating Durable Object | About 1 s or less | A Durable Object, a call to it from every writer, reconnection in the client | Runtime update, forced code update, network change, idle timeout |
 
-### Durable Object
+#### Durable Object
 
 Worker invocations share no memory, so the invocation that stores a mail cannot
 reach the one that holds a page's connection. Either the holder asks D1 again
@@ -58,7 +101,7 @@ Object. One object is enough for one owner.
 - Fumi deploys on every merge. Hibernated sockets survive a normal deploy; a
   forced code update closes them.
 
-### Cost
+#### Cost
 
 Prices are of
 [Workers](https://developers.cloudflare.com/workers/platform/pricing/) and
@@ -82,7 +125,7 @@ on Workers Paid. Cost does not decide between the options for one owner.
   the whole time it is open. At 128 MB one object in memory all month is about
   324,000 GB-s, of 400,000 included.
 
-### Access and origin
+#### Access and origin
 
 - A same-origin WebSocket or `EventSource` request carries the Access cookie, so
   [`src/http.ts`](../src/http.ts) can check the JWT and the origin before it
@@ -102,7 +145,7 @@ on Workers Paid. Cost does not decide between the options for one owner.
   depending on how the browser treats the redirect. The page finds out from its
   next ordinary read, which already shows "Could not update" and a reload.
 
-### Reconnection and lost connections
+#### Reconnection and lost connections
 
 - `EventSource` reconnects by itself after a network error; a WebSocket needs
   its own reconnection with a growing, randomized wait. Long polling and polling
@@ -120,7 +163,7 @@ on Workers Paid. Cost does not decide between the options for one owner.
   in each tab uses one. HTTP/2 and WebSockets do not have that limit in
   practice.
 
-## What to send
+### What to send
 
 Send only "something changed", and let the page read its newest page as it does
 now.
@@ -140,7 +183,7 @@ sign-in link and logo steps, routing, mail state, SMS and the Cron repairs each
 write something the list shows, and each would have to notify after its write. A
 forgotten one shows its change only at the fallback poll.
 
-## Fallback and manual update
+### Fallback and manual update
 
 Keep both, whatever the transport.
 
@@ -149,7 +192,7 @@ Keep both, whatever the transport.
 - **Pull to update** and "Update now" cost nothing, and they are how the owner
   checks whether the list is current.
 
-## Which views
+### Which views
 
 | View | Worth updating | Why |
 | --- | --- | --- |
@@ -159,7 +202,7 @@ Keep both, whatever the transport.
 | Sent mail | Not live | Delivery results arrive later. Reading again when the window comes back to the front, which it does not do today, would be enough |
 | SMS page | No | Its text never changes; only its outcome can follow |
 
-## Options
+### Options
 
 Codes gain least, because their own processing takes about 21 seconds. For a
 mail that arrives after a quiet minute, a code would show about 34 seconds after

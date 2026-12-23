@@ -38,6 +38,7 @@ import {
   stateStart,
   type SetResult,
 } from "./mail-state.ts";
+import { notifyMailLiveLater, type MailLiveEnvironment } from "./mail-live.ts";
 import { extractVerificationCode } from "./verification-code.ts";
 import { codeExpiresAt, codeView, type CodeView } from "./code-expiry.ts";
 import type {
@@ -457,7 +458,7 @@ async function safeStateStart(env: MailReadEnvironment) {
 
 /** Done, Keep or Back to To do from a page (docs/mail-state.md#the-web-client). */
 async function setState(
-  env: MailReadEnvironment,
+  env: MailReadEnvironment & MailLiveEnvironment,
   principal: MailPrincipal,
   id: string,
   state: "new" | "kept" | "done",
@@ -489,6 +490,7 @@ async function setState(
   if (result.error === "forbidden") return { status: "not_allowed" };
   if (result.error === "before_start") return { status: "invalid" };
   if (result.error !== undefined) return { status: "not_found" };
+  if (result.changed) notifyMailLiveLater(env);
   return { status: "changed", state: result.state };
 }
 
@@ -1081,7 +1083,7 @@ export function requestTimeZone(request: Request): string {
 
 /** The functions the web client's server code gets for this request's principal. */
 export function webMail(
-  env: MailReadEnvironment,
+  env: MailReadEnvironment & MailLiveEnvironment,
   principal: MailPrincipal,
   timeZone: string,
   now: () => number = Date.now,
