@@ -7,6 +7,7 @@
  * Nothing here logs. Errors carry fixed messages, never a prompt, response or key.
  */
 import * as v from "valibot";
+import type { ClaudeFetch } from "./claude-credential.ts";
 
 export const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
@@ -124,7 +125,8 @@ export async function boundedText(
 /**
  * Atomically reserve one call in the shared UTC-day budget (`routing_model_budget`).
  * Returns false once `maxCallsPerDay` calls are reserved for that day. A reserved
- * call is never refunded, because an ambiguous provider request may have been billed.
+ * call stays spent, because an ambiguous provider request may have been billed; the one
+ * exception is `returnModelCall`.
  */
 export async function reserveModelCall(
   db: D1Database | D1DatabaseSession,
@@ -139,9 +141,20 @@ export async function reserveModelCall(
   return !!budget;
 }
 
+/**
+ * Give back a call that never reached Claude, because Cloudflare's credential binding
+ * refused it first: only for its documented refusals.
+ */
+export async function returnModelCall(db: D1Database | D1DatabaseSession, now: number) {
+  await db
+    .prepare("UPDATE routing_model_budget SET calls=calls-1 WHERE utc_day=? AND calls>0")
+    .bind(new Date(now).toISOString().slice(0, 10))
+    .run();
+}
+
 export interface StructuredOutputRequest {
-  fetch?: typeof fetch | undefined;
-  apiKey: string;
+  /** From `claudeFetch`, which adds the credential. */
+  send: ClaudeFetch;
   model: string;
   maxTokens: number;
   system: string;
@@ -157,19 +170,18 @@ export interface StructuredOutputRequest {
  * Send one request without tools to the fixed Anthropic origin, with
  * `redirect: "manual"` and JSON-schema output. Returns the single text block of a
  * complete answer, read by block type after any thinking blocks, or `{ ok: false }` for an HTTP error or redirect (not followed).
- * Throws on a network failure, timeout, oversized body, refusal, partial answer or
+ * Throws `ClaudeRefusedError` when the credential was refused, and otherwise on a network failure, timeout, oversized body, refusal, partial answer or
  * any other response shape.
  */
 export async function requestStructuredOutput(
   request: StructuredOutputRequest,
 ): Promise<{ ok: true; text: string } | { ok: false }> {
-  const response = await (request.fetch ?? fetch)(ANTHROPIC_MESSAGES_URL, {
+  const response = await request.send(ANTHROPIC_MESSAGES_URL, {
     method: "POST",
     redirect: "manual",
     signal: request.signal,
     headers: {
       "Content-Type": "application/json",
-      "x-api-key": request.apiKey,
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({

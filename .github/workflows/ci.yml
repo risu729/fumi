@@ -82,6 +82,7 @@ jobs:
       FUMI_ROUTING_RPC_WORKER: ${{ vars.FUMI_ROUTING_RPC_WORKER }}
       FUMI_ROUTING_RPC_ENTRYPOINT: ${{ vars.FUMI_ROUTING_RPC_ENTRYPOINT }}
       FUMI_ROUTING_RPC_OWNERS: ${{ vars.FUMI_ROUTING_RPC_OWNERS }}
+      FUMI_ANTHROPIC_FEDERATION: ${{ vars.FUMI_ANTHROPIC_FEDERATION }}
     steps:
       - name: Checkout the checked commit
         uses: actions/checkout@v7.0.1

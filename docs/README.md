@@ -70,6 +70,7 @@ the code or evidence shows a better option.
 - [0024: Verify S/MIME signatures and show who signed the body](adr/0024-verify-smime-signatures.md)
 - [0025: Schedule an approved email or draft revision](adr/0025-schedule-outbound-mail.md)
 - [0026: Tell open lists about changes over a WebSocket](adr/0026-notify-open-lists-over-a-websocket.md)
+- [0027: Call Claude without a stored key](adr/0027-call-claude-without-a-stored-key.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR

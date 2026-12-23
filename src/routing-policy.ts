@@ -3,10 +3,17 @@ import {
   abortable,
   BoundedObjectReadError,
   boundedObjectText,
+  returnModelCall,
   requestStructuredOutput,
   reserveModelCall,
   sha256Hex as sha256,
 } from "./model-request.ts";
+import {
+  claudeFetch,
+  ClaudeRefusedError,
+  INTERNAL_ERROR,
+  type ClaudeEnvironment,
+} from "./claude-credential.ts";
 import { htmlToText } from "./html-text.ts";
 import { OWNER_FAILED_CATEGORY, routingInstantSchema, routingReceivedAt } from "./routing.ts";
 import { policyJson, readPolicy } from "./routing-config-store.ts";
@@ -194,13 +201,6 @@ export function matchedSenderNotes(
   );
 }
 
-declare global {
-  namespace Cloudflare {
-    interface Env {
-      ROUTING_ANTHROPIC_API_KEY?: string;
-    }
-  }
-}
 export interface PolicySource {
   rawKey: string;
   rawSha256: string;
@@ -224,10 +224,9 @@ export interface PolicyResolution {
   /** The answer was reason code `spam` (ADR 0021 decision 4): present only when true. */
   spam?: true;
 }
-interface PolicyEnvironment {
+interface PolicyEnvironment extends ClaudeEnvironment {
   MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
-  ROUTING_ANTHROPIC_API_KEY?: string;
 }
 /** Largest text, plain or derived from HTML, sent to the model. */
 const BODY_LIMIT = 24 * 1024;
@@ -325,7 +324,8 @@ export async function resolveRoutingPolicy(
     return (await currentPolicy(env, source, object.etag))
       ? storedResolution(JSON.parse(previous.result_json) as PolicyResolution)
       : held("policy_or_source_changed");
-  if (!env.ROUTING_ANTHROPIC_API_KEY) return held("model_not_configured");
+  const send = claudeFetch(env, runtime.fetch);
+  if (!send) return held("model_not_configured");
   // Only the notes in force when the mail was received (fumi#500): the same mail always
   // reads the same notes, so a cached answer under this policy stays right.
   const notes = activeSenderNotes(
@@ -426,8 +426,7 @@ export async function resolveRoutingPolicy(
     else {
       budgetReserved = true;
       const reply = await requestStructuredOutput({
-        fetch: runtime.fetch,
-        apiKey: env.ROUTING_ANTHROPIC_API_KEY,
+        send,
         model: config.model,
         // Room for adaptive thinking before the short JSON answer.
         maxTokens: 4096,
@@ -531,8 +530,16 @@ export async function resolveRoutingPolicy(
           };
       }
     }
-  } catch {
-    resolution = held("model_invalid_or_unavailable");
+  } catch (error) {
+    if (error instanceof ClaudeRefusedError) {
+      resolution = held(error.code);
+      // Claude was not asked, so neither the day's budget nor the message's three attempts
+      // are spent: once the binding works again, the held mail is classified.
+      if (error.code !== INTERNAL_ERROR) {
+        await returnModelCall(db, now);
+        budgetReserved = false;
+      }
+    } else resolution = held("model_invalid_or_unavailable");
   }
   // A spam answer is flagged whatever it decided: also when urgent (notified), unsure
   // or left (ADR 0021 decisions 4 and 5).

@@ -16,6 +16,12 @@
  */
 import * as v from "valibot";
 import { htmlAnchors, normalizeLinkUrl, type LinkExtraction } from "./link-extraction.ts";
+import {
+  claudeFetch,
+  ClaudeRefusedError,
+  type ClaudeEnvironment,
+  type ClaudeRefusal,
+} from "./claude-credential.ts";
 import { checkLinkUrl, type LinkPolicyRefusal } from "./link-policy.ts";
 import { abortable, BoundedObjectReadError, requestStructuredOutput } from "./model-request.ts";
 import {
@@ -69,10 +75,9 @@ export interface LinkSelectionInput {
   receivedAt?: string | null;
 }
 
-interface LinkSelectionEnvironment {
+interface LinkSelectionEnvironment extends ClaudeEnvironment {
   MAIL_ARCHIVE: R2Bucket;
   MAIL_CATALOG: D1Database;
-  ROUTING_ANTHROPIC_API_KEY?: string;
 }
 
 export type LinkSelectionCode =
@@ -81,6 +86,7 @@ export type LinkSelectionCode =
   | "invalid_config"
   | "config_unavailable"
   | "model_not_configured"
+  | ClaudeRefusal
   | "invalid_input"
   | "no_candidates"
   | "model_http_error"
@@ -247,8 +253,8 @@ export async function selectLinkDownloads(
     }
     if (config.linkSelection?.enabled !== true) return fail("selection_disabled");
   }
-  const apiKey = env.ROUTING_ANTHROPIC_API_KEY;
-  if (!apiKey) return fail("model_not_configured");
+  const send = claudeFetch(env, runtime.fetch);
+  if (!send) return fail("model_not_configured");
   const { candidates } = input.extraction;
   if (candidates.some((candidate, position) => candidate.index !== position))
     return fail("invalid_input");
@@ -291,8 +297,7 @@ export async function selectLinkDownloads(
   let reply: Awaited<ReturnType<typeof requestStructuredOutput>>;
   try {
     reply = await requestStructuredOutput({
-      fetch: runtime.fetch,
-      apiKey,
+      send,
       model: runtime.model ?? LINK_SELECTION_MODEL,
       maxTokens: LINK_SELECTION_LIMITS.maxTokens,
       system,
@@ -301,7 +306,8 @@ export async function selectLinkDownloads(
       signal: controller.signal,
       maxResponseBytes: LINK_SELECTION_LIMITS.responseBytes,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof ClaudeRefusedError) return fail(error.code);
     return fail(controller.signal.aborted ? "model_timeout" : "model_invalid_or_unavailable");
   } finally {
     clearTimeout(timer);

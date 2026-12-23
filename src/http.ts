@@ -17,6 +17,10 @@ import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import { offerStoredSms } from "./sms-owner.ts";
 import type { MailPrincipal } from "./principal.ts";
+import {
+  CLAUDE_CREDENTIAL_CHECK_PATH,
+  handleClaudeCredentialCheck,
+} from "./claude-credential-check.ts";
 import { MAIL_LIVE_PATH, notifyMailLive, notifyMailLiveLater, openMailLive } from "./mail-live.ts";
 
 type App = { Bindings: Env };
@@ -143,6 +147,9 @@ app.all(`/api/admin/routing/${REST}`, sameOrigin, accessJwt, async (c) => {
   if (c.req.method === "POST" && response.ok) notifyMailLiveLater(c.env);
   return response;
 });
+app.all(CLAUDE_CREDENTIAL_CHECK_PATH, sameOrigin, accessJwt, (c) =>
+  handleClaudeCredentialCheck(c.req.raw, c.env, c.var.principal),
+);
 app.all(LINK_SELECTION_COMPARE_PATH, sameOrigin, accessJwt, (c) =>
   handleLinkSelectionCompare(c.req.raw, c.env, c.var.principal),
 );
