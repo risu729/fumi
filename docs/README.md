@@ -136,6 +136,7 @@ Evaluations and research snapshots:
 - [Existing Cloudflare mail projects](existing-projects.md)
 - [Web client options](web-client-options.md)
 - [Remote image timings](remote-image-timings.md)
+- [Claude without a stored key](anthropic-federation.md)
 - [File transfer in MCP](mcp-file-transfer.md)
 - [Gmail connector tool reference](reference/gmail-tools.md)
 
