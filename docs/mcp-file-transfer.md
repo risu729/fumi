@@ -314,6 +314,11 @@ What this shows:
   from its sandbox with `create_attachment_upload` and curl, and `preview_email`
   resolved it
   ([verification](adr/0009-attachment-upload-target.md#verification)).
+- Decision (owner, 2026-12-23 20:29 UTC): the reverse direction gets the same
+  shape. `create_attachment_download` returns a single-use GET target on
+  `/api/downloads/`, which Access bypasses, for a client that cannot open the
+  authenticated `file_uri`
+  ([ADR 0028](adr/0028-attachment-download-target.md)).
 - The draft is not stable. Revisit this page when a reference implementation
   lands, when the WG submits an Extensions Track SEP, or when a client fumi uses
   ships support.

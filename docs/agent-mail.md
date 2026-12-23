@@ -16,17 +16,21 @@ verifies the RS256 assertion signature, issuer, application audience and expiry;
 it never accepts an identity from mail or request arguments. Configure Access
 Managed OAuth separately for clients that need OAuth discovery and login.
 
-Two paths are exceptions, and Access bypasses exactly these:
+Three paths are exceptions, and Access bypasses exactly these:
 
 - `PUT /api/uploads/<attachment_id>`
   ([uploading attachment bytes](#uploading-attachment-bytes),
   [ADR 0009](adr/0009-attachment-upload-target.md)): a single-use token from
   `create_attachment_upload` is its only credential.
+- `GET /api/downloads/<download_id>`
+  ([downloading attachment bytes](#downloading-attachment-bytes),
+  [ADR 0028](adr/0028-attachment-download-target.md)): a single-use token from
+  `create_attachment_download` is its only credential.
 - `POST /api/sms/ingest` ([SMS](sms.md),
   [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): the HMAC signature from
   the owner's phone is its only credential.
 
-The Worker answers these two paths without the Access assertion and nothing
+The Worker answers these three paths without the Access assertion and nothing
 else; every other path still verifies it.
 
 Server secrets:
@@ -107,6 +111,7 @@ an archive CC/BCC.
 | `read_email`, `batch_read_email` | Full, metadata, minimal or raw; per-item batch errors; `authentication` (Cloudflare's DKIM, SPF, DMARC and ARC results at receipt, and the `server` it received the mail from), `envelope_from` (the SMTP envelope sender) and `envelope_to` (the SMTP envelope recipient, `RCPT TO`: the address fumi received it at, which the To header need not name) in full and metadata, see [web client: authentication](web-client.md#authentication); `routing_outcome` (what the routing did: `notified`, `left` (not notified), `ignored`, `owner` (an owner took it), `unknown` (undecided), `pending` or `failed`, who decided, the rule's ID and label, the category or reason; null for imported mail, while the routing has no job for it, and when its record says nothing) in full and metadata, see [web client: outcome](web-client.md#outcome); `read_email` also carries `conversation` in full and metadata, see [conversation](#conversation), and `downloads` (the files fumi downloaded from a live mail's links, see [link downloads](link-downloads.md#implemented-part-d-mcp-and-http-access)) in full |
 | `read_email_thread` | Account-scoped Gmail threads or direct live header links, explicit truncation, copies collapsed unless `expand_copies`; each message as `read_email` full has it (`authentication`, `envelope_from`, `envelope_to`, `routing_outcome`, `downloads`), without `conversation` |
 | `read_attachment` | Parent message plus attachment ID (`part_<n>`, or `link_<n>` for a downloaded file); authenticated download and [opt-in image content](#reading-an-attached-image) |
+| `create_attachment_download` | Get a single-use GET target for the bytes of one attachment or downloaded file ([downloading attachment bytes](#downloading-attachment-bytes)) |
 | `list_pending_downloads` | Links fumi chose to download but could not (`pending_login`, `pending_html`), newest first, with the full URL for a browser |
 | `preview_email` | Validate without sending |
 | `upload_attachment`, `copy_attachment` | Stage new bytes or copy a verified archived part or downloaded file |
@@ -597,6 +602,53 @@ token's SHA-256, never the token. A principal may have 16 unexpired uploads
 (`upload_limit`); `get_profile` reports `pending_uploads` and
 `upload_ttl_seconds`. The five-minute schedule deletes uploads 15 minutes after
 they expired, with any R2 object they left.
+
+## Downloading attachment bytes
+
+Decision by the owner, 2026-12-23
+([ADR 0028](adr/0028-attachment-download-target.md)): a client that can run a
+command saves an attachment out of band, without a sign-in to `fumi.takuk.me`.
+A client that reaches fumi through the Cloudflare MCP Portal has no such
+sign-in, so the `file_uri` of `read_attachment` does not work for it.
+
+1. Call `create_attachment_download` with `message_id` and an `attachment_id`
+   from `read_email`: `part_<n>` for an attachment, or the `link_<n>`
+   `download_id` of a [fetched link](link-downloads.md). It returns `filename`,
+   `mime_type`, `size`, `sha256` and
+   `download: { url, method: "GET", headers: { "X-Fumi-Download-Token": … }, expires_at }`.
+2. Within 5 minutes, GET the bytes:
+   `curl -sS --fail-with-body -o <file> -H "X-Fumi-Download-Token: <token>" <url>`.
+   Choose the file's path yourself, as `filename` is the sender's.
+3. Compare the file's SHA-256 with `sha256`.
+
+The URL and the token together let anyone read that file until the download is
+used or expires. Give them only to the command that downloads it.
+
+The GET handler:
+
+- answers only `GET` on `/api/downloads/dl_<uuid>` without a query string, at
+  the configured `API_ORIGIN` (the workers.dev hostname and a foreign `Origin`
+  header get 403), and sends no CORS headers. `HEAD` is refused too;
+- checks method, path and token format before reading D1, then answers 404
+  `download_not_found` alike for an unknown, expired or used download and for a
+  wrong token. A wrong token does not use up the download;
+- uses up the download by deleting its row before it reads the file. Of two
+  requests at once, one gets the file, and any later answer, an error or a
+  broken transfer included, needs a new `create_attachment_download` call;
+- checks the creating principal's grant again (403 `grant_required` if it no
+  longer has `mail:read`), and that the mail's extraction is current and the
+  file is still the one the tool described (404 `attachment_unavailable`);
+- sends the bytes as `application/octet-stream` with
+  `Content-Disposition: attachment`.
+
+D1 table `attachment_downloads` (migration `0063`) keeps the unused downloads
+with the token's SHA-256, never the token. A principal may have 16 unexpired
+ones (`download_limit`); `get_profile` reports `pending_attachment_downloads`
+and `attachment_download_ttl_seconds`. Each call of the tool deletes the expired
+rows.
+
+Converted files, sent mail, raw originals and body text have no such target;
+their authenticated URLs stay as they are.
 
 ## Following up on sent mail
 

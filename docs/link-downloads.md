@@ -498,8 +498,9 @@ managed (semantic) corpus, which is off, does not include downloads.
   `state`, `outcome` and `expires_at`. A fetched one also has `final_url`,
   `filename`, `mime_type`, `size`, `sha256`, `fetched_at`, `file_uri` and
   `conversion`, as an attachment has.
-- `read_attachment` and `copy_attachment` take a `link_<index>` id for a fetched
-  file, like `part_<index>` for an attachment; a link not fetched is
+- `read_attachment`, `copy_attachment` and, since 2026-12-23,
+  `create_attachment_download` take a `link_<index>` id for a fetched file, like
+  `part_<index>` for an attachment; a link not fetched is
   `attachment_not_found`.
 - `GET /api/mail/<id>/attachments/link_<index>` serves the file, and
   `/api/mail/<id>/conversions/link_<index>/<sha256>` its conversion, with the

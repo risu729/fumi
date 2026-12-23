@@ -7,9 +7,11 @@ bを実装して", "check whether format: byte is still unsupported, and if so
 implement option B"), and chose an Access Bypass for `/api/uploads/` only, with
 a WAF rate limit, at 06:09 UTC. Implemented. Amended by
 [ADR 0010](0010-sms-from-the-owners-phone.md) on 2026-12-10, which adds
-`/api/sms/ingest` as a second path without Access. Amends the 2026-11-18
-decision in [MCP file transfer](../mcp-file-transfer.md#implications-for-fumi)
-not to build an upload endpoint.
+`/api/sms/ingest` as a second path without Access, and by
+[ADR 0028](0028-attachment-download-target.md) on 2026-12-23, which adds
+`/api/downloads/` as a third. Amends the 2026-11-18 decision in
+[MCP file transfer](../mcp-file-transfer.md#implications-for-fumi) not to build
+an upload endpoint.
 
 Date: 2026-12-09
 

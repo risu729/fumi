@@ -39,7 +39,15 @@ const withJwt = [
   "/api/admin/gmail-import/",
   "/api/admin/gmail-import/status",
 ];
-const withoutJwt = ["/api/uploads/", "/api/uploads/token", "/api/uploads/a/b", "/api/sms/ingest"];
+const withoutJwt = [
+  "/api/uploads/",
+  "/api/uploads/token",
+  "/api/uploads/a/b",
+  "/api/downloads/",
+  "/api/downloads/token",
+  "/api/downloads/a/b",
+  "/api/sms/ingest",
+];
 const unknown = [
   "/api",
   "/api/",
@@ -48,6 +56,8 @@ const unknown = [
   "/api/mail",
   "/api/uploads",
   "/api/%75ploads/token",
+  "/api/downloads",
+  "/api/%64ownloads/token",
   "/api/sms",
   "/api/sms/ingest/",
   "/api/sms/ingest/x",
@@ -187,12 +197,21 @@ describe("HTTP routing", () => {
     await expectError([...withJwt, ...web], everyMethod({ as: "stranger" }), 403, "grant_required");
   });
 
-  it("reaches the upload and SMS handlers without a JWT", async () => {
+  it("reaches the upload, download and SMS handlers without a JWT", async () => {
     // Each handler's own 405 names the method it accepts; the Allow header reaches the caller.
     const upload = "/api/uploads/att_00000000-0000-4000-8000-000000000000";
     await expectError([upload], [{}, { method: "HEAD" }], 405, "method_not_allowed", "PUT");
     // A PUT without a body gets the handler's answer, not a 401.
     await expectError([upload], [{ method: "PUT" }], 411, "length_required");
+    const download = "/api/downloads/dl_00000000-0000-4000-8000-000000000000";
+    await expectError(
+      [download],
+      [{ method: "PUT" }, { method: "HEAD" }],
+      405,
+      "method_not_allowed",
+      "GET",
+    );
+    await expectError([download], [{}], 404, "download_not_found");
     await expectError(["/api/sms/ingest"], [{ method: "POST" }], 503, "sms_not_configured");
     await expectError(["/api/sms/ingest"], [{}], 405, "method_not_allowed", "POST");
   });
