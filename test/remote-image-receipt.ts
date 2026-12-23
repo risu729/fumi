@@ -11,10 +11,12 @@ export default {
     const { rawKey, fetch } = await request.json<{ rawKey: string; fetch: boolean }>();
     const { keys } = await planImagePrefetch(env, rawKey);
     let stored = 0;
-    for (let start = 0; fetch && start < keys.length; start += IMAGE_PREFETCH.batch)
-      stored +=
+    if (fetch)
+      for (let start = 0; start < keys.length; start += IMAGE_PREFETCH.batch) {
+        const batch = keys.slice(start, start + IMAGE_PREFETCH.batch);
         // oxlint-disable-next-line no-await-in-loop -- Batch after batch, as the Workflow does.
-        (await prefetchImages(env, rawKey, keys.slice(start, start + IMAGE_PREFETCH.batch))).stored;
+        stored += (await prefetchImages(env, rawKey, batch)).stored;
+      }
     return Response.json({ planned: keys.length, stored });
   },
 };
