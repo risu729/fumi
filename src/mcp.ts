@@ -68,7 +68,7 @@ import {
 } from "./routing-policy-changes.ts";
 import { createAttachmentUpload, UPLOAD_LIMITS } from "./attachment-upload.ts";
 import { readSms, searchSms, SMS_READ_LIMITS, smsProfile } from "./sms-read.ts";
-import { notifyMailLive, type MailLiveEnvironment } from "./mail-live.ts";
+import { notifyMailLiveLater, type MailLiveEnvironment } from "./mail-live.ts";
 import { MAIL_STATE_LIMITS, safeStateOfMail, safeStateOfSms, setMailStates } from "./mail-state.ts";
 
 export interface McpEnvironment
@@ -522,7 +522,7 @@ export async function dispatchMailTool(
     }
     case "set_mail_state": {
       const set = await setMailStates(env, p, v.parse(toolSchemas.set_mail_state, input));
-      if (set.results.some((each) => each.changed)) await notifyMailLive(env);
+      if (set.results.some((each) => each.changed)) notifyMailLiveLater(env);
       return set;
     }
     case "read_email": {

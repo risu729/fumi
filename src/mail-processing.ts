@@ -420,7 +420,9 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     try {
       await step.do("check-smime-v1", smimeRetry, () =>
         redacted(async () => {
-          await checkMailSmime(this.env, params.rawKey);
+          // The signature part of a checked mail is not counted as a file (ADR 0024).
+          if ((await checkMailSmime(this.env, params.rawKey)) !== null)
+            await notifyMailLive(this.env);
         }),
       );
     } catch {

@@ -38,7 +38,7 @@ import {
   stateStart,
   type SetResult,
 } from "./mail-state.ts";
-import { notifyMailLive, type MailLiveEnvironment } from "./mail-live.ts";
+import { notifyMailLiveLater, type MailLiveEnvironment } from "./mail-live.ts";
 import { extractVerificationCode } from "./verification-code.ts";
 import { codeExpiresAt, codeView, type CodeView } from "./code-expiry.ts";
 import type {
@@ -490,7 +490,7 @@ async function setState(
   if (result.error === "forbidden") return { status: "not_allowed" };
   if (result.error === "before_start") return { status: "invalid" };
   if (result.error !== undefined) return { status: "not_found" };
-  if (result.changed) await notifyMailLive(env);
+  if (result.changed) notifyMailLiveLater(env);
   return { status: "changed", state: result.state };
 }
 

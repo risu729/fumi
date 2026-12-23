@@ -99,7 +99,7 @@ describe("following changes", () => {
     expect(live.connected()).toBe(true);
   });
 
-  it("waits twice as long after each failure, up to a minute, and afresh once connected", async () => {
+  it("waits twice as long after each failure, up to a minute, and afresh after an answered ping", async () => {
     const waits = [1, 2, 4, 8, 16, 32, 60, 60];
     for (const seconds of waits) {
       const made = Socket.made.length;
@@ -111,10 +111,18 @@ describe("following changes", () => {
       await pass(1);
       expect(Socket.made).toHaveLength(made + 1);
     }
+    // A connection that is closed at once is one more failure.
     last().is("open");
     last().is("close");
+    await pass(59_999);
+    expect(Socket.made).toHaveLength(waits.length + 1);
+    await pass(1);
+    last().is("open");
+    await pass(30_000);
+    last().hears("pong");
+    last().is("close");
     await pass(1_000);
-    expect(Socket.made).toHaveLength(waits.length + 2);
+    expect(Socket.made).toHaveLength(waits.length + 3);
   });
 
   it("gives up an opening that takes more than 10 seconds, or cannot start", async () => {

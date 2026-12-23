@@ -177,3 +177,30 @@ therefore change or delete every Worker in the account.
   concurrency limit of 1 on `fumi-gmail-takeout` matches the import's
   one-instance-at-a-time design.
 - Email Routing is not touched: the configuration declares no `addresses`.
+
+## Amendment 2026-12-23: one full deployment
+
+Status: agent choice, needed by
+[ADR 0026](0026-notify-open-lists-over-a-websocket.md), whose design the owner
+accepted on 2026-12-23 at 19:17 UTC.
+
+The deploy job uploaded a version, activated it and then synchronized the
+triggers (`production-strategy: versions`). Cloudflare
+[does not accept](https://developers.cloudflare.com/workers/versions-and-deployments/deployment-management/#durable-object-migrations)
+a version upload that creates, deletes, renames or transfers a Durable Object
+class, so fumi's first one could never have been released.
+
+- The job now runs the shared action with `production-strategy: deploy` and
+  `provision: 'false'`: one `cf deploy --no-provision`, which publishes the
+  version, applies the declared Durable Object classes and synchronizes the
+  triggers. The action verifies the same things as before, and the Worker's
+  observability settings as well. The pull request check runs the same command
+  as a dry run.
+- It stays that way instead of only for the first release, so that a later
+  change of a class needs no other procedure. The token should need no new
+  permission: it holds the ones the separate trigger step used.
+- `--no-provision` keeps a deployment from creating a missing database, bucket
+  or queue.
+- **Rollback:** production cannot return to a version from before a change of a
+  Durable Object class. Revert the commit and deploy again; removing a class
+  needs a `deleted` entry in `exports`, which deletes its data.

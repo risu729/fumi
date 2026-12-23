@@ -304,7 +304,8 @@ try {
   );
   assert.ok(second);
   await waitForProcessing(second.key);
-  assert.ok(notices.length > 0);
+  // The index, extraction, preview, sign-in link, routing, identity and logo steps.
+  assert.ok(notices.length >= 7, `${notices.length} notices`);
   assert.deepEqual(new Set(notices), new Set(["changed"]));
   connection.webSocket.close();
   const extraction = await catalog

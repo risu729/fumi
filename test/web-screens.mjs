@@ -987,16 +987,24 @@ async function visit(size, colorScheme) {
   // It comes on top; the row it pushed off the newest page stays below.
   assert.equal(await page.getByRole("listitem").count(), 51, name);
   // fumi tells the open list about a change over its WebSocket (docs/live-inbox.md), and
-  // the list reads again at once. The connection is a new one since the window came back.
+  // the list reads again at once. The connection is a new one since the window came back;
+  // it and its first read come before the mail, so that only the notice can show it.
   const lists = await worker.getDurableObjectNamespace("MAIL_LIVE", config.name);
   const list = lists.get(lists.idFromName("lists"));
+  // oxlint-disable-next-line no-await-in-loop -- Asks until the page is connected.
+  for (let tries = 0; (await list.changed()) === 0; tries += 1) {
+    assert.ok(tries < 50, name);
+    // oxlint-disable-next-line no-await-in-loop -- Waits for the connection.
+    await page.waitForTimeout(100);
+  }
+  await page.waitForTimeout(2_000);
   const told = await insertMail(`synthetic-told-${name}`, Date.now(), [
     "Synthetic Sender",
     "service@example.invalid",
     "Told while the list was open",
     "",
   ]);
-  await list.changed();
+  assert.equal(await list.changed(), 1, name);
   await page.getByText("Told while the list was open").waitFor({ timeout: 4_000 });
   // Without a WebSocket the list reads again every 5 s by itself while the newest row is
   // less than a minute old.

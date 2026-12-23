@@ -146,9 +146,9 @@ database. Provisioning uses separately authorized credentials.
    `FUMI_CATALOG_DATABASE_ID` in GitHub Actions. Set it to the verified UUID so
    the Worker-scoped token does not need a D1 API lookup to resolve a name.
    Local tests and CI dry runs can omit it and use a local database. The CI
-   deployment uses the versions strategy with `deploy-triggers: "true"` (ADR
-   0002, amended 2026-11-23), so it also applies the configured Cron schedule.
-   Verify resource resolution and deployment credentials separately.
+   deployment is a full `cf deploy` (ADR 0002, amended 2026-12-23), so it also
+   applies the configured Cron schedule. Verify resource resolution and
+   deployment credentials separately.
 5. The Cron schedule is active (Cloudflare reports it created on 2026-11-08 at
    03:03 UTC). A change to `triggers` in `cloudflare.config.ts` reaches
    production with the next deployment, so review it like any other production

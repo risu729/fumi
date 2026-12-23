@@ -5,7 +5,7 @@
 export type LiveSocket = Pick<WebSocket, "send" | "close" | "addEventListener">;
 
 export const LIVE = {
-  /** Notices closer together than this lead to one read. */
+  /** The least time between two reads: notices that come sooner share the later one. */
   gatherMs: 1_000,
   pingMs: 30_000,
   /** How long an opening connection or the answer to a ping may take. */
@@ -89,7 +89,6 @@ export function followChanges(options: {
     on("open", () => {
       clearTimeout(answering);
       connected = true;
-      failures = 0;
       ping();
       change();
     });
@@ -97,6 +96,9 @@ export function followChanges(options: {
       if ((event as MessageEvent).data === "changed") change();
       else if ((event as MessageEvent).data === "pong") {
         clearTimeout(answering);
+        // Only a connection that lasts counts, or one closed at once would be opened again
+        // every second.
+        failures = 0;
         ping();
       }
     });

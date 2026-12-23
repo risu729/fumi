@@ -1,5 +1,10 @@
 import { env } from "cloudflare:workers";
-import { applyD1Migrations, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import {
+  applyD1Migrations,
+  evictDurableObject,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleHttp } from "../src/http.ts";
@@ -135,6 +140,21 @@ describe("the open lists' WebSocket", () => {
     await vi.waitFor(() =>
       expect(pages.map(({ heard }) => heard)).toEqual([["changed"], ["changed"]]),
     );
+  });
+
+  it("keeps a connection while the object is out of memory", async () => {
+    const { socket, heard } = await page();
+    await evictDurableObject(object());
+    socket.send("ping");
+    await vi.waitFor(() => expect(heard).toEqual(["pong"]));
+    await notifyMailLive(env);
+    await vi.waitFor(() => expect(heard).toEqual(["pong", "changed"]));
+  });
+
+  it("finishes the close that a page starts", async () => {
+    const { socket, closed } = await page();
+    socket.close(1000);
+    await vi.waitFor(() => expect(closed).toHaveLength(1));
   });
 
   it("answers a ping, and closes a connection that sends anything else", async () => {

@@ -1,7 +1,7 @@
 // Tells open mail lists that something they show changed (ADR 0026, docs/live-inbox.md).
 // One Durable Object holds the WebSockets of the open lists. It sends a fixed notice with
 // no mail content, and each page then reads its newest page itself, under its own checks.
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, waitUntil } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { HttpError } from "./auth.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
@@ -69,6 +69,11 @@ export class MailLive extends DurableObject<Env> {
     socket.close(1008, "unexpected_message");
   }
 
+  // Finishes the closing handshake; the runtime then forgets the connection.
+  override webSocketClose(socket: WebSocket): void {
+    socket.close();
+  }
+
   /** The connections whose sign-in still holds; the others are closed. */
   private open(): WebSocket[] {
     const now = Date.now();
@@ -132,4 +137,9 @@ export async function notifyMailLive(env: MailLiveEnvironment): Promise<void> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** `notifyMailLive` after an API answer, which does not wait for it. */
+export function notifyMailLiveLater(env: MailLiveEnvironment): void {
+  waitUntil(notifyMailLive(env));
 }

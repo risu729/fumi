@@ -17,7 +17,7 @@ import { handleAttachmentUpload, UPLOAD_PATH_PREFIX } from "./attachment-upload.
 import { handleSmsIngest, SMS_INGEST_PATH } from "./sms-ingest.ts";
 import { offerStoredSms } from "./sms-owner.ts";
 import type { MailPrincipal } from "./principal.ts";
-import { MAIL_LIVE_PATH, notifyMailLive, openMailLive } from "./mail-live.ts";
+import { MAIL_LIVE_PATH, notifyMailLive, notifyMailLiveLater, openMailLive } from "./mail-live.ts";
 
 type App = { Bindings: Env };
 // Only a route that lists accessJwt can read c.var.principal: without it the route does
@@ -137,9 +137,12 @@ app.all(`/api/admin/archive/reextract/${REST}`, sameOrigin, accessJwt, (c) =>
 app.all("/api/admin/archive/repair", sameOrigin, accessJwt, (c) =>
   handleArchiveRepair(c.req.raw, c.env, c.var.principal),
 );
-app.all(`/api/admin/routing/${REST}`, sameOrigin, accessJwt, (c) =>
-  handleRoutingAdmin(c.req.raw, c.env, c.var.principal),
-);
+app.all(`/api/admin/routing/${REST}`, sameOrigin, accessJwt, async (c) => {
+  const response = await handleRoutingAdmin(c.req.raw, c.env, c.var.principal);
+  // A retry, reconciliation or receipt can change the outcome the list shows.
+  if (c.req.method === "POST" && response.ok) notifyMailLiveLater(c.env);
+  return response;
+});
 app.all(LINK_SELECTION_COMPARE_PATH, sameOrigin, accessJwt, (c) =>
   handleLinkSelectionCompare(c.req.raw, c.env, c.var.principal),
 );

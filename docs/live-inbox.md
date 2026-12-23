@@ -15,26 +15,29 @@ decision.
    hands the connection to the Durable Object `MailLive`, one object for all
    pages, with the JWT's expiry.
 2. **Something the list shows is written.** The writer then calls
-   `notifyMailLive`. The writers are the ones of a mail's receipt with
+   `notifyMailLive`, or `notifyMailLiveLater` where an API answer should not
+   wait for it. The writers are the ones of a mail's receipt with
    [exclusive owners](adr/0012-offer-exclusive-owners-at-ingress.md), the
    [processing Workflow's](processing-workflows.md) steps, the state functions
-   of the web client and of MCP, and SMS ingest.
+   of the web client and of MCP, the routing administration, and SMS ingest.
 3. **The object sends `changed`** to every connection: always that one word,
    with no ID, reason or content.
 4. **The page reads its newest page** as it does for "Update now", under the
-   same checks. Notices less than a second apart lead to one read, and one that
+   same checks. It starts at most one read a second for notices, and one that
    comes during a read leads to another after it.
 
 - **A new writer** of anything the list shows calls `notifyMailLive` after its
   write; in a Workflow, inside the step. It never throws and gives up after 2
   seconds, logging `{"event":"mail_live","status":"not_notified"}`. The
-  scheduled repairs send nothing.
+  scheduled repairs send nothing, nor does a `set_mail_state` call that fails
+  after some of its changes.
 - **Without a notice** the list still reads every 60 seconds. While it has no
   connection, it reads every 5 seconds as long as its newest row is less than a
   minute old, as before ADR 0026.
 - **Reconnecting.** The page pings every 30 seconds and gives the connection up
   when no answer comes within 10. It connects again after 1 second, then twice
   as long after each failure up to a minute, less a random part of up to half.
+  Only an answered ping ends a series of failures.
   It reads once after each connection, for the notices it missed. A hidden page
   closes its connection.
 - **When the sign-in ends** the object closes the connection with code 4401, by
