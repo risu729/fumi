@@ -4,7 +4,7 @@ Status: accepted by the owner at 2026-12-23 20:29 UTC, who chose
 "第2段階だけ作る" ("build only stage 2") over also returning the bytes inside
 the MCP result and over not building it. The choice said that `/api/downloads/`
 answers without a login and that a leaked token can expose that one file.
-Implemented; not yet checked in production. Amends
+Implemented and [checked in production](#verification). Amends
 [ADR 0009](0009-attachment-upload-target.md) and
 [ADR 0010](0010-sms-from-the-owners-phone.md), which name the only paths without
 Access, by adding a third. The details below that the owner's choice does not
@@ -83,9 +83,8 @@ Date: 2026-12-23
 - The token goes in a header, not in the URL, so that it stays out of URL logs,
   and a program that opens the bare URL, such as a link preview, neither gets
   the file nor uses up the download.
-- Workers Logs record request headers. They redact the upload token
-  ([ADR 0009](0009-attachment-upload-target.md#verification)); whether they
-  redact `x-fumi-download-token` is to be checked in production. A request
+- Workers Logs record request headers with heuristic redaction, which hides
+  `x-fumi-download-token` (checked in production). A request
   refused before the token is used, such as a `HEAD`, leaves a live token in its
   headers for at most 5 minutes.
 - A client that cannot run a command or reach `fumi.takuk.me` gains nothing.
@@ -105,3 +104,29 @@ Date: 2026-12-23
   Portal.
 - **An R2 presigned GET:** rejected for the reasons ADR 0009 gives for the
   presigned PUT.
+
+## Verification
+
+Production, 2026-12-23, after infra
+[#637](https://github.com/risu729/infra/pull/637) (Access Bypass app and rate
+limit) was applied and
+[#644](https://github.com/risu729/fumi/pull/644) was deployed with migration
+`0063`. The file was a synthetic PDF of 1,352,711 bytes, sent by fumi to one of
+the owner's own addresses:
+
+- A Claude Code cloud session called `create_attachment_download` through the
+  Portal and used curl in its container, without an Access login. A wrong token
+  got 404 `download_not_found`. The right one then got 200 with the size and
+  SHA-256 the tool had returned, and the same request again got 404. The table
+  was empty afterwards.
+- Without Access credentials: `/api/downloads/x` and an unknown
+  `dl_<uuid>` get the Worker's 404 and a `POST` its 405, while
+  `/api/downloads`, `/api/downloadsx` and `/mcp` still get Access 401.
+- Workers Logs show `x-fumi-download-token` as `REDACTED` on all three GETs.
+- The rate limiting rule reads back with `/api/downloads/` in its expression.
+  It was not tripped on purpose.
+- Clients saw the new tool only after the Portal's own sync, 36 minutes after
+  the deploy. A session that was already open kept its old tool list.
+
+Not checked: other clients, such as a claude.ai chat, ChatGPT, Codex and Muse.
+Each needs a way to run a command that can reach `fumi.takuk.me`.
