@@ -255,12 +255,14 @@ describe("Claude calls through a federated credential binding (offline prototype
   it("keeps the deadlines when the binding obeys the request's signal", async () => {
     await configure();
     const source = await original();
+    let requested = Promise.withResolvers<void>();
     const never = fakeBinding(
       (request) =>
         new Promise((_, reject) => {
           const abort = () => reject(new Error("aborted"));
           if (request.signal.aborted) abort();
           else request.signal.addEventListener("abort", abort, { once: true });
+          requested.resolve();
         }),
     );
     // The classifier's 20 s deadline, already passed.
@@ -272,8 +274,11 @@ describe("Claude calls through a federated credential binding (offline prototype
     expect(deadline).toHaveBeenCalledWith(20_000);
 
     vi.useFakeTimers();
+    requested = Promise.withResolvers<void>();
     const pending = selectLinks(never.fetch);
-    await vi.waitFor(() => expect(never.sent).toHaveLength(1));
+    // The policy lookup comes first and the fake clock cannot drive it, so wait
+    // for this request itself: the deadline's timer exists only by then.
+    await requested.promise;
     await vi.advanceTimersByTimeAsync(LINK_SELECTION_LIMITS.timeoutMs + 1);
     expect(await pending).toEqual({ ok: false, code: "model_timeout" });
   });
