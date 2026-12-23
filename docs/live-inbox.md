@@ -46,6 +46,19 @@ decision.
 
 The object stores only that alarm. Pings are answered without waking it.
 
+### Production check
+
+Checked on 2026-12-23 with real mail, after the deployment of
+[PR 639](https://github.com/risu729/fumi/pull/639):
+
+- A browser connected through Access received each notice fumi sent, the first
+  about 0.4 seconds after the mail's processing job was created (the browser's
+  clock against the server's).
+- A list that was on screen asked for its newest page again about 0.1 seconds
+  after a notice, when none of its timers was due (from the Worker's telemetry).
+- Not observed: the new row appearing on the screen. `test/web-screens.mjs`
+  covers it in Chromium with synthetic mail.
+
 ## Evaluation
 
 Written on 2026-12-23 for
