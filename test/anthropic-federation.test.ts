@@ -19,6 +19,8 @@ const CODES = [
   "anthropic_config_invalid",
   "anthropic_scope_not_allowed",
   "anthropic_unavailable",
+  "authorization_error",
+  "Internal error (reference: synthetic)",
 ];
 const modelEnv = { ...env, ROUTING_ANTHROPIC_API_KEY: PLACEHOLDER };
 
@@ -26,11 +28,14 @@ const modelEnv = { ...env, ROUTING_ANTHROPIC_API_KEY: PLACEHOLDER };
  * What Cloudflare documents of the binding (read 2026-12-23): it takes HTTPS requests to
  * api.anthropic.com only, removes the caller's credential headers and adds its own bearer
  * token. A refusal is thrown as an Error whose message starts with a code; an answer of
- * the API, an error too, is a Response. `answer` stands in for the API.
+ * the API, an error too, is a Response. `answer` stands in for the API. Like a workerd
+ * binding, it is callable only as its own method, so callers wrap it in a function.
  */
 function fakeBinding(answer: (request: Request) => Response | Promise<Response>) {
   const sent: { url: string; headers: Headers; body: string }[] = [];
-  const binding = vi.fn<typeof fetch>(async (input, init) => {
+  const send = vi.fn<typeof fetch>(async (input, init) => {
+    // An adoption must keep this: the binding is not known to refuse redirects as a 3xx.
+    expect(init?.redirect).toBe("manual");
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (url.origin !== "https://api.anthropic.com" || url.username || url.password)
@@ -46,7 +51,14 @@ function fakeBinding(answer: (request: Request) => Response | Promise<Response>)
       new Request(request.url, { method: "POST", headers, body, signal: request.signal }),
     );
   });
-  return { fetch: binding, sent };
+  const binding = {
+    async fetch(this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      if (this !== binding) throw new TypeError("Illegal invocation");
+      return send(input, init);
+    },
+  };
+  const wrapped: typeof fetch = (input, init) => binding.fetch(input, init);
+  return { binding, fetch: wrapped, calls: send, sent };
 }
 
 const reply = (value: unknown) =>
@@ -158,15 +170,29 @@ describe("Claude calls through a federated credential binding (offline prototype
     expect(sent!.headers.has("x-api-key")).toBe(false);
   });
 
-  it("selects links with the same choice and no key", async () => {
+  it("selects links with the same request as with a key, but for the credential", async () => {
     await configure();
-    const binding = fakeBinding(() => reply({ indexes: [0], expiresAt: null }));
-    expect(await selectLinks(binding.fetch)).toMatchObject({
-      ok: true,
-      selected: [{ index: 0, url: LINK }],
-    });
+    const choice = () => reply({ indexes: [0], expiresAt: null });
+    const binding = fakeBinding(choice);
+    const federated = await selectLinks(binding.fetch);
+    expect(federated).toMatchObject({ ok: true, selected: [{ index: 0, url: LINK }] });
+    const direct = vi.fn<typeof fetch>(async () => choice());
+    expect(await selectLinks(direct)).toEqual(federated);
     expect(binding.sent).toHaveLength(1);
+    expect(binding.sent[0]!.body).toBe(direct.mock.calls[0]![1]!.body);
+    expect(binding.sent[0]!.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
     expect(binding.sent[0]!.headers.has("x-api-key")).toBe(false);
+  });
+
+  it("needs the binding wrapped: its bare `fetch` fails like an outage", async () => {
+    await configure();
+    const { binding, calls: asked } = fakeBinding(() => reply(decision));
+    const bare = binding.fetch as typeof fetch;
+    expect(await classify(await original(), bare)).toMatchObject({
+      evidenceCode: "model_invalid_or_unavailable",
+    });
+    expect(await selectLinks(bare)).toEqual({ ok: false, code: "model_invalid_or_unavailable" });
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it.each(CODES)("holds after one call when the binding refuses with %s", async (code) => {
@@ -186,18 +212,28 @@ describe("Claude calls through a federated credential binding (offline prototype
     const row = await env.MAIL_CATALOG.prepare("SELECT * FROM sms_routing_classifications").first();
     expect(row).toMatchObject({ state: "held", failure_code: "model_invalid_or_unavailable" });
     expect(JSON.stringify(row)).not.toContain(code);
-    // Within the wait after a failure, the same original asks nothing.
+    // Within the wait after a failure, the same original asks nothing, and after three
+    // attempts it never does again under this policy, even once the binding works.
     expect(await classify(source, forRouting.fetch)).toMatchObject({
       evidenceCode: "model_attempt_held",
     });
-    expect(forRouting.fetch).toHaveBeenCalledTimes(1);
+    expect(forRouting.calls).toHaveBeenCalledTimes(1);
+    const later = (attempt: number) =>
+      resolveRoutingPolicy(modelEnv, source, {
+        fetch: attempt < 3 ? forRouting.fetch : fakeBinding(() => reply(decision)).fetch,
+        now: () => now + attempt * 900_001,
+      });
+    expect(await later(1)).toMatchObject({ evidenceCode: "model_invalid_or_unavailable" });
+    expect(await later(2)).toMatchObject({ evidenceCode: "model_invalid_or_unavailable" });
+    expect(await later(3)).toMatchObject({ evidenceCode: "model_attempt_held" });
+    expect(forRouting.calls).toHaveBeenCalledTimes(3);
 
     const forLinks = refused();
     expect(await selectLinks(forLinks.fetch)).toEqual({
       ok: false,
       code: "model_invalid_or_unavailable",
     });
-    expect(forLinks.fetch).toHaveBeenCalledTimes(1);
+    expect(forLinks.calls).toHaveBeenCalledTimes(1);
   });
 
   it.each([302, 400, 401, 429, 529])("holds when Claude answers %i", async (status) => {
@@ -213,7 +249,7 @@ describe("Claude calls through a federated credential binding (offline prototype
       evidenceCode: "model_http_error",
     });
     expect(await selectLinks(binding.fetch)).toEqual({ ok: false, code: "model_http_error" });
-    expect(binding.fetch).toHaveBeenCalledTimes(2);
+    expect(binding.calls).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the deadlines when the binding obeys the request's signal", async () => {
@@ -265,6 +301,6 @@ describe("Claude calls through a federated credential binding (offline prototype
       ok: false,
       code: "model_not_configured",
     });
-    expect(binding.fetch).toHaveBeenCalledTimes(1);
+    expect(binding.calls).toHaveBeenCalledTimes(1);
   });
 });
