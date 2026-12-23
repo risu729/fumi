@@ -653,6 +653,82 @@ describe("official MCP HTTP transport", () => {
       await client.close();
     }
   });
+  it("links received and sent mail to their pages in the web client", async () => {
+    const ctx = { ...context(), API_ORIGIN: "https://web.example.invalid" };
+    const id = "synthetic-web-url";
+    const message_id = `mail_${id}`;
+    const web_url = `https://web.example.invalid/m/${message_id}`;
+    await env.MAIL_CATALOG.prepare(
+      `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES ('email_routing','ingress-v1',?,?,?,'2026-11-11T00:00:00.000Z','present','missing',?,0,0)`,
+    )
+      .bind(id, `ingest/${id}/raw.eml`, `ingest/${id}/receipt.json`, "a".repeat(64))
+      .run();
+    const { client } = await clientFor(mailer, ctx);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const answer = await client.callTool({ name, arguments: args });
+      expect(answer.isError).not.toBe(true);
+      return answer.structuredContent;
+    };
+    try {
+      for (const format of ["full", "metadata", "minimal", "raw"])
+        // oxlint-disable-next-line no-await-in-loop -- Exercise one client request at a time.
+        expect(await call("read_email", { message_id, format })).toMatchObject({ web_url });
+      expect(
+        await call("batch_read_email", { message_ids: [message_id, "mail_synthetic-missing"] }),
+      ).toEqual({
+        emails: [
+          { id: message_id, ok: true, data: expect.objectContaining({ web_url }) },
+          { id: "mail_synthetic-missing", ok: false, error: { code: expect.any(String) } },
+        ],
+      });
+      expect(await call("read_email_thread", { message_id })).toMatchObject({
+        messages: [{ id: message_id, web_url }],
+      });
+      expect(await call("search_emails", { archive_source: "email_routing" })).toMatchObject({
+        emails: expect.arrayContaining([expect.objectContaining({ id: message_id, web_url })]),
+      });
+
+      const send = async (key: string) => {
+        const sent = await client.callTool({
+          name: "send_email",
+          arguments: {
+            from_address: mailer.fromAddresses[0],
+            to: ["recipient@example.invalid"],
+            subject: `Synthetic page link ${key}`,
+            payload: { text: "Synthetic" },
+            idempotency_key: key,
+          },
+        });
+        return `sent_${(sent.structuredContent as { operation_id: string }).operation_id}`;
+      };
+      const accepted = await send("web-url-accepted");
+      vi.mocked(ctx.EMAIL.send).mockRejectedValueOnce(
+        Object.assign(new Error("synthetic"), { code: "E_RECIPIENT_NOT_ALLOWED" }),
+      );
+      const rejected = await send("web-url-rejected");
+      const page = `https://web.example.invalid/sent/${accepted}`;
+      expect(await call("read_email", { message_id: accepted })).toMatchObject({ web_url: page });
+      // The web client has no page for mail the provider refused.
+      expect(await call("read_email", { message_id: rejected })).toMatchObject({
+        state: "rejected",
+        web_url: null,
+      });
+      expect(
+        await call("search_emails", { query: 'in:sent subject:"Synthetic page link"' }),
+      ).toMatchObject({ emails: [{ id: accepted, web_url: page }] });
+      expect(await call("search_emails", { label_ids: ["SENT"] })).toMatchObject({
+        emails: expect.arrayContaining([
+          expect.objectContaining({ id: accepted, web_url: page }),
+          expect.objectContaining({ id: rejected, web_url: null }),
+        ]),
+      });
+    } finally {
+      await client.close();
+      await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources WHERE external_id=?")
+        .bind(id)
+        .run();
+    }
+  });
   it("never splits a surrogate pair at the sent-mail inline body limit", async () => {
     const ctx = context();
     const text = `${"x".repeat(15_999)}\u{1f600}tail`;

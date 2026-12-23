@@ -358,8 +358,11 @@ const mailStateOutput = v.strictObject({
     }),
   ),
 });
+/** The message's page in the web client; null for a send that never reached the provider. */
+const webUrl = v.nullable(v.string());
 const messageOutput = v.looseObject({
   id: identifier,
+  web_url: webUrl,
   mail_state: v.optional(
     v.nullable(
       v.strictObject({
@@ -411,7 +414,7 @@ const messageOutput = v.looseObject({
   ),
 });
 const searchOutput = v.looseObject({
-  emails: v.array(v.looseObject({ id: identifier })),
+  emails: v.array(v.looseObject({ id: identifier, web_url: webUrl })),
   next_page_token: v.nullable(v.string()),
   coverage: v.record(v.string(), v.unknown()),
 });
@@ -708,6 +711,7 @@ const routingOutputs = {
 };
 const smsOutput = v.looseObject({
   id: v.string(),
+  web_url: webUrl,
   sender: v.string(),
   recipient: v.nullable(v.string()),
   sim_number: v.nullable(v.number()),
@@ -729,6 +733,7 @@ export const toolOutputSchemas = {
     matches: v.array(
       v.looseObject({
         message_id: identifier,
+        web_url: webUrl,
         excerpt: v.string(),
         score: v.number(),
         citation: v.record(v.string(), v.unknown()),
@@ -741,6 +746,7 @@ export const toolOutputSchemas = {
     matches: v.array(
       v.looseObject({
         message_id: identifier,
+        web_url: webUrl,
         excerpt: v.string(),
         citation: v.record(v.string(), v.unknown()),
       }),
