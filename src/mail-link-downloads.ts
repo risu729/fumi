@@ -10,6 +10,7 @@
 // (src/remote-image-gate.ts). URLs never enter Workflow step state or logs.
 import { extractLinkCandidates } from "./link-extraction.ts";
 import { fetchLinkFile, type LinkFetchOutcome, safeFilename } from "./link-fetch.ts";
+import { isClaudeRefusal, type ClaudeEnvironment } from "./claude-credential.ts";
 import { htmlLabels, LINK_SELECTION_MODEL, selectLinkDownloads } from "./link-selection.ts";
 import { CONVERSION_LIMITS } from "./attachment-conversion-io.ts";
 import { CURRENT_EXTRACTION_SQL, type MailReadEnvironment } from "./mail-read.ts";
@@ -27,9 +28,7 @@ export const LINK_DOWNLOADS = {
   timeoutMs: 60_000,
 } as const;
 
-export type LinkDownloadEnvironment = MailReadEnvironment & {
-  ROUTING_ANTHROPIC_API_KEY?: string;
-};
+export type LinkDownloadEnvironment = MailReadEnvironment & ClaudeEnvironment;
 
 /** Where a downloaded file is stored: under the mail's original, by content. */
 export function downloadObjectKey(rawKey: string, sha256: string): string {
@@ -135,7 +134,8 @@ export async function selectMailLinks(
   const elapsed = Date.now() - started;
   // A failure that may pass throws, so the Workflow step retries it; nothing is recorded
   // until an answer, or a failure that would repeat, comes back.
-  if (!result.ok && TRANSIENT_SELECTION.has(result.code)) throw new Error(result.code);
+  if (!result.ok && (TRANSIENT_SELECTION.has(result.code) || isClaudeRefusal(result.code)))
+    throw new Error(result.code);
   // The policy refusing every candidate, or the switch being off, calls no model and is
   // not recorded, so turning the switch on later still selects for a mail in its window.
   if (

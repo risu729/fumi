@@ -4,6 +4,7 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 import { compatibilityDate } from "./worker-runtime.ts";
 import { workerDomain } from "./worker-domain.ts";
 import { routingRpcOptions, routingRpcOwners } from "./routing-rpc-options.ts";
+import { anthropicFederation } from "./anthropic-federation-options.ts";
 import { ingressMode } from "./ingress-options.ts";
 
 const catalogId = loadEnv("production", ".", "FUMI_CATALOG_DATABASE_ID")[
@@ -16,6 +17,7 @@ const documents = optional["FUMI_DOCUMENT_CONVERSION_ENABLED"] === "1";
 const ocrInstance = optional["FUMI_ATTACHMENT_OCR_INSTANCE"];
 const searchInstance = optional["FUMI_MANAGED_SEARCH_INSTANCE"];
 const routingRpc = routingRpcOptions(optional);
+const federation = anthropicFederation(optional["FUMI_ANTHROPIC_FEDERATION"]);
 const routingRpcOwnerList = routingRpcOwners(optional["FUMI_ROUTING_RPC_OWNERS"]);
 for (const name of [ocrInstance, searchInstance]) {
   if (name && !/^[a-z0-9_]+(?:-[a-z0-9_]+)*$/.test(name))
@@ -84,6 +86,14 @@ export default defineConfig({
       ...(ocrInstance ? { ATTACHMENT_OCR: bindings.aiSearch({ name: ocrInstance }) } : {}),
       ...(searchInstance
         ? { MANAGED_MAIL_SEARCH: bindings.aiSearch({ name: searchInstance }) }
+        : {}),
+      // Claude without a stored key (docs/anthropic-federation.md). CLAUDE_CREDENTIAL
+      // names what real mail uses: "key" while only the administrator's check uses the
+      // binding, "binding" once that has passed. It is set in every build, so that one
+      // without the federation cannot fall back to the key.
+      CLAUDE_CREDENTIAL: bindings.text("key"),
+      ...(federation
+        ? { CLAUDE: bindings.federatedCredential({ provider: "anthropic", ...federation }) }
         : {}),
       ASSETS: bindings.assets(),
       MAIL_ARCHIVE: bindings.r2({ name: "fumi-mail" }),

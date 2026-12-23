@@ -8,8 +8,10 @@ minimum confidence, daily call cap, `allowModelIgnore` (the switch for the
 classifier's `ignore`), `allowSpamIgnore` (the switch for its spam answer,
 [spam](#spam)) and [sender notes](#sender-notes)
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 11 and 12).
-`ROUTING_ANTHROPIC_API_KEY` is an optional Worker secret. Absent, disabled or
-invalid configuration holds unresolved mail without calling a provider.
+The [credential](anthropic-federation.md#configuration) is the optional Worker
+secret `ROUTING_ANTHROPIC_API_KEY`, or a binding without a stored key. Absent,
+disabled or invalid configuration holds unresolved mail without calling a
+provider.
 
 The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`,
 `model`, `instructions`, `maxCallsPerDay` (1–1000), `minimumConfidence` (0.5–1),
@@ -141,6 +143,9 @@ before submission.
 and never reserves from this budget. Errors retry no sooner than fifteen minutes
 and at most three submitted attempts per source/policy; ambiguous provider
 requests consume budget. Changing policy cannot reset the shared daily budget.
+The exception is a request that
+[the credential binding refused](anthropic-federation.md#failures) before it
+reached Claude: it spends neither budget nor an attempt.
 Completed decisions are reused only for the same source and MIME manifest.
 Concurrent policy revocation, source changes or lost leases invalidate the
 answer. Historical provenance is rejected before any provider request.

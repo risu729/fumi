@@ -266,11 +266,12 @@ the `extractLinkCandidates` result. Part C supplies them at receipt.
 The model is the code constant `LINK_SELECTION_MODEL`, Haiku
 (`claude-haiku-5-5`), the fastest adequate model in the
 [comparison](#result-2026-12-18)
-([ADR 0023](adr/0023-download-linked-files-at-receipt.md) decision 2). The key
-is the optional `ROUTING_ANTHROPIC_API_KEY` secret that the routing classifier
-also uses. Calls are not counted in routing's `routing_model_budget` and have no
-cap; part C records each answered call. Selection has its own opt-in in the
-routing policy (D1 `routing_policies`), independent of routing's `enabled`:
+([ADR 0023](adr/0023-download-linked-files-at-receipt.md) decision 2). The
+[credential](anthropic-federation.md#configuration) is the one the routing
+classifier also uses, now the optional `ROUTING_ANTHROPIC_API_KEY` secret. Calls
+are not counted in routing's `routing_model_budget` and have no cap; part C
+records each answered call. Selection has its own opt-in in the routing policy
+(D1 `routing_policies`), independent of routing's `enabled`:
 
 ```json
 { "linkSelection": { "enabled": true } }
@@ -333,10 +334,11 @@ field, a non-integer, negative or repeated index, an index that was not shown
 (out of range or refused by the policy), more than 16 indexes, a missing
 `expiresAt`, or an `expiresAt` that is neither a string nor `null`. A refusal, a
 partial answer, an oversized or malformed response, or a network failure is
-`model_invalid_or_unavailable`; an HTTP error or redirect, which is not
-followed, is `model_http_error`; and the deadline is `model_timeout`. If the
-configuration object changes during the call, the answer is dropped as
-`config_changed`.
+`model_invalid_or_unavailable`; a refused credential has
+[its own codes](anthropic-federation.md#failures); an HTTP error or redirect,
+which is not followed, is `model_http_error`; and the deadline is
+`model_timeout`. If the configuration object changes during the call, the answer
+is dropped as `config_changed`.
 
 Code then maps each index to the extracted list and the URL `checkLinkUrl`
 returned for it, so a URL the model writes is never used. The model can only
@@ -420,7 +422,8 @@ remote-image step and before attachment conversion:
    and records nothing. It extracts candidates from the first 1 MiB of each body
    part, reads HTML labels, and calls the model once. A failure that may pass
    (`model_http_error`, `model_timeout`, `model_invalid_or_unavailable`, which
-   includes a network failure, `config_unavailable`, `config_changed`) throws,
+   includes a network failure, a refused credential, `config_unavailable`,
+   `config_changed`) throws,
    so the step retries it up to twice, and is not recorded. Any other answer is
    recorded in `mail_link_selections`, with one `pending` row per selected link
    in `mail_link_downloads`, and the model is never asked again for that mail.
