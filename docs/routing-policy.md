@@ -17,10 +17,10 @@ and `allowModelIgnore`, an optional `allowSpamIgnore: true` (absent while off),
 an optional `senderNotes` list (absent when there are none), plus an optional
 `linkSelection: { "enabled": boolean }` that routing ignores and that only
 [link selection](link-downloads.md#implemented-model-selection) reads. Link
-selection uses the same `model`, key and daily budget whatever `enabled` says;
-it is off unless `linkSelection.enabled` is `true`. Because the classification
-cache is keyed by the policy object's SHA-256, changing that field also stops
-reuse of earlier classifications.
+selection uses the same `model` and key whatever `enabled` says, and its calls
+are not counted in `maxCallsPerDay`; it is off unless `linkSelection.enabled` is
+`true`. Because the classification cache is keyed by the policy object's
+SHA-256, changing that field also stops reuse of earlier classifications.
 
 Since migration 0044 ([ADR 0020](adr/0020-live-routing-configuration-in-d1.md))
 the policy lives in D1 `routing_policies`: the newest row is in force, and the
@@ -136,14 +136,14 @@ durable result records.
 Migration `0012_routing_policy.sql` persists classification leases, results,
 attempt counts and a shared UTC-day budget. A sixty-second lease excludes
 overlapping calls for the same source/policy. Calls reserve budget atomically
-before submission; link selection reserves from the same UTC-day row, so the cap
-covers both, and only for mail with at least one link that passes its URL
-policy. Errors retry no sooner than fifteen minutes and at most three submitted
-attempts per source/policy; ambiguous provider requests consume budget. Changing
-policy cannot reset the shared daily budget. Completed decisions are reused only
-for the same source and MIME manifest. Concurrent policy revocation, source
-changes or lost leases invalidate the answer. Historical provenance is rejected
-before any provider request.
+before submission.
+[Link selection](link-downloads.md#implemented-model-selection) is counted apart
+and never reserves from this budget. Errors retry no sooner than fifteen minutes
+and at most three submitted attempts per source/policy; ambiguous provider
+requests consume budget. Changing policy cannot reset the shared daily budget.
+Completed decisions are reused only for the same source and MIME manifest.
+Concurrent policy revocation, source changes or lost leases invalidate the
+answer. Historical provenance is rejected before any provider request.
 
 ## Sender notes
 
