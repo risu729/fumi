@@ -16,7 +16,7 @@
     "entities": "9.0.0",
     "hono": "5.0.4",
     "jose": "6.3.1",
-    "lucide-react": "1.94.0",
+    "lucide-react": "1.95.0",
     "pdfjs-dist": "6.5.438",
     "pkijs": "4.0.1",
     "postal-mime": "4.2.2",
