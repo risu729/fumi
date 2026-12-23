@@ -1,8 +1,8 @@
 # Claude without a stored key
 
 Offline prototype and evaluation of 2026-12-23 for
-[issue 520](https://github.com/risu729/fumi/issues/520). Fumi's two Claude calls,
-the [classifier](routing-policy.md) and
+[issue 520](https://github.com/risu729/fumi/issues/520). Fumi's two Claude
+calls, the [classifier](routing-policy.md) and
 [link selection](link-downloads.md#implemented-model-selection), send the
 `ROUTING_ANTHROPIC_API_KEY` secret. Cloudflare's
 [federated credential binding for Anthropic](https://developers.cloudflare.com/workers/configuration/federated-credentials/anthropic/)
@@ -57,18 +57,19 @@ Points an adoption has to handle:
 
 1. **The key check comes first.** Both calls stop at `model_not_configured`
    without `ROUTING_ANTHROPIC_API_KEY`, and their callers in production pass no
-   `fetch`. The prototype passes both, with the placeholder `binding` as the key.
-   An adoption should instead choose the credential by configuration: the binding
-   when it is configured, else the key, never one after the other failed.
+   `fetch`. The prototype passes both, with the placeholder `binding` as the
+   key. An adoption should instead choose the credential by configuration: the
+   binding when it is configured, else the key, never one after the other
+   failed.
 2. **The binding must be wrapped.** `src/model-request.ts` calls the `fetch` it
    is given as a plain function. Workers bindings refuse that with
    `Illegal invocation`, which would be stored as if Claude were unavailable.
-   Pass `(input, init) => env.CLAUDE.fetch(input, init)`, as Cloudflare's example
-   does.
+   Pass `(input, init) => env.CLAUDE.fetch(input, init)`, as Cloudflare's
+   example does.
 3. **A wrong rule costs more than the time it is wrong.**
-   - The classifier reserves its call before the request and never returns it, so
-     each refusal counts against `maxCallsPerDay` although Claude was not asked.
-     After three attempts, at least 15 minutes apart, a message stays
+   - The classifier reserves its call before the request and never returns it,
+     so each refusal counts against `maxCallsPerDay` although Claude was not
+     asked. After three attempts, at least 15 minutes apart, a message stays
      `model_attempt_held` even once the rule is fixed, until the policy or the
      message's extraction changes. Recovery is a new policy version, or the
      owner handling those messages.
@@ -80,9 +81,9 @@ Points an adoption has to handle:
    with one code for anything else and never the message, so a wrong rule can be
    told from an outage.
 5. **The deadline depends on `signal`.** The documentation does not mention it.
-   It gives five seconds for the exchange and 60 minutes for an API that does not
-   answer. Test it in staging, or race the call with the deadline as `abortable`
-   in `src/model-request.ts` does for reads.
+   It gives five seconds for the exchange and 60 minutes for an API that does
+   not answer. Test it in staging, or race the call with the deadline as
+   `abortable` in `src/model-request.ts` does for reads.
 
 ## Toolchain
 
@@ -97,14 +98,15 @@ Worker with it gets no version URLs, which fumi has turned off anyway.
 Each step needs the owner.
 
 1. Confirm the Admin role in the Anthropic organization and which workspace the
-   present key belongs to. In a workspace other than the default one, the service
-   account must be a member, or exchanges fail with a 401 that gives no reason.
+   present key belongs to. In a workspace other than the default one, the
+   service account must be a member, or exchanges fail with a 401 that gives no
+   reason.
 2. In a staging Worker of its own, with its own service account and a federation
    rule limited to `worker:<its ID>`, the scope `workspace:inference`,
    Cloudflare's `/federated` issuer and `claims.execution == "deployed"`: call
    `GET /v1/models`, then both calls with synthetic content. Repeat the refusals
-   by breaking the rule, and check the deadline and the logs. The inference calls
-   are billed.
+   by breaking the rule, and check the deadline and the logs. The inference
+   calls are billed.
 3. Decide. For: no long-lived key to leak or rotate, and access tied to one
    Worker. Against: the binding is in beta, classification then also depends on
    the token exchange, and a wrong rule leaves messages to recover (point 3).
