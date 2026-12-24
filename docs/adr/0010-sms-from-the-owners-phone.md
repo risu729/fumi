@@ -2,27 +2,24 @@
 
 Status: accepted by the owner on 2026-12-10. The owner wanted fumi to hold SMS
 itself rather than turn it into mail (11:22 UTC:
-"fumiを拡張してsmsに対応すべきであって、 メールに変換するの良くない気がする",
 "fumi should be extended to support SMS; converting it to mail seems wrong"),
 wanted the relay app on the owner's Pixel and only one Japanese number captured
-(11:16 UTC: "pixelがいい。基本的には070だけ取れればいい", "the Pixel is better;
-basically I only need the 070 number"), and approved the design below at 11:31
-UTC ("この案で進める", "go ahead with this plan"). The design was reviewed by an
-independent subagent against the code and the relay app's source before it went
-to the owner. Implemented and in production since 2026-12-10 13:43 UTC; see
-[SMS](../sms.md#production). Amended by
+(11:16 UTC: "the Pixel is better; basically I only need the 070 number"), and
+approved the design below at 11:31 UTC ("go ahead with this plan").
+The design was reviewed by an independent subagent against the code and the
+relay app's source before it went to the owner. Implemented and in production
+since 2026-12-10 13:43 UTC; see [SMS](../sms.md#production). Amended by
 [ADR 0028](0028-attachment-download-target.md) on 2026-12-23, which adds
 `/api/downloads/` as a third path without Access. Amended on 2026-12-10: fumi
 keeps every SMS the phone forwards, on any line, instead of only the Japanese
-line (owner, 13:20 UTC: "これは全部残すでいい", "keeping all of them is fine";
-see the decision below). Amended again at 13:54 UTC: fumi records the owner's
-number of the line each SMS arrived on, from a private map of SIM indexes to
-numbers, because the phone does not report it ("番号と紐づけるのfumi側でやって",
-"do the linking to the numbers on the fumi side"). Amended at 13:55 UTC: SMS go
-through the same routing rules, classifier and notification webhook as mail
-("smsも同様に…基本メールと 同字扱いでよい", "SMS the same way; treat it
-basically like mail"); see [routing dispatch](../routing-dispatch.md#sms).
-Amends [ADR 0009](0009-attachment-upload-target.md), which made `/api/uploads/`
+line (owner, 13:20 UTC: "keeping all of them is fine"; see the decision below).
+Amended again at 13:54 UTC: fumi records the owner's number of the line each SMS
+arrived on, from a private map of SIM indexes to numbers, because the phone does
+not report it ("do the linking to the numbers on the fumi side"). Amended at
+13:55 UTC: SMS go through the same routing rules, classifier and notification
+webhook as mail ("SMS the same way; treat it basically like mail"); see
+[routing dispatch](../routing-dispatch.md#sms). Amends
+[ADR 0009](0009-attachment-upload-target.md), which made `/api/uploads/`
 the only path without Cloudflare Access.
 
 Date: 2026-12-10

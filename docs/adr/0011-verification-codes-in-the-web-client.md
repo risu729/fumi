@@ -2,26 +2,23 @@
 
 Status: accepted by the owner on 2026-12-11 at 03:34 UTC. The owner asked that
 the web client let them copy verification codes and that server-side extraction
-be examined separately if needed (03:16 UTC: "verification
-codeはコピーできるようにして。ここ抽出が サーバー側で必要なら別途検討して",
-"make verification codes copyable; if extraction needs the server, examine that
-separately"). The design below was reviewed by an independent subagent against
-the code before it went to the owner, and the owner chose "推奨案で全部進める"
-("go ahead with all the recommended options") on its four choices. The
-extractor, the `mail_previews` storage, the Workflow step and the backfill are
-implemented, the web client's list rows read the preview and the code, and the
-mail page reads the code; the SMS rows and the push are not yet. See
-[verification codes](../verification-codes.md).
-Amended on 2026-12-12 by
-[ADR 0017](0017-track-what-is-still-owed-on-each-mail.md): the push of decision
-4 also covers sign-in links, runs after the rules and owners and before the
-classifier, so a classifier answer no longer matters to it, and a rule may set
-push for other mail. Amended on 2026-12-11 by
+be examined separately if needed (03:16 UTC: "make verification codes copyable;
+if extraction needs the server, examine that separately"). The design below was
+reviewed by an independent subagent against the code before it went to the
+owner, and the owner chose "go ahead with all the recommended options" on its
+four choices. The extractor, the `mail_previews` storage, the Workflow step and
+the backfill are implemented, the web client's list rows read the preview and
+the code, and the mail page reads the code; the SMS rows and the push are not
+yet. See [verification codes](../verification-codes.md). Amended on 2026-12-12
+by [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md): the push of
+decision 4 also covers sign-in links, runs after the rules and owners and before
+the classifier, so a classifier answer no longer matters to it, and a rule may
+set push for other mail. Amended on 2026-12-11 by
 [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md): the extracted code
 is also offered, as `signIn.codes`, to an exclusive owner granted that field
 (Pateat), and fumi records the sender's DKIM-verified domain for such offers.
-Changed on 2026-12-11 at the owner's request (16:37 UTC, "Bはやって", "do B"),
-on a subagent-reviewed proposal with production timings: the step of decision 2
+Changed on 2026-12-11 at the owner's request (16:37 UTC, "do B"), on a
+subagent-reviewed proposal with production timings: the step of decision 2
 runs at the same time as routing instead of after it. Routing (rules, owners,
 the classifier and the notification webhook) took a median of 8 s, and the code
 waited for all of it: live mail reached its code at a median of 20.9 s after

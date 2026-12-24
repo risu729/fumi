@@ -137,11 +137,10 @@ removed.
 ### Owner failures
 
 Decision (owner, 2026-12-11 04:38 UTC,
-"失敗したときは常に通知でいい。kogane含む。
-ただ失敗したことがわかるように通知。基本無視していいので", "always notify when
-it fails, Kogane included, but so that it is clear it failed; I can usually
-ignore those"; [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
-Before it, such a source was held and never notified.
+"always notify when it fails, Kogane included, but so that it is clear it
+failed; I can usually ignore those";
+[ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). Before it,
+such a source was held and never notified.
 
 - **What fails.** An exclusive owner lane that ended `rejected` or `dead` (its
   retries exhausted), an `uncertain` lane whose status reconciliation is
@@ -960,10 +959,9 @@ comma-joined list fits 4 KiB, and drops an address over 4 KiB.
 ## SMS
 
 Decision (owner, 2026-12-10 13:55 UTC:
-"smsも同様にふぃるたーとかwebhook送信とかする
-ようになってなければして。基本メールと同字扱いでよい", "if SMS does not go
-through the filters and webhook sending like mail, make it; treat it basically
-like mail"; [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): every stored SMS
+"if SMS does not go through the filters and webhook sending like mail, make it;
+treat it basically like mail";
+[ADR 0010](adr/0010-sms-from-the-owners-phone.md)): every stored SMS
 from the owner's phone goes through the same rules, classifier, gate, cutoff and
 destination as live mail.
 

@@ -3,9 +3,9 @@
 Status: accepted by the owner on 2026-12-12, answering the open decisions in
 [link downloads](../link-downloads.md) for parts C and D of
 [#146](https://github.com/risu729/fumi/issues/146). At 04:27 UTC:
-"過去のメールは対象外でいい" (imported mail is out of scope). At 04:39 UTC, in
-one message: D1 may be used; no daily cap, about 16 downloads per mail; raise
-conversion's size limit as far as Worker memory allows and the download limit to
+"past mail can be out of scope" (imported mail). At 04:39 UTC, in one message:
+D1 may be used; no daily cap, about 16 downloads per mail; raise conversion's
+size limit as far as Worker memory allows and the download limit to
 match; convert what is downloaded; store files in R2 and keep URLs in D1 even
 when they hold a token; compare Haiku, Sonnet and Opus for accuracy and take the
 fastest adequate one; allow `http:` but not non-default ports; new mail only,
@@ -13,7 +13,7 @@ since older links may have expired; no end date for stored files until storage
 becomes a problem. At 04:48 UTC: the same `ROUTING_ANTHROPIC_API_KEY`, counted
 apart from routing's daily budget with no cap. At 05:01 UTC, after a measured
 estimate of 50 to 65 calls a day, every new mail with a candidate goes to the
-model ("ならそれで"). Step names, the ledger's shape, the spam rule and the
+model ("then do that"). Step names, the ledger's shape, the spam rule and the
 other points marked (agent) were chosen by agents and are not confirmed by the
 owner. Not implemented yet.
 

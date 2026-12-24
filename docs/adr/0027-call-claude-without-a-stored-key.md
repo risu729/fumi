@@ -2,7 +2,7 @@
 
 Status: accepted. The owner said on 2026-12-23 at 19:22 UTC to carry
 [issue 520](https://github.com/risu729/fumi/issues/520) on from the prototype to
-completion ("そのままさらに完了まで進めてください"). The design below is an
+completion ("please carry on further, to completion"). The design below is an
 agent choice within that. In progress: production still uses the key
 ([steps](../anthropic-federation.md#moving-production)).
 

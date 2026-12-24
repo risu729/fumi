@@ -25,9 +25,9 @@ outcomes before recovery; never blindly forward every archived message again.
 
 A failed forward of a stored original does not fail the email event (owner
 decision, 2026-11-23 17:53 UTC: Gmail forwarding is optional and the copy in
-fumi is enough, "gmailへの転送は必須じゃないので、fumiにあればいいよ"). The
-handler returns normally, so Email Routing accepts the message and the sender
-does not retry; the log keeps the failure and its
+fumi is enough, "forwarding to Gmail is not required, so it is fine if fumi has
+it"). The handler returns normally, so Email Routing accepts the message and the
+sender does not retry; the log keeps the failure and its
 [reason](#forward-failure-reasons). Until 2026-12-11 the receipt kept it too and
 [health](archive-health.md#failed-forwards-and-retry-recovery) listed it; since
 then a stored original's receipt does not wait for the forward
@@ -118,15 +118,17 @@ handler began writing it, so a rollback never meets a v5 receipt it cannot read.
 The owner decided on 2026-12-11 that the Gmail copy is now only a backup and
 that whether a forward completed matters little: its outcome may be logged
 afterwards (16:33 UTC,
-"gmail転送は気にしなくていいんじゃないか。成功、失敗は後からログすればいい？";
-16:35 UTC,
-"gmailへの転送はもう基本アーカイブというかメールのコピーをgmailにも残す目的でしかないので重要度を下げていい。完了したかどうかそんな重要でもない").
-Waiting for the forward delayed every later step by about 4.5 s (median of 61
-live mails, up to 11.9 s). In forwarding mode the handler starts the forward,
-stores the original, and as soon as it is stored writes the receipt and starts
-processing (the owner offer and the Workflow) without waiting for Gmail. The
-email event still waits for the forward, then logs its outcome on the `ingest`
-line, which adds `"receiptForward": "not_awaited"`. That receipt is v5:
+"maybe we need not care about the Gmail forward. Could success or failure be
+logged afterwards?"; 16:35 UTC,
+"forwarding to Gmail now basically serves only as an archive, to leave a copy of
+the mail in Gmail too, so its importance can be lowered. Whether it completed is
+not that important"). Waiting for the forward delayed every later step by about
+4.5 s (median of 61 live mails, up to 11.9 s). In forwarding mode the handler
+starts the forward, stores the original, and as soon as it is stored writes the
+receipt and starts processing (the owner offer and the Workflow) without waiting
+for Gmail. The email event still waits for the forward, then logs its outcome on
+the `ingest` line, which adds `"receiptForward": "not_awaited"`. That receipt is
+v5:
 
 ```json
 {"schemaVersion": 5, "forward": {"status": "skipped", "reason": "not_awaited"}}

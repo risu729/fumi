@@ -1,13 +1,13 @@
 # ADR 0024: Verify S/MIME signatures and show who signed the body
 
 Status: accepted by the owner on 2026-12-18. On 2026-12-12 at 04:57 UTC the
-owner asked for S/MIME support to start on 2026-12-18 16:00 JST ("fri 4 pm
-jstになったらs/mime対応 実装して。token limitがあるので"). Shown a reviewed
-proposal, the owner chose at 16:56 UTC the recommended option
-("推奨どおり進める"): check imported mail as well as live mail, and trust the
-roots of Mozilla's root store that carry the Email trust bit. The check order,
-the limits, the storage, the wording and the points marked (agent) were chosen
-by agents and are not confirmed by the owner. Implemented: the check, its
+owner asked for S/MIME support to start on 2026-12-18 16:00 JST ("implement
+S/MIME support once it is Fri 4 pm JST, because of the token limit"). Shown a
+reviewed proposal, the owner chose at 16:56 UTC the recommended option
+("go ahead as recommended"): check imported mail as well as live mail, and trust
+the roots of Mozilla's root store that carry the Email trust bit. The check
+order, the limits, the storage, the wording and the points marked (agent) were
+chosen by agents and are not confirmed by the owner. Implemented: the check, its
 storage, the roots refresh and the display ([S/MIME signatures](../smime.md)).
 
 Date: 2026-12-18

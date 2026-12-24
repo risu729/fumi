@@ -16,15 +16,11 @@ Date: 2026-12-12
 ## Context
 
 On 2026-12-12 at 04:11 UTC the owner asked:
-"スパムスコアとかA-Rとか他も判定に有用なメタ データをowner, rule,
-haikuに送るようにして、ruleで弾くか、プロンプトでそこを見てスパム判定
-をするように(toがfromとあってない、例えばpovoに関係ないメール届くとか、npmには実際届いてる
-し)みたいな感じで書いておいて。スパムはignoreして、スパム判定(bool)を新たにつける。"
-("Send the spam score, Authentication-Results and other useful metadata to
+"Send the spam score, Authentication-Results and other useful metadata to
 owners, rules and Haiku, so that a rule drops spam or the prompt judges it from
 them (a To that does not fit the From, such as mail unrelated to povo reaching
 the povo address; npm's address really gets some). Ignore spam, and add a new
-spam boolean.") At 04:51 UTC, on the remote image proposal: mail treated as spam
+spam boolean." At 04:51 UTC, on the remote image proposal: mail treated as spam
 must not load remote images by itself, neither at receipt nor in the viewer,
 until the owner presses a button
 ([ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) decision 5).

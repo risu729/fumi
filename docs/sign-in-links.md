@@ -185,12 +185,13 @@ a sign-in link, and approved the design at 17:38 UTC (see the
   `こちら`, the URL itself, a text URL alone on its line). Exclusion words in
   its URL or the text around it, and the mail-wide cross-device words, do not
   remove it: they are reported in `words` and `crossDevice` for the page to show
-  as a warning (owner, 17:37 UTC: "除外 後も同様"). A URL that any occurrence
-  labels with an exclusion word ("This wasn't me", "Reset your password"), with
-  any other phrase ("Review activity", "Open in app"), or whose labels cannot be
-  read (an image without alt text), is never a candidate, unless the strict rule
-  offers it: every link in `links` is a candidate. A neutral label is itself a
-  warning: the page says the link is not labelled as a sign-in.
+  as a warning (owner, 17:37 UTC: "the same after exclusion"). A URL that any
+  occurrence labels with an exclusion word ("This wasn't me", "Reset your
+  password"), with any other phrase ("Review activity", "Open in app"), or whose
+  labels cannot be read (an image without alt text), is never a candidate,
+  unless the strict rule offers it: every link in `links` is a candidate. A
+  neutral label is itself a warning: the page says the link is not labelled as a
+  sign-in.
 - At most three, ranked: links the strict rule offers, then sign-in labels
   without warnings, then sign-in labels with warnings, then neutral labels.
   `offered` marks each candidate that is also in `links` (so up to three); it is

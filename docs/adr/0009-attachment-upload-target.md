@@ -2,8 +2,7 @@
 
 Status: accepted by the owner on 2026-12-09. The owner asked for option B of the
 attachment proposal if the Claude app still offered no file references for fumi
-(06:03 UTC: "format: byteまだ対応してないか確認して、ダメならoption
-bを実装して", "check whether format: byte is still unsupported, and if so
+(06:03 UTC: "check whether format: byte is still unsupported, and if so
 implement option B"), and chose an Access Bypass for `/api/uploads/` only, with
 a WAF rate limit, at 06:09 UTC. Implemented. Amended by
 [ADR 0010](0010-sms-from-the-owners-phone.md) on 2026-12-10, which adds

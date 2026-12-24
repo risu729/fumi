@@ -1,12 +1,10 @@
 # ADR 0029: Start live mail near the catalog, before its Workflow
 
-Status: accepted by the owner at 2026-12-24 11:32 UTC, who chose "進める" ("go
-ahead") on a design that an independent subagent had reviewed. The owner had
-asked at 11:10 UTC to cut the time until a mail is processed, and at 11:11 UTC
-said which mail: "otpとか。すぐに見たいメールってこういう何かでアクションして
-届いたのを見るとかだから、ここで待たないといけないのストレス" ("one-time codes
-and the like: the mail I want to see at once is what arrives after I did
-something, so having to wait here is stressful"). Implemented by
+Status: accepted by the owner at 2026-12-24 11:32 UTC, who chose "go ahead" on a
+design that an independent subagent had reviewed. The owner had asked at 11:10
+UTC to cut the time until a mail is processed, and at 11:11 UTC said which mail:
+"one-time codes and the like: the mail I want to see at once is what arrives
+after I did something, so having to wait here is stressful". Implemented by
 `src/receipt-runner.ts`. Amends
 [ADR 0011](0011-verification-codes-in-the-web-client.md) (where the code is
 extracted and pushed) and
