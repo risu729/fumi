@@ -225,9 +225,9 @@ describe("archive and forward ingress in workerd", () => {
     const incoming = message();
     await run(incoming);
     expect(incoming.forward).toHaveBeenCalledOnce();
-    // The job, three tries of the catalog index, the owner offer's configuration read (ADR
-    // 0020) and the request of the Workflow all fail.
-    expect(database).toHaveBeenCalledTimes(6);
+    // The job, the configuration read (ADR 0020), three tries of the catalog index, and the
+    // requests of the Workflow by the head start and by the email handler all fail.
+    expect(database).toHaveBeenCalledTimes(7);
 
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(worker.scheduled(createScheduledController(), env)).rejects.toThrow(

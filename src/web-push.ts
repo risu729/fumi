@@ -79,7 +79,8 @@ function pushEndpoint(value: string): string | null {
     : null;
 }
 
-interface StoredSubscription {
+/** A device's subscription, as stored. */
+export interface StoredSubscription {
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -140,27 +141,37 @@ export interface PushNotification {
   copy?: "code";
 }
 
-/**
- * Sends one notification to every device of the principal and returns how many the push
- * service accepted. A device that fails does not stop the others.
- */
-export async function pushToPrincipal(
+/** The principal's devices, newest first; none while notifications are not set up. */
+export async function pushDevices(
   env: WebPushEnvironment,
   principal: MailPrincipal,
-  notification: PushNotification,
-  ttlSeconds: number,
-): Promise<{ devices: number; accepted: number }> {
-  const vapid = vapidKeys(env);
-  if (!vapid) return { devices: 0, accepted: 0 };
+): Promise<StoredSubscription[]> {
+  if (!vapidKeys(env)) return [];
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT endpoint, p256dh, auth FROM web_push_subscriptions
      WHERE principal_id = ? ORDER BY created_at DESC, endpoint LIMIT ?`,
   )
     .bind(principal.id, WEB_PUSH_LIMITS.devices)
     .all<StoredSubscription>();
+  return results;
+}
+
+/**
+ * Sends one notification to the principal's `devices` and returns how many the push
+ * service accepted. A device that fails does not stop the others.
+ */
+export async function pushToDevices(
+  env: WebPushEnvironment,
+  principal: MailPrincipal,
+  devices: readonly StoredSubscription[],
+  notification: PushNotification,
+  ttlSeconds: number,
+): Promise<{ devices: number; accepted: number }> {
+  const vapid = vapidKeys(env);
+  if (!vapid) return { devices: 0, accepted: 0 };
   const subject = apiOrigin(env);
   const outcomes = await Promise.all(
-    results.map(async (row) => {
+    devices.map(async (row) => {
       // Stored rows were checked when saved; the host is checked again before a request
       // leaves, so a row written any other way cannot point the Worker elsewhere.
       const endpoint = pushEndpoint(row.endpoint);
@@ -202,7 +213,7 @@ export async function pushToPrincipal(
       }
     }),
   );
-  return { devices: results.length, accepted: outcomes.reduce<number>((a, b) => a + b, 0) };
+  return { devices: devices.length, accepted: outcomes.reduce<number>((a, b) => a + b, 0) };
 }
 
 /** The functions the web client's server code gets for this request's principal. */
@@ -254,9 +265,10 @@ export function webPush(
     },
     sendTest: async () =>
       allowed
-        ? pushToPrincipal(
+        ? pushToDevices(
             env,
             principal,
+            await pushDevices(env, principal),
             { title: "fumi", body: "Test notification", path: "/" },
             WEB_PUSH_LIMITS.testTtlSeconds,
           )

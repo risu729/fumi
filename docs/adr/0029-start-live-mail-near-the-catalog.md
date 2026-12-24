@@ -12,7 +12,8 @@ extracted and pushed) and
 offered). [ADR 0022](0022-process-live-mail-in-the-receipt-workflow.md) stands:
 the Workflow still does all of a mail's work, and this only starts part of it
 earlier. The numbered conditions under Decision are agent choices, not confirmed
-by the owner one by one.
+by the owner one by one. Amended the same day: the object
+[prepares while the mail is stored](#amendment-prepare-while-the-mail-is-stored).
 
 Date: 2026-12-24
 
@@ -120,3 +121,36 @@ Conditions that keep the two from disturbing each other:
   documents that it applies to `fetch()` only, not to `email()`.
 - **Push without waiting for the owner's answer:** codes that Pateat uses itself
   would alert too.
+
+## Amendment: prepare while the mail is stored
+
+Status: accepted by the owner. At 2026-12-24 13:42 UTC the owner asked how to
+get faster still, and at 13:48 UTC answered "そうしようか" (let's do that) to
+the first of two plans, which changes no outcome. The second, a push that does
+not wait for the owner's answer, is not accepted: about a third of the mails
+with a code (23 of 70 since 2026-12-14) are handled by an exclusive owner and
+would alert too.
+
+The first code mail after the head start was pushed 4.7 seconds after receipt.
+About 0.7 seconds went to storing the original and the receipt, 0.7 to waiting
+for the exclusive owner once the code was read, and 1.2 to what the push reads
+after that. Pateat and Kogane answer in 0.1 to 0.4 seconds (medians); the rest
+of the wait was fumi's own sequential D1 round trips, which
+[PR #677](https://github.com/risu729/fumi/pull/677) batches.
+
+- `email()` also gives the object the bytes **before** it stores them
+  (`prepare`). The object loads the rules and reads the text for the owner's
+  offer from them, in memory. It writes nothing, offers nothing and sends
+  nothing: every effect still starts at the RPC that follows the stored original
+  and receipt, so a mail that could not be stored has none.
+- The object extracts from the bytes it was given, not from a second read of R2.
+  Their SHA-256 must be the receipt's, and the stored object's checksum must be
+  the same before the extraction is recorded.
+- While the owner is asked, the object reads what the push needs besides the
+  answer: the rules' inputs and the devices. Which owner has the mail is read
+  after the answer, and the push is claimed after that, as before.
+- `prepare` is lost without harm: `accept` brings the bytes again. What it left
+  for a mail that never follows is dropped after 30 seconds.
+- Several owners are still asked one after the other (owner's question, 13:48
+  UTC). No code mail since 2026-12-14 needed two, and asking both would let two
+  owners take one mail.

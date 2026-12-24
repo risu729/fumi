@@ -12,6 +12,7 @@ export function withReceiptRunner(bindings: Env, ctx: ExecutionContext): Env {
     ...bindings,
     RECEIPT_RUNNER: {
       getByName: () => ({
+        prepare: async () => undefined,
         accept: async (mail: StoredMail) => {
           const started = startProcessingAtReceipt(whole.MAIL_CATALOG, mail.rawKey);
           ctx.waitUntil(

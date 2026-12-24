@@ -421,6 +421,73 @@ describe("head start at receipt (ADR 0029)", () => {
   });
 });
 
+describe("preparing for a mail that is still being stored (ADR 0029)", () => {
+  /** Runs `work` with an object whose bindings count the reads of the rules. */
+  const inObject = (name: string, work: (runner: ReceiptRunner, reads: () => number) => unknown) =>
+    runInDurableObject(
+      (env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>).getByName(name),
+      async (runner) => {
+        const holder = runner as unknown as { env: Env };
+        const own = holder.env;
+        let reads = 0;
+        const { whole } = bindings();
+        holder.env = {
+          ...whole,
+          MAIL_CATALOG: new Proxy(env.MAIL_CATALOG, {
+            get(target, property) {
+              const value = Reflect.get(target, property, target) as unknown;
+              if (typeof value !== "function") return value;
+              return (...args: unknown[]) => {
+                if (new Error().stack?.includes("loadDispatchConfiguration")) reads++;
+                return Reflect.apply(value, target, args) as unknown;
+              };
+            },
+          }),
+        };
+        try {
+          await work(runner, () => reads);
+        } finally {
+          holder.env = own;
+        }
+      },
+    );
+
+  it("only reads, and the accepted mail goes on from there", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const mail = await stored();
+    await inObject("receipt-2", async (runner, reads) => {
+      runner.prepare(mail.ingestId, mail.bytes);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const once = reads();
+      expect(once).toBeGreaterThan(0);
+      expect(await job(mail.rawKey)).toBeNull();
+      expect(await row("archive_sources", mail.rawKey)).toBeNull();
+      expect(fetched).not.toHaveBeenCalled();
+      await runner.accept(mail);
+      await vi.waitFor(async () =>
+        expect(await row("mail_pushes", mail.rawKey)).toMatchObject({ accepted: 1 }),
+      );
+      expect(reads()).toBe(once);
+    });
+  });
+
+  it("forgets a mail that is not handed over", async () => {
+    const mail = await stored();
+    await inObject("receipt-3", async (runner) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        runner.prepare(mail.ingestId, mail.bytes);
+        const kept = (runner as unknown as { early: Map<string, unknown> }).early;
+        expect(kept.size).toBe(1);
+        await vi.advanceTimersByTimeAsync(RECEIPT_RUNNER.keepMs);
+        expect(kept.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+});
+
 describe("hand-off from the email handler (ADR 0029)", () => {
   const incoming = (mail: StoredMail) =>
     ({
@@ -443,18 +510,29 @@ describe("hand-off from the email handler (ADR 0029)", () => {
   it("gives the object the stored original, and does nothing more itself", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const accept = vi.fn().mockResolvedValue(undefined);
-    const getByName = vi.fn().mockReturnValue({ accept });
+    let held = 0;
+    // The bytes go to the same object as soon as they are read, and nothing waits for it.
+    const storedThen: boolean[] = [];
+    const prepare = vi.fn().mockImplementation(async () => {
+      storedThen.push((await env.MAIL_ARCHIVE.list({ prefix: "ingest/" })).objects.length > held);
+      throw new Error("private object diagnostic");
+    });
+    const getByName = vi.fn().mockReturnValue({ prepare, accept });
     const { whole, createBatch } = bindings({
       RECEIPT_RUNNER: { getByName } as unknown as Env["RECEIPT_RUNNER"],
     });
     const { bytes, rawSha256 } = await stored();
+    held = (await env.MAIL_ARCHIVE.list({ prefix: "ingest/" })).objects.length;
     await receive(whole, { bytes } as StoredMail);
     expect(getByName.mock.calls[0]).toEqual([
       expect.stringMatching(/^receipt-[0-3]$/),
       { locationHint: "apac-ne" },
     ]);
+    expect(getByName.mock.calls[1]).toEqual(getByName.mock.calls[0]);
+    expect(storedThen).toEqual([false]);
     const given = accept.mock.calls[0]![0] as StoredMail;
     expect(given).toMatchObject({ rawSha256, bytes });
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(given.ingestId, bytes);
     expect(await env.MAIL_ARCHIVE.head(given.rawKey)).not.toBeNull();
     expect(createBatch).not.toHaveBeenCalled();
   });

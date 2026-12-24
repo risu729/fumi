@@ -77,9 +77,9 @@ Durable Objects (`src/receipt-runner.ts`, `locationHint: "apac-ne"`), which runs
 at once what the Workflow's first steps do:
 
 ```text
-email() - store - RPC - ReceiptRunner - mark the job running - extract - preview, sign-in link - push
-                                      - catalog - request the Workflow
-                                                - offer the exclusive owner - (the push waits for it)
+email() - store - accept - ReceiptRunner - mark the job running - extract - preview, sign-in link - push
+        - prepare - (reads the rules)    - catalog - request the Workflow
+                                                   - offer the exclusive owner - (the push waits for it)
 ```
 
 - **Which mail.** Live mail and Gmail relays whose original and receipt are both
@@ -98,9 +98,19 @@ email() - store - RPC - ReceiptRunner - mark the job running - extract - preview
   requests the Workflow itself. A job left `running` without a dispatch, as when
   the object is reset in between, is dispatched by the scheduled repair and
   expires after 24 hours, like a pending one.
+- **Prepared early.** `prepare` brings the bytes of mail that is not a Gmail
+  relay while the handler still stores it. The object only loads the rules and
+  reads the text for the owner's offer then, in memory; nothing is written,
+  offered or sent before `accept`, which follows the stored original and
+  receipt. `accept` does the same work itself when `prepare` did not arrive.
+- **The original** is extracted from the bytes in memory. They must have the
+  receipt's SHA-256, and the stored object's checksum must match it before the
+  extraction is recorded.
 - **The push** is sent only when the preview and the sign-in link were both
-  read without an error, and after the exclusive owner's offer has ended. An
-  owner that has not answered leaves it to the Workflow's push rounds.
+  read without an error, and after the exclusive owner's offer has ended. The
+  rules' inputs and the devices are read while the offer runs; the owner lanes
+  are read, and the push claimed, after it. An owner that has not answered
+  leaves it to the Workflow's push rounds.
 - **Failures** of a step cost only the head start. The object stores nothing and
   retries only the catalog commit.
 - **Logs.** One `receipt_runner` line for each mail: `status` is the push's
