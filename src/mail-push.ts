@@ -91,6 +91,8 @@ export interface GateConfiguration {
   artifact: { enabled: boolean };
   owners: readonly { pluginId: string }[];
   router: Pick<ShadowRouter, "evaluate" | "readsSignals">;
+  /** The stored rule set, for a configuration that was read ahead. */
+  stored?: { id: number };
 }
 
 /** Owner lane states that settle the mail as routeOne reads them. */
@@ -185,21 +187,33 @@ async function gateInputs(
 async function routingGate(
   env: MailPushEnvironment,
   rawKey: string,
-  reading: Promise<GateInputs>,
+  /** What was read while an owner was asked, if anything; else it is read here. */
+  ahead: Promise<GateInputs> | undefined,
+  read: () => Promise<GateInputs>,
   /** What push-only rules may read besides routing's inputs (ADR 0017 item 15). */
   pushInputs: { hasCode: boolean; hasSignInLink: boolean },
 ): Promise<Gate> {
-  // A session of its own: it must see the answer of an owner that was waited for.
-  const { results: lanes } = await env.MAIL_CATALOG.withSession("first-primary")
-    .prepare(
-      "SELECT lane,state FROM routing_dispatch_outbox WHERE raw_key=? AND lane LIKE 'owner:%'",
-    )
-    .bind(rawKey)
-    .all<{ lane: string; state: string }>();
+  const reading = ahead ?? unread(read());
+  // A session of its own: it must see the answer of an owner that was waited for, and the
+  // rules as they are now.
+  const session = env.MAIL_CATALOG.withSession("first-primary");
+  const [owned, newest] = await session.batch<{ lane: string; state: string; id: number | null }>([
+    session
+      .prepare(
+        "SELECT lane,state FROM routing_dispatch_outbox WHERE raw_key=? AND lane LIKE 'owner:%'",
+      )
+      .bind(rawKey),
+    session.prepare("SELECT max(id) AS id FROM routing_rule_sets"),
+  ]);
+  const lanes = owned!.results;
   // Any owner that handled it, at ingress or in routing, under any configuration.
   if (lanes.some((lane) => SETTLED_LANE.has(lane.state)))
     return { status: "owner_handled", rulePush: false };
-  const inputs = await reading;
+  let inputs = await reading;
+  // Rules that changed since they were read ahead, or could not be read then, are read again.
+  const used = inputs?.config.stored?.id;
+  if (ahead && (!inputs || (used !== undefined && used !== newest!.results[0]?.id)))
+    inputs = await read();
   if (!inputs) return { status: "push", rulePush: false };
   const { config, live } = inputs;
   const gate = decideGate(config, lanes, live, pushInputs);
@@ -271,25 +285,31 @@ export async function pushMail(
   },
 ): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  const readGate = () =>
-    unread(
-      gateInputs(env, db, rawKey, options.configuration ?? (() => loadDispatchConfiguration(env))),
-    );
-  const early = options.after && { gate: readGate(), recipients: unread(readRecipients(env, db)) };
+  const load = () => loadDispatchConfiguration(env);
+  const early = options.after && {
+    gate: unread(gateInputs(env, db, rawKey, options.configuration ?? load)),
+    recipients: unread(readRecipients(env, db)),
+  };
   // Only a rule with push pushes (ADR 0017 item 15, as amended): unless the newest rule
   // set has one, the Workflow does not read and compile the configuration for it.
-  const [loaded, stored] = await Promise.all([
-    loadPush(db, rawKey, options.now ?? Date.now()),
+  const [row, stored] = await Promise.all([
+    readPush(db, rawKey),
     (options.rulePushStored ?? (() => rulePushStored(db)))(),
   ]);
-  if (!loaded || !stored) return { status: "none" };
-  const { pushCode, pushLink } = loaded;
+  if (!row || !stored) return { status: "none" };
 
   await options.after;
-  const gate = await routingGate(env, rawKey, early?.gate ?? readGate(), {
-    hasCode: pushCode !== null,
-    hasSignInLink: pushLink !== null,
-  });
+  // Judged after the wait: a code may have expired meanwhile.
+  const loaded = pushable(row, options.now ?? Date.now());
+  if (!loaded) return { status: "none" };
+  const { pushCode, pushLink } = loaded;
+  const gate = await routingGate(
+    env,
+    rawKey,
+    early?.gate,
+    () => gateInputs(env, db, rawKey, (!early && options.configuration) || load),
+    { hasCode: pushCode !== null, hasSignInLink: pushLink !== null },
+  );
   if (gate.status === "owner_handled") return { status: "owner_handled" };
   // An owner that has not answered may still fail, which lets a push-only rule through.
   if (gate.status === "owner_pending" && !options.final && (gate.rulePush || gate.pushOnly))
@@ -341,13 +361,12 @@ async function readRecipients(
   );
 }
 
-type Loaded = NonNullable<Awaited<ReturnType<typeof loadPush>>>;
+type Loaded = NonNullable<ReturnType<typeof pushable>>;
 type PushReason = "code" | "sign_in_link" | "rule";
 
-/** A live mail that may notify, received at most 10 minutes ago, with its unexpired code
- * and link; null otherwise. */
-async function loadPush(db: D1DatabaseSession, rawKey: string, now: number) {
-  const row = await db
+/** A live mail that may notify, with its code and link; null otherwise. */
+function readPush(db: D1DatabaseSession, rawKey: string): Promise<PushSource | null> {
+  return db
     .prepare(`SELECT s.external_id,s.received_at,
       json_extract(e.metadata_json,'$.from.address') AS from_address,
       json_extract(e.metadata_json,'$.messageId') AS message_id,
@@ -361,7 +380,11 @@ async function loadPush(db: D1DatabaseSession, rawKey: string, now: number) {
       AND e.extractor_version='mime-v1' AND ${CURRENT_EXTRACTION_SQL}`)
     .bind(rawKey)
     .first<PushSource>();
-  if (!row) return null;
+}
+
+/** A mail received at most 10 minutes ago, with its unexpired code and link; null for an
+ * older one. */
+function pushable(row: PushSource, now: number) {
   const received = Date.parse(row.received_at ?? "");
   // A mail without a receipt time cannot be shown to be new.
   if (!Number.isFinite(received) || now - received > MAIL_PUSH.maxAgeMs || received > now + 60_000)

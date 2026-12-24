@@ -61,8 +61,12 @@ export class ReceiptRunner extends DurableObject<Env> {
    * does without it when this call did not arrive.
    */
   prepare(ingestId: string, bytes: Uint8Array): void {
-    this.early.set(ingestId, prepareReceipt(this.env, bytes));
-    setTimeout(() => this.early.delete(ingestId), RECEIPT_RUNNER.keepMs);
+    const early = prepareReceipt(this.env, bytes);
+    const forget = () => this.early.delete(ingestId);
+    this.early.set(ingestId, early);
+    // Rules that could not be read are read again for the accepted mail.
+    early.configuration.catch(forget);
+    setTimeout(forget, RECEIPT_RUNNER.keepMs);
   }
 
   /**

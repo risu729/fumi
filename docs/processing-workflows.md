@@ -102,15 +102,17 @@ email() - store - accept - ReceiptRunner - mark the job running - extract - prev
   relay while the handler still stores it. The object only loads the rules and
   reads the text for the owner's offer then, in memory; nothing is written,
   offered or sent before `accept`, which follows the stored original and
-  receipt. `accept` does the same work itself when `prepare` did not arrive.
+  receipt. `accept` does the same work itself when `prepare` did not arrive or
+  could not read the rules.
 - **The original** is extracted from the bytes in memory. They must have the
   receipt's SHA-256, and the stored object's checksum must match it before the
   extraction is recorded.
-- **The push** is sent only when the preview and the sign-in link were both
-  read without an error, and after the exclusive owner's offer has ended. The
-  rules' inputs and the devices are read while the offer runs; the owner lanes
-  are read, and the push claimed, after it. An owner that has not answered
-  leaves it to the Workflow's push rounds.
+- **The push** is sent only when the preview and the sign-in link were both read
+  without an error, and after the exclusive owner's offer has ended. The rules'
+  inputs and the devices are read while the offer runs; the owner lanes are
+  read, and the push claimed, after it. Rules that changed meanwhile are read
+  again, and a code or link that expired meanwhile is not pushed. An owner that
+  has not answered leaves it to the Workflow's push rounds.
 - **Failures** of a step cost only the head start. The object stores nothing and
   retries only the catalog commit.
 - **Logs.** One `receipt_runner` line for each mail: `status` is the push's

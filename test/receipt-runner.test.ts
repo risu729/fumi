@@ -192,7 +192,16 @@ beforeAll(async () => {
       configJson: JSON.stringify({
         schemaVersion: 1,
         adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
-        rules: [{ id: "synthetic-code", priority: 1, match: "hasCode", push: true }],
+        rules: [
+          { id: "synthetic-code", priority: 1, match: "hasCode", push: true },
+          // Read by the live rules too: the sender's verdict.
+          {
+            id: "synthetic-domain",
+            priority: 2,
+            match: 'authDomain == "other.invalid"',
+            outcome: "ignore",
+          },
+        ],
         fallback: "unresolved",
       }),
       manifests: [{ json: JSON.stringify(manifest) }],
@@ -316,6 +325,8 @@ describe("head start at receipt (ADR 0029)", () => {
     expect(fetched).not.toHaveBeenCalled();
     expect(await row("mail_pushes", mail.rawKey)).toBeNull();
     expect(createBatch).toHaveBeenCalledOnce();
+    // The sender's verdict was read beside the mail, not first when the push needs it.
+    expect(await row("routing_auth_domains", mail.rawKey)).not.toBeNull();
   });
 
   it("does not record a blocked extraction, and still requests the Workflow", async () => {
@@ -410,7 +421,9 @@ describe("head start at receipt (ADR 0029)", () => {
       processingInstanceId(mail.rawKey),
     );
     const runners = env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>;
-    await runners.getByName("receipt-0").accept(mail);
+    const runner = runners.getByName("receipt-0");
+    await runner.prepare(mail.ingestId, mail.bytes);
+    await runner.accept(mail);
     expect(await job(mail.rawKey)).not.toBeNull();
     // No push could have been sent within the answer.
     expect(await row("mail_pushes", mail.rawKey)).toBeNull();
@@ -423,14 +436,18 @@ describe("head start at receipt (ADR 0029)", () => {
 
 describe("preparing for a mail that is still being stored (ADR 0029)", () => {
   /** Runs `work` with an object whose bindings count the reads of the rules. */
-  const inObject = (name: string, work: (runner: ReceiptRunner, reads: () => number) => unknown) =>
+  const inObject = (
+    name: string,
+    work: (runner: ReceiptRunner, reads: () => number) => unknown,
+    over: Partial<Env> = {},
+  ) =>
     runInDurableObject(
       (env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>).getByName(name),
       async (runner) => {
         const holder = runner as unknown as { env: Env };
         const own = holder.env;
         let reads = 0;
-        const { whole } = bindings();
+        const { whole } = bindings(over);
         holder.env = {
           ...whole,
           MAIL_CATALOG: new Proxy(env.MAIL_CATALOG, {
@@ -454,21 +471,49 @@ describe("preparing for a mail that is still being stored (ADR 0029)", () => {
 
   it("only reads, and the accepted mail goes on from there", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const mail = await stored();
-    await inObject("receipt-2", async (runner, reads) => {
-      runner.prepare(mail.ingestId, mail.bytes);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const once = reads();
-      expect(once).toBeGreaterThan(0);
-      expect(await job(mail.rawKey)).toBeNull();
-      expect(await row("archive_sources", mail.rawKey)).toBeNull();
-      expect(fetched).not.toHaveBeenCalled();
-      await runner.accept(mail);
-      await vi.waitFor(async () =>
-        expect(await row("mail_pushes", mail.rawKey)).toMatchObject({ accepted: 1 }),
-      );
-      expect(reads()).toBe(once);
-    });
+    const declining = owner(async () => "not_applicable");
+    const mail = await stored(OWNER_SUBJECT);
+    await inObject(
+      "receipt-2",
+      async (runner, reads) => {
+        runner.prepare(mail.ingestId, mail.bytes);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const once = reads();
+        expect(once).toBeGreaterThan(0);
+        expect(await job(mail.rawKey)).toBeNull();
+        expect(await row("archive_sources", mail.rawKey)).toBeNull();
+        expect(declining.offers).toHaveLength(0);
+        expect(fetched).not.toHaveBeenCalled();
+        await runner.accept(mail);
+        await vi.waitFor(async () =>
+          expect(await row("mail_pushes", mail.rawKey)).toMatchObject({ accepted: 1 }),
+        );
+        expect(declining.offers).toHaveLength(1);
+        expect(reads()).toBe(once);
+      },
+      declining,
+    );
+  });
+
+  it("reads the rules again when they could not be read ahead", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const answering = owner(async () => "handled");
+    const mail = await stored(OWNER_SUBJECT);
+    await inObject(
+      "receipt-1",
+      async (runner) => {
+        const holder = runner as unknown as { env: Env };
+        const working = holder.env;
+        holder.env = { ...working, MAIL_CATALOG: {} as D1Database };
+        runner.prepare(mail.ingestId, mail.bytes);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        holder.env = working;
+        await runner.accept(mail);
+        await vi.waitFor(() => expect(line(log)).toMatchObject({ status: "owner_handled" }));
+        expect(answering.offers).toHaveLength(1);
+      },
+      answering,
+    );
   });
 
   it("forgets a mail that is not handed over", async () => {

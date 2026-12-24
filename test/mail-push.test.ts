@@ -578,6 +578,45 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(fetched).toHaveBeenCalledOnce();
   });
 
+  it("does not push a code that expired while the owner was asked", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const rawKey = await mail("offer-outlived", { code });
+    const answer = Promise.withResolvers<void>();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const pushing = pushMail(configured, rawKey, {
+      final: false,
+      after: answer.promise,
+      configuration: await configuration(),
+      rulePushStored: async () => true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    clock.mockReturnValue(NOW + 5 * MINUTE);
+    answer.resolve();
+    expect((await pushing).status).toBe("none");
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("decides by the newest rules when they changed while the owner was asked", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const rawKey = await mail("rules-changed", { code });
+    // Read ahead from a rule set that is not the newest: none is stored here.
+    const read = await configuration();
+    const outdated = async () => ({ ...(await read()), stored: { id: 1 } });
+    const pushing = (after?: Promise<void>) =>
+      pushMail(configured, rawKey, {
+        final: false,
+        ...(after && { after }),
+        now: NOW,
+        configuration: outdated,
+        rulePushStored: async () => true,
+      });
+    expect((await pushing(Promise.resolve())).status).toBe("none");
+    expect(fetched).not.toHaveBeenCalled();
+    expect((await pushing()).status).toBe("pushed");
+  });
+
   it("does not spend the push when the devices cannot be read ahead", async () => {
     const fetched = pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };

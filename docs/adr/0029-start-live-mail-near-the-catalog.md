@@ -125,7 +125,7 @@ Conditions that keep the two from disturbing each other:
 ## Amendment: prepare while the mail is stored
 
 Status: accepted by the owner. At 2026-12-24 13:42 UTC the owner asked how to
-get faster still, and at 13:48 UTC answered "そうしようか" (let's do that) to
+get faster still, and at 13:48 UTC answered "let's do that" to
 the first of two plans, which changes no outcome. The second, a push that does
 not wait for the owner's answer, is not accepted: about a third of the mails
 with a code (23 of 70 since 2026-12-14) are handled by an exclusive owner and
@@ -148,8 +148,11 @@ of the wait was fumi's own sequential D1 round trips, which
   the same before the extraction is recorded.
 - While the owner is asked, the object reads what the push needs besides the
   answer: the rules' inputs and the devices. Which owner has the mail is read
-  after the answer, and the push is claimed after that, as before.
-- `prepare` is lost without harm: `accept` brings the bytes again. What it left
+  after the answer, and the push is claimed after that, as before. With it the
+  object reads which rule set is the newest, and reads the rules again when they
+  changed meanwhile. A code or link that expired meanwhile is not pushed.
+- `prepare` is lost without harm: `accept` brings the bytes again, and reads the
+  rules again if they could not be read. What it left
   for a mail that never follows is dropped after 30 seconds.
 - Several owners are still asked one after the other (owner's question, 13:48
   UTC). No code mail since 2026-12-14 needed two, and asking both would let two
