@@ -579,6 +579,63 @@ describe("a send that is not what its page showed any more", () => {
     expect(await write().revise(held.id, true)).toEqual({ status: "newer", id: newer });
   });
 
+  it("is still taken back when a draft made of it was sent", async () => {
+    const mail = {
+      from_address: "owner@example.invalid",
+      to: ["jane@two.example"],
+      subject: "",
+      payload: { text: "Text" },
+    };
+    const first = await scheduleSend(environment, owner, "first", inAnHour(), {
+      mail: {},
+      resolve: async () => mail,
+    });
+    const id = `sent_${first.operation_id}`;
+    const answer = await write().revise(id, true);
+    if (answer.status !== "draft") throw new Error(answer.status);
+    const again = await write().send("again", { id: answer.id, revision: 1 });
+    if (again.status !== "waiting") throw new Error(again.status);
+    // As when the draft was made and the send could not be cancelled.
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE outbound_schedules SET state='scheduled' WHERE operation_id=?",
+    )
+      .bind(first.operation_id)
+      .run();
+    expect(await write().revise(id, true)).toEqual({
+      status: "newer",
+      id: `sent_${again.operation}`,
+    });
+    expect((await waitingRows()).map((row) => row.id)).toEqual([`sent_${again.operation}`]);
+  });
+
+  it("finds what was sent since by the drafts alone", async () => {
+    const plans: string[] = [];
+    const prepare = env.MAIL_CATALOG.prepare.bind(env.MAIL_CATALOG);
+    const { operation, id } = await scheduled("plans");
+    await dispatchScheduledSends(environment, () => Date.now() + HOUR + 60_000);
+    await reached(operation, "jane@two.example", "bounced");
+    const watched = vi.spyOn(env.MAIL_CATALOG, "prepare").mockImplementation((sql) => {
+      plans.push(sql);
+      return prepare(sql);
+    });
+    const answer = await write().revise(id, false);
+    if (answer.status !== "draft") throw new Error(answer.status);
+    await ready({ kind: "draft", id: answer.id });
+    watched.mockRestore();
+    const plan = async (part: string) => {
+      const sql = plans.find((one) => one.includes(part))!;
+      const count = sql.includes("?1") ? 3 : sql.split("?").length - 1;
+      const { results } = await prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...Array.from({ length: count }, () => "[]"))
+        .all<{ detail: string }>();
+      return results.map(({ detail }) => detail).join("\n");
+    };
+    const made = await plan("SELECT draft_id,operation_id FROM (");
+    expect(made).toContain("outbound_operations_draft (principal_id=? AND draft_id>? AND");
+    expect(made).toContain("outbound_schedules_draft (principal_id=? AND draft_id>? AND");
+    expect(await plan("CROSS JOIN")).toMatch(/SCAN r USING INDEX outbound_recipients_failed/);
+  });
+
   it("does not hide the mail that waits behind what was held", async () => {
     const held = await scheduled("held");
     await dispatchScheduledSends(environment, () => Date.now() + 2 * HOUR);
@@ -668,10 +725,18 @@ describe("a sent mail", () => {
     const later = await write().revise(`sent_${operation}`, false);
     if (later.status !== "draft") throw new Error(later.status);
     expect(later.id).not.toBe(answer.id);
-    expect((await ready({ kind: "draft", id: later.id })).written.to).toEqual([
-      "jane@two.example",
-      "bob@two.example",
-    ]);
+    expect((await ready({ kind: "draft", id: later.id })).written).toMatchObject({
+      to: ["jane@two.example"],
+      cc: [],
+    });
+    // Nor is anybody in two drafts: a third one is not for jane, who has hers.
+    await reached(operation, "carol@two.example", "bounced");
+    const third = await write().revise(`sent_${operation}`, false);
+    if (third.status !== "draft") throw new Error(third.status);
+    expect((await ready({ kind: "draft", id: third.id })).written).toMatchObject({
+      to: ["carol@two.example"],
+      cc: [],
+    });
   });
 
   it("is sent again when the mail it answered is gone, and not without its files", async () => {

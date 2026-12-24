@@ -14,7 +14,6 @@ import {
   SENT_ID,
 } from "./mail-read.ts";
 import type { MailLiveEnvironment } from "./mail-live.ts";
-import { sha256Hex } from "./model-request.ts";
 import { controlFree, forwardSubject, replySubject, truncateBytes } from "./outbound-compose.ts";
 import {
   cancelScheduledSend,
@@ -23,6 +22,7 @@ import {
   sendWithUndo,
   UNDO_SECONDS,
   againDraft,
+  DRAFT_WAITS_SQL,
   newerSend,
   waitingSend,
   waitingSends,
@@ -226,11 +226,11 @@ async function unreached(
 ): Promise<string[]> {
   const everyone = [...to, ...cc, ...bcc];
   if (!everyone.length) return [];
-  // From the few that failed (outbound_recipients_failed), not from all that was ever sent. A
-  // mail that was refused whole says nothing about an address.
+  // CROSS JOIN: from the few that failed (outbound_recipients_failed), not from all that was
+  // ever sent. A mail that was refused whole says nothing about an address.
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT DISTINCT lower(r.address) AS address FROM outbound_recipients r
-      JOIN outbound_operations o ON o.operation_id=r.operation_id
+      CROSS JOIN outbound_operations o ON o.operation_id=r.operation_id
       WHERE r.state IN ('bounced','rejected','suppressed','failed')
         AND lower(r.address) IN (SELECT value FROM json_each(?))
         AND o.principal_id=? AND o.state<>'rejected'
@@ -520,32 +520,71 @@ async function draftThere(env: WebWriteEnvironment, principal: MailPrincipal, id
   }
 }
 
+/** The drafts that were made of a send to send it again, and what was sent of them, each the
+ * last first. A draft's ID ends with the places of its recipients among those of the send, as
+ * the bits of a hexadecimal number: the owner may have put another address in it since. */
+async function madeOf(env: WebWriteEnvironment, principal: MailPrincipal, operation: string) {
+  const range = [principal.id, againDraft(operation), `${againDraft(operation)}g`];
+  const [drafts, sends] = await env.MAIL_CATALOG.withSession("first-primary").batch<{
+    draft_id: string;
+    operation_id: string;
+  }>([
+    env.MAIL_CATALOG.prepare(
+      `SELECT draft_id FROM outbound_drafts
+        WHERE principal_id=? AND draft_id>=? AND draft_id<? ORDER BY created_at DESC`,
+    ).bind(...range),
+    env.MAIL_CATALOG.prepare(
+      `SELECT draft_id,operation_id FROM (
+        SELECT draft_id,operation_id,created_at FROM outbound_operations
+          WHERE principal_id=?1 AND draft_id>=?2 AND draft_id<?3
+            AND state NOT IN ('rejected','prepared')
+        UNION ALL SELECT q.draft_id,q.operation_id,q.created_at FROM outbound_schedules q
+          WHERE q.principal_id=?1 AND q.draft_id>=?2 AND q.draft_id<?3 AND ${DRAFT_WAITS_SQL}
+      ) ORDER BY created_at DESC`,
+    ).bind(...range),
+  ]);
+  const places = (id: string) => BigInt(`0x${id.slice(againDraft(operation).length)}`);
+  const sent = sends!.results.map((row) => ({ ...row, places: places(row.draft_id) }));
+  const kept = drafts!.results
+    .filter(({ draft_id: id }) => !sent.some((one) => one.draft_id === id))
+    .map(({ draft_id: id }) => ({ id, places: places(id) }));
+  return { sent, kept };
+}
+const together = (all: { places: bigint }[]) => all.reduce((sum, one) => sum | one.places, 0n);
+
 /** A composed message as a draft of its own, its text with what it quotes or forwards as it
- * went or was to go. One for each send and those it is for, so that asked for again it is the
- * same, or what was sent of it; and another one once it failed for more of them. */
+ * went or was to go: for all its recipients, or for those that `failed`. Nobody is in two
+ * drafts of one send, nor in one after they were sent another. */
 async function draftAgain(
   env: WebWriteEnvironment,
   principal: MailPrincipal,
   operation: string,
-  mail: NormalizedMail,
+  whole: NormalizedMail,
+  failed: Set<string> | null = null,
 ): Promise<{ status: "draft" | "newer"; id: string; made: boolean }> {
-  const everyone = [...mail.to, ...mail.cc, ...mail.bcc].map((one) => one.toLowerCase()).sort();
-  const id =
-    againDraft(operation) +
-    (await sha256Hex(new TextEncoder().encode(JSON.stringify(everyone)))).slice(0, 16);
-  const sent = await env.MAIL_CATALOG.prepare(
-    `SELECT operation_id FROM (
-      SELECT operation_id,created_at FROM outbound_operations
-        WHERE principal_id=?1 AND draft_id=?2 AND state<>'rejected'
-      UNION ALL SELECT operation_id,created_at FROM outbound_schedules
-        WHERE principal_id=?1 AND draft_id=?2 AND state='scheduled'
-    ) ORDER BY created_at DESC LIMIT 1`,
-  )
-    .bind(principal.id, id)
-    .first<string>("operation_id");
-  if (sent) return { status: "newer", id: `sent_${sent}`, made: false };
+  const everyone = [...whole.to, ...whole.cc, ...whole.bcc];
+  const isFor = (one: string) => !failed || failed.has(one.toLowerCase());
+  const bit = (index: number) => 1n << BigInt(index);
+  const wanted = everyone.reduce((sum, one, index) => (isFor(one) ? sum | bit(index) : sum), 0n);
+  const { sent, kept } = await madeOf(env, principal, operation);
+  const left = wanted & ~together(sent);
+  if (left === 0n) return { status: "newer", id: `sent_${sent[0]!.operation_id}`, made: false };
+  const places = left & ~together(kept);
+  if (places === 0n) {
+    const { id } = kept.find((one) => one.places & left)!;
+    return { status: "draft", id, made: false };
+  }
+  const id = againDraft(operation) + places.toString(16);
+  const mail = { ...whole };
+  if (places !== bit(everyone.length) - 1n) {
+    const chosen = new Set(everyone.filter((_one, index) => places & bit(index)));
+    const only = (addresses: string[]) => addresses.filter((one) => chosen.has(one));
+    let [to, cc, bcc] = [only(whole.to), only(whole.cc), only(whole.bcc)];
+    if (!to.length) [to, cc] = [cc, []];
+    if (!to.length && bcc.length === 1) [to, bcc] = [bcc, []];
+    Object.assign(mail, { to, cc, bcc });
+  }
   const there = { status: "draft", id, made: false } as const;
-  if (await draftThere(env, principal, id)) return there;
   const { text: body, html, attachments } = mail.payload;
   const input: DraftInput = {
     from_address: mail.from_address,
@@ -586,17 +625,27 @@ async function revise(
   // It has gone since, or was taken back elsewhere: whom it did not reach was not asked about.
   if (!waits && shownWaiting) return { status: "gone" };
   if (waits) {
-    if (waits.newer) return { status: "newer", id: `sent_${waits.newer}` };
+    const taken = async () => {
+      try {
+        await cancelScheduledSend(env, principal, operation);
+        return true;
+      } catch (error) {
+        if (error instanceof OutboundError && error.code === "too_late_to_cancel") return false;
+        throw error;
+      }
+    };
+    if (waits.newer) {
+      // One that still waits would go as well.
+      if (waits.state === "scheduled" && !(await taken())) return { status: "gone" };
+      return { status: "newer", id: `sent_${waits.newer}` };
+    }
     const there = await draftThere(env, principal, waits.draft_id);
     if (!there && waits.mail === null) throw new OutboundError("send_content_unavailable");
     // Kept before it is taken back, whose message goes with it.
     const draft = there
       ? ({ status: "draft", id: there, made: false } as const)
       : await draftAgain(env, principal, operation, waits.mail!);
-    try {
-      await cancelScheduledSend(env, principal, operation);
-    } catch (error) {
-      if (!(error instanceof OutboundError) || error.code !== "too_late_to_cancel") throw error;
+    if (!(await taken())) {
       if (draft.made) await deleteDraft(env, principal, draft.id);
       return { status: "gone" };
     }
@@ -619,14 +668,10 @@ async function revise(
   const failed = new Set(
     results.filter(({ state }) => FAILED.has(state)).map(({ address: one }) => one.toLowerCase()),
   );
-  // Those whom it reached do not get it twice.
-  const only = (addresses: string[]) => addresses.filter((one) => failed.has(one.toLowerCase()));
-  let [to, cc, bcc] = [only(input.to), only(input.cc), only(input.bcc)];
-  if (!to.length) [to, cc] = [cc, []];
-  if (!to.length && bcc.length === 1) [to, bcc] = [bcc, []];
   // It has reached them since its page was shown.
-  if (!to.length && !bcc.length) return { status: "gone" };
-  const again = await draftAgain(env, principal, operation, { ...input, to, cc, bcc });
+  if (!failed.size) return { status: "gone" };
+  // Those whom it reached do not get it twice.
+  const again = await draftAgain(env, principal, operation, input, failed);
   return { status: again.status, id: again.id };
 }
 

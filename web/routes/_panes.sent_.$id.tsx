@@ -213,7 +213,7 @@ function NotSent({ mail, now, ...page }: { mail: SentPage; now: number; timeZone
         </span>
       </p>
       <div className="mt-2.5 flex flex-wrap gap-2">
-        {notSent && mail.newer ? null : (
+        {notSent && !waits && mail.newer ? null : (
           <button type="button" disabled={busy} onClick={() => void revise()} className={ACTION}>
             {!notSent
               ? "Fix the address and send again"

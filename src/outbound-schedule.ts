@@ -272,24 +272,29 @@ export interface WaitingSend {
  * hexadecimal digits. */
 export const againDraft = (operation: string) => `draft_again_${operation}_`;
 
+/** A schedule `q` of a draft that waits, said so that SQLite finds it by its draft: these are
+ * the terms of the partial index outbound_schedules_draft. */
+export const DRAFT_WAITS_SQL = `q.state='scheduled' AND q.state IN ('scheduled','dispatched') AND q.draft_id IS NOT NULL`;
+
 /** The last send since of what the row `s` of `outbound_schedules` or `outbound_operations`
- * was to send: of its draft, or of one that was made of it. A refused one is none. */
+ * was to send: of its draft, or of one that was made of it. A refused one is none,
+ * nor is one that never started. */
 const NEWER_SQL = `(SELECT operation_id FROM (
     SELECT o.operation_id,o.created_at FROM outbound_operations o
       WHERE o.principal_id=s.principal_id AND o.draft_id=s.draft_id
-        AND o.state<>'rejected' AND o.created_at>s.created_at
+        AND o.state NOT IN ('rejected','prepared') AND +o.created_at>s.created_at
     UNION ALL SELECT o.operation_id,o.created_at FROM outbound_operations o
-      WHERE o.principal_id=s.principal_id AND o.state<>'rejected'
+      WHERE o.principal_id=s.principal_id AND o.state NOT IN ('rejected','prepared')
         AND o.draft_id>='draft_again_'||s.operation_id||'_' AND o.draft_id<'draft_again_'||s.operation_id||'_g'
     UNION ALL SELECT q.operation_id,q.created_at FROM outbound_schedules q
       WHERE q.principal_id=s.principal_id AND q.draft_id=s.draft_id
-        AND q.state='scheduled' AND q.created_at>s.created_at
+        AND ${DRAFT_WAITS_SQL} AND q.created_at>s.created_at
     UNION ALL SELECT q.operation_id,q.created_at FROM outbound_schedules q
-      WHERE q.principal_id=s.principal_id AND q.state='scheduled'
+      WHERE q.principal_id=s.principal_id AND ${DRAFT_WAITS_SQL}
         AND q.draft_id>='draft_again_'||s.operation_id||'_' AND q.draft_id<'draft_again_'||s.operation_id||'_g'
   ) ORDER BY created_at DESC LIMIT 1)`;
-const WAITING_SQL = `SELECT s.operation_id,s.state,s.send_at,s.draft_id,s.failure_code,
-    s.input_key,s.input_hash,${NEWER_SQL} AS newer FROM outbound_schedules s`;
+const waitingSql = (newer: string) => `SELECT s.operation_id,s.state,s.send_at,s.draft_id,
+    s.failure_code,s.input_key,s.input_hash,${newer} AS newer FROM outbound_schedules s`;
 type WaitingRecord = Omit<WaitingSend, "mail"> & { input_key: string | null; input_hash: string };
 
 async function withMail(ctx: OutboundContext, rows: WaitingRecord[]): Promise<WaitingSend[]> {
@@ -310,13 +315,13 @@ async function listWaiting(ctx: OutboundContext, principal: MailPrincipal, limit
   const [held, waits] = await db.batch<WaitingRecord>([
     db
       .prepare(
-        `${WAITING_SQL} WHERE s.principal_id=? AND s.state='needs_review'
+        `${waitingSql("NULL")} WHERE s.principal_id=? AND s.state='needs_review'
         AND s.input_key IS NOT NULL AND ${NEWER_SQL} IS NULL ORDER BY s.send_at DESC,s.rowid LIMIT ?`,
       )
       .bind(principal.id, limit),
     db
       .prepare(
-        `${WAITING_SQL} WHERE s.principal_id=? AND s.state='scheduled'
+        `${waitingSql(NEWER_SQL)} WHERE s.principal_id=? AND s.state='scheduled'
         ORDER BY s.send_at,s.rowid LIMIT ?`,
       )
       .bind(principal.id, limit),
@@ -332,7 +337,7 @@ async function oneWaiting(ctx: OutboundContext, principal: MailPrincipal, operat
   authorize(principal, false, true);
   const { results } = await ctx.MAIL_CATALOG.withSession("first-primary")
     .prepare(
-      `${WAITING_SQL} WHERE s.operation_id=? AND s.principal_id=?
+      `${waitingSql(NEWER_SQL)} WHERE s.operation_id=? AND s.principal_id=?
         AND s.state IN ('scheduled','needs_review')`,
     )
     .bind(operation, principal.id)

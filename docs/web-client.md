@@ -929,7 +929,7 @@ downloaded there yet.
   it went, what it quoted or forwarded in it, and the same files; a file taken
   from another mail is copied for it. It still answers what the mail answered.
   Pressed again, it is the same draft, or the mail that was sent from it. When
-  more recipients fail later, they get a draft of their own.
+  more recipients fail later, a draft of their own is for them alone.
 - **It has not gone.** The same address shows a mail that the provider refused
   and, under `mail:send`, one that waits or was held. It says when the mail
   goes, or why it did not. "Take it back and edit" cancels the first and opens
