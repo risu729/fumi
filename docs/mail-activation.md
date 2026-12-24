@@ -136,12 +136,18 @@ mise exec -- cf access login --quiet https://fumi.takuk.me
 mise exec -- cf access curl https://fumi.takuk.me/mcp -- \
   --request POST --header 'Content-Type: application/json' \
   --header 'Accept: application/json, text/event-stream' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fumi-owner-check","version":"1"}}}'
+  --header 'MCP-Protocol-Version: 2026-07-28' --header 'MCP-Method: server/discover' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"fumi-owner-check","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
+
+The endpoint [accepts only MCP 2026-07-28](agent-mail.md#mcp-version). For
+`tools/list` or `tools/call`, change `method` and the `MCP-Method` header
+together. A call also needs `params.name` with the tool, the same name in an
+`MCP-Name` header, and `params.arguments`. Every request carries `_meta`.
 
 `access curl` injects the application token. Do not print or copy it into logs
 or create a service token for this interactive test. An allowed Access identity
-still needs its server-side `MAIL_GRANTS` entry. Verify MCP initialization and
+still needs its server-side `MAIL_GRANTS` entry. Verify MCP discovery and
 scoped tools, authenticated downloads, one authorized send and its received
 copy, then provider-event projection. Signed MCP notifications are deferred; see
 the

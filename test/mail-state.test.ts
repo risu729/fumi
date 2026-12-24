@@ -351,7 +351,10 @@ describe("mail state", () => {
 
   it("lists set_mail_state over MCP only with mail:state, and sets the state through it", async () => {
     async function connect(principal: MailPrincipal) {
-      const client = new Client({ name: "synthetic-agent", version: "1" });
+      const client = new Client(
+        { name: "synthetic-agent", version: "1" },
+        { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+      );
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
           fetch: async (url, init) => handleMcp(new Request(url, init), context(), principal),

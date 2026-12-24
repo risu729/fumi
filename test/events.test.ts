@@ -737,6 +737,8 @@ describe("webhook origin configuration", () => {
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2026-07-28",
+            "MCP-Method": "server/discover",
             "cf-access-jwt-assertion": await new SignJWT({ type: "app", sub: "owner" })
               .setProtectedHeader({ alg: "RS256", kid: jwk.kid })
               .setIssuer(issuer)
@@ -748,11 +750,13 @@ describe("webhook origin configuration", () => {
           body: JSON.stringify({
             jsonrpc: "2.0",
             id: 1,
-            method: "initialize",
+            method: "server/discover",
             params: {
-              protocolVersion: "2025-11-25",
-              capabilities: {},
-              clientInfo: { name: "synthetic", version: "1" },
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": { name: "synthetic", version: "1" },
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
             },
           }),
         }),

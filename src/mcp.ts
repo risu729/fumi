@@ -928,7 +928,7 @@ export async function handleMcp(
   const handler = createMcpHandler(
     () => createMailMcpServer(env, principal, env.API_ORIGIN ?? request.url),
     {
-      legacy: "stateless",
+      legacy: "reject",
       responseMode: "json",
       maxRequestBodySize: MAX_MCP_REQUEST_BYTES,
       // Includes header or protocol rejections before tools/call. SDK messages can
