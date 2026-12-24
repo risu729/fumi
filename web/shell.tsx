@@ -21,6 +21,11 @@ const places = [
 export const ICON_BUTTON =
   "flex size-11 shrink-0 items-center justify-center rounded-xl hover:bg-hover";
 
+/** A list's own width on a phone or beside a mail, at least as tall as the screen. */
+export function Column({ children }: { children: ReactNode }) {
+  return <div className="mx-auto min-h-dvh max-w-3xl pb-4">{children}</div>;
+}
+
 /** The top of a place: its name and what can be done there. */
 export function Bar({ title, children }: { title: string; children?: ReactNode }) {
   return (

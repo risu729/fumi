@@ -1,5 +1,5 @@
 import { Outlet, createFileRoute, useLocation, useMatches } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AllMail, type AllMailData } from "../all-mail.tsx";
 import { type ListSearch, sentPosition } from "../list-address.ts";
 import { LoadFailed } from "../load-failed.tsx";
@@ -7,7 +7,7 @@ import { getMailList, getSentList, type ListAnswer } from "../mail.ts";
 import { type SentData, SentList } from "../sent-list.tsx";
 import { Shell } from "../shell.tsx";
 import { ToDo } from "../todo.tsx";
-import { openPane, useWide } from "../wide.ts";
+import { listPane, openPane, useWide } from "../wide.ts";
 
 /**
  * The lists and what they open (ADR 0030). A phone shows one or the other; a wide window
@@ -118,7 +118,7 @@ function Panes() {
     <Shell place={address ? undefined : (last?.place ?? own)}>
       <div className="lg:flex">
         {shown && (address || wide) ? (
-          <ListPane key={keyOf(shown)} name={keyOf(shown)} beside={!address}>
+          <ListPane key={shown.place} name={keyOf(shown)} beside={!address}>
             {shown.place === "/" ? (
               <ToDo loaded={shown.loaded} />
             ) : shown.place === "/mail" ? (
@@ -198,8 +198,9 @@ function ListPane(props: { name: string; beside: boolean; children: ReactNode })
   // the address changes beside it is where the owner scrolled it, so the router must not
   // find it by the name it had at another address.
   const href = useLocation({ select: (location) => location.href });
-  const [name, setName] = useState({ href, moved: "" });
-  if (name.href !== href) setName({ href, moved: `-${++moves}` });
+  const [name, setName] = useState({ list: props.name, href, moved: "" });
+  if (name.list !== props.name) setName({ list: props.name, href, moved: "" });
+  else if (name.href !== href) setName({ ...name, href, moved: `-${++moves}` });
   return (
     <div
       // The screen itself, or what stands beside the open mail. One element for both, so
@@ -210,9 +211,25 @@ function ListPane(props: { name: string; beside: boolean; children: ReactNode })
       // The rows' places are held by web/live-list.tsx, as on the page itself (web/app.css).
       className={`${PANE} [overflow-anchor:none] lg:overflow-y-auto ${props.beside ? "print:hidden" : ""}`}
     >
+      <Rewind name={props.name} />
       {props.children}
     </div>
   );
+}
+
+/**
+ * Another query of the same screen starts at its top. It comes before the list, so that a
+ * list the owner returns to finds the pane there before it goes to its place.
+ */
+function Rewind({ name }: { name: string }) {
+  // Not as the pane is first drawn: a reload finds it where the router has put it.
+  const last = useRef(name);
+  useLayoutEffect(() => {
+    if (last.current === name) return;
+    last.current = name;
+    listPane()?.scrollTo(0, 0);
+  }, [name, last]);
+  return null;
 }
 
 /** The shape of a list whose rows are still being read. */

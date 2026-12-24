@@ -1,90 +1,118 @@
-import AtSign from "lucide-react/icons/at-sign";
-import Calendar from "lucide-react/icons/calendar";
 import Check from "lucide-react/icons/check";
-import ListTodo from "lucide-react/icons/list-todo";
-import Route from "lucide-react/icons/route";
-import ShieldAlert from "lucide-react/icons/shield-alert";
-import MailIcon from "lucide-react/icons/mail";
-import MessageSquareText from "lucide-react/icons/message-square-text";
-import Paperclip from "lucide-react/icons/paperclip";
-import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
-import User from "lucide-react/icons/user";
+import ChevronDown from "lucide-react/icons/chevron-down";
 import X from "lucide-react/icons/x";
-import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import {
-  type Filters,
-  sameChoices,
-  NO_FILTERS,
-  toggleChoice,
-  daysBefore,
-  smsFilters,
-} from "./search-query.ts";
-import {
-  NOT_NOTIFIED,
-  SEARCH_OUTCOMES,
-  SEARCH_STATES,
-  TODO,
-  type SearchOutcome,
-  type SearchState,
-} from "../src/search-values.ts";
-import { SuggestInput, useCorrespondents } from "./suggest-input.tsx";
+import { useLocation } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { NOT_NOTIFIED, type SearchOutcome, type SearchState, TODO } from "../src/search-values.ts";
+import { PersonField } from "./person-field.tsx";
+import { daysBefore, type Filters, sameChoices, smsFilters } from "./search-query.ts";
+import { useWide } from "./wide.ts";
 
-type Icon = ComponentType<{
-  "aria-hidden"?: boolean | "true";
-  size?: number;
-  strokeWidth?: number;
-}>;
+/** Mail or SMS alone (`?type=`), or null for both. */
+export type Kind = "mail" | "sms";
 
-const FILTER_NAMES = {
-  from: "From",
-  to: "To",
-  date: "Date",
-  attachment: "Files",
-  state: "Status",
-  outcome: "Outcome",
-  spam: "Spam",
-};
-type FilterKey = keyof typeof FILTER_NAMES;
-export type FilterPanel = FilterKey | "all";
+/** A choice of a field: its words, and what they mean where they do not say it. */
+interface Choice<Value> {
+  label: string;
+  hint?: string;
+  value: Value;
+}
+type Handling = Pick<Filters, "outcome" | "spam">;
 
-const STATE_FILTER_WORDS: Record<SearchState, string> = {
+const STATES: Choice<readonly SearchState[] | null>[] = [
+  { label: "Any", value: null },
+  { label: "To do", hint: "New and kept", value: TODO },
+  { label: "Kept", hint: "Something is still owed", value: ["kept"] },
+  { label: "Done", value: ["done"] },
+];
+const HANDLINGS: Choice<Handling>[] = [
+  { label: "Any", value: { outcome: null, spam: null } },
+  {
+    label: "Notified",
+    hint: "fumi asked the bot to look at it",
+    value: { outcome: ["notified"], spam: null },
+  },
+  {
+    label: "Not notified",
+    hint: "Everything else, plugins included",
+    value: { outcome: NOT_NOTIFIED, spam: null },
+  },
+  {
+    label: "Handled by a plugin",
+    hint: "Such as Kogane or Pateat",
+    value: { outcome: ["owner"], spam: null },
+  },
+  {
+    label: "Undecided or failed",
+    hint: "fumi could not finish",
+    value: { outcome: ["unknown", "failed"], spam: null },
+  },
+  { label: "Spam", value: { outcome: null, spam: true } },
+];
+const KINDS: Choice<Kind | null>[] = [
+  { label: "Mail and SMS", value: null },
+  { label: "Mail", value: "mail" },
+  { label: "SMS", value: "sms" },
+];
+
+// What a typed operator selects that no choice does, such as `is:unmarked`.
+const STATE_WORDS: Record<SearchState, string> = {
   new: "New",
   kept: "Kept",
   done: "Done",
   unmarked: "Unmarked",
 };
-const OUTCOME_FILTER_WORDS: Record<SearchOutcome, string> = {
+const OUTCOME_WORDS: Record<SearchOutcome, string> = {
   notified: "Notified",
   left: "Left",
   ignored: "Ignored",
-  owner: "Handled by owner",
+  owner: "Handled by a plugin",
   unknown: "Undecided",
   pending: "Pending",
   failed: "Failed",
   none: "No result",
 };
-/** The words of the spam filter (ADR 0021): `is:spam` and `-is:spam`. */
-export const SPAM_FILTER_WORDS = { spam: "Spam", "not-spam": "Not spam" } as const;
-const spamWords = (spam: boolean | null) =>
-  spam === null ? null : SPAM_FILTER_WORDS[spam ? "spam" : "not-spam"];
-/** Mail or SMS alone (`?type=`), or null for both. */
-export type Kind = "mail" | "sms";
+
+const same = (one: readonly string[] | null, other: readonly string[] | null) =>
+  one === null || other === null ? one === other : sameChoices(one, other);
+const stateChoice = (filters: Filters) => STATES.find(({ value }) => same(filters.state, value));
+const handlingChoice = (filters: Filters) =>
+  HANDLINGS.find(
+    ({ value }) => same(filters.outcome, value.outcome) && filters.spam === value.spam,
+  );
+
+function stateWords(filters: Filters): string | null {
+  if (filters.state === null) return null;
+  return stateChoice(filters)?.label ?? filters.state.map((state) => STATE_WORDS[state]).join(", ");
+}
+function handlingWords(filters: Filters): string | null {
+  if (filters.outcome === null && filters.spam === null) return null;
+  const choice = handlingChoice(filters);
+  if (choice) return choice.label;
+  const results = same(filters.outcome, NOT_NOTIFIED)
+    ? ["Not notified"]
+    : (filters.outcome?.map((result) => OUTCOME_WORDS[result]) ?? []);
+  const spam = filters.spam === null ? [] : [filters.spam ? "Spam" : "Not spam"];
+  return [...results, ...spam].join(", ");
+}
 
 /** `2026-12-04` as `Dec 4`, with the year unless it is known to be this one. */
 function shortDate(day: string, now: number | null) {
-  const [year, month, date] = day.split("-").map(Number);
-  return new Date(Date.UTC(year!, month! - 1, date!)).toLocaleDateString("en-US", {
+  const date = new Date(day);
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
-    ...(now !== null && year === new Date(now).getUTCFullYear() ? {} : { year: "numeric" }),
+    ...(now !== null && date.getUTCFullYear() === new Date(now).getUTCFullYear()
+      ? {}
+      : { year: "numeric" }),
   });
 }
 /**
  * What the Date chip says of a range. `now` is the time the page was read, when it knows
  * one: without it, a range of the last days is named by its first day.
  */
-export function dateWords(filters: Filters, now: number | null): string | null {
+function dateWords(filters: Filters, now: number | null): string | null {
   const { after, before } = filters;
   if (after === null && before === null) return null;
   if (before === null) {
@@ -96,450 +124,456 @@ export function dateWords(filters: Filters, now: number | null): string | null {
   return `${shortDate(after, now)} – ${shortDate(before, now)}`;
 }
 
-/** The pill drawn 32 px tall; its `::after` makes a finger's target of 48 px. */
-const PILL =
-  "relative flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm after:absolute after:inset-x-0 after:-inset-y-2";
+const NAMES = {
+  state: "State",
+  from: "From",
+  handling: "Handling",
+  date: "Date",
+  files: "Has files",
+  type: "Type",
+  to: "To",
+} as const;
+type Field = keyof typeof NAMES;
+/** SMS have a state and a handling alone; the other fields are mail's. */
+const SMS_FIELDS: ReadonlySet<Field> = new Set(["state", "handling", "type"]);
 
-/** The label opens just this field. The cross takes it off without opening a sheet. */
-function Chip(props: {
-  icon: Icon;
-  label: string;
-  value: string | null;
-  onOpen: () => void;
-  onRemove: () => void;
-}) {
-  const Glyph = props.icon;
-  const { label, value } = props;
-  const title = value === null || label === value ? label : `${label}: ${value}`;
-  const active = value !== null;
-  return (
-    <div
-      className={`flex h-8 shrink-0 items-center rounded-full border bg-surface text-sm ${active ? "border-text font-medium text-text" : "border-line text-text"}`}
-    >
-      <button
-        type="button"
-        onClick={props.onOpen}
-        aria-haspopup="dialog"
-        aria-label={active ? `Edit ${title}` : label}
-        className={`flex h-12 max-w-56 min-w-12 items-center gap-1.5 rounded-full pl-3 hover:underline ${active ? "" : "pr-3"}`}
-      >
-        <Glyph aria-hidden="true" size={15} strokeWidth={1.8} />
-        <span className="truncate">{value ?? label}</span>
-      </button>
-      {active ? (
-        <button
-          type="button"
-          onClick={props.onRemove}
-          aria-label={`${title}, take off`}
-          title="Take off"
-          className="flex h-12 w-11 items-center justify-center rounded-full hover:text-text"
-        >
-          <X aria-hidden="true" size={15} strokeWidth={2} />
-        </button>
-      ) : null}
-    </div>
-  );
+/** What a field is narrowed to, in words; null when it is not. */
+function valueOf(field: Field, filters: Filters, kind: Kind | null, now: number | null) {
+  switch (field) {
+    case "state":
+      return stateWords(filters);
+    case "handling":
+      return handlingWords(filters);
+    case "date":
+      return dateWords(filters, now);
+    case "files":
+      return filters.attachment ? NAMES.files : null;
+    case "type":
+      return kind && KINDS.find(({ value }) => value === kind)!.label;
+    default:
+      return filters[field];
+  }
+}
+function without(field: Field, filters: Filters): Filters {
+  switch (field) {
+    case "handling":
+      return { ...filters, outcome: null, spam: null };
+    case "date":
+      return { ...filters, after: null, before: null };
+    case "files":
+      return { ...filters, attachment: false };
+    case "type":
+      return filters;
+    default:
+      return { ...filters, [field]: null };
+  }
 }
 
+/** The pill is 38 px tall; `::after` makes a finger's target of 46 px. */
+const TARGET = "relative after:absolute after:inset-x-0 after:-inset-y-1";
+
+/**
+ * One chip for each field of the query (ADR 0030), the ones in force first. A tap opens
+ * the field's choices, and a choice applies at once; the cross takes the field off. The
+ * chips scroll sideways on a phone, and stand in lines beside a mail.
+ */
 export function FilterChips(props: {
   filters: Filters;
+  kind: Kind | null;
   now: number | null;
-  mail: boolean;
-  onOpen: (field: FilterKey) => void;
-  onChange: (filters: Filters) => void;
-  children?: ReactNode;
+  onChange: (filters: Filters, kind: Kind | null) => void;
 }) {
-  const { filters, onOpen, onChange } = props;
-  const chip = (field: FilterKey, icon: Icon, value: string | null) => ({
-    icon,
-    label: FILTER_NAMES[field],
-    value,
-    onOpen: () => onOpen(field),
-    onRemove: () => onChange(without(filters, field)),
-  });
-  // From, Status, Outcome and Spam have shortcuts. Other fields appear when set.
-  const chips = [
-    ...(props.mail ? [chip("from", User, filters.from)] : []),
-    chip(
-      "state",
-      ListTodo,
-      sameChoices(filters.state, TODO)
-        ? "To do"
-        : (filters.state?.map((state) => STATE_FILTER_WORDS[state]).join(", ") ?? null),
-    ),
-    chip(
-      "outcome",
-      Route,
-      sameChoices(filters.outcome, NOT_NOTIFIED)
-        ? "Not notified"
-        : (filters.outcome?.map((result) => OUTCOME_FILTER_WORDS[result]).join(", ") ?? null),
-    ),
-    chip("spam", ShieldAlert, spamWords(filters.spam)),
-    ...[
-      chip("to", AtSign, filters.to),
-      chip("date", Calendar, dateWords(filters, props.now)),
-      chip("attachment", Paperclip, filters.attachment ? "Files" : null),
-    ].filter((each) => props.mail && each.value !== null),
-  ];
+  const { filters, kind } = props;
+  // The time it was opened at is what its "last days" count from.
+  const [open, setOpen] = useState<{ field: Field; now: number; chip: HTMLElement } | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  /** The chip changed last, until it is drawn in its new place. */
+  const changed = useRef<Field | null>(null);
+  const change = (field: Field, picked: Filters, only: Kind | null = kind) => {
+    const next = only === "sms" ? smsFilters(picked) : picked;
+    // The choice already in force: nothing to read again.
+    if (JSON.stringify([next, only]) === JSON.stringify([filters, kind])) return;
+    changed.current = field;
+    props.onChange(next, only);
+  };
+  const chips = (Object.keys(NAMES) as Field[])
+    .filter((field) => kind !== "sms" || SMS_FIELDS.has(field))
+    .map((field) => ({ field, value: valueOf(field, filters, kind, props.now) }))
+    .toSorted((one, other) => Number(one.value === null) - Number(other.value === null));
+  const said = JSON.stringify(chips);
+  // A changed chip moves among the others: the row goes back to its start, where the ones
+  // in force are, and the keyboard stays on a chip that moved or whose cross went away.
+  useEffect(() => {
+    const field = changed.current;
+    changed.current = null;
+    if (!field || !said) return;
+    list.current?.scrollTo({ left: 0 });
+    if (document.activeElement !== document.body) return;
+    list.current
+      ?.querySelector<HTMLElement>(`[data-field="${field}"] button`)
+      ?.focus({ preventScroll: true });
+  }, [said, list, changed]);
+  const chip = ({ field, value }: (typeof chips)[number]) => {
+    const name = NAMES[field];
+    const title = value === null || value === name ? name : `${name}: ${value}`;
+    const off = () => change(field, without(field, filters), field === "type" ? null : kind);
+    return (
+      <li
+        key={field}
+        data-field={field}
+        className={`flex h-[38px] shrink-0 items-center rounded-full border text-sm font-medium ${value === null ? "border-line" : "border-text bg-text text-on"}`}
+      >
+        {field === "files" && value !== null ? (
+          <span className="pl-3.5">{value}</span>
+        ) : (
+          <button
+            type="button"
+            aria-label={value === null ? name : `Edit ${title}`}
+            {...(field === "files"
+              ? { onClick: () => change(field, { ...filters, attachment: true }) }
+              : {
+                  "aria-haspopup": "dialog" as const,
+                  onClick: (event) =>
+                    setOpen({
+                      field,
+                      now: Date.now(),
+                      chip: event.currentTarget.parentElement!,
+                    }),
+                })}
+            className={`flex h-full max-w-56 min-w-11 items-center gap-1.5 rounded-full pl-3.5 ${value === null ? "pr-3 hover:bg-hover" : ""} ${TARGET}`}
+          >
+            <span className="truncate">{value ?? name}</span>
+            {value === null && field !== "files" ? (
+              <ChevronDown aria-hidden="true" size={15} strokeWidth={2} />
+            ) : null}
+          </button>
+        )}
+        {value === null ? null : (
+          <button
+            type="button"
+            onClick={off}
+            aria-label={`${title}, take off`}
+            title="Take off"
+            className={`flex h-full w-11 items-center justify-center rounded-full ${TARGET}`}
+          >
+            <X aria-hidden="true" size={15} strokeWidth={2.2} />
+          </button>
+        )}
+      </li>
+    );
+  };
   return (
-    <fieldset className="m-0 flex min-w-0 gap-2 overflow-x-auto border-0 px-3 pt-2 pb-2.5 [scrollbar-width:none]">
-      <legend className="sr-only">Filters</legend>
-      {props.children}
-      {/* The filters in force come first, so a narrowed screen shows what narrows it. */}
-      {chips
-        .filter((each) => each.value !== null)
-        .concat(chips.filter((each) => each.value === null))
-        .map((each) => (
-          <Chip key={each.label} {...each} />
-        ))}
-    </fieldset>
-  );
-}
-
-/** The button at the end of the search box that opens the filter sheet. */
-export function FilterButton(props: { on: boolean; onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={props.onOpen}
-      aria-haspopup="dialog"
-      aria-label={props.on ? "All filters, some set" : "All filters"}
-      title="All filters"
-      className="relative -mr-3 flex size-11 shrink-0 items-center justify-center rounded-full text-text hover:bg-hover"
-    >
-      <SlidersHorizontal aria-hidden="true" size={19} strokeWidth={1.8} />
-      {props.on ? (
-        <span
-          aria-hidden="true"
-          className="absolute top-2.5 right-2.5 size-2 rounded-full bg-text"
+    <>
+      <ul
+        ref={list}
+        aria-label="Filters"
+        data-chips=""
+        className="flex gap-2 overflow-x-auto px-4 py-1.5 [scrollbar-width:none] lg:flex-wrap lg:pb-2.5"
+      >
+        {chips.map(chip)}
+      </ul>
+      {open ? (
+        <Panel
+          field={open.field}
+          chip={open.chip}
+          now={open.now}
+          filters={filters}
+          kind={kind}
+          onClosed={() => setOpen(null)}
+          onChange={(next, only) => change(open.field, next, only)}
         />
       ) : null}
-    </button>
+    </>
   );
 }
 
-/** A filter with this part taken off. */
-function without(filters: Filters, key: FilterKey): Filters {
-  if (key === "date") return { ...filters, after: null, before: null };
-  if (key === "attachment") return { ...filters, attachment: false };
-  return { ...filters, [key]: null };
-}
-
-type Range = "any" | "7" | "30" | "dates";
-function rangeOf(filters: Filters, now: number): Range {
-  if (filters.after === null && filters.before === null) return "any";
-  if (filters.before === null) {
-    if (filters.after === daysBefore(now, 7)) return "7";
-    if (filters.after === daysBefore(now, 30)) return "30";
-  }
-  return "dates";
-}
-
-function Option(props: { on: boolean; icon?: Icon; label: string; onClick: () => void }) {
-  const Glyph = props.on ? Check : props.icon;
-  return (
-    <button
-      type="button"
-      aria-pressed={props.on}
-      onClick={props.onClick}
-      className={`${PILL} ${props.on ? "border-text font-medium text-text" : "border-line text-text"} bg-surface hover:bg-hover`}
-    >
-      {Glyph ? <Glyph aria-hidden="true" size={15} strokeWidth={1.8} /> : null}
-      {props.label}
-    </button>
-  );
-}
-
-function Section(props: { title: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="flex flex-col gap-2.5">
-      <h3 id={id} className="text-[13px] font-semibold text-muted">
-        {props.title}
-      </h3>
-      {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- A fieldset's legend would repeat the heading. */}
-      <div role="group" aria-labelledby={id} className="flex flex-wrap gap-x-2 gap-y-4">
-        {props.children}
-      </div>
-    </section>
-  );
-}
-
-/** A preset is shown alongside the individual choices it selects. */
-function Choices<T extends string>(props: {
-  title: string;
-  values: readonly T[];
-  selected: readonly T[] | null;
-  words: Record<T, string>;
-  preset: { label: string; values: readonly T[] };
-  onChange: (selected: readonly T[] | null) => void;
-}) {
-  const { selected, values, words, preset, onChange } = props;
-  return (
-    <Section title={props.title}>
-      <Option on={selected === null} label="Any" onClick={() => onChange(null)} />
-      <Option
-        on={sameChoices(selected, preset.values)}
-        label={preset.label}
-        onClick={() => onChange(preset.values)}
-      />
-      <div className="flex w-full flex-wrap gap-x-2 gap-y-4">
-        {values.map((value) => (
-          <Option
-            key={value}
-            on={selected === null || selected.includes(value)}
-            label={words[value]}
-            onClick={() => onChange(toggleChoice(values, selected, value))}
-          />
-        ))}
-      </div>
-    </Section>
-  );
-}
-
-const FIELD =
-  "min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-base text-text outline-none placeholder:text-muted focus:border-text";
-
-/** Mounted fresh on each opening. Every native close path applies the draft once,
- * including Escape and a tap outside the sheet. */
-export function FilterSheet(props: {
-  panel: FilterPanel;
-  filters: Filters;
-  now: number;
-  kind: Kind | null;
-  onApply: (filters: Filters, kind: Kind | null) => void;
-}) {
+/**
+ * What a field can be set to: from the foot of a phone's screen, under its chip on a wide
+ * window. It closes without a change on Escape, a tap outside or the cross.
+ */
+function Panel(
+  props: ChoicesProps & {
+    chip: HTMLElement;
+    onClosed: () => void;
+  },
+) {
+  const name = NAMES[props.field];
   const dialog = useRef<HTMLDialogElement>(null);
-  const [draft, setDraft] = useState(props.filters);
-  const [range, setRange] = useState<Range>(() => rangeOf(props.filters, props.now));
-  const [kind, setKind] = useState(props.kind);
-  const sms = kind === "sms";
-  const { panel } = props;
-  const title = panel === "all" ? "Filters" : `${FILTER_NAMES[panel]} filter`;
-  const show = (field: FilterKey) => panel === "all" || panel === field;
-  const senders = useCorrespondents("from", !sms && show("from"));
-  const recipients = useCorrespondents("to", !sms && show("to"));
+  const wide = useWide();
+  const [chip, setChip] = useState(() => props.chip.getBoundingClientRect());
+  // What a phone's keyboard covers at the foot of the screen, and what is left above it:
+  // the page keeps its height under a keyboard, so the choices move up themselves.
+  const [screen, setScreen] = useState<{ covered: number; height: number } | null>(null);
   useEffect(() => {
     const element = dialog.current;
     if (!element || element.open) return;
+    // The dialog takes the focus itself, so a touch screen shows no keyboard over it.
+    element.setAttribute("autofocus", "");
     element.showModal();
-    if (panel === "from" || panel === "to") element.querySelector("input")?.focus();
-  }, [panel]);
-  const pick = (next: Range) => {
-    setRange(next);
-    const after =
-      next === "7" ? daysBefore(props.now, 7) : next === "30" ? daysBefore(props.now, 30) : null;
-    setDraft((current) => (next === "dates" ? current : { ...current, after, before: null }));
-  };
-  const text = (key: "from" | "to") => (value: string) =>
-    setDraft((current) => ({ ...current, [key]: value.trim() === "" ? null : value }));
-  const apply = () => {
-    const clear = dialog.current?.returnValue === "clear";
-    if (clear && panel === "all") {
-      props.onApply(NO_FILTERS, null);
-      return;
-    }
-    const next = clear && panel !== "all" ? without(draft, panel) : draft;
-    props.onApply(sms ? smsFilters(next) : next, kind);
-  };
+    // The choice in force, or the field for a keyboard that is there already.
+    const first =
+      element.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+      (matchMedia("(pointer: fine)").matches ? element.querySelector("input") : null);
+    first?.focus();
+  }, []);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const measure = () => {
+      if (props.chip.isConnected) setChip(props.chip.getBoundingClientRect());
+      // A page zoomed by the fingers covers nothing.
+      setScreen(
+        viewport && viewport.scale === 1
+          ? {
+              covered: Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop),
+              height: viewport.height,
+            }
+          : null,
+      );
+    };
+    window.addEventListener("resize", measure);
+    viewport?.addEventListener("resize", measure);
+    viewport?.addEventListener("scroll", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      viewport?.removeEventListener("resize", measure);
+      viewport?.removeEventListener("scroll", measure);
+    };
+  }, [props.chip]);
+  // Back leads to another query under it, while a mail beside the list closes.
+  const href = useLocation({ select: (location) => location.href });
+  const [opened] = useState(href);
+  useEffect(() => {
+    if (href !== opened) dialog.current?.close();
+  }, [href, opened]);
+  const close = () => dialog.current?.close();
+  // A press that starts in the dialog and ends outside it, as text is marked, is no tap.
+  const outside = useRef(false);
+  const top = chip.bottom + 6;
   return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- A click on the backdrop; Escape closes it for the keyboard.
     <dialog
       ref={dialog}
-      onClose={apply}
-      aria-label={title}
-      closedby="any"
-      className="m-0 mt-auto max-h-[90dvh] w-full max-w-none overflow-y-auto rounded-t-2xl bg-surface p-0 text-text shadow-xl backdrop:bg-black/40 md:m-auto md:max-w-lg md:rounded-2xl"
+      aria-label={name}
+      onClose={props.onClosed}
+      // The backdrop is the dialog's own; what the dialog holds covers it whole.
+      onPointerDown={(event) => {
+        outside.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        if (outside.current && event.target === event.currentTarget) close();
+      }}
+      style={
+        wide
+          ? {
+              top,
+              left: Math.min(chip.left, window.innerWidth - 336),
+              maxHeight: `calc(100dvh - ${top + 16}px)`,
+            }
+          : screen
+            ? { marginBottom: screen.covered, maxHeight: screen.height * 0.9 }
+            : undefined
+      }
+      className="mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl bg-surface p-0 text-text shadow-xl outline-none backdrop:bg-black/40 md:max-w-lg lg:right-auto lg:bottom-auto lg:m-0 lg:w-80 lg:rounded-xl lg:border lg:border-line lg:backdrop:bg-transparent"
     >
-      <form method="dialog" className="flex flex-col">
-        <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-line bg-surface py-2 pr-2 pl-5">
-          <h2 className="min-w-0 flex-1 text-[17px] font-semibold">{title}</h2>
-          {/* Keep the field focused until a click lands. Hiding inline suggestions on
-              mouse down would move these buttons out from under the pointer. */}
+      <div className="sticky top-0 z-10 flex items-center bg-surface pt-2 pr-2 pl-5 lg:hidden">
+        <h2 className="flex-1 text-lg font-semibold">{name}</h2>
+        <button
+          type="button"
+          onClick={close}
+          aria-label="Close"
+          title="Close"
+          className="flex size-11 items-center justify-center rounded-xl hover:bg-hover"
+        >
+          <X aria-hidden="true" size={21} strokeWidth={1.8} />
+        </button>
+      </div>
+      <div className="pt-1 pb-4 lg:py-1.5">
+        <Choices
+          field={props.field}
+          now={props.now}
+          filters={props.filters}
+          kind={props.kind}
+          onChange={(filters, kind) => {
+            close();
+            props.onChange(filters, kind);
+          }}
+        />
+      </div>
+    </dialog>
+  );
+}
+
+interface ChoicesProps {
+  field: Field;
+  now: number;
+  filters: Filters;
+  kind: Kind | null;
+  onChange: (filters: Filters, kind?: Kind | null) => void;
+}
+function Choices(props: ChoicesProps) {
+  const { field, filters, kind, onChange } = props;
+  switch (field) {
+    case "state":
+      return (
+        <Options
+          choices={STATES}
+          on={stateChoice(filters)}
+          onPick={({ value }) => onChange({ ...filters, state: value })}
+        />
+      );
+    case "handling":
+      return (
+        <Options
+          choices={HANDLINGS}
+          on={handlingChoice(filters)}
+          onPick={({ value }) => onChange({ ...filters, ...value })}
+        />
+      );
+    case "type":
+      return (
+        <Options
+          choices={KINDS}
+          on={KINDS.find(({ value }) => value === kind)}
+          onPick={({ value }) => onChange(filters, value)}
+        />
+      );
+    case "date":
+      return <Dates now={props.now} filters={filters} onChange={onChange} />;
+    case "from":
+    case "to":
+      return (
+        <PersonField
+          field={field}
+          label={NAMES[field]}
+          value={filters[field] ?? ""}
+          onPick={(value) => onChange({ ...filters, [field]: value === "" ? null : value })}
+        />
+      );
+    default:
+      return null;
+  }
+}
+
+/** One choice of several, applied by a tap. Up and Down move between them too. */
+function Options<Value>(props: {
+  choices: Choice<Value>[];
+  on: Choice<Value> | undefined;
+  onPick: (choice: Choice<Value>) => void;
+}) {
+  return (
+    <ul>
+      {props.choices.map((choice) => (
+        <li key={choice.label}>
           <button
             type="button"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => dialog.current?.close("clear")}
-            className="min-h-11 rounded-full px-3 text-sm font-semibold text-text hover:bg-hover"
+            aria-pressed={choice === props.on}
+            onClick={() => props.onPick(choice)}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+              event.preventDefault();
+              const row = event.currentTarget.parentElement!;
+              const next = event.key === "ArrowDown" ? row.nextSibling : row.previousSibling;
+              if (next) (next.firstChild as HTMLElement).focus();
+            }}
+            className="flex min-h-[54px] w-full items-center gap-3 px-5 py-1.5 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-none lg:min-h-11 lg:px-3.5"
           >
-            Clear
+            <span className="w-[22px] shrink-0">
+              {choice === props.on ? <Check aria-hidden="true" size={19} strokeWidth={2} /> : null}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[15px] leading-5 font-medium">{choice.label}</span>
+              {choice.hint ? (
+                <span className="block text-[13px] leading-[18px] text-muted">{choice.hint}</span>
+              ) : null}
+            </span>
           </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const DATE_FIELD =
+  "h-11 w-full rounded-xl border border-transparent bg-hover px-3 text-base text-text outline-none focus:border-text";
+
+/** Before any mail; it refuses a year typed with two digits. */
+const FIRST_DAY = "1970-01-01";
+
+/** The last days, or from one day to another. */
+function Dates(props: { now: number; filters: Filters; onChange: (filters: Filters) => void }) {
+  const { filters, now, onChange } = props;
+  const week = daysBefore(now, 7);
+  const month = daysBefore(now, 30);
+  const ranges: Choice<string | null>[] = [
+    { label: "Any time", value: null },
+    { label: "Last 7 days", value: week },
+    { label: "Last 30 days", value: month },
+  ];
+  const pick: Choice<string | null> = {
+    label: "Pick dates",
+    hint: "From one day to another",
+    value: null,
+  };
+  const inForce =
+    filters.before === null ? ranges.find(({ value }) => value === filters.after) : undefined;
+  const [picking, setPicking] = useState(inForce === undefined);
+  const [after, setAfter] = useState(filters.after ?? "");
+  return (
+    <>
+      <Options
+        choices={[...ranges, pick]}
+        on={picking ? pick : inForce}
+        onPick={(choice) => {
+          if (choice.label === pick.label) setPicking(true);
+          else onChange({ ...filters, after: choice.value, before: null });
+        }}
+      />
+      {picking ? (
+        <form
+          className="px-5 pt-2 lg:px-3.5 lg:pb-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const typed = new FormData(event.currentTarget);
+            const day = (name: string) => {
+              const value = typed.get(name);
+              return typeof value === "string" && value !== "" ? value : null;
+            };
+            onChange({ ...filters, after: day("after"), before: day("before") });
+          }}
+        >
+          <div className="flex gap-3">
+            <label className="min-w-0 flex-1 text-[13px] text-muted">
+              On or after
+              <input
+                type="date"
+                name="after"
+                min={FIRST_DAY}
+                value={after}
+                onChange={(event) => setAfter(event.target.value)}
+                className={DATE_FIELD}
+              />
+            </label>
+            <label className="min-w-0 flex-1 text-[13px] text-muted">
+              Before
+              <input
+                type="date"
+                name="before"
+                // The browser says so when no day would be left between the two.
+                min={after === "" ? FIRST_DAY : daysBefore(Date.parse(after), -1)}
+                defaultValue={filters.before ?? ""}
+                className={DATE_FIELD}
+              />
+            </label>
+          </div>
+          <p className="pt-1.5 text-[13px] text-muted">Days start at 00:00 UTC.</p>
           <button
             type="submit"
-            onMouseDown={(event) => event.preventDefault()}
-            aria-label="Close"
-            title="Close"
-            className="flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-hover"
+            className="mt-3 h-11 w-full rounded-xl bg-text text-[15px] font-semibold text-on hover:opacity-90"
           >
-            <X aria-hidden="true" size={20} strokeWidth={1.8} />
+            Show
           </button>
-        </div>
-        <div className="flex flex-col gap-5 px-5 pt-4 pb-6">
-          {panel === "all" ? (
-            <>
-              <Section title="Type">
-                <Option on={kind === null} label="Mail and SMS" onClick={() => setKind(null)} />
-                <Option
-                  on={kind !== "sms"}
-                  icon={MailIcon}
-                  label="Mail"
-                  onClick={() => setKind(kind === null ? "mail" : null)}
-                />
-                <Option
-                  on={kind !== "mail"}
-                  icon={MessageSquareText}
-                  label="SMS"
-                  onClick={() => setKind(kind === null ? "sms" : null)}
-                />
-              </Section>
-              {sms ? (
-                <p className="text-sm text-muted">SMS are narrowed by Status, Outcome and Spam.</p>
-              ) : null}
-            </>
-          ) : null}
-          {!sms && show("from") ? (
-            <SuggestInput
-              label="From"
-              name="from"
-              value={draft.from ?? ""}
-              placeholder="Name or address"
-              className={FIELD}
-              suggestions={senders}
-              inline={panel === "from"}
-              onChange={text("from")}
-            />
-          ) : null}
-          {!sms && show("to") ? (
-            <SuggestInput
-              label="To"
-              name="to"
-              value={draft.to ?? ""}
-              placeholder="Address"
-              className={FIELD}
-              suggestions={recipients}
-              inline={panel === "to"}
-              onChange={text("to")}
-            />
-          ) : null}
-          {!sms && show("date") ? (
-            <>
-              <Section title="Received">
-                <Option on={range === "any"} label="Any time" onClick={() => pick("any")} />
-                <Option on={range === "7"} label="7 days" onClick={() => pick("7")} />
-                <Option on={range === "30"} label="30 days" onClick={() => pick("30")} />
-                <Option
-                  on={range === "dates"}
-                  icon={Calendar}
-                  label="Pick dates"
-                  onClick={() => pick("dates")}
-                />
-              </Section>
-              {range === "dates" ? (
-                <div className="flex gap-3">
-                  <label className="flex min-w-0 flex-1 flex-col gap-1 text-[13px] text-muted">
-                    On or after
-                    <input
-                      type="date"
-                      name="after"
-                      value={draft.after ?? ""}
-                      onChange={(event) =>
-                        setDraft((current) => ({
-                          ...current,
-                          after: event.target.value === "" ? null : event.target.value,
-                        }))
-                      }
-                      className={FIELD}
-                    />
-                  </label>
-                  <label className="flex min-w-0 flex-1 flex-col gap-1 text-[13px] text-muted">
-                    Before
-                    <input
-                      type="date"
-                      name="before"
-                      value={draft.before ?? ""}
-                      onChange={(event) =>
-                        setDraft((current) => ({
-                          ...current,
-                          before: event.target.value === "" ? null : event.target.value,
-                        }))
-                      }
-                      className={FIELD}
-                    />
-                  </label>
-                </div>
-              ) : null}
-              {range === "dates" ? (
-                <p className="-mt-2 text-[13px] text-muted">Days start at 00:00 UTC.</p>
-              ) : null}
-            </>
-          ) : null}
-          {!sms && show("attachment") ? (
-            <Section title="Has">
-              <Option
-                on={draft.attachment}
-                icon={Paperclip}
-                label="Files"
-                onClick={() =>
-                  setDraft((current) => ({ ...current, attachment: !current.attachment }))
-                }
-              />
-            </Section>
-          ) : null}
-          {show("state") ? (
-            <Choices
-              title="Status"
-              values={SEARCH_STATES}
-              words={STATE_FILTER_WORDS}
-              preset={{ label: "To do", values: TODO }}
-              selected={draft.state}
-              onChange={(state) => setDraft((current) => ({ ...current, state }))}
-            />
-          ) : null}
-          {show("outcome") ? (
-            <Choices
-              title="Outcome"
-              values={SEARCH_OUTCOMES}
-              words={OUTCOME_FILTER_WORDS}
-              preset={{ label: "Not notified", values: NOT_NOTIFIED }}
-              selected={draft.outcome}
-              onChange={(outcome) => setDraft((current) => ({ ...current, outcome }))}
-            />
-          ) : null}
-          {show("spam") ? (
-            <Section title="Spam">
-              {sms ? null : (
-                <Option
-                  on={draft.spam === null}
-                  label="Any"
-                  onClick={() => setDraft((current) => ({ ...current, spam: null }))}
-                />
-              )}
-              <Option
-                on={sms ? draft.spam === true : draft.spam !== false}
-                label={sms ? "Spam only" : SPAM_FILTER_WORDS.spam}
-                onClick={() =>
-                  setDraft((current) => ({
-                    ...current,
-                    spam: current.spam === null || (sms && !current.spam) ? true : null,
-                  }))
-                }
-              />
-              {sms ? null : (
-                <Option
-                  on={draft.spam !== true}
-                  label={SPAM_FILTER_WORDS["not-spam"]}
-                  onClick={() =>
-                    setDraft((current) => ({
-                      ...current,
-                      spam: current.spam === null ? false : null,
-                    }))
-                  }
-                />
-              )}
-            </Section>
-          ) : null}
-          <p className="text-sm text-muted">Changes apply when you close.</p>
-        </div>
-      </form>
-    </dialog>
+        </form>
+      ) : null}
+    </>
   );
 }

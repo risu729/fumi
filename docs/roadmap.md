@@ -633,7 +633,7 @@ and verification codes arrive by Web Push.
       2026-12-24 11:49 UTC), the phone and the laptop together in each part:
   - [x] the look, two-line rows, To do as the home screen, the list beside the
         mail on a wide window;
-  - [ ] one chip for each filter field with a list of single choices, in place
+  - [x] one chip for each filter field with a list of single choices, in place
         of the filter sheet;
   - [ ] the mail page, the file viewer opened from the list, and the screens
         shown while something loads;

@@ -244,36 +244,38 @@ describe("web client", () => {
     const smsOnly = await send("/mail?type=sms", { as: "texts" });
     expect(smsOnly.text).toContain(sms!.id);
     expect(smsOnly.text).not.toContain("mail_synthetic-beside");
-    expect(smsOnly.text).toContain('aria-label="SMS: show mail too"');
+    expect(smsOnly.text).toContain('aria-label="Type: SMS, take off"');
     // SMS go with no filter of the search's.
     expect(smsOnly.text).not.toContain(">From<");
     const mailAlone = await send("/mail?type=mail", { as: "texts" });
     expect(mailAlone.text).not.toContain(sms!.id);
     expect(mailAlone.text).toContain("mail_synthetic-beside");
-    expect(mailAlone.text).toContain('aria-label="Mail: show SMS too"');
+    expect(mailAlone.text).toContain('aria-label="Type: Mail, take off"');
     expect(mailAlone.text).toContain(">From<");
     const both = await send("/mail?type=synthetic", { as: "texts" });
     expect(both.text).toContain(sms!.id);
-    expect(both.text).not.toContain("show mail too");
-    // With "Not notified" too, the type's chip keeps the query, and SMS have the
-    // Status, Outcome and Spam chips alone.
+    expect(both.text).not.toContain('aria-label="Type: ');
+    // With "Not notified" too, both have a chip, and SMS have State beside them alone.
     const twice = await send(`/mail?q=${encodeURIComponent("-outcome:notified")}&type=sms`, {
       as: "texts",
     });
     expect(twice.text).toContain(sms!.id);
-    const chipOf = (label: string) =>
-      new RegExp(`<a aria-label="${label}"[^>]*>`).exec(twice.text)![0];
-    expect(chipOf("SMS: show mail too")).toContain('href="/mail?q=-outcome%3Anotified"');
-    expect(chipOf("SMS: show mail too")).not.toContain("aria-current");
-    expect(twice.text).toContain('aria-label="Outcome: Not notified, take off"');
-    expect(twice.text).not.toContain(">From<");
+    const chips = /<ul aria-label="Filters"[^]*?<\/ul>/.exec(twice.text)![0];
+    expect([...chips.matchAll(/aria-label="([^"]*)"/g)].map(([, label]) => label)).toEqual([
+      "Filters",
+      "Edit Handling: Not notified",
+      "Handling: Not notified, take off",
+      "Edit Type: SMS",
+      "Type: SMS, take off",
+      "State",
+    ]);
     // The list's address from before it and the search became one screen leads there.
     const legacy = await send("/?show=not-notified&type=sms", { as: "texts" });
     expect(legacy.response.status).toBe(307);
     expect(legacy.response.headers.get("location")).toBe("/mail?type=sms&q=-outcome%3Anotified");
     // Words with SMS alone: the search finds mail alone.
     expect((await send("/mail?q=needle&type=sms", { as: "texts" })).text).toContain(
-      "SMS are found by Status, Outcome and Spam alone.",
+      "SMS are found by State and Handling alone.",
     );
     // SMS alone to a sign-in that may not read them is an empty list.
     expect((await send("/mail?type=sms", { as: "reader" })).text).toContain("No SMS.");
@@ -430,7 +432,7 @@ describe("web client", () => {
 
     // The list narrowed to what was not notified (-outcome:notified, which the list reads
     // itself) shows its chip, which takes the narrowing off; the whole list shows none.
-    const chip = 'aria-label="Outcome: Not notified, take off"';
+    const chip = 'aria-label="Handling: Not notified, take off"';
     expect(text).not.toContain(chip);
     const narrowed = await send(`/mail?q=${encodeURIComponent("-outcome:notified")}`, {
       as: "reader",
@@ -666,8 +668,7 @@ describe("web client", () => {
     );
     expect(filtered.text).toContain('name="q" value="needle"');
     expect(filtered.text).toContain('aria-label="To: Owner Name, take off"');
-    expect(filtered.text).toContain('aria-label="Files, take off"');
-    expect(filtered.text).toContain('aria-label="All filters, some set"');
+    expect(filtered.text).toContain('aria-label="Has files, take off"');
     // The top is a form that sends its words to the same screen.
     expect((await send("/mail", { as: "reader" })).text).toContain('action="/mail" method="get"');
   });
@@ -685,8 +686,10 @@ describe("web client", () => {
       "cloud@example.invalid",
       "mycloud@example.invalid",
     ]);
-    // Nothing typed suggests nothing; the address already typed is not suggested.
-    expect(suggestionsFor(rows, " ")).toEqual([]);
+    // Nothing typed suggests the ones with the most mails, six at most; the address already
+    // typed is not suggested.
+    expect(suggestionsFor(rows, " ")).toEqual(rows);
+    expect(suggestionsFor([...rows, ...rows], "")).toHaveLength(6);
     expect(suggestionsFor(rows, "cloud@example.invalid").map((row) => row.address)).toEqual([
       "mycloud@example.invalid",
     ]);
@@ -801,7 +804,7 @@ describe("web client", () => {
       "x outcome:left -is:spam",
     );
     expect(withTyped("is:spam", { ...NO_FILTERS, spam: false })).toBe("is:spam");
-    // Every copy of an operator given twice, a date the sheet cannot show and other
+    // Every copy of an operator given twice, a date the chip cannot show and other
     // operators stay in the box as typed.
     expect(
       readQuery("to:a to:b after:2026-1-4 subject:x in:sent has:attachment has:attachment from:c"),
