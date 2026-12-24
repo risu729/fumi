@@ -759,6 +759,15 @@ agents.
 - **The relay URL** is the `destination.adapter.url` in fumi's private routing
   artifact.
 
+Amended (owner, 2026-12-24 14:44 UTC, "are fumi's notifications going to Muse
+now? If not, make them"): the active target for `fumi` is Muse since 2026-12-24
+15:36 UTC. The Grok accounts stay in the route as inactive targets, so
+`set_active` can switch back, and Grok's scheduled runs no longer call
+`set_active` for `fumi`. fumi's destination, body and signing did not change.
+The relay sends Muse a fixed sentence with the `messageId`, not the body; see
+tayori's
+[Muse document](https://github.com/risu729/tayori/blob/main/docs/muse.md#fumi-notifications).
+
 ## Decided mail under a new revision
 
 Decision (owner, 2026-12-12 04:02 UTC, on a decision card): after a rule change,
