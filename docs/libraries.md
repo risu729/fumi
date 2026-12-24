@@ -9,9 +9,10 @@ installed.
 ## Installed foundation
 
 Bun 1.4.4, Node 26.13.0, mise tasks/lockfile, hk 2.11.1 with
-[repo-checks v3.1.0](https://github.com/risu729/repo-checks/tree/v3.1.0), TypeScript
-7.0.2, [@risu729/tsconfigs 3.0.1](https://github.com/risu729/tsconfigs), Oxlint
-1.91.0, Oxfmt 0.75.0, shared
+[repo-checks v3.1.0](https://github.com/risu729/repo-checks/tree/v3.1.0),
+TypeScript 7.0.2,
+[@risu729/tsconfigs 3.0.1](https://github.com/risu729/tsconfigs), Oxlint 1.91.0,
+Oxfmt 0.75.0, shared
 [Renovate configuration](https://github.com/risu729/renovate-config/tree/3.23.0).
 The task graph and pinned actions follow
 [pateat](https://github.com/risu729/pateat/blob/b5da8bc93903323478b04cb94c12b12ad28dbc65/mise.toml)

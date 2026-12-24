@@ -63,9 +63,9 @@ Recorded 2026-12-20 at 17:36 UTC. Apply the
 
 ## Local tooling and dependencies
 
-The shared `repo-checks` preset and `@risu729/tsconfigs/bundler` remain the source
-of common policy. Fumi uses TypeScript, import and promise lint plugins with
-correctness, suspicious and performance findings treated as errors. The
+The shared `repo-checks` preset and `@risu729/tsconfigs/bundler` remain the
+source of common policy. Fumi uses TypeScript, import and promise lint plugins
+with correctness, suspicious and performance findings treated as errors. The
 sequential streaming read has a narrow documented exception because the next
 chunk depends on the previous read.
 
