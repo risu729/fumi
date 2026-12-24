@@ -142,8 +142,9 @@ slowest 2.4). It left open one of the two wrong closures, a genuine message
 closed as spam, in all 6 calls, and one harmless notice. It agreed, in all 6
 calls, to the other wrong closure, which the replay's instructions had made it
 leave open. That mail's text/plain part only says to open a web page, and the
-offer is in the HTML part, which the classifier does not read when there is a
-text part. **The second model cannot catch what neither model is shown.**
+offer is in the HTML part, which the classifier did not read then when there was
+a text part. **The second model cannot catch what neither model is shown**, so
+the classifier now reads the [HTML part](#which-part-is-read) first.
 
 That it asks the same question instead of having a prompt of its own, and the
 details in the list, are an agent's choices.
@@ -190,6 +191,50 @@ notify, an answer that comes after all, such as under a new policy, replaces it;
 after that the notification
 [keeps its classification](routing-dispatch.md#owner-failures).
 
+## Which part is read
+
+The classifier, and the second model with it, reads a mail's HTML part converted
+to text when there is one, and otherwise its text/plain part. The owner chose
+this over reading the HTML only when the text part is very short (2026-12-24
+11:09 UTC: "Htmlをテキストに変換したのを読ませたら？"). Until 2026-12-24 it was
+the other way round (mail with only an HTML part has been read since 2026-12-10
+09:45 UTC). The HTML is what the web client shows, and a text part can be only a
+pointer to the page: a mail with an offer was
+[closed](#second-model-before-closing) because of one. What an owner's grant
+sends and what the sign-in and code checks read is unchanged.
+
+Before the change, `claude-haiku-5-5` judged the 307 live mails with both parts
+that production had judged since 2026-12-11, under the live policy, twice on
+each part (administrator's comparison, below):
+
+| Part read | Notify / leave / close | Mails that differ between the two runs |
+| --- | --- | --- |
+| Text part | 47 / 229 / 31 and 44 / 232 / 31 | 19 |
+| HTML part | 45 / 231 / 31 and 44 / 233 / 30 | 16 |
+
+One run on each part differed on 16 to 21 mails, no more than chance explains.
+The 32 mails with any difference were asked four more times on each part:
+
+- The mail with the offer was closed in 6 of 6 runs on its text part and in none
+  on its HTML part.
+- `claude-opus-5-6`, asked twice on the HTML part about the 33 mails that Haiku
+  closed at least once on it and about that offer, left open five each time: the
+  offer, the genuine message once closed as spam, a campaign, an event
+  invitation and a harmless notice. The 29 closures it confirmed were spam or
+  notices a sender note closes.
+- A request to confirm an email address, whose link the converter drops, was
+  notified in 3 of 6 runs instead of 6 of 6. A general notice about future
+  security announcements was notified in 6 of 6 runs on its text part and left
+  in all 6 on its HTML part; production had left it.
+- It is no slower: the median was 2.3 seconds on either part.
+
+The opposite case, HTML that says less than the text part, is not guarded
+against: HTML with only a logo's `alt` text would be read as that. None was
+found among the 495 live mails with both parts since 2026-12-11. In 31 of them
+the converted HTML was over 30% shorter than the text part, and a sample
+of the words missing from 9 of them was mostly style sheets and comments in the
+text part, with no request or deadline.
+
 ## Spam
 
 The reason code `spam` is one of the built-in codes
@@ -215,25 +260,28 @@ Input is UTF-8 plain text, verified in full against its stored SHA-256. The
 model gets at most its first 24 KiB, without a character cut in half. For a mail
 that was cut, `fumiChecks.bodyTruncated` is `true` and one sentence of the
 system prompt says what that means; the request of any other mail is unchanged.
-Mail without a text/plain part uses the text of its stored HTML part instead
-(owner, 2026-12-10 09:45 UTC): fumi reads at most 512 KiB of HTML, verifies its
+The text comes from the mail's HTML part when it has one
+([why](#which-part-is-read)): fumi reads at most 512 KiB of HTML, verifies its
 SHA-256 and converts it with `htmlToText` (`src/html-text.ts`). The converter
 keeps the text a reader sees, image `alt` text and line breaks at block
 elements, and shows the content of `noscript`, `textarea`, `xmp` and
 `plaintext`. It drops `head`, `title`, `script`, `style`, `iframe`, `noembed`,
 `noframes`, `template`, `svg`, `math` and link targets, decodes character
 references and removes format characters such as zero-width spaces. CSS is not
-applied, so hidden text such as a `display:none` preheader is kept, as a
-divergent text/plain part could carry it anyway. Mail with a text part keeps
-using it, even an empty one. HTML over 512 KiB is not converted and holds as
-`html_exceeds_bound`. A failed or timed-out read is reported with the same code,
-or as `body_exceeds_bound` for a text part, a missing object as
-`body_unavailable` and a digest mismatch as `body_changed`; a conversion error
-holds as `html_conversion_failed`. The private policy is at most 64 KiB;
-responses are at most 64 KiB (thinking blocks come first), with a twenty-second
-request/body deadline. Redirects are not followed. Provider failures and invalid
-outputs use fixed error codes; neither prompts nor provider responses appear in
-logs or durable result records.
+applied, so hidden text such as a `display:none` preheader is kept: the sender
+writes both parts, and either could carry it. The text/plain part is read when
+there is no HTML part, and when the HTML is over 512 KiB, cannot be converted or
+gives no text. HTML that is missing, altered or not readable this time holds the
+mail even when it has a text part, so that one failed read does not decide it on
+a pointer. Without a text part, HTML over 512 KiB is not converted and holds as
+`html_exceeds_bound`. A failed or timed-out read is
+reported with the same code, or as `body_exceeds_bound` for a text part, a
+missing object as `body_unavailable` and a digest mismatch as `body_changed`; a
+conversion error holds as `html_conversion_failed`. The private policy is at
+most 64 KiB; responses are at most 64 KiB (thinking blocks come first), with a
+twenty-second request/body deadline. Redirects are not followed. Provider
+failures and invalid outputs use fixed error codes; neither prompts nor provider
+responses appear in logs or durable result records.
 
 Migration `0012_routing_policy.sql` persists classification leases, results,
 attempt counts and a shared UTC-day budget. A sixty-second lease excludes
@@ -497,19 +545,10 @@ no tokens. Each model has 20 seconds, more than a second model gets live. That
 tries another model, such as a [second model](#second-model-before-closing),
 before it is set.
 
-With `"body": "html"`, mail that has both parts is read by its HTML part,
-converted to text, and by its text part only when the HTML gives no text or
-cannot be read (missing, changed or over 512 KiB). The answer then names the
-part that was read. The classifier itself still reads the text part. The owner
-asked for the HTML to be read (2026-12-24 11:09 UTC:
-"Htmlをテキストに変換したのを読ませたら？"), because a text part can be only a
-pointer to the page ([what it missed](#second-model-before-closing)); this tries
-it on stored mail first.
-
 With instructions, each model reads what the classifier would have read (the
-same body, except with `body`, the same bounds, `fumiChecks` and matching of
-sender notes, with the receive time as the evaluation time) and answers with one
-decision and one of its reasons:
+same body, bounds, `fumiChecks` and matching of sender notes, with the receive
+time as the evaluation time) and answers with one decision and one of its
+reasons:
 
 | Decision | Reasons |
 | --- | --- |

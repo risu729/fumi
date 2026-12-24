@@ -406,6 +406,56 @@ describe("bounded private routing policy in workerd", () => {
       "Interview reminder & link\n\nJoin",
     );
   });
+  it("classifies mail with both parts on its HTML, or its text part when that is unusable", async () => {
+    await configure({ maxCallsPerDay: 5 });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => output());
+    const pointer = "Open this page to read the mail.";
+    const read = async (id: string, html: string, change?: (key: string) => Promise<unknown>) => {
+      const input = await source(id, 1, html);
+      const hash = [
+        ...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pointer))),
+      ]
+        .map((x) => x.toString(16).padStart(2, "0"))
+        .join("");
+      const bodyTextKey = `derived/${id}/text/${hash}`;
+      await env.MAIL_ARCHIVE.put(bodyTextKey, pointer);
+      await env.MAIL_CATALOG.prepare("UPDATE mail_extractions SET body_text_key=? WHERE raw_key=?")
+        .bind(bodyTextKey, input.rawKey)
+        .run();
+      await change?.(input.bodyHtmlKey!);
+      const calls = fetcher.mock.calls.length;
+      const result = await resolveRoutingPolicy(
+        modelEnv(),
+        { ...input, bodyTextKey },
+        { fetch: fetcher, now: () => now },
+      );
+      if (fetcher.mock.calls.length === calls) return result.evidenceCode;
+      const request = JSON.parse(String(fetcher.mock.calls.at(-1)![1]?.body));
+      return JSON.parse(request.messages[0].content).untrustedMail.body.trim();
+    };
+    const gift = "<p>A synthetic gift</p>";
+    expect(await read("synthetic-both", gift)).toBe("A synthetic gift");
+    expect(await read("synthetic-image", '<img src="x.png">')).toBe(pointer);
+    expect(await read("synthetic-large", `<p>${"x".repeat(512 * 1024)}</p>`)).toBe(pointer);
+    // HTML that may be readable later holds the mail, which is not judged on the pointer.
+    expect(
+      await read("synthetic-altered", gift, (key) => env.MAIL_ARCHIVE.put(key, "<p>Altered</p>")),
+    ).toBe("body_changed");
+    expect(await read("synthetic-gone", gift, (key) => env.MAIL_ARCHIVE.delete(key))).toBe(
+      "body_unavailable",
+    );
+    const get = env.MAIL_ARCHIVE.get.bind(env.MAIL_ARCHIVE);
+    const failing = vi.spyOn(env.MAIL_ARCHIVE, "get").mockImplementation((async (key: string) => {
+      if (key.includes("/body-html/")) throw new Error("synthetic R2 failure");
+      return get(key);
+    }) as typeof env.MAIL_ARCHIVE.get);
+    try {
+      expect(await read("synthetic-failing", gift)).toBe("html_exceeds_bound");
+    } finally {
+      failing.mockRestore();
+    }
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
   it.each([
     ["a text part", (text: string) => source("synthetic-long", 1, undefined, text)],
     ["HTML", (text: string) => source("synthetic-long", 1, `<p>${text}</p>`)],

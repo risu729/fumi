@@ -883,13 +883,14 @@ chosen over "rules only" and "notify everything").
 - **HTML-only mail (owner, 2026-12-10 09:45 UTC).** Until then, mail without a
   text/plain part was held as `body_not_supported` and never notified: 79 of the
   886 sample messages, including an interview reminder and a new sign-in notice.
-  The classifier now reads the text of the HTML part
-  ([routing policy](routing-policy.md)). On the 93 HTML-only live messages of
-  the sample period (HTML up to 109 KB), that text was 1.1 KB at the median and
-  5.1 KB at most, so all fit the 24 KiB bound. This sends their text to
-  Anthropic as well, about five messages a day. Such mail that arrived after the
-  cutoff and was held before the change is classified on the next pass and may
-  notify late; the owner chose that over moving the cutoff.
+  The classifier now reads the text of the HTML part, since 2026-12-24 also for
+  mail with both parts ([routing policy](routing-policy.md#which-part-is-read)).
+  On the 93 HTML-only live messages of the sample period (HTML up to 109 KB),
+  that text was 1.1 KB at the median and 5.1 KB at most, so all fit the 24 KiB
+  bound. This sends their text to Anthropic as well, about five messages a day.
+  Such mail that arrived after the cutoff and was held before the change is
+  classified on the next pass and may notify late; the owner chose that over
+  moving the cutoff.
 - **Long mail and classifier failures (owner, 2026-12-24 07:53 UTC).** Until
   then, mail whose text part is over 24 KiB was held without a classifier call
   and never notified (7 of the 886 sample messages), and so was mail whose three
