@@ -146,7 +146,7 @@ function Row(props: {
           </span>
         ) : null}
         {state === "kept" ? (
-          <span title="Kept" className="shrink-0 text-accent">
+          <span title="Kept" className="shrink-0">
             <Bookmark aria-hidden="true" size={14} strokeWidth={1.8} />
           </span>
         ) : state === "done" ? (
@@ -196,9 +196,7 @@ function Row(props: {
         </span>
       ) : null}
       {state === "kept" && mail.note ? (
-        <span className="block truncate text-[13px] leading-[19px] font-medium text-accent">
-          {mail.note}
-        </span>
+        <span className="block truncate text-[13px] leading-[19px]">{mail.note}</span>
       ) : null}
     </Link>
   );
@@ -208,7 +206,7 @@ type State = "new" | "kept" | "done";
 /** What a swipe sets, and how its side reads under the row. */
 const SWIPES = {
   done: { word: "Done", icon: Check, tone: "bg-text text-on" },
-  kept: { word: "Keep", icon: Bookmark, tone: "bg-accent text-on" },
+  kept: { word: "Keep", icon: Bookmark, tone: "bg-muted text-on" },
   new: { word: "To do", icon: RotateCcw, tone: "bg-text text-on" },
 } as const;
 
