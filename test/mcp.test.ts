@@ -29,10 +29,19 @@ const context = () => ({
     send: vi.fn(async () => ({ messageId: "synthetic-provider-id" })),
   } as unknown as SendEmail,
 });
+/** What a 2026-07-28 request carries instead of an `initialize` handshake. */
+const requestMeta = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": { name: "synthetic", version: "1" },
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
 async function clientFor(principal = reader, contextOverride?: McpEnvironment) {
   const contextValue = contextOverride ?? context();
   const requests: Request[] = [];
-  const client = new Client({ name: "synthetic-agent", version: "1" });
+  const client = new Client(
+    { name: "synthetic-agent", version: "1" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+  );
   const transport = new StreamableHTTPClientTransport(new URL("https://fumi.example.invalid/mcp"), {
     fetch: async (url, init) => {
       const request = new Request(url, init);
@@ -92,6 +101,42 @@ describe("official MCP HTTP transport", () => {
     } finally {
       await client.close();
     }
+  });
+  it("refuses MCP versions before 2026-07-28", async () => {
+    const post = (body: object, headers: Record<string, string> = {}) =>
+      handleMcp(
+        new Request("https://fumi.example.invalid/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            ...headers,
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
+        }),
+        context(),
+        reader,
+      );
+    const call = { method: "tools/call", params: { name: "get_profile", arguments: {} } };
+    const responses = await Promise.all([
+      post({
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "synthetic", version: "1" },
+        },
+      }),
+      post(call, { "mcp-protocol-version": "2025-11-25" }),
+      post(call, { "mcp-protocol-version": "2025-06-18" }),
+      // Without a version header or `_meta`, a request counts as an older one.
+      post(call),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([400, 400, 400, 400]);
+    for (const body of await Promise.all(responses.map((response) => response.json())))
+      expect(body).toMatchObject({
+        error: { code: -32022, data: { supported: ["2026-07-28"] } },
+      });
   });
   it("lists a failed forward's message ID and reason code through get_mail_health", async () => {
     const id = "00000000-0000-4000-8000-0000000f0138";
@@ -201,20 +246,21 @@ describe("official MCP HTTP transport", () => {
       expect((await client.callTool({ name: "search_emails", arguments: {} })).isError).not.toBe(
         true,
       );
-      // A 2025 connection can get this RPC error in an HTTP 200 event stream.
       const response = await handleMcp(
         new Request("https://fumi.example.invalid/mcp", {
           method: "POST",
           headers: {
             "content-type": "application/json",
             accept: "application/json, text/event-stream",
-            "mcp-protocol-version": "2025-11-25",
+            "mcp-protocol-version": "2026-07-28",
+            "mcp-method": "tools/call",
+            "mcp-name": "search_sms",
           },
           body: JSON.stringify({
             jsonrpc: "2.0",
             id: "private-id",
             method: "tools/call",
-            params: { name: "search_sms", arguments: {} },
+            params: { name: "search_sms", arguments: {}, _meta: requestMeta },
           }),
         }),
         context(),
@@ -1058,7 +1104,7 @@ describe("official MCP HTTP transport", () => {
       await client.close();
     }
   });
-  it("advertises Events on the actual initialize wire and serves protocol methods", async () => {
+  it("advertises Events on the actual discovery wire and serves protocol methods", async () => {
     const p = { ...reader, scopes: [...reader.scopes, "mail:events"] };
     const ctx = {
       ...context(),
@@ -1070,25 +1116,22 @@ describe("official MCP HTTP transport", () => {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2026-07-28",
+          "MCP-Method": "server/discover",
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
           id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-11-25",
-            capabilities: {},
-            clientInfo: { name: "synthetic", version: "1" },
-          },
+          method: "server/discover",
+          params: { _meta: requestMeta },
         }),
       }),
       ctx,
       p,
     );
-    const text = await response.text();
-    const payload = JSON.parse(
-      text.startsWith("event:") ? text.split("data: ")[1]!.split("\n")[0]! : text,
-    ) as { result: { capabilities: Record<string, unknown> } };
+    const payload = (await response.json()) as {
+      result: { capabilities: Record<string, unknown> };
+    };
     expect(payload.result.capabilities["events"]).toEqual({});
     const { client } = await clientFor(p, ctx);
     try {

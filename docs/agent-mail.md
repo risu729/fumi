@@ -33,6 +33,24 @@ Three paths are exceptions, and Access bypasses exactly these:
 The Worker answers these three paths without the Access assertion and nothing
 else; every other path still verifies it.
 
+### MCP version
+
+`/mcp` supports only MCP 2026-07-28, as the
+[handbook](https://github.com/risu729/handbook/blob/main/development/mcp-version.md)
+asks. A JSON-RPC request in an older version, or with no version, gets HTTP 400
+with the error code `-32022` and `supported: ["2026-07-28"]`. The version a
+client uses with the MCP Portal does not matter here, because the
+[Portal chooses the version for each side separately](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/#transport).
+
+Evidence from the Worker's request logs, 2026-12-17 to 2026-12-24 UTC, before
+older versions were refused
+([#627](https://github.com/risu729/fumi/issues/627)): about 10,000 requests to
+`/mcp`. All that came through the Portal used 2026-07-28, whichever client was
+behind it. The other 74 look like `fetch` calls by hand from a signed-in browser
+tab on 2026-12-24, 20 with 2025-06-18 and 54 with no version. No client
+connected directly. A client that later connects directly, such as ChatGPT for
+MCP Events, must use 2026-07-28.
+
 Server secrets:
 
 | Name | Value |
