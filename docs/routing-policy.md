@@ -497,10 +497,19 @@ no tokens. Each model has 20 seconds, more than a second model gets live. That
 tries another model, such as a [second model](#second-model-before-closing),
 before it is set.
 
+With `"body": "html"`, mail that has both parts is read by its HTML part,
+converted to text, and by its text part only when the HTML gives no text or
+cannot be read (missing, changed or over 512 KiB). The answer then names the
+part that was read. The classifier itself still reads the text part. The owner
+asked for the HTML to be read (2026-12-24 11:09 UTC:
+"Htmlをテキストに変換したのを読ませたら？"), because a text part can be only a
+pointer to the page ([what it missed](#second-model-before-closing)); this tries
+it on stored mail first.
+
 With instructions, each model reads what the classifier would have read (the
-same body, bounds, `fumiChecks` and matching of sender notes, with the receive
-time as the evaluation time) and answers with one decision and one of its
-reasons:
+same body, except with `body`, the same bounds, `fumiChecks` and matching of
+sender notes, with the receive time as the evaluation time) and answers with one
+decision and one of its reasons:
 
 | Decision | Reasons |
 | --- | --- |
