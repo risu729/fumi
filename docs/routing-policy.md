@@ -116,16 +116,24 @@ and its answer goes through the same steps above:
 | --- | --- | --- |
 | also `ignore` | `ignore`, with the first answer's reason and note | `model_spam` or `model_note_<reason>` |
 | anything else, also a security alert or an urgent answer | `leave` | `model_close_unconfirmed` |
-| none: a provider error, an invalid answer, no answer within 10 seconds, or the day's budget is spent | `leave` | `model_close_check_failed` |
+| none: a provider error, an invalid answer, no answer in time, or 90% of the day's budget is spent | `leave` | `model_close_check_failed` |
 
 - Only mail about to be closed is asked about, about five a day. Every other
   outcome is decided by the first answer alone, so notifications take no longer.
 - The mail stays open while the second model is asked. It is asked once: its
   failure neither holds the mail nor retries it, and the sweep reads the mail.
-- Mail the first model called spam keeps the [spam](#spam) flag when it is left,
+- Mail either model called spam has the [spam](#spam) flag when it is left,
   so it loads no remote images by itself.
-- Its call counts in `maxCallsPerDay` like the first one.
+- It has 10 seconds, or less when the classification began over 25 seconds ago,
+  so that the whole stays within the 45 seconds routing waits for it.
+- Its call counts in `maxCallsPerDay` like the first one. Once 90% of the day's
+  calls are spent it is not asked, which keeps the rest for mail nobody has
+  judged yet.
 - A rule's `ignore` and an owner's `handled` close mail without it.
+
+A Worker older than migration 0065 closes mail on the first answer alone, reads
+the policy with another hash, and drops the second model from any policy it
+writes.
 
 That it asks the same question instead of having a prompt of its own, and the
 details in the list, are an agent's choices.
@@ -474,9 +482,10 @@ instructions to try:
 
 With `"policy": "live"` instead of `instructions` and `senderNotes`, each model
 answers the classifier's own question under the live policy, and the response
-holds the `outcome` and `evidence_code` its answer would give. That tries
-another model, such as a [second model](#second-model-before-closing), before it
-is set.
+holds the `outcome` and `evidence_code` its answer would give, with the time but
+no tokens. Each model has 20 seconds, more than a second model gets live. That
+tries another model, such as a [second model](#second-model-before-closing),
+before it is set.
 
 With instructions, each model reads what the classifier would have read (the
 same body, bounds, `fumiChecks` and matching of sender notes, with the receive

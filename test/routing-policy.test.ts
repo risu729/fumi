@@ -1198,8 +1198,103 @@ describe("bounded private routing policy in workerd", () => {
       }
     });
 
-    it("leaves mail when the day's calls are spent before the second", async () => {
-      await configure({ ...check, maxCallsPerDay: 1 });
+    it("keeps the first answer's note, and flags spam only the second model saw", async () => {
+      await configure({
+        ...check,
+        senderNotes: [
+          {
+            id: "synthetic-news",
+            field: "authDomain",
+            value: "news.example",
+            text: "Synthetic News: ignore a promotion.",
+            ignore: ["no_value_notice"],
+          },
+        ],
+      });
+      const noted = { ...spam, reasonCode: "no_value_notice" };
+      const run = async (id: string, second: unknown) => {
+        const input = await source(id);
+        await env.MAIL_CATALOG.prepare(
+          "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES (?,?,'news.example','pass',?)",
+        )
+          .bind(input.rawKey, input.rawSha256, now)
+          .run();
+        return resolveRoutingPolicy(modelEnv(), input, {
+          fetch: vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(output(noted))
+            .mockResolvedValueOnce(output(second)),
+          now: () => now,
+        });
+      };
+      expect(await run("note-then-spam", spam)).toEqual({
+        ...left,
+        outcome: "ignore",
+        evidenceCode: "model_note_no_value_notice",
+        senderNote: "synthetic-news",
+      });
+      expect(await run("note-then-review", review)).toEqual({
+        ...left,
+        evidenceCode: "model_close_unconfirmed",
+      });
+      expect(await run("note-then-unsure", { ...spam, confidence: 0.2 })).toEqual({
+        ...left,
+        evidenceCode: "model_close_unconfirmed",
+        spam: true,
+      });
+    });
+
+    it("asks within 10 seconds, less after a slow start, and not at all when too late", async () => {
+      await configure(check);
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      try {
+        for (const [spent, deadlines] of [
+          [2_000, [20_000, 10_000]],
+          [30_000, [20_000, 5_000]],
+          [35_000, [20_000]],
+        ] as const) {
+          let clock = now;
+          timeout.mockClear();
+          const fetcher = vi
+            .fn<typeof fetch>()
+            .mockImplementationOnce(async () => {
+              clock += spent;
+              return output(spam);
+            })
+            .mockResolvedValueOnce(output(spam));
+          expect(
+            // oxlint-disable-next-line no-await-in-loop -- Each start is checked on its own.
+            await resolveRoutingPolicy(modelEnv(), await source(`spent-${spent}`), {
+              fetch: fetcher,
+              now: () => clock,
+            }),
+          ).toMatchObject({ outcome: deadlines.length === 2 ? "ignore" : "leave" });
+          expect(timeout.mock.calls.map(([ms]) => ms)).toEqual(deadlines);
+        }
+      } finally {
+        timeout.mockRestore();
+      }
+    });
+
+    it("gives back the call when the credential is refused for the second model", async () => {
+      await configure(check);
+      const answer = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(output(spam))
+        .mockRejectedValueOnce(new Error("anthropic_exchange_denied: synthetic"));
+      expect(
+        await resolveRoutingPolicy(
+          { ...env, CLAUDE: { fetch: answer }, CLAUDE_CREDENTIAL: "binding" },
+          await source("refused"),
+          { now: () => now },
+        ),
+      ).toEqual({ ...left, evidenceCode: "model_close_check_failed", spam: true });
+      expect(answer).toHaveBeenCalledTimes(2);
+      expect(await calls()).toBe(1);
+    });
+
+    it("keeps the day's last calls for mail nobody has judged", async () => {
+      await configure({ ...check, maxCallsPerDay: 2 });
       const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(output(spam));
       expect(
         await resolveRoutingPolicy(modelEnv(), await source("budget"), {

@@ -540,9 +540,13 @@ function answerResolution(
   };
 }
 
-/** How long the second model may take. The whole classification has 45 seconds
- * (`routing-dispatch.ts`), of which the first model may take 20. */
+/** How long the second model may take at most, and until when, from the start of the
+ * classification: the caller waits 45 seconds for all of it (`routing-dispatch.ts`). */
 const CLOSE_CHECK_MS = 10_000;
+const CLOSE_CHECK_UNTIL_MS = 35_000;
+/** The share of the day's calls after which no second model is asked, so that the check
+ * never takes the last calls from mail nobody has judged yet. */
+const CLOSE_CHECK_SHARE = 0.9;
 /**
  * The `ignore` the classifier decided, once `closeCheckModel` decides `ignore` for the same
  * question too; otherwise the mail is left for the sweep, also when the second model gives
@@ -553,30 +557,33 @@ async function checkedClose(
   send: ClaudeFetch,
   config: RoutingPolicyConfig,
   model: string,
-  first: { request: ClassifierRequest; resolution: PolicyResolution; now: number },
+  first: { request: ClassifierRequest; resolution: PolicyResolution; now: number; spent: number },
 ): Promise<PolicyResolution> {
-  const { request, resolution, now } = first;
-  // The first model's spam answer stays flagged (ADR 0021 decision 4), so mail the two
-  // disagree about loads no remote images by itself.
-  const left = (evidenceCode: string): PolicyResolution => ({
-    outcome: "leave",
-    category: null,
-    urgent: false,
-    evidenceCode,
-    ...(resolution.spam ? { spam: true } : {}),
-  });
+  const { request, resolution, now, spent } = first;
+  const deadlineMs = Math.min(CLOSE_CHECK_MS, CLOSE_CHECK_UNTIL_MS - spent);
   let second: PolicyResolution | null = null;
   try {
-    if (await reserveModelCall(db, now, config.maxCallsPerDay)) {
-      const decision = await askClassifier(send, model, request, CLOSE_CHECK_MS);
+    if (
+      deadlineMs > 0 &&
+      (await reserveModelCall(db, now, Math.floor(config.maxCallsPerDay * CLOSE_CHECK_SHARE)))
+    ) {
+      const decision = await askClassifier(send, model, request, deadlineMs);
       second = decision && classifierResolution(decision, config, request);
     }
   } catch (error) {
     if (error instanceof ClaudeRefusedError && error.code !== INTERNAL_ERROR)
       await returnModelCall(db, now).catch(() => undefined);
   }
-  if (!second) return left("model_close_check_failed");
-  return second.outcome === "ignore" ? resolution : left("model_close_unconfirmed");
+  if (second?.outcome === "ignore") return resolution;
+  return {
+    outcome: "leave",
+    category: null,
+    urgent: false,
+    evidenceCode: second ? "model_close_unconfirmed" : "model_close_check_failed",
+    // Either model's spam answer is flagged (ADR 0021 decision 4), so mail the two
+    // disagree about loads no remote images by itself.
+    ...(resolution.spam || second?.spam ? { spam: true } : {}),
+  };
 }
 
 /** Only called after deterministic rules and exclusive owners leave mail unresolved. Mail
@@ -723,6 +730,7 @@ export async function resolveRoutingPolicy(
           request,
           resolution,
           now,
+          spent: (runtime.now?.() ?? Date.now()) - now,
         });
     }
   } catch (error) {
