@@ -105,10 +105,9 @@ Date: 2026-12-09
   before.
 - Not covered: a client that can neither reach fumi.takuk.me nor substitute
   files (the Grok bot keeps its `$file:` route through `upload_attachment`).
-  Whether a sandbox reaches the host depends on its own network settings, so
-  since 2026-12-24 the tool description says to upload before asking for
-  approval to send and what to do
-  [when the PUT cannot connect](../agent-mail.md#when-the-put-cannot-connect).
+  Whether a sandbox reaches the host depends on its own network settings. fumi
+  does nothing for a client that cannot: another of the owner's agents sends the
+  mail (owner, 2026-12-24 14:14 UTC).
 
 ## Verification
 
@@ -153,7 +152,9 @@ limit ruleset) were applied:
   file would stay in Git history, and an MCP caller would name what fumi fetches
   into outgoing mail. A private repository also needs either a GitHub credential
   in fumi, which every principal that may draft or send could read through, or a
-  short-lived URL from the client. The owner chose not to build it for now
-  (2026-12-24 14:13 UTC): allowing the host in the client's environment needs no
-  change in fumi. Reconsider it if the PUT still fails from an environment that
-  allows the host, or if a client the owner needs cannot allow it.
+  short-lived URL from the client. Rejected by the owner (2026-12-24 14:13 and
+  14:14 UTC), also when the host cannot be allowed.
+- **Tell clients in the tool descriptions and server instructions** to upload
+  before asking for approval to send, and what to do when the PUT cannot
+  connect: rejected by the owner (2026-12-24 14:14 UTC) as not the MCP server's
+  job.

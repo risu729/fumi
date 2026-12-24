@@ -554,8 +554,10 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 Decision by the owner, 2026-12-09
 ([ADR 0009](adr/0009-attachment-upload-target.md)): a client that holds a file
 and can run a command uploads it out of band instead of typing base64. The
-command must reach `fumi.takuk.me`
-([when the PUT cannot connect](#when-the-put-cannot-connect)).
+command must reach `fumi.takuk.me`, which depends on the sandbox's own network
+settings: the Claude app and a Claude Code cloud session reached it on
+2026-12-09, and a Claude Duet task did not on 2026-12-24
+([issue 655](https://github.com/risu729/fumi/issues/655)).
 
 1. Call `create_attachment_upload` with `filename`, `content_type`, the exact
    `size` in bytes and the `sha256` as 64 lowercase hex digits (`sha256sum`
@@ -569,51 +571,7 @@ command must reach `fumi.takuk.me`
    `upload_attachment`. Before step 2 succeeds they fail with
    `attachment_not_found`.
 
-Do steps 1 and 2 before asking the owner to approve a send. They send nothing,
-and of these steps the PUT is the first that shows whether the client can upload
-the file. A stored attachment does not expire and no tool deletes it, so stage
-only files meant for the mail. The tool description and the server instructions
-say to stage first too.
-
-### When the PUT cannot connect
-
-The MCP tools can work while the PUT does not: they go through the client's MCP
-connection, such as the Portal, and the PUT goes through the network of the
-sandbox that runs the command. A sandbox that allows only listed hosts must list
-`fumi.takuk.me`. For a Claude Code cloud session this is the environment's
-[network access](https://code.claude.com/docs/en/cloud-environments#network-access)
-setting. Environments differ: a Claude Code cloud session reached the host on
-2026-12-09, and a Claude Duet task did not on 2026-12-24
-([issue 655](https://github.com/risu729/fumi/issues/655)).
-
-- `curl: (56) CONNECT tunnel failed, response 403` comes from the sandbox's
-  proxy, before the request reaches fumi: the host is not allowed. A retry or a
-  new upload does not help. Other connection errors, such as a timeout or a
-  CONNECT answered with 429 or 503, can be temporary.
-- An HTTP status for the PUT itself means that the host was reached. fumi's
-  answers are JSON such as `{"error":{"code":"upload_not_found"}}`, its 403s
-  (`origin_not_allowed`, `grant_required`) included. Cloudflare's own answers in
-  front of it, such as the rate limit's 429, need not be JSON.
-- To check the network alone, without declaring a file, run
-  `curl -sS https://fumi.takuk.me/api/uploads/`. It answers
-  `{"error":{"code":"not_found"}}` when the host is reachable.
-
-When the host is blocked, the agent tells the owner so, and one of these gets
-the file into the mail:
-
-- The host is allowed in that environment. Then repeat the PUT, or create a new
-  upload if `expires_at` has passed.
-- Another client stages the file and hands over `attachment_id` and `sha256`, or
-  sends the mail itself. A staged attachment belongs to one principal
-  (`principal_id` in `get_profile`), so both clients must be signed in as the
-  same one.
-- `copy_attachment`, when the file is already attached to an archived mail.
-- `upload_attachment`, only when the client fills in the file's content itself
-  or the file is a few kilobytes.
-
-### The PUT handler
-
-The handler:
+The PUT handler:
 
 - answers only `PUT` on `/api/uploads/att_<uuid>` without a query string, at the
   configured `API_ORIGIN` (the workers.dev hostname and a foreign `Origin`
