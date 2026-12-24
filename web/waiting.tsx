@@ -16,6 +16,12 @@ import { receivedTime } from "./time.ts";
  */
 export const PENDING = { pendingMs: 200, pendingMinMs: 0 } as const;
 
+/**
+ * The same for a list, whose answer is kept for hours: going back to it draws it at once, at
+ * its place, and reads it again behind that.
+ */
+export const LIST_PENDING = { ...PENDING, gcTime: 6 * 3_600_000 } as const;
+
 /** A gray line in place of text. */
 function Line({ size }: { size: string }) {
   return (
@@ -149,7 +155,12 @@ function Opened(props: { list?: "/sent"; failed?: boolean }) {
   ) : null;
   const heading = "min-w-0 text-[21px] leading-7 font-semibold wrap-anywhere";
   return (
-    <Reading id={id} state={null} waiting {...(props.list ? { list: props.list } : {})}>
+    <Reading
+      id={id}
+      state={null}
+      waiting={!props.failed}
+      {...(props.list ? { list: props.list } : {})}
+    >
       <main className="relative">
         {known ? (
           <div className="px-4 pt-1 pb-1 lg:px-5 lg:pt-5">

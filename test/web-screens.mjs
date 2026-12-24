@@ -1315,11 +1315,22 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/mail`);
   await order.waitFor();
   await page.waitForLoadState("networkidle");
-  await page.route(calls, (route) => route.abort());
+  let fail;
+  const failing = new Promise((resolve) => {
+    fail = resolve;
+  });
+  await page.route(calls, async (route) => {
+    await failing;
+    await route.abort();
+  });
   await order.click();
+  await page.getByText("Loading the mail").waitFor({ state: "attached" });
+  await page.getByRole("link", { name: "Next mail" }).focus();
+  fail();
   const lost = page.getByText("The text of this mail could not be loaded.");
   await lost.waitFor();
   await orderHeading.waitFor();
+  if (panes) await page.waitForFunction(() => document.activeElement.matches("[data-open-pane]"));
   await shot("mail-not-loaded");
   await page.unroute(calls);
   await page.route("**/html", (route) =>
@@ -1353,6 +1364,18 @@ async function visit(size, colorScheme) {
   await page.locator("iframe[data-ready]").waitFor();
   await page.waitForLoadState("networkidle");
   assert.equal(await page.evaluate(() => window.covered), false, name);
+  // Back to a list that is read anew: a search started meanwhile does not take its place.
+  freeReads = await gate(calls);
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === "/mail");
+  await searchFor.fill("invoice");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => location.search === "?q=invoice");
+  await cancel.click();
+  await page.waitForFunction(() => location.pathname === "/mail" && location.search === "");
+  await freeReads();
+  await order.waitFor();
+  await page.waitForLoadState("networkidle");
   problems.length = 0;
   // "Not notified" (-outcome:notified) narrows the list to mail nobody was told about,
   // which the list reads itself, and its cross undoes it. The address of the list from

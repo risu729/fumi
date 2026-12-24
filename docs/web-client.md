@@ -168,7 +168,8 @@ none of this: the Worker sends it with its rows or its mail in it.
   back to what was on screen before it and gives the search up. A condition
   chosen meanwhile starts another search in its place.
 - **Going back** from any of these before it has its answer finds the screen it
-  left at its place (`web/places.ts`).
+  left at its place (`web/places.ts`). A list's answer is kept for six hours, so
+  going back to it does not wait at all.
 - **Older rows** come where three gray ones stand at the end of the list.
 - **A mail, SMS or send** opens with what its row said, in the places its page
   has for them: the subject, the sender with its logo, and the time

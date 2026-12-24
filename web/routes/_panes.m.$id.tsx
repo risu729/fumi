@@ -392,9 +392,10 @@ function holdPictures(document: Document) {
 
 /**
  * How tall each mail's frame was, so that one the owner returns to is as tall at once, and
- * its page can go back to its place. Only effects write it, in the browser alone.
+ * its page can go back to its place: in a window as wide, with its images or without. Only
+ * effects write it, in the browser alone.
  */
-const heights = new Map<string, number>();
+const heights = new Map<string, { tall: number; wide: number; images: boolean }>();
 
 /** The tallest the frame grows; a mail whose CSS sizes it by the frame stops here. */
 const FRAME_MAX = 20_000;
@@ -413,7 +414,12 @@ function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void
   // Gray lines cover it until the mail is there. Not over the frame of the Worker's HTML,
   // which has been in view since before this script ran.
   const [covered] = useState(useRunning());
-  const [height] = useState(() => heights.get(id));
+  const [height] = useState(() => {
+    const last = heights.get(id);
+    return last && last.wide === window.innerWidth && last.images === showImages
+      ? last.tall
+      : undefined;
+  });
   const [state, setState] = useState<"waiting" | "shown" | "failed">("waiting");
   const [quote, setQuote] = useState<{ parts: HTMLElement[]; fit(): void } | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -455,7 +461,7 @@ function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void
       // styles in its HTML, but not a script's.
       const tall = Math.min(FRAME_MAX, Math.max(content, 80));
       element.style.height = `${tall}px`;
-      heights.set(id, tall);
+      heights.set(id, { tall, wide: window.innerWidth, images: showImages });
     };
     const scheme = matchMedia("(prefers-color-scheme: dark)");
     // The scheme the frame's document was last drawn in.
@@ -573,7 +579,7 @@ function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void
       if (refit !== undefined) cancelAnimationFrame(refit);
       if (watching !== undefined) cancelAnimationFrame(watching);
     };
-  }, [id]);
+  }, [id, showImages]);
   if (state === "failed")
     return <NotLoaded words="The text of this mail could not be loaded." onRetry={onRetry} />;
   return (

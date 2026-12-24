@@ -90,7 +90,7 @@ export function Reading(props: {
   state: WebMailState | null;
   /** The list it belongs to, for a page opened by its address alone. */
   list?: "/" | "/sent";
-  /** It is still being read, or could not be: no buttons yet. */
+  /** It is still being read: the buttons are yet to come. */
   waiting?: boolean;
   /** The lines of More. */
   more?: ReactNode;

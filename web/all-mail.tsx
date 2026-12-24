@@ -86,6 +86,17 @@ function List({ data, search }: { data: AllMailData; search: ListSearch }) {
   );
 }
 
+interface Entry {
+  state: { __TSR_index: number };
+}
+/**
+ * Whether an entry of the history lies after the one on screen: a search that has not
+ * answered yet. Another takes its place, as the owner never saw it, so that neither Cancel nor
+ * Back leads to it. One that Back is on its way to was seen, and stays.
+ */
+const isAhead = ({ state: { __TSR_index: at } }: Entry, { state: { __TSR_index: shown } }: Entry) =>
+  at > shown;
+
 /**
  * The top of the screen, the same for the list and the search: the search box and the
  * conditions, which write the query (docs/web-client.md, "Conditions").
@@ -104,11 +115,9 @@ function Top(props: { q: string; kind: Kind | null; now: number | null }) {
       kind={asked ? kindOf(asked) : props.kind}
       now={props.now}
       onSearch={(query, only) => {
-        // In place of a search that has not answered yet: the owner never saw it, so neither
-        // Cancel nor Back leads to it.
         const { location, resolvedLocation } = router.state;
-        const unseen = resolvedLocation !== undefined && location.href !== resolvedLocation.href;
-        void navigate({ to: "/mail", search: here(query, only), replace: unseen });
+        const replace = resolvedLocation !== undefined && isAhead(location, resolvedLocation);
+        void navigate({ to: "/mail", search: here(query, only), replace });
       }}
     />
   );

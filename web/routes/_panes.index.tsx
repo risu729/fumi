@@ -2,7 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { here, kindOf, queryOf } from "../list-address.ts";
 import { PaneFailed } from "../load-failed.tsx";
 import { getToDo } from "../mail.ts";
-import { PENDING } from "../waiting.tsx";
+import { LIST_PENDING } from "../waiting.tsx";
 
 /**
  * Old addresses of the list, which was `/` until To do took its place (ADR 0030):
@@ -40,6 +40,6 @@ export const Route = createFileRoute("/_panes/")({
   component: () => null,
   // The panes draw the list's shape themselves; without this they would not be asked to.
   pendingComponent: () => null,
-  ...PENDING,
+  ...LIST_PENDING,
   errorComponent: PaneFailed,
 });

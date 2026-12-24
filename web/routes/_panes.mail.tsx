@@ -5,7 +5,7 @@ import { here, kindOf, pageOf, position, queryOf } from "../list-address.ts";
 import { PaneFailed } from "../load-failed.tsx";
 import { getMailList, searchMail } from "../mail.ts";
 import { listReads } from "../search-query.ts";
-import { PENDING } from "../waiting.tsx";
+import { LIST_PENDING } from "../waiting.tsx";
 
 /** All mail: web/all-mail.tsx, which the panes draw (web/routes/_panes.tsx). */
 export const Route = createFileRoute("/_panes/mail")({
@@ -50,6 +50,6 @@ export const Route = createFileRoute("/_panes/mail")({
   component: () => null,
   // The panes draw the list's shape themselves; without this they would not be asked to.
   pendingComponent: () => null,
-  ...PENDING,
+  ...LIST_PENDING,
   errorComponent: PaneFailed,
 });
