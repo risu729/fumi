@@ -18,7 +18,7 @@ export function problemOf(status: "invalid" | "not_allowed" | "not_found" | "una
       : "It could not be changed. Try again.";
 }
 
-/** Sets a state as the actor `web`; only an Undo gives a note, the one a kept mail had. */
+/** Sets a state as the actor `web`; only an Undo gives a note, the one the mail had. */
 export async function changeMailState(
   id: string,
   to: "new" | "kept" | "done",

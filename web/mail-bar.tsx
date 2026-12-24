@@ -26,12 +26,12 @@ const DEEDS = {
 const SAID = { done: "Done", kept: "Kept", new: "Back in To do" } as const;
 
 /**
- * How long Done is deaf once it has opened the next mail: a second tap was meant for the
- * mail before.
+ * How long the buttons are deaf once Done has opened the next mail, or a change has put
+ * other buttons in their place: a second tap was meant for what stood there before.
  */
 const SETTLE_MS = 800;
 // Only a tap and an effect set them, in the browser alone: the mail Done goes on to, and
-// when it came on screen.
+// when the buttons on screen came.
 let comingNext: string | null = null;
 let came = { id: "", at: 0 };
 
@@ -118,9 +118,11 @@ export function Reading(props: {
       if (status === "changed") return true;
       say({
         text:
-          status === "mismatch"
-            ? "Someone changed it meanwhile; this is the latest."
-            : problemOf(status),
+          status !== "mismatch"
+            ? problemOf(status)
+            : isAt(id)
+              ? "Someone changed it meanwhile; this is the latest."
+              : "Someone changed it meanwhile. Open the mail to see its state.",
         undo: null,
       });
       if (status === "mismatch") await router.invalidate();
@@ -131,7 +133,7 @@ export function Reading(props: {
   };
   const change = async (from: State, to: State) => {
     if (busy) return;
-    if (to === "done" && came.id === id && performance.now() - came.at < SETTLE_MS) return;
+    if (came.id === id && performance.now() - came.at < SETTLE_MS) return;
     // The one page this frame also serves is an SMS's.
     const here: Stop = { id, sms: id.startsWith("sms_"), state: from };
     // Read before the change, after which the list may no longer hold this mail.
@@ -145,6 +147,9 @@ export function Reading(props: {
       if (!(await set(from, to, null))) return;
       const undo = async () => {
         say(null);
+        // Taken back on purpose: what is tapped next is meant.
+        comingNext = null;
+        came = { id: "", at: 0 };
         if (!(await set(to, from, note))) return;
         // Back to it from the mail that Done opened, not from where the owner went since.
         if (goOn && isAt(goOn.id)) await open(here);
@@ -156,7 +161,12 @@ export function Reading(props: {
       if (goOn && isAt(id)) {
         comingNext = goOn.id;
         await open(goOn);
-      } else await router.invalidate();
+        // The owner went elsewhere meanwhile: opened later, that mail is no second tap's.
+        if (!isAt(goOn.id)) comingNext = null;
+      } else {
+        await router.invalidate();
+        came = { id, at: performance.now() };
+      }
     } finally {
       setBusy(false);
     }

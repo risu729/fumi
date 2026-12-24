@@ -3623,36 +3623,36 @@ async function workThroughToDo(size) {
     await back();
     await rowOf(18).waitFor({ state: "detached" });
   }
-  let slow = 0;
+  const slow = { GET: 0, POST: 0 };
   await page.route("**/api/web/fn/**", async (route) => {
     await new Promise((resolve) => {
-      setTimeout(resolve, slow);
+      setTimeout(resolve, slow[route.request().method()]);
     });
     // The page may be gone by then.
     await route.continue().catch(() => {});
   });
   await rowOf(20).click();
   await subject(20);
-  await page.waitForLoadState("networkidle");
-  slow = 1_000;
+  // Longer than the bar is deaf, so that it counts from the mail's coming, not from the tap.
+  slow.GET = 1_200;
   await actions.getByRole("button", { name: "Done" }).click();
   await subject(21);
   await actions.getByRole("button", { name: "Done" }).click();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(900);
   await subject(21);
-  await page.waitForLoadState("networkidle");
-  await page.waitForTimeout(800);
+  assert.equal(await stateOf(21), "new");
+  Object.assign(slow, { GET: 0, POST: 1_000 });
   await actions.getByRole("button", { name: "Done" }).click();
   if (panes) await rowOf(12).click();
   else await back();
   await page.getByRole("status").getByText("Done", { exact: true }).waitFor();
-  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(500);
   assert.equal(address(), panes ? "/m/mail_synthetic-12" : "/");
   assert.deepEqual(
     [await stateOf(20), await stateOf(21), await stateOf(22)],
     ["done", "done", "new"],
   );
-  slow = 0;
+  slow.POST = 0;
   await page.unroute("**/api/web/fn/**", { behavior: "wait" });
 
   // Undo on the page writes back the note a mail was done with; refused by a newer
@@ -3707,7 +3707,9 @@ async function workThroughToDo(size) {
       await sent.waitFor();
       // oxlint-disable-next-line no-await-in-loop
       await pick(page, "Copy mail ID");
-      const note = page.getByRole("status").getByText("Copied mail ID", { exact: true });
+      const note = page.getByRole("status").filter({ hasText: "Copied mail ID" });
+      // oxlint-disable-next-line no-await-in-loop
+      await note.waitFor();
       // oxlint-disable-next-line no-await-in-loop
       const [button, notice] = [await sent.boundingBox(), await note.boundingBox()];
       assert.ok(notice.y + notice.height < button.y, `the notice covers Done at ${width} px`);
@@ -3718,6 +3720,16 @@ async function workThroughToDo(size) {
       );
     }
     await page.setViewportSize(sizes[size].viewport);
+    // With no next mail to go on to, "Back to To do" takes the place of Done: a double tap
+    // does not take Done back.
+    await page.reload();
+    await actions.getByRole("button", { name: "Done" }).click();
+    const reopen = actions.getByRole("button", { name: "Back to To do" });
+    await reopen.click();
+    await page.waitForTimeout(900);
+    assert.equal((await noteOf()).state, "done");
+    await reopen.click();
+    await actions.getByRole("button", { name: "Done" }).waitFor();
   } else {
     // A tap in the empty part of the side sheet leaves it open; one beside it closes it.
     await page.getByRole("button", { name: "More" }).click();

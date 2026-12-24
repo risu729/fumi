@@ -322,9 +322,12 @@ The [web client](web-client.md) reads and changes the same state:
   each change offers Undo for 6 s, which writes the note again too. Each button
   sends the state the page showed as `expected_state`, so a decision made
   meanwhile by an agent is not overwritten: the page reads again and says
-  "Someone changed it meanwhile; this is the latest." The buttons are 48 px tall
-  on a phone. The actor is `web`, which agents cannot claim. Imported mail and
-  stateless items show no region and no buttons.
+  "Someone changed it meanwhile; this is the latest.", or, where Undo was tapped
+  on another screen, "Someone changed it meanwhile. Open the mail to see its
+  state." For 0.8 s after a change the buttons that took its place do nothing,
+  so a double tap is one change. The buttons are 48 px tall on a phone. The
+  actor is `web`, which agents cannot claim. Imported mail and stateless items
+  show no region and no buttons.
 - **State filter.** The [State chip](web-client.md#filters) has Any, To do, Kept
   and Done on every view, written as the
   [`is:` operators](#searching-by-state); any typed state sets the chip
