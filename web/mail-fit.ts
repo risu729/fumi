@@ -15,8 +15,9 @@
  * more characters without a space (a 440-character token in a table cell widened one
  * mail to 4,100 px) gets `overflow-wrap: anywhere`, which breaks a word only where it
  * would not fit a line, and leaves the mail's own `word-break` as it is. Both are set
- * inline with `!important`, where the mail's style sheet cannot undo them. Run once,
- * when the mail has loaded, before `fitWidth`; a long run is looked for in any element
+ * inline with `!important`, where the mail's style sheet cannot undo them. Run
+ * before `fitWidth`, when the mail's HTML has been read and, on the unscaled mail
+ * (`unfit`), when its images have loaded; a long run is looked for in any element
  * wider than a narrow phone, so a frame made narrower later is covered too.
  */
 export function wrapLongLines(document: Document, width: number): void {
@@ -143,6 +144,15 @@ function clear(element: HTMLElement, property: string): void {
   element.style.removeProperty(property);
 }
 
+/** Clears what `fitWidth` set, so the mail can be measured as it is written. */
+export function unfit(document: Document): void {
+  const root = document.documentElement;
+  clear(root, "zoom");
+  clear(root, "overflow-x");
+  clear(root, "min-width");
+  if (document.body) clear(document.body, "overflow-x");
+}
+
 /**
  * Scales the document down (CSS `zoom` on its root) so that it is no wider than the
  * frame, `width` px (the frame element's own width: a scroll bar the frame shows while
@@ -157,10 +167,7 @@ function clear(element: HTMLElement, property: string): void {
 export function fitWidth(document: Document, width: number): number {
   const root = document.documentElement;
   const body = document.body;
-  clear(root, "zoom");
-  clear(root, "overflow-x");
-  clear(root, "min-width");
-  if (body) clear(body, "overflow-x");
+  unfit(document);
   // Mail written for a fixed width is laid out at that width and scaled down, as Gmail
   // shows it, rather than squeezed into a phone's width (owner, 2026-12-12 09:57 UTC).
   const design = designWidth(document);
