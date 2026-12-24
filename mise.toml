@@ -112,7 +112,11 @@ run = "hk check --all --no-progress --no-fail-fast{% if env.GITHUB_ACTIONS is de
 
 [tasks.ci]
 description = "Run the same checks as GitHub Actions."
-depends = ["check", "test", "test:artifact", "check:output"]
+depends = ["ci:checks", "test"]
+
+[tasks."ci:checks"]
+description = "Run everything in ci but the tests, which GitHub Actions splits over several runners."
+depends = ["check", "test:artifact", "check:output"]
 
 [tasks.fix]
 description = "Apply formatter and linter fixes."
