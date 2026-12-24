@@ -1900,6 +1900,26 @@ such as the owner's push-only rule for verification codes and sign-in links
 - **Rules.** A routing rule with `push: true` pushes the new mail it decides,
   with the subject as the text when the mail has no code or link
   ([verification codes: push](verification-codes.md#push)).
+- **Mail that could not be delivered**
+  ([ADR 0030](adr/0030-redesign-the-web-client.md), owner 2026-12-24 11:49 UTC).
+  When a recipient of a sent mail ends as bounced, failed, rejected or
+  suppressed, the devices of the principal that sent it get "Mail not delivered"
+  with the recipient, how many more failed and the subject; a tap opens the
+  mail's Sent page. Mail an agent sent over MCP with the owner's sign-in is the
+  owner's and pushes too; a service principal has no browser, so its sends push
+  to nobody. Mail the provider refused as it was handed over pushes "Mail not
+  sent", and a scheduled send that fumi held pushes "Scheduled mail not sent"
+  with the reason; those have no page of their own yet and open Sent. A
+  complaint pushes nothing (the mail arrived), and neither does a submission
+  whose outcome is unknown: it may have been sent, and Sent says so.
+  `src/send-push.ts` looks for failures after each batch of delivery events and
+  every five minutes. D1 `send_failure_pushes` (migration 0066) holds how many
+  failed recipients were pushed, written before the request leaves: a send
+  pushes once, and again in place of the older notification (`tag`) when more of
+  its recipients have failed, at most every five minutes. The push service keeps
+  it for 24 hours. A push it does not accept is not repeated. The text names a
+  recipient and the subject, so the principal's grant must still have
+  `mail:read`.
 
 Not implemented: a control to remove a device (roadmap step D). A real
 subscription and delivery through Chrome's push service cannot be checked from

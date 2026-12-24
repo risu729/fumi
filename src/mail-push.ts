@@ -113,7 +113,7 @@ const HIDDEN =
   // oxlint-disable-next-line no-control-regex -- Removing them is the point.
   /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g;
 
-function clip(value: string, characters: number): string {
+export function clip(value: string, characters: number): string {
   const all = Array.from(value.replace(HIDDEN, ""));
   return all.length > characters ? `${all.slice(0, characters - 1).join("")}…` : all.join("");
 }
@@ -140,7 +140,7 @@ async function rulePushStored(db: D1DatabaseSession): Promise<boolean> {
   return row !== null;
 }
 
-function subjectText(subject: unknown): string {
+export function subjectText(subject: unknown): string {
   return typeof subject === "string"
     ? subject.replace(HIDDEN, " ").replace(/\s+/g, " ").trim()
     : "";

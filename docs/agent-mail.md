@@ -932,6 +932,11 @@ failed without skipping MCP Events delivery in that run.
 recipient outcome never appears beside a submission state from before it was
 projected.
 
+A mail that could not be delivered, or a scheduled one that was held, also sends
+a push to the browsers of the principal that sent it
+([web client: notifications](web-client.md#notifications)). The caller has
+nothing to do for it.
+
 ## MCP Events
 
 `events/list`, `events/subscribe` and `events/unsubscribe` are protocol methods,

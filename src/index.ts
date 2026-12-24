@@ -6,6 +6,7 @@ import { repairProcessing, requestProcessing } from "./processing-jobs.ts";
 import { handleHttp } from "./http.ts";
 import { applyProviderEvent, reconcileProviderEvents } from "./outbound-events.ts";
 import { dispatchScheduledSends } from "./outbound-schedule.ts";
+import { pushFailedSends } from "./send-push.ts";
 import { projectSentReplyParents, projectSentSearch } from "./outbound.ts";
 import { repairMailReplyLinks } from "./mail-reply-links.ts";
 import { repairMailCorrespondents } from "./mail-correspondents.ts";
@@ -278,11 +279,13 @@ export default {
   fetch: handleHttp,
   async queue(batch, env): Promise<void> {
     if (batch.queue !== "fumi-delivery-events") throw new Error("Unexpected delivery queue");
+    let stored = 0;
     for (const message of batch.messages) {
       try {
         // oxlint-disable-next-line no-await-in-loop -- Bound receipt processing and ack only persisted events.
         await applyProviderEvent(env, message.body);
         message.ack();
+        stored += 1;
       } catch {
         // Back off so a short D1 or R2 outage cannot spend every Queue retry
         // before the event is stored: 30 s doubling per attempt, at most 15 min.
@@ -290,6 +293,14 @@ export default {
         message.retry({ delaySeconds: Math.min(30 * 2 ** Math.min(attempt - 1, 5), 900) });
         console.error(JSON.stringify({ event: "delivery_event", status: "deferred" }));
       }
+    }
+    if (!stored) return;
+    try {
+      const failures = await pushFailedSends(env);
+      if (failures.failed) console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
+    } catch {
+      // The events are stored: the scheduled handler finds the failure again.
+      console.error(JSON.stringify({ event: "send_failure_push", status: "deferred" }));
     }
   },
   async scheduled(_controller, env): Promise<void> {
@@ -437,6 +448,13 @@ export default {
       if (schedules.deferred) failed = true;
     } catch {
       console.error(JSON.stringify({ event: "scheduled_sends", status: "deferred" }));
+      failed = true;
+    }
+    try {
+      const failures = await pushFailedSends(env);
+      console.log(JSON.stringify({ event: "send_failure_push", ...failures }));
+    } catch {
+      console.error(JSON.stringify({ event: "send_failure_push", status: "deferred" }));
       failed = true;
     }
     try {
