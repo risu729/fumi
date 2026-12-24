@@ -21,6 +21,8 @@ import { SenderLogo } from "./sender-logo.tsx";
 /** A row of the list, or of search results with what the search found in it. */
 type Row = MailListRow & Partial<Pick<MailSearchRow, "excerpt" | "imported">>;
 
+type State = "new" | "kept" | "done";
+
 /** Rows under one heading: the kept mail of To do, or a day of All mail. */
 export interface Section {
   key: string;
@@ -29,6 +31,8 @@ export interface Section {
   count?: string;
   /** The heading names the day, so its rows show the time of day alone. */
   day?: boolean;
+  /** The heading names this state, so its rows do not mark it. */
+  state?: State;
   rows: Row[];
   /** After its rows, such as a link to the rest of them. */
   end?: ReactNode;
@@ -82,7 +86,7 @@ function handlingOf(outcome: MailOutcome) {
     icon,
     // The reason of spam says "Spam" itself.
     words: outcome.spam ? (reason ?? word) : reason ? `${word} · ${reason}` : word,
-    tone: outcome.spam ? "text-warn" : (TONES[outcome.result] ?? "text-muted"),
+    tone: outcome.spam ? "text-warn" : (TONES[outcome.result] ?? "text-faint"),
   };
 }
 
@@ -104,16 +108,21 @@ function Row(props: {
   timeZone: string;
   /** Its heading names the day. */
   day: boolean;
+  /** Its heading names this state. */
+  named: State | null;
 }) {
   const { mail, state } = props;
   const received = receivedTime(mail.receivedAt, props.now, props.timeZone);
   const handling = mail.outcome ? handlingOf(mail.outcome) : null;
-  // Mail that nobody has decided on is bold; done mail is muted, imported mail plain.
-  const ink = state === "done" ? "text-muted" : "text-text";
+  // Three levels, so that the eye finds who wrote and what is owed (owner, 2026-12-24 13:49
+  // UTC): the sender stands out while something is owed, the subject only while nobody has
+  // decided on the mail (its note says more on a kept one), and the preview never. Done mail is a level lower.
+  const owed = state === "new" || state === "kept";
   const from = mail.from ?? "Unknown sender";
   // An SMS has no subject: its text takes the subject's place.
   const title = mail.sms ? mail.preview || "(no text)" : mail.subject || "(no subject)";
-  const more = mail.sms || mail.excerpt ? null : mail.preview;
+  const note = state === "kept" ? mail.note : null;
+  const more = mail.sms || mail.excerpt || note ? null : mail.preview;
   return (
     <Link
       to={mail.sms ? "/sms/$id" : "/m/$id"}
@@ -133,10 +142,10 @@ function Row(props: {
           .filter(Boolean)
           .join(", ")}: `}
       </span>
-      <span aria-hidden="true" className={`flex h-5 min-w-0 items-center gap-1.5 ${ink}`}>
+      <span aria-hidden="true" className="flex h-5 min-w-0 items-center gap-1.5">
         <SenderLogo logo={mail.logo} />
         <span
-          className={`min-w-0 flex-1 truncate text-[15px] leading-5 ${state === "new" ? "font-semibold" : ""}`}
+          className={`min-w-0 flex-1 truncate text-[15px] leading-5 ${owed ? "font-semibold" : state === "done" ? "text-muted" : ""}`}
         >
           {from}
         </span>
@@ -145,12 +154,12 @@ function Row(props: {
             SMS
           </span>
         ) : null}
-        {state === "kept" ? (
-          <span title="Kept" className="shrink-0">
+        {state === props.named ? null : state === "kept" ? (
+          <span title="Kept" className="shrink-0 text-owed">
             <Bookmark aria-hidden="true" size={14} strokeWidth={1.8} />
           </span>
         ) : state === "done" ? (
-          <span title="Done" className="shrink-0">
+          <span title="Done" className="shrink-0 text-faint">
             <Check aria-hidden="true" size={14} strokeWidth={1.8} />
           </span>
         ) : null}
@@ -158,22 +167,28 @@ function Row(props: {
           <time
             dateTime={mail.receivedAt}
             title={received.full}
-            className="shrink-0 text-xs text-muted tabular-nums"
+            className="shrink-0 text-xs text-faint tabular-nums"
           >
             {props.day ? clockTime(Date.parse(mail.receivedAt), props.timeZone) : received.short}
           </time>
         ) : null}
       </span>
-      <span className="flex h-5 min-w-0 items-center gap-1.5 text-sm leading-5 text-muted">
+      <span className="flex h-5 min-w-0 items-center gap-1.5 text-sm leading-5 text-faint">
         <span className="min-w-0 flex-1 truncate">
-          <span className={`${state === "new" ? "font-medium" : ""} ${ink}`}>{title}</span>
+          <span
+            className={
+              state === "new" ? "text-text" : state === "done" ? "text-faint" : "text-muted"
+            }
+          >
+            {title}
+          </span>
           {more ? <span>{`\u2002${more}`}</span> : null}
         </span>
         {mail.files > 0 ? (
           <span
             aria-hidden="true"
             title={count(mail.files)}
-            className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-text"
+            className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-muted"
           >
             <Paperclip aria-hidden="true" size={14} strokeWidth={1.8} />
             {mail.files}
@@ -195,14 +210,11 @@ function Row(props: {
           <Marked text={mail.excerpt.replace(/\s+/g, " ")} words={props.words} />
         </span>
       ) : null}
-      {state === "kept" && mail.note ? (
-        <span className="block truncate text-[13px] leading-[19px]">{mail.note}</span>
-      ) : null}
+      {note ? <span className="block truncate text-sm leading-5 text-owed">{note}</span> : null}
     </Link>
   );
 }
 
-type State = "new" | "kept" | "done";
 /** What a swipe sets, and how its side reads under the row. */
 const SWIPES = {
   done: { word: "Done", icon: Check, tone: "bg-text text-on" },
@@ -435,7 +447,7 @@ export function MailList(props: {
       setProblem("It could not be changed. Try again.");
     }
   };
-  const item = (mail: Row, day: boolean) => {
+  const item = (mail: Row, { day, state: named }: Section) => {
     const state = stateOf(mail);
     // Left: Done, or back to To do once done; right: Keep. Stateless mail (imported, or
     // before the start time and undecided) has no swipe, as its page has no buttons.
@@ -464,7 +476,8 @@ export function MailList(props: {
           words={props.words ?? null}
           now={props.now}
           timeZone={props.timeZone}
-          day={day}
+          day={day === true}
+          named={named ?? null}
         />
       </SwipeRow>
     );
@@ -487,7 +500,7 @@ export function MailList(props: {
                 ) : null}
               </h2>
             ) : null}
-            <ul>{section.rows.map((mail) => item(mail, section.day === true))}</ul>
+            <ul>{section.rows.map((mail) => item(mail, section))}</ul>
             {section.end}
           </section>
         ),

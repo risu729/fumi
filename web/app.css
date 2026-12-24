@@ -21,16 +21,20 @@
   src: url("@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
 }
 
-/* Light and dark follow the system setting; the app has no switch (ADR 0013). Neutral ink
-   and one colour for problems (ADR 0030). */
+/* Light and dark follow the system setting; the app has no switch (ADR 0013). Three
+   levels of ink, one colour for what is still owed and one for problems (ADR 0030). */
 :root {
   color-scheme: light dark;
   --surface: light-dark(#ffffff, #17191c);
   --text: light-dark(#17191b, #eceef0);
-  --muted: light-dark(#5a6066, #a0a6ad);
+  --muted: light-dark(#4d5359, #aab0b6);
+  /* What a line can be read without: a preview, a time, an icon that says nothing new. */
+  --faint: light-dark(#666c72, #8c939b);
   --line: light-dark(#e1e4e6, #2a2e32);
   /* Fields, chips' grounds and what a pointer is over. */
   --hover: light-dark(#eceeef, #24282c);
+  /* What is still owed on a kept mail, in an agent's or the owner's words. */
+  --owed: light-dark(#1f5aa6, #9ec1f0);
   --warn: light-dark(#855500, #e9b552);
   /* Text on a solid button, whose ground is the ink or the muted ink. */
   --on: light-dark(#ffffff, #121416);
@@ -40,6 +44,8 @@
   --color-surface: var(--surface);
   --color-text: var(--text);
   --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-owed: var(--owed);
   --color-line: var(--line);
   --color-hover: var(--hover);
   --color-warn: var(--warn);

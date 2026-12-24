@@ -2520,7 +2520,18 @@ async function visit(size, colorScheme) {
   await page.getByText("Synthetic quarterly report").waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent", name);
   await page.getByText("To first@example.invalid and 1 more").waitFor();
-  await page.locator("li[data-sent] span[title='Not delivered']").waitFor();
+  const failed = page.locator("li[data-sent] span[title='Not delivered']");
+  await failed.waitFor();
+  // The word of an icon is its tooltip, so a pointer must reach it through the row's link.
+  assert.ok(
+    await failed.evaluate((element) => {
+      const iconBox = element.getBoundingClientRect();
+      return element.contains(
+        document.elementFromPoint(iconBox.x + iconBox.width / 2, iconBox.y + iconBox.height / 2),
+      );
+    }),
+    `${name}: the tooltip of a sent row's icon`,
+  );
   await shot("sent");
   await pane.getByText("Synthetic quarterly report").click();
   await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
@@ -3112,7 +3123,7 @@ async function visit(size, colorScheme) {
   await status.getByRole("button", { name: "Back to To do" }).waitFor();
   assert.equal(await status.getByRole("button", { name: "Keep" }).count(), 0, name);
   if (sizes[size].hasTouch) {
-    // All mail with a start time: mail since it is new and bold, the kept mail is not.
+    // All mail with a start time: mail since it is new, the kept mail is marked.
     // A finger swipes the kept row left to Done, left again back to To do (it came after
     // the start time), and right to Keep; a mouse drag does nothing.
     await page.goto(`${access.origin}/mail`);

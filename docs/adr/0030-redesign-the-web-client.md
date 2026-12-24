@@ -44,10 +44,15 @@ Date: 2026-12-24
 - **A wide window shows a list and what it opens side by side** (from 1,024 px):
   the places, the list and the mail, each scrolling by itself. The list stays as
   it is while one mail after another is opened. A phone shows one at a time.
-- **Look.** Neutral ink on a plain ground, solid ink buttons, and amber for
-  problems alone. What is kept had an accent of its own (vermilion) until the
-  owner saw To do with a red note on every row ("stop making it bright red",
-  2026-12-24 13:04 UTC); its note and mark are in ink now. IBM Plex Sans and
+- **Look.** Neutral ink on a plain ground in three levels, solid ink buttons, a
+  calm blue for what is still owed on kept mail, and amber for problems alone.
+  What is kept was vermilion until the owner saw To do with a red note on every
+  row ("stop making it bright red", 2026-12-24 13:04 UTC), then in ink, which
+  made the sender, the subject and the note alike ("the design is hard to read,
+  all in the same colour and the same weight. Improve the UI/UX here properly",
+  13:49 UTC). So each line of a row has a level of its own; the blue is an
+  agent's choice. A level never rests on a medium weight alone, which many
+  Japanese fonts draw as the normal one. IBM Plex Sans and
   Mono, served by fumi; Japanese uses the device's own font. Light and dark
   follow the system.
 - **Sender logos** stay as [ADR 0018](0018-show-bimi-logos-verified-by-fumi.md)

@@ -67,17 +67,17 @@ export function SentList({ loaded, later }: { loaded: SentData; later: boolean }
 /**
  * One sent mail. A send through fumi opens its own page; imported sent mail is a mail
  * like any other and opens the mail page. Every text here is the sender's or a
- * recipient's: React writes it as text only. The link covers the whole row.
+ * recipient's: React writes it as text only. The link is the whole row.
  */
 function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
   const { mail } = props;
   const sent = receivedTime(mail.sentAt, props.now, props.timeZone);
   const link =
-    "block after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-text";
+    "block px-4 py-[7px] hover:bg-hover aria-[current]:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-text";
   const text = (
     <>
       <span className="flex items-baseline justify-between gap-3">
-        <span className="truncate text-[15px] font-semibold">
+        <span className="truncate text-[15px] leading-5 font-semibold">
           {mail.to ? (
             `To ${mail.to.address}${mail.to.others > 0 ? ` and ${mail.to.others} more` : ""}`
           ) : (
@@ -88,23 +88,26 @@ function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
           <time
             dateTime={mail.sentAt}
             title={sent.full}
-            className="shrink-0 text-[13px] text-muted tabular-nums"
+            className="shrink-0 text-xs text-faint tabular-nums"
           >
             {sent.short}
           </time>
         ) : null}
       </span>
-      <span className="block truncate">{mail.subject || "(no subject)"}</span>
-      {mail.preview ? (
-        <span className="block truncate text-sm text-muted">{mail.preview}</span>
-      ) : null}
+      <span className="flex items-center gap-2 text-sm leading-5">
+        <span className="min-w-0 flex-1 truncate text-faint">
+          <span className="text-text">{mail.subject || "(no subject)"}</span>
+          {mail.preview ? `\u2002${mail.preview}` : null}
+        </span>
+        {mail.imported ? (
+          <Glyph icon={Archive} word="Imported" className="shrink-0 text-faint" />
+        ) : null}
+        {mail.delivery ? <Delivery delivery={mail.delivery} /> : null}
+      </span>
     </>
   );
   return (
-    <li
-      data-sent={mail.id}
-      className="relative border-b border-line px-4 py-2.5 hover:bg-hover has-[a[aria-current]]:bg-hover"
-    >
+    <li data-sent={mail.id} className="border-b border-line">
       {mail.imported ? (
         <Link to="/m/$id" params={{ id: mail.id }} className={link}>
           {text}
@@ -114,12 +117,6 @@ function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
           {text}
         </Link>
       )}
-      {mail.imported || mail.delivery ? (
-        <p className="mt-1 flex gap-3 text-[13px] text-muted">
-          {mail.imported ? <Glyph icon={Archive} word="Imported" alone /> : null}
-          {mail.delivery ? <Delivery delivery={mail.delivery} /> : null}
-        </p>
-      ) : null}
     </li>
   );
 }
