@@ -11,7 +11,7 @@ export function QuoteButton(props: { controls: string; expanded: boolean; toggle
       aria-expanded={props.expanded}
       aria-controls={props.controls}
       onClick={props.toggle}
-      className="mt-1 -ml-3 flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-medium text-accent hover:bg-hover print:hidden"
+      className="mt-1 -ml-3 flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold text-text hover:bg-hover print:hidden"
     >
       <Ellipsis aria-hidden="true" size={18} />
       {props.expanded ? "Hide quoted text" : "Show quoted text"}

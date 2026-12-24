@@ -222,7 +222,8 @@ a sign-in link, and approved the design at 17:38 UTC (see the
   without warnings, then sign-in labels with warnings, then neutral labels.
   `offered` marks each candidate that is also in `links` (so up to three); it is
   `false` everywhere when the mail has cross-device wording.
-- The strict `links` are what owners are offered. The mail list shows a link
+- The strict `links` are what owners are offered. [To do](web-client.md#to-do)
+  shows a link
   only when `links` has exactly one entry; that check is the caller's.
 
 `linkLifetimeMinutes` (`src/link-expiry.ts`) reads how long the link is valid

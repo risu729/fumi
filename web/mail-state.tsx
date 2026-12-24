@@ -6,6 +6,7 @@ import RotateCcw from "lucide-react/icons/rotate-ccw";
 import { useState } from "react";
 import type { WebMailState } from "../src/web-context.ts";
 import { setMailState } from "./mail.ts";
+import { tellState } from "./state-news.ts";
 import { receivedTime } from "./time.ts";
 
 const WORDS = { new: "To do", kept: "Kept", done: "Done" } as const;
@@ -20,13 +21,16 @@ export function problemOf(status: "invalid" | "not_allowed" | "not_found" | "una
       : "It could not be changed. Try again.";
 }
 
-/** Sets a state with no note, as the actor `web`. */
-export function changeMailState(
+/** Sets a state as the actor `web`; only an Undo gives a note, the one a kept mail had. */
+export async function changeMailState(
   id: string,
   to: "new" | "kept" | "done",
   expected: "new" | "kept" | "done",
+  note: string | null = null,
 ) {
-  return setMailState({ data: { id, state: to, expected, note: null } });
+  const result = await setMailState({ data: { id, state: to, expected, note } });
+  if (result.status === "changed") tellState({ id, state: to, note });
+  return result;
 }
 
 /**

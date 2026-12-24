@@ -278,19 +278,23 @@ new, new for over a day, kept, and kept for over seven days.
 
 The [web client](web-client.md) reads and changes the same state:
 
-- **To do.** `/?q=is:todo` lists the live mail and SMS that are `new` or `kept`,
-  newest first, with the `is:todo` condition of the search tools
-  (`listFilterSql` gives `listLiveMail` and the SMS list the clause). The filter
-  sheet's "Status" section selects New and Kept together for To do. It goes with
-  the type, Outcome and Spam on the list, and with any other filter in a mail
-  search. Tap the chip to edit it or the cross to remove it. The old
-  `/?show=todo` leads here. Before the start time it lists only `kept` items.
+- **To do** (`/`) is the home screen since 2026-12-24
+  ([ADR 0030](adr/0030-redesign-the-web-client.md),
+  [web client: To do](web-client.md#to-do)): the codes and links that still
+  work, then the `kept` mail and SMS with their notes, then the `new` ones.
+  Before the start time it lists only `kept` items.
+- **As a list.** `/mail?q=is:todo` lists both together, newest first, with the
+  `is:todo` condition of the search tools (`listFilterSql` gives `listLiveMail`
+  and the SMS list the clause). The filter sheet's "Status" section selects New
+  and Kept together for To do. It goes with the type, Outcome and Spam on the
+  list, and with any other filter in a mail search. Tap the chip to edit it or
+  the cross to remove it.
 - **Row marks.** A `new` row's sender and subject (an SMS's text) are bold, as
   an unread mail in a mail app; `kept`, `done` and stateless rows are of normal
   weight, and a `done` row's are muted (owner, 2026-12-12 17:30 UTC:
   "new in bold, like Gmail"). A `kept` row shows `bookmark` and a `done` row
-  `circle-check` at the right of its first line. A screen reader hears "to do",
-  "kept" or "done" in the row's link.
+  `check` before its time, and a `kept` row its note on a third line. A screen
+  reader hears "to do", "kept" or "done" in the row's link.
 - **Swipe.** With `mail:state`, a finger swipes a row of the list or of the
   search (owner, 2026-12-12 17:30 UTC): to the left sets `done`, or `new` on a
   `done` row (only one received at or after the start time, as on the page); to
@@ -301,8 +305,11 @@ The [web client](web-client.md) reads and changes the same state:
   coloured side under the row says what it sets (Done, Keep or To do). Only
   touch swipes: a mouse, a pen and the keyboard use the page's buttons. The row
   shows the new state at once and the list reads again; a refused change puts
-  the row back and says why above the list. The list and the search carry
-  `stateChange` (`{ start }`, null without `mail:state`) for this.
+  the row back and says why at the foot of the screen, where a change that was
+  made offers Undo for 6 s; an Undo writes the note the row had again, of what
+  is owed on a `kept` one or what an agent wrote on a `done` one. Beside an open
+  mail, the mail and its row show each other's changes. The list and the search
+  carry `stateChange` (`{ start }`, null without `mail:state`) for this.
 - **Page.** A mail or SMS page with a state shows a "Status" region under its
   header: the value ("To do" for `new`), who decided it and when, the `kept`
   note, and the earlier changes behind "History". With `mail:state` (and

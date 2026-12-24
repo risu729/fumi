@@ -42,9 +42,10 @@ installer and monorepo-specific checks are not copied.
 Selected by the owner on 2026-12-11
 ([ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md)). Installed
 so far: `hono`, React, TanStack Start and Router, Tailwind CSS, `lucide-react`,
-`@block65/webcrypto-web-push`, `pdfjs-dist` and Playwright, at the versions
-below; [web client](web-client.md) says what they do today. The other rows are
-npm `latest` on 2026-12-11, and the installing PR pins what is current then.
+`@block65/webcrypto-web-push`, `pdfjs-dist`, the two fonts and Playwright, at
+the versions below; [web client](web-client.md) says what they do today. The
+other rows are npm `latest` on 2026-12-11, and the installing PR pins what is
+current then.
 
 | Area | Selected | Version | Role |
 | --- | --- | --- | --- |
@@ -54,6 +55,7 @@ npm `latest` on 2026-12-11, and the installing PR pins what is current then.
 | Components | shadcn/ui on Base UI | `shadcn` CLI 4.24.1, `@base-ui/react` 1.9.0, `class-variance-authority` 0.7.1, `clsx`, `tailwind-merge` 3.7.3, `tw-animate-css` 1.4.0 | Component source is copied into the repository and updated by hand |
 | Styling | Tailwind CSS | `tailwindcss` 4.3.5, `@tailwindcss/vite` 4.3.5 | Colours, type and spacing as CSS variables; light and dark by `prefers-color-scheme` |
 | Icons, toasts | Lucide, Sonner | `lucide-react` 1.90.0, `sonner` 2.0.8 | Icons are imported one module each (`lucide-react/icons/<name>`): the main entry loads every icon |
+| Fonts | IBM Plex Sans and Mono (OFL-1.1) | `@fontsource-variable/ibm-plex-sans` 5.3.1, `@fontsource/ibm-plex-mono` 5.3.2 | The Latin files alone, copied into the build and served by fumi, as the page's policy allows no other font host ([ADR 0030](adr/0030-redesign-the-web-client.md)) |
 | Mail HTML | `HTMLRewriter` | built into Workers | Allow-list cleaning on the Worker; shown in a sandboxed frame with its own policy |
 | PDF attachments | PDF.js | `pdfjs-dist` 6.5.438 | Draws a mail's PDF attachments on canvases in the page, loaded only for such a mail; its data files are copied into the build by `vite.config.ts` (owner, 2026-12-11 15:16 UTC) |
 | Web Push sending | `@block65/webcrypto-web-push` | 2.0.0 | Web Crypto only; `web-push` depends on Node-only packages |

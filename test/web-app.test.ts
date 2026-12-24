@@ -217,68 +217,66 @@ describe("web client", () => {
       state: "ignored",
       failureCode: "model_policy_exclusion",
     });
-    const { response, text } = await send("/", { as: "texts" });
+    const { response, text } = await send("/mail", { as: "texts" });
     expect(response.status).toBe(200);
     const row = new RegExp(`<li data-mail="${sms!.id}".*?</li>`, "s").exec(text)![0];
     // The row opens the SMS's page; its sender opens no sheet, and the link says it.
     expect(row).toContain(`href="/sms/${sms!.id}"`);
-    expect(row).not.toContain("about the sender");
     // Its time (a minute ago) as the list writes it, such as "12 Dec 2026, 05:59".
     expect(row).toContain(
       '<span class="sr-only">SMS from Bank&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, ',
     );
-    expect(row).toMatch(/&lt;\/script&gt;, \d{1,2} \w{3} \d{4}, \d{2}:\d{2}, Left: <\/span>/);
-    expect(row).toContain('aria-label="Copy code 482913"');
-    expect(row).toContain(
-      '<span class="block truncate text-sm font-medium text-muted">policy exclusion</span>',
+    expect(row).toMatch(
+      /&lt;\/script&gt;, \d{1,2} \w{3} \d{4}, \d{2}:\d{2}, Not notified · policy exclusion: <\/span>/,
     );
+    expect(row).toContain(">SMS</span>");
     expect(text).not.toContain("<img/src=x");
     expect(text).not.toContain("<script>alert");
     // Mail around it stays a mail's row.
     expect(text).toContain('href="/m/mail_synthetic-beside"');
     // A sign-in that may not read SMS sees mail alone, and no SMS page.
-    const mailOnly = await send("/", { as: "reader" });
+    const mailOnly = await send("/mail", { as: "reader" });
     expect(mailOnly.text).not.toContain(sms!.id);
     expect((await send(`/sms/${sms!.id}`, { as: "reader" })).text).toContain(
       "This sign-in may not read SMS.",
     );
     // Each kind alone, with a chip that takes it off; any other value shows both.
-    const smsOnly = await send("/?type=sms", { as: "texts" });
+    const smsOnly = await send("/mail?type=sms", { as: "texts" });
     expect(smsOnly.text).toContain(sms!.id);
     expect(smsOnly.text).not.toContain("mail_synthetic-beside");
     expect(smsOnly.text).toContain('aria-label="SMS: show mail too"');
     // SMS go with no filter of the search's.
     expect(smsOnly.text).not.toContain(">From<");
-    const mailAlone = await send("/?type=mail", { as: "texts" });
+    const mailAlone = await send("/mail?type=mail", { as: "texts" });
     expect(mailAlone.text).not.toContain(sms!.id);
     expect(mailAlone.text).toContain("mail_synthetic-beside");
     expect(mailAlone.text).toContain('aria-label="Mail: show SMS too"');
     expect(mailAlone.text).toContain(">From<");
-    const both = await send("/?type=synthetic", { as: "texts" });
+    const both = await send("/mail?type=synthetic", { as: "texts" });
     expect(both.text).toContain(sms!.id);
     expect(both.text).not.toContain("show mail too");
     // With "Not notified" too, the type's chip keeps the query, and SMS have the
     // Status, Outcome and Spam chips alone.
-    const twice = await send(`/?q=${encodeURIComponent("-outcome:notified")}&type=sms`, {
+    const twice = await send(`/mail?q=${encodeURIComponent("-outcome:notified")}&type=sms`, {
       as: "texts",
     });
     expect(twice.text).toContain(sms!.id);
     const chipOf = (label: string) =>
       new RegExp(`<a aria-label="${label}"[^>]*>`).exec(twice.text)![0];
-    expect(chipOf("SMS: show mail too")).toContain('href="/?q=-outcome%3Anotified"');
+    expect(chipOf("SMS: show mail too")).toContain('href="/mail?q=-outcome%3Anotified"');
     expect(chipOf("SMS: show mail too")).not.toContain("aria-current");
     expect(twice.text).toContain('aria-label="Outcome: Not notified, take off"');
     expect(twice.text).not.toContain(">From<");
     // The list's address from before it and the search became one screen leads there.
     const legacy = await send("/?show=not-notified&type=sms", { as: "texts" });
     expect(legacy.response.status).toBe(307);
-    expect(legacy.response.headers.get("location")).toBe("/?type=sms&q=-outcome%3Anotified");
+    expect(legacy.response.headers.get("location")).toBe("/mail?type=sms&q=-outcome%3Anotified");
     // Words with SMS alone: the search finds mail alone.
-    expect((await send("/?q=needle&type=sms", { as: "texts" })).text).toContain(
+    expect((await send("/mail?q=needle&type=sms", { as: "texts" })).text).toContain(
       "SMS are found by Status, Outcome and Spam alone.",
     );
     // SMS alone to a sign-in that may not read them is an empty list.
-    expect((await send("/?type=sms", { as: "reader" })).text).toContain("No SMS.");
+    expect((await send("/mail?type=sms", { as: "reader" })).text).toContain("No SMS.");
     // The page: the sender, the line, the outcome, the code and the whole text, as text.
     const page = await send(`/sms/${sms!.id}`, { as: "texts" });
     expect(page.response.status).toBe(200);
@@ -359,7 +357,7 @@ describe("web client", () => {
         }),
         outcome,
       );
-    const { response, text } = await send("/", { as: "reader" });
+    const { response, text } = await send("/mail", { as: "reader" });
     expect(response.status).toBe(200);
     const nonce = /'nonce-([^']+)'/.exec(response.headers.get("content-security-policy")!)![1];
     // The mail's text is in the HTML and in the data React reads, never as markup.
@@ -370,107 +368,77 @@ describe("web client", () => {
     expect(text).toContain("Sender &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;");
     // Newest first, with each field.
     expect(text.indexOf("Sender &quot;")).toBeLessThan(text.indexOf("plain@example.invalid"));
-    for (const shown of [
-      "Synthetic subject",
-      "Your sign-in code is L-236213.",
-      // The code as the mail wrote it, and a button named after what it copies.
-      ">L-236213</span>",
-      'aria-label="Copy code 236213"',
-      ">482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;",
-      'aria-label="Copy code 482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;',
-      'title="Copy code 482913&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;',
-    ])
+    for (const shown of ["Synthetic subject", "Your sign-in code is L-236213."])
       expect(text).toContain(shown);
     // The top of the list is the search box, a form that works without the page's
-    // script, and when the list was read; no heading and no Refresh button.
-    expect(text).toContain('action="/" method="get"');
+    // script; its heading is for a screen reader.
+    expect(text).toContain('action="/mail" method="get"');
     expect(text).toContain('aria-label="Search mail"');
-    // The app's icon leads to the whole list.
-    expect(text).toMatch(
-      /<a aria-label="All mail"[^>]*href="\/"[^>]*><img src="\/icon.svg" alt=""/,
-    );
-    expect(text).toMatch(/<output><\/output><span>Updated \d\d:\d\d<\/span>/);
-    expect(text).toContain('aria-label="Update now"');
     expect(text).toContain("data-pull");
-    expect(text).not.toContain("<h1");
-    expect(text).not.toContain(">Refresh<");
-    // How fumi handled each mail: the result's icon, a button that opens the details with
-    // its word as label and tooltip, and why at the start of the preview line in the
-    // result's colour.
+    expect(text).toContain('<h1 class="sr-only">All mail</h1>');
+    // Each day of the list has its heading.
+    expect(text).toMatch(/<h2 [^>]*>11 Dec(?: 2026)?<\/h2>/);
+    // How fumi handled each mail: one icon, whose words, with why, are its tooltip and part
+    // of what the link says.
     const row = (id: string) =>
       new RegExp(`<li data-mail="mail_synthetic-${id}".*?</li>`, "s").exec(text)![0];
-    for (const [id, word, tone, reason] of [
-      ["plain", "Notified", "text-accent", "security"],
-      ["outcome-0", "Handled by", "text-accent", "synthetic-owner"],
-      ["outcome-1", "Undecided", "text-warn", "body not supported"],
-      // A rule whose ID was not kept.
-      ["outcome-2", "Ignored", "text-muted", "Rule"],
-      ["outcome-3", "Left", "text-muted", "policy exclusion"],
-      ["outcome-4", "Pending", "text-muted", "notification pending"],
-      ["outcome-5", "Failed", "text-bad", null],
-      ["outcome-6", "Ignored", "text-muted", "Spam"],
-      ["outcome-7", "Ignored", "text-muted", "Spam · synthetic spam"],
+    for (const [id, words, tone, icon] of [
+      ["plain", "Notified · security", "text-text", "bell"],
+      ["outcome-0", "Handled by · synthetic-owner", "text-text", "user-check"],
+      ["outcome-1", "Undecided · body not supported", "text-warn", "circle-pause"],
+      // Left alone or ignored: nobody was told. A rule whose ID was not kept.
+      ["outcome-2", "Not notified · Rule", "text-muted", "bell-off"],
+      ["outcome-3", "Not notified · policy exclusion", "text-muted", "bell-off"],
+      ["outcome-4", "Pending · notification pending", "text-muted", "clock"],
+      ["outcome-5", "Failed", "text-warn", "triangle-alert"],
+      ["outcome-6", "Spam", "text-warn", "shield-alert"],
+      ["outcome-7", "Spam · synthetic spam", "text-warn", "shield-alert"],
     ] as const) {
       const html = row(id);
-      expect(html).toMatch(
-        new RegExp(
-          // The row's content sits in the swipe's sliding layer (web/mail-list.tsx).
-          `^<li [^>]*><div [^>]*><div [^>]*><button type="button" aria-haspopup="dialog" aria-label="How fumi handled it: ${word}${reason ? ` · ${reason}` : ""}" title="${word}" class="[^"]* ${tone}">`,
-        ),
-      );
-      if (reason) expect(html).toContain(`<span class="font-medium ${tone}">${reason}</span>`);
-      else expect(html).not.toContain('<span class="font-medium');
+      const [, title, colour, names] =
+        /<span aria-hidden="true" title="([^"]+)" class="shrink-0 ([^"]+)"><svg\b[^>]*\bclass="lucide ([^"]*)"/.exec(
+          html,
+        )!;
+      expect([title, colour]).toEqual([words, tone]);
+      expect(names!.split(" ")).toContain(`lucide-${icon}`);
+      expect(html).toContain(`, ${words}: </span>`);
+      // One link, and nothing else to press.
+      expect(html.match(/<a\b/g)).toHaveLength(1);
+      expect(html).not.toContain("<button");
     }
-    expect(await spoken(row("plain"))).toContain("security · Your sign-in code is L-236213.");
-    // The sender is a button of its own, which opens who sent the mail.
-    expect(row("plain")).toContain(
-      '<button type="button" aria-haspopup="dialog" aria-label="plain@example.invalid, about the sender"',
+    // The mail's page tells left from ignored.
+    const pages = await Promise.all(
+      ["outcome-2", "outcome-3"].map((id) => send(`/m/mail_synthetic-${id}`, { as: "reader" })),
     );
+    for (const [index, word, icon] of [
+      [0, "Ignored", "eye-off"],
+      [1, "Left", "bell-off"],
+    ] as const)
+      expect(pages[index]!.text).toMatch(
+        new RegExp(`title="${word}"[^>]*><svg\\b[^>]*\\bclass="lucide [^"]*lucide-${icon}`),
+      );
     // The recipient is on the mail's page, not on the row.
     expect(await spoken(row("plain"))).not.toContain("service@example.invalid");
-    // Which icon stands for which word.
-    const glyphs = [
-      ...text.matchAll(
-        /<button type="button" aria-haspopup="dialog" aria-label="How fumi handled it: ([^"]+)" title="([^"]+)"[^>]*><svg\b[^>]*\bclass="lucide ([^"]*)"[^>]*>.*?<\/svg><\/button>/gs,
-      ),
-    ].map(([, label, word, names]) => ({ label, names: names!.split(" "), word }));
-    const icons = {
-      Notified: "bell",
-      Left: "bell-off",
-      Ignored: "eye-off",
-      "Handled by": "user-check",
-      Undecided: "circle-pause",
-      Pending: "clock",
-      Failed: "triangle-alert",
-    };
-    expect(new Set(glyphs.map((glyph) => glyph.word))).toEqual(new Set(Object.keys(icons)));
-    for (const glyph of glyphs) {
-      expect(glyph.label!.startsWith(glyph.word!)).toBe(true);
-      expect(glyph.names).toContain(`lucide-${icons[glyph.word as keyof typeof icons]}`);
-    }
-    // Every icon on the rows is one of these or a copy button's: none without its word.
-    expect(text.match(/<li\b.*<\/li>/s)![0].match(/<svg\b/g)).toHaveLength(glyphs.length + 2);
-    // One button for each mail with a code, none for the others.
-    expect(text.match(/<button type="button" aria-label="Copy code /g)).toHaveLength(2);
-    // The request carries no time zone here, so times are UTC.
-    expect(text).toContain('<time aria-hidden="true" dateTime="2026-12-11T06:00:00.000Z"');
-    // The link says whose mail it is and when it came, as the line above it shows them.
+    // The request carries no time zone here, so times are UTC. The day is the heading's.
+    expect(row("plain")).toMatch(
+      /<time dateTime="2026-12-11T06:00:00.000Z" title="11 Dec 2026, 06:00"[^>]*>06:00<\/time>/,
+    );
+    // The link says whose mail it is and when it came, as the line below it shows them.
     expect(row("plain")).toContain(
-      '<span class="sr-only">plain@example.invalid, 11 Dec 2026, 06:00: </span>',
+      '<span class="sr-only">plain@example.invalid, 11 Dec 2026, 06:00, Notified · security: </span>',
     );
 
     // The list narrowed to what was not notified (-outcome:notified, which the list reads
     // itself) shows its chip, which takes the narrowing off; the whole list shows none.
     const chip = 'aria-label="Outcome: Not notified, take off"';
     expect(text).not.toContain(chip);
-    const narrowed = await send(`/?q=${encodeURIComponent("-outcome:notified")}`, {
+    const narrowed = await send(`/mail?q=${encodeURIComponent("-outcome:notified")}`, {
       as: "reader",
     });
     expect(narrowed.response.status).toBe(200);
     expect(narrowed.text).toContain(chip);
-    expect(narrowed.text).toContain('aria-label="Update now"');
     expect(await spoken(narrowed.text)).toContain("body not supported");
-    expect(narrowed.text).not.toContain('aria-label="How fumi handled it: Notified');
+    expect(narrowed.text).not.toContain('title="Notified');
     // The address of the list from before keeps working, and any other value of it shows
     // all of the list.
     expect((await send("/?show=not-notified", { as: "reader" })).response.status).toBe(307);
@@ -483,17 +451,17 @@ describe("web client", () => {
     expect(inherited.map((each) => each.response.status)).toEqual([200, 200, 200]);
 
     // A position this list did not give out, and a sign-in that cannot read mail.
-    const gone = await send("/?before=synthetic", { as: "reader" });
+    const gone = await send("/mail?before=synthetic", { as: "reader" });
     expect(gone.response.status).toBe(200);
     expect(gone.text).toContain("This part of the list is no longer available.");
     expect(gone.text).not.toContain("Synthetic subject");
-    const limited = await send("/", { as: "events" });
+    const limited = await send("/mail", { as: "events" });
     expect(limited.text).toContain("This sign-in may not read mail.");
     expect(limited.text).not.toContain("Synthetic subject");
 
     // When the catalog cannot be read, the screen says so and the page still renders.
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const failed = await send("/", {
+    const failed = await send("/mail", {
       as: "reader",
       with: {
         MAIL_CATALOG: {
@@ -510,13 +478,100 @@ describe("web client", () => {
     expect(failed.response.status).toBe(200);
     expect(failed.text).toContain("Mail could not be loaded.");
     expect(failed.text).toContain(
-      '<a href="/" class="inline-flex min-h-11 items-center text-accent">Try again</a>',
+      '<a href="/mail" class="inline-flex min-h-11 items-center font-semibold text-text">Try again</a>',
     );
     expect(failed.text).not.toContain("data-pull");
     expect(failed.text).toContain('href="/settings"');
     // The error's message can quote what the catalog held: none of it is sent.
     expect(failed.text).not.toContain("Synthetic D1 failure");
     expect(failed.text).not.toContain("Synthetic subject");
+    await clearMail(env.MAIL_CATALOG);
+  });
+
+  it("opens on what is to do: live codes, then kept mail with its note, then new mail", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_state_start");
+    // Nothing to do, also before the start time is set.
+    const nothing = await send("/", { as: "reader" });
+    expect(nothing.response.status).toBe(200);
+    expect(nothing.text).toContain("Nothing to do");
+    await env.MAIL_CATALOG.prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind("2026-12-01T00:00:00.000Z")
+      .run();
+    const markup = '"><img/src=x/onerror=alert(1)>';
+    const add = (id: string, day: string, code?: string) =>
+      insertMail(env.MAIL_CATALOG, `synthetic-${id}`, {
+        receivedAt: `2026-12-${day}T06:00:00.000Z`,
+        metadata: { subject: `Subject ${id}`, from: { name: `From ${id}`, address: null } },
+        ...(code === undefined
+          ? {}
+          : {
+              preview: "Your code.",
+              code: {
+                value: code.replace("L-", ""),
+                display: code,
+                expiresAt: Date.now() + 60 * 60_000,
+              },
+            }),
+      });
+    const kept = await add("kept", "02");
+    const done = await add("done", "03", "111111");
+    await add("new", "04");
+    await add("code", "05", `L-236213${markup}`);
+    for (const [key, state, note] of [
+      [kept, "kept", `Reply by Friday ${markup}`],
+      [done, "done", "No note is shown for done mail"],
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- Two rows, in order.
+      await env.MAIL_CATALOG.prepare(
+        `INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+         VALUES(?,'mail',?,'2026-12-02T06:00:00.000Z','2026-12-06T00:00:00.000Z','web','user:reader',?)`,
+      )
+        .bind(key, state, note)
+        .run();
+    const { text } = await send("/", { as: "reader" });
+    expect(text).not.toContain("<img/src=x");
+    const at = (part: string) => {
+      expect(text).toContain(part);
+      return text.indexOf(part);
+    };
+    // The code that still works comes first, with what its button copies in its name.
+    const order = [
+      at('<section aria-label="Codes and links">'),
+      at('aria-label="Copy code 236213&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;"'),
+      at('<section data-section="kept" aria-label="Kept">'),
+      at('<li data-mail="mail_synthetic-kept"'),
+      at("Reply by Friday &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;</span>"),
+      at('<section data-section="new" aria-label="New">'),
+      at('<li data-mail="mail_synthetic-code"'),
+      at('<li data-mail="mail_synthetic-new"'),
+      at("See done mail"),
+    ];
+    expect(order).toEqual(order.toSorted((a, b) => a - b));
+    // Done mail is not here, its code neither.
+    expect(text).not.toContain("mail_synthetic-done");
+    expect(text).not.toContain("111111");
+    // All mail has them all, each marked.
+    const all = await send("/mail", { as: "reader" });
+    expect(all.text).toContain("mail_synthetic-done");
+    expect(all.text).not.toContain("No note is shown for done mail</span>");
+    // The list was at this address before: what an old link asks for is on All mail.
+    for (const [from, to] of [
+      ["/?q=is%3Adone", "/mail?q=is%3Adone"],
+      ["/?q=needle&type=mail", "/mail?type=mail&q=needle"],
+      ["/?before=synthetic", "/mail?before=synthetic"],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- One render at a time.
+      const { response } = await send(from, { as: "reader" });
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(to);
+    }
+    // `?show=todo` was To do, and an unknown value is no filter.
+    expect(
+      (await send("/?show=todo&type=mail", { as: "reader" })).response.headers.get("location"),
+    ).toBe("/mail?type=mail&q=is%3Atodo");
+    expect((await send("/?show=todo", { as: "reader" })).response.status).toBe(200);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_states; DELETE FROM mail_state_start;");
     await clearMail(env.MAIL_CATALOG);
   });
 
@@ -545,7 +600,7 @@ describe("web client", () => {
       }),
     ).toBe(true);
     const words = `needle ${markup}`;
-    const { response, text } = await send(`/?q=${encodeURIComponent(words)}`, {
+    const { response, text } = await send(`/mail?q=${encodeURIComponent(words)}`, {
       as: "reader",
     });
     expect(response.status).toBe(200);
@@ -558,7 +613,7 @@ describe("web client", () => {
     // The row links to the mail, with the place it was found marked.
     expect(text).toContain('href="/m/mail_synthetic-found"');
     expect(text).toContain(
-      '<mark class="rounded-sm bg-accent/20 text-text">needle &lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;</mark>',
+      '<mark class="rounded-sm bg-hover font-semibold text-text">needle &lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;</mark>',
     );
     // The box holds the search, and the place of the app is the mail list's.
     expect(text).toMatch(/<input type="search"[^>]*name="q" value="needle &lt;img/);
@@ -568,20 +623,25 @@ describe("web client", () => {
           spoken(match[1]!),
         ),
       ),
-    ).toEqual(["Mail"]);
+    ).toEqual(["All mail"]);
     // The search's own address from before the list and the search became one screen
     // leads to the same search, or to the list with nothing searched.
     const old = await send(`/search?q=${encodeURIComponent(words)}&page=synthetic`, {
       as: "reader",
     });
     expect(old.response.status).toBe(307);
-    expect(old.response.headers.get("location")).toBe(`/?q=${encodeURIComponent(words)}`);
-    expect((await send("/search", { as: "reader" })).response.headers.get("location")).toBe("/");
+    expect(old.response.headers.get("location")).toBe(`/mail?q=${encodeURIComponent(words)}`);
+    expect(
+      (await send("/search?q=is:done&type=sms", { as: "reader" })).response.headers.get("location"),
+    ).toBe("/mail?type=sms&q=is%3Adone");
+    expect((await send("/search", { as: "reader" })).response.headers.get("location")).toBe(
+      "/mail",
+    );
     expect((await send("/search?q=%20", { as: "reader" })).response.headers.get("location")).toBe(
-      "/",
+      "/mail",
     );
     // A search that cannot run says why.
-    expect((await send("/?q=ab", { as: "reader" })).text).toContain(
+    expect((await send("/mail?q=ab", { as: "reader" })).text).toContain(
       "Search for at least 3 characters.",
     );
     // The address holds the search as typed, also where it would read as JSON, as a
@@ -594,14 +654,14 @@ describe("web client", () => {
       ["%22subject%3Ax+y%22", "&quot;subject:x y&quot;"],
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- One render at a time.
-      const typed = await send(`/?q=${address}`, { as: "reader" });
+      const typed = await send(`/mail?q=${address}`, { as: "reader" });
       expect(typed.response.status, address).toBe(200);
       expect(typed.text).toContain(`name="q" value="${value}"`);
       expect(typed.text).toContain("Nothing found.");
     }
     // Filters in the query show as chips, and the box keeps the words.
     const filtered = await send(
-      `/?q=${encodeURIComponent('needle to:"Owner Name" has:attachment')}`,
+      `/mail?q=${encodeURIComponent('needle to:"Owner Name" has:attachment')}`,
       { as: "reader" },
     );
     expect(filtered.text).toContain('name="q" value="needle"');
@@ -609,7 +669,7 @@ describe("web client", () => {
     expect(filtered.text).toContain('aria-label="Files, take off"');
     expect(filtered.text).toContain('aria-label="All filters, some set"');
     // The top is a form that sends its words to the same screen.
-    expect((await send("/", { as: "reader" })).text).toContain('action="/" method="get"');
+    expect((await send("/mail", { as: "reader" })).text).toContain('action="/mail" method="get"');
   });
 
   it("suggests addresses that start with what is typed before those that hold it", () => {
@@ -853,7 +913,6 @@ describe("web client", () => {
     expect(said).toContain("policy exclusion");
     expect(said).not.toContain("Envelope from");
     expect(text).toContain('<button type="button" aria-expanded="false" title="About this mail"');
-    // The copy button lies above the row's link on the list; here it is the same part.
     expect(text).toMatch(
       /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
     );
@@ -865,13 +924,10 @@ describe("web client", () => {
           spoken(match[1]!),
         ),
       ),
-    ).toEqual(["Mail"]);
+    ).toEqual(["All mail"]);
     // The list's row is the link to this page.
-    const list = await send("/", { as: "reader" });
+    const list = await send("/mail", { as: "reader" });
     expect(list.text).toContain('href="/m/mail_synthetic-page"');
-    expect(list.text).toMatch(
-      /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
-    );
 
     // A sender without a name shows its address once, and a field of many addresses its
     // first ten until "and N more" is tapped.

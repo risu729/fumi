@@ -629,6 +629,18 @@ and verification codes arrive by Web Push.
       conversation on both pages, and the conversation in MCP `read_email`
       (owner, 15:33 UTC;
       [agent mail: conversation](agent-mail.md#conversation)).
+- [ ] The redesign ([ADR 0030](adr/0030-redesign-the-web-client.md), owner
+      2026-12-24 11:49 UTC), the phone and the laptop together in each part:
+  - [x] the look, two-line rows, To do as the home screen, the list beside the
+        mail on a wide window;
+  - [ ] one chip for each filter field with a list of single choices, in place
+        of the filter sheet;
+  - [ ] the mail page, the file viewer opened from the list, and the screens
+        shown while something loads;
+  - [ ] keyboard shortcuts and choosing several mails;
+  - [ ] writing and sending (C below), taking a send back, a push when a sent
+        mail could not be delivered, and the settings screen with the control of
+        D below.
 - [ ] C, send: compose in plain text, reply, forward, drafts, address
       suggestions, the sent list and delivery status through the existing
       outbound path. The browser principal needs `mail:read`, `mail:draft` and
@@ -639,10 +651,10 @@ and verification codes arrive by Web Push.
       ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md),
       [status](verification-codes.md#status)): store each live mail's code and
       preview in D1 from a Workflow step beside routing, fill and backfill since
-      2026-11-11, show `code` with a copy button on rows, the mail page and SMS
-      rows, and push code mail once D exists. Done so far: the storage, the fill
-      and the backfill, the code with its copy button on the list's rows and the
-      mail page, and the push of code and sign-in-link mail
+      2026-11-11, show `code` with a copy button on To do, the mail page and the
+      SMS page, and push code mail once D exists. Done so far: the storage, the
+      fill and the backfill, the code with its copy button on To do and the mail
+      page, and the push of code and sign-in-link mail
       ([push](verification-codes.md#push)).
 - [ ] Push a code 3 to 5 seconds after receipt instead of about 9
       ([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md), owner

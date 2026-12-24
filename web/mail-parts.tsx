@@ -114,13 +114,13 @@ export const ruleWords = (id: string) => id.replaceAll("-", " ");
 
 /** The colour a row draws each result in: mail that reached someone, waits or failed. */
 export const TONES: Record<MailOutcome["result"], string> = {
-  notified: "text-accent",
-  owner: "text-accent",
+  notified: "text-text",
+  owner: "text-text",
   left: "text-muted",
   ignored: "text-muted",
   pending: "text-muted",
   unknown: "text-warn",
-  failed: "text-bad",
+  failed: "text-warn",
 };
 
 /**
@@ -182,12 +182,12 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
           outcome.owner === null && outcome.category === null && decided === null && !outcome.spam
         }
         // A little room before the icon of who decided, so the two read as two.
-        className={done ? "mr-0.5 text-accent" : "mr-0.5"}
+        className={done ? "mr-0.5 text-text" : "mr-0.5"}
       />
       {/* The decision marked it as spam (ADR 0021 decision 4). */}
       {outcome.spam ? <span className="font-medium text-warn"> Spam</span> : null}
       {outcome.owner ? (
-        <span className="font-medium text-accent">{`${outcome.spam ? " ·" : ""} ${outcome.owner}`}</span>
+        <span className="font-medium text-text">{`${outcome.spam ? " ·" : ""} ${outcome.owner}`}</span>
       ) : null}
       {outcome.category === null ? null : (
         <span className="font-medium text-text">{`${outcome.spam ? " ·" : ""} ${words(outcome.category)}`}</span>
@@ -205,88 +205,45 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
 /**
  * The verification code the mail asks to type, and a button that copies it. The button
  * is the copy icon alone; its name says what it copies, which is not always what the
- * mail wrote: `236213` for `L-236213`. Beside it the row says what a click did, for a
- * moment. The code is the sender's text like the rest of the row.
+ * mail wrote: `236213` for `L-236213`. Beside it the page says what a click did, for a
+ * moment. The code is the sender's text like the rest of the mail.
  *
  * Shown until it expires, then for 12 hours as expired without Copy, then not at all
  * (docs/verification-codes.md#expiry; owner, 2026-12-12 05:34 UTC). When the text states
  * no lifetime, it is taken to expire 30 minutes after receipt and is said to have likely
- * expired, in grey rather than red.
+ * expired, in grey rather than in the colour of a problem.
  */
 export function Code({
   code,
-  small,
   now: initial,
   copyNow,
 }: {
   code: NonNullable<MailListRow["code"]>;
-  /** A row's chip: the code and the copy icon in one button, drawn 28 px tall. */
-  small?: boolean;
   /** The server's time of the read (`now` of the loader), for the first render. */
   now: number;
   /** Copies the code as the page opens, unless it has expired (a notification's tap). */
   copyNow?: (() => void) | undefined;
 }) {
   const now = useNow(initial);
-  const { result, copy } = useCopy(code.value);
   const state = phase(code, now);
   if (state === "gone") return null;
   const name = `Copy code ${code.value}`;
   const expired = state === "expired";
   const status = code.stated ? "Code expired" : "Code likely expired";
   const until = code.stated ? `Expires in ${span(Date.parse(code.expiresAt) - now)}` : null;
-  const tone = code.stated ? "text-bad" : "text-muted";
-  if (!small)
-    return expired ? (
-      <p className="mt-0.5 flex min-h-11 min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider text-muted tabular-nums line-through">
-          {code.display}
-        </span>
-        <span className={`shrink-0 text-sm font-medium ${tone}`}>{status}</span>
-      </p>
-    ) : (
-      <Copyable value={code.value} name={name} className="mt-0.5" copyNow={copyNow}>
-        <span className="min-w-0 truncate text-[17px] font-semibold tracking-wider tabular-nums">
-          {code.display}
-        </span>
-        {until ? <span className="order-last shrink-0 text-sm text-muted">{until}</span> : null}
-      </Copyable>
-    );
-  if (expired)
-    return (
-      <span
-        title={`${status}: ${code.display}`}
-        className={`flex h-7 shrink-0 items-center text-[13px] font-medium ${tone}`}
-      >
-        {code.stated ? "Code expired" : "Likely expired"}
+  const tone = code.stated ? "text-warn" : "text-muted";
+  return expired ? (
+    <p className="mt-0.5 flex min-h-11 min-w-0 items-center gap-2">
+      <span className="min-w-0 truncate font-code text-[17px] text-muted line-through">
+        {code.display}
       </span>
-    );
-  return (
-    <>
-      <button
-        type="button"
-        aria-label={name}
-        title={until ? `${name}. ${until}` : name}
-        onClick={() => void copy()}
-        // Drawn 28 px tall; its `::after` reaches 8 px above and below, a target of 44 px.
-        className="relative flex h-7 max-w-36 shrink-0 items-center gap-1.5 rounded-md border border-line bg-hover px-2 text-text after:absolute after:inset-x-0 after:-inset-y-2"
-      >
-        <span className="truncate text-[15px] font-semibold tracking-wider tabular-nums">
-          {code.display}
-        </span>
-        <span className="shrink-0 text-accent">
-          {result?.copied ? (
-            <Check aria-hidden="true" size={14} strokeWidth={1.8} />
-          ) : (
-            <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
-          )}
-        </span>
-      </button>
-      {/* Outside the button, whose name stays the action: a status is read out. */}
-      <output className="sr-only">
-        {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
-      </output>
-    </>
+      <span className={`shrink-0 text-sm font-medium ${tone}`}>{status}</span>
+    </p>
+  ) : (
+    <Copyable value={code.value} name={name} className="mt-0.5" copyNow={copyNow}>
+      <span className="min-w-0 truncate font-code text-xl">{code.display}</span>
+      {until ? <span className="order-last shrink-0 text-sm text-muted">{until}</span> : null}
+    </Copyable>
   );
 }
 
@@ -366,7 +323,7 @@ export function Copyable({
         aria-label={name}
         title={name}
         onClick={() => void copy()}
-        className="relative flex size-11 shrink-0 items-center justify-center rounded-full text-accent hover:bg-hover"
+        className="relative flex size-11 shrink-0 items-center justify-center rounded-full text-text hover:bg-hover"
       >
         {result?.copied ? (
           <Check aria-hidden="true" size={17} strokeWidth={1.8} />

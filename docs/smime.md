@@ -146,19 +146,19 @@ reads every complete extraction's `attachments_json` to find signed mail (about
 mail whose check still fails for now, was not checked yet, or is `not_signed`
 shows nothing.
 
-- **Details.** "How it arrived" (the mail page's details and the list's sender
-  sheet) ends with an S/MIME row (`MailSender.smime`), below BIMI, for live and
-  imported mail: "Body signed by" the certificate's organization and country
-  (else its first email address: a common name may be one the CA did not
-  validate) for `signed`, else one line with the reason (for example "The body
-  was changed after it was signed."). When the path to a trusted root passed
-  (`signed`, `address_mismatch`), the certificate's addresses, its validation
-  type ("Organization validated", from the policy OID), "Issued by" the issuing
-  CA and the root, the validity period, the revocation state, and a key
-  compromise revoked after the mail arrived, then "Signed … (sender's clock)"
-  from `signingTime`, when fumi checked it (on arrival or after), and "Subject,
-  From, To and Date are not covered by the signature." Any other failure is its
-  one line: a signature that failed shows none of its words.
+- **Details.** "How it arrived" (the mail page's details) ends with an S/MIME
+  row (`MailSender.smime`), below BIMI, for live and imported mail: "Body signed
+  by" the certificate's organization and country (else its first email address:
+  a common name may be one the CA did not validate) for `signed`, else one line
+  with the reason (for example "The body was changed after it was signed.").
+  When the path to a trusted root passed (`signed`, `address_mismatch`), the
+  certificate's addresses, its validation type ("Organization validated", from
+  the policy OID), "Issued by" the issuing CA and the root, the validity period,
+  the revocation state, and a key compromise revoked after the mail arrived,
+  then "Signed … (sender's clock)" from `signingTime`, when fumi checked it (on
+  arrival or after), and "Subject, From, To and Date are not covered by the
+  signature." Any other failure is its one line: a signature that failed shows
+  none of its words.
 - **Attachments.** The signature part leaves the mail page's attachment tiles,
   the list's `files` count and paperclip, and `read_email`'s `attachments`,
   matched by `signature_sha256` and the PKCS #7 type, for results that read the

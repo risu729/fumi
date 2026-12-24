@@ -570,7 +570,7 @@ try {
   const signedIn = (path, headers = {}) =>
     get(path, { "cf-access-jwt-assertion": jwt, ...headers });
   await Promise.all(
-    ["/", "/settings", "/sw.js", "/manifest.webmanifest", "/assets/missing.js"].map(
+    ["/", "/mail", "/settings", "/sw.js", "/manifest.webmanifest", "/assets/missing.js"].map(
       async (path) => {
         const anonymous = await get(path);
         assert.equal(anonymous.status, 401, path);
@@ -578,7 +578,19 @@ try {
       },
     ),
   );
-  const page = await signedIn("/");
+  // The home page is To do; every mail is listed on All mail.
+  const home = await signedIn("/");
+  const homeHtml = await home.text();
+  assert.equal(home.status, 200, homeHtml);
+  assert.equal(home.headers.get("cache-control"), "no-store");
+  assert.ok(homeHtml.includes(">To do</h1>"), homeHtml);
+  const homeNonce = /script-src 'nonce-([A-Za-z0-9+/=]{24})' 'strict-dynamic'/.exec(
+    home.headers.get("content-security-policy"),
+  )?.[1];
+  assert.ok(homeNonce);
+  const homeScripts = homeHtml.match(/<script\b[^>]*>/gi);
+  assert.ok(homeScripts.every((script) => script.includes(`nonce="${homeNonce}"`)));
+  const page = await signedIn("/mail");
   const html = await page.text();
   assert.equal(page.status, 200, html);
   assert.equal(page.headers.get("cache-control"), "no-store");
@@ -590,12 +602,10 @@ try {
   for (const shown of [
     "Synthetic Sender",
     "Synthetic &lt;b&gt;subject&lt;/b&gt;",
-    // The outcome: the result as an icon with its word, and why before the preview.
-    // A tap on the icon opens how fumi handled the mail; so its word is the button's.
-    'aria-label="How fumi handled it: Left · policy exclusion" title="Left"',
-    // The sender opens its own sheet too.
-    'aria-label="Synthetic Sender, about the sender"',
-    '<span class="font-medium text-muted">policy exclusion</span> · <!-- -->Synthetic preview text.',
+    // The outcome: an icon whose words a screen reader hears before the subject.
+    "Not notified · policy exclusion: ",
+    'title="Not notified · policy exclusion"',
+    "Synthetic preview text.",
   ])
     assert.ok(html.includes(shown), shown);
   assert.ok(!html.includes("<b>subject"));

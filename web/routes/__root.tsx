@@ -36,7 +36,7 @@ function Root() {
       <head>
         {/* Written here because the route's head keeps one meta tag per name. */}
         <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
-        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111315" />
+        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17191c" />
         <HeadContent />
       </head>
       <body>

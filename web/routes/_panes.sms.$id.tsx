@@ -1,14 +1,13 @@
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
 import type { SmsPage } from "../../src/web-context.ts";
-import { LoadFailed } from "../load-failed.tsx";
+import { PaneFailed } from "../load-failed.tsx";
 import { MailStatePanel } from "../mail-state.tsx";
 import { Code, Copyable, Outcome } from "../mail-parts.tsx";
 import { getSms } from "../mail.ts";
-import { Shell } from "../shell.tsx";
 import { receivedTime } from "../time.ts";
 
-export const Route = createFileRoute("/sms/$id")({
+export const Route = createFileRoute("/_panes/sms/$id")({
   loader: ({ params }) => getSms({ data: { id: params.id } }),
   // The window's name is the sender, written as text like the rest.
   head: ({ loaderData }) => ({
@@ -16,54 +15,53 @@ export const Route = createFileRoute("/sms/$id")({
       loaderData?.status === "ready" ? [{ title: `SMS from ${loaderData.sms.sender} · fumi` }] : [],
   }),
   component: SmsScreen,
-  errorComponent: LoadFailed,
+  errorComponent: PaneFailed,
 });
 
 function SmsScreen() {
   const loaded = Route.useLoaderData();
   const router = useRouter();
   return (
-    <Shell>
-      <div className="mx-auto max-w-3xl">
-        <header className="border-b border-line px-3 py-1.5">
-          <Link
-            to="/"
-            aria-label="Back to the mail list"
-            title="Back to the mail list"
-            // Back in the app's history where there is one, so the list comes back as it
-            // was, at its place; else to the newest mail.
-            onClick={(event) => {
-              // A click that opens a new tab or window keeps the link's own address.
-              if (
-                !router.history.canGoBack() ||
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey
-              )
-                return;
-              event.preventDefault();
-              router.history.back();
-            }}
-            className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
-          >
-            <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
-          </Link>
-        </header>
-        {loaded.status === "ready" ? (
-          <Sms sms={loaded.sms} now={loaded.now} timeZone={loaded.timeZone} />
-        ) : (
-          <main className="px-5 py-6 text-sm text-muted">
-            {loaded.status === "not_allowed"
-              ? "This sign-in may not read SMS."
-              : loaded.status === "not_found"
-                ? "There is no such SMS."
-                : "The SMS could not be loaded. Reload to try again."}
-          </main>
-        )}
-      </div>
-    </Shell>
+    <div className="mx-auto max-w-3xl lg:mx-0">
+      {/* On a wide window the list is beside it, and there is nothing to go back to. */}
+      <header className="border-b border-line px-3 py-1.5 lg:hidden">
+        <Link
+          to="/"
+          aria-label="Back to the mail list"
+          title="Back to the mail list"
+          // Back in the app's history where there is one, so the list comes back as it
+          // was, at its place; else to the newest mail.
+          onClick={(event) => {
+            // A click that opens a new tab or window keeps the link's own address.
+            if (
+              !router.history.canGoBack() ||
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            event.preventDefault();
+            router.history.back();
+          }}
+          className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
+        >
+          <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
+        </Link>
+      </header>
+      {loaded.status === "ready" ? (
+        <Sms sms={loaded.sms} now={loaded.now} timeZone={loaded.timeZone} />
+      ) : (
+        <main className="px-5 py-6 text-sm text-muted">
+          {loaded.status === "not_allowed"
+            ? "This sign-in may not read SMS."
+            : loaded.status === "not_found"
+              ? "There is no such SMS."
+              : "The SMS could not be loaded. Reload to try again."}
+        </main>
+      )}
+    </div>
   );
 }
 

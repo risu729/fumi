@@ -8,7 +8,7 @@ import FileText from "lucide-react/icons/file-text";
 import ImageIcon from "lucide-react/icons/image";
 import X from "lucide-react/icons/x";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
-import { LoadFailed } from "../load-failed.tsx";
+import { PaneFailed } from "../load-failed.tsx";
 import { MailStatePanel } from "../mail-state.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
 import { LaterConversation } from "../conversation.tsx";
@@ -19,7 +19,6 @@ import { Reservations } from "../reservations.tsx";
 import { SignInLinks } from "../sign-in-link.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
 import { getConversation, getMail } from "../mail.ts";
-import { Shell } from "../shell.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
 import { requestContext } from "../request-context.ts";
@@ -28,7 +27,7 @@ import { QuoteButton, ReplyText } from "../reply-text.tsx";
 import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
 
-export const Route = createFileRoute("/m/$id")({
+export const Route = createFileRoute("/_panes/m/$id")({
   // `copy=code`: a notification's tap opened the page, which copies the code once
   // (docs/web-client.md#notifications) and drops the request from its address.
   validateSearch: (search: Record<string, unknown>): { copy?: "code" } =>
@@ -50,7 +49,7 @@ export const Route = createFileRoute("/m/$id")({
         : [],
   }),
   component: MailPage,
-  errorComponent: LoadFailed,
+  errorComponent: PaneFailed,
 });
 
 function MailPage() {
@@ -65,61 +64,60 @@ function MailPage() {
       ? () => void navigate({ to: ".", search: {}, replace: true, resetScroll: false })
       : undefined;
   return (
-    <Shell>
-      <div className="mx-auto max-w-3xl">
-        <header className="border-b border-line px-3 py-1.5">
-          <Link
-            to="/"
-            aria-label="Back to the mail list"
-            title="Back to the mail list"
-            // Back in the app's history where there is one, so the list (or the search)
-            // comes back as it was, at its place; else to the newest mail.
-            onClick={(event) => {
-              // A click that opens a new tab or window keeps the link's own address.
-              if (
-                !router.history.canGoBack() ||
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey
-              )
-                return;
-              event.preventDefault();
-              router.history.back();
-            }}
-            className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
-          >
-            <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
-          </Link>
-        </header>
-        {loaded.status === "ready" ? (
-          <>
-            {/* A new mail is a new page: no details of the one before stay open or loading. */}
-            <Mail
-              key={loaded.mail.id}
-              mail={loaded.mail}
-              now={loaded.now}
-              timeZone={loaded.timeZone}
-              copyNow={copyNow}
-            />
-            {/* A boundary of its own per mail: with one kept from the mail before, the
-                navigation would wait for the conversation. */}
-            <Suspense key={`conversation:${loaded.mail.id}`} fallback={null}>
-              <LaterConversation conversation={loaded.conversation} subject={loaded.mail.subject} />
-            </Suspense>
-          </>
-        ) : (
-          <main className="px-5 py-6 text-sm text-muted">
-            {loaded.status === "not_allowed"
-              ? "This sign-in may not read mail."
-              : loaded.status === "not_found"
-                ? "There is no such mail."
-                : "The mail could not be loaded. Reload to try again."}
-          </main>
-        )}
-      </div>
-    </Shell>
+    <div className="mx-auto max-w-3xl lg:mx-0">
+      {/* On a wide window the list is beside it, and there is nothing to go back to. */}
+      <header className="border-b border-line px-3 py-1.5 lg:hidden">
+        <Link
+          to="/"
+          aria-label="Back to the mail list"
+          title="Back to the mail list"
+          // Back in the app's history where there is one, so the list (or the search)
+          // comes back as it was, at its place; else to the newest mail.
+          onClick={(event) => {
+            // A click that opens a new tab or window keeps the link's own address.
+            if (
+              !router.history.canGoBack() ||
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            event.preventDefault();
+            router.history.back();
+          }}
+          className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
+        >
+          <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
+        </Link>
+      </header>
+      {loaded.status === "ready" ? (
+        <>
+          {/* A new mail is a new page: no details of the one before stay open or loading. */}
+          <Mail
+            key={loaded.mail.id}
+            mail={loaded.mail}
+            now={loaded.now}
+            timeZone={loaded.timeZone}
+            copyNow={copyNow}
+          />
+          {/* A boundary of its own per mail: with one kept from the mail before, the
+              navigation would wait for the conversation. */}
+          <Suspense key={`conversation:${loaded.mail.id}`} fallback={null}>
+            <LaterConversation conversation={loaded.conversation} subject={loaded.mail.subject} />
+          </Suspense>
+        </>
+      ) : (
+        <main className="px-5 py-6 text-sm text-muted">
+          {loaded.status === "not_allowed"
+            ? "This sign-in may not read mail."
+            : loaded.status === "not_found"
+              ? "There is no such mail."
+              : "The mail could not be loaded. Reload to try again."}
+        </main>
+      )}
+    </div>
   );
 }
 
@@ -158,10 +156,10 @@ function Mail({
         <p className="mt-2 flex items-center justify-between gap-3">
           <button
             type="button"
-            aria-expanded={details.open !== null}
-            aria-controls={details.open === null ? undefined : infoId}
+            aria-expanded={details.open}
+            aria-controls={details.open ? infoId : undefined}
             title="About this mail"
-            onClick={() => (details.open === null ? details.show("sender") : details.close())}
+            onClick={() => (details.open ? details.close() : details.show())}
             className="-ml-2 flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
           >
             <SenderLogo logo={mail.logo} />
@@ -173,7 +171,7 @@ function Mail({
               aria-hidden="true"
               size={16}
               strokeWidth={2}
-              className={`shrink-0 text-muted transition-transform ${details.open === null ? "" : "rotate-180"}`}
+              className={`shrink-0 text-muted transition-transform ${details.open ? "rotate-180" : ""}`}
             />
           </button>
           {received && mail.receivedAt ? (
@@ -200,7 +198,7 @@ function Mail({
             timeZone={timeZone}
           />
         ) : null}
-        {details.open === null ? null : <MailInfo id={infoId} state={details} />}
+        {details.open ? <MailInfo id={infoId} state={details} /> : null}
         {mail.code ? <Code code={mail.code} now={now} copyNow={copyNow} /> : null}
         {mail.signIn ? (
           <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
@@ -211,7 +209,7 @@ function Mail({
             type="button"
             aria-pressed={asText}
             onClick={() => setAsText(!asText)}
-            className="mt-2 -ml-3 flex h-11 items-center rounded-full px-3 text-[13px] text-muted hover:bg-hover aria-pressed:font-medium aria-pressed:text-accent"
+            className="mt-2 -ml-3 flex h-11 items-center rounded-full px-3 text-[13px] text-muted hover:bg-hover aria-pressed:font-medium aria-pressed:text-text"
           >
             <Glyph icon={FileText} word="Text only" alone />
           </button>
@@ -298,7 +296,7 @@ function AddressList({ addresses }: { addresses: string[] }) {
       <button
         type="button"
         onClick={() => setAll(true)}
-        className="-my-3 inline-flex h-11 items-center rounded-full px-1 font-medium text-accent hover:bg-hover"
+        className="-my-3 inline-flex h-11 items-center rounded-full px-1 font-semibold text-text hover:bg-hover"
       >
         {`and ${more} more`}
       </button>
@@ -424,7 +422,7 @@ function AttachmentTile(props: { file: Attachment; open: (as: Shown["as"]) => vo
             href={file.download}
             aria-label={`Download ${name}`}
             title="Download"
-            className="mr-1 flex size-11 shrink-0 items-center justify-center rounded-full text-accent hover:bg-hover"
+            className="mr-1 flex size-11 shrink-0 items-center justify-center rounded-full text-text hover:bg-hover"
           >
             <Download aria-hidden="true" size={22} strokeWidth={1.8} />
           </a>
@@ -547,7 +545,7 @@ function LinkedText({ text }: { text: string }) {
         href={part.href}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-accent underline decoration-1 underline-offset-2"
+        className="text-text underline decoration-1 underline-offset-2"
       >
         {part.text}
       </a>

@@ -12,9 +12,20 @@ const responseNonce = createIsomorphicFn()
 
 export function getRouter() {
   const nonce = responseNonce();
+  // The history entry whose places were put back last.
+  let placed: string | null = null;
   return createRouter({
     routeTree,
-    scrollRestoration: true,
+    // Once for each entry the browser goes to. The router would also put back the places of
+    // before a page was read again (Done, Keep), which undoes how the lists hold their rows
+    // (web/live-list.tsx). On the Worker each response has a router of its own.
+    scrollRestoration: ({ location }) => {
+      if (typeof window === "undefined") return true;
+      const { __TSR_key: entry = location.href } = location.state;
+      if (entry === placed) return false;
+      placed = entry;
+      return true;
+    },
     parseSearch,
     stringifySearch,
     ...(nonce ? { ssr: { nonce } } : {}),

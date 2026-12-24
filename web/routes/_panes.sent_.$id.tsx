@@ -2,17 +2,16 @@ import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import ArrowLeft from "lucide-react/icons/arrow-left";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { SentPage } from "../../src/web-context.ts";
-import { LoadFailed } from "../load-failed.tsx";
+import { PaneFailed } from "../load-failed.tsx";
 import { Copyable, Glyph } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { getConversation, getSentMail } from "../mail.ts";
 import { ReplyText } from "../reply-text.tsx";
 import { Delivery } from "../sent-parts.tsx";
-import { Shell } from "../shell.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
 
-export const Route = createFileRoute("/sent_/$id")({
+export const Route = createFileRoute("/_panes/sent_/$id")({
   // The conversation is read beside the send; a failure to read it shows only the send.
   loader: async ({ params }) => {
     const [mail, conversation] = await Promise.all([
@@ -32,64 +31,63 @@ export const Route = createFileRoute("/sent_/$id")({
         : [],
   }),
   component: SentMailPage,
-  errorComponent: LoadFailed,
+  errorComponent: PaneFailed,
 });
 
 function SentMailPage() {
   const loaded = Route.useLoaderData();
   const router = useRouter();
   return (
-    <Shell>
-      <div className="mx-auto max-w-3xl">
-        <header className="border-b border-line px-3 py-1.5">
-          <Link
-            to="/sent"
-            aria-label="Back to sent mail"
-            title="Back to sent mail"
-            // Back in the app's history where there is one, so the list comes back as it
-            // was; else to the newest sent mail.
-            onClick={(event) => {
-              // A click that opens a new tab or window keeps the link's own address.
-              if (
-                !router.history.canGoBack() ||
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey
-              )
-                return;
-              event.preventDefault();
-              router.history.back();
-            }}
-            className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
-          >
-            <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
-          </Link>
-        </header>
-        {loaded.status === "ready" ? (
-          <>
-            <Mail
-              key={loaded.mail.id}
-              mail={loaded.mail}
-              now={loaded.now}
-              timeZone={loaded.timeZone}
-            />
-            <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
-          </>
-        ) : (
-          <main className="px-5 py-6 text-sm text-muted">
-            {loaded.status === "not_allowed"
-              ? "This sign-in may not read mail."
-              : loaded.status === "not_found"
-                ? "There is no such sent mail."
-                : loaded.status === "content_unavailable"
-                  ? "The content of this sent mail is not available."
-                  : "The mail could not be loaded. Reload to try again."}
-          </main>
-        )}
-      </div>
-    </Shell>
+    <div className="mx-auto max-w-3xl lg:mx-0">
+      {/* On a wide window the list is beside it, and there is nothing to go back to. */}
+      <header className="border-b border-line px-3 py-1.5 lg:hidden">
+        <Link
+          to="/sent"
+          aria-label="Back to sent mail"
+          title="Back to sent mail"
+          // Back in the app's history where there is one, so the list comes back as it
+          // was; else to the newest sent mail.
+          onClick={(event) => {
+            // A click that opens a new tab or window keeps the link's own address.
+            if (
+              !router.history.canGoBack() ||
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            event.preventDefault();
+            router.history.back();
+          }}
+          className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
+        >
+          <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
+        </Link>
+      </header>
+      {loaded.status === "ready" ? (
+        <>
+          <Mail
+            key={loaded.mail.id}
+            mail={loaded.mail}
+            now={loaded.now}
+            timeZone={loaded.timeZone}
+          />
+          <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
+        </>
+      ) : (
+        <main className="px-5 py-6 text-sm text-muted">
+          {loaded.status === "not_allowed"
+            ? "This sign-in may not read mail."
+            : loaded.status === "not_found"
+              ? "There is no such sent mail."
+              : loaded.status === "content_unavailable"
+                ? "The content of this sent mail is not available."
+                : "The mail could not be loaded. Reload to try again."}
+        </main>
+      )}
+    </div>
   );
 }
 

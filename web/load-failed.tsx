@@ -8,16 +8,23 @@ import { Shell } from "./shell.tsx";
 export function LoadFailed() {
   return (
     <Shell>
-      <main className="mx-auto max-w-3xl px-5 py-6">
-        <p className="text-sm">The page could not be loaded.</p>
-        <button
-          type="button"
-          className="mt-2 rounded border border-line px-3 py-2 text-sm hover:bg-hover"
-          onClick={() => window.location.reload()}
-        >
-          Try again
-        </button>
-      </main>
+      <PaneFailed />
     </Shell>
+  );
+}
+
+/** The same within a frame that is already drawn: a pane of a list, or the mail beside it. */
+export function PaneFailed() {
+  return (
+    <main className="mx-auto max-w-3xl px-5 py-6">
+      <p className="text-sm">The page could not be loaded.</p>
+      <button
+        type="button"
+        className="mt-2 rounded border border-line px-3 py-2 text-sm hover:bg-hover"
+        onClick={() => window.location.reload()}
+      >
+        Try again
+      </button>
+    </main>
   );
 }

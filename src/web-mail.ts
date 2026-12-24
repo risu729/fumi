@@ -186,6 +186,7 @@ function listRow(mail: Listed, at: number, labels: Map<string, string> = new Map
     files: mail.files,
     sms: null,
     state: mail.state,
+    note: mail.note,
     logo: mail.logo,
   };
 }
@@ -259,6 +260,7 @@ function smsListRow(sms: ListedSms, at: number, labels: Map<string, string>): Ma
     files: 0,
     sms: { line: sms.line_number },
     state: sms.state,
+    note: sms.note,
     logo: null,
   };
 }

@@ -1,19 +1,40 @@
 @import "tailwindcss";
 
-/* Light and dark follow the system setting; the app has no switch (ADR 0013). */
+/* Text in IBM Plex Sans, codes in IBM Plex Mono (ADR 0030), served by fumi: the page's
+   policy allows no other font host. Japanese uses the device's own font. */
+@font-face {
+  font-family: "IBM Plex Sans Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 700;
+  src: url("@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2")
+    format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url("@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+}
+
+/* Light and dark follow the system setting; the app has no switch (ADR 0013). Neutral ink,
+   one accent for what is kept (still owed) and one colour for problems (ADR 0030). */
 :root {
   color-scheme: light dark;
-  --surface: light-dark(#ffffff, #111315);
-  --text: light-dark(#1b1d1f, #e8eaed);
-  --muted: light-dark(#5c6268, #9aa1a9);
-  --line: light-dark(#e3e5e8, #2a2e33);
-  --hover: light-dark(#f2f4f6, #1c1f23);
-  --accent: light-dark(#1d5fd0, #8ab4f8);
-  --good: light-dark(#0f766e, #5eead4);
-  --bad: light-dark(#c62828, #f28b82);
-  /* The ground behind framed lists, and the colour of held mail. */
-  --page: light-dark(#f1f3f5, #0b0d0f);
-  --warn: light-dark(#a15c07, #f0b65a);
+  --surface: light-dark(#ffffff, #17191c);
+  --text: light-dark(#17191b, #eceef0);
+  --muted: light-dark(#5a6066, #a0a6ad);
+  --line: light-dark(#e1e4e6, #2a2e32);
+  /* Fields, chips' grounds and what a pointer is over. */
+  --hover: light-dark(#eceeef, #24282c);
+  --accent: light-dark(#bf3a1d, #ff8364);
+  --warn: light-dark(#855500, #e9b552);
+  /* Text on a solid button, whose ground is the ink or the accent. */
+  --on: light-dark(#ffffff, #121416);
 }
 
 @theme inline {
@@ -23,15 +44,14 @@
   --color-line: var(--line);
   --color-hover: var(--hover);
   --color-accent: var(--accent);
-  --color-good: var(--good);
-  --color-bad: var(--bad);
-  --color-page: var(--page);
   --color-warn: var(--warn);
-  --font-sans: system-ui, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
+  --color-on: var(--on);
+  --font-sans: "IBM Plex Sans Variable", system-ui, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
+  --font-code: "IBM Plex Mono", ui-monospace, monospace;
 }
 
 /* The mail list holds its rows in place itself when rows come above them
-   (web/routes/index.tsx); the browser's own scroll anchoring would move them twice. */
+   (web/live-list.tsx); the browser's own scroll anchoring would move them twice. */
 html {
   overflow-anchor: none;
 }
@@ -41,13 +61,13 @@ body {
   color: var(--text);
 }
 
-/* Pull to update (web/routes/index.tsx): the page's own gesture in place of the
+/* Pull to update (web/live-list.tsx): the page's own gesture in place of the
    browser's pull-to-reload. */
 html:has([data-pull]) {
   overscroll-behavior-y: contain;
 }
 
-/* The mail's frame shows even if the page's script never recolours it (web/routes/m.$id.tsx). */
+/* The mail's frame shows even if the page's script never recolours it (web/routes/_panes.m.$id.tsx). */
 @keyframes reveal {
   to {
     visibility: visible;

@@ -1,5 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
+import type { MailListResult, MailListRow } from "../src/web-context.ts";
 import { requestContext } from "./request-context.ts";
+
+type Ready = Extract<MailListResult, { status: "ready" }>;
+/** A page of the list; To do's newest page also has the mail that is kept. */
+export type ListAnswer =
+  | Exclude<MailListResult, Ready>
+  | (Ready & { kept?: MailListRow[]; moreKept?: boolean });
 
 /**
  * One page of live mail, newest first; `page` is the `older` value of the page below,
@@ -35,6 +42,28 @@ export const getMailList = createServerFn({ method: "GET" })
   .handler(({ data }) =>
     requestContext().mail.list(data.page, data.query, data.newer ? "newer" : "older", data.kind),
   );
+
+/**
+ * What is still to do, for the home screen (docs/web-client.md, "To do"): the new mail and
+ * SMS a page at a time, as the list reads `is:new`, and with its newest page the kept ones,
+ * at most one page of them.
+ */
+export const getToDo = createServerFn({ method: "GET" })
+  // The Worker checks the position (src/web-mail.ts); this only keeps the types honest.
+  .validator((input: { page: string | null; newer?: boolean }) => ({
+    page: typeof input?.page === "string" ? input.page : null,
+    newer: input?.newer === true,
+  }))
+  .handler(async ({ data }): Promise<ListAnswer> => {
+    const { mail } = requestContext();
+    const [fresh, kept] = await Promise.all([
+      mail.list(data.page, "is:new", data.newer ? "newer" : "older", "all"),
+      data.page === null ? mail.list(null, "is:kept", "older", "all") : null,
+    ]);
+    if (fresh.status !== "ready" || kept === null) return fresh;
+    if (kept.status !== "ready") return kept;
+    return { ...fresh, kept: kept.rows, moreKept: kept.older !== null };
+  });
 
 /** One mail for its page; `id` is the `mail_<id>` of the page's address. */
 export const getMail = createServerFn({ method: "GET" })

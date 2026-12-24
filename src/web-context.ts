@@ -149,6 +149,8 @@ export interface MailListRow {
    * start time that nobody marked.
    */
   state: "new" | "kept" | "done" | null;
+  /** What is still owed on a kept item, in the words of whoever kept it; null without. */
+  note: string | null;
   /**
    * The path of the sender's BIMI logo (docs/bimi.md), when the check at receipt showed
    * one: a verified mark, a common mark or a self-asserted logo. Null otherwise and for

@@ -111,7 +111,7 @@ function Rule({ rule }: { rule: NonNullable<MailHandling["rule"]> }) {
             </Note>
           ) : null}
           <details>
-            <summary className="-my-1 min-h-11 cursor-pointer py-3 text-[13px] font-medium text-accent">
+            <summary className="-my-1 min-h-11 cursor-pointer py-3 text-[13px] font-medium text-text">
               Match condition
             </summary>
             <code className="block font-mono text-[12px] whitespace-pre-wrap text-muted">
