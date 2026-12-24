@@ -951,7 +951,64 @@ describe("exclusion words reviewed against real mail (owner, 2026-12-24 12:02 UT
     "ログイン用認証コードのお知らせ",
     "ログイン用URLのお知らせ",
     "ログイン通知: 認証コード 123456",
+    "会員登録用認証コードのお知らせ",
+    "ログインID設定用URLのお知らせ",
   ])("still reads a mail whose subject brings a link, a code or a request: %j", (subject) => {
+    expect(urls(subject, signIn)).toEqual([url]);
+  });
+
+  it.each([
+    "Easily encode, record and play videos",
+    "Example Codex: what is new",
+    "Your codebase and Example",
+    "Tips for designing in Example",
+    "Thank you for signing the waiver",
+    "From our blog in December",
+    "【Example】二要素認証導入のお知らせ",
+    "メールアドレス登録・認証のお願い",
+    "パスキー（生体認証）登録完了のお知らせ",
+    "ログイン方法変更延期のお知らせ",
+    "Example ログイン無効化のお知らせ",
+    "二要素認証導入に関する重要なお知らせ",
+    "二要素認証導入について",
+    "二要素認証義務化のご連絡",
+    "二要素認証開始のお知らせ",
+    "多要素認証ご利用開始のお知らせ",
+    "二要素認証の開始に関するご連絡",
+    "ログインURL変更のお知らせ",
+    "Problems logging in to your account",
+    "Décode l'actualité",
+    "コードレス掃除機のご案内",
+    "レコードの日 限定盤",
+    "動画エンコードソフト",
+    "バーコード決済でポイント還元",
+    "クーポンコードのご案内",
+    "Your promo code is inside",
+    "Example source code update",
+  ])("finds nothing in a mail that is not about a sign-in just started: %j", (subject) => {
+    for (const label of ["Log in", "ログイン", "Click here"])
+      expect(read(subject, `<a href="URL">${label}</a>`)).toEqual({
+        links: [],
+        candidates: [],
+        crossDevice: null,
+      });
+  });
+  it.each([
+    "Log into Example",
+    "Signing in to Example",
+    "Your Example authcode",
+    "Your OpenSource code",
+    "Example ログインコード",
+    "認証コードをお送りします",
+    "Your login: Example",
+    "SIGN-IN: Example",
+    "Example sign-ins",
+    "Your magic links",
+    "Your Example passcode",
+    "Example codes",
+    "123456 is your Example code",
+    "認証codeをお送りします",
+  ])("reads the whole sign-in and code words of a subject: %j", (subject) => {
     expect(urls(subject, signIn)).toEqual([url]);
   });
 

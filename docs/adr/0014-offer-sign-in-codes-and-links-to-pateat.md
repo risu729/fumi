@@ -402,6 +402,11 @@ window". How to do so was the agent's choice:
   sign-in to Example", `ログインのお知らせ`) has no sign-in link, not even one
   shown with a warning on the mail page, unless the subject also names a link or
   a code.
+- The subject's English words count only whole ("encode" and "Codex" are not
+  "code"), promo, coupon and source codes and barcodes do not count, and a mail
+  whose subject announces, asks for or reports a change to signing in
+  (`二要素認証導入のお知らせ`) has no sign-in link either. Both were added after
+  a wider run over real mail found one wrong link of each kind.
 
 Rejected: taking out the shorter phrases "secure link", "verification code" and
 "paste this link into your browser" wherever they stand. Two independent reviews

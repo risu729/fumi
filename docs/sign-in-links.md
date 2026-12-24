@@ -28,15 +28,25 @@ accepted; see its
 
 1. **Subject.** The subject (NFKC) has `sign in`, `sign-in`, `signin`, `log in`,
    `log-in`, `login`, `ログイン`, `サインイン`, `magic link`, `secure link`,
-   `verification`, `認証`, `code` or `コード`. Otherwise the mail has no sign-in
-   links. Neither has a mail whose subject reports a sign-in or an attempt at
-   one (`SIGN_IN_NOTICES`): "New sign-in to Example" (but not "new sign-in
-   request" or "requested"), "login attempt", "sign-in activity", "alert" or
-   "detected", "successful login", "was used to sign in", "Did you just sign
-   in", `ログイン通知`, `ログインのお知らせ`, `ログインがありました`,
-   `新しい機器でのサインイン`, ... "Log in to Example" in such a mail only opens
-   the site. A subject that also names a link, a URL or a code ("Login attempt:
-   your code is 123456") is read as usual.
+   `verification`, `認証`, `code`, `passcode`, `authcode` or `コード`, the
+   English ones as whole words, also as "signing in", "log into", "sign-ins" or
+   "codes" (not "encode", "Codex" or "designing"). A promo, promotional,
+   promotion, coupon, discount, voucher, gift, referral or source code does not
+   count, nor `コード` in `バーコード`, `レコード`, `エンコード`, `デコード`,
+   `クーポンコード`, `プロモーションコード`, `コードレス` or `コードレビュー`.
+   Otherwise the mail has no sign-in links. Neither has a mail whose subject
+   reports a sign-in or an attempt at one (`SIGN_IN_NOTICES`): "New sign-in to
+   Example" (but not "new sign-in request" or "requested"), "login attempt",
+   "sign-in activity", "alert" or "detected", "successful login", "was used to
+   sign in", "Did you just sign in", `ログイン通知`, `ログインのお知らせ`,
+   `ログインがありました`, `新しい機器でのサインイン`, ... Nor one whose subject
+   announces, asks for or reports a change to signing in
+   (`SIGN_IN_ANNOUNCEMENT`): `二要素認証導入のお知らせ`,
+   `パスキー（生体認証）登録完了のお知らせ`, `メールアドレス登録・認証のお願い`.
+   "Log in to Example" in such a mail only opens the site. A first-login mail
+   with such a subject (`初回ログイン設定のご案内`) is refused with them, on the
+   safe side. A subject that reports a sign-in but also names a link, a URL or a
+   code ("Login attempt: your code is 123456") is read as usual.
 2. **Not another device's sign-in.** A link that approves a sign-in started on
    another device or browser looks exactly like a magic link: same label, same
    kind of path. So no cross-device stem may appear in the subject, the text of
@@ -297,6 +307,19 @@ Status: extraction, lifetime, storage and the list and mail page UI
 ([web client](web-client.md#mail-list)) are implemented and tested.
 
 ## Evaluation
+
+The rule, with the exclusion words reviewed as below, was run over the full HTML
+and text of 1,602 archived mails (2026-12-24): the newest three of each of 902
+kinds (sender domain and subject, digits ignored) among the 5,611 mails whose
+subject had any sign-in or code wording, GitHub workflow results left out.
+Strict links came from 50 mails, two of them wrong: an advertisement whose
+subject has "encode", and an announcement of the kind
+`二要素認証導入のお知らせ`, whose login buttons carry a tracking token. Whole
+words and `SIGN_IN_ANNOUNCEMENT` refuse both. The other 48 mails, all genuine
+sign-in mail, keep their links. Five kinds of genuine sign-in mail still get
+none in the strict rule, only a link with a warning on the mail page: Medium and
+one Cloudflare Access application (their mail says "browser"), Magic, Socket and
+one whose path says `verify`.
 
 After the exclusion words were reviewed against real mail (2026-12-24, owner
 12:02 UTC), the old and new rules were compared over 180 mails, chosen to cover

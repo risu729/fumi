@@ -43,9 +43,11 @@ export const SIGN_IN_LINK_LIMITS = {
 } as const;
 
 /** The subject must have sign-in, link or code wording ("Your secure link to Claude is
- * here" names neither a sign-in nor a code). */
+ * here" names neither a sign-in nor a code). The English words count only whole, and
+ * 「コード」 not inside another katakana word: "encode", "Codex", "designing", "blog in",
+ * 「バーコード」 and 「レコード」 name neither, nor does a discount's or a source code. */
 const SUBJECT =
-  /sign ?-?in|log ?-?in|ログイン|サインイン|magic link|secure link|verification|認証|code|コード/iu;
+  /(?<!\p{Script=Latin})(?:(?:sign(?:ing)?|log) ?-?in(?:to|s)?|magic links?|secure links?|verification|(?<!\b(?:promo|promotional|promotion|coupon|discount|voucher|gift|referral|source) )(?:pass|auth)?codes?)(?!\p{Script=Latin})|ログイン|サインイン|認証|(?<!レ|エン|デ|バー|クーポン|プロモーション)コード(?!レス|レビュー)/u;
 /** The whole label, after `labelForm`, is a sign-in phrase. */
 const SIGN_IN_LABEL =
   /^(?:sign ?-?in|log ?-?in|sign in now|log in now|use this link|ログイン|サインイン|ログインする|サインインする|ログインはこちら|こちらからログイン)$/u;
@@ -71,6 +73,14 @@ const SIGN_IN_NOTICES = [
   /(?:ログイン|サインイン)(?:しました|されました|を検知|を検出|が(?:あり|行われ|検出))/u,
   /新しい(?:デバイス|機器|環境|端末)(?:で|から)の.{0,40}(?:ログイン|サインイン)(?!.{0,10}認証)/u,
 ];
+/**
+ * A subject that announces or asks for a change to signing in, or reports one
+ * (「二要素認証導入のお知らせ」「パスキー（生体認証）登録完了のお知らせ」). Its 「ログイン」
+ * link only opens the site. A subject that brings the link or code itself has other words
+ * there (「ログインID設定用URLのお知らせ」), so `LINK_OR_CODE` makes no exception.
+ */
+const SIGN_IN_ANNOUNCEMENT =
+  /(?:導入|登録|設定|変更|無効化|必須化|義務化|解除|(?:認証|提供|利用|の)開始)(?:開始|完了|受付|延期)?(?:・認証)?(?:について|(?:の|に関する|に伴う)(?:重要な|大切な)?(?:お知らせ|お願い|ご?案内|ご?連絡))/u;
 /** A subject that names a link or a code brings one, whatever else it reports. */
 const LINK_OR_CODE = /\b(?:links?|urls?|codes?)\b|リンク|コード/u;
 /** "Sign in to <name>", where the name must appear in the subject. */
@@ -655,6 +665,7 @@ export function signInSubject(subject: string): boolean {
   const form = subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
   return (
     SUBJECT.test(form) &&
+    !SIGN_IN_ANNOUNCEMENT.test(form) &&
     (LINK_OR_CODE.test(form) || !SIGN_IN_NOTICES.some((notice) => notice.test(form)))
   );
 }
