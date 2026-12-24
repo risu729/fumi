@@ -3,13 +3,11 @@
 Status: accepted by the owner on 2026-12-11. The owner decided in steps, each on
 a proposal an independent subagent had reviewed against the code: "use hono"
 (03:14 UTC);
-"サーバー側でレンダリングはメールのhtml含めてしたい。検討してまとめて。他は推奨でいい"
-(03:15 UTC, "I want server-side rendering, mail HTML included; examine it and
-summarize; the recommendations are fine for the rest"); and at 04:19 UTC "server
-renderingはtanstack startでいい" ("TanStack Start is fine for server
-rendering"), "hono v5", "キャッシュはその通りでいい" ("the cache plan is fine as
-proposed") and "画面は英語だけでいい" ("English only for the screens").
-Implemented in part: [web client](../web-client.md) says what exists. Builds on
+"I want server-side rendering, mail HTML included; examine it and summarize; the
+recommendations are fine for the rest" (03:15 UTC); and at 04:19 UTC "TanStack
+Start is fine for server rendering", "hono v5", "the cache plan is fine as
+proposed" and "English only for the screens". Implemented in part:
+[web client](../web-client.md) says what exists. Builds on
 [ADR 0008](0008-owner-web-client-and-gmail-as-backup.md) and does not change it.
 Amended on 2026-12-11 by [ADR 0016](0016-remote-mail-images-through-fumi.md):
 remote images in mail load through fumi instead of being removed. Changed on
@@ -20,7 +18,7 @@ owner: its path names the part by its index in the extraction,
 Workers Logs keep request URLs; an index is a small number the route can check
 without decoding. The cleaner still matches `cid:` addresses by `Content-ID`.
 The owner approved the index path on 2026-12-11 at 15:02 UTC (card answer
-"番号で指定").
+"specify it by number").
 
 Date: 2026-12-11
 

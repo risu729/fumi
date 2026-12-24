@@ -288,7 +288,7 @@ The [web client](web-client.md) reads and changes the same state:
 - **Row marks.** A `new` row's sender and subject (an SMS's text) are bold, as
   an unread mail in a mail app; `kept`, `done` and stateless rows are of normal
   weight, and a `done` row's are muted (owner, 2026-12-12 17:30 UTC:
-  "Gmailみたくnewは太文字"). A `kept` row shows `bookmark` and a `done` row
+  "new in bold, like Gmail"). A `kept` row shows `bookmark` and a `done` row
   `circle-check` at the right of its first line. A screen reader hears "to do",
   "kept" or "done" in the row's link.
 - **Swipe.** With `mail:state`, a finger swipes a row of the list or of the

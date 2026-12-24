@@ -1,11 +1,10 @@
 # ADR 0002: Deploy every main commit and apply its migrations
 
 Status: accepted. The owner approved automatic deployment on 2026-11-17 11:41
-UTC ("はい、そうして", "yes, do that") and, in the next message, asked for
-migrations to be automatic as in the other repositories
-("migrationも自動じゃないっけ？他のrepos見てみて", "aren't migrations automatic
-too? look at the other repos"). Implemented in the PR that adds this ADR. It
-replaces the manual-dispatch rule in
+UTC ("yes, do that") and, in the next message, asked for migrations to be
+automatic as in the other repositories ("aren't migrations automatic too? look
+at the other repos"). Implemented in the PR that adds this ADR. It replaces the
+manual-dispatch rule in
 [repository conventions](../repository-conventions.md#intentional-differences).
 Date: 2026-11-17. Amended on 2026-11-23 to synchronize triggers; see
 [the amendment](#amendment-2026-11-23-trigger-synchronization).
@@ -105,11 +104,10 @@ bookmark, and the migration-compatibility rule exists.
 ## Amendment 2026-11-23: trigger synchronization
 
 Status: accepted. On 2026-11-23 at 14:39 UTC the owner approved enabling trigger
-deployment in CI ("CI でトリガーの反映を有効にする" / "これでいい", "enable
-trigger deployment in CI" / "that's fine"). At 14:48 UTC the owner chose to try
-narrow token grants first and to add account-wide Workers Scripts Write only if
-they are not enough ("狭い権限でダメならscripts writeで", "if narrow permissions
-fail, use Scripts Write").
+deployment in CI ("enable trigger deployment in CI" / "that's fine"). At 14:48
+UTC the owner chose to try narrow token grants first and to add account-wide
+Workers Scripts Write only if they are not enough ("if narrow permissions fail,
+use Scripts Write").
 
 ### Context
 

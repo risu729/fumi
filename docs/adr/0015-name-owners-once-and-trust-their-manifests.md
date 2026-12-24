@@ -2,13 +2,12 @@
 
 Status: accepted by the owner on 2026-12-11. Seeing that an owner's offer fields
 are written three times, the owner said at 09:48 UTC:
-"3つ重複してるの困る。ownerを指定して、 そのmanifestは信頼していい" ("the three
-copies are a problem; name the owner, and its manifest may be trusted"). The
-owner kept Service Bindings rather than an external API (11:33 to 11:34 UTC) and
-asked that fumi learn of a manifest update ("更新したらfumiに更新を知らせる").
-After two independent reviews of the proposal against the code, the owner chose
-"fumi が 5 分ごとに確認して自動反映" ("fumi checks every 5 minutes and applies
-it automatically") at 12:29 UTC. Implemented: production uses the new shape
+"the three copies are a problem; name the owner, and its manifest may be
+trusted". The owner kept Service Bindings rather than an external API (11:33 to
+11:34 UTC) and asked that fumi learn of a manifest update ("when it is updated,
+tell fumi about the update"). After two independent reviews of the proposal
+against the code, the owner chose "fumi checks every 5 minutes and applies it
+automatically" at 12:29 UTC. Implemented: production uses the new shape
 (revision 7), the original shape is removed, and the scheduled pass pins
 manifest updates
 ([owner manifest updates](../routing-dispatch.md#owner-manifest-updates)).

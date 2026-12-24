@@ -2,14 +2,13 @@
 
 Status: accepted by the owner on 2026-12-11. At 11:30 UTC the owner asked to
 loosen the first mail HTML cleaner within what is safe, since many mails would
-break ("厳しすぎるから安全な範囲で緩めて。今のままだと壊れるメールが多そう").
-Asked how remote images in mail (logos, pictures in the body) should show, the
-owner chose "fumi 経由で自動表示" ("show them automatically, through fumi") at
-11:44 UTC, and added:
-"1pxとかそういう明らかに追跡目的のはブロックしましょう。他はこれで" ("block the
-ones plainly for tracking, such as 1 px ones; the rest as proposed"). The
-route's limits, the tracking rules and the cache time below were chosen by
-agents and are not confirmed by the owner. Implemented. Amends
+break ("it is too strict, so loosen it within what is safe; as it is now, many
+mails would probably break"). Asked how remote images in mail (logos, pictures
+in the body) should show, the owner chose "show them automatically, through
+fumi" at 11:44 UTC, and added: "block the ones plainly for tracking, such as 1
+px ones; the rest as proposed". The route's limits, the tracking rules and the
+cache time below were chosen by agents and are not confirmed by the owner.
+Implemented. Amends
 [ADR 0013](0013-web-client-server-rendering-and-libraries.md), which removed
 remote image sources. Amended by
 [ADR 0018](0018-show-bimi-logos-verified-by-fumi.md) on 2026-12-12: the link
@@ -135,7 +134,7 @@ Date: 2026-12-11
 
 The owner asked at 09:09 UTC to fix mail whose images do not load, since the
 rules may be too strict
-("画像読み込まれないの多すぎなんだけど厳しすぎなんじゃない？直して"). Changes
+("too many images do not load; isn't it too strict? Fix it"). Changes
 1 and 2 were chosen by agents and are not confirmed by the owner.
 
 What was measured: of the images fetched at receipt since 2026-12-12
@@ -165,8 +164,8 @@ fetch at receipt failed is still not asked for again.
 both behind the same content delivery network, answer 403 to a Worker whatever
 `User-Agent` it sends, while the owner's browser loads the same images. fumi
 does not pretend to be a browser to get past that. The owner decided at 09:28
-UTC, with no list of senders treated specially ("基本的に特別扱いはしない
-403のときはトラッキングなさそうなら表示でいいんじゃない？"):
+UTC, with no list of senders treated specially ("basically no special treatment;
+on a 403, isn't it fine to show the image if it does not look like tracking?"):
 
 3. **The owner's browser asks for an image whose sender answered 403 to fumi,
    when the image does not look like tracking.** The frame then names the

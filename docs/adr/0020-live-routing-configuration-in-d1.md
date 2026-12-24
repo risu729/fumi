@@ -29,11 +29,9 @@ Amended on 2026-12-19: a rule set holds at most 128 rules instead of 32
   belong in Cloudflare Access and the MCP Portal.
 - 2026-12-12 03:38 to 03:40 UTC: asked whether D1 is better than R2 for this,
   then that the configuration be normalized D1 tables rather than JSON blobs
-  ("d1でちゃんと構造化 したほうがいい",
-  "nosqlみたいなことd1の中でするメリットは？", "D1 should be properly
-  structured; what is the merit of doing NoSQL-like things inside D1?"), and
-  approved a sketch of rule sets, rules, policies and sender notes keyed by id
-  instead of SHA-256 ("はい、そうして", "yes, do that").
+  ("D1 should be properly structured; what is the merit of doing NoSQL-like
+  things inside D1?"), and approved a sketch of rule sets, rules, policies and
+  sender notes keyed by id instead of SHA-256 ("yes, do that").
 - 2026-12-12 04:02 UTC, on a decision card: mail that already has a decided
   outcome is not routed again after a rule change (decision 3), rather than
   routing everything again or moving the cutoff on each write.
@@ -322,9 +320,8 @@ Tool names are kept where they exist, so the Portal's aliases
 ## Amendment 2026-12-19: at most 128 rules
 
 Status: asked for by the owner on 2026-12-19 at 06:25 UTC
-("ルールの数の上限を上げてほしい", "please raise the limit on the number of
-rules"); the new number is the agent's, not confirmed by the owner. Implemented
-in
+("please raise the limit on the number of rules"); the new number is the
+agent's, not confirmed by the owner. Implemented in
 [fumi#566](https://github.com/risu729/fumi/pull/566).
 
 **Context.** Live rule set 73 holds 32 rules, the cap of decision 1 ("Bounds

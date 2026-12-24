@@ -196,10 +196,10 @@ after that the notification
 The classifier, and the second model with it, reads a mail's HTML part converted
 to text when there is one, and otherwise its text/plain part. The owner chose
 this over reading the HTML only when the text part is very short (2026-12-24
-11:09 UTC: "Htmlをテキストに変換したのを読ませたら？"). Until 2026-12-24 it was
-the other way round (mail with only an HTML part has been read since 2026-12-10
-09:45 UTC). The HTML is what the web client shows, and a text part can be only a
-pointer to the page: a mail with an offer was
+11:09 UTC: "how about having it read the HTML converted to text?"). Until
+2026-12-24 it was the other way round (mail with only an HTML part has been read
+since 2026-12-10 09:45 UTC). The HTML is what the web client shows, and a text
+part can be only a pointer to the page: a mail with an offer was
 [closed](#second-model-before-closing) because of one. What an owner's grant
 sends and what the sign-in and code checks read is unchanged.
 

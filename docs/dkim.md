@@ -14,11 +14,12 @@ domain is also the `authDomain` input of ordinary routing rules
 owners agree.
 
 Until 2026-12-12 fumi verified DKIM signatures itself (RSA and Ed25519 keys
-looked up over DNS over HTTPS). The owner asked to drop that ("fumi 自身の DKIM
-検証も外していいのでは？ 厳しいのはいいけどここまでいらないでしょ", 04:11 UTC)
-and chose Cloudflare's verdict plus a check of the signatures' tags for links
-(04:44 UTC). fumi now reads the `Authentication-Results` field Cloudflare's MX
-wrote at receipt, by position, the way the web client reads it
+looked up over DNS over HTTPS). The owner asked to drop that ("couldn't fumi's
+own DKIM verification be dropped too? Being strict is fine, but we don't need to
+go this far", 04:11 UTC) and chose Cloudflare's verdict plus a check of the
+signatures' tags for links (04:44 UTC). fumi now reads the
+`Authentication-Results` field Cloudflare's MX wrote at receipt, by position,
+the way the web client reads it
 ([web client: authentication](web-client.md#authentication)).
 
 ## What it answers
@@ -53,7 +54,7 @@ else `null`:
     required): the top `ARC-Seal` is Cloudflare's own (`d=cloudflare-email.net`,
     instance `i=N`, at least 2) and exactly one `ARC-Seal` of instance `N-1` has
     `d=google.com`. The owner trusts Google's ARC (2026-12-12 04:19 UTC:
-    "googleは信頼していい気がする"). Any other sealer counts for nothing;
+    "I think Google can be trusted"). Any other sealer counts for nothing;
 - or the result is `none` (the domain publishes no DMARC record) and a
   `dkim=pass` before it names the From domain or a parent of it (not a child),
   in a field that does not end Cloudflare's run (see below). This keeps senders
