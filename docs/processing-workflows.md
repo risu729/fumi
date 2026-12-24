@@ -115,6 +115,22 @@ Before the head start, eight mails with a code or link from 2026-12-22 to
 2026-12-24 had their push claimed at a median of 8.4 seconds after receipt.
 [ADR 0029](adr/0029-start-live-mail-near-the-catalog.md#context) has the stages.
 
+The head start is live since 2026-12-24 12:18 UTC. The first two live mails
+after it, received at 13:03 UTC, reached these stages, in seconds after receipt:
+
+| Stage                               | Before (median of 8) | Mail with a code | Mail without |
+| ----------------------------------- | -------------------- | ---------------- | ------------ |
+| Processing recorded                 | 2.1                  | 1.5              | 1.3          |
+| Text extracted                      | 7.9                  | 2.5              | 2.8          |
+| Code read                           | 8.2                  | 2.6              | -            |
+| Push claimed                        | 8.4                  | 3.5              | -            |
+| Push sent and recorded              | about 9              | 4.7              | -            |
+
+This is one code mail, not a median. In both, the Workflow started 5 to 6
+seconds after receipt, kept the extraction, sent no second push, and routed and
+completed the job. The push waited about 0.7 seconds for the exclusive owner's
+answer.
+
 ### Scheduled scan cadence
 
 The scheduled repairs look for catalog rows that lack a derived row: sources
