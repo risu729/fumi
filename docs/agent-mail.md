@@ -554,8 +554,10 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 Decision by the owner, 2026-12-09
 ([ADR 0009](adr/0009-attachment-upload-target.md)): a client that holds a file
 and can run a command uploads it out of band instead of typing base64. The
-Claude app's and Claude Code's code sandboxes reach `fumi.takuk.me` (checked on
-2026-12-09), so this is their path for real files.
+command must reach `fumi.takuk.me`, which depends on the sandbox's own network
+settings: the Claude app and a Claude Code cloud session reached it on
+2026-12-09, and a Claude Duet task did not on 2026-12-24
+([issue 655](https://github.com/risu729/fumi/issues/655)).
 
 1. Call `create_attachment_upload` with `filename`, `content_type`, the exact
    `size` in bytes and the `sha256` as 64 lowercase hex digits (`sha256sum`
