@@ -12,6 +12,7 @@ import {
   sendMail,
   updateDraft,
 } from "../src/outbound.ts";
+import { dispatchUndoable, sendWithUndo } from "../src/outbound-schedule.ts";
 import type { MailInput, OutboundContext } from "../src/outbound.ts";
 import {
   FORWARD_SEPARATOR,
@@ -126,6 +127,7 @@ beforeEach(async () => {
     [
       "outbound_recipients",
       "outbound_operations",
+      "outbound_schedules",
       "outbound_drafts",
       "outbound_attachments",
       "mail_events",
@@ -584,6 +586,46 @@ describe("Gmail-style reply and forward composition", () => {
     expect(sent(send, 1).subject).toBe("Fw: kept");
     expect(sent(send, 1).text?.startsWith(`FYI\n\n${FORWARD_SEPARATOR}\n`)).toBe(true);
     expect(sent(send, 1).attachments).toEqual([]);
+  });
+
+  it("forwards from a draft as a forward sent at once does", async () => {
+    const content = encoder.encode("synthetic report");
+    await seedParent(undefined, [{ filename: "report.txt", mimeType: "text/plain", content }]);
+    const { ctx, send } = context();
+    const forward = {
+      from_address: "sender@example.invalid",
+      to: ["next@example.invalid"],
+      subject: "",
+      payload: { text: "FYI" },
+    };
+    await forwardMail(ctx, principal, rawKey, forward, "at-once");
+    const draft = await createDraft(ctx, principal, { ...forward, forward_message_id: rawKey });
+    expect(draft.input).toMatchObject({ forward_message_id: rawKey, payload: { text: "FYI" } });
+    await sendDraft(ctx, principal, draft.draft_id, 1, "draft");
+    expect(sent(send, 1)).toEqual(sent(send, 0));
+    // As the web client sends it. A grant names a signed-in user.
+    const owner = { ...principal, id: "user:synthetic-owner" };
+    const own = await createDraft(ctx, owner, { ...forward, forward_message_id: rawKey });
+    const waiting = await sendWithUndo(ctx, owner, "waiting", { id: own.draft_id, revision: 1 });
+    const { id, ...grant } = owner;
+    const granted = { ...ctx, MAIL_GRANTS: JSON.stringify({ [id]: grant }) };
+    expect(await dispatchUndoable(granted, waiting.operation_id, async () => undefined)).toBe(
+      "submitted",
+    );
+    expect(sent(send, 2)).toEqual(sent(send, 0));
+    await Promise.all(
+      [
+        { ...forward, forward_message_id: rawKey, reply_message_id: rawKey },
+        { ...forward, forward_message_id: rawKey, quote: false },
+      ].map((input) =>
+        expect(createDraft(ctx, principal, input)).rejects.toMatchObject({
+          code: "invalid_input",
+        }),
+      ),
+    );
+    await expect(
+      createDraft(ctx, principal, { ...forward, forward_message_id: "ingest/none/raw.eml" }),
+    ).rejects.toMatchObject({ code: "message_not_found" });
   });
 
   it("rejects forwards that exceed body or attachment limits instead of shortening them", async () => {

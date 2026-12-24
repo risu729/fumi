@@ -5,12 +5,17 @@ import { buildMailReplyLinks } from "../src/mail-reply-links.ts";
 import {
   cancelScheduledSend,
   dispatchScheduledSends,
+  dispatchUndoable,
   listScheduledSends,
   scheduleSend,
+  sendWithUndo,
+  UNDO_SECONDS,
 } from "../src/outbound-schedule.ts";
 import {
   createDraft,
+  deleteDraft,
   forwardMail,
+  getDraft,
   getSendStatus,
   getSentMail,
   listSentMail,
@@ -724,5 +729,124 @@ describe("scheduled submission in workerd", () => {
       state: "unknown",
     });
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  describe("a send that can be taken back (ADR 0030)", () => {
+    const now = async (ctx: ReturnType<typeof context>["ctx"], id: string) => {
+      const waits: number[] = [];
+      const result = await dispatchUndoable(ctx, id, async (ms) => waits.push(ms));
+      return { result, waits };
+    };
+
+    it("goes once its seconds have passed, whatever arrived in the conversation", async () => {
+      const { ctx, send } = context();
+      const parent = await received("undo-parent");
+      const draft = await createDraft(ctx, owner, {
+        ...mail,
+        reply_message_id: parent,
+        quote: false,
+      });
+      const revision = { id: draft.draft_id, revision: 1 };
+      const waiting = await sendWithUndo(ctx, owner, "undo", revision);
+      expect(waiting).toMatchObject({ state: "scheduled", draft_id: draft.draft_id });
+      // The same key asks for the same send, also later: its time is not part of it.
+      expect(await sendWithUndo(ctx, owner, "undo", revision)).toEqual(waiting);
+      await expect(scheduleSend(ctx, owner, "undo", at, { draft: revision })).rejects.toMatchObject(
+        { code: "idempotency_conflict" },
+      );
+      await received("undo-answer", true);
+      const { result, waits } = await now(ctx, waiting.operation_id);
+      expect(result).toBe("submitted");
+      expect(waits).toHaveLength(1);
+      expect(waits[0]).toBeGreaterThan((UNDO_SECONDS - 5) * 1000);
+      expect(waits[0]).toBeLessThanOrEqual(UNDO_SECONDS * 1000);
+      expect(send).toHaveBeenCalledOnce();
+      expect(await getSendStatus(ctx, owner, waiting.operation_id)).toMatchObject({
+        state: "accepted",
+      });
+      expect((await now(ctx, waiting.operation_id)).result).toBe("skipped");
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("is not sent once it is taken back, and the same draft can be sent again", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const revision = { id: draft.draft_id, revision: 1 };
+      const { operation_id } = await sendWithUndo(ctx, owner, "first", revision);
+      const result = dispatchUndoable(ctx, operation_id, async () => {
+        await cancelScheduledSend(ctx, owner, operation_id);
+      });
+      expect(await result).toBe("skipped");
+      expect(send).not.toHaveBeenCalled();
+      const again = await sendWithUndo(ctx, owner, "second", revision);
+      expect((await now(ctx, again.operation_id)).result).toBe("submitted");
+      expect(send).toHaveBeenCalledOnce();
+      await expect(cancelScheduledSend(ctx, owner, again.operation_id)).rejects.toMatchObject({
+        code: "too_late_to_cancel",
+      });
+    });
+
+    it("is sent by the scheduled pass when its own request ended before", async () => {
+      const { ctx, send } = context();
+      const parent = await received("undo-pass");
+      const draft = await createDraft(ctx, owner, {
+        ...mail,
+        reply_message_id: parent,
+        quote: false,
+      });
+      await sendWithUndo(ctx, owner, "undo", { id: draft.draft_id, revision: 1 });
+      expect(await dispatchScheduledSends(ctx)).toMatchObject({ submitted: 0 });
+      await received("undo-pass-answer", true);
+      const later = Date.now() + 5 * 60_000;
+      expect(await dispatchScheduledSends(ctx, () => later)).toMatchObject({ submitted: 1 });
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("leaves an approved schedule to its own time", async () => {
+      const { ctx, send } = context();
+      const scheduled = await scheduleSend(ctx, owner, "later", at, schedule());
+      expect((await now(ctx, scheduled.operation_id)).result).toBe("skipped");
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
+  it("saves an incomplete draft and refuses to send it", async () => {
+    const { ctx, send } = context();
+    const draft = await createDraft(ctx, owner, { ...mail, to: [], bcc: [], payload: {} });
+    const revision = { id: draft.draft_id, revision: 1 };
+    await expect(sendWithUndo(ctx, owner, "undo", revision)).rejects.toMatchObject({
+      code: "invalid_recipients",
+    });
+    await expect(sendDraft(ctx, owner, draft.draft_id, 1, "now")).rejects.toMatchObject({
+      code: "invalid_recipients",
+    });
+    await updateDraft(ctx, owner, draft.draft_id, 1, { ...mail, payload: { text: "" } });
+    await expect(
+      sendWithUndo(ctx, owner, "undo", { ...revision, revision: 2 }),
+    ).rejects.toMatchObject({ code: "invalid_body" });
+    await expect(
+      createDraft(ctx, owner, { ...mail, from_address: "someone@else.invalid" }),
+    ).rejects.toMatchObject({ code: "sender_forbidden" });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("deletes a draft, and what still waited to be sent from it", async () => {
+    const { ctx, send } = context();
+    const draft = await createDraft(ctx, owner, mail);
+    const revision = { id: draft.draft_id, revision: 1 };
+    const waiting = await scheduleSend(ctx, owner, "later", at, { draft: revision });
+    await expect(deleteDraft(ctx, other, draft.draft_id)).rejects.toMatchObject({
+      code: "draft_not_found",
+    });
+    await deleteDraft(ctx, owner, draft.draft_id);
+    await expect(getDraft(ctx, owner, draft.draft_id)).rejects.toMatchObject({
+      code: "draft_not_found",
+    });
+    expect(await getSendStatus(ctx, owner, waiting.operation_id)).toMatchObject({
+      state: "cancelled",
+      failure_code: "draft_deleted",
+    });
+    await dispatchScheduledSends(ctx, () => due);
+    expect(send).not.toHaveBeenCalled();
   });
 });

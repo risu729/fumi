@@ -47,6 +47,12 @@ export interface MailInput {
   reply_to?: string;
 }
 
+/** What a draft keeps: its author's own input. It may still lack recipients or a body, and
+ * with `forward_message_id` (a raw key) it forwards that mail when it is sent. */
+export interface DraftInput extends MailInput {
+  forward_message_id?: string;
+}
+
 export interface NormalizedMail {
   to: string[];
   cc: string[];
@@ -310,7 +316,7 @@ async function normalize(
   ctx: OutboundContext,
   principal: MailPrincipal,
   input: unknown,
-  options: { forward?: boolean; currentParent?: boolean } = {},
+  options: { forward?: boolean; currentParent?: boolean; draft?: boolean } = {},
 ): Promise<NormalizedMail> {
   const item = record(input);
   exact(item, [
@@ -387,7 +393,8 @@ async function normalize(
   const to = recipients(item["to"]);
   const cc = recipients(item["cc"]);
   const bcc = recipients(item["bcc"]);
-  if (!to.length || seen.size > OUTBOUND_LIMITS.recipients) fail("invalid_recipients");
+  if ((!to.length && !options.draft) || seen.size > OUTBOUND_LIMITS.recipients)
+    fail("invalid_recipients");
   const payload = record(item["payload"]);
   exact(payload, ["text", "html", "attachments"]);
   const bodyText =
@@ -396,7 +403,7 @@ async function normalize(
     payload["html"] === undefined ? undefined : text(payload["html"], OUTBOUND_LIMITS.bodyBytes);
   // A forward may carry no note of its own: the forwarded block is its body.
   if (
-    (!(bodyText || html) && !options.forward) ||
+    (!(bodyText || html) && !options.forward && !options.draft) ||
     encoder.encode((bodyText ?? "") + (html ?? "")).byteLength > OUTBOUND_LIMITS.bodyBytes
   )
     fail("invalid_body");
@@ -832,12 +839,39 @@ async function bindArchivedAttachmentImpl(
   return stageAttachment(ctx, principal, bytes, sha256, filename, content_type);
 }
 
+/** The mail a draft forwards, and the rest of its input. */
+async function forwarded(ctx: OutboundContext, principal: MailPrincipal, value: unknown) {
+  const { forward_message_id: id, ...rest } = record(value);
+  if (id === undefined) return { forward: undefined, rest: value };
+  // One mail is either answered or forwarded.
+  if (rest["reply_message_id"] !== undefined) fail("invalid_input");
+  const forward = text(id, 512, true);
+  await forwardParent(ctx, principal, forward);
+  return { forward, rest };
+}
+
+/** Like reply headers: compose() requires a current extraction, after the same-key lookup. */
+async function forwardParent(ctx: OutboundContext, principal: MailPrincipal, rawKey: string) {
+  scope(principal, "mail:read");
+  const parent = await db(ctx)
+    .prepare("SELECT raw_key FROM mail_extractions WHERE raw_key = ? AND status = 'complete'")
+    .bind(rawKey)
+    .first();
+  if (!parent) fail("message_not_found");
+}
+
+/** Written by hand, a draft is saved while it is still incomplete: sending checks it whole. */
 async function draftInput(
   ctx: OutboundContext,
   principal: MailPrincipal,
   value: unknown,
-): Promise<MailInput> {
-  const input = await normalize(ctx, principal, value, { currentParent: true });
+): Promise<DraftInput> {
+  const { forward, rest } = await forwarded(ctx, principal, value);
+  const input = await normalize(ctx, principal, rest, {
+    currentParent: true,
+    draft: true,
+    forward: forward !== undefined,
+  });
   // Validate now and again at send time. A draft keeps only its author's input.
   if (input.reply_message_id && SENT_ID.test(input.reply_message_id))
     await sentParent(ctx, principal, input.reply_message_id, false);
@@ -856,6 +890,7 @@ async function draftInput(
       })),
     },
     ...(input.reply_message_id ? { reply_message_id: input.reply_message_id } : {}),
+    ...(forward === undefined ? {} : { forward_message_id: forward }),
     ...(input.quote === undefined ? {} : { quote: input.quote }),
     ...(input.include_attachments === undefined
       ? {}
@@ -904,7 +939,7 @@ async function loadDraft(ctx: OutboundContext, principal: MailPrincipal, draftId
   return {
     draft_id: draft.draft_id,
     revision: draft.revision,
-    input: JSON.parse(draft.input_json) as MailInput,
+    input: JSON.parse(draft.input_json) as DraftInput,
     created_at: draft.created_at,
     updated_at: draft.updated_at,
   };
@@ -936,6 +971,24 @@ async function updateDraftImpl(
     created_at: original.created_at,
     updated_at: now,
   };
+}
+
+/** Removes a draft; a send of it that still waits is cancelled first. */
+async function deleteDraftImpl(ctx: OutboundContext, principal: MailPrincipal, draftId: string) {
+  scope(principal, "mail:draft");
+  const session = db(ctx);
+  const [, deleted] = await session.batch([
+    session
+      .prepare(
+        `UPDATE outbound_schedules SET state='cancelled',failure_code='draft_deleted',updated_at=?
+        WHERE principal_id=? AND draft_id=? AND state='scheduled'`,
+      )
+      .bind(Date.now(), principal.id, draftId),
+    session
+      .prepare("DELETE FROM outbound_drafts WHERE draft_id=? AND principal_id=?")
+      .bind(draftId, principal.id),
+  ]);
+  if (!deleted?.meta.changes) fail("draft_not_found");
 }
 
 async function listDraftsImpl(
@@ -1184,10 +1237,15 @@ async function sendDraftImpl(
   scope(principal, "mail:send");
   const draft = await loadDraft(ctx, principal, draftId);
   if (draft.revision !== expectedRevision) fail("draft_conflict");
-  return submit(ctx, principal, await normalize(ctx, principal, draft.input), idempotencyKey, {
-    id: draftId,
-    revision: expectedRevision,
-  });
+  const { forward, rest } = await forwarded(ctx, principal, draft.input);
+  return submit(
+    ctx,
+    principal,
+    await normalize(ctx, principal, rest, { forward: forward !== undefined }),
+    idempotencyKey,
+    { id: draftId, revision: expectedRevision },
+    forward,
+  );
 }
 
 async function forwardMailImpl(
@@ -1197,14 +1255,8 @@ async function forwardMailImpl(
   input: unknown,
   idempotencyKey: string,
 ) {
-  scope(principal, "mail:read");
   scope(principal, "mail:send");
-  // Like reply headers: compose() requires a current extraction, after the same-key lookup.
-  const parent = await db(ctx)
-    .prepare("SELECT raw_key FROM mail_extractions WHERE raw_key = ? AND status = 'complete'")
-    .bind(parentRawKey)
-    .first();
-  if (!parent) fail("message_not_found");
+  await forwardParent(ctx, principal, parentRawKey);
   return submit(
     ctx,
     principal,
@@ -1333,13 +1385,18 @@ export async function freezeScheduledMail(
   principal: MailPrincipal,
   value: unknown,
 ) {
+  const { forward, rest } = await forwarded(ctx, principal, value);
   const input = await compose(
     ctx,
     principal,
-    await normalize(ctx, principal, value, { currentParent: true }),
+    await normalize(ctx, principal, rest, {
+      currentParent: true,
+      forward: forward !== undefined,
+    }),
+    forward,
   );
   await providerMessage(ctx, input);
-  return input;
+  return { input, forward };
 }
 
 /** Apply the current grant and envelope limits to exactly the bytes approved.
@@ -1813,6 +1870,7 @@ export const bindArchivedAttachment = withOutboundErrors(bindArchivedAttachmentI
 export const createDraft = withOutboundErrors(createDraftImpl);
 export const getDraft = withOutboundErrors(getDraftImpl);
 export const updateDraft = withOutboundErrors(updateDraftImpl);
+export const deleteDraft = withOutboundErrors(deleteDraftImpl);
 export const listDrafts = withOutboundErrors(listDraftsImpl);
 export const getSendStatus = withOutboundErrors(getSendStatusImpl);
 export const getSentMail = withOutboundErrors(getSentMailImpl);

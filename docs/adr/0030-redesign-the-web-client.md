@@ -87,7 +87,7 @@ Date: 2026-12-24
   at the top of To do starts choosing rows, for Done or Keep of all of them with
   one Undo.
 - **Writing** from the web client: compose, reply, forward, drafts and scheduled
-  sends. A send can be taken back for a few seconds, and mail that could not be
+  sends. A send can be taken back for ten seconds, and mail that could not be
   delivered sends a push, also when it was sent over MCP.
 
 ## Not built

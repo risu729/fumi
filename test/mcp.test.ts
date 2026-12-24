@@ -13,6 +13,7 @@ import {
 import { digest } from "../src/attachment-conversion-io.ts";
 import { handleHttp } from "../src/http.ts";
 import { dispatchScheduledSends } from "../src/outbound-schedule.ts";
+import { createDraft } from "../src/outbound.ts";
 import { bridge, toolOutputSchemas, toolSchemas } from "../src/mcp-schemas.ts";
 import { insertSms } from "./synthetic-live-mail.ts";
 import type { MailPrincipal } from "../src/principal.ts";
@@ -548,6 +549,42 @@ describe("official MCP HTTP transport", () => {
           References: `${first.provider_message_id} ${second.provider_message_id}`,
         },
         subject: "Re: Synthetic follow-up",
+      });
+    } finally {
+      await client.close();
+    }
+  });
+  it("reads and keeps the mail that a draft of the web client forwards", async () => {
+    const id = crypto.randomUUID();
+    const rawKey = `ingest/synthetic/${id}/raw.eml`;
+    await env.MAIL_CATALOG.batch([
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,received_at,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision) VALUES ('email_routing','ingress-v1',?,?,?,'2026-12-24T00:00:00.000Z','present','missing',?,0,0)`,
+      ).bind(id, rawKey, `${rawKey}.receipt`, "a".repeat(64)),
+      env.MAIL_CATALOG.prepare(
+        `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,body_json_key,manifest_key,updated_at) VALUES (?,'mime-v1',?,1,'synthetic','complete','{}','[]','synthetic/body','synthetic/manifest',0)`,
+      ).bind(rawKey, "a".repeat(64)),
+    ]);
+    const { draft_id } = await createDraft(context(), mailer, {
+      from_address: mailer.fromAddresses[0]!,
+      to: [],
+      subject: "",
+      payload: {},
+      forward_message_id: rawKey,
+    });
+    const { client } = await clientFor(mailer);
+    try {
+      const saved = await client.callTool({ name: "get_draft", arguments: { draft_id } });
+      expect(saved.structuredContent).toMatchObject({
+        input: { to: [], forward_message_id: `mail_${id}` },
+      });
+      const updated = await client.callTool({
+        name: "update_draft",
+        arguments: { draft_id, expected_revision: 1, to: ["next@example.invalid"] },
+      });
+      expect(updated.structuredContent).toMatchObject({
+        revision: 2,
+        input: { to: ["next@example.invalid"], forward_message_id: `mail_${id}` },
       });
     } finally {
       await client.close();

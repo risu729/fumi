@@ -87,13 +87,13 @@ const deliver = (id: string, address: string, state: string) =>
     .bind(state, id, address)
     .run();
 
-async function held(id: string, code: string, state = "needs_review") {
+async function held(id: string, code: string, state = "needs_review", undo = 0) {
   await env.MAIL_CATALOG.prepare(
     `INSERT INTO outbound_schedules(operation_id,principal_id,idempotency_key,request_hash,input_hash,
-      send_at,next_attempt_at,state,failure_code,created_at,updated_at)
-    VALUES(?,?,?,'synthetic','synthetic',0,0,?,?,0,0)`,
+      send_at,next_attempt_at,undo,state,failure_code,created_at,updated_at)
+    VALUES(?,?,?,'synthetic','synthetic',0,0,?,?,?,0,0)`,
   )
-    .bind(id, OWNER, id, state, code)
+    .bind(id, OWNER, id, undo, state, code)
     .run();
 }
 
@@ -143,8 +143,9 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     await send("send_refused", { "a@example.invalid": "rejected" }, "rejected");
     await held("send_late", "too_late");
     await held("send_other", "unforeseen");
+    await held("send_by_hand", "permission_changed", "needs_review", 1);
     await held("send_cancelled", "draft_changed", "cancelled");
-    expect(await pushFailedSends(configured)).toEqual({ failed: 3, pushed: 3, accepted: 3 });
+    expect(await pushFailedSends(configured)).toEqual({ failed: 4, pushed: 4, accepted: 4 });
     expect(await pushFailedSends(configured)).toEqual({ failed: 0, pushed: 0, accepted: 0 });
     expect(await Promise.all(sent)).toEqual(
       expect.arrayContaining([
@@ -165,6 +166,12 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
           body: "It needs another look.",
           path: "/sent",
           tag: "send:send_other",
+        },
+        {
+          title: "Mail not sent",
+          body: "The permission to send changed.",
+          path: "/sent",
+          tag: "send:send_by_hand",
         },
       ]),
     );

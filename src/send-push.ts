@@ -35,18 +35,20 @@ interface Failure {
   address: string | null;
   subject: string | null;
   failure_code: string | null;
+  /** 1 for a held one that was to go at once (src/outbound-schedule.ts). */
+  undo: number;
 }
 
 // Both lists of states are those of the partial indexes in migration 0066.
 const FAILURES = `
-  SELECT o.operation_id,o.principal_id,o.state,f.failed,f.address,o.subject,o.failure_code
+  SELECT o.operation_id,o.principal_id,o.state,f.failed,f.address,o.subject,o.failure_code,0 AS undo
   FROM (SELECT operation_id,COUNT(*) AS failed,MIN(address) AS address FROM outbound_recipients
     WHERE state IN ('bounced','rejected','suppressed','failed') GROUP BY operation_id) f
   JOIN outbound_operations o ON o.operation_id=f.operation_id
   LEFT JOIN send_failure_pushes p ON p.operation_id=f.operation_id
   WHERE f.failed>coalesce(p.failed,0) AND coalesce(p.created_at,0)<=?
   UNION ALL
-  SELECT q.operation_id,q.principal_id,NULL,1,NULL,NULL,q.failure_code FROM outbound_schedules q
+  SELECT q.operation_id,q.principal_id,NULL,1,NULL,NULL,q.failure_code,q.undo FROM outbound_schedules q
   WHERE q.state='needs_review'
     AND NOT EXISTS (SELECT 1 FROM send_failure_pushes p WHERE p.operation_id=q.operation_id)
   LIMIT ?`;
@@ -56,7 +58,7 @@ function notification(failure: Failure): PushNotification {
   const tag = `send:${failure.operation_id}`;
   if (failure.state === null)
     return {
-      title: "Scheduled mail not sent",
+      title: failure.undo ? "Mail not sent" : "Scheduled mail not sent",
       body: HELD[failure.failure_code ?? ""] ?? "It needs another look.",
       path: "/sent",
       tag,
