@@ -1,6 +1,7 @@
 import { useLocation } from "@tanstack/react-router";
 import X from "lucide-react/icons/x";
 import {
+  type MouseEvent,
   type ReactNode,
   createContext,
   use,
@@ -45,6 +46,10 @@ export function Sheet(props: {
   const close = useCallback(() => dialog.current?.close(), []);
   // A press that starts in the dialog and ends outside it, as text is marked, is no tap.
   const outside = useRef(false);
+  const isOutside = ({ clientX: x, clientY: y, currentTarget }: MouseEvent<HTMLDialogElement>) => {
+    const { left, right, top, bottom } = currentTarget.getBoundingClientRect();
+    return x < left || x > right || y < top || y > bottom;
+  };
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- A click on the backdrop; Escape closes it for the keyboard.
     <dialog
@@ -52,10 +57,11 @@ export function Sheet(props: {
       aria-label={props.title}
       onClose={props.onClosed}
       onPointerDown={(event) => {
-        outside.current = event.target === event.currentTarget;
+        outside.current = isOutside(event);
       }}
       onClick={(event) => {
-        if (outside.current && event.target === event.currentTarget) close();
+        // A key that clicks a button in it has no place of its own: its target tells.
+        if (outside.current && event.target === event.currentTarget && isOutside(event)) close();
       }}
       className={`mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl bg-surface p-0 text-text shadow-xl outline-none backdrop:bg-black/40 md:max-w-lg lg:backdrop:bg-transparent ${PLACES[props.place]}`}
     >

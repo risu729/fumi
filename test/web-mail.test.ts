@@ -1127,6 +1127,19 @@ describe("web mail list", () => {
     expect(Math.max(first.rowsRead, second.rowsRead)).toBeLessThan(400);
   });
 
+  it("says of a mail whether it answers another one", async () => {
+    await insertMail(env.MAIL_CATALOG, "synthetic-answer", {
+      metadata: { inReplyTo: "<asked@example.invalid>" },
+    });
+    await insertMail(env.MAIL_CATALOG, "synthetic-no-answer", { metadata: { inReplyTo: " " } });
+    const answers = async (id: string) => {
+      const read = await mail().read(id);
+      return read.status === "ready" ? read.mail.answers : read.status;
+    };
+    expect(await answers("mail_synthetic-answer")).toBe(true);
+    expect(await answers("mail_synthetic-no-answer")).toBe(false);
+  });
+
   it("reads one mail for its page: headers, code, outcome, text and attachment names", async () => {
     await env.MAIL_ARCHIVE.put("synthetic/page/text", "Hello.\n\nYour sign-in code is L-236213.\n");
     const key = await insertMail(env.MAIL_CATALOG, "synthetic-page", {

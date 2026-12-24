@@ -106,7 +106,7 @@ function Verified({ sender }: { sender: MailSender }) {
   if (sender.relayed || !auth?.found) return null;
   const dmarc = auth.results.find((item) => item.method === "dmarc");
   const domain = dmarc?.properties["header.from"];
-  const passed = dmarc?.result === "pass" && domain !== undefined;
+  const passed = dmarc?.result === "pass";
   const Icon = passed ? ShieldCheck : ShieldAlert;
   return (
     <p className="flex gap-2.5 text-sm text-muted">
@@ -119,8 +119,15 @@ function Verified({ sender }: { sender: MailSender }) {
       <span className="min-w-0 wrap-anywhere">
         {passed ? (
           <>
-            <span className="font-semibold text-text">{domain}</span> is verified as the sending
-            domain (DMARC pass).
+            {domain ? (
+              <>
+                <span className="font-semibold text-text">{domain}</span> is verified as the sending
+                domain
+              </>
+            ) : (
+              "The sending domain is verified"
+            )}{" "}
+            (DMARC pass).
           </>
         ) : (
           `The sending domain is not verified (DMARC ${dmarc?.result ?? "none"}).`

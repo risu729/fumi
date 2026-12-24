@@ -189,7 +189,7 @@ function OpenPane({ children }: { children: ReactNode }) {
       tabIndex={-1}
       data-open-pane
       data-scroll-restoration-id="open"
-      className="relative min-w-0 flex-1 outline-none lg:h-dvh lg:overflow-y-auto"
+      className="relative min-w-0 flex-1 outline-none lg:h-dvh lg:overflow-y-auto print:h-auto print:overflow-visible"
     >
       {children}
     </div>

@@ -197,7 +197,7 @@ function Mail({
               </button>
             </div>
           ) : null}
-          {/* Its place is kept while it is read, so the body does not move under the eye. */}
+          {/* The place of one message is kept while they are read: most replies have one. */}
           {mail.answers
             ? part("earlier", <div className="mt-3 h-[58px] rounded-xl border border-line" />)
             : null}

@@ -1215,7 +1215,9 @@ async function visit(size, colorScheme) {
   // The page says who sent it and to whom, how fumi handled it as the list does, and its
   // text as the mail wrote it (the owner, 2026-12-12 03:15 UTC); the rest of what is known
   // about the mail is behind that line (2026-12-11 17:13 UTC).
-  const about = page.getByRole("button", { name: "Notified by rule \u201CDevice sign-in\u201D" });
+  const about = page.getByRole("button", {
+    name: "Notified by rule \u201CDevice sign-in\u201D · security",
+  });
   await about.waitFor();
   const facts = async (part) =>
     (await part.locator("dt, dd").allTextContents()).map((text) =>
@@ -3200,6 +3202,23 @@ async function openBeforeItsParts() {
     undefined,
     { text: "Small or large?", headers: { messageId: "<early-asked@example.invalid>" } },
   ]);
+  // Two older ones and a later one of the same conversation.
+  const others = [];
+  for (const [index, at, subject, answered] of [
+    [0, start - 408 * 86_400_000, "The first question", "early-asked"],
+    [1, start - 407 * 86_400_000, "The second question", "early-asked"],
+    [2, start + 60_500, "It has arrived", "early"],
+  ])
+    others.push([
+      // oxlint-disable-next-line no-await-in-loop -- A fixed handful of rows, in order.
+      await insertMail(`synthetic-early-other-${index}`, at, [
+        "Example Support",
+        "support@example.invalid",
+        subject,
+        "",
+      ]),
+      answered,
+    ]);
   const mailKey = await insertMail("synthetic-early", start + 60_000, [
     "Example Support",
     "support@example.invalid",
@@ -3216,18 +3235,19 @@ async function openBeforeItsParts() {
       },
     },
   ]);
-  await catalog.batch([
-    catalog
-      .prepare(
-        "INSERT INTO mail_reply_links (raw_key,message_id) VALUES (?,'<early-asked@example.invalid>')",
-      )
-      .bind(mailKey),
-    catalog
-      .prepare(
-        "INSERT INTO mail_reply_link_sources (raw_key,manifest_key,version,updated_at) VALUES (?,'synthetic/manifest/synthetic-early',1,0)",
-      )
-      .bind(mailKey),
-  ]);
+  await catalog.batch(
+    [[mailKey, "early-asked"], ...others].flatMap(([key, answered]) => [
+      catalog
+        .prepare("INSERT INTO mail_reply_links (raw_key,message_id) VALUES (?,?)")
+        .bind(key, `<${answered}@example.invalid>`),
+      catalog
+        .prepare(
+          `INSERT INTO mail_reply_link_sources (raw_key,manifest_key,version,updated_at)
+           SELECT raw_key,manifest_key,1,0 FROM mail_extractions WHERE raw_key=?`,
+        )
+        .bind(key),
+    ]),
+  );
   await catalog
     .prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
     .bind(new Date(start).toISOString())
@@ -3273,6 +3293,17 @@ async function openBeforeItsParts() {
   };
   await release();
   await conversation.getByText("Which size do you need?").waitFor();
+  // The last two before it stand above its text until the rest is asked for, and what
+  // came after it below.
+  assert.equal(await conversation.getByRole("listitem").count(), 2);
+  await conversation.getByRole("button", { name: "Show 1 earlier" }).click();
+  await conversation.getByText("The first question").waitFor();
+  assert.equal(await conversation.getByRole("listitem").count(), 3);
+  const later = page.getByRole("region", { name: "Later messages" });
+  await later.getByText("It has arrived").waitFor();
+  const placeOf = async (part) => (await part.boundingBox()).y;
+  const bodyAt = await placeOf(page.locator("iframe"));
+  assert.ok((await placeOf(conversation)) < bodyAt && bodyAt < (await placeOf(later)));
   // Keep reads the page again: the conversation stays while its new answer is held.
   await page.getByRole("group", { name: "Actions" }).getByRole("button", { name: "Keep" }).click();
   await page.getByRole("region", { name: "Status" }).getByText("by web").waitFor();
@@ -3309,7 +3340,7 @@ async function openBeforeItsParts() {
     catalog.prepare("DELETE FROM mail_state_start"),
   ]);
   await catalog.batch(
-    [askedKey, mailKey].flatMap((key) =>
+    [askedKey, mailKey, ...others.map(([key]) => key)].flatMap((key) =>
       ["mail_reply_links", "mail_reply_link_sources", "mail_extractions", "archive_sources"].map(
         (table) => catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(key),
       ),
@@ -3477,7 +3508,15 @@ async function workThroughToDo(size) {
     );
     // Printed, it is the mail alone, without pages of the list beside it.
     const printed = (await page.pdf()).toString("latin1").match(/\/Type\s*\/Page\b/g).length;
+    // One page or two, as the mail's few lines above its text come out.
     assert.ok(printed === 1 || printed === 2, `pages of the printed mail: ${printed}`);
+    // All of the mail is on the paper, whatever its shape, and nothing to press.
+    await page.emulateMedia({ media: "print" });
+    assert.equal(await pane.isVisible(), false);
+    assert.equal(await page.getByRole("group", { name: "Actions" }).count(), 0);
+    await page.getByRole("region", { name: "Attachments" }).waitFor();
+    assert.ok(await reader.evaluate((element) => element.scrollHeight === element.clientHeight));
+    await page.emulateMedia({ media: "screen" });
     // The keyboard goes on in the mail that was opened, not after every row of the list.
     await page.keyboard.press("PageDown");
     await page.waitForFunction(() => document.querySelector("[data-open-pane]").scrollTop > 0);
@@ -3561,11 +3600,146 @@ async function workThroughToDo(size) {
   await actions.getByRole("button", { name: "Done" }).click();
   await subject(19);
   // However many were read, Back is the list, where the mail is gone.
+  const back = () => page.getByRole("link", { name: "Back to the list" }).click();
   if (panes) await pane.locator('li[data-mail="mail_synthetic-19"] a[aria-current]').waitFor();
-  else await page.getByRole("link", { name: "Back to the list" }).click();
+  else await back();
   await rowOf(19).waitFor();
   await rowOf(18).waitFor({ state: "detached" });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+
+  // Undo from the list takes it back without leaving the list. Where the next mail is read
+  // slowly, a tap as it comes was meant for the one before; and an owner who went on while
+  // Done was still being written stays where they are.
+  const address = () => new URL(page.url()).pathname;
+  if (!panes) {
+    await page.getByRole("button", { name: "Undo" }).click();
+    await rowOf(18).waitFor();
+    assert.equal(address(), "/");
+    assert.equal(await stateOf(18), "new");
+    await rowOf(18).click();
+    await subject(18);
+    await actions.getByRole("button", { name: "Done" }).click();
+    await subject(19);
+    await back();
+    await rowOf(18).waitFor({ state: "detached" });
+  }
+  let slow = 0;
+  await page.route("**/api/web/fn/**", async (route) => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, slow);
+    });
+    // The page may be gone by then.
+    await route.continue().catch(() => {});
+  });
+  await rowOf(20).click();
+  await subject(20);
+  await page.waitForLoadState("networkidle");
+  slow = 1_000;
+  await actions.getByRole("button", { name: "Done" }).click();
+  await subject(21);
+  await actions.getByRole("button", { name: "Done" }).click();
+  await page.waitForTimeout(300);
+  await subject(21);
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(800);
+  await actions.getByRole("button", { name: "Done" }).click();
+  if (panes) await rowOf(12).click();
+  else await back();
+  await page.getByRole("status").getByText("Done", { exact: true }).waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.equal(address(), panes ? "/m/mail_synthetic-12" : "/");
+  assert.deepEqual(
+    [await stateOf(20), await stateOf(21), await stateOf(22)],
+    ["done", "done", "new"],
+  );
+  slow = 0;
+  await page.unroute("**/api/web/fn/**", { behavior: "wait" });
+
+  // Undo on the page writes back the note a mail was done with; refused by a newer
+  // decision, it says so and shows that one.
+  const noteOf = async () =>
+    await catalog
+      .prepare(
+        "SELECT state,note FROM mail_states WHERE raw_key='ingest/2026-12-11/synthetic-3/raw.eml'",
+      )
+      .first();
+  await catalog
+    .prepare(
+      `INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+       VALUES('ingest/2026-12-11/synthetic-3/raw.eml','mail','done',?,?,'synthetic-agent','service:synthetic','Paid.')`,
+    )
+    .bind(new Date(start - 141 * 60_000).toISOString(), Date.now() - 60_000)
+    .run();
+  await page.goto(`${access.origin}/m/mail_synthetic-3`);
+  const status = page.getByRole("region", { name: "Status" });
+  await status.getByText("Paid.", { exact: true }).waitFor();
+  const keep = actions.getByRole("button", { name: "Keep" });
+  await keep.click();
+  await status.getByText("by web", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await status.getByText("Paid.", { exact: true }).waitFor();
+  assert.deepEqual(await noteOf(), { state: "done", note: "Paid." }, size);
+  await keep.click();
+  await actions.getByRole("button", { name: "Back to To do" }).waitFor();
+  await catalog
+    .prepare(
+      "UPDATE mail_states SET state='done',note='Refunded.' WHERE raw_key='ingest/2026-12-11/synthetic-3/raw.eml'",
+    )
+    .run();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByText("Someone changed it meanwhile; this is the latest.").waitFor();
+  await status.getByText("Refunded.", { exact: true }).waitFor();
+
+  if (!panes) {
+    // Nothing covers the bar, and it fits, also on the narrowest phone and on a tablet.
+    await catalog
+      .prepare(
+        "UPDATE mail_states SET state='kept' WHERE raw_key='ingest/2026-12-11/synthetic-3/raw.eml'",
+      )
+      .run();
+    for (const width of [320, 360, 768, 1000]) {
+      // oxlint-disable-next-line no-await-in-loop -- One width after the other.
+      await page.setViewportSize({ width, height: 900 });
+      // oxlint-disable-next-line no-await-in-loop
+      await page.reload();
+      const sent = actions.getByRole("button", { name: "Done" });
+      // oxlint-disable-next-line no-await-in-loop
+      await sent.waitFor();
+      // oxlint-disable-next-line no-await-in-loop
+      await pick(page, "Copy mail ID");
+      const note = page.getByRole("status").getByText("Copied mail ID", { exact: true });
+      // oxlint-disable-next-line no-await-in-loop
+      const [button, notice] = [await sent.boundingBox(), await note.boundingBox()];
+      assert.ok(notice.y + notice.height < button.y, `the notice covers Done at ${width} px`);
+      assert.ok(
+        // oxlint-disable-next-line no-await-in-loop
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        `the bar is wider than ${width} px`,
+      );
+    }
+    await page.setViewportSize(sizes[size].viewport);
+  } else {
+    // A tap in the empty part of the side sheet leaves it open; one beside it closes it.
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "Sender and handling" }).click();
+    const sheet = page.getByRole("dialog", { name: "Sender and handling" });
+    await sheet.getByText("How fumi handled it").waitFor();
+    const { x: left, height } = await sheet.boundingBox();
+    await page.mouse.click(left + 60, height - 20);
+    assert.equal(await sheet.count(), 1);
+    await page.mouse.click(left - 60, height - 20);
+    await sheet.waitFor({ state: "detached" });
+    // Beside the sent mail, no arrows of the list before it.
+    await page.goto(`${access.origin}/`);
+    await rowOf(12).click();
+    await page.getByRole("link", { name: "Next mail" }).waitFor();
+    await page.getByRole("link", { name: "Sent", exact: true }).click();
+    await page.getByRole("heading", { name: "Sent", exact: true }).waitFor();
+    await page.goBack();
+    await subject(12);
+    await page.getByRole("heading", { name: "Sent", exact: true }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Next mail" }).count(), 0);
+  }
   assert.deepEqual(problems, [], size);
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_states"),

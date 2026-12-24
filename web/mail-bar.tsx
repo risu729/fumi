@@ -30,8 +30,10 @@ const SAID = { done: "Done", kept: "Kept", new: "Back in To do" } as const;
  * mail before.
  */
 const SETTLE_MS = 800;
-// Only a tap sets it, in the browser alone.
-let openedNextAt = -Infinity;
+// Only a tap and an effect set them, in the browser alone: the mail Done goes on to, and
+// when it came on screen.
+let comingNext: string | null = null;
+let came = { id: "", at: 0 };
 
 const route = (stop: Stop) => (stop.sms ? "/sms/$id" : "/m/$id");
 
@@ -98,57 +100,63 @@ export function Reading(props: {
   const [busy, setBusy] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => () => hush(id), [id]);
+  useEffect(() => {
+    if (comingNext !== id) return;
+    comingNext = null;
+    came = { id, at: performance.now() };
+  }, [id]);
 
   // In place of this one, so that Back leads to the list whatever was read from it.
   const open = (stop: Stop) =>
     navigate({ to: route(stop), params: { id: stop.id }, replace: true });
+  // The address the router is at or on its way to: the owner may have gone on meanwhile.
+  const isAt = (mail: string) => router.state.location.pathname.endsWith(`/${mail}`);
+  /** Sets the state, or says why not; the page reads again what somebody else changed. */
+  const set = async (from: State, to: State, note: string | null) => {
+    try {
+      const { status } = await changeMailState(id, to, from, note);
+      if (status === "changed") return true;
+      say({
+        text:
+          status === "mismatch"
+            ? "Someone changed it meanwhile; this is the latest."
+            : problemOf(status),
+        undo: null,
+      });
+      if (status === "mismatch") await router.invalidate();
+    } catch {
+      say({ text: "It could not be changed. Try again.", undo: null });
+    }
+    return false;
+  };
   const change = async (from: State, to: State) => {
-    if (busy || (to === "done" && performance.now() - openedNextAt < SETTLE_MS)) return;
-    const here: Stop = {
-      id,
-      // The one page this frame also serves is an SMS's.
-      sms: id.startsWith("sms_"),
-      state: from,
-    };
+    if (busy) return;
+    if (to === "done" && came.id === id && performance.now() - came.at < SETTLE_MS) return;
+    // The one page this frame also serves is an SMS's.
+    const here: Stop = { id, sms: id.startsWith("sms_"), state: from };
     // Read before the change, after which the list may no longer hold this mail.
     const goOn = to === "done" ? owed : null;
-    const note = from === "kept" ? (state?.note ?? null) : null;
+    // What was owed on it, or what an agent wrote as it was done, for Undo.
+    const note = from === "new" ? null : (state?.note ?? null);
     setBusy(true);
     say(null);
     if (goOn) void router.preloadRoute({ to: route(goOn), params: { id: goOn.id } });
     try {
-      const result = await changeMailState(id, to, from);
-      if (result.status === "mismatch") {
-        say({ text: "Someone changed it meanwhile; this is the latest.", undo: null });
-        await router.invalidate();
-        return;
-      }
-      if (result.status !== "changed") {
-        say({ text: problemOf(result.status), undo: null });
-        return;
-      }
+      if (!(await set(from, to, null))) return;
       const undo = async () => {
         say(null);
-        const back = await changeMailState(id, from, to, note).catch(() => null);
-        if (back?.status !== "changed") {
-          say({
-            text: back ? problemOf(back.status === "mismatch" ? "invalid" : back.status) : FAILED,
-            undo: null,
-          });
-          return;
-        }
-        if (goOn) await open(here);
+        if (!(await set(to, from, note))) return;
+        // Back to it from the mail that Done opened, not from where the owner went since.
+        if (goOn && isAt(goOn.id)) await open(here);
         await router.invalidate();
       };
       // Mail from before the start time cannot read new again.
       const reopens = from !== "new" || state?.canReopen === true;
       say({ text: SAID[to], undo: reopens ? () => void undo() : null });
-      if (goOn) {
-        openedNextAt = performance.now();
+      if (goOn && isAt(id)) {
+        comingNext = goOn.id;
         await open(goOn);
       } else await router.invalidate();
-    } catch {
-      say({ text: FAILED, undo: null });
     } finally {
       setBusy(false);
     }
@@ -168,7 +176,7 @@ export function Reading(props: {
         disabled={busy}
         onClick={() => void change(state!.value, to)}
         // The one that settles the mail, or takes that back, stands out.
-        className={`flex h-12 items-center justify-center gap-2 rounded-xl px-3.5 text-[15px] font-semibold whitespace-nowrap disabled:opacity-50 lg:h-10 lg:text-sm ${
+        className={`flex h-12 items-center justify-center gap-2 rounded-xl px-2.5 text-[15px] font-semibold whitespace-nowrap disabled:opacity-50 min-[360px]:px-3.5 lg:h-10 lg:text-sm ${
           index === 0
             ? "grow-[1.6] bg-text text-on hover:opacity-90 lg:grow-0"
             : "grow border border-line hover:bg-hover lg:grow-0"
@@ -250,8 +258,6 @@ export function Reading(props: {
     </div>
   );
 }
-
-const FAILED = "It could not be changed. Try again.";
 
 /** An arrow to the mail before or after this one; at an end of the list it leads nowhere. */
 function Step(props: { to: Stop | null; word: string; icon: typeof ChevronUp }) {

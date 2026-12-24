@@ -190,17 +190,25 @@ export function HandlingLine(props: {
   );
 }
 
-/** Who decided, after the result: "by rule "Payment failed"", "by the classifier · spam". */
+/** Who decided, why and in which category: "by rule "Payment failed" · billing". */
 function deciderOf(outcome: MailOutcome) {
-  if (outcome.by === "rule")
-    return outcome.rule
-      ? `by rule \u201C${outcome.label ?? ruleWords(outcome.rule)}\u201D`
-      : "by a rule";
+  const by =
+    outcome.by === "model"
+      ? "by the classifier"
+      : outcome.by !== "rule"
+        ? null
+        : outcome.rule
+          ? `by rule \u201C${outcome.label ?? ruleWords(outcome.rule)}\u201D`
+          : "by a rule";
   // The reason `spam` of mail marked as spam is not said twice.
   const reason =
-    outcome.reason && !(outcome.spam && outcome.reason === "spam") ? words(outcome.reason) : null;
-  if (outcome.by === "model") return `by the classifier${reason ? ` · ${reason}` : ""}`;
-  return reason ? `· ${reason}` : "";
+    outcome.by !== "rule" && outcome.reason && !(outcome.spam && outcome.reason === "spam")
+      ? words(outcome.reason)
+      : null;
+  const said = [by, reason, outcome.category ? words(outcome.category) : null]
+    .filter((part) => part !== null)
+    .join(" · ");
+  return by || said === "" ? said : `· ${said}`;
 }
 
 /**
@@ -257,7 +265,12 @@ function LiveCode(props: {
   return (
     <div className="mt-2.5 flex min-w-0 items-center gap-3 rounded-2xl bg-hover py-3 pr-3 pl-4">
       <div className="min-w-0 flex-1">
-        <p className="truncate font-code text-[27px] leading-9">{code.display}</p>
+        {/* All of it, on two lines if it must: it may be typed on another device. */}
+        <p
+          className={`font-code leading-8 wrap-anywhere ${code.display.length > 9 ? "text-[21px]" : "text-[27px]"}`}
+        >
+          {code.display}
+        </p>
         {code.stated ? (
           <p className="text-[13px] text-muted">
             {`Expires in ${span(Date.parse(code.expiresAt) - props.now)}`}

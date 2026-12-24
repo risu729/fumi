@@ -44,7 +44,9 @@ export function StateBox(props: { state: WebMailState; now: number; timeZone: st
   return (
     <section aria-label="Status" className="mt-2.5 rounded-xl bg-hover px-3 py-2.5 text-sm">
       {state.note ? (
-        <p className="mb-1 font-semibold wrap-anywhere whitespace-pre-wrap text-owed">
+        <p
+          className={`mb-1 font-semibold wrap-anywhere whitespace-pre-wrap ${state.value === "kept" ? "text-owed" : ""}`}
+        >
           {state.note}
         </p>
       ) : null}

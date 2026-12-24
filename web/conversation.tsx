@@ -111,6 +111,8 @@ export function Conversation(props: {
       : part === "earlier"
         ? conversation.rows.slice(0, Math.max(at, 0))
         : conversation.rows.slice(at + 1);
+  // Said once, where the mail is that it is near to.
+  const partial = conversation.truncated && (part !== "later" || at === 0);
   if (rows.length === 0) return null;
   const hidden = part === "earlier" && !all ? Math.max(0, rows.length - EARLIER_SHOWN) : 0;
   return (
@@ -154,7 +156,7 @@ export function Conversation(props: {
           />
         ))}
       </ol>
-      {conversation.truncated && part !== "later" ? (
+      {partial ? (
         <p className={`pt-1 text-[13px] text-muted ${part === "earlier" ? "" : "px-3"}`}>
           Only part of this conversation may be shown here: the mail nearest this one in time, a few
           replies deep.

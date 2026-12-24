@@ -422,23 +422,20 @@ the reasons in words left the row for its density
 | "Pending" | `clock` |
 | "Failed" | `triangle-alert`, amber |
 
-On the mail page why is the owner plugin, else the category, else the deciding
-rule's label or its ID in words ("synthetic shop receipts"; "Rule" when the ID
-was not kept), else the classifier's reason ("Classifier" without one) or the
-job's code in words. The owner asked on 2026-12-11 at 16:05 UTC for no policy
-IDs and the details behind a tap; a rule's readable label (owner, 2026-12-11
-16:15 UTC) takes the place of its ID when it has one.
-
-Some words of that line are icons (`Glyph` in `web/mail-parts.tsx`). The owner
-asked for that on seeing the line in words (2026-12-11 09:54 UTC:
-"use icons and so on properly and make the design easy to read: icons in place
-of some of the words, not a screen built of icons"). Each icon
-keeps its word for a screen reader, and as a tooltip, which a phone does not
-show. So a word with nothing after it stays on screen beside its icon: "Failed",
-"Notified" without a category, "rule" without an ID and "model" without a
-reason. The category, a rule's label or ID, a reason and an address stay text.
-"Left" is `bell-off` and "Ignored" `eye-off` there, "rule" is `funnel` and
-"model" `sparkles`.
+On the mail page the line says the result and who decided it: "Notified by rule
+"Payment failed" · billing" with the rule's label or its ID in words ("by a
+rule" when the ID was not kept) and the category, "Left by the classifier ·
+policy exclusion", "Handled by kogane", or the job's code in words. The owner
+asked on 2026-12-11 at 16:05 UTC for no policy IDs and the details behind a tap;
+a rule's readable label (owner, 2026-12-11 16:15 UTC) takes the place of its ID
+when it has one. Its one icon is the result's, as on a row ("Left" is
+`bell-off`, "Ignored" `eye-off`). The owner had asked for icons in place of some
+of the words (2026-12-11 09:54 UTC: "use icons and so on properly and make the
+design easy to read: icons in place of some of the words, not a screen built of
+icons"); since [ADR 0030](adr/0030-redesign-the-web-client.md) who decided is in
+words again, as the line is a sentence. An icon that stands for a word (`Glyph`
+in `web/mail-parts.tsx`) keeps it for a screen reader, and as a tooltip, which a
+phone does not show.
 
 It is read with the row from the [routing dispatch](routing-dispatch.md)'s own
 records (`listLiveMail`): the mail's row in `routing_dispatch_jobs`, the
@@ -847,15 +844,19 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   phone's screen, under the thumb, where the app's places are otherwise, and
   over the mail on a wide window.
 - **Done goes on** to the next mail or SMS of the list still marked new or kept,
-  or, after the last one, to the nearest before it; with none, or for a mail
-  opened by its address alone, the page stays. "Done" with an Undo shows for 6 s
-  over the foot of the screen; Undo writes the state and the note it had again
-  and returns to the mail. A second tap within 0.8 s of the next mail's opening
-  does nothing: it was meant for the mail before.
+  or, after the last one, to the nearest before it. With none, or on a phone for
+  a mail opened by its address alone, which has no list, the page stays; it also
+  stays where the owner went while the change was being written. "Done" with an
+  Undo shows for 6 s over the foot of the screen. Undo writes the state and the
+  note it had again, and returns to the mail from the one that Done opened; from
+  anywhere else, the list too, the owner stays there. A second tap within 0.8 s
+  of the next mail coming on screen does nothing: it was meant for the mail
+  before.
 - **Arrows** at the top right go to the mail before and after it in the list it
   was opened from, as that list was on screen (`web/reading-order.ts`; To do's
   sections one after the other). They and Done replace the page's address, so
-  Back is the list, however many mails were read.
+  Back is the list, however many mails were read. Beside the list of sent mail
+  there are none.
 - **More** holds what is needed seldom: Sender and handling (the
   [details](#details)), All mail from the sender (the list with that From
   filter), Show as plain text or as the sender wrote it, and Copy mail ID; an
@@ -877,9 +878,9 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   sign-in; a warning word near it; characters that change the text's direction).
   The warning words are fumi's own word list, as
   [sign-in links](sign-in-links.md) names them. Once expired, for 12 hours: a
-  amber frame and "Expired" (or a plain frame and "Likely expired (no expiry
-  stated)"), each host struck through, no Open or Copy. URLs are opened only
-  when they start with `https://`.
+  frame in the colour of a problem and "Expired" (or a plain frame and "Likely
+  expired (no expiry stated)"), each host struck through, no Open or Copy. URLs
+  are opened only when they start with `https://`.
 - **Reservations** (`web/reservations.tsx`), below the sign-in links: the
   flights and events the mail states about itself, with their times and a copy
   button for each booking reference, only for a live mail whose sender is
@@ -1602,13 +1603,17 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
 Header values are claims by the sender: a link never grants access or proves who
 wrote a mail. `mail_reply_links` has no principal: a reader shows linked mail
 only under `mail:read`, and fumi-sent mail only of the reader's own
-`principal_id` and sent states. The mail page and the page of a send show "This
-conversation" under a send when anything else is linked; the page of a mail that
-answers another (its In-Reply-To names one, `answers`) has "Earlier messages"
-above its text, the last two until "Show n earlier" is tapped, in a place kept
-while they are read, and "Later messages" under it
-(`src/mail-conversation.ts`, `web/conversation.tsx`, server function
-`getConversation`). Members, oldest first, the open one marked:
+`principal_id` and sent states. When anything else is linked, the pages of a
+mail and of a send show the conversation:
+
+- a mail that answers another (it has an In-Reply-To, `answers`) has "Earlier
+  messages" above its text, the last two until "Show n earlier" is tapped, with
+  the place of one kept while they are read, and "Later messages" under it;
+- any other mail, and a send, has "This conversation" under it, all of it with
+  the open one marked.
+
+It is read by `src/mail-conversation.ts` for `web/conversation.tsx` (server
+function `getConversation`). Members, oldest first:
 
 - From the anchor's own Message-ID and the IDs it names (In-Reply-To, then the
   References root and newest, as the links keep them), each round looks up by
@@ -1736,14 +1741,14 @@ such as the owner's push-only rule for verification codes and sign-in links
   so a notification cannot copy by itself (owner's ask, 2026-12-18 14:44 UTC). A
   code's notification has a "Copy code" button; it and a tap both open
   `/m/mail_<id>?copy=code`. That page copies the code once as it opens, unless
-  it has expired, and says "Copied 482913" beside it as a click does. Chrome
-  writes the clipboard without a click but only for a focused page, so when the
-  page is not focused yet it copies on the window's first `focus`. After the
-  attempt (copied, or "Not copied" when the browser refused) it replaces its
-  address with the one without `copy` (the mail is not read again), so a reload
-  or a step back copies nothing. When no attempt ran (the code expired, or the
-  window never got focus) the address keeps `copy=code`, and a reload copies a
-  code that is still valid.
+  it has expired, and its Copy button says "Copied" for a moment as after a
+  click. Chrome writes the clipboard without a click but only for a focused
+  page, so when the page is not focused yet it copies on the window's first
+  `focus`. After the attempt (copied, or "Not copied" when the browser refused)
+  it replaces its address with the one without `copy` (the mail is not read
+  again), so a reload or a step back copies nothing. When no attempt ran (the
+  code expired, or the window never got focus) the address keeps `copy=code`,
+  and a reload copies a code that is still valid.
 - **Same sender.** The `tag` makes a newer code or link from the same
   authenticated sender replace the older notification and alert again
   (`renotify`), so spent codes do not stack up

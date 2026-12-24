@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 /** How long what was done, and the offer to take it back, stay on screen. */
 const NOTICE_MS = 6000;
@@ -19,7 +19,11 @@ export interface Said {
 let said: Said | null = null;
 const listeners = new Set<() => void>();
 
+let timer: ReturnType<typeof setTimeout> | undefined;
 export function say(next: Said | null) {
+  clearTimeout(timer);
+  // Counted here, so that it also ends on a screen that does not show it.
+  if (next) timer = setTimeout(() => say(null), NOTICE_MS);
   said = next;
   for (const listener of listeners) listener();
 }
@@ -38,17 +42,12 @@ export function Notice() {
     () => said,
     () => null,
   );
-  useEffect(() => {
-    if (shown === null) return undefined;
-    const timer = setTimeout(() => say(null), NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [shown]);
   return (
     // Always there, so that a screen reader hears what is put in it.
     <output
       className={
         shown
-          ? "fixed inset-x-4 bottom-20 z-20 mx-auto flex min-h-12 max-w-md items-center gap-3 rounded-xl bg-text pr-1 pl-4 text-sm text-on md:bottom-6 lg:inset-x-auto lg:left-55 lg:w-84 xl:w-100 print:hidden"
+          ? "fixed inset-x-4 bottom-20 z-20 mx-auto flex min-h-12 max-w-md items-center gap-3 rounded-xl bg-text pr-1 pl-4 text-sm text-on lg:inset-x-auto lg:bottom-6 lg:left-55 lg:w-84 xl:w-100 print:hidden"
           : undefined
       }
     >
