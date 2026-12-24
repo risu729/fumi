@@ -1,8 +1,7 @@
 # ADR 0008: fumi's own web client for the owner, and Gmail as a backup only
 
 Status: accepted by the owner on 2026-11-29 at 15:49 UTC
-("クライアント自作にするが、一旦 ロードマップ更新だけで実装は進めなくていい",
-"build our own client, but for now only update the roadmap; do not start the
+("build our own client, but for now only update the roadmap; do not start the
 implementation"), choosing the recommended option of a subagent-reviewed
 proposal. Not implemented. Amends the target state of
 [ADR 0005](0005-capture-mail-delivered-directly-to-gmail.md): Gmail forwarding

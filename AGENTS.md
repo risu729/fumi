@@ -9,7 +9,9 @@ document never overrides a rule here.
 
 - Use English in repository prose, code, commits, issues and pull requests,
   including ADRs, plans and research notes. Agents talk with the owner in
-  Japanese outside the repository (chat and threads).
+  Japanese outside the repository (chat and threads); quote the owner in an
+  English translation alone. Text in another language stays only where it is
+  data, such as words a pattern matches, fixtures and names found in mail.
 - Show the concrete thing (a data shape, a real example value, a file or code)
   instead of coining a new term for it.
 - Write every PR, issue, commit, workflow run and URL as a clickable Markdown

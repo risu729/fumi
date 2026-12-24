@@ -1,6 +1,6 @@
 # ADR 0007: Notify live mail whose MIME processing failed
 
-Status: accepted by the owner on 2026-11-29 at 13:52 UTC ("進めて", "go ahead"),
+Status: accepted by the owner on 2026-11-29 at 13:52 UTC ("go ahead"),
 after the owner shaped it on 2026-11-28 and 2026-11-29. Implemented. See
 [failed MIME processing](../routing-dispatch.md#failed-mime-processing) for the
 behavior.
@@ -21,8 +21,7 @@ Date: 2026-11-29
   raised ([#232](https://github.com/risu729/fumi/pull/232)).
 - The owner asked that notifications arrive even when extraction fails
   (2026-11-28 13:23 UTC:
-  "抽出とか失敗などしても通知は届くようにちゃんとしてよ？", "make sure
-  notifications arrive even when extraction fails").
+  "make sure notifications arrive even when extraction fails").
 - Recipient lists held complete mail forever as `invalid_source`: more than 32
   `To` addresses, an address over 4 KiB, or a group such as
   `To: undisclosed-recipients:;`, which the extraction stores without an
@@ -30,8 +29,7 @@ Date: 2026-11-29
 
 ## Decision
 
-- **Notify only the outcome** (owner, 2026-11-28 16:55 UTC: "通知は、成功 or
-  失敗、 でいいんじゃないの？途中で送るんじゃなくて", "notify success or
+- **Notify only the outcome** (owner, 2026-11-28 16:55 UTC: "notify success or
   failure, not midway"). A source notifies once its MIME processing has an
   outcome:
   - success: a complete current extraction, routed as before;
@@ -40,10 +38,9 @@ Date: 2026-11-29
     with no extraction row, and a lost Workflow that the processing repair has
     ended `failed`. A job still `pending` or `running` is not an outcome and
     never notifies early.
-- **A failure is always notified** (owner, 2026-11-29 06:01 UTC:
-  "失敗は常に送る、 でいいんじゃない？", "always send failures"). No CEL rule,
-  exclusive owner, classifier or notification gate runs for it. Its
-  classification is fixed:
+- **A failure is always notified** (owner, 2026-11-29 06:01 UTC: "always send
+  failures"). No CEL rule, exclusive owner, classifier or notification gate runs
+  for it. Its classification is fixed:
   `{outcome: "review", category: null, urgent: false, evidenceCode: "extraction_failed"}`.
   The webhook body keeps its shape (`kind`, `messageId`, `source`,
   `classification`, `input: {}`), so the relay is unchanged.

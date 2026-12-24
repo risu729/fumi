@@ -1,9 +1,10 @@
-// The mail's frame in the app's dark colours (owner, 2026-12-11 15:10 UTC: "背景の色をテーマに
-// 揃えたい"). Mail is written for a white page, so the page's script, which may change the
-// frame's document (`allow-same-origin`; the frame itself runs none), recolours it as
-// mail apps do in dark mode: light grounds become dark, keeping their hue, and text that
-// would then be hard to read becomes light. Images, and whatever is drawn on a picture,
-// stay as written. docs/web-client.md "Mail HTML" has the rules.
+// The mail's frame in the app's dark colours (owner, 2026-12-11 15:10 UTC: "I want the
+// background colour to follow the theme"). Mail is written for a white page, so the
+// page's script, which may change the frame's document (`allow-same-origin`; the frame
+// itself runs none), recolours it as mail apps do in dark mode: light grounds become dark,
+// keeping their hue, and text that would then be hard to read becomes light. Images, and
+// whatever is drawn on a picture, stay as written. docs/web-client.md "Mail HTML" has the
+// rules.
 
 type Rgba = [red: number, green: number, blue: number, alpha: number];
 

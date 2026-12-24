@@ -120,8 +120,8 @@ live mails received since `bimi_settings.started_at` (the time the migration
 ran), between two days and 10 minutes ago (fresher mail is its Workflow step's),
 that have no record, or a `check_failed` one older than 10 minutes with fewer
 than 5 attempts; then up to 20 live mails received before `started_at`, newest
-first, recorded with `after_receipt` 1 (owner, 2026-12-12 04:42 UTC: "live
-mailはやっていいよ"). It starts no further mail after 90 seconds. Once none of
+first, recorded with `after_receipt` 1 (owner, 2026-12-12 04:42 UTC: "you can do
+it for live mail"). It starts no further mail after 90 seconds. Once none of
 those is left unchecked (a mail out of attempts counts as done), `backfilled_at`
 is set and the pass stops looking for them. The log has `mail_bimi` with
 `checked`, `failed` and `backfilled`.

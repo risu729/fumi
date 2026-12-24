@@ -2,29 +2,30 @@
 
 Status: accepted by the owner on 2026-12-24. At 11:08 UTC, on the filter sheet,
 the owner asked for a redesign of every screen with Claude Design, a fundamental
-improvement of its use, and features added or removed where needed
-("これはひどい。Claude design使って全画面デザインし直して"). At 11:37 UTC the
-owner approved the first round ("いいね") with changes, at 11:49 UTC chose the
-features, and at 12:00 UTC asked for the laptop screens to be done together with
-the phone's ("PC画面も一緒にちゃんと揃えてね"). The details the owner did not
-name are an agent's, shown on the design canvas before the answers. Built in
-parts ([roadmap](../roadmap.md#phase-4-owner-web-client)). Changes the layout
-and colours that [web client](../web-client.md) recorded for designs D and E of
-2026-12-11, not [ADR 0013](0013-web-client-server-rendering-and-libraries.md).
+improvement of its use, and features added or removed where needed ("this is
+awful. Use Claude Design and redesign every screen"). At 11:37 UTC the owner
+approved the first round ("nice") with changes, at 11:49 UTC chose the features,
+and at 12:00 UTC asked for the laptop screens to be done together with the
+phone's ("bring the PC screens into line together with these"). The details the
+owner did not name are an agent's, shown on the design canvas before the
+answers. Built in parts ([roadmap](../roadmap.md#phase-4-owner-web-client)).
+Changes the layout and colours that [web client](../web-client.md) recorded for
+designs D and E of 2026-12-11, not
+[ADR 0013](0013-web-client-server-rendering-and-libraries.md).
 
 Date: 2026-12-24
 
 ## Context
 
 - fumi is used through MCP first. The web client is an aid for the times the
-  owner has to look by hand (owner, 11:49 UTC:
-  "このメールクライアントはMCPが第一で、私が手動で見る必要がある時のための補助です").
+  owner has to look by hand (owner, 11:49 UTC: "this mail client is MCP first;
+  it is an aid for when I need to look by hand").
 - The screens had grown one request at a time. The filter sheet showed 20
   choices at once, 17 of them ticked for a list narrowed by one. The home screen
   was every mail, while the reason to open fumi is a code, a link or what is
   still owed ([ADR 0017](0017-track-what-is-still-owed-on-each-mail.md)).
 - A row took 84 px, so a phone showed about eight mails. The owner found too few
-  ("メール一覧で見れる量が減ってるのも微妙", 11:37 UTC).
+  ("seeing less mail in the list is not great either", 11:37 UTC).
 - On a laptop the screens were a phone's column in the middle of the window.
 
 ## Decision
@@ -50,8 +51,8 @@ Date: 2026-12-24
 - **Sender logos** stay as [ADR 0018](0018-show-bimi-logos-verified-by-fumi.md)
   has them: with or without a certificate, and nothing for a sender that
   publishes none, no initials either. The owner asked at 11:37 UTC for no
-  stand-in and at 11:49 UTC for the logos without a certificate too
-  ("確かに公式かどうかわかんないけど見つけやすくはなるから").
+  stand-in and at 11:49 UTC for the logos without a certificate too ("true, it
+  does not tell whether it is official, but it makes mail easier to find").
 - **Filters**: one chip for each field, which opens a list of single choices and
   applies the choice at once. The filter sheet goes.
 - **Files** open from the list's paperclip in a viewer that moves between a

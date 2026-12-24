@@ -112,9 +112,9 @@ The places are To do (`/`), All mail (`/mail`), Sent (`/sent`) and Settings
 icon at the top of a place instead, and down the left side from 768 px.
 
 From 1,024 px (Tailwind's `lg`) a list and what it opens stand side by side, as
-the owner asked for the laptop with the phone (2026-12-24 12:00 UTC:
-"PC画面も一緒にちゃんと揃えてね"): the places (208 px), the list (360 px, 424 px
-from 1,280 px) and the mail, SMS or send, each scrolling by itself
+the owner asked for the laptop with the phone (2026-12-24 12:00 UTC: "bring the
+PC screens into line together with these"): the places (208 px), the list (360
+px, 424 px from 1,280 px) and the mail, SMS or send, each scrolling by itself
 (`web/routes/_panes.tsx`). Nothing opened yet, the third says "Choose a mail to
 read it here."
 
@@ -190,11 +190,11 @@ rows, each with its own dispatch outcome. Imported mail is reached by
 
 ### One screen
 
-The list and the search are one screen, as the owner asked on 2026-12-18
-at 15:24 UTC ("検索画面が二種類？あってぐちゃぐちゃなのも直した？"), with the
-design of `fumi-design/web-client/unified-search-proposal.md` (v2, reviewed).
-Before, the search was `/search` with a back arrow, its own filters (Status,
-Outcome, Spam) and "More results" links, and the list had its own
+The list and the search are one screen, as the owner asked on 2026-12-18 at
+15:24 UTC ("did you also fix the mess of having two kinds of search screen?"),
+with the design of `fumi-design/web-client/unified-search-proposal.md` (v2,
+reviewed). Before, the search was `/search` with a back arrow, its own filters
+(Status, Outcome, Spam) and "More results" links, and the list had its own
 (`?show=not-notified`, `?show=todo`); a filter picked on the list moved to the
 search without a word.
 
@@ -323,7 +323,7 @@ A row, as the server function returns it:
   same, except at the very top of the list, where it comes into view. A read
   that fails turns its end into "Older mail could not be loaded. Try again". The
   owner asked for scrolling both ways on 2026-12-11 at 15:07 UTC
-  ("一覧は上下無限スクロールにして").
+  ("make the list scroll infinitely both up and down").
 - **Coming back.** The rows the list has read and its place stay in the
   browser's memory while the app is open, one list (its query, the type and its
   starting position) at a time. A return to it, by the mail page's back arrow,
@@ -369,9 +369,9 @@ A row, as the server function returns it:
   minute ago, else a minute after it, and a minute while reads fail. A new
   mail's preview, code and outcome follow it by about 20 s (median 21 s,
   measured on live mail), and the owner chose the faster turn on 2026-12-11 at
-  16:38 UTC ("Dは実装していいよ", proposal D of the pipeline latency thread). It
-  is decided by the newest row's time, not by empty fields, which are empty for
-  other reasons too. That page is the truth for the rows it spans: new mail
+  16:38 UTC ("you can implement D", proposal D of the pipeline latency thread).
+  It is decided by the newest row's time, not by empty fields, which are empty
+  for other reasons too. That page is the truth for the rows it spans: new mail
   comes on top, mail that left the list (deleted, or notified in "Not notified")
   leaves, and rows below it stay. When that read fails (offline, or the sign-in
   ended), the rows stay as they are, a line above them says "Could not update.
@@ -403,7 +403,7 @@ words, with the reason, are its tooltip and part of the link's name for a screen
 reader ("Notified · security"). Left and ignored mail have the same icon and
 "Not notified" there: the [mail page](#mail-page) says which it was, who decided
 and why, in the line below. The owner first asked for the outcome on seeing the
-list without it (2026-12-11 08:49 UTC: "え、 どう対応されたかわかんないじゃん");
+list without it (2026-12-11 08:49 UTC: "wait, I can't tell how it was handled");
 the reasons in words left the row for its density
 ([ADR 0030](adr/0030-redesign-the-web-client.md)).
 
@@ -426,9 +426,8 @@ IDs and the details behind a tap; a rule's readable label (owner, 2026-12-11
 
 Some words of that line are icons (`Glyph` in `web/mail-parts.tsx`). The owner
 asked for that on seeing the line in words (2026-12-11 09:54 UTC:
-"アイコンとかちゃんと使って、見やすい
-デザインにして。アイコンが中心ではなく、文字の代わりに一部アイコンを使うような",
-icons in place of some of the words, not a screen built of icons). Each icon
+"use icons and so on properly and make the design easy to read: icons in place
+of some of the words, not a screen built of icons"). Each icon
 keeps its word for a screen reader, and as a tooltip, which a phone does not
 show. So a word with nothing after it stays on screen beside its icon: "Failed",
 "Notified" without a category, "rule" without an ID and "model" without a
@@ -444,8 +443,9 @@ turns them into `outcome`, which the MCP `read_email`, `batch_read_email` and
 `read_email_thread` tools also return as `routing_outcome` in full and metadata.
 The owner asked, on seeing how the mail page shows how fumi handled a mail and
 its DKIM results, for the MCP read to show them too (2026-12-11 15:33 UTC:
-"mcpでも関連メールとして？返信とかレスポンスに出るようにしてね。dikmとかも");
-the read carries the list's summary, not the `mail:routing` details:
+"make replies and so on show in the MCP response too, as related mail? DKIM and
+the like too"); the read carries the list's summary, not the `mail:routing`
+details:
 
 | What is recorded | `result` | Shown as |
 | --- | --- | --- |
@@ -541,11 +541,11 @@ swipes a row left to Done (or back to To do) and right to Keep, with an Undo for
 The filters are chips under the search box and a sheet with all of them, the
 same whatever the [one screen](#one-screen) shows (`web/filters.tsx`), as the
 owner asked on 2026-12-11 at 16:25 UTC
-("フィルターと検索って被るから検索画面でもフィルター選べるように") and approved
-in design E at 17:34 UTC ("他はこれでいいよ"). A filter is one of the search's
-own operators, so a filter and a typed operator are the same thing, the address
-says what is shown, and the MCP tools take the same query
-(`web/search-query.ts`):
+("filters and search overlap, so make the filters selectable on the search
+screen too") and approved in design E at 17:34 UTC ("the rest is fine like
+this"). A filter is one of the search's own operators, so a filter and a typed
+operator are the same thing, the address says what is shown, and the MCP tools
+take the same query (`web/search-query.ts`):
 
 | Chip    | Sheet                                                                                                     | Operator                                  |
 | ------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
@@ -598,17 +598,16 @@ says what is shown, and the MCP tools take the same query
   until days can start in the owner's time zone: in Tokyo the UTC day starts at
   09:00.
 - **Suggestions.** From and To suggest addresses while they are typed in, as the
-  owner asked on 2026-12-11 at 16:25 UTC ("from,
-  toとかは入力中に候補ちゃんと出すこと"): six at most under the field, an
-  address, its domain or a word of its name that starts with what is typed
-  first, then one that holds it, each in order of its count of mails; with
-  nothing typed, none, as a list over the next fields would take a tap meant for
-  them. A row shows the name and the address, and a tap, or the arrow keys and
-  Enter, puts the address in the field. Escape shuts the list and leaves the
-  sheet open, and keys that pick a word of an input method (Japanese) are left
-  to it. The field is a combobox (`web/suggest-input.tsx`,
-  `web/suggestions.ts`), not a `<datalist>`, which shows neither the names nor
-  this order on every browser.
+  owner asked on 2026-12-11 at 16:25 UTC ("from, to and the like must show
+  suggestions while typing"): six at most under the field, an address, its
+  domain or a word of its name that starts with what is typed first, then one
+  that holds it, each in order of its count of mails; with nothing typed, none,
+  as a list over the next fields would take a tap meant for them. A row shows
+  the name and the address, and a tap, or the arrow keys and Enter, puts the
+  address in the field. Escape shuts the list and leaves the sheet open, and
+  keys that pick a word of an input method (Japanese) are left to it. The field
+  is a combobox (`web/suggest-input.tsx`, `web/suggestions.ts`), not a
+  `<datalist>`, which shows neither the names nor this order on every browser.
 - **Where suggestions come from.** `mail_correspondents` (migration 0039,
   `src/mail-correspondents.ts`) holds one row per address a mail names in its
   From or To header (the first 20 To addresses), lower-cased, with the display
@@ -644,11 +643,11 @@ says what is shown, and the MCP tools take the same query
 ## SMS
 
 The owner asked on 2026-12-11 at 16:25 UTC to narrow the list to SMS
-("smsに絞るとかできるように"), and approved design E with its type filter (Mail
-and SMS, Mail, SMS) at 17:34 UTC. So the list holds the SMS from the owner's
-phone ([SMS](sms.md)) among the mail, newest first, for a sign-in with
-`sms:read` beside `mail:read`; a sign-in without it sees mail alone, and
-`/sms/<id>` says "This sign-in may not read SMS."
+("make it possible to narrow to SMS, for example"), and approved design E with
+its type filter (Mail and SMS, Mail, SMS) at 17:34 UTC. So the list holds the
+SMS from the owner's phone ([SMS](sms.md)) among the mail, newest first, for a
+sign-in with `sms:read` beside `mail:read`; a sign-in without it sees mail
+alone, and `/sms/<id>` says "This sign-in may not read SMS."
 
 - **Rows.** `listSmsRows` in `src/sms-read.ts` reads them as `listLiveMail`
   reads mail, with the routing dispatch's record of each (an SMS is routed as
@@ -845,8 +844,8 @@ mail has no code or outcome.
   "Copied mail ID" shows for a moment (not the ID again, which would make the
   line wider than a phone), so the owner can name the mail to Claude or a bot
   (owner, 2026-12-11 16:06 UTC:
-  "claudeとかbotに伝えたり報告するために、メールのIDを表示して、コピー
-  ボタンとともに").
+  "show the mail's ID, with a copy button, so that I can tell Claude or a bot
+  about it or report it").
 - **Text.** Mail without an HTML part, and any mail after "Text only" (a button
   with a page icon, shown for mail with an HTML part), shows its text: the
   extraction's text part, or, for mail with only an HTML part, that part read as
@@ -854,7 +853,7 @@ mail has no code or outcome.
   as text; the mail is written in HTML." The text is the sender's and is written
   as text, never as markup. Its web addresses are links that open in a new tab
   (`target="_blank"`, `rel="noopener noreferrer"`), as the frame's are (owner,
-  2026-12-12 10:22 UTC: "Text onlyでリンクがリンクになるようにして"): `http` and
+  2026-12-12 10:22 UTC: "make the links in Text only into links"): `http` and
   `https` only, none to fumi's own host (a link followed from fumi's page counts
   as same-origin there, as for the frame), an address ending at a character a
   URL does not hold (a space, a double quote, `<`, a Japanese word, so a host
@@ -888,11 +887,11 @@ mail has no code or outcome.
   wider window (the S/MIME signature part fumi checked is not one,
   [S/MIME signatures](smime.md#showing-it)), so the mail shows what it carries
   when it is opened (owner, 2026-12-11 15:07 and 15:17 UTC:
-  "添付ファイルはプレビュー出して", "メール本文開いたときに見えるように…
-  押したら拡大されてほしい"). The images the frame shows from the mail's own
-  parts are not listed again (owner, 2026-12-11 17:05 UTC:
-  "本文から参照されてる画像は添付として 表示しなくていいよ"): for a mail with a
-  part the frame can show by `cid:`, the page's loader cleans the HTML as the
+  "show previews of attachments", "make them visible when the mail body is
+  opened... I want them to enlarge when tapped"). The images the frame shows
+  from the mail's own parts are not listed again (owner, 2026-12-11 17:05 UTC:
+  "images the body refers to need not be shown as attachments"): for a mail with
+  a part the frame can show by `cid:`, the page's loader cleans the HTML as the
   frame's route does and leaves out each part the cleaned document loads from
   `/api/web/mail/<id>/inline/<index>` (`partsShownInFrame` in
   `src/mail-html.ts`). A link to a part, an image in a comment or in a dropped
@@ -961,9 +960,10 @@ mail has no code or outcome.
   CSS px (the back arrow, "Text only", the code's and the ID's copy buttons, the
   download buttons, a sign-in link's Open and Copy), and the screens test checks
   it at phone and laptop size. The owner found the download control too small
-  and many hit targets wrong (2026-12-11 15:07 UTC: "DLボタン小さすぎるので
-  なんとかして。他も当たり判定おかしい部分が多い"): the attachment rows were 28
-  px tall, "Text only" 36 px and the back arrow and copy button 40 px.
+  and many hit targets wrong (2026-12-11 15:07 UTC: "the download button is too
+  small, do something about it. Many other hit targets are off too"): the
+  attachment rows were 28 px tall, "Text only" 36 px and the back arrow and copy
+  button 40 px.
 - **Downloads.** The route answers `GET` and `HEAD` (405 otherwise) only to a
   navigation from fumi's own pages: `Sec-Fetch-Site: same-origin`,
   `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest` `document` (a followed link)
@@ -1008,19 +1008,19 @@ that opens the details in place below it, and a second tap folds them. The owner
 first asked for such details behind a tap rather than on the page, a tap on the
 sender showing the signatures, the envelope sender and the real sending server,
 and for no policy IDs (2026-12-11 16:05 UTC:
-"policyはIDじゃなくていい。あとこういう詳細情報はアイコンを押せば出るようにしたらいい",
-"送信元とか押したら署名とかが表示されるように、あとenvelope
-fromとか実際の送信元とか"), then for all of the mail's metadata, the outcome
-line and the owners' results too, folded and opened by a tap, free to move
-(2026-12-11 17:13 UTC:
-"DKIMとか詳細情報上に出てるの邪魔だから、ownerとか含めメタデータ、送信元とかpolicy
-exclusionとかそこら、押したら展開される、みたいな感じにして。位置動かしていいし"),
-and then for the basic header fields and the outcome line at the list's level of
-detail back on the page, unfolded (2026-12-12 03:15 UTC: "from, to, cc,
-bccなど基礎的な情報と一覧に
-出てるくらいの粒度のpolicyとかは展開しなくても見えるようにして"). The details
-(`MailInfo` in `web/mail-details.tsx`, a region "About this mail") list "How
-fumi handled it" and "How it arrived", read only when first opened, by the
+"the policy need not be an ID. Also, details like these could show when an icon
+is tapped", "tapping the sender should show the signatures and so on, and also
+the envelope from and the actual sending source"), then for all of
+the mail's metadata, the outcome line and the owners' results too, folded and
+opened by a tap, free to move (2026-12-11 17:13 UTC:
+"the details such as DKIM shown at the top are in the way, so make the metadata,
+owners included, the sender, the policy exclusion and so on expand when tapped.
+You may move them"), and then for the basic header fields and the outcome line
+at the list's level of detail back on the page, unfolded (2026-12-12 03:15 UTC:
+"make the basic information such as from, to, cc and bcc, and the policy and so
+on at about the level of detail the list shows, visible without expanding"). The
+details (`MailInfo` in `web/mail-details.tsx`, a region "About this mail") list
+"How fumi handled it" and "How it arrived", read only when first opened, by the
 server function `getMailDetails` (`mailDetails` in `src/web-mail.ts`), not with
 the page: the page itself reads no routing evidence and no original. The answer
 is `{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
@@ -1100,14 +1100,14 @@ logs only the error's name.
 The sender details show the DKIM, SPF, DMARC and ARC results that Cloudflare's
 MX recorded when it received a live mail, with the server it received the mail
 from. The owner asked for the DKIM results with the rest (2026-12-11 15:03 UTC:
-"dkimとかの結果もね"), and chose Cloudflare's verdict over a check of fumi's own
-when offered both (15:19 UTC: "cloudflare信じたらいいんじゃないの"), and asked
-for the same in the MCP read results (15:33 UTC). No field is stored:
-`readMailAuth` (`src/mail-auth.ts`) reads the first 64 KiB of the original when
-the sender details or `read_email` (`full` and `metadata`, as `authentication`,
-beside the receipt's `envelope_from`) are read. Since 2026-12-12 the same field,
-read the same way, also gives owners' `authenticatedDomain` and the list's
-sign-in links
+"the results of DKIM and the like too"), and chose Cloudflare's verdict over a
+check of fumi's own when offered both (15:19 UTC: "can't we just trust
+Cloudflare?"), and asked for the same in the MCP read results (15:33 UTC). No
+field is stored: `readMailAuth` (`src/mail-auth.ts`) reads the first 64 KiB of
+the original when the sender details or `read_email` (`full` and `metadata`, as
+`authentication`, beside the receipt's `envelope_from`) are read. Since
+2026-12-12 the same field, read the same way, also gives owners'
+`authenticatedDomain` and the list's sign-in links
 ([sender authentication](dkim.md),
 [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) amendment of
 2026-12-12), in place of fumi's own DKIM check; routing rules do not read it
@@ -1221,24 +1221,22 @@ part of the page's own HTML.
   because the page's policy refuses inline `style` attributes in its HTML. The
   frame is inset by 20 px on every side, as the text is, so the mail is no wider
   than the text and its lines start under the subject (owner, 2026-12-12 03:29
-  UTC: "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して", HTML
-  spans the full width; limit it as the text is). The mail never scrolls
-  sideways in its frame (owner, 2026-12-12 04:43 UTC: "html, width
-  100%というか、 横スクロールしなくてもいいようにして", fit the width so that no
-  sideways scrolling is needed; `web/mail-fit.ts`). Before each of the first fit
-  and the one at the load event, an element it keeps on one line
-  (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap, and
-  text with a run of 30 or more characters without a space in an element wider
-  than 320 px (a 440-character token widened one mail to 4,100 px) gets
-  `overflow-wrap: anywhere`, which breaks a word only where it would not fit a
-  line; both are set inline with `!important`, where the mail's style sheet
-  cannot undo them. A mail still wider than the frame, such as a 600 px
-  newsletter table on a phone, is scaled down to the frame's width with CSS
-  `zoom` on its root, as mail apps do. Mail that names a fixed width for its
-  layout is laid out at that width and scaled down, as Gmail shows it, rather
-  than squeezed into a phone's width (owner, 2026-12-12 09:57 UTC:
-  "Gmailみたいに直して", make it look like Gmail, with screenshots of a 600 px
-  mail that fumi had squeezed to the phone's width): the widest `width` up to
+  UTC: "HTML spans the full width; limit it properly, as the text is"). The mail
+  never scrolls sideways in its frame (owner, 2026-12-12 04:43 UTC: "for HTML,
+  rather than width 100%, make it so that no sideways scrolling is needed";
+  `web/mail-fit.ts`). Before each of the first fit and the one at the load
+  event, an element it keeps on one line (`white-space: pre` or `nowrap`) that
+  is wider than the frame is let wrap, and text with a run of 30 or more
+  characters without a space in an element wider than 320 px (a 440-character
+  token widened one mail to 4,100 px) gets `overflow-wrap: anywhere`, which
+  breaks a word only where it would not fit a line; both are set inline with
+  `!important`, where the mail's style sheet cannot undo them. A mail still
+  wider than the frame, such as a 600 px newsletter table on a phone, is scaled
+  down to the frame's width with CSS `zoom` on its root, as mail apps do. Mail
+  that names a fixed width for its layout is laid out at that width and scaled
+  down, as Gmail shows it, rather than squeezed into a phone's width (owner,
+  2026-12-12 09:57 UTC: "fix it to look like Gmail", with screenshots of a 600
+  px mail that fumi had squeezed to the phone's width): the widest `width` up to
   800 px that a shown table, cell, `div` or `center` names in its attribute or
   in px in its own `style` sets the root's `min-width` when the frame is
   narrower. Mail written to reflow is left as it is: one with a media query on
@@ -1260,12 +1258,12 @@ part of the page's own HTML.
   itself), is cut off at the frame's edge, and when nothing else would stick out
   the mail is not scaled. In the dark colour scheme the page's script recolours
   the frame's document as mail apps do (owner, 2026-12-11 15:10 UTC:
-  "htmlを先でいいか、でも背景の色をテーマに揃えたい", HTML first, but the
-  background should follow the theme; `web/mail-dark.ts`). It reads each
-  element's colours as the browser computed them for the mail as written, all
-  before writing any, then sets with `!important`: each background lighter than
-  a relative luminance of 0.4 made dark, keeping its hue and transparency (white
-  becomes `rgb(18 18 18)`, a yellow highlight a dark olive); each text colour
+  "HTML first is fine, but I want the background colour to follow the theme";
+  `web/mail-dark.ts`). It reads each element's colours as the browser computed
+  them for the mail as written, all before writing any, then sets with
+  `!important`: each background lighter than a relative luminance of
+  0.4 made dark, keeping its hue and transparency (white becomes
+  `rgb(18 18 18)`, a yellow highlight a dark olive); each text colour
   whose contrast with the background it ends up on is under 4.5:1 made light,
   keeping its hue, when that reads better; light borders made dark and dark
   borders under a contrast of 1.5:1 with their background made light. Dark
@@ -1330,13 +1328,14 @@ part of the page's own HTML.
 
 - **Strictness.** The owner asked on 2026-12-11 at 11:30 UTC to loosen the first
   version within what is safe, since many mails would break
-  ("厳しすぎるから安全な範囲で緩めて。今のままだと壊れるメールが多そう"):
-  unknown elements are unwrapped instead of removed with their content, more
-  attributes stay, and phone and in-mail links stay. On remote images the owner
-  chose at 11:44 UTC to show them automatically through fumi, as Gmail does, and
-  to block the ones that are plainly for tracking, such as 1 px images
-  ("1pxとかそういう明らかに追跡目的のはブロックしましょう。他はこれで"),
-  recorded in [ADR 0016](adr/0016-remote-mail-images-through-fumi.md).
+  ("it is too strict, so loosen it within what is safe; as it is now, many mails
+  would probably break"): unknown elements are unwrapped instead of removed with
+  their content, more attributes stay, and phone and in-mail links stay. On
+  remote images the owner chose at 11:44 UTC to show them automatically through
+  fumi, as Gmail does, and to block the ones that are plainly for tracking, such
+  as 1 px images ("block the ones plainly for tracking, such as 1 px ones; the
+  rest as proposed"), recorded in
+  [ADR 0016](adr/0016-remote-mail-images-through-fumi.md).
 
 - **Images.** As decided in ADR 0016 (`src/mail-image.ts`). The cleaner points
   an image's `src`, the `background` attribute of `body`, `table`, `tr`, `td`
@@ -1517,10 +1516,9 @@ A mail, as the server function returns it:
 The owner asked on 2026-12-11 at 15:11 UTC to see sent mail in the client and,
 on the mail page, the earlier mail of a thread and its replies. After a
 subagent-reviewed measurement of production mail, the owner decided at 15:27 UTC
-("返信についてはそれで進めていいよ", go ahead with replies as proposed): related
-mail is found by the Message-IDs in the In-Reply-To and References headers,
-fumi-sent mail included, plus the Gmail thread ID of imported mail. Subjects are
-not matched.
+("for replies you can go ahead with that"): related mail is found by the
+Message-IDs in the In-Reply-To and References headers, fumi-sent mail included,
+plus the Gmail thread ID of imported mail. Subjects are not matched.
 
 Why not subjects (production, 2026-12-11): of 362 live mails with In-Reply-To,
 267 (74%) name an earlier mail that fumi has, 194 of them a fumi-sent mail; the
@@ -1748,7 +1746,7 @@ from their packages and fumi serves; Japanese is in the device's own font.
 
 ### Icons
 
-The icon is a mizuhiki cord knot (水引, a trefoil with a gap at each crossing),
+The icon is a mizuhiki cord knot (a trefoil with a gap at each crossing),
 in one colour. The owner chose it on 2026-12-11 at 16:26 UTC from sixteen
 one-colour ideas, after ruling out the kanji 文 as it is (16:10 UTC). One colour
 because Android draws a notification's status bar icon from the alpha alone.

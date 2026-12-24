@@ -1,26 +1,27 @@
 # ADR 0019: Fetch mail images at receipt, clean once per opening, hold spam images
 
 Status: accepted by the owner on 2026-12-12. At 04:31 UTC the owner asked
-whether images that load when a mail is opened lag ("画像は risu
-がメールを開いた時 これって取得ラグない？") and at 04:34 UTC asked to measure it
-and to consider fetching them at receipt ("受信時に先に取るのを検討"). Shown a
-reviewed proposal with measurements, the owner chose at 04:52 UTC to build both
-the per-opening clean (decision 1) and the fetch at receipt (decisions 2-4) ("A
-と B を両方進める"). At 04:51 UTC, on the proposal's note that spam would learn
-the address is live, the owner decided: "this is not good. i'm working on the
-spam bool rn, so based on it, DO NOT open images for them. this applies to the
-viewer as well, i mean even if i open the email, i need to press a button to
-show images when the email is treated as "spam"" (decision 5). Storage keys,
-limits, step placement, the treatment of mail that routing has not decided yet,
-and that a pressed button is not remembered were chosen by agents and are not
-confirmed by the owner. Implemented on 2026-12-12: decision 1 in
-[fumi#428](https://github.com/risu729/fumi/pull/428), decision 5's hold and
-button in [fumi#430](https://github.com/risu729/fumi/pull/430), decisions 2-4 in
-the change that added `src/mail-image-prefetch.ts`, and the predicate's spam
-boolean with [ADR 0021](0021-flag-and-close-spam.md) decision 6 (until then it
-answered true and nothing was fetched at receipt; amendment of 2026-12-12
-below). Amends [ADR 0016](0016-remote-mail-images-through-fumi.md). The spam
-boolean is defined by [ADR 0021](0021-flag-and-close-spam.md) decisions 4 and 6.
+whether images that load when a mail is opened lag ("images are fetched when
+risu opens the mail; doesn't that lag?") and at 04:34 UTC asked to measure it
+and to consider fetching them at receipt ("consider fetching them ahead, at
+receipt"). Shown a reviewed proposal with measurements, the owner chose at 04:52
+UTC to build both the per-opening clean (decision 1) and the fetch at receipt
+(decisions 2-4) ("go ahead with both A and B"). At 04:51 UTC, on the proposal's
+note that spam would learn the address is live, the owner decided: "this is not
+good. i'm working on the spam bool rn, so based on it, DO NOT open images for
+them. this applies to the viewer as well, i mean even if i open the email, i
+need to press a button to show images when the email is treated as "spam""
+(decision 5). Storage keys, limits, step placement, the treatment of mail that
+routing has not decided yet, and that a pressed button is not remembered were
+chosen by agents and are not confirmed by the owner. Implemented on 2026-12-12:
+decision 1 in [fumi#428](https://github.com/risu729/fumi/pull/428), decision 5's
+hold and button in [fumi#430](https://github.com/risu729/fumi/pull/430),
+decisions 2-4 in the change that added `src/mail-image-prefetch.ts`, and the
+predicate's spam boolean with [ADR 0021](0021-flag-and-close-spam.md) decision 6
+(until then it answered true and nothing was fetched at receipt; amendment of
+2026-12-12 below). Amends [ADR 0016](0016-remote-mail-images-through-fumi.md).
+The spam boolean is defined by [ADR 0021](0021-flag-and-close-spam.md) decisions
+4 and 6.
 
 Date: 2026-12-12
 

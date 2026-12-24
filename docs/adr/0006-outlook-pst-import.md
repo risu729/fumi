@@ -1,12 +1,11 @@
 # ADR 0006: Import Outlook PST exports and group them with existing copies
 
 Status: accepted by the owner on 2026-11-28 at 08:59 UTC
-("はい、まとめる理由を足すべきと思う", "yes, I think the reason to group them
-should be added"), answering the proposal to store every PST item as its own
-original and add a grouping rule so that the copies collapse (option 1 below).
-The converter, the transport, the grouping rule and the readers are implemented
-(amendments 2026-11-28), and both exports were imported on 2026-11-28 with the
-owner's go
+("yes, I think the reason to group them should be added"), answering the
+proposal to store every PST item as its own original and add a grouping rule so
+that the copies collapse (option 1 below). The converter, the transport, the
+grouping rule and the readers are implemented (amendments 2026-11-28), and both
+exports were imported on 2026-11-28 with the owner's go
 ([production runs](../outlook-pst-import.md#production-runs-of-2026-11-28)).
 Everything else, including the reasoning under "Why group instead of dropping",
 was written by an agent and is not confirmed by the owner. Amends
@@ -225,12 +224,12 @@ a mailbox copy too.
 ## Amendment 2026-11-28: unsigned Gmail copies (owner)
 
 The owner asked for the same grouping for Gmail copies (2026-11-28 12:25 UTC,
-"まとめるようにして", "group them"). Agent analysis: on 2026-11-28 production
-held 25 pairs of an unsigned Gmail copy and a signed copy with the same
-Message-ID, From and Date that stayed apart. Every unsigned one carries the
-`Sent` Takeout label: Gmail stores the sender's copy before it adds its outgoing
-`DKIM-Signature`, while the recipient's copy (in another imported account, the
-same account for a mail sent to itself, or a live capture) is signed.
+"group them"). Agent analysis: on 2026-11-28 production held 25 pairs of an
+unsigned Gmail copy and a signed copy with the same Message-ID, From and Date
+that stayed apart. Every unsigned one carries the `Sent` Takeout label: Gmail
+stores the sender's copy before it adds its outgoing `DKIM-Signature`, while the
+recipient's copy (in another imported account, the same account for a mail sent
+to itself, or a live capture) is signed.
 
 Agent specification: the rule applies to every unsigned original read from a
 mailbox, source kinds `gmail` and `mailbox_export`, not only to PST originals,

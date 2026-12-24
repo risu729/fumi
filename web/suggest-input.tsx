@@ -39,9 +39,10 @@ export function useCorrespondents(field: "from" | "to", open: boolean): Correspo
 
 /**
  * A text field of the filter sheet that suggests addresses while it is typed in, as the
- * owner asked on 2026-12-11 at 16:25 UTC ("from, toとかは入力中に候補ちゃんと出すこと"). A
- * combobox: the list shows under the field while it has the focus, arrow keys move in it,
- * Enter or a tap puts the address in the field, and Escape shuts the list alone.
+ * owner asked on 2026-12-11 at 16:25 UTC ("from, to and the like must show
+ * suggestions while typing"). A combobox: the list shows under the field while it has the
+ * focus, arrow keys move in it, Enter or a tap puts the address in the field, and Escape
+ * shuts the list alone.
  */
 export function SuggestInput(props: {
   label: string;

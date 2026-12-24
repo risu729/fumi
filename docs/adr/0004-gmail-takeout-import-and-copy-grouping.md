@@ -25,7 +25,7 @@ Date: 2026-11-22
   messages.
 
 - On 2026-11-22 at 05:46 UTC the owner asked whether a Google export would work
-  instead ("googleのエクスポートじゃダメなの？", "won't a Google export do?").
+  instead ("won't a Google export do?").
 
 - Mail reaches several mailboxes. Other Gmail accounts forward to an address at
   `takuk.me` (for example `momonga.minecraft@gmail.com` to
@@ -34,7 +34,7 @@ Date: 2026-11-22
   2026-11-22, 276 Message-IDs existed both as live capture and as Gmail import,
   and none of the pairs had equal raw SHA-256, because every hop adds headers.
   The owner noted that limiting the import period alone does not remove these
-  copies (16:46 UTC, "それだけだと解決しない", "that alone doesn't solve it").
+  copies (16:46 UTC, "that alone doesn't solve it").
 
 - A Takeout of another account (379 messages, 2022-07 to 2026-11) showed this
   entry shape:
@@ -71,12 +71,11 @@ Date: 2026-11-22
 ## Decision
 
 The owner accepted the proposal on 2026-11-22 at 20:31 UTC after these answers:
-labels are imported (19:14 UTC, "あ、ならラベルも入れましょう", "then let's
-import labels too"); target accounts are managed in
-[risu729/techo](https://github.com/risu729/techo) (19:14 UTC,
-"対象アカウントはtechoで管理してる"); Spam and Trash are imported (20:05 UTC,
-"迷惑メールもごみ箱も取り込みでいい"). Sub-bullets marked "agent" were specified
-by an agent and are not confirmed by the owner.
+labels are imported (19:14 UTC, "then let's import labels too"); target accounts
+are managed in [risu729/techo](https://github.com/risu729/techo) (19:14 UTC,
+"the target accounts are managed in techo"); Spam and Trash are imported (20:05
+UTC, "importing both spam and trash is fine"). Sub-bullets marked "agent" were
+specified by an agent and are not confirmed by the owner.
 
 ### Takeout import
 

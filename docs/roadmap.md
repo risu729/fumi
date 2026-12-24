@@ -510,7 +510,7 @@ item.
 
 What the screens show (owner, 2026-12-09 16:39 and 16:44 UTC): fumi keeps no
 read or unread state and no "seen up to here" mark
-("ここまで見た、というの別にいらないのでは"); the list is live mail, newest
+("isn't a 'seen up to here' mark unnecessary?"); the list is live mail, newest
 first, with each row's dispatch outcome and the rule that decided it, filtered
 by outcome ("not notified"), date range and To address; the dispatch outcome is
 readable under `mail:read`; spam gets no special handling; the phone is Android
@@ -535,18 +535,18 @@ and verification codes arrive by Web Push.
       the headers were the ones [web client](web-client.md) listed then
       (`Cache-Control: no-store` on the page). Found there: Cloudflare's edge
       added its Web Analytics script to the page.
-- [x] Turn off the Web Analytics script that Cloudflare's edge adds, for the owner's
-      personal-use sites, in the Cloudflare configuration (risu729/infra) and
-      not in
-      the Worker (owner, 2026-12-11 06:35 UTC: "計測スクリプトはそう止めるのやめて、
-      自分用のは止めるよう設定すべき", after a proposal to send `Cache-Control:
-      no-transform` on pages). Done 2026-12-11 06:38 UTC by a configuration
-      rule on the
-      zone ([infra#270](https://github.com/risu729/infra/issues/270),
-      [infra#271](https://github.com/risu729/infra/pull/271)); the deployed page then
-      had no `cloudflareinsights` script.
+- [x] Turn off the Web Analytics script that Cloudflare's edge adds, for the
+      owner's personal-use sites, in the Cloudflare configuration
+      (risu729/infra) and not in the Worker (owner, 2026-12-11 06:35 UTC: "do
+      not stop the measurement script that way; the personal-use sites should be
+      configured to stop it", after a proposal to send
+      `Cache-Control: no-transform` on pages). Done 2026-12-11 06:38 UTC by a
+      configuration rule on the zone
+      ([infra#270](https://github.com/risu729/infra/issues/270),
+      [infra#271](https://github.com/risu729/infra/pull/271)); the deployed page
+      then had no `cloudflareinsights` script.
 - [x] Test push to the phone, before A (owner, 2026-12-11 06:35 UTC, on the
-      proposal to leave it to D: "いや、今やる。ロードマップ更新して"): VAPID
+      proposal to leave it to D: "no, do it now. Update the roadmap"): VAPID
       keys as secrets, a D1 table of subscriptions with endpoints only on
       `fcm.googleapis.com`, a control on the page that asks for notification
       permission and stores the subscription, and a control that sends one test
@@ -601,7 +601,7 @@ and verification codes arrive by Web Push.
       only after the private policy is active and the tayori relay is live
       (phase 2B), which they are since 2026-12-10. The row's outcome comes
       before the rest of A (owner, 2026-12-11 08:49 UTC, on seeing the list
-      without it: "え、どう対応されたかわかんないじゃん"), then the "not
+      without it: "wait, I can't tell how it was handled"), then the "not
       notified" filter. Done so far: the outcome and deciding rule on each row
       ([web client: outcome](web-client.md#outcome)), the rule's ID being kept
       from then on, and the "not notified" filter
