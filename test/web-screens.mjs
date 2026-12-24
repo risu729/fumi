@@ -2318,6 +2318,7 @@ async function visit(size, colorScheme) {
   await dates.getByRole("button", { name: "Show" }).click();
   await choice("When", "Jan 1, 2025 – Feb 1, 2025").waitFor();
   await dates.waitFor({ state: "detached" });
+  assert.equal(await conditions.evaluate((it) => it === document.activeElement), true, name);
   assert.equal(
     query(),
     "invoice from:cloud@example.invalid after:2025-01-01 before:2025-02-01",
@@ -2345,6 +2346,30 @@ async function visit(size, colorScheme) {
   await choose("What", "With files");
   await page.waitForURL((url) => !url.search.includes("receipt"));
   assert.equal(query(), "from:billing", name);
+  // So do operators typed: they stay beside a person, and a choice takes one off again.
+  await box.fill("invoice is:done");
+  await conditions.click();
+  await choice("Who", "From billing").click();
+  await page.getByRole("button", { name: "Back to words" }).click();
+  assert.equal(await box.inputValue(), "invoice is:done", name);
+  await conditions.click();
+  await choice("Who", "From billing").click();
+  const sender = page.getByRole("combobox", { name: "From", exact: true });
+  await sender.fill("");
+  await sender.press("Enter");
+  await page.waitForURL((url) => url.searchParams.get("q") === "invoice is:done");
+  await box.fill("invoice is:kept");
+  await conditions.click();
+  await choice("State", "Done").waitFor();
+  await choice("State", "Kept").click();
+  await page.waitForURL((url) => url.searchParams.get("q") === "invoice");
+  assert.equal(await box.inputValue(), "invoice", name);
+  // Two characters are looked for in subjects here too.
+  await box.fill("注文");
+  await conditions.click();
+  await choice("What", "With files").click();
+  await page.waitForURL(/subject/);
+  assert.equal(query(), "subject:注文 has:attachment", name);
   await shut();
   // One set in the address shows too, and a value with a space is quoted.
   await page.goto(

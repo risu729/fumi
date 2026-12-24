@@ -577,7 +577,8 @@ the address says what is shown, and the MCP tools take the same query
   suggestion taken and a mail opened. Opened down the list, they stay under the
   box until a choice starts the list again at its top. A target is 44 px tall.
   Words typed and not searched yet stay in the box when the button opens the
-  lines, and are searched with the choice made there.
+  lines, and are searched with the choice made there; closing the lines leaves
+  them out.
 - **Suggestions.** Words typed and not searched yet take the place of the lines
   with what they can become: "Text contains x", which Enter takes, "Subject
   contains x", the conditions of that name ("file" gives "With files"), and at

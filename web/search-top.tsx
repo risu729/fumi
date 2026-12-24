@@ -65,8 +65,13 @@ export function SearchTop(props: {
       lines,
     }));
   const [typed, setTyped] = useState(rest);
-  /** The box takes a person for this field, not words, which are kept meanwhile. */
-  const [person, setPerson] = useState<{ field: PersonField; rest: string } | null>(null);
+  /** The box takes a person for this field, not words: what it said and what that asks for
+   * are kept meanwhile. */
+  const [person, setPerson] = useState<{
+    field: PersonField;
+    words: string;
+    beside: Narrowing;
+  } | null>(null);
   /** The suggestion the keys marked; null before they do. */
   const [marked, setMarked] = useState<number | null>(null);
   const settle = (words: string) => {
@@ -120,9 +125,13 @@ export function SearchTop(props: {
   const words = typed.trim().replaceAll(/\s+/g, " ");
   // What the box says is what is searched: words deleted from it are gone, whatever is
   // chosen next.
-  const asTyped: Narrowing = person
-    ? { ...narrowing, rest: person.rest }
-    : { ...readQuery(withTyped(words, filters)), kind };
+  const isPlain = readQuery(words).rest === words && !/(^|\s)-?[a-z\d]+:\S/.test(words);
+  const isShort = isPlain && words !== "" && words !== rest && words.length < FEWEST;
+  const asTyped: Narrowing =
+    person?.beside ??
+    (isShort
+      ? { ...narrowing, rest: "", filters: { ...filters, subject: words } }
+      : { ...readQuery(withTyped(words, filters)), kind });
 
   // Words not searched yet, or a person to name: suggestions take the place of the lines.
   const drafting =
@@ -134,8 +143,11 @@ export function SearchTop(props: {
   const people = useCorrespondents(open ? field : null);
   const suggestions: Suggestion[] = [];
   if (drafting) {
-    const beside: Narrowing = { ...narrowing, rest: person?.rest ?? kept };
-    const byPerson = (value: string) => ({ ...beside, filters: { ...filters, [field]: value } });
+    const beside: Narrowing = person?.beside ?? { ...narrowing, rest: kept };
+    const byPerson = (value: string) => ({
+      ...beside,
+      filters: { ...beside.filters, [field]: value },
+    });
     const some = suggestionsFor(people ?? [], draft).map((row) => ({
       key: row.address,
       icon: User,
@@ -149,7 +161,6 @@ export function SearchTop(props: {
       // The words typed were the person's name, not words to search for as well.
       next: byPerson(row.address),
     }));
-    const isPlain = readQuery(words).rest === words && !/(^|\s)-?[a-z\d]+:\S/.test(words);
     if (person) {
       if (words !== "")
         suggestions.push({
@@ -175,7 +186,7 @@ export function SearchTop(props: {
       if (!isPlain) suggestions.push(inMail);
       else {
         suggestions.push(
-          ...(words.length < FEWEST ? [inSubject] : [inMail, inSubject]),
+          ...(isShort ? [inSubject] : [inMail, inSubject]),
           ...conditionsFor(beside, draft, open!.at).map(({ label, next }) => ({
             key: label,
             icon: SlidersHorizontal,
@@ -218,7 +229,7 @@ export function SearchTop(props: {
             event.preventDefault();
             const picked = drafting ? suggestions[active] : undefined;
             if (picked) found(picked.next);
-            else if (person) found({ ...asTyped, filters: { ...filters, [field]: null } });
+            else if (person) found({ ...asTyped, filters: { ...asTyped.filters, [field]: null } });
             else found(asTyped);
           }}
         >
@@ -262,7 +273,7 @@ export function SearchTop(props: {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Backspace" && person && typed === "") {
                 event.preventDefault();
-                settle(person.rest);
+                settle(person.words);
               } else if (
                 suggestions.length > 0 &&
                 (event.key === "ArrowDown" || event.key === "ArrowUp")
@@ -281,7 +292,7 @@ export function SearchTop(props: {
               // The keyboard stays as it is, shown or not.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
-                if (person) settle(person.rest);
+                if (person) settle(person.words);
                 else {
                   settle("");
                   apply({ ...narrowing, rest: "" });
@@ -305,7 +316,7 @@ export function SearchTop(props: {
                 button.current!.getBoundingClientRect().bottom;
               if (open && seen && !drafting) close();
               else {
-                if (person) settle(person.rest);
+                if (person) settle(person.words);
                 show(true);
               }
             }}
@@ -363,10 +374,16 @@ export function SearchTop(props: {
             <Conditions
               narrowing={asTyped}
               now={open.at}
-              onChange={apply}
+              onChange={(next) => {
+                // An operator typed is one of the conditions now, also when the choice
+                // takes it off again.
+                settle(next.rest);
+                apply(next);
+              }}
+              onGone={stay}
               onPerson={(chosen) => {
                 settle(asTyped.filters[chosen] ?? "");
-                setPerson({ field: chosen, rest: asTyped.rest });
+                setPerson({ field: chosen, words, beside: asTyped });
                 // In the tap itself, or a phone shows no keyboard.
                 input.current?.focus();
                 input.current?.select();

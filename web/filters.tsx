@@ -310,6 +310,8 @@ export function Conditions(props: {
   onChange: (next: Narrowing) => void;
   /** From and To are typed in the search box. */
   onPerson: (field: "from" | "to") => void;
+  /** What was tapped is gone, and the focus with it. */
+  onGone: () => void;
 }) {
   const { narrowing, now, onChange } = props;
   const { filters, kind } = narrowing;
@@ -372,6 +374,7 @@ export function Conditions(props: {
               onPick={(days) => {
                 setPicking(false);
                 set(days);
+                props.onGone();
               }}
             />
           ) : null}
@@ -397,6 +400,7 @@ export function Conditions(props: {
         <Choices
           choices={STATES}
           words={state}
+          onGone={props.onGone}
           onPick={(choice) => set({ state: choice?.value ?? null })}
         />
       </Line>
@@ -404,6 +408,7 @@ export function Conditions(props: {
         <Choices
           choices={HANDLINGS}
           words={handling}
+          onGone={props.onGone}
           onPick={(choice) => set(choice?.value ?? { outcome: null, spam: null })}
         />
       </Line>
@@ -417,6 +422,7 @@ function Choices<Value>(props: {
   choices: Choice<Value>[];
   words: string | null;
   onPick: (choice: Choice<Value> | null) => void;
+  onGone: () => void;
 }) {
   const { choices, words, onPick } = props;
   return (
@@ -432,7 +438,13 @@ function Choices<Value>(props: {
         </Toggle>
       ))}
       {words === null || choices.some(({ label }) => label === words) ? null : (
-        <Toggle on onClick={() => onPick(null)}>
+        <Toggle
+          on
+          onClick={() => {
+            onPick(null);
+            props.onGone();
+          }}
+        >
           {words}
         </Toggle>
       )}
