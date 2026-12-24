@@ -1,17 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import LoaderCircle from "lucide-react/icons/loader-circle";
-import MailIcon from "lucide-react/icons/mail";
-import MessageSquareText from "lucide-react/icons/message-square-text";
-import X from "lucide-react/icons/x";
-import {
-  type ComponentType,
-  type MouseEvent,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { FilterButton, FilterChips, type FilterPanel, FilterSheet, type Kind } from "./filters.tsx";
+import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FilterChips, type Kind } from "./filters.tsx";
 import { here, kindOf, type ListSearch, pageOf, position, queryOf } from "./list-address.ts";
 import {
   AHEAD,
@@ -26,37 +16,9 @@ import {
 import { byDay, MailList } from "./mail-list.tsx";
 import { getMailList, type ListAnswer, searchMail } from "./mail.ts";
 import { SearchBox } from "./search-box.tsx";
-import { hasFilters, readQuery, smsQueryRest, withTyped, writeQuery } from "./search-query.ts";
+import { readQuery, smsQueryRest, withTyped, writeQuery } from "./search-query.ts";
 import { useStateNews, withNews } from "./state-news.ts";
 import { listPane, useWide } from "./wide.ts";
-
-/**
- * The chip of a narrowing of the list itself, which takes it off: a link to the list
- * with `search`, the narrowing that stays.
- */
-function Narrowing(props: {
-  search: { q?: string; type?: Kind };
-  icon: ComponentType<{ "aria-hidden"?: "true"; size?: number; strokeWidth?: number }>;
-  label: string;
-  /** What the list shows once the chip is off, for a screen reader. */
-  rest: string;
-}) {
-  const Glyph = props.icon;
-  return (
-    <Link
-      to="/mail"
-      search={props.search}
-      // It goes elsewhere than this list: no `aria-current` from a partial match.
-      activeOptions={{ exact: true }}
-      aria-label={`${props.label}: ${props.rest}`}
-      className="relative flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-text bg-surface px-3 text-sm font-medium after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover"
-    >
-      <Glyph aria-hidden="true" size={15} strokeWidth={1.8} />
-      {props.label}
-      <X aria-hidden="true" size={14} strokeWidth={2} />
-    </Link>
-  );
-}
 
 const top = (now: number | null, q: string, kind: Kind | null) => (
   <Top q={q} kind={kind} now={now} />
@@ -70,7 +32,7 @@ export type AllMailData =
 
 /**
  * All mail: the one screen of the list and the search (owner, 2026-12-18 15:24 UTC). The
- * query `q` says what it shows. With nothing, or only Status, Outcome and Spam, the list
+ * query `q` says what it shows. With nothing, or only State and Handling, the list
  * reads live mail and SMS itself, newest first, both ways and kept up to date; with words
  * or any other filter, the search reads live and imported mail (docs/web-client.md, "One
  * screen").
@@ -110,8 +72,8 @@ export function AllMail({ data, search }: { data: AllMailData; search: ListSearc
 
 /**
  * The top of the screen, the same for the list and the search: the search box with the
- * words of the query, and the filters as chips and a sheet, which write the query's
- * operators (docs/web-client.md, "Filters").
+ * words of the query, and its filters as chips, which write the query's operators
+ * (docs/web-client.md, "Filters").
  */
 function Top(props: { q: string; kind: Kind | null; now: number | null }) {
   const { q, kind } = props;
@@ -119,49 +81,27 @@ function Top(props: { q: string; kind: Kind | null; now: number | null }) {
   const navigate = useNavigate();
   const go = (query: string, only: Kind | null) =>
     void navigate({ to: "/mail", search: here(query, only) });
-  // When the filter sheet was opened, which its "last days" count from; null when shut.
-  const [sheet, setSheet] = useState<{ panel: FilterPanel; now: number } | null>(null);
-  const openSheet = (panel: FilterPanel) => setSheet({ panel, now: Date.now() });
   return (
     <>
       <header className="sticky top-0 z-[2] bg-surface px-4 pt-1.5 pb-1">
         <h1 className="sr-only">All mail</h1>
-        <SearchBox value={rest} hint={HINT} onSearch={(text) => go(withTyped(text, filters), kind)}>
-          <FilterButton on={hasFilters(filters) || kind !== null} onOpen={() => openSheet("all")} />
-        </SearchBox>
+        <SearchBox
+          value={rest}
+          hint={HINT}
+          onSearch={(text) => go(withTyped(text, filters), kind)}
+        />
       </header>
-      {/* The filters of the query, the same chips and sheet whatever reads it. SMS have
-          Status, Outcome and Spam alone: the others are mail's. */}
+      {/* The filters of the query, the same chips whatever reads it. */}
       <FilterChips
         filters={filters}
-        mail={kind !== "sms"}
+        kind={kind}
         now={props.now}
-        onOpen={openSheet}
-        onChange={(next) => go(writeQuery(rest, next), kind)}
-      >
-        {kind === null ? null : (
-          <Narrowing
-            search={here(q, null)}
-            icon={kind === "sms" ? MessageSquareText : MailIcon}
-            label={kind === "sms" ? "SMS" : "Mail"}
-            rest={kind === "sms" ? "show mail too" : "show SMS too"}
-          />
-        )}
-      </FilterChips>
-      {sheet ? (
-        <FilterSheet
-          panel={sheet.panel}
-          filters={filters}
-          kind={kind}
-          now={sheet.now}
-          onApply={(next, only) => {
-            setSheet(null);
-            // An unchanged sheet must not reset a page reached by a cursor.
-            if (only === kind && writeQuery(rest, next) === writeQuery(rest, filters)) return;
-            go(writeQuery(only === "sms" ? smsQueryRest(rest) : rest, next), only);
-          }}
-        />
-      ) : null}
+        onChange={(next, only) => {
+          const query = writeQuery(only === "sms" ? smsQueryRest(rest) : rest, next);
+          // The choice already in force must not reset a page reached by a cursor.
+          if (only !== kind || query !== writeQuery(rest, filters)) go(query, only);
+        }}
+      />
     </>
   );
 }
@@ -432,7 +372,7 @@ function Results(props: { resultsKey: string; search: ListSearch; found: Found |
           </>
         ) : status === "sms" ? (
           <p className="px-4 py-6 text-sm text-muted">
-            SMS are found by Status, Outcome and Spam alone.{" "}
+            SMS are found by State and Handling alone.{" "}
             <Link to="/mail" search={here(q, null)} className="font-semibold text-text">
               Search mail
             </Link>

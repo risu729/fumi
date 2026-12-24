@@ -11,12 +11,11 @@ const SHOWN = 6;
 /**
  * The suggestions for what is typed, best first: an address or a word of a name that
  * starts with it, then one that holds it, each by its count of mails (the order read).
+ * With nothing typed, the ones with the most mails.
  */
 export function suggestionsFor(rows: Correspondent[], typed: string): Correspondent[] {
   const text = typed.trim().toLowerCase();
-  // Nothing typed suggests nothing: a list over the next fields would take a tap meant
-  // for them.
-  if (text === "") return [];
+  if (text === "") return rows.slice(0, SHOWN);
   const starts: Correspondent[] = [];
   const holds: Correspondent[] = [];
   for (const row of rows) {

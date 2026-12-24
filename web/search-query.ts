@@ -11,8 +11,8 @@ import {
  * The filters of the search box as the operators of the search tools (docs/web-client.md,
  * "Filters"): `from:`, `to:`, `after:`, `before:`, `has:attachment`, `is:` (the mail
  * state, docs/mail-state.md#searching-by-state), `outcome:` (the routing result) and
- * `is:spam` or `-is:spam` (the spam flag, ADR 0021). A filter chip or the filter sheet
- * changes these tokens of the query and leaves the rest as typed.
+ * `is:spam` or `-is:spam` (the spam flag, ADR 0021). A filter chip changes these
+ * tokens of the query and leaves the rest as typed.
  */
 export interface Filters {
   from: string | null;
@@ -32,18 +32,6 @@ export interface Filters {
 /** A grouped choice such as To do highlights each of the values it includes. */
 export const sameChoices = (choices: readonly string[] | null, group: readonly string[]) =>
   choices?.length === group.length && group.every((item) => choices.includes(item));
-
-/** Any includes every value. Picking one starts a set, then individual choices toggle.
- * Removing the last or selecting them all takes the filter off. */
-export function toggleChoice<T extends string>(
-  all: readonly T[],
-  selected: readonly T[] | null,
-  value: T,
-): readonly T[] | null {
-  if (selected === null) return [value];
-  const next = all.filter((item) => selected.includes(item) !== (item === value));
-  return next.length === 0 || next.length === all.length ? null : next;
-}
 
 /** As the search reads them: an operator in lower case, its value in any case, quoted or not. */
 const valueOf = (token: string) => token.slice(token.indexOf(":") + 1).replace(/^"(.*)"$/, "$1");
@@ -188,16 +176,6 @@ export function withTyped(text: string, filters: Filters): string {
   return writeQuery(typed.rest, merged);
 }
 
-export const hasFilters = (filters: Filters) =>
-  filters.from !== null ||
-  filters.to !== null ||
-  filters.after !== null ||
-  filters.before !== null ||
-  filters.attachment ||
-  filters.state !== null ||
-  filters.outcome !== null ||
-  filters.spam !== null;
-
 /** A token the list reads: `is:<state>`, `is:spam`, `outcome:<result>` or
  * `-outcome:<result>`, the operator in lower case and its value in any case, quoted or
  * not, as `listFilterSql` in src/mail-read.ts takes them. */
@@ -212,9 +190,9 @@ const listToken = (token: string) => {
 
 /**
  * Whether the list reads this query itself (docs/web-client.md, "One screen"): nothing,
- * or only the filters that select live mail and SMS by their own records, Status,
- * Outcome and Spam (`is:spam` alone; `-is:spam` keeps imported and sent mail too), each
- * as often as typed. Any word or other operator, or a quote the tokens leave over, is
+ * or only the filters that select live mail and SMS by their own records, a state, an
+ * outcome and the spam flag (`is:spam` alone; `-is:spam` keeps imported and sent mail
+ * too), each as often as typed. Any word or other operator, or a quote the tokens leave over, is
  * the search's. It reads the tokens as the server's `listFilterSql` does, which
  * `test/web-mail.test.ts` compares.
  */
@@ -227,7 +205,7 @@ export function listReads(query: string): boolean {
  * Keep those tokens when editing SMS filters or switching from a mail search to SMS. */
 export const smsQueryRest = (rest: string) => tokensOf(rest).filter(listToken).join(" ");
 
-/** The filters SMS have: Status, Outcome and Spam; the rest are mail's alone. */
+/** The filters SMS have, a state and a handling; the rest are mail's alone. */
 export const smsFilters = (filters: Filters): Filters => ({
   ...NO_FILTERS,
   state: filters.state,

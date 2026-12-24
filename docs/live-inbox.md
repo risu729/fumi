@@ -77,7 +77,7 @@ option 1, a shorter poll, as the smaller change; the owner chose option 3.
   minute waits up to 60 seconds for its row, 30 on average. Its preview, code
   and outcome follow the arrival by about 20 seconds (median 21), whichever
   transport carries them.
-- Only the list and its Status, Outcome and `is:spam` filters do this, and only
+- Only the list and its State and Handling filters do this, and only
   once the rows reach the newest mail. Results of a search (words, From, To,
   Date, Files) are not read again by themselves, because header searches read
   about a hundred catalog rows for each row.
@@ -209,7 +209,7 @@ Keep both, whatever the transport.
 
 | View | Worth updating | Why |
 | --- | --- | --- |
-| Mail list, with its Status, Outcome and spam filters | Yes | New mail, SMS, codes and outcomes |
+| Mail list, with its State and Handling filters | Yes | New mail, SMS, codes and outcomes |
 | Results of a search | No | Someone searching looks for mail already there, and each read is expensive; a pull reads them again |
 | Mail page, opened within a minute of arrival, such as from a notification | Perhaps | The code, sign-in link or outcome can still be missing. A few reads of its own in the first minute are enough; no transport is needed |
 | Sent mail | Not live | Delivery results arrive later. Reading again when the window comes back to the front, which it does not do today, would be enough |

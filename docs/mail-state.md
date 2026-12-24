@@ -285,10 +285,8 @@ The [web client](web-client.md) reads and changes the same state:
   Before the start time it lists only `kept` items.
 - **As a list.** `/mail?q=is:todo` lists both together, newest first, with the
   `is:todo` condition of the search tools (`listFilterSql` gives `listLiveMail`
-  and the SMS list the clause). The filter sheet's "Status" section selects New
-  and Kept together for To do. It goes with the type, Outcome and Spam on the
-  list, and with any other filter in a mail search. Tap the chip to edit it or
-  the cross to remove it.
+  and the SMS list the clause). The State chip's "To do" writes it. It goes with
+  Handling and Type on the list, and with any other filter in a mail search.
 - **Row marks.** A `new` row's sender and subject (an SMS's text) are bold, as
   an unread mail in a mail app; `kept`, `done` and stateless rows are of normal
   weight, and a `done` row's are muted (owner, 2026-12-12 17:30 UTC:
@@ -303,7 +301,7 @@ The [web client](web-client.md) reads and changes the same state:
   earlier `done` row no left one, and stateless rows none. Past 30% of the row's
   width (at most 120 px) on release the row sets the state, with the row's state
   as `expected_state` and the actor `web`; short of it the row slides back. The
-  coloured side under the row says what it sets (Done, Keep or To do). Only
+  side under the row says what it sets (Done, Keep or To do). Only
   touch swipes: a mouse, a pen and the keyboard use the page's buttons. The row
   shows the new state at once and the list reads again; a refused change puts
   the row back and says why at the foot of the screen, where a change that was
@@ -322,10 +320,11 @@ The [web client](web-client.md) reads and changes the same state:
   the page reads again and says "Someone changed it meanwhile; this is the
   latest." The buttons are 44 px tall. The actor is `web`, which agents cannot
   claim. Imported mail and stateless items show no region.
-- **Status filter.** The filter sheet and chips have "Status" (Any, To do, New,
-  Kept, Done, Unmarked) on every view, written as the
-  [`is:` operators](#searching-by-state); a typed `is:todo` sets the chip, and
-  `is:TODO` reads as `is:todo`, as the search reads it. A second `is:` state
+- **State filter.** The [State chip](web-client.md#filters) has Any, To do, Kept
+  and Done on every view, written as the
+  [`is:` operators](#searching-by-state); any typed state sets the chip
+  (`is:unmarked` shows "Unmarked"), and `is:TODO` reads as `is:todo`, as the
+  search reads it. A second `is:` state
   stays in the box as typed, as other repeated operators do.
 - **Copies.** Each original keeps its own state, as `set_mail_state` changes one
   original: a message that reached two fumi addresses is two rows of "To do",

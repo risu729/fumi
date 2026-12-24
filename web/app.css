@@ -32,7 +32,7 @@
   /* Fields, chips' grounds and what a pointer is over. */
   --hover: light-dark(#eceeef, #24282c);
   --warn: light-dark(#855500, #e9b552);
-  /* Text on a solid button, whose ground is the ink. */
+  /* Text on a solid button, whose ground is the ink or the muted ink. */
   --on: light-dark(#ffffff, #121416);
 }
 

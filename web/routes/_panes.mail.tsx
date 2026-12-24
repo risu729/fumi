@@ -35,7 +35,7 @@ export const Route = createFileRoute("/_panes/mail")({
         reader: "list",
         list: await getMailList({ data: { page: deps.before, query: deps.q, kind: deps.kind } }),
       };
-    // SMS are not searched: they have no filter but Status, Outcome and Spam.
+    // SMS are not searched: they have no filter but State and Handling.
     if (deps.kind === "sms") return { reader: "sms" };
     return {
       reader: "search",
