@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { MAIL_PUSH, pushMail, type MailPushEnvironment } from "../src/mail-push.ts";
 import { compileShadowRouter } from "../src/routing.ts";
 import { countTrips } from "./count-trips.ts";
+import { openPush, pushDevice, vapidPair } from "./push-device.ts";
 import { insertMail } from "./synthetic-live-mail.ts";
 
 // Synthetic live mail and subscriptions only.
@@ -12,80 +13,25 @@ const MINUTE = 60_000;
 const OWNER = "user:synthetic-owner";
 const sha256 = "a".repeat(64);
 
-const base64url = (bytes: ArrayBuffer | Uint8Array): string =>
-  btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer)))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-
 let configured: MailPushEnvironment;
 const grants = (scopes: string[]) => JSON.stringify({ [OWNER]: { scopes, fromAddresses: [] } });
 
 /** One subscription of the owner, with keys a browser would send. */
 async function subscribe(principal = OWNER, path = "synthetic-phone") {
-  const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
-    "deriveBits",
-  ])) as CryptoKeyPair;
-  const publicKey = new Uint8Array(
-    (await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer,
-  );
-  const auth = crypto.getRandomValues(new Uint8Array(16));
+  const device = await pushDevice(path);
+  const { endpoint, keys } = device.subscription;
   await env.MAIL_CATALOG.prepare(
     "INSERT INTO web_push_subscriptions(endpoint,principal_id,p256dh,auth,created_at) VALUES(?,?,?,?,0)",
   )
-    .bind(
-      `https://fcm.googleapis.com/fcm/send/${path}`,
-      principal,
-      base64url(publicKey),
-      base64url(auth),
-    )
+    .bind(endpoint, principal, keys.p256dh, keys.auth)
     .run();
-  return { pair, publicKey, auth };
+  return device;
 }
 let phone: Awaited<ReturnType<typeof subscribe>>;
 
-const hkdf = async (salt: Uint8Array, ikm: ArrayBuffer, info: Uint8Array, length: number) =>
-  crypto.subtle.deriveBits(
-    { name: "HKDF", hash: "SHA-256", salt, info },
-    await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]),
-    length * 8,
-  );
-const text = (value: string) => new TextEncoder().encode(value);
-
-/** Opens an aes128gcm push body as the browser does (RFC 8291), as in web-push.test.ts. */
-async function open(body: Uint8Array, to: typeof phone): Promise<unknown> {
-  const salt = body.slice(0, 16);
-  const keyLength = body[20]!;
-  const serverKey = body.slice(21, 21 + keyLength);
-  const server = await crypto.subtle.importKey(
-    "raw",
-    serverKey,
-    { name: "ECDH", namedCurve: "P-256" },
-    false,
-    [],
-  );
-  const shared = await crypto.subtle.deriveBits(
-    { name: "ECDH", public: server } as unknown as SubtleCryptoDeriveKeyAlgorithm,
-    to.pair.privateKey,
-    256,
-  );
-  const ikm = await hkdf(
-    to.auth,
-    shared,
-    new Uint8Array([...text("WebPush: info\0"), ...to.publicKey, ...serverKey]),
-    32,
-  );
-  const key = await hkdf(salt, ikm, text("Content-Encoding: aes128gcm\0"), 16);
-  const nonce = await hkdf(salt, ikm, text("Content-Encoding: nonce\0"), 12);
-  const plain = new Uint8Array(
-    await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: nonce },
-      await crypto.subtle.importKey("raw", key, "AES-GCM", false, ["decrypt"]),
-      body.slice(21 + keyLength),
-    ),
-  );
-  return JSON.parse(new TextDecoder().decode(plain.slice(0, plain.lastIndexOf(2))));
-}
+/** What a push says, read as the browser does. */
+const open = async (body: Uint8Array, to: typeof phone): Promise<unknown> =>
+  JSON.parse(await openPush(body, to));
 
 /** A new live mail that may notify, received `ago` before NOW. */
 async function mail(
@@ -201,13 +147,7 @@ function pushService(status = 201) {
 
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
-  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
-    "sign",
-  ])) as CryptoKeyPair;
-  const vapid = {
-    publicKey: base64url((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer),
-    privateKey: ((await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey).d!,
-  };
+  const vapid = await vapidPair();
   configured = {
     MAIL_CATALOG: env.MAIL_CATALOG,
     MAIL_ARCHIVE: env.MAIL_ARCHIVE,

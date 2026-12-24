@@ -642,9 +642,9 @@ and verification codes arrive by Web Push.
   - [x] the file viewer opened from the list;
   - [x] the screens shown while something loads;
   - [x] keyboard shortcuts and choosing several mails;
-  - [ ] writing and sending (C below), taking a send back, a push when a sent
-        mail could not be delivered, and the settings screen with the control of
-        D below.
+  - [x] a push when a sent mail could not be delivered;
+  - [ ] writing and sending (C below), taking a send back, and the settings
+        screen with the control of D below.
 - [ ] C, send: compose in plain text, reply, forward, drafts, address
       suggestions, the sent list and delivery status through the existing
       outbound path. The browser principal needs `mail:read`, `mail:draft` and
