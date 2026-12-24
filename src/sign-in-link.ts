@@ -43,9 +43,10 @@ export const SIGN_IN_LINK_LIMITS = {
 } as const;
 
 /** The subject must have sign-in, link or code wording ("Your secure link to Claude is
- * here" names neither a sign-in nor a code). */
+ * here" names neither a sign-in nor a code). The English words count only whole: "encode",
+ * "Codex", "designing" and "blog in" name neither. */
 const SUBJECT =
-  /sign ?-?in|log ?-?in|ログイン|サインイン|magic link|secure link|verification|認証|code|コード/iu;
+  /(?<![a-z])(?:(?:sign|log)(?:ing|ging)? ?-?in(?:to|s)?|magic links?|secure links?|verification|(?:pass)?codes?)(?![a-z])|ログイン|サインイン|認証|コード/u;
 /** The whole label, after `labelForm`, is a sign-in phrase. */
 const SIGN_IN_LABEL =
   /^(?:sign ?-?in|log ?-?in|sign in now|log in now|use this link|ログイン|サインイン|ログインする|サインインする|ログインはこちら|こちらからログイン)$/u;
@@ -71,6 +72,13 @@ const SIGN_IN_NOTICES = [
   /(?:ログイン|サインイン)(?:しました|されました|を検知|を検出|が(?:あり|行われ|検出))/u,
   /新しい(?:デバイス|機器|環境|端末)(?:で|から)の.{0,40}(?:ログイン|サインイン)(?!.{0,10}認証)/u,
 ];
+/**
+ * A subject that announces or asks for a change to signing in, or reports one
+ * (「二要素認証導入のお知らせ」「パスキー登録完了のお知らせ」). Its 「ログイン」 link
+ * only opens the site.
+ */
+const SIGN_IN_ANNOUNCEMENT =
+  /(?:導入|登録|設定|変更|無効化|必須化|解除)(?:開始|完了|受付|延期)?(?:・認証)?(?:の|に関する|に伴う)(?:お知らせ|お願い|ご?案内)/u;
 /** A subject that names a link or a code brings one, whatever else it reports. */
 const LINK_OR_CODE = /\b(?:links?|urls?|codes?)\b|リンク|コード/u;
 /** "Sign in to <name>", where the name must appear in the subject. */
@@ -655,7 +663,8 @@ export function signInSubject(subject: string): boolean {
   const form = subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
   return (
     SUBJECT.test(form) &&
-    (LINK_OR_CODE.test(form) || !SIGN_IN_NOTICES.some((notice) => notice.test(form)))
+    (LINK_OR_CODE.test(form) ||
+      ![...SIGN_IN_NOTICES, SIGN_IN_ANNOUNCEMENT].some((notice) => notice.test(form)))
   );
 }
 
