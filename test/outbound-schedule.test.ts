@@ -802,6 +802,122 @@ describe("scheduled submission in workerd", () => {
       expect(send).toHaveBeenCalledOnce();
     });
 
+    it("starts the seconds once the send is ready", async () => {
+      const { ctx } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const put = env.MAIL_ARCHIVE.put.bind(env.MAIL_ARCHIVE);
+      let stored = 0;
+      const slow = {
+        ...ctx,
+        MAIL_ARCHIVE: {
+          put: async (...values: Parameters<typeof put>) => {
+            await scheduler.wait(60);
+            stored = Date.now();
+            return put(...values);
+          },
+        } as unknown as R2Bucket,
+      };
+      const waiting = await sendWithUndo(slow, owner, "undo", { id: draft.draft_id, revision: 1 });
+      expect("send_at" in waiting && Date.parse(waiting.send_at)).toBeGreaterThanOrEqual(
+        stored + UNDO_SECONDS * 1000,
+      );
+    });
+
+    it("is left to the pass when it would be submitted too late in its request", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
+        id: draft.draft_id,
+        revision: 1,
+      });
+      let time = Date.now();
+      const wait = async (ms: number) => {
+        // Its files took five more seconds.
+        time += ms + 5_000;
+      };
+      expect(await dispatchUndoable(ctx, operation_id, wait, () => time)).toBe("deferred");
+      expect(send).not.toHaveBeenCalled();
+      expect(await dispatchScheduledSends(ctx, () => time)).toMatchObject({ submitted: 1 });
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("keeps a storage error to itself and leaves the send to the pass", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
+        id: draft.draft_id,
+        revision: 1,
+      });
+      const broken = {
+        ...ctx,
+        MAIL_ARCHIVE: {
+          get: async () => {
+            throw new Error("synthetic private content");
+          },
+        } as unknown as R2Bucket,
+      };
+      expect((await now(broken, operation_id)).result).toBe("deferred");
+      const later = Date.now() + 5 * 60_000;
+      expect(await dispatchScheduledSends(ctx, () => later)).toMatchObject({ submitted: 1 });
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("goes once when its request and the pass meet", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
+        id: draft.draft_id,
+        revision: 1,
+      });
+      const later = Date.now() + UNDO_SECONDS * 1000;
+      await Promise.all([now(ctx, operation_id), dispatchScheduledSends(ctx, () => later)]);
+      expect(send).toHaveBeenCalledOnce();
+      expect(await getSendStatus(ctx, owner, operation_id)).toMatchObject({ state: "accepted" });
+    });
+
+    it("is held, not dropped, when its draft is edited meanwhile", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
+        id: draft.draft_id,
+        revision: 1,
+      });
+      await updateDraft(ctx, owner, draft.draft_id, 1, { ...mail, subject: "Another subject" });
+      expect((await now(ctx, operation_id)).result).toBe("skipped");
+      expect(send).not.toHaveBeenCalled();
+      expect(await getSendStatus(ctx, owner, operation_id)).toMatchObject({
+        state: "needs_review",
+        failure_code: "draft_changed",
+      });
+    });
+
+    it("can be sent again once the provider has refused it, but not when it may have gone", async () => {
+      const refusals = ["E_RATE_LIMIT_EXCEEDED", "E_SYNTHETIC_UNKNOWN"];
+      const { ctx, send } = context(
+        vi.fn(async () => {
+          throw Object.assign(new Error("synthetic refusal"), { code: refusals.shift() });
+        }),
+      );
+      const draft = await createDraft(ctx, owner, mail);
+      const revision = { id: draft.draft_id, revision: 1 };
+      const first = await sendWithUndo(ctx, owner, "first", revision);
+      expect((await now(ctx, first.operation_id)).result).toBe("submitted");
+      // The key that was refused still reports its own send.
+      expect(await sendWithUndo(ctx, owner, "first", revision)).toMatchObject({
+        operation_id: first.operation_id,
+        state: "rejected",
+      });
+      const second = await sendWithUndo(ctx, owner, "second", revision);
+      expect((await now(ctx, second.operation_id)).result).toBe("submitted");
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(await getSendStatus(ctx, owner, second.operation_id)).toMatchObject({
+        state: "unknown",
+      });
+      await expect(sendWithUndo(ctx, owner, "third", revision)).rejects.toMatchObject({
+        code: "draft_conflict",
+      });
+    });
+
     it("leaves an approved schedule to its own time", async () => {
       const { ctx, send } = context();
       const scheduled = await scheduleSend(ctx, owner, "later", at, schedule());

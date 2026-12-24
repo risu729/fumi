@@ -38,6 +38,12 @@ within their window. It holds sends beyond 15 minutes for a fresh review.
 A claimed operation uses the ordinary receipt recovery
 path even after rollback.
 
+Before a rollback to a Worker older than migration 0067, also finish or delete
+the drafts that have `forward_message_id`. Such a Worker shows that field as the
+raw storage key and refuses to update or send the draft with `invalid_input`. It
+holds a reply that still waits for its
+[undo seconds](agent-mail.md#scheduled-sends) and reports it.
+
 ## Provider choice
 
 Use the native Cloudflare Email Sending binding. Workers Paid is the deployment

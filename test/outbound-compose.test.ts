@@ -613,6 +613,13 @@ describe("Gmail-style reply and forward composition", () => {
       "submitted",
     );
     expect(sent(send, 2)).toEqual(sent(send, 0));
+    // What it holds of a mail stays with who may still read mail.
+    const later = await createDraft(ctx, owner, { ...forward, forward_message_id: rawKey });
+    const held = await sendWithUndo(ctx, owner, "held", { id: later.draft_id, revision: 1 });
+    const fewer = { ...grant, scopes: ["mail:draft", "mail:send"] };
+    const reduced = { ...ctx, MAIL_GRANTS: JSON.stringify({ [id]: fewer }) };
+    expect(await dispatchUndoable(reduced, held.operation_id, async () => undefined)).toBe("held");
+    expect(send).toHaveBeenCalledTimes(3);
     await Promise.all(
       [
         { ...forward, forward_message_id: rawKey, reply_message_id: rawKey },
@@ -625,6 +632,10 @@ describe("Gmail-style reply and forward composition", () => {
     );
     await expect(
       createDraft(ctx, principal, { ...forward, forward_message_id: "ingest/none/raw.eml" }),
+    ).rejects.toMatchObject({ code: "message_not_found" });
+    await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET raw_state='missing'").run();
+    await expect(
+      createDraft(ctx, principal, { ...forward, forward_message_id: rawKey }),
     ).rejects.toMatchObject({ code: "message_not_found" });
   });
 

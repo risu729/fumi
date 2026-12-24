@@ -840,33 +840,48 @@ async function bindArchivedAttachmentImpl(
 }
 
 /** The mail a draft forwards, and the rest of its input. */
-async function forwarded(ctx: OutboundContext, principal: MailPrincipal, value: unknown) {
+async function forwarded(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  value: unknown,
+  current = false,
+) {
   const { forward_message_id: id, ...rest } = record(value);
   if (id === undefined) return { forward: undefined, rest: value };
   // One mail is either answered or forwarded.
   if (rest["reply_message_id"] !== undefined) fail("invalid_input");
   const forward = text(id, 512, true);
-  await forwardParent(ctx, principal, forward);
+  await forwardParent(ctx, principal, forward, current);
   return { forward, rest };
 }
 
-/** Like reply headers: compose() requires a current extraction, after the same-key lookup. */
-async function forwardParent(ctx: OutboundContext, principal: MailPrincipal, rawKey: string) {
+/** Like reply headers: compose() requires a current extraction, after the same-key lookup.
+ * New work asks for one at once. */
+async function forwardParent(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  rawKey: string,
+  current = false,
+) {
   scope(principal, "mail:read");
   const parent = await db(ctx)
-    .prepare("SELECT raw_key FROM mail_extractions WHERE raw_key = ? AND status = 'complete'")
+    .prepare(
+      `SELECT e.raw_key FROM mail_extractions e
+      ${current ? "JOIN archive_sources s ON s.raw_key = e.raw_key" : ""}
+      WHERE e.raw_key = ? AND ${current ? CURRENT_EXTRACTION_SQL : "e.status = 'complete'"}`,
+    )
     .bind(rawKey)
     .first();
   if (!parent) fail("message_not_found");
 }
 
-/** Written by hand, a draft is saved while it is still incomplete: sending checks it whole. */
+/** A draft is saved while it is still incomplete: sending checks it whole. */
 async function draftInput(
   ctx: OutboundContext,
   principal: MailPrincipal,
   value: unknown,
 ): Promise<DraftInput> {
-  const { forward, rest } = await forwarded(ctx, principal, value);
+  const { forward, rest } = await forwarded(ctx, principal, value, true);
   const input = await normalize(ctx, principal, rest, {
     currentParent: true,
     draft: true,
@@ -1158,6 +1173,14 @@ export async function sentInput(
   ctx: OutboundContext,
   operation: Pick<Operation, "input_key" | "input_hash">,
 ) {
+  return (await sentEnvelope(ctx, operation)).input;
+}
+
+/** The same with the mail it forwards, which stands beside the message. */
+export async function sentEnvelope(
+  ctx: OutboundContext,
+  operation: Pick<Operation, "input_key" | "input_hash">,
+) {
   const object = await ctx.MAIL_ARCHIVE.get(operation.input_key);
   if (!object) fail("send_content_unavailable");
   if (object.size > 6 * 1024 * 1024) {
@@ -1166,7 +1189,7 @@ export async function sentInput(
   }
   const json = await object.text();
   if ((await digest(json)) !== operation.input_hash) fail("send_content_unavailable");
-  return (JSON.parse(json) as { input: NormalizedMail }).input;
+  return JSON.parse(json) as { input: NormalizedMail; forward_message_id?: string | null };
 }
 
 /**
@@ -1385,7 +1408,7 @@ export async function freezeScheduledMail(
   principal: MailPrincipal,
   value: unknown,
 ) {
-  const { forward, rest } = await forwarded(ctx, principal, value);
+  const { forward, rest } = await forwarded(ctx, principal, value, true);
   const input = await compose(
     ctx,
     principal,

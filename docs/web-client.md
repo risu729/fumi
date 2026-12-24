@@ -1908,8 +1908,9 @@ such as the owner's push-only rule for verification codes and sign-in links
   mail's Sent page. Mail an agent sent over MCP with the owner's sign-in is the
   owner's and pushes too; a service principal has no browser, so its sends push
   to nobody. Mail the provider refused as it was handed over pushes "Mail not
-  sent", and a scheduled send that fumi held pushes "Scheduled mail not sent"
-  with the reason; those have no page of their own yet and open Sent. A
+  sent", and so does a send by hand that fumi held while it could still be taken
+  back; any other scheduled send that it held pushes "Scheduled mail not sent".
+  Both give the reason. Those have no page of their own yet and open Sent. A
   complaint pushes nothing (the mail arrived), and neither does a submission
   whose outcome is unknown: it may have been sent, and Sent says so.
   `src/send-push.ts` looks for failures after each batch of delivery events and

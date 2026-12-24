@@ -17,7 +17,7 @@ import {
   prepareOperation,
   rejectExpiredClaim,
   scheduledMessage,
-  sentInput,
+  sentEnvelope,
   validateSendKey,
   withOutboundErrors,
   type OutboundContext,
@@ -31,18 +31,21 @@ const GRACE = 15 * 60 * 1000;
 const MINUTE = 60_000;
 /** How long a send by hand waits before it goes, so that it can be taken back. */
 export const UNDO_SECONDS = 10;
+/** A Worker runs on for 30 seconds after its answer, and a submission can take 15 of them and
+ * then has its result to store: one that is not under way this long after is left to the pass. */
+const UNDO_LATEST = 13_000;
 // Bounded reads and a time budget for the shared cron, no limit on pending mail.
 const PAGE = 20;
 
 function fail(code: string): never {
   throw new OutboundError(code);
 }
-function authorize(principal: MailPrincipal, draft = false, reply = false) {
+function authorize(principal: MailPrincipal, draft = false, reads = false) {
   if (
     !principal.id ||
     !principal.scopes.includes("mail:send") ||
     (draft && !principal.scopes.includes("mail:draft")) ||
-    (reply && !principal.scopes.includes("mail:read"))
+    (reads && !principal.scopes.includes("mail:read"))
   )
     fail("forbidden");
 }
@@ -150,9 +153,8 @@ async function reserve(
   // or the original mail needed to compose a reply is no longer readable.
   const retry = await existing();
   if (retry) return retry;
-  const now = Date.now();
-  const at = undo ? now + UNDO_SECONDS * 1000 : when.at;
-  if (at <= now || at > now + HORIZON) fail("invalid_send_at");
+  const asOf = Date.now();
+  if (!undo && (when.at <= asOf || when.at > asOf + HORIZON)) fail("invalid_send_at");
   let author: unknown;
   if ("draft" in request) {
     const saved = await getDraft(ctx, principal, request.draft.id);
@@ -185,6 +187,9 @@ async function reserve(
   const fence = draft
     ? "AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id=? AND principal_id=? AND revision=?)"
     : "";
+  // The seconds to take it back start here, not before its files were read.
+  const now = Date.now();
+  const at = undo ? now + UNDO_SECONDS * 1000 : when.at;
   const inserted = await db
     .prepare(
       `INSERT OR IGNORE INTO outbound_schedules
@@ -283,7 +288,14 @@ interface Pending extends ScheduledStatus {
 type Environment = OutboundContext & { MAIL_GRANTS: string };
 type Clock = () => number;
 
-async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, clock: Clock) {
+async function dispatch(
+  ctx: Environment,
+  db: D1DatabaseSession,
+  row: Pending,
+  clock: Clock,
+  /** Whether there is still time to submit it; asked last, before it is claimed. */
+  inTime: () => boolean = () => true,
+) {
   const operationId = row.operation_id;
   const hold = async (code: string) => {
     const changed = await db
@@ -302,7 +314,11 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
   let reply;
   try {
     authorize(principal, row.draft_id !== null);
-    input = await sentInput(ctx, row);
+    const envelope = await sentEnvelope(ctx, row);
+    input = envelope.input;
+    // It holds what a mail said, so the permission to read mail must still stand.
+    const reads = input.reply_message_id !== undefined || !!envelope.forward_message_id;
+    authorize(principal, row.draft_id !== null, reads);
     message = await scheduledMessage(ctx, principal, input);
     reply = row.undo ? ANY_CONVERSATION : await scheduledReply(ctx, principal, input);
     // Check any rotation visible after preflight. An in-flight Worker can still
@@ -311,7 +327,7 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
     if (current !== grants) {
       principal = resolveGrant(current, row.principal_id);
       if (!principal) return hold("permission_changed");
-      authorize(principal, row.draft_id !== null, input.reply_message_id !== undefined);
+      authorize(principal, row.draft_id !== null, reads);
       authorizedSender(principal, input.from_address);
     }
   } catch (error) {
@@ -324,6 +340,7 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
   if (reply.hash !== row.reply_hash) return hold("reply_changed");
   const now = clock();
   if (now > row.send_at + GRACE) return hold("too_late");
+  if (!inTime()) return "deferred" as const;
   const receiptKey = `outbound/sent/${operationId}/receipt.json`;
   const insert = prepareOperation(
     db,
@@ -375,13 +392,29 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
   return "submitted" as const;
 }
 
-/** Send one that can be taken back, once its seconds have passed. A failure, or a Worker
- * that stops before, leaves it to the scheduled pass. */
+/** Send one that can be taken back, once its seconds have passed. What fails, or is not ready
+ * in time, before it is claimed is left to the scheduled pass. Never throws: a storage error
+ * can contain mail, and nobody waits for this one. */
 export async function dispatchUndoable(
   ctx: Environment,
   operationId: string,
   wait: (ms: number) => Promise<unknown> = (ms) => scheduler.wait(ms),
+  clock: Clock = Date.now,
 ) {
+  try {
+    return await afterUndo(ctx, operationId, wait, clock);
+  } catch {
+    return "deferred" as const;
+  }
+}
+
+async function afterUndo(
+  ctx: Environment,
+  operationId: string,
+  wait: (ms: number) => Promise<unknown>,
+  clock: Clock,
+) {
+  const start = clock();
   const db = ctx.MAIL_CATALOG.withSession("first-primary");
   const read = () =>
     db
@@ -392,12 +425,18 @@ export async function dispatchUndoable(
       .first<Pending>();
   const waiting = await read();
   if (!waiting) return "skipped" as const;
-  await wait(Math.max(0, waiting.send_at - Date.now()));
+  await wait(Math.max(0, waiting.send_at - clock()));
   // Read again: it may have been taken back, or sent by a pass.
   const row = await read();
   if (!row) return "skipped" as const;
   // A timer may end a moment before the clock reaches the time, which the claim compares.
-  return dispatch(ctx, db, row, () => Math.max(Date.now(), row.send_at));
+  return dispatch(
+    ctx,
+    db,
+    row,
+    () => Math.max(clock(), row.send_at),
+    () => clock() - start <= UNDO_LATEST,
+  );
 }
 
 /** A full page is followed by another while this stage has time. A transient
