@@ -2,7 +2,7 @@
 import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
 import Send from "lucide-react/icons/send";
-import { use, useDeferredValue } from "react";
+import { use, useDeferredValue, useId, useState } from "react";
 import type { ConversationResult, ConversationRow } from "../src/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
@@ -63,7 +63,7 @@ function Row(props: {
       ) : null}
     </>
   );
-  const box = "block min-h-11 rounded-md px-3 py-2";
+  const box = "block min-h-11 rounded-xl px-3 py-2";
   if (row.current)
     return (
       <li aria-current="page" className={`${box} bg-hover`}>
@@ -85,21 +85,66 @@ function Row(props: {
   );
 }
 
+/** How many earlier messages stand above the body before "Show n earlier" is tapped. */
+const EARLIER_SHOWN = 2;
+
 /**
- * The mail and sends linked with this one by Message-ID, oldest first, this one marked.
- * Nothing shows when nothing else is linked, or when the conversation cannot be read:
- * the page is still the mail's.
+ * The mail and sends linked with this one by Message-ID, oldest first. On a mail's page a
+ * reply has the messages before it above its body (`part`: `earlier`), where a reader
+ * needs them, and the ones after it below (`later`); without a part they all stand
+ * together, this one marked. Nothing shows when nothing is linked, or when the
+ * conversation cannot be read: the page is still the mail's.
  */
-export function Conversation(props: { conversation: ConversationResult; subject: string | null }) {
-  const { conversation } = props;
+export function Conversation(props: {
+  conversation: ConversationResult;
+  subject: string | null;
+  part?: "earlier" | "later" | undefined;
+}) {
+  const { conversation, part } = props;
+  const id = useId();
+  const [all, setAll] = useState(false);
   if (conversation.status !== "ready" || conversation.rows.length < 2) return null;
+  const at = conversation.rows.findIndex((row) => row.current);
+  const rows =
+    part === undefined
+      ? conversation.rows
+      : part === "earlier"
+        ? conversation.rows.slice(0, Math.max(at, 0))
+        : conversation.rows.slice(at + 1);
+  if (rows.length === 0) return null;
+  const hidden = part === "earlier" && !all ? Math.max(0, rows.length - EARLIER_SHOWN) : 0;
   return (
-    <section aria-labelledby="conversation" className="border-t border-line px-2 py-3">
-      <h2 id="conversation" className="px-3 pb-1 text-[13px] font-medium text-muted">
-        This conversation
+    <section
+      aria-labelledby={id}
+      className={part === "earlier" ? "mt-3" : "border-t border-line px-2 py-3"}
+    >
+      <h2
+        id={id}
+        className={
+          part === "earlier" ? "sr-only" : "px-3 pb-1 text-[13px] font-semibold text-muted"
+        }
+      >
+        {part === "earlier"
+          ? "Earlier messages"
+          : part === "later"
+            ? "Later messages"
+            : "This conversation"}
       </h2>
-      <ol>
-        {conversation.rows.map((row) => (
+      {hidden > 0 ? (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="-ml-3 flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold hover:bg-hover"
+        >
+          {`Show ${hidden} earlier`}
+        </button>
+      ) : null}
+      <ol
+        className={
+          part === "earlier" ? "divide-y divide-line rounded-xl border border-line" : undefined
+        }
+      >
+        {rows.slice(hidden).map((row) => (
           <Row
             key={row.id}
             row={row}
@@ -109,8 +154,8 @@ export function Conversation(props: { conversation: ConversationResult; subject:
           />
         ))}
       </ol>
-      {conversation.truncated ? (
-        <p className="px-3 pt-1 text-[13px] text-muted">
+      {conversation.truncated && part !== "later" ? (
+        <p className={`pt-1 text-[13px] text-muted ${part === "earlier" ? "" : "px-3"}`}>
           Only part of this conversation may be shown here: the mail nearest this one in time, a few
           replies deep.
         </p>
@@ -127,11 +172,7 @@ export function Conversation(props: { conversation: ConversationResult; subject:
 export function LaterConversation(props: {
   conversation: Promise<ConversationResult>;
   subject: string | null;
+  part?: "earlier" | "later" | undefined;
 }) {
-  return (
-    <Conversation
-      conversation={use(useDeferredValue(props.conversation))}
-      subject={props.subject}
-    />
-  );
+  return <Conversation {...props} conversation={use(useDeferredValue(props.conversation))} />;
 }

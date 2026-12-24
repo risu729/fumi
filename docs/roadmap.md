@@ -635,8 +635,10 @@ and verification codes arrive by Web Push.
         mail on a wide window;
   - [x] one chip for each filter field with a list of single choices, in place
         of the filter sheet;
-  - [ ] the mail page, the file viewer opened from the list, and the screens
-        shown while something loads;
+  - [x] the mail page: what to do with it in a bar, the next mail after Done,
+        the rest behind More;
+  - [ ] the file viewer opened from the list;
+  - [ ] the screens shown while something loads;
   - [ ] keyboard shortcuts and choosing several mails;
   - [ ] writing and sending (C below), taking a send back, a push when a sent
         mail could not be delivered, and the settings screen with the control of

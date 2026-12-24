@@ -4,8 +4,11 @@ import { AllMail, type AllMailData } from "../all-mail.tsx";
 import { type ListSearch, sentPosition } from "../list-address.ts";
 import { LoadFailed } from "../load-failed.tsx";
 import { getMailList, getSentList, type ListAnswer } from "../mail.ts";
+import { Notice } from "../notice.tsx";
+import { markReadingOrder } from "../reading-order.ts";
 import { type SentData, SentList } from "../sent-list.tsx";
 import { Shell } from "../shell.tsx";
+import { useStateNews } from "../state-news.ts";
 import { ToDo } from "../todo.tsx";
 import { listPane, openPane, useWide } from "../wide.ts";
 
@@ -114,8 +117,11 @@ function Panes() {
     };
   }, [missing, own]);
 
+  // On a phone the list is not there to hear of what is done on the mail opened from it.
+  useStateNews(markReadingOrder);
+
   return (
-    <Shell place={address ? undefined : (last?.place ?? own)}>
+    <Shell place={address ? undefined : (last?.place ?? own)} reading={!address}>
       <div className="lg:flex">
         {shown && (address || wide) ? (
           <ListPane key={shown.place} name={keyOf(shown)} beside={!address}>
@@ -160,6 +166,7 @@ function Panes() {
           </OpenPane>
         )}
       </div>
+      <Notice />
     </Shell>
   );
 }

@@ -1,10 +1,12 @@
+import Check from "lucide-react/icons/check";
+import Copy from "lucide-react/icons/copy";
 import ExternalLink from "lucide-react/icons/external-link";
 import LinkIcon from "lucide-react/icons/link";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
 import type { MailPage } from "../src/web-context.ts";
 import { ago, phase, span, useNow } from "./expiry.ts";
-import { Copyable } from "./mail-parts.tsx";
+import { useCopy } from "./mail-parts.tsx";
 
 /**
  * Sign-in links (docs/sign-in-links.md#in-the-web-client): To do's one link of a mail
@@ -28,6 +30,33 @@ function Warning({ children }: { children: string }) {
       <TriangleAlert aria-hidden="true" size={14} strokeWidth={1.8} className="mt-0.5 shrink-0" />
       <span>{children}</span>
     </li>
+  );
+}
+
+/** Copies a sign-in link, and says beside it, for a moment, what a click did. */
+function CopyLink({ url, host }: { url: string; host: string }) {
+  const { result, copy } = useCopy(url);
+  const name = `Copy sign-in link on ${host}`;
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={name}
+        title={name}
+        onClick={() => void copy()}
+        className="flex size-11 shrink-0 items-center justify-center rounded-full text-text hover:bg-hover"
+      >
+        {result?.copied ? (
+          <Check aria-hidden="true" size={17} strokeWidth={1.8} />
+        ) : (
+          <Copy aria-hidden="true" size={17} strokeWidth={1.8} />
+        )}
+      </button>
+      {/* Outside the button, whose name stays the action: a status is read out. */}
+      <output className="shrink-0 text-sm text-muted">
+        {result === null ? "" : result.copied ? "Copied" : "Not copied"}
+      </output>
+    </>
   );
 }
 
@@ -114,17 +143,13 @@ export function SignInLinks({
                 <span className="line-through">{candidate.host}</span>
               </p>
             ) : (
-              <Copyable
-                value={candidate.url ?? ""}
-                name={`Copy sign-in link on ${candidate.host}`}
-                copied="Copied"
-              >
+              <div className="flex min-w-0 items-center gap-2">
                 <a
                   href={https(candidate.url) ?? undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`Open sign-in link on ${candidate.host}`}
-                  className="flex min-h-11 min-w-0 items-center gap-2 rounded-full px-3 -ml-3 font-semibold text-text hover:bg-hover"
+                  className="flex min-h-11 min-w-0 items-center gap-2 rounded-full border border-line px-4 font-semibold text-text hover:bg-hover"
                 >
                   <ExternalLink
                     aria-hidden="true"
@@ -134,7 +159,8 @@ export function SignInLinks({
                   />
                   <span className="truncate">Open {candidate.host}</span>
                 </a>
-              </Copyable>
+                <CopyLink url={candidate.url ?? ""} host={candidate.host} />
+              </div>
             )}
             {candidate.label === "neutral" || candidate.words.length ? (
               <ul className="space-y-0.5">

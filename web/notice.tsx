@@ -1,0 +1,67 @@
+import { useEffect, useSyncExternalStore } from "react";
+
+/** How long what was done, and the offer to take it back, stay on screen. */
+const NOTICE_MS = 6000;
+
+/**
+ * What the last action did, over the foot of the screen: a problem, or a change with its
+ * Undo. One for the whole app, so that it outlives the screen it was made on: Done on a
+ * mail's page opens the next one.
+ */
+export interface Said {
+  text: string;
+  undo: (() => void) | null;
+  /** The mail it is of alone: it goes as that mail's page does. */
+  of?: string;
+}
+
+// Only what the owner does sets it, in the browser alone: the Worker's copy stays null.
+let said: Said | null = null;
+const listeners = new Set<() => void>();
+
+export function say(next: Said | null) {
+  said = next;
+  for (const listener of listeners) listener();
+}
+/** The page of a mail is left, and what was said of it alone with it. */
+export const hush = (of: string) => {
+  if (said?.of === of) say(null);
+};
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
+export function Notice() {
+  const shown = useSyncExternalStore(
+    subscribe,
+    () => said,
+    () => null,
+  );
+  useEffect(() => {
+    if (shown === null) return undefined;
+    const timer = setTimeout(() => say(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
+  return (
+    // Always there, so that a screen reader hears what is put in it.
+    <output
+      className={
+        shown
+          ? "fixed inset-x-4 bottom-20 z-20 mx-auto flex min-h-12 max-w-md items-center gap-3 rounded-xl bg-text pr-1 pl-4 text-sm text-on md:bottom-6 lg:inset-x-auto lg:left-55 lg:w-84 xl:w-100 print:hidden"
+          : undefined
+      }
+    >
+      {shown ? <span className="min-w-0 flex-1 py-2">{shown.text}</span> : null}
+      {shown?.undo ? (
+        <button
+          type="button"
+          onClick={shown.undo}
+          className="h-11 shrink-0 rounded-lg px-3 font-semibold"
+        >
+          Undo
+        </button>
+      ) : null}
+    </output>
+  );
+}

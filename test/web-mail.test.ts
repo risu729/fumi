@@ -1235,6 +1235,7 @@ describe("web mail list", () => {
         },
         // The page shows the HTML part in its frame (src/mail-html.ts), not here.
         html: true,
+        answers: false,
         // Not treated as spam: its remote images load by themselves (ADR 0019).
         remoteImagesHeld: false,
         attachments: [

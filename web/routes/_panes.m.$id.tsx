@@ -1,16 +1,18 @@
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
-import ArrowLeft from "lucide-react/icons/arrow-left";
-import ChevronDown from "lucide-react/icons/chevron-down";
 import Download from "lucide-react/icons/download";
 import FileIcon from "lucide-react/icons/file";
 import FileText from "lucide-react/icons/file-text";
-import ImageIcon from "lucide-react/icons/image";
+import ImageOff from "lucide-react/icons/image-off";
+import ShieldCheck from "lucide-react/icons/shield-check";
+import User from "lucide-react/icons/user";
 import X from "lucide-react/icons/x";
-import { Suspense, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
+import type { ConversationResult } from "../../src/web-context.ts";
 import { PaneFailed } from "../load-failed.tsx";
-import { MailStatePanel } from "../mail-state.tsx";
-import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
+import { CopyId, MoreItem, Reading } from "../mail-bar.tsx";
+import { StateBox } from "../mail-state.tsx";
+import { Code, HandlingLine } from "../mail-parts.tsx";
 import { LaterConversation } from "../conversation.tsx";
 import { darkenMail } from "../mail-dark.ts";
 import { cutSideways, fitWidth, unfit, wrapLongLines } from "../mail-fit.ts";
@@ -22,8 +24,10 @@ import { getConversation, getMail } from "../mail.ts";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
 import { requestContext } from "../request-context.ts";
+import { NO_FILTERS, writeQuery } from "../search-query.ts";
 import { foldHtml, quotedHtml } from "../frame-quote.ts";
 import { QuoteButton, ReplyText } from "../reply-text.tsx";
+import { Sheet } from "../sheet.tsx";
 import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
 
@@ -54,7 +58,7 @@ export const Route = createFileRoute("/_panes/m/$id")({
 
 function MailPage() {
   const loaded = Route.useLoaderData();
-  const router = useRouter();
+  const { id } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   // A reload or a step back to this page copies nothing again. Only the search changes,
@@ -63,61 +67,28 @@ function MailPage() {
     search.copy === "code"
       ? () => void navigate({ to: ".", search: {}, replace: true, resetScroll: false })
       : undefined;
-  return (
-    <div className="mx-auto max-w-3xl lg:mx-0">
-      {/* On a wide window the list is beside it, and there is nothing to go back to. */}
-      <header className="border-b border-line px-3 py-1.5 lg:hidden">
-        <Link
-          to="/"
-          aria-label="Back to the mail list"
-          title="Back to the mail list"
-          // Back in the app's history where there is one, so the list (or the search)
-          // comes back as it was, at its place; else to the newest mail.
-          onClick={(event) => {
-            // A click that opens a new tab or window keeps the link's own address.
-            if (
-              !router.history.canGoBack() ||
-              event.button !== 0 ||
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey
-            )
-              return;
-            event.preventDefault();
-            router.history.back();
-          }}
-          className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
-        >
-          <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
-        </Link>
-      </header>
-      {loaded.status === "ready" ? (
-        <>
-          {/* A new mail is a new page: no details of the one before stay open or loading. */}
-          <Mail
-            key={loaded.mail.id}
-            mail={loaded.mail}
-            now={loaded.now}
-            timeZone={loaded.timeZone}
-            copyNow={copyNow}
-          />
-          {/* A boundary of its own per mail: with one kept from the mail before, the
-              navigation would wait for the conversation. */}
-          <Suspense key={`conversation:${loaded.mail.id}`} fallback={null}>
-            <LaterConversation conversation={loaded.conversation} subject={loaded.mail.subject} />
-          </Suspense>
-        </>
-      ) : (
-        <main className="px-5 py-6 text-sm text-muted">
+  if (loaded.status !== "ready")
+    return (
+      <Reading id={id} state={null}>
+        <main className="px-4 py-6 text-sm text-muted lg:px-5">
           {loaded.status === "not_allowed"
             ? "This sign-in may not read mail."
             : loaded.status === "not_found"
               ? "There is no such mail."
               : "The mail could not be loaded. Reload to try again."}
         </main>
-      )}
-    </div>
+      </Reading>
+    );
+  return (
+    // A new mail is a new page: no details of the one before stay open or loading.
+    <Mail
+      key={loaded.mail.id}
+      mail={loaded.mail}
+      conversation={loaded.conversation}
+      now={loaded.now}
+      timeZone={loaded.timeZone}
+      copyNow={copyNow}
+    />
   );
 }
 
@@ -126,16 +97,19 @@ type Loaded = Extract<Awaited<ReturnType<typeof getMail>>, { status: "ready" }>;
 /** One mail. Every text here is the sender's: React writes it as text only. */
 function Mail({
   mail,
+  conversation,
   now,
   timeZone,
   copyNow,
 }: {
   mail: Loaded["mail"];
+  conversation: Promise<ConversationResult>;
   now: number;
   timeZone: string;
   /** Copies the code as the page opens (a notification's tap). */
   copyNow?: (() => void) | undefined;
 }) {
+  const navigate = useNavigate();
   const received = receivedTime(mail.receivedAt, now, timeZone);
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
@@ -143,111 +117,112 @@ function Mail({
   // (ADR 0019 decision 5): the mail they were shown for, so another mail starts held.
   const [imagesShownFor, setImagesShownFor] = useState<string | null>(null);
   const imagesHeld = mail.remoteImagesHeld && imagesShownFor !== mail.id;
-  // How fumi handled it and how it arrived, which a tap on the sender opens in place (the
-  // owner, 2026-12-11 17:13 UTC); the addresses and the outcome line stay on the page
-  // (2026-12-12 03:15 UTC).
+  // How fumi handled it and how it arrived stand behind one tap (owner, 2026-12-11 17:13
+  // UTC); the addresses and the outcome line stay on the page (2026-12-12 03:15 UTC).
   const details = useMailDetails(mail.id);
-  const infoId = useId();
   const sender = mail.from?.name ?? mail.from?.address ?? "Unknown sender";
-  return (
-    <main>
-      <div className="border-b border-line px-5 py-4">
-        <h1 className="text-xl font-semibold wrap-anywhere">{mail.subject || "(no subject)"}</h1>
-        <p className="mt-2 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            aria-expanded={details.open}
-            aria-controls={details.open ? infoId : undefined}
-            title="About this mail"
-            onClick={() => (details.open ? details.close() : details.show())}
-            className="-ml-2 flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 text-left wrap-anywhere hover:bg-hover"
-          >
-            <SenderLogo logo={mail.logo} />
-            <span className="ml-0.5">
-              <span className="text-base font-semibold">{sender}</span>
-              <span className="sr-only">, about this mail</span>
-            </span>
-            <ChevronDown
-              aria-hidden="true"
-              size={16}
-              strokeWidth={2}
-              className={`shrink-0 text-muted transition-transform ${details.open ? "rotate-180" : ""}`}
-            />
-          </button>
-          {received && mail.receivedAt ? (
-            <time
-              dateTime={mail.receivedAt}
-              className="shrink-0 text-[13px] text-faint tabular-nums"
-            >
-              {received.full}
-            </time>
-          ) : null}
-        </p>
-        <Addresses mail={mail} />
-        {mail.outcome ? (
-          <p className="mt-1.5 flex min-w-0 text-sm text-muted">
-            <Outcome outcome={mail.outcome} />
-          </p>
-        ) : null}
-        {mail.state ? (
-          <MailStatePanel
-            key={mail.id}
-            id={mail.id}
-            state={mail.state}
-            now={now}
-            timeZone={timeZone}
-          />
-        ) : null}
-        {details.open ? <MailInfo id={infoId} state={details} /> : null}
-        {mail.code ? <Code code={mail.code} now={now} copyNow={copyNow} /> : null}
-        {mail.signIn ? (
-          <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
-        ) : null}
-        <Reservations reservations={mail.reservations} now={now} />
-        {mail.html ? (
-          <button
-            type="button"
-            aria-pressed={asText}
-            onClick={() => setAsText(!asText)}
-            className="mt-2 -ml-3 flex h-11 items-center rounded-full px-3 text-[13px] text-muted hover:bg-hover aria-pressed:font-medium aria-pressed:text-text"
-          >
-            <Glyph icon={FileText} word="Text only" alone />
-          </button>
-        ) : null}
-        {imagesHeld && !asText ? (
-          <button
-            type="button"
-            onClick={() => setImagesShownFor(mail.id)}
-            className="mt-2 -ml-3 flex h-11 items-center rounded-full px-3 text-[13px] text-muted hover:bg-hover"
-          >
-            <Glyph icon={ImageIcon} word="Show images" alone />
-          </button>
-        ) : null}
-      </div>
-      {mail.html && !asText ? (
-        <MailFrame
-          id={mail.id}
-          showImages={mail.remoteImagesHeld && !imagesHeld}
-          key={`${mail.id}:${imagesHeld}`}
-        />
-      ) : (
-        <Body key={mail.id} body={mail.body} />
-      )}
-      {mail.attachments.length > 0 ? (
-        // A new mail starts with its own tiles and frees the PDFs of the one before.
-        <Attachments key={mail.id} files={mail.attachments} />
+  const address = mail.from?.address ?? null;
+  const more = (
+    <>
+      <MoreItem icon={ShieldCheck} onPick={details.show}>
+        Sender and handling
+      </MoreItem>
+      {address ? (
+        <MoreItem
+          icon={User}
+          onPick={() =>
+            void navigate({
+              to: "/mail",
+              search: { q: writeQuery("", { ...NO_FILTERS, from: address }) },
+            })
+          }
+        >
+          {`All mail from ${sender}`}
+        </MoreItem>
+      ) : null}
+      {mail.html ? (
+        <MoreItem icon={FileText} onPick={() => setAsText(!asText)}>
+          {asText ? "Show as the sender wrote it" : "Show as plain text"}
+        </MoreItem>
       ) : null}
       {/* The ID that fumi's MCP tools take, to name this mail to Claude or a bot (owner,
           2026-12-11 16:06 UTC). */}
-      <footer className="border-t border-line px-5 py-2 text-[13px] text-muted">
-        <Copyable value={mail.id} name="Copy mail ID" copied="Copied mail ID">
-          <span className="min-w-0 wrap-anywhere">
-            <span className="sr-only">Mail ID </span>
-            <code className="font-mono">{mail.id}</code>
-          </span>
-        </Copyable>
-      </footer>
-    </main>
+      <CopyId id={mail.id} name="mail ID" />
+    </>
+  );
+  const part = (which: "earlier" | "later" | undefined, waiting: ReactNode) => (
+    // A boundary of its own per mail: with one kept from the mail before, the navigation
+    // would wait for the conversation.
+    <Suspense key={`${which}:${mail.id}`} fallback={waiting}>
+      <LaterConversation conversation={conversation} subject={mail.subject} part={which} />
+    </Suspense>
+  );
+  return (
+    <Reading id={mail.id} state={mail.state} more={more}>
+      <main>
+        <div className="px-4 pt-1 pb-1 lg:px-5 lg:pt-5">
+          <h1 className="text-[21px] leading-7 font-semibold wrap-anywhere">
+            {mail.subject || "(no subject)"}
+          </h1>
+          <div className="mt-2 flex min-w-0 items-center gap-2">
+            <SenderLogo logo={mail.logo} />
+            <p className="min-w-0 flex-1 font-semibold wrap-anywhere">{sender}</p>
+            {received && mail.receivedAt ? (
+              <time
+                dateTime={mail.receivedAt}
+                className="shrink-0 text-[13px] text-faint tabular-nums"
+              >
+                {received.full}
+              </time>
+            ) : null}
+          </div>
+          <Addresses mail={mail} />
+          <HandlingLine outcome={mail.outcome} onOpen={details.show} />
+          {mail.state ? <StateBox state={mail.state} now={now} timeZone={timeZone} /> : null}
+          {mail.code ? <Code code={mail.code} now={now} copyNow={copyNow} /> : null}
+          {mail.signIn ? (
+            <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
+          ) : null}
+          <Reservations reservations={mail.reservations} now={now} />
+          {imagesHeld && !asText ? (
+            <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-hover pl-3 text-sm">
+              <ImageOff aria-hidden="true" size={16} strokeWidth={1.8} className="shrink-0" />
+              <span className="flex-1">Images are held back.</span>
+              <button
+                type="button"
+                onClick={() => setImagesShownFor(mail.id)}
+                className="min-h-12 rounded-xl px-3 font-semibold hover:opacity-80"
+              >
+                Show images
+              </button>
+            </div>
+          ) : null}
+          {/* Its place is kept while it is read, so the body does not move under the eye. */}
+          {mail.answers
+            ? part("earlier", <div className="mt-3 h-[58px] rounded-xl border border-line" />)
+            : null}
+        </div>
+        {mail.html && !asText ? (
+          <MailFrame
+            id={mail.id}
+            showImages={mail.remoteImagesHeld && !imagesHeld}
+            key={`${mail.id}:${imagesHeld}`}
+          />
+        ) : (
+          <Body key={mail.id} body={mail.body} />
+        )}
+        {mail.attachments.length > 0 ? (
+          // A new mail starts with its own tiles and frees the PDFs of the one before.
+          <Attachments key={mail.id} files={mail.attachments} />
+        ) : null}
+        {part(mail.answers ? "later" : undefined, null)}
+        {details.open ? (
+          <Sheet title="Sender and handling" place="side" onClosed={details.close}>
+            <MailInfo state={details} />
+          </Sheet>
+        ) : null}
+      </main>
+    </Reading>
   );
 }
 
@@ -273,7 +248,7 @@ function Addresses({ mail }: { mail: Loaded["mail"] }) {
   ];
   const shown = rows.filter(([, addresses]) => addresses.length > 0);
   return shown.length ? (
-    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
+    <dl className="mt-0.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
       {shown.map(([word, addresses]) => (
         <div key={word} className="contents">
           <dt className="text-faint">{word}</dt>
@@ -556,9 +531,13 @@ function LinkedText({ text }: { text: string }) {
 /** The body as text: the text part, or the HTML part read as text. */
 function Body({ body }: { body: Loaded["mail"]["body"] }) {
   if (body === null)
-    return <p className="px-5 py-6 text-sm text-muted">The body of this mail is not available.</p>;
+    return (
+      <p className="px-4 py-6 text-sm text-muted lg:px-5">
+        The body of this mail is not available.
+      </p>
+    );
   return (
-    <div className="px-5 py-5">
+    <div className="px-4 py-5 lg:px-5">
       {body.text.trim() === "" ? (
         body.omitted > 0 ? null : (
           <p className="text-sm text-muted">This mail has no text.</p>
@@ -748,7 +727,7 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
   return (
     // Inset as the text is, so the mail's lines start under the subject and keep clear of
     // a phone's edges (owner, 2026-12-12 03:29 UTC). The frame's ground matches the page's.
-    <div className="px-5 py-5">
+    <div className="px-4 py-5 lg:px-5">
       <iframe
         ref={frame}
         id={frameId}

@@ -14,8 +14,10 @@ import type {
 } from "../src/web-context.ts";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { changeMailState, problemOf } from "./mail-state.tsx";
+import { say } from "./notice.tsx";
 import { TONES, reasonOf, resultOf } from "./mail-parts.tsx";
 import { clockTime, dayOf, receivedTime } from "./time.ts";
+import { setReadingOrder } from "./reading-order.ts";
 import { SenderLogo } from "./sender-logo.tsx";
 
 /** A row of the list, or of search results with what the search found in it. */
@@ -346,9 +348,6 @@ function SwipeRow(props: {
   );
 }
 
-/** How long the last Done or Keep offers to take it back. */
-const UNDO_MS = 6000;
-
 /**
  * `words`: what a search looked for, marked in the rows' excerpts. `stateChange`: rows
  * can be swiped to Done, Keep or back to To do (docs/mail-state.md#the-web-client).
@@ -369,15 +368,7 @@ export function MailList(props: {
   const [swiped, setSwiped] = useState<
     ReadonlyMap<string, { base: State; from: State; to: State }>
   >(() => new Map());
-  // What the last change did, over the foot of the screen: a problem, or the change with
-  // its Undo, until it is taken back or its time has passed.
-  const [said, setSaid] = useState<{ text: string; undo: (() => void) | null } | null>(null);
-  useEffect(() => {
-    if (said === null) return undefined;
-    const timer = setTimeout(() => setSaid(null), UNDO_MS);
-    return () => clearTimeout(timer);
-  }, [said]);
-  const setProblem = (text: string) => setSaid({ text, undo: null });
+  const setProblem = (text: string) => say({ text, undo: null });
   const shows = (mail: Row, change: { base: State; from: State }) =>
     mail.state === change.base || mail.state === change.from;
   const all = props.sections.flatMap((section) => section.rows);
@@ -396,6 +387,12 @@ export function MailList(props: {
     const change = swiped.get(mail.id);
     return change && shows(mail, change) ? change.to : mail.state;
   };
+  // A mail's page goes on to the rows around it (web/reading-order.ts).
+  useEffect(() => {
+    setReadingOrder(
+      all.map((mail) => ({ id: mail.id, sms: mail.sms !== null, state: stateOf(mail) })),
+    );
+  });
   const change = props.stateChange ?? null;
   // To do only for mail that reads new once its decision is taken back.
   const reopens = (mail: Row) =>
@@ -409,7 +406,7 @@ export function MailList(props: {
     to: State,
     taking: { note: string | null } | null,
   ) => {
-    setSaid(null);
+    say(null);
     const before = swiped.get(mail.id);
     const base = before?.base ?? (mail.state as State);
     setSwiped((current) => new Map(current).set(mail.id, { base, from, to }));
@@ -436,7 +433,7 @@ export function MailList(props: {
         setProblem(problemOf(result.status));
         return;
       } else if (!taking)
-        setSaid({
+        say({
           text: to === "done" ? "Done" : to === "kept" ? "Kept" : "Back in To do",
           // With the note it had, such as what is owed on a kept mail.
           undo: () => void swipe(mail, to, from, { note: mail.state === from ? mail.note : null }),
@@ -505,25 +502,6 @@ export function MailList(props: {
           </section>
         ),
       )}
-      {/* Always there, so that a screen reader hears what is put in it. */}
-      <output
-        className={
-          said
-            ? "fixed inset-x-4 bottom-20 z-20 mx-auto flex min-h-12 max-w-md items-center gap-3 rounded-xl bg-text pr-1 pl-4 text-sm text-on md:bottom-6 lg:inset-x-auto lg:left-55 lg:w-84 xl:w-100"
-            : undefined
-        }
-      >
-        {said ? <span className="min-w-0 flex-1 py-2">{said.text}</span> : null}
-        {said?.undo ? (
-          <button
-            type="button"
-            onClick={said.undo}
-            className="h-11 shrink-0 rounded-lg px-3 font-semibold"
-          >
-            Undo
-          </button>
-        ) : null}
-      </output>
     </>
   );
 }

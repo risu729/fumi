@@ -12,6 +12,7 @@ import Inbox from "lucide-react/icons/inbox";
 import Mail from "lucide-react/icons/mail";
 import Reply from "lucide-react/icons/reply";
 import Server from "lucide-react/icons/server";
+import ShieldAlert from "lucide-react/icons/shield-alert";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import Signature from "lucide-react/icons/signature";
 import { useRef, useState } from "react";
@@ -28,7 +29,7 @@ import { SenderLogo } from "./sender-logo.tsx";
 import { receivedTime } from "./time.ts";
 
 /**
- * A mail's details, which the mail page opens in place: read when first opened, once, and
+ * A mail's details, which the mail page opens over it: read when first opened, once, and
  * kept while the page is open; a failed read is tried again on the next `show`.
  */
 export function useMailDetails(id: string) {
@@ -53,22 +54,18 @@ export function useMailDetails(id: string) {
 }
 
 /**
- * What the page does not show of a mail, opened in place below its sender by a tap on the
- * sender: how fumi handled it and how it arrived, read when first opened. The addresses
- * and the outcome line are on the page itself.
+ * What the page does not show of a mail, behind one tap: whether its sender is verified,
+ * how fumi handled it, and folded below, how it arrived. Read when first opened.
  */
-export function MailInfo(props: { id: string; state: ReturnType<typeof useMailDetails> }) {
+export function MailInfo(props: { state: ReturnType<typeof useMailDetails> }) {
   const { details, show } = props.state;
   return (
-    <section
-      id={props.id}
-      aria-label="About this mail"
-      className="mt-2 flex flex-col gap-5 rounded-xl border border-line px-4 py-4"
-    >
+    <div className="flex flex-col gap-5 px-5 pt-1 pb-6">
       {details?.status === "ready" ? (
         <>
-          <div>
-            <h2 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h2>
+          <Verified sender={details.sender} />
+          <section>
+            <h3 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h3>
             {details.handling ? (
               <HandlingRows
                 handling={details.handling}
@@ -82,17 +79,54 @@ export function MailInfo(props: { id: string; state: ReturnType<typeof useMailDe
                 it.
               </p>
             )}
-          </div>
-          <div>
-            <h2 className="mb-3 text-[13px] font-semibold text-muted">How it arrived</h2>
-            <Sender sender={details.sender} at={details} />
-          </div>
+          </section>
+          <details className="border-y border-line">
+            <summary className="flex min-h-12 cursor-pointer items-center text-[15px] font-semibold">
+              Authentication and delivery
+            </summary>
+            <div className="pt-1 pb-4">
+              <Sender sender={details.sender} at={details} />
+            </div>
+          </details>
         </>
       ) : (
         // Loading, or why it could not be shown.
         <NotReady details={details} retry={show} />
       )}
-    </section>
+    </div>
+  );
+}
+
+/**
+ * Whether the mail's sending domain is who it says, in one sentence: Cloudflare's DMARC
+ * result, of the sender's own delivery alone (a forwarded mail's is Gmail's).
+ */
+function Verified({ sender }: { sender: MailSender }) {
+  const { auth } = sender;
+  if (sender.relayed || !auth?.found) return null;
+  const dmarc = auth.results.find((item) => item.method === "dmarc");
+  const domain = dmarc?.properties["header.from"];
+  const passed = dmarc?.result === "pass" && domain !== undefined;
+  const Icon = passed ? ShieldCheck : ShieldAlert;
+  return (
+    <p className="flex gap-2.5 text-sm text-muted">
+      <Icon
+        aria-hidden="true"
+        size={19}
+        strokeWidth={1.8}
+        className={`mt-px shrink-0 ${passed ? "text-text" : "text-warn"}`}
+      />
+      <span className="min-w-0 wrap-anywhere">
+        {passed ? (
+          <>
+            <span className="font-semibold text-text">{domain}</span> is verified as the sending
+            domain (DMARC pass).
+          </>
+        ) : (
+          `The sending domain is not verified (DMARC ${dmarc?.result ?? "none"}).`
+        )}
+      </span>
+    </p>
   );
 }
 

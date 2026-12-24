@@ -311,17 +311,20 @@ The [web client](web-client.md) reads and changes the same state:
   is owed on a `kept` one or what an agent wrote on a `done` one. Beside an open
   mail, the mail and its row show each other's changes. The list and the search
   carry `stateChange` (`{ start }`, null without `mail:state`) for this.
-- **Page.** A mail or SMS page with a state shows a "Status" region under its
-  header: the value ("To do" for `new`), who decided it and when, the `kept`
-  note, and the earlier changes behind "History". With `mail:state` (and
-  `sms:read` for an SMS) it has buttons for the two other states, one tap each:
-  **Done**, **Keep** (no note: owner, 2026-12-12 17:30 UTC) and
-  **Back to To do** (`new`, only for an item received at or after the start
-  time: `canReopen`). Each button sends the state the page showed as
-  `expected_state`, so a decision made meanwhile by an agent is not overwritten:
-  the page reads again and says "Someone changed it meanwhile; this is the
-  latest." The buttons are 44 px tall. The actor is `web`, which agents cannot
-  claim. Imported mail and stateless items show no region.
+- **Page.** A mail or SMS page with a state that somebody decided shows a
+  "Status" region under its header: the `kept` note, the value ("To do" for
+  `new`), who decided it and when, and the earlier changes behind "History".
+  With `mail:state` (and `sms:read` for an SMS) its
+  [bar](web-client.md#the-bar-of-an-opened-mail) has buttons for the other
+  states, one tap each: **Done**, **Keep** (no note: owner, 2026-12-12 17:30
+  UTC) and **Back to To do** (`new`, only for an item received at or after the
+  start time: `canReopen`). Done opens the next one still to do in the list, and
+  each change offers Undo for 6 s, which writes the note again too. Each button
+  sends the state the page showed as `expected_state`, so a decision made
+  meanwhile by an agent is not overwritten: the page reads again and says
+  "Someone changed it meanwhile; this is the latest." The buttons are 48 px tall
+  on a phone. The actor is `web`, which agents cannot claim. Imported mail and
+  stateless items show no region and no buttons.
 - **State filter.** The [State chip](web-client.md#filters) has Any, To do, Kept
   and Done on every view, written as the
   [`is:` operators](#searching-by-state); any typed state sets the chip
