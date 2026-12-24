@@ -656,7 +656,15 @@ async function failedSource(db: Session, rawKey: string): Promise<RoutingDispatc
     return null;
   }
 }
-async function job(
+async function job(db: Session, ...args: JobArguments): Promise<void> {
+  // One batch, so the mail is closed only with the decision this lease wrote.
+  await db.batch(jobStatements(db, ...args));
+}
+type JobArguments =
+  Parameters<typeof jobStatements> extends [unknown, ...infer Rest] ? Rest : never;
+
+/** The statements `job` writes, for a caller with more to write in the same batch. */
+function jobStatements(
   db: Session,
   item: RoutingDispatchSource,
   revision: number,
@@ -703,12 +711,9 @@ async function job(
       item.rawKey,
       token,
     );
-  if (closeAs === null) {
-    await update.run();
-    return;
-  }
-  // One batch, so the mail is closed only with the decision this lease wrote.
-  await db.batch([update, ...closeStatements(db, item, closeAs, closeNote, now)]);
+  return closeAs === null
+    ? [update]
+    : [update, ...closeStatements(db, item, closeAs, closeNote, now)];
 }
 
 /** The principal stored with a state routing writes (`mail_states.principal`). */
@@ -1474,6 +1479,9 @@ async function recordInputUnavailable(
     : "held";
 }
 
+const outboxRow = (db: Session, operationId: string) =>
+  db.prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=?").bind(operationId);
+
 async function attempt(
   env: RoutingDispatchEnvironment,
   db: Session,
@@ -1492,12 +1500,11 @@ async function attempt(
   gated = true,
   /** The static rule that decided this notification; kept with the payload it built. */
   ruleId: string | null = null,
+  /** The lane's row, when the caller read it (null for none) under the lease `globalToken`. */
+  known?: Outbox | null,
 ): Promise<Outbox["state"] | "held" | { state: "ignored"; evidenceCode: string }> {
   const operationId = await routingOperationId(item.rawKey, lane);
-  let row = await db
-    .prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=?")
-    .bind(operationId)
-    .first<Outbox>();
+  let row = known === undefined ? await outboxRow(db, operationId).first<Outbox>() : known;
   // Settled for good. This includes a `signIn` decline that never left fumi (failure code
   // `no_sign_in`): unlike an unsent offer it is not rebuilt, so a later pass cannot offer
   // the source to this owner after a lower one.
@@ -1655,6 +1662,52 @@ async function attempt(
       return "held";
   }
   if (row && (grantChanged(row) || classificationChanged(row))) return "held";
+  const token = crypto.randomUUID();
+  let attemptExpiresAt = 0;
+  const fence = sourceFence(item);
+  // The claim binds the exact bytes sent. A worker whose source lease
+  // expired may still rebuild a never-attempted row: the bytes sent must be the
+  // bytes whose hash D1 keeps for receipts and reconciliation, and the source and
+  // grant identity a retry compares must be the ones checked above. A stored rule set is
+  // never changed, so it is still current while no newer one exists (ADR 0020).
+  const claim = (requestSha256: string) => {
+    attemptExpiresAt = Date.now() + adapter.timeoutMs;
+    return db
+      .prepare(`UPDATE routing_dispatch_outbox SET state='sending',lease_token=?,lease_until=?,attempts=attempts+1,attempt_expires_at=?,
+    revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND request_sha256=?
+    AND source_sha256=? AND extraction_updated_at=? AND manifest_key=? AND grant_fields_json=?
+    AND state IN ('ready','retry','revoked') AND attempts<? AND NOT (${ATTEMPTED_WEBHOOK} AND generation<>?)
+    AND NOT (${SIGN_IN_ROW_SQL} AND created_at<=?) AND EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
+      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)
+    AND (SELECT max(id) FROM routing_rule_sets)=?`)
+      .bind(
+        token,
+        Date.now() + 30_000,
+        attemptExpiresAt,
+        config.artifact.revision,
+        config.artifact.generation,
+        targetId,
+        JSON.stringify(adapter),
+        fingerprint,
+        now,
+        operationId,
+        requestSha256,
+        item.rawSha256,
+        item.extractionUpdatedAt,
+        item.manifestKey,
+        JSON.stringify(fields),
+        MAX_ATTEMPTS,
+        config.artifact.generation,
+        now - SIGN_IN_KEEP_MS,
+        item.rawKey,
+        ...fence.binds,
+        globalToken,
+        config.configurationSha256,
+        Date.now(),
+        config.stored.id,
+      );
+  };
+  let claimed: D1Result | undefined;
   if (!row) {
     const input = signInInput ?? (await projected());
     if (input === INPUT_UNAVAILABLE)
@@ -1686,8 +1739,9 @@ async function attempt(
     });
     if (new TextEncoder().encode(body).byteLength > 32 * 1024) return "held";
     const hash = await dispatchDigest(body);
-    // The insert and the read of the row that won, in one round trip.
-    const [, inserted] = await db.batch<Outbox>([
+    // The insert and the read of the row that won, in one round trip. An owner's offer
+    // passes no gate, so it is claimed in the same one: a mail waits for each.
+    const statements = [
       db
         .prepare(`INSERT OR IGNORE INTO routing_dispatch_outbox(operation_id,raw_key,lane,revision,generation,source_sha256,
       extraction_updated_at,manifest_key,target_id,adapter_json,credential_sha256,payload_json,request_sha256,grant_fields_json,rule_id,state,created_at,updated_at)
@@ -1711,8 +1765,11 @@ async function attempt(
           now,
           now,
         ),
-      db.prepare("SELECT * FROM routing_dispatch_outbox WHERE operation_id=?").bind(operationId),
-    ]);
+      outboxRow(db, operationId),
+    ];
+    if (lane !== "action" && budget.remaining > 0) statements.push(claim(hash));
+    const [, inserted, sending] = await db.batch<Outbox>(statements);
+    claimed = sending;
     row = inserted?.results[0] ?? null;
     // A concurrent worker inserted a different payload first. Its decision was never
     // checked here, so hold; the next pass sends it if the decision is unchanged and
@@ -1744,8 +1801,10 @@ async function attempt(
     if (gate.outcome === "ignore") return ignore(gate.evidenceCode);
     if (gate.outcome !== "allow") return "held";
   }
-  if (budget.remaining <= 0 || !(await currentFence(db, config, globalToken, item))) return "held";
+  if (budget.remaining <= 0) return "held";
   if (lane === "action" && gated && resolution && runtime.gateNotification) {
+    // The claim checks the same fence; a gate is not asked again for a source that moved on.
+    if (!(await currentFence(db, config, globalToken, item))) return "held";
     const gate = v.parse(
       gateSchema,
       await boundedCallback(runtime.gateNotification(item, resolution, operationId)),
@@ -1753,46 +1812,7 @@ async function attempt(
     if (gate.outcome === "ignore") return ignore(gate.evidenceCode);
     if (gate.outcome !== "allow") return "held";
   }
-  const token = crypto.randomUUID();
-  const attemptExpiresAt = Date.now() + adapter.timeoutMs;
-  const fence = sourceFence(item);
-  // The claim binds the exact row read above. A worker whose source lease
-  // expired may still rebuild a never-attempted row: the bytes sent must be the
-  // bytes whose hash D1 keeps for receipts and reconciliation, and the source and
-  // grant identity a retry compares must be the ones checked above.
-  const claimed = await db
-    .prepare(`UPDATE routing_dispatch_outbox SET state='sending',lease_token=?,lease_until=?,attempts=attempts+1,attempt_expires_at=?,
-    revision=?,generation=?,target_id=?,adapter_json=?,credential_sha256=?,updated_at=? WHERE operation_id=? AND request_sha256=?
-    AND source_sha256=? AND extraction_updated_at=? AND manifest_key=? AND grant_fields_json=?
-    AND state IN ('ready','retry','revoked') AND attempts<? AND NOT (${ATTEMPTED_WEBHOOK} AND generation<>?)
-    AND NOT (${SIGN_IN_ROW_SQL} AND created_at<=?) AND EXISTS(SELECT 1 FROM routing_dispatch_control c JOIN routing_dispatch_jobs j ON j.raw_key=?
-      WHERE ${fence.sql} AND c.id=1 AND c.accepting=1 AND c.paused=0 AND j.lease_token=? AND c.configuration_sha256=? AND j.lease_until>?)`)
-    .bind(
-      token,
-      Date.now() + 30_000,
-      attemptExpiresAt,
-      config.artifact.revision,
-      config.artifact.generation,
-      targetId,
-      JSON.stringify(adapter),
-      fingerprint,
-      now,
-      operationId,
-      row.request_sha256,
-      item.rawSha256,
-      item.extractionUpdatedAt,
-      item.manifestKey,
-      JSON.stringify(fields),
-      MAX_ATTEMPTS,
-      config.artifact.generation,
-      now - SIGN_IN_KEEP_MS,
-      item.rawKey,
-      ...fence.binds,
-      globalToken,
-      config.configurationSha256,
-      Date.now(),
-    )
-    .run();
+  claimed ??= await claim(row.request_sha256).run();
   if (claimed.meta.changes !== 1) return "held";
   budget.remaining--;
   if (adapter.kind === "webhook") {
@@ -2797,6 +2817,9 @@ export interface IngressOwnerOffer {
   mail?: { text: string | null; html: string | null; raw: Uint8Array };
   /** No offer starts after this instant (epoch milliseconds). */
   deadline: number;
+  /** Settles once the source is in the catalog, and rejects when it is not. Without it
+   * the source is already there. */
+  catalogued?: Promise<void>;
 }
 export type IngressOwnerResult =
   | { status: "inactive" | "not_live" | "no_owner" | "busy" | "input_unavailable" | "late" }
@@ -2821,10 +2844,20 @@ async function ingressRound(
 ): Promise<{ state: Outbox["state"] | "held"; sent: boolean } | "busy"> {
   const now = runtime.now?.() ?? Date.now();
   const token = crypto.randomUUID();
-  // The job row and the lease in one round trip. One offer of at most the adapter
+  const { candidate, owner } = match;
+  const lane = `owner:${candidate.pluginId}`;
+  const operationId = await routingOperationId(item.rawKey, lane);
+  const release = () =>
+    db
+      .prepare(
+        "UPDATE routing_dispatch_jobs SET lease_token=NULL,lease_until=0 WHERE raw_key=? AND lease_token=?",
+      )
+      .bind(item.rawKey, token);
+  // The job row, the lease and what the round reads under it, in one round trip: a mail
+  // the owner waits for waits for each. One offer of at most the adapter
   // timeout, not a classification: a shorter lease than Cron's, so an interrupted round
   // does not keep the Workflow hook out for long.
-  const [, lease] = await db.batch([
+  const [, lease, priorRows, laneRows] = await db.batch<Record<string, unknown>>([
     db
       .prepare(`INSERT OR IGNORE INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
       VALUES(?,?,?,?,'waiting',?)`)
@@ -2834,28 +2867,20 @@ async function ingressRound(
         `UPDATE routing_dispatch_jobs SET lease_token=?,lease_until=? WHERE raw_key=? AND lease_until<=?`,
       )
       .bind(token, Date.now() + INGRESS_LEASE, item.rawKey, Date.now()),
-  ]);
-  if (lease?.meta.changes !== 1) return "busy";
-  try {
     // An outcome another pass already recorded for this source stands, as in routeOne.
-    const prior = await db
+    db
       .prepare(`SELECT state FROM routing_dispatch_outbox WHERE raw_key=?
       AND (state IN ('handled','accepted','sending','uncertain') OR (lane!='action' AND state IN ('rejected','dead')))
       LIMIT 1`)
-      .bind(item.rawKey)
-      .first<{ state: Outbox["state"] }>();
+      .bind(item.rawKey),
+    outboxRow(db, operationId),
+  ]);
+  if (lease?.meta.changes !== 1) return "busy";
+  let released = false;
+  try {
+    const prior = priorRows?.results[0] as { state: Outbox["state"] } | undefined;
     if (prior) return { state: prior.state, sent: false };
-    const { candidate, owner } = match;
-    const lane = `owner:${candidate.pluginId}`;
-    const operationId = await routingOperationId(item.rawKey, lane);
-    const attempts = async () =>
-      (
-        await db
-          .prepare("SELECT attempts FROM routing_dispatch_outbox WHERE operation_id=?")
-          .bind(operationId)
-          .first<{ attempts: number }>()
-      )?.attempts ?? 0;
-    const before = await attempts();
+    const budget = { remaining: 1 };
     const result = await attempt(
       env,
       db,
@@ -2872,7 +2897,11 @@ async function ingressRound(
         manifestSha256: candidate.manifestSha256,
       },
       runtime,
-      { remaining: 1 },
+      budget,
+      undefined,
+      undefined,
+      undefined,
+      (laneRows?.results[0] as Outbox | undefined) ?? null,
     );
     const state = typeof result === "string" ? result : "held";
     // The MIME Workflow routes the source again once it is extracted: this job's
@@ -2880,38 +2909,38 @@ async function ingressRound(
     // select it. Only the owner lane's state is recorded here.
     // A lane that ended rejected or dead stays `waiting` too: the later pass notifies it
     // as an owner failure (ADR 0014).
-    await job(
-      db,
-      item,
-      config.artifact.revision,
-      state === "handled" ? "complete" : "waiting",
-      state === "handled"
-        ? null
-        : state === "uncertain"
-          ? "owner_uncertain"
-          : state === "not_applicable"
-            ? "owner_declined"
-            : state === "held"
-              ? "ingress_held"
-              : ["dead", "rejected"].includes(state)
-                ? "owner_failed"
-                : "owner_pending",
-      now,
-      token,
-      null,
-      undefined,
-      // An owner that handled it closes the source here: a completed SMS job is never
-      // routed again (ADR 0017 item 7).
-      state === "handled" ? lane : null,
-    );
-    return { state, sent: (await attempts()) > before };
+    await db.batch([
+      ...jobStatements(
+        db,
+        item,
+        config.artifact.revision,
+        state === "handled" ? "complete" : "waiting",
+        state === "handled"
+          ? null
+          : state === "uncertain"
+            ? "owner_uncertain"
+            : state === "not_applicable"
+              ? "owner_declined"
+              : state === "held"
+                ? "ingress_held"
+                : ["dead", "rejected"].includes(state)
+                  ? "owner_failed"
+                  : "owner_pending",
+        now,
+        token,
+        null,
+        undefined,
+        // An owner that handled it closes the source here: a completed SMS job is never
+        // routed again (ADR 0017 item 7).
+        state === "handled" ? lane : null,
+      ),
+      release(),
+    ]);
+    released = true;
+    // Each claimed attempt takes one from the budget.
+    return { state, sent: budget.remaining === 0 };
   } finally {
-    await db
-      .prepare(
-        "UPDATE routing_dispatch_jobs SET lease_token=NULL,lease_until=0 WHERE raw_key=? AND lease_token=?",
-      )
-      .bind(item.rawKey, token)
-      .run();
+    if (!released) await release().run();
   }
 }
 
@@ -2937,7 +2966,9 @@ export async function offerOwnerAtIngress(
   if (!matches.length) return { status: "no_owner" };
   await bindDestinationIdentity(config, transportFor(env, runtime));
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  if ((await observe(db, config)) !== "active") return { status: "inactive" };
+  // Observing dispatch needs no source, so it does not wait for the catalog commit.
+  const [state] = await Promise.all([observe(db, config), input.catalogued]);
+  if (state !== "active") return { status: "inactive" };
   const row = await db
     .prepare(`SELECT s.raw_key,s.raw_sha256,s.received_at,s.receipt_snapshot,s.external_id
     FROM archive_sources s WHERE s.raw_key=? AND ${LIVE_SOURCE_SQL}`)

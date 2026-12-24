@@ -128,7 +128,7 @@ export async function prepareOwnerOffer(env: Env, bytes: Uint8Array): Promise<Pr
 export async function offerPreparedOwner(
   env: Env,
   prepared: Extract<PreparedOwnerOffer, { status: "ready" }>,
-  source: { rawKey: string; rawSha256: string; receivedAt: string },
+  source: { rawKey: string; rawSha256: string; receivedAt: string; catalogued?: Promise<void> },
   runtime: RoutingDispatchRuntime = {},
 ): Promise<IngressOwnerResult> {
   return offerOwnerAtIngress(
@@ -141,6 +141,7 @@ export async function offerPreparedOwner(
       text: prepared.text,
       mail: prepared.mail,
       deadline: Date.parse(source.receivedAt) + INGRESS_OWNER_LIMITS.windowMs,
+      ...(source.catalogued ? { catalogued: source.catalogued } : {}),
     },
     runtime,
   );
