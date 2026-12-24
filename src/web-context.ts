@@ -263,6 +263,14 @@ export type SetMailStateResult =
   | { status: "changed"; state: "new" | "kept" | "done" | null }
   | { status: "mismatch" | "invalid" | "not_allowed" | "not_found" | "unavailable" };
 
+/** One change of a state, as a row or a page asks for it; `expected` is what it showed. */
+export interface MailStateAsk {
+  id: string;
+  state: "new" | "kept" | "done";
+  expected: "new" | "kept" | "done";
+  note: string | null;
+}
+
 /**
  * Whether a swipe may change the rows' states (docs/mail-state.md#the-web-client): null
  * without `mail:state`. `start` is the state start time: a row taken back to To do reads
@@ -713,6 +721,11 @@ export interface WebMail {
     expected: "new" | "kept" | "done",
     note: string | null,
   ): Promise<SetMailStateResult>;
+  /**
+   * The same for several at once, each with its own answer, in the order asked: one that
+   * is refused does not stop the rest. More than 50 are `invalid`, all of them.
+   */
+  setStates(asks: MailStateAsk[]): Promise<SetMailStateResult[]>;
 }
 export type MailListDirection = "older" | "newer";
 export type MailListKind = "all" | "mail" | "sms";

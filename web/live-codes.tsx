@@ -10,6 +10,7 @@ import type { MailListRow } from "../src/web-context.ts";
 import { ago, phase, span, useNow } from "./expiry.ts";
 import { useCopy } from "./mail-parts.tsx";
 import { SenderLogo } from "./sender-logo.tsx";
+import { useShortcuts } from "./shortcuts.ts";
 import { hostEnd, https } from "./sign-in-link.tsx";
 import { listPane, listScroll } from "./wide.ts";
 
@@ -37,6 +38,7 @@ export function LiveCodes({ rows, now: initial }: { rows: MailListRow[]; now: nu
       (listPane() ?? window).scrollBy(0, height.current - was);
   });
   if (live.length === 0) return null;
+  const first = live.find((row) => works(row.code));
   return (
     <section ref={lines} aria-label="Codes and links">
       <ul>
@@ -46,7 +48,7 @@ export function LiveCodes({ rows, now: initial }: { rows: MailListRow[]; now: nu
             className="flex min-h-[52px] items-center gap-3 border-b border-line px-4"
           >
             {row.code && works(row.code) ? (
-              <CodeLine row={row} code={row.code} now={now} />
+              <CodeLine row={row} code={row.code} now={now} first={row === first} />
             ) : (
               <LinkLine row={row} link={row.signInLink!} now={now} />
             )}
@@ -67,9 +69,12 @@ function CodeLine(props: {
   row: MailListRow;
   code: NonNullable<MailListRow["code"]>;
   now: number;
+  /** The newest code, which the key copies while no mail is open. */
+  first: boolean;
 }) {
   const { row, code, now } = props;
   const { result, copy } = useCopy(code.value);
+  useShortcuts("list", props.first ? { c: () => void copy() } : {});
   return (
     <>
       <Link to={row.sms ? "/sms/$id" : "/m/$id"} params={{ id: row.id }} className={TEXT}>

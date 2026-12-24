@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { useSelection } from "./selection.ts";
 
 /** How long what was done, and the offer to take it back, stay on screen. */
 const NOTICE_MS = 6000;
@@ -42,12 +43,14 @@ export function Notice() {
     () => said,
     () => null,
   );
+  // Over the bar for the chosen rows, which stays when some of them could not be set.
+  const { picked } = useSelection();
   return (
     // Always there, so that a screen reader hears what is put in it.
     <output
       className={
         shown
-          ? "fixed inset-x-4 bottom-20 z-20 mx-auto flex min-h-12 max-w-md items-center gap-3 rounded-xl bg-text pr-1 pl-4 text-sm text-on lg:inset-x-auto lg:bottom-6 lg:left-55 lg:w-84 xl:w-100 print:hidden"
+          ? `fixed inset-x-4 z-20 mx-auto flex min-h-12 max-w-md items-center gap-3 rounded-xl bg-text pr-1 pl-4 text-sm text-on lg:inset-x-auto lg:left-55 lg:w-84 xl:w-100 print:hidden ${picked ? "bottom-24 lg:bottom-22" : "bottom-20 lg:bottom-6"}`
           : undefined
       }
     >

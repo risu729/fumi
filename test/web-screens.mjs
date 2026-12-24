@@ -4283,11 +4283,320 @@ async function workThroughToDo(size) {
   await context.close();
 }
 
+/**
+ * The keys, and choosing several mails (docs/web-client.md, "Keyboard shortcuts" and
+ * "Choosing several"): a finger that rests on a row, the button and X; Done, Keep and Undo of
+ * all of them.
+ */
+async function chooseAndPress(size, colorScheme) {
+  const context = await browser.newContext({ ...sizes[size], colorScheme });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: access.origin });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
+  const panes = size === "laptop";
+  const cdp = await context.newCDPSession(page);
+  const shot = (name) =>
+    page.screenshot({ path: `${screens}/${name}-${size}-${colorScheme}.png`, scale: "css" });
+  const stored = (index) =>
+    catalog
+      .prepare("SELECT state,note,actor FROM mail_states WHERE raw_key=?")
+      .bind(`ingest/2026-12-11/synthetic-${index}/raw.eml`)
+      .first();
+  // The row says it before it is written, and the other way round.
+  const reads = async (index, state, note = null) => {
+    const wanted = state === "new" ? null : { state, note, actor: "web" };
+    for (let tries = 0; ; tries += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- Waits for the write.
+      const now = await stored(index);
+      if (JSON.stringify(now) === JSON.stringify(wanted)) return;
+      if (tries === 60) assert.deepEqual(now, wanted, `${size}: mail ${index}`);
+      // oxlint-disable-next-line no-await-in-loop
+      await page.waitForTimeout(50);
+    }
+  };
+  const row = (index) => page.locator(`li[data-mail="mail_synthetic-${index}"]`);
+  const focusOn = (index) =>
+    page.waitForFunction(
+      (id) => document.activeElement?.closest("li")?.dataset.mail === id,
+      `mail_synthetic-${index}`,
+      { timeout: 5_000 },
+    );
+  const press = (key) => page.keyboard.press(key);
+  const bar = page.getByRole("region", { name: "Chosen mail" });
+  const count = (words) => bar.getByText(words, { exact: true }).waitFor();
+  const subject = (index) =>
+    page.getByRole("heading", { name: `Synthetic subject ${index}`, exact: true }).waitFor();
+  const kept = page.getByRole("region", { name: "Kept" });
+  const said = (words) => page.getByRole("status").getByText(words, { exact: true }).waitFor();
+  const undo = page.getByRole("button", { name: "Undo" });
+  await catalog.batch([
+    catalog
+      .prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+      .bind(new Date(start - 24 * 3_600_000).toISOString()),
+    // Kept with a note, which an Undo writes back.
+    catalog
+      .prepare(
+        `INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+         VALUES('ingest/2026-12-11/synthetic-16/raw.eml','mail','kept',?,?,'web','service:synthetic','Pay it.')`,
+      )
+      .bind(new Date(start - 16 * 47 * 60_000).toISOString(), Date.now() - 60_000),
+  ]);
+
+  await page.goto(`${access.origin}/`);
+  await row(12).waitFor();
+  await page.waitForLoadState("networkidle");
+  await row(16).scrollIntoViewIfNeeded();
+  if (panes) {
+    // Where a mail will stand, the keys.
+    await page.getByText("Choose a mail to read it here.").waitFor();
+    await shot("shortcuts");
+    await page.getByRole("button", { name: "Select several" }).click();
+    await count("0 selected");
+    assert.equal(await bar.getByRole("button", { name: "Done" }).isDisabled(), true);
+    await row(16).click();
+  } else {
+    // A finger that rests on a row chooses it, and lifting it does not open the mail or take
+    // that back; one that moves first scrolls.
+    const rest = async (index, moves) => {
+      const { x, y, width, height } = await row(index).boundingBox();
+      const at = { x: x + width / 2, y: y + height / 2 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+      if (moves)
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: at.x, y: at.y - 20 }],
+        });
+      await page.waitForTimeout(600);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.waitForTimeout(200);
+    };
+    await rest(13, true);
+    assert.equal(await bar.count(), 0, "a finger that moved chose a row");
+    await row(16).scrollIntoViewIfNeeded();
+    await rest(16, false);
+    // The places of the app make room for the bar.
+    assert.equal(await page.getByRole("navigation", { name: "Places" }).count(), 0);
+  }
+  await count("1 selected");
+  assert.equal(new URL(page.url()).pathname, "/");
+  const box = (index) => row(index).getByRole("checkbox");
+  assert.equal(await box(16).getAttribute("aria-checked"), "true", size);
+  // A tap anywhere on a row chooses it, and once more takes it back; nothing swipes.
+  await row(12).scrollIntoViewIfNeeded();
+  await row(12).click({ position: { x: 24, y: 28 } });
+  await row(13).click();
+  await count("3 selected");
+  await row(13).click();
+  await count("2 selected");
+  assert.equal(await box(13).getAttribute("aria-checked"), "false", size);
+  await row(13).click();
+  await row(12).scrollIntoViewIfNeeded();
+  await shot("select");
+  // Nothing under the bar, and no row wider than the list.
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await bar.getByRole("button", { name: "Done" }).click();
+  await said("Done: 3 mails");
+  await bar.waitFor({ state: "detached" });
+  for (const index of [12, 13, 16]) {
+    // oxlint-disable-next-line no-await-in-loop
+    await reads(index, "done");
+    // oxlint-disable-next-line no-await-in-loop
+    await row(index).waitFor({ state: "detached" });
+  }
+  await undo.click();
+  await kept.locator(row(16)).getByText("Pay it.").waitFor();
+  await row(12).waitFor();
+  await reads(12, "new");
+  await reads(13, "new");
+  await reads(16, "kept", "Pay it.");
+
+  // The keys: through the rows, and a state for the one that has the focus, after which the
+  // next one has it.
+  await page.goto("about:blank");
+  await page.goto(`${access.origin}/`);
+  await row(12).waitFor();
+  await page.waitForLoadState("networkidle");
+  await press("j");
+  await focusOn(16);
+  await press("k");
+  await focusOn(16);
+  // The row that has the focus is always in view, clear of the header and of the places.
+  const inView = () =>
+    page.evaluate(() => {
+      const { top, bottom } = document.activeElement.closest("li").getBoundingClientRect();
+      const header = document.querySelector("[data-list-pane] header").getBoundingClientRect();
+      const places = document.querySelector("nav").getBoundingClientRect();
+      const foot = places.top > 0 ? places.top : window.innerHeight;
+      return top >= header.bottom - 1 && bottom <= foot + 1;
+    });
+  // oxlint-disable-next-line no-await-in-loop -- One key after the other.
+  for (let step = 0; step < 24; step += 1) await press("j");
+  assert.ok(await inView(), `${size}: J left the rows on screen`);
+  // oxlint-disable-next-line no-await-in-loop
+  for (let step = 0; step < 24; step += 1) await press("k");
+  await focusOn(16);
+  assert.ok(await inView(), `${size}: K left the rows on screen`);
+  await row(12).getByRole("link").focus();
+  await press("j");
+  await focusOn(13);
+  await press("e");
+  await press("s");
+  await reads(13, "done");
+  await reads(14, "kept");
+  await row(13).waitFor({ state: "detached" });
+  await kept.locator(row(14)).waitFor();
+  await focusOn(15);
+  // Keys that belong to the browser, or to what is typed, do nothing here.
+  await press("Control+e");
+  await press("Shift+E");
+  // Two chosen with the keys, one decided by somebody else meanwhile.
+  await press("x");
+  await count("1 selected");
+  await press("j");
+  await focusOn(17);
+  await press("Space");
+  await count("2 selected");
+  await page.route("**/api/web/fn/**", async (route) => {
+    if (route.request().method() === "POST")
+      await catalog
+        .prepare(
+          `INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+           VALUES('ingest/2026-12-11/synthetic-17/raw.eml','mail','done',?,?,'web','service:synthetic',NULL)`,
+        )
+        .bind(new Date(start - 17 * 47 * 60_000).toISOString(), Date.now())
+        .run();
+    await route.continue();
+  });
+  await press("s");
+  await said("Kept: 1 of 2. Someone changed the rest meanwhile.");
+  await page.unroute("**/api/web/fn/**", { behavior: "wait" });
+  await reads(15, "kept");
+  await reads(17, "done");
+  await bar.waitFor({ state: "detached" });
+  // Offline nothing changes, and the rows stay chosen for another try.
+  await row(18).getByRole("link").focus();
+  await press("x");
+  await page.route("**/api/web/fn/**", (route) => route.abort());
+  await press("e");
+  await said("Nothing was changed. Try again.");
+  await count("1 selected");
+  const [notice, foot] = [
+    await page.getByRole("status").filter({ hasText: "Nothing was changed" }).boundingBox(),
+    await bar.boundingBox(),
+  ];
+  assert.ok(notice.y + notice.height <= foot.y, `${size}: the notice covers the bar`);
+  await page.unroute("**/api/web/fn/**");
+  await press("Escape");
+  await bar.waitFor({ state: "detached" });
+  await focusOn(18);
+  assert.equal(await stored(18), null);
+
+  // An opened mail: the ones around it, Done and Keep, and Escape back to its row.
+  await press("Enter");
+  await subject(18);
+  await press("j");
+  await subject(19);
+  await press("k");
+  await subject(18);
+  // Pressed twice before the first mail has come, it goes two on.
+  await press("j");
+  await press("j");
+  await subject(20);
+  await press("k");
+  await subject(19);
+  await page.waitForTimeout(100);
+  await press("e");
+  await said("Done");
+  await reads(19, "done");
+  await subject(20);
+  await page.waitForTimeout(900);
+  await press("s");
+  await reads(20, "kept");
+  if (panes) await shot("mail-keys");
+  await press("Escape");
+  await focusOn(20);
+  assert.equal(new URL(page.url()).pathname, panes ? "/m/mail_synthetic-20" : "/");
+  if (panes) {
+    // Beside the open mail the keys are for the row now; X takes the open mail from there.
+    await press("j");
+    await press("Enter");
+    await page.locator("[data-open-pane]").waitFor();
+    await page.waitForFunction(() =>
+      document.querySelector("[data-open-pane]").contains(document.activeElement),
+    );
+    await press("x");
+    await count("1 selected");
+    await press("Escape");
+    await bar.waitFor({ state: "detached" });
+  }
+
+  // The code that still works, the files of a row, and the search.
+  await page.goto(`${access.origin}/`);
+  const codes = page.getByRole("region", { name: "Codes and links" });
+  await codes.waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await press("c");
+  await codes.getByText("Copied", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "482913", size);
+  await press("/");
+  const search = page.getByRole("combobox", { name: "Search mail" });
+  await search.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "combobox");
+  await page.keyboard.type("jest");
+  assert.equal(await search.inputValue(), "jest");
+  await page.goto(`${access.origin}/mail`);
+  const clip = page.getByRole("button", { name: /^Show \d+ attachments? of/ }).first();
+  await clip.waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.locator("li[data-mail]", { has: clip }).getByRole("link").focus();
+  await press("f");
+  const files = page.locator("dialog[data-files]");
+  await files.waitFor();
+  // Under the files the keys rest.
+  await press("e");
+  await press("Escape");
+  await files.waitFor({ state: "detached" });
+  // The keys also work once the mail's own text has the focus.
+  await row(1).getByRole("link").click();
+  await page.locator("iframe[data-ready]").waitFor();
+  await page.frameLocator("iframe").locator("body").click();
+  await press("f");
+  await files.waitFor();
+  await press("Escape");
+  await files.waitFor({ state: "detached" });
+  await page.frameLocator("iframe").locator("body").click();
+  await press("Escape");
+  await focusOn(1);
+  // Mail from before the start time has no state: only the others are set.
+  await row(2).scrollIntoViewIfNeeded();
+  await row(2).getByRole("link").focus();
+  await press("x");
+  await row(40).click();
+  await count("2 selected");
+  await press("e");
+  await said("Done: 1 of 2. Older mail has no state.");
+  await reads(2, "done");
+  assert.equal(await stored(40), null);
+
+  assert.deepEqual(problems, [], size);
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_states"),
+    catalog.prepare("DELETE FROM mail_state_changes"),
+    catalog.prepare("DELETE FROM mail_state_start"),
+  ]);
+  await context.close();
+}
+
 try {
   await mkdir(screens, { recursive: true });
   await openBeforeItsParts();
   await workThroughToDo("phone");
   await workThroughToDo("laptop");
+  await chooseAndPress("phone", "dark");
+  await chooseAndPress("laptop", "light");
   for (const size of Object.keys(sizes))
     for (const colorScheme of ["light", "dark"])
       // oxlint-disable-next-line no-await-in-loop -- One browser context at a time.

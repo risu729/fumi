@@ -117,7 +117,7 @@ the owner asked for the laptop with the phone (2026-12-24 12:00 UTC: "bring the
 PC screens into line together with these"): the places (208 px), the list (360
 px, 424 px from 1,280 px) and the mail, SMS or send, each scrolling by itself
 (`web/routes/_panes.tsx`). Nothing opened yet, the third says "Choose a mail to
-read it here."
+read it here." and lists the [keys](#keyboard-shortcuts).
 
 - **The list stays.** The frame draws the list, not the list's own route, so the
   same list with its rows, its place and its connection stays while one mail
@@ -150,6 +150,61 @@ read it here."
   stays where it is. A mail that goes from New up to Kept does not take the
   screen along. So does a list whose first lines, the codes, expire.
 - **Print.** Only the mail is printed, not the list beside it.
+
+### Keyboard shortcuts
+
+Single letters, as in other mail apps (`web/shortcuts.ts`), on every width: a
+tablet can have a keyboard too.
+
+| Key | What it does |
+| --- | --- |
+| J, K | The older or the newer mail: the row below or above the one that has the focus, or the mail after or before the open one. With neither, the first row on screen |
+| E, S | Done, Keep: on the chosen rows, else on the row that has the focus, else on the open mail, which goes on to the next one as its button does |
+| F | The files of that row or of the open mail, in the [viewer](#files-of-a-mail) |
+| X | Chooses that row, or the open mail beside its list ([choosing several](#choosing-several)); with neither, it starts choosing |
+| C | Copies the code of that row or of the open mail; with neither, the newest code at the top of To do |
+| `/` | Goes to the search box, on All mail if the list on screen has none |
+| Escape | Stops choosing; from an opened mail back to its row in the list, which on a narrow window comes back in its place |
+
+- **The focus decides.** A row that has the focus comes first, then the open
+  mail. A mail that is opened takes the focus, so the keys are for it until
+  Escape goes to its row. On To do a row whose state is set leaves its heading,
+  and the row after it has the focus at once, so E after E works through the
+  list.
+- **They rest** while something is typed, with Control, Alt, Command or Shift
+  held (but `/` where the keyboard has it on Shift), while an input method is
+  picking a word, and under an open sheet or the file viewer. A key held down
+  only goes on through rows. E and S do nothing on a mail while another one is
+  on its way, and the 0.8 s in which a second tap of Done does nothing hold for
+  them as well.
+- **In the mail's own text** they work too: the frame runs no script, so the
+  page listens on its document.
+- **Where they are named**: in the third pane while nothing is open, on Done and
+  Keep over the mail on a wide window, and in the arrows' tooltips.
+
+### Choosing several
+
+The states of several rows are set in one go (`web/selection.ts`,
+`web/set-several.ts`), on To do, All mail and its search, by a sign-in with
+`mail:state`.
+
+- **Starting.** A finger that rests on a row for 0.45 s without moving 8 px
+  chooses it (a little before Android's own menu for a link, which does not open
+  then); X does with the keyboard; and To do has the button "Select several" at
+  its top.
+- **While choosing**, every row has a box at its left and is a checkbox: a tap
+  anywhere on it, Space or Enter chooses it or takes that back. Nothing swipes,
+  and the paperclip opens no files. A bar has a cross that stops, "3 selected",
+  Keep and Done: in place of the app's places on a phone, and at the foot of the
+  list on a wider window.
+- **What becomes of it** is said over the foot of the screen: "Done: 3 mails"
+  with an Undo, which gives each mail the state and the note it had. Rows that
+  read so already count as done and are not written again. When some could not
+  be set it says why: "Done: 2 of 3. Imported mail has no state" (or "Older
+  mail", received before the start time), "Someone changed the rest meanwhile.",
+  or "Try the rest again.", where the rest stays chosen.
+- **It ends** with that, with Escape or the cross, and when another list is
+  shown.
 
 ## While something loads
 
@@ -904,7 +959,8 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   was opened from, as that list was on screen (`web/reading-order.ts`; To do's
   sections one after the other). They and Done replace the page's address, so
   Back is the list, however many mails were read. Beside the list of sent mail
-  there are none.
+  there are none. On a wide window the row of the mail they open is scrolled
+  into view in its list.
 - **More** holds what is needed seldom: Sender and handling (the
   [details](#details)), All mail from the sender (the list with that From
   filter), Show as plain text or as the sender wrote it, and Copy mail ID; an
@@ -2075,7 +2131,12 @@ paths at those sizes; nothing in the build generates them.
   the laptop the page itself never scrolls, a mail prints without the list, the
   opened mail takes the keyboard, the list keeps its place over Back, Settings
   and Back finds the same list, and a list that cannot be read says so and is
-  read again. Nothing in `mise run ci` covers the checks of this paragraph. The
+  read again. The keys and several rows chosen, at both sizes: a finger that
+  rests on a row chooses it and one that moves does not, Done of three and its
+  Undo with the notes they had, one that somebody else decided meanwhile, a try
+  without a connection that keeps the rows chosen, every key from a row and from
+  an opened mail, also once its own text has the focus, and Escape back to its
+  row. Nothing in `mise run ci` covers the checks of this paragraph. The
   task fails on a script error, a policy violation, a failed request or sideways
   scrolling. It is not part of `mise run ci`: it needs a Chromium
   (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).

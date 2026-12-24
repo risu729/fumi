@@ -3,7 +3,7 @@ import CircleCheck from "lucide-react/icons/circle-check";
 import ListTodo from "lucide-react/icons/list-todo";
 import type { WebMailState } from "../src/web-context.ts";
 import { setMailState } from "./mail.ts";
-import { tellState } from "./state-news.ts";
+import { tellStates } from "./state-news.ts";
 import { receivedTime } from "./time.ts";
 
 const WORDS = { new: "To do", kept: "Kept", done: "Done" } as const;
@@ -26,7 +26,7 @@ export async function changeMailState(
   note: string | null = null,
 ) {
   const result = await setMailState({ data: { id, state: to, expected, note } });
-  if (result.status === "changed") tellState({ id, state: to, note });
+  if (result.status === "changed") tellStates([{ id, state: to, note }]);
   return result;
 }
 

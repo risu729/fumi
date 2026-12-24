@@ -31,6 +31,7 @@ import type { Reservation } from "./reservation.ts";
 import { newestFirst } from "./list-order.ts";
 import { listSmsRows, readSms } from "./sms-read.ts";
 import {
+  MAIL_STATE_LIMITS,
   type MailState,
   safeStateOfMail,
   readsNew,
@@ -44,6 +45,7 @@ import { notifyMailLiveLater, type MailLiveEnvironment } from "./mail-live.ts";
 import { extractVerificationCode } from "./verification-code.ts";
 import { codeExpiresAt, codeView, type CodeView } from "./code-expiry.ts";
 import type {
+  MailStateAsk,
   SetMailStateResult,
   WebMailState,
   ConversationResult,
@@ -461,41 +463,74 @@ async function safeStateStart(env: MailReadEnvironment) {
   }
 }
 
-/** Done, Keep or Back to To do from a page (docs/mail-state.md#the-web-client). */
-async function setState(
+/**
+ * Done, Keep or Back to To do from the web client, on one item or on several
+ * (docs/mail-state.md#the-web-client). Those that ask for the same are set together.
+ */
+async function setStates(
   env: MailReadEnvironment & MailLiveEnvironment,
   principal: MailPrincipal,
-  id: string,
-  state: "new" | "kept" | "done",
-  expected: "new" | "kept" | "done",
-  note: string | null,
-): Promise<SetMailStateResult> {
-  if (!hasScope(principal, "mail:read") || !hasScope(principal, "mail:state"))
-    return { status: "not_allowed" };
+  asks: MailStateAsk[],
+): Promise<SetMailStateResult[]> {
+  const all = (status: "not_allowed" | "invalid") => asks.map(() => ({ status }));
+  if (!canSetState(principal)) return all("not_allowed");
+  if (asks.length > MAIL_STATE_LIMITS.ids) return all("invalid");
+  const alike = Map.groupBy(asks, ({ state, expected, note }) =>
+    JSON.stringify([state, expected, note]),
+  );
+  const answers = new Map<string, SetMailStateResult>();
+  let changed = false;
+  for (const group of alike.values()) {
+    // oxlint-disable-next-line no-await-in-loop -- Written one after another, as one set_mail_state call writes them.
+    for (const [id, answer, wrote] of await setAlike(env, principal, group)) {
+      answers.set(id, answer);
+      changed ||= wrote;
+    }
+  }
+  if (changed) notifyMailLiveLater(env);
+  return asks.map(({ id }) => answers.get(id) ?? { status: "invalid" });
+}
+
+/** Sets items that ask for the same change; the last value says whether it was written. */
+async function setAlike(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  asks: MailStateAsk[],
+): Promise<[string, SetMailStateResult, boolean][]> {
+  const { state, expected, note } = asks[0]!;
+  const refused = (status: "not_allowed" | "invalid" | "unavailable") =>
+    asks.map(({ id }): [string, SetMailStateResult, boolean] => [id, { status }, false]);
   const input = v.safeParse(setMailStateSchema, {
-    ids: [id],
+    ids: asks.map(({ id }) => id),
     state,
     expected_state: expected,
     // Replaced by `web` below; the schema needs a valid name here.
     actor: "web-client",
     ...(note === null ? {} : { note }),
   });
-  if (!input.success) return { status: "invalid" };
-  let result: SetResult;
+  if (!input.success) return refused("invalid");
   try {
-    [result] = (await setMailStates(env, principal, input.output, { actor: "web" })).results as [
-      SetResult,
-    ];
+    const { results } = await setMailStates(env, principal, input.output, { actor: "web" });
+    return results.map((result) => [result.id, answerOf(result), result.changed]);
   } catch (error) {
     if (error instanceof MailReadError)
-      return error.code === "forbidden" ? { status: "not_allowed" } : { status: "invalid" };
-    throw error;
+      return refused(error.code === "forbidden" ? "not_allowed" : "invalid");
+    // What was asked beside these may have been written: only these are unknown.
+    console.error(
+      JSON.stringify({
+        event: "web_mail_set_state_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return refused("unavailable");
   }
+}
+
+function answerOf(result: SetResult): SetMailStateResult {
   if (result.error === "state_mismatch") return { status: "mismatch" };
   if (result.error === "forbidden") return { status: "not_allowed" };
   if (result.error === "before_start") return { status: "invalid" };
   if (result.error !== undefined) return { status: "not_found" };
-  if (result.changed) notifyMailLiveLater(env);
   return { status: "changed", state: result.state };
 }
 
@@ -1239,19 +1274,10 @@ export function webMail(
       }
     },
     async setState(id, state, expected, note) {
-      try {
-        return await setState(env, principal, id, state, expected, note);
-      } catch (error) {
-        // As above.
-        console.error(
-          JSON.stringify({
-            event: "web_mail_set_state_failed",
-            error: error instanceof Error ? error.name : "unknown",
-          }),
-        );
-        return { status: "unavailable" };
-      }
+      const [answer] = await setStates(env, principal, [{ id, state, expected, note }]);
+      return answer!;
     },
+    setStates: (asks) => setStates(env, principal, asks),
     async search(query, page) {
       try {
         return await search(env, principal, query, page, timeZone, now);

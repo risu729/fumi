@@ -29,14 +29,22 @@ export function setReadingOrder(next: Stop[]) {
   if (!same) set(next);
 }
 
-/** A state set on a mail's page while its list is not on screen. */
-export const markReadingOrder = ({ id, state }: StateNews) =>
-  setReadingOrder(order.map((stop) => (stop.id === id ? { ...stop, state } : stop)));
+/** States set on a mail's page while its list is not on screen. */
+export const markReadingOrder = (news: StateNews[]) => {
+  const told = new Map(news.map(({ id, state }) => [id, state]));
+  setReadingOrder(order.map((stop) => ({ ...stop, state: told.get(stop.id) ?? stop.state })));
+};
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
+
+/**
+ * The mail before or after another in that list, for a key: it can be pressed again before the
+ * mail it asked for is on screen.
+ */
+export const nextTo = (id: string, way: "previous" | "next") => around(order, id)[way];
 
 /** What stands around a mail in the list it was opened from. */
 export interface Around {

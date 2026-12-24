@@ -81,6 +81,11 @@ Date: 2026-12-24
   the shape of the rows, and the mail's subject and sender from its row while
   the body is read (owner, 11:37 UTC: "design the screens shown while something
   loads as well, as some of it takes long").
+- **Keys and several at once.** Single letters go through the list and the mail,
+  set Done and Keep, open files, copy a code and go to the search; the empty
+  pane of a wide window lists them. A finger that rests on a row, X or a button
+  at the top of To do starts choosing rows, for Done or Keep of all of them with
+  one Undo.
 - **Writing** from the web client: compose, reply, forward, drafts and scheduled
   sends. A send can be taken back for a few seconds, and mail that could not be
   delivered sends a push, also when it was sent over MCP.

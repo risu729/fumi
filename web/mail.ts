@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { MailListResult, MailListRow } from "../src/web-context.ts";
+import type { MailListResult, MailListRow, MailStateAsk } from "../src/web-context.ts";
 import { requestContext } from "./request-context.ts";
 
 type Ready = Extract<MailListResult, { status: "ready" }>;
@@ -130,28 +130,27 @@ export const getSms = createServerFn({ method: "GET" })
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.readSms(data.id));
 
+// The Worker checks every value (src/mail-state.ts); this only keeps the types honest.
+const askOf = (input: MailStateAsk): MailStateAsk => ({
+  id: typeof input?.id === "string" ? input.id : "",
+  state: input?.state === "kept" || input?.state === "new" ? input.state : "done",
+  expected: input?.expected === "kept" || input?.expected === "done" ? input.expected : "new",
+  note: typeof input?.note === "string" ? input.note : null,
+});
+
 /**
  * Done, Keep or Back to To do on a mail or SMS page (docs/mail-state.md#the-web-client).
  * `expected` is the state the page showed; `note` is optional.
  */
 export const setMailState = createServerFn({ method: "POST" })
-  // The Worker checks every value (src/mail-state.ts); this only keeps the types honest.
-  .validator(
-    (input: {
-      id: string;
-      state: "new" | "kept" | "done";
-      expected: "new" | "kept" | "done";
-      note: string | null;
-    }) => ({
-      id: typeof input?.id === "string" ? input.id : "",
-      state: input?.state === "kept" || input?.state === "new" ? input.state : ("done" as const),
-      expected:
-        input?.expected === "kept" || input?.expected === "done"
-          ? input.expected
-          : ("new" as const),
-      note: typeof input?.note === "string" ? input.note : null,
-    }),
-  )
+  .validator(askOf)
   .handler(({ data }) =>
     requestContext().mail.setState(data.id, data.state, data.expected, data.note),
   );
+
+/** The same for several rows of a list, at most 50; each has its answer, in their order. */
+export const setMailStates = createServerFn({ method: "POST" })
+  .validator((input: { asks: MailStateAsk[] }) => ({
+    asks: Array.isArray(input?.asks) ? input.asks.map(askOf) : [],
+  }))
+  .handler(({ data }) => requestContext().mail.setStates(data.asks));

@@ -15,6 +15,7 @@ import UserCheck from "lucide-react/icons/user-check";
 import { type ComponentType, type MouseEvent, useEffect, useRef, useState } from "react";
 import type { MailListRow, MailOutcome } from "../src/web-context.ts";
 import { phase, span, useNow } from "./expiry.ts";
+import { useShortcuts } from "./shortcuts.ts";
 
 /** How long the copy button says what happened. */
 const COPIED_MS = 2000;
@@ -262,6 +263,7 @@ function LiveCode(props: {
   const { code } = props;
   const { result, copy } = useCopy(code.value);
   useCopyNow(copy, props.copyNow);
+  useShortcuts("mail", { c: () => void copy() });
   return (
     <div className="mt-2.5 flex min-w-0 items-center gap-3 rounded-2xl bg-hover py-3 pr-3 pl-4">
       <div className="min-w-0 flex-1">
@@ -280,6 +282,7 @@ function LiveCode(props: {
       <button
         type="button"
         aria-label={`Copy code ${code.value}`}
+        aria-keyshortcuts="c"
         onClick={() => void copy()}
         className="flex h-12 min-w-28 shrink-0 items-center justify-center gap-2 rounded-xl bg-text px-4 text-[15px] font-semibold text-on hover:opacity-90"
       >

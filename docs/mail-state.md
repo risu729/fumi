@@ -303,14 +303,20 @@ The [web client](web-client.md) reads and changes the same state:
   earlier `done` row no left one, and stateless rows none. Past 30% of the row's
   width (at most 120 px) on release the row sets the state, with the row's state
   as `expected_state` and the actor `web`; short of it the row slides back. The
-  side under the row says what it sets (Done, Keep or To do). Only
-  touch swipes: a mouse, a pen and the keyboard use the page's buttons. The row
-  shows the new state at once and the list reads again; a refused change puts
-  the row back and says why at the foot of the screen, where a change that was
-  made offers Undo for 6 s; an Undo writes the note the row had again, of what
-  is owed on a `kept` one or what an agent wrote on a `done` one. Beside an open
-  mail, the mail and its row show each other's changes. The list and the search
-  carry `stateChange` (`{ start }`, null without `mail:state`) for this.
+  side under the row says what it sets (Done, Keep or To do). Only touch swipes:
+  a mouse and a pen use the page's buttons, or choose rows as below, and the
+  keyboard has [keys](web-client.md#keyboard-shortcuts) for Done and Keep. The
+  row shows the new state at once and the list reads again; a refused change
+  puts the row back and says why at the foot of the screen, where a change that
+  was made offers Undo for 6 s; an Undo writes the note the row had again, of
+  what is owed on a `kept` one or what an agent wrote on a `done` one. Beside an
+  open mail, the mail and its row show each other's changes. The list and the
+  search carry `stateChange` (`{ start }`, null without `mail:state`) for this.
+- **Several at once.** Rows can be [chosen](web-client.md#choosing-several) and
+  set to `done` or `kept` together, in requests of at most 50 items
+  (`MAIL_STATE_LIMITS.ids`), each with the state its row showed as
+  `expected_state`. Each item has its own answer, so one that was decided
+  meanwhile does not stop the rest, and Undo takes back those that changed.
 - **Page.** A mail or SMS page with a state that somebody decided shows a
   "Status" region under its header: the `kept` note, the value ("To do" for
   `new`), who decided it and when, and the earlier changes behind "History".
@@ -342,8 +348,8 @@ The [web client](web-client.md) reads and changes the same state:
   but rows the screen had loaded further down keep the mark they had until the
   list is opened again.
 
-The page's buttons go through `setState` of the web mail object
-(`src/web-mail.ts`), which checks the same scopes and values as `set_mail_state`
-and maps its errors to `changed`, `mismatch`, `invalid`, `not_allowed` and
-`not_found`. Until `mail:state` is in the owner's grant, the page shows the
-state without buttons.
+The page's buttons and the rows go through `setState` and `setStates` of the web
+mail object (`src/web-mail.ts`), which check the same scopes and values as
+`set_mail_state` and map its errors to `changed`, `mismatch`, `invalid`,
+`not_allowed` and `not_found`. Until `mail:state` is in the owner's grant, the
+page shows the state without buttons.
