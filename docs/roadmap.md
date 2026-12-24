@@ -632,12 +632,13 @@ and verification codes arrive by Web Push.
 - [ ] The redesign ([ADR 0030](adr/0030-redesign-the-web-client.md), owner
       2026-12-24 11:49 UTC), the phone and the laptop together in each part:
   - [x] the look, two-line rows, To do as the home screen, the list beside the
-        mail on a wide window; - [x] one chip for each filter field with a list
-        of single choices, in place of the filter sheet;
+        mail on a wide window;
+  - [x] one chip for each filter field with a list of single choices, in place
+        of the filter sheet;
   - [x] in place of those chips, every condition opened from the search box,
         with suggestions while typing (owner, 14:58 UTC);
-- [x] the mail page: what to do with it in a bar, the next mail after Done,
-      the rest behind More;
+  - [x] the mail page: what to do with it in a bar, the next mail after Done,
+        the rest behind More;
   - [ ] the file viewer opened from the list;
   - [ ] the screens shown while something loads;
   - [ ] keyboard shortcuts and choosing several mails;

@@ -2113,7 +2113,23 @@ async function visit(size, colorScheme) {
   assert.equal(await box.evaluate((input) => input === document.activeElement), false, name);
   const spam = await choice("Handling", "Spam").boundingBox();
   assert.ok((await page.locator("li[data-mail]").first().boundingBox()).y > spam.y + spam.height);
-  assert.ok(spam.height >= 36, name);
+  // A target is 44 px tall: the pill and 4 px over and under it.
+  for (const edge of [spam.y - 3, spam.y + spam.height + 3])
+    assert.equal(
+      // oxlint-disable-next-line no-await-in-loop -- One place after another.
+      await page.evaluate(
+        ([left, top]) => document.elementFromPoint(left, top).closest("button")?.textContent,
+        [spam.x + spam.width / 2, edge],
+      ),
+      "Spam",
+      name,
+    );
+  // Escape closes them from wherever the focus is in them.
+  await choice("Handling", "Spam").focus();
+  await page.keyboard.press("Escape");
+  await line("State").waitFor({ state: "detached" });
+  assert.equal(await conditions.evaluate((it) => it === document.activeElement), true, name);
+  await conditions.click();
   await shot("conditions");
   await shut();
   await box.focus();
@@ -2169,6 +2185,14 @@ async function visit(size, colorScheme) {
   assert.equal(query(), "subject:注文", name);
   await page.getByText("ご注文の確認（注文番号 K-20481）").waitFor();
   assert.equal(await box.inputValue(), "", name);
+  // The space of a Japanese keyboard is a space.
+  await box.fill(`ご注文${String.fromCodePoint(0x3000)}確認`);
+  assert.deepEqual(
+    await suggested.allTextContents(),
+    ["Text contains ご注文 確認", "Subject contains ご注文 確認"],
+    name,
+  );
+  await box.press("Escape");
   await page.goto(`${access.origin}/mail?q=ab`);
   await page.getByText("Search for at least 3 characters.").waitFor();
 
@@ -2177,12 +2201,12 @@ async function visit(size, colorScheme) {
   await box.fill("invoice");
   await Promise.all([called(), box.press("Enter")]);
   await page.getByText("Invoice for September").waitFor();
-  await box.fill("clo");
+  await box.fill("invoice clo");
   await suggested.nth(3).waitFor();
   assert.deepEqual(
     await suggested.allTextContents(),
     [
-      "Text contains clo",
+      "Text contains invoice clo",
       "Subject contains clo",
       "From Example Cloudcloud@example.invalid",
       "From clock@example.invalid",
@@ -2195,7 +2219,7 @@ async function visit(size, colorScheme) {
   await suggested.first().waitFor({ state: "hidden" });
   assert.equal(await box.inputValue(), "invoice", name);
   assert.equal(query(), "invoice", name);
-  await box.fill("clo");
+  await box.fill("invoice clo");
   await suggested.nth(3).waitFor();
   // Up goes round to the last one, Down back to the first.
   await box.press("ArrowUp");
@@ -2212,12 +2236,14 @@ async function visit(size, colorScheme) {
   await clouds.nth(1).waitFor({ state: "detached" });
   assert.equal(await clouds.count(), 1, name);
   // A condition of the name typed is suggested as well.
-  await box.fill("file");
+  await box.fill("invoice file");
   await suggested.getByText("With files", { exact: true }).click();
   await takeOff("With files").waitFor();
   assert.equal(query(), "invoice from:cloud@example.invalid has:attachment", name);
   await takeOff("With files").click();
   await takeOff("With files").waitFor({ state: "detached" });
+  // The focus stays by the box when what had it goes away.
+  assert.equal(await conditions.evaluate((it) => it === document.activeElement), true, name);
 
   // To, from its line: the box takes a person, whom mail named most first, and what is
   // typed as it is.
@@ -2250,8 +2276,13 @@ async function visit(size, colorScheme) {
   await person.fill("own");
   await Promise.all([called(), person.press("Enter")]);
   await takeOff("To own").waitFor();
-  await takeOff("To own").click();
+  // Enter with nothing typed takes the field off, and names nobody.
+  await choose("Who", "To own");
+  await person.fill("");
+  await suggested.first().waitFor();
+  await person.press("Enter");
   await takeOff("To own").waitFor({ state: "detached" });
+  assert.equal(query(), "invoice from:cloud@example.invalid", name);
 
   // A choice applies at once and the lines stay, so the next one adds to it.
   await choose("When", "Last 7 days");
@@ -2303,6 +2334,18 @@ async function visit(size, colorScheme) {
   await Promise.all([called(), box.press("Enter")]);
   await takeOff("From billing").waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
+  // Words typed stay when conditions are added to them, and words deleted are gone.
+  await box.fill("receipt");
+  await conditions.click();
+  assert.equal(await box.inputValue(), "receipt", name);
+  await choose("What", "With files");
+  await page.waitForURL(/receipt/);
+  assert.equal(query(), "receipt from:billing has:attachment", name);
+  await box.fill("");
+  await choose("What", "With files");
+  await page.waitForURL((url) => !url.search.includes("receipt"));
+  assert.equal(query(), "from:billing", name);
+  await shut();
   // One set in the address shows too, and a value with a space is quoted.
   await page.goto(
     `${access.origin}/mail?q=${encodeURIComponent('to:"Owner Name" before:2025-01-02 words')}`,
@@ -2410,6 +2453,9 @@ async function visit(size, colorScheme) {
     );
   await page.locator("li[data-mail]").nth(30).scrollIntoViewIfNeeded();
   assert.ok((await scrolled()) > 200, name);
+  // Playwright scrolls to what it clicks, so the box is looked for first.
+  const stuck = await box.boundingBox();
+  assert.ok(stuck.y >= 0 && stuck.y < 80, `${name}: box at ${stuck.y}`);
   await conditions.click();
   const inView = await choice("Who", "From…").boundingBox();
   assert.ok(inView.y > 0 && inView.y < 150, `${name}: conditions at ${inView.y}`);
@@ -2418,11 +2464,19 @@ async function visit(size, colorScheme) {
   await page.waitForFunction(() => window.scrollY === 0);
   await page.waitForLoadState("networkidle");
   assert.equal(await scrolled(), 0, name);
+  // Opened at the top and scrolled away with the rows, they come back in one tap.
+  await page.locator("li[data-mail]").nth(30).scrollIntoViewIfNeeded();
+  await conditions.click();
+  const back = await choice("Who", "From…").boundingBox();
+  assert.ok(back.y > 0 && back.y < 150, `${name}: conditions at ${back.y}`);
+  // A mail opened leaves what was typed and not searched.
+  await box.fill("draft");
   await page.locator("li[data-mail] a").first().click();
   await page.waitForURL((url) => url.pathname.startsWith("/m/"));
   await page.goBack();
   await takeOff("Not notified").waitFor();
   assert.equal(await isOpen(), false, name);
+  assert.equal(await box.inputValue(), "", name);
 
   // SMS alone keep State and Handling, and drop mail's own conditions.
   await choose("What", "SMS");

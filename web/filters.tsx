@@ -1,6 +1,6 @@
 import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
 import X from "lucide-react/icons/x";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 import { NOT_NOTIFIED, type SearchOutcome, type SearchState, TODO } from "../src/search-values.ts";
 import {
   daysBefore,
@@ -188,7 +188,7 @@ export function InForce(props: {
   now: number | null;
   onChange: (next: Narrowing) => void;
   /** A tap on the words, to choose others. */
-  onOpen: (event: { timeStamp: number }) => void;
+  onOpen: () => void;
 }) {
   const { narrowing } = props;
   const conditions = conditionsOf(narrowing, props.now);
@@ -239,10 +239,12 @@ export function InForce(props: {
 export function ConditionsButton(props: {
   open: boolean;
   panel: string;
-  onClick: (event: { timeStamp: number }) => void;
+  ref: Ref<HTMLButtonElement>;
+  onClick: () => void;
 }) {
   return (
     <button
+      ref={props.ref}
       type="button"
       onClick={props.onClick}
       aria-label="Conditions"
@@ -263,7 +265,7 @@ function Line({ name, children }: { name: string; children: ReactNode }) {
     <fieldset className="flex min-w-0 items-start border-t border-line py-1 first:border-t-0">
       <legend className="float-left w-18 shrink-0 text-[13px] leading-9 text-faint">{name}</legend>
       {/* The words of a line start where the line's own do. */}
-      <div className="-ml-3 flex min-w-0 flex-1 flex-wrap gap-x-0.5 gap-y-1">{children}</div>
+      <div className="-ml-3 flex min-w-0 flex-1 flex-wrap gap-x-0.5 gap-y-2">{children}</div>
     </fieldset>
   );
 }
@@ -271,8 +273,8 @@ function Line({ name, children }: { name: string; children: ReactNode }) {
 function Toggle(props: {
   on: boolean;
   title?: string | undefined;
-  /** It asks for something more, below. */
-  expanded?: boolean;
+  /** What is shown below when it asks for more; null when the search box asks. */
+  expanded?: boolean | null;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -283,12 +285,15 @@ function Toggle(props: {
       onClick={props.onClick}
       {...(props.expanded === undefined
         ? { "aria-pressed": props.on }
-        : { "aria-expanded": props.expanded })}
-      className={`h-9 max-w-full truncate rounded-full px-3 text-sm ${TARGET} ${
+        : props.expanded === null
+          ? {}
+          : { "aria-expanded": props.expanded })}
+      className={`h-9 max-w-full rounded-full px-3 text-sm ${TARGET} ${
         props.on ? "bg-text font-semibold text-on" : "hover:bg-hover"
       }`}
     >
-      {props.children}
+      {/* Cut here, as a cut button would cut its target too. */}
+      <span className="block truncate">{props.children}</span>
     </button>
   );
 }
@@ -328,7 +333,7 @@ export function Conditions(props: {
                 <Toggle
                   key={field}
                   on={value !== null}
-                  expanded={false}
+                  expanded={null}
                   onClick={() => props.onPerson(field)}
                 >
                   {value === null ? `${name}…` : `${name} ${value}`}
@@ -362,6 +367,7 @@ export function Conditions(props: {
           </Line>
           {picking ? (
             <Dates
+              key={`${filters.after} ${filters.before}`}
               filters={filters}
               onPick={(days) => {
                 setPicking(false);

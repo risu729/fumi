@@ -225,14 +225,16 @@ search without a word.
   page opened before the change that still sends `show` to the list's server
   function is read the same way.
 - **The box** opens what can narrow the list, and lists every operator it takes
-  behind "Search operators". These are the rows the MCP tool `search_emails`
-  returns for `archive_source: "email_routing"` with `expand_copies: true`, but
-  the list has its own query (`listLiveMail` in `src/mail-read.ts`).
-  `searchMail` looks up the copy group of every row before it returns it, which
-  read about 6,000 catalog rows for one page of 50 (measured on synthetic data
-  in the review of the first version, 2026-12-11); this list is read again once
-  a minute and shows no copies, so it walks the index of the page order
-  (`archive_sources_search_kind_order`) and reads about 400.
+  behind "Search operators".
+
+These are the rows the MCP tool `search_emails`
+returns for `archive_source: "email_routing"` with `expand_copies: true`, but
+the list has its own query (`listLiveMail` in `src/mail-read.ts`).
+`searchMail` looks up the copy group of every row before it returns it, which
+read about 6,000 catalog rows for one page of 50 (measured on synthetic data
+in the review of the first version, 2026-12-11); this list is read again once
+a minute and shows no copies, so it walks the index of the page order
+(`archive_sources_search_kind_order`) and reads about 400.
 
 A row, as the server function returns it:
 
@@ -574,6 +576,8 @@ the address says what is shown, and the MCP tools take the same query
   while those are still read. The button or Escape closes them, and so do a
   suggestion taken and a mail opened. Opened down the list, they stay under the
   box until a choice starts the list again at its top. A target is 44 px tall.
+  Words typed and not searched yet stay in the box when the button opens the
+  lines, and are searched with the choice made there.
 - **Suggestions.** Words typed and not searched yet take the place of the lines
   with what they can become: "Text contains x", which Enter takes, "Subject
   contains x", the conditions of that name ("file" gives "With files"), and at
@@ -581,14 +585,15 @@ the address says what is shown, and the MCP tools take the same query
   and the like must show suggestions while typing"). The text of mail is
   searched from three characters, so fewer (a Japanese word is often two) are
   looked for in subjects. A condition or a sender taken so replaces the words
-  typed and keeps the ones searched before. A text with an operator in it is
+  typed and keeps the ones searched before while the box still starts with them;
+  words deleted from the box are gone. A text with an operator in it is
   offered as it is.
 - **From and To.** Their choice turns the box into a field for a person: "To
   contains x" for what is typed as it is, and six people at most, with nothing
   typed the ones with the most mails. Then an address, its domain or a word of
   its name that starts with what is typed comes first, then one that holds it,
   each in order of its count of mails. The cross, or Backspace in the empty box,
-  leads back to words.
+  leads back to words; Enter in the empty box takes the person off.
 - **Keys.** The box is a combobox (`web/suggestions.ts`), not a `<datalist>`,
   which shows neither the names nor this order on every browser: Up and Down
   move in the suggestions and Enter takes the marked one. Keys that pick a word

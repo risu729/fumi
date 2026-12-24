@@ -43,7 +43,7 @@ interface Suggestion {
 export function SearchTop(props: {
   q: string;
   kind: Narrowing["kind"];
-  /** When the list was read; null while it is not known. */
+  /** The time the list was read at; null while it is not known. */
   now: number | null;
   onSearch: (q: string, kind: Narrowing["kind"]) => void;
 }) {
@@ -52,48 +52,61 @@ export function SearchTop(props: {
   const narrowing: Narrowing = { rest, filters, kind };
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  // `at` is when it was opened, and `pinned` that the list was scrolled down then: the
-  // conditions stay under the box instead of standing at the top of the list, out of sight.
-  const [open, setOpen] = useState<{ at: number; pinned: boolean } | null>(null);
-  const show = (event: { timeStamp: number }) => {
-    // The event's own time, as the page's clock has it.
-    const at = Math.round(performance.timeOrigin + event.timeStamp);
-    setOpen((current) => current ?? { at, pinned: listScroll() > 0 });
-  };
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  // `at` is when it was opened. `pinned`: the list was scrolled down then, so the
+  // conditions stay under the box instead of standing at the top of the list, out of
+  // sight. `lines`: they are wanted whatever is typed.
+  const [open, setOpen] = useState<{ at: number; pinned: boolean; lines: boolean } | null>(null);
+  const show = (lines = false) =>
+    setOpen((current) => ({
+      at: current?.at ?? Date.now(),
+      pinned: listScroll() > 0,
+      lines,
+    }));
   const [typed, setTyped] = useState(rest);
-  /** The box takes a person for this field, not words. */
-  const [person, setPerson] = useState<PersonField | null>(null);
-  const [active, setActive] = useState(0);
+  /** The box takes a person for this field, not words, which are kept meanwhile. */
+  const [person, setPerson] = useState<{ field: PersonField; rest: string } | null>(null);
+  /** The suggestion the keys marked; null before they do. */
+  const [marked, setMarked] = useState<number | null>(null);
   const settle = (words: string) => {
     setTyped(words);
     setPerson(null);
-    setActive(0);
+    setMarked(null);
   };
   // Another query starts the box again: an operator typed in it is a condition now.
-  const [shown, setShown] = useState(q);
-  if (shown !== q) {
-    setShown(q);
+  const query = JSON.stringify([q, kind]);
+  const [shown, setShown] = useState(query);
+  if (shown !== query) {
+    setShown(query);
     settle(rest);
     // Its rows start at the top.
     if (open?.pinned) setOpen({ ...open, pinned: false });
   }
-  // A mail opened from the rows leaves the conditions behind.
+  // A mail opened from the rows leaves the conditions and what was not searched behind.
   const path = useLocation({ select: (location) => location.pathname });
   const [stood, setStood] = useState(path);
   if (stood !== path) {
     setStood(path);
-    if (path !== "/mail") setOpen(null);
+    if (path !== "/mail") {
+      settle(rest);
+      setOpen(null);
+    }
   }
 
   const apply = (next: Narrowing) => {
-    const query = writeQuery(next.rest, next.filters);
+    const written = writeQuery(next.rest, next.filters);
+    // SMS are found by state and handling alone: anything else is a search of mail.
+    const only = next.kind === "sms" && !listReads(written) ? null : next.kind;
     // The choice already in force: nothing to read again.
-    if (query !== q || next.kind !== kind) props.onSearch(query, next.kind);
+    if (written !== q || only !== kind) props.onSearch(written, only);
   };
+  /** Where the keyboard goes on when what it was on goes away; a phone's stays shut. */
+  const stay = () => button.current?.focus({ preventScroll: true });
   const close = () => {
     settle(rest);
     setOpen(null);
-    input.current?.blur();
+    stay();
   };
   /** What a suggestion gives: the box is done with, so its rows have the whole screen. */
   const found = (next: Narrowing) => {
@@ -101,24 +114,29 @@ export function SearchTop(props: {
     setOpen(null);
     // A phone's keyboard goes.
     input.current?.blur();
-    // SMS are found by state and handling alone: anything else is a search of mail.
-    const query = writeQuery(next.rest, next.filters);
-    apply({ ...next, kind: next.kind === "sms" && !listReads(query) ? null : next.kind });
+    apply(next);
   };
-  const words = typed.trim();
-  const asTyped: Narrowing = { ...readQuery(withTyped(words, filters)), kind };
+  // Any white space is one space, also the full-width one of a Japanese keyboard.
+  const words = typed.trim().replaceAll(/\s+/g, " ");
+  // What the box says is what is searched: words deleted from it are gone, whatever is
+  // chosen next.
+  const asTyped: Narrowing = person
+    ? { ...narrowing, rest: person.rest }
+    : { ...readQuery(withTyped(words, filters)), kind };
 
   // Words not searched yet, or a person to name: suggestions take the place of the lines.
-  const drafting = open !== null && (person !== null || (words !== "" && words !== rest));
-  const people = useCorrespondents(open ? (person ?? "from") : null);
+  const drafting =
+    open !== null && (person !== null || (!open.lines && words !== "" && words !== rest));
+  // Words added to the ones searched are the new ones' suggestions beside the old ones.
+  const kept = !person && rest !== "" && words.startsWith(`${rest} `) ? rest : "";
+  const draft = words.slice(kept.length).trim();
+  const field = person?.field ?? "from";
+  const people = useCorrespondents(open ? field : null);
   const suggestions: Suggestion[] = [];
   if (drafting) {
-    const field = person ?? "from";
-    const byPerson = (value: string) => ({
-      ...narrowing,
-      filters: { ...filters, [field]: value },
-    });
-    const some = suggestionsFor(people ?? [], typed).map((row) => ({
+    const beside: Narrowing = { ...narrowing, rest: person?.rest ?? kept };
+    const byPerson = (value: string) => ({ ...beside, filters: { ...filters, [field]: value } });
+    const some = suggestionsFor(people ?? [], draft).map((row) => ({
       key: row.address,
       icon: User,
       text: (
@@ -131,14 +149,13 @@ export function SearchTop(props: {
       // The words typed were the person's name, not words to search for as well.
       next: byPerson(row.address),
     }));
-    const { rest: plain } = readQuery(typed);
-    const isPlain = plain === words && !/(^|\s)-?[a-z\d]+:\S/.test(words);
+    const isPlain = readQuery(words).rest === words && !/(^|\s)-?[a-z\d]+:\S/.test(words);
     if (person) {
       if (words !== "")
         suggestions.push({
           key: "contains",
           icon: SearchIcon,
-          text: <Contains what={NAMES[person]} words={words} />,
+          text: <Contains what={NAMES[field]} words={words} />,
           next: byPerson(words),
         });
       suggestions.push(...some);
@@ -152,14 +169,14 @@ export function SearchTop(props: {
       const inSubject: Suggestion = {
         key: "subject",
         icon: SearchIcon,
-        text: <Contains what="Subject" words={words} />,
-        next: { ...narrowing, filters: { ...filters, subject: words } },
+        text: <Contains what="Subject" words={draft} />,
+        next: { ...beside, filters: { ...filters, subject: draft } },
       };
       if (!isPlain) suggestions.push(inMail);
       else {
         suggestions.push(
           ...(words.length < FEWEST ? [inSubject] : [inMail, inSubject]),
-          ...conditionsFor(narrowing, words, open!.at).map(({ label, next }) => ({
+          ...conditionsFor(beside, draft, open!.at).map(({ label, next }) => ({
             key: label,
             icon: SlidersHorizontal,
             text: label,
@@ -170,15 +187,27 @@ export function SearchTop(props: {
       }
     }
   }
-  const move = (to: number) => {
+  // Enter takes the first, unless nothing is typed for a person: that takes the field off.
+  const active = marked ?? (person && words === "" ? -1 : 0);
+  const move = (by: 1 | -1) => {
     const last = suggestions.length - 1;
-    const next = to < 0 ? last : to > last ? 0 : to;
-    setActive(next);
+    const next = by === 1 ? (active >= last ? 0 : active + 1) : active <= 0 ? last : active - 1;
+    setMarked(next);
     document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: "nearest" });
   };
-  const name = person ? NAMES[person] : "Search mail";
+  const name = person ? NAMES[field] : "Search mail";
   return (
-    <search>
+    // No box of its own, which would end the sticky header where it ends.
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape, from whatever has the focus in it.
+    <search
+      className="contents"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        close();
+      }}
+    >
       <header className="sticky top-0 z-[2] bg-surface px-4 pt-1.5 pb-1">
         <h1 className="sr-only">All mail</h1>
         <form
@@ -189,7 +218,8 @@ export function SearchTop(props: {
             event.preventDefault();
             const picked = drafting ? suggestions[active] : undefined;
             if (picked) found(picked.next);
-            else if (!person) found(asTyped);
+            else if (person) found({ ...asTyped, filters: { ...filters, [field]: null } });
+            else found(asTyped);
           }}
         >
           <SearchIcon
@@ -200,7 +230,7 @@ export function SearchTop(props: {
           />
           {person ? (
             <span aria-hidden="true" className="shrink-0 text-base font-semibold">
-              {NAMES[person]}
+              {name}
             </span>
           ) : null}
           <input
@@ -220,28 +250,25 @@ export function SearchTop(props: {
             spellCheck={false}
             enterKeyHint="search"
             maxLength={1000}
-            onFocus={show}
-            onPointerDown={show}
+            onFocus={() => show()}
+            onClick={() => show()}
             onChange={(event) => {
-              show(event);
+              show();
               setTyped(event.target.value);
-              setActive(0);
+              setMarked(null);
             }}
             onKeyDown={(event) => {
               // Keys that pick a word of an input method (Japanese) are its own.
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-              if (event.key === "Escape") {
+              if (event.key === "Backspace" && person && typed === "") {
                 event.preventDefault();
-                close();
-              } else if (event.key === "Backspace" && person && typed === "") {
-                event.preventDefault();
-                settle(rest);
+                settle(person.rest);
               } else if (
                 suggestions.length > 0 &&
                 (event.key === "ArrowDown" || event.key === "ArrowUp")
               ) {
                 event.preventDefault();
-                move(active + (event.key === "ArrowDown" ? 1 : -1));
+                move(event.key === "ArrowDown" ? 1 : -1);
               }
             }}
             className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
@@ -251,12 +278,15 @@ export function SearchTop(props: {
               type="button"
               aria-label={person ? "Back to words" : "Clear the words"}
               title={person ? "Back to words" : "Clear the words"}
+              // The keyboard stays as it is, shown or not.
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
-                if (person) settle(rest);
+                if (person) settle(person.rest);
                 else {
                   settle("");
-                  apply({ rest: "", filters, kind });
+                  apply({ ...narrowing, rest: "" });
                 }
+                if (document.activeElement !== input.current) stay();
               }}
               className="-mr-2 flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-muted hover:text-text"
             >
@@ -266,11 +296,24 @@ export function SearchTop(props: {
           <ConditionsButton
             open={open !== null}
             panel={`${id}-panel`}
-            onClick={(event) => (open ? close() : show(event))}
+            ref={button}
+            onClick={() => {
+              // What is typed stays while conditions are added to it; and lines that
+              // scrolled away with the rows come back.
+              const seen =
+                panel.current!.getBoundingClientRect().bottom >
+                button.current!.getBoundingClientRect().bottom;
+              if (open && seen && !drafting) close();
+              else {
+                if (person) settle(person.rest);
+                show(true);
+              }
+            }}
           />
         </form>
       </header>
       <div
+        ref={panel}
         id={`${id}-panel`}
         hidden={!open}
         className={
@@ -318,12 +361,12 @@ export function SearchTop(props: {
         {open && !drafting ? (
           <>
             <Conditions
-              narrowing={narrowing}
+              narrowing={asTyped}
               now={open.at}
               onChange={apply}
-              onPerson={(field) => {
-                settle(filters[field] ?? "");
-                setPerson(field);
+              onPerson={(chosen) => {
+                settle(asTyped.filters[chosen] ?? "");
+                setPerson({ field: chosen, rest: asTyped.rest });
                 // In the tap itself, or a phone shows no keyboard.
                 input.current?.focus();
                 input.current?.select();
@@ -334,7 +377,18 @@ export function SearchTop(props: {
         ) : null}
       </div>
       {open ? null : (
-        <InForce narrowing={narrowing} now={props.now} onChange={apply} onOpen={show} />
+        <InForce
+          narrowing={narrowing}
+          now={props.now}
+          onChange={(next) => {
+            apply(next);
+            stay();
+          }}
+          onOpen={() => {
+            show(true);
+            stay();
+          }}
+        />
       )}
     </search>
   );
