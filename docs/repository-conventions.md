@@ -16,6 +16,15 @@ Recorded 2026-12-20 at 17:36 UTC. Apply the
 
 ## CI and deployment
 
+- CI runs linting, type checking and the build in one job, and splits the Vitest
+  files over 6 runners (`--shard`), because the tests took nearly all of the 5
+  to 9 minutes a single job needed (2026-12-24). Each runner still runs one file
+  at a time: with 4 at a time, a run on a GitHub runner took 195 seconds and
+  [two cases failed](https://github.com/risu729/fumi/actions/runs/51576512884),
+  one of them past its 5-second deadline. `CI Check`, the required check, passes
+  only when that job and every shard succeed. A PR into `main` that changes only
+  `docs/` or Markdown files skips the tests, but not the other checks; runs on
+  `main` always run them.
 - The optional `Audit mise tools` job runs on PRs that change mise TOML
   files, `mise.lock` or the audit workflow, on every push to `main`, daily
   and on manual dispatch. It checks supported project tools against
@@ -99,8 +108,8 @@ a separate step in the [catalog runbook](archive-catalog.md). There is no
 Container rollout, multi-Worker release ledger, extension packaging, browser
 suite, package release or release attestation in this single-Worker slice. Those
 checks belong to the corresponding products in Pateat, Kogane or Kuebiko. The
-deploy job does not reuse an artifact from the `CI Check` job: it checks out the
-same commit after that job passes and rebuilds it for publication.
+deploy job does not reuse an artifact from the `Lint and build` job: it checks
+out the same commit after `CI Check` passes and rebuilds it for publication.
 
 Branch protection is separate GitHub repository configuration, not a workflow
 file. The aligned default-branch ruleset requires pull requests, the GitHub
