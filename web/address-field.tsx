@@ -1,4 +1,5 @@
 import { type ReactNode, type Ref, useId, useState } from "react";
+import { mailAddress } from "../src/mail-address.ts";
 import type { Correspondent } from "./suggestions.ts";
 import { suggestionsFor } from "./suggestions.ts";
 import { lastTyped, withLast } from "./typed-addresses.ts";
@@ -54,7 +55,8 @@ export function AddressField(props: {
   const { value, people, single = false } = props;
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [marked, setMarked] = useState(0);
+  /** The one an arrow key went to; null leaves it to what is typed. */
+  const [marked, setMarked] = useState<number | null>(null);
   const typed = single ? value.trim() : lastTyped(value);
   // One address: the others to choose from, until something else is typed.
   const listed = single && people.some((one) => one.address === typed);
@@ -67,10 +69,13 @@ export function AddressField(props: {
       : typed === ""
         ? []
         : suggestionsFor(people, typed);
-  const active = Math.min(marked, found.length - 1);
+  // A whole address is meant as it is: another one that holds its letters is only taken when
+  // it is chosen.
+  const whole = mailAddress(typed) !== null;
+  const active = Math.min(marked ?? (whole ? -1 : 0), found.length - 1);
   const pick = (address: string) => {
     props.onChange(single ? address : withLast(value, address));
-    setMarked(0);
+    setMarked(null);
     if (single) setOpen(false);
   };
   return (
@@ -105,7 +110,7 @@ export function AddressField(props: {
         onBlur={() => setOpen(false)}
         onChange={(event) => {
           setOpen(true);
-          setMarked(0);
+          setMarked(null);
           props.onChange(event.target.value.replaceAll("\n", single ? "" : ", "));
         }}
         onKeyDown={(event) => {
@@ -115,8 +120,8 @@ export function AddressField(props: {
             // The field is one line that wraps: it takes the suggestion, not a new line.
             event.preventDefault();
             if (found[active]) pick(found[active].address);
+            else if (whole && !single) pick(typed);
           } else if (event.key === "Tab" && !event.shiftKey && found[active] && typed !== "") {
-            if (listed) return;
             event.preventDefault();
             pick(found[active].address);
           } else if (event.key === "Escape" && found.length > 0) {
@@ -126,7 +131,9 @@ export function AddressField(props: {
           } else if (found.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             const by = event.key === "ArrowDown" ? 1 : -1;
-            setMarked((active + by + found.length) % found.length);
+            setMarked(
+              active < 0 && by < 0 ? found.length - 1 : (active + by + found.length) % found.length,
+            );
           }
         }}
         className={`${FIELD_TEXT} field-sizing-content py-3 leading-6 lg:py-[11px] lg:leading-[22px]`}

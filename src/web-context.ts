@@ -824,8 +824,9 @@ export type DraftListResult =
 /** Writing and sending mail for the signed-in principal (src/web-write.ts). */
 export interface WebWrite {
   open(source: WriteSource): Promise<WriteOpening>;
-  /** Keeps what is written: a new draft without `draft`, else its next revision. */
-  save(draft: DraftRevision | null, written: Written): Promise<SaveDraftResult>;
+  /** Keeps what is written as the draft's next revision: of revision 0, whose ID the browser
+   * chose, as a new draft. */
+  save(draft: DraftRevision, written: Written): Promise<SaveDraftResult>;
   /** Removes a draft; true also when there is none any more. */
   discard(id: string): Promise<boolean>;
   /** Stores a file to send. */

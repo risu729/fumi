@@ -42,10 +42,15 @@ function Write() {
   const navigate = Route.useNavigate();
   const asked = JSON.stringify(search);
   // Once what is written here is a draft, the address names it, so that a reload goes on with
-  // it. It stays the same screen, with what stands in its fields.
-  const [session, setSession] = useState({ asked, source: sourceOf(search), draft: "" });
-  if (session.asked !== asked && session.draft !== search.draft)
-    setSession({ asked, source: sourceOf(search), draft: "" });
+  // it. It stays the same screen, with what stands in its fields. Any other address is another
+  // mail, also the one of a new mail pressed again.
+  const [session, setSession] = useState({ key: 0, asked, source: sourceOf(search), draft: "" });
+  if (session.asked !== asked)
+    setSession(
+      session.draft !== "" && session.draft === search.draft
+        ? { ...session, asked }
+        : { key: session.key + 1, asked, source: sourceOf(search), draft: "" },
+    );
   const onDraft = useCallback(
     (draft: string) => {
       setSession((current) => ({ ...current, draft }));
@@ -55,7 +60,7 @@ function Write() {
   );
   return (
     <Writing
-      key={session.asked}
+      key={session.key}
       source={session.source}
       under={false}
       onDraft={onDraft}

@@ -22,7 +22,7 @@ import {
   UNDO_SECONDS,
 } from "./outbound-schedule.ts";
 import {
-  createDraft,
+  createDraftAs,
   deleteDraft,
   draftedInput,
   type DraftInput,
@@ -48,7 +48,6 @@ import type {
   Written,
   WrittenFile,
 } from "./web-context.ts";
-import { webMail } from "./web-mail.ts";
 
 export type WebWriteEnvironment = MailReadEnvironment &
   MailLiveEnvironment &
@@ -86,6 +85,8 @@ function usable(entries: v.InferOutput<typeof people>, but: string[] = []): stri
 }
 
 const DRAFT_ID = /^draft_[A-Za-z0-9_-]{1,150}$/;
+/** An ID that the browser chose (web/draft-keeper.ts). */
+const NEW_DRAFT_ID = /^draft_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const OPERATION_ID = /^send_[A-Za-z0-9_-]{1,150}$/;
 
 const mayWrite = (principal: MailPrincipal) =>
@@ -166,7 +167,7 @@ async function openMail(
   const [sender, own, about] = await Promise.all([
     readMailSender(env, principal, id),
     senders(env, principal),
-    aboutMail(env, principal, id),
+    aboutMail(env, principal, rawKey),
   ]);
   // Said before it is written, not as it is saved: nothing can answer a mail without an ID.
   if (how === "reply") replyHeaders(sender.metadata ?? {});
@@ -212,23 +213,32 @@ async function openMail(
   return { status: "ready", draft: null, written, senders: own, about };
 }
 
-/** Who wrote a mail, or whom it went to when fumi sent it, and its files. */
-async function aboutMail(env: WebWriteEnvironment, principal: MailPrincipal, id: string) {
-  if (SENT_ID.test(id)) {
-    const { input } = await getSentMail(env, principal, id.slice(5));
+/** Who wrote a mail, or whom it went to when fumi sent it, and every file that would go with
+ * it: also those its page leaves out, as an image its HTML shows. */
+async function aboutMail(env: WebWriteEnvironment, principal: MailPrincipal, key: string) {
+  if (SENT_ID.test(key)) {
+    const { input } = await getSentMail(env, principal, key.slice(5));
     return {
       who: input.to[0] ?? null,
       files: input.payload.attachments.map(({ filename, size }) => ({ name: filename, size })),
     };
   }
-  // As the mail's page has them, without the images its HTML shows.
-  const read = await webMail(env, principal, "UTC").read(id);
-  if (read.status !== "ready") return { who: null, files: [] };
+  const row = await env.MAIL_CATALOG.prepare(
+    "SELECT metadata_json,attachments_json FROM mail_extractions WHERE raw_key=? AND status='complete'",
+  )
+    .bind(key)
+    .first<{ metadata_json: string; attachments_json: string }>();
+  if (!row) return { who: null, files: [] };
+  const { from } = v.parse(headersSchema, JSON.parse(row.metadata_json));
   return {
-    who: read.mail.from?.name ?? read.mail.from?.address ?? null,
-    files: read.mail.attachments.map(({ name, size }) => ({ name: name ?? "Unnamed file", size })),
+    who: from?.name || from?.address || null,
+    files: v.parse(partsSchema, JSON.parse(row.attachments_json)).map(({ filename, size }) => ({
+      name: filename || "Unnamed file",
+      size,
+    })),
   };
 }
+const partsSchema = v.array(v.object({ filename: text, size: v.number() }));
 
 async function openDraft(
   env: WebWriteEnvironment,
@@ -258,7 +268,8 @@ async function openDraft(
       cc: input.cc ?? [],
       bcc: input.bcc ?? [],
       subject: input.subject,
-      text: body ?? (html ? htmlToText(html) : ""),
+      // What most recipients see, when an agent wrote both.
+      text: html ? htmlToText(html) : (body ?? ""),
       html: html ?? null,
       files: await filesOf(env, principal, attachments),
       about: mail === null ? null : { how, id: mail },
@@ -268,7 +279,10 @@ async function openDraft(
     },
     senders: own,
     // The mail may be gone since; the draft is still worth showing.
-    about: mail === null ? null : await aboutMail(env, principal, mail).catch(nothingAbout),
+    about:
+      key === undefined || mail === null
+        ? null
+        : await aboutMail(env, principal, key).catch(nothingAbout),
   };
 }
 const nothingAbout = () => ({ who: null, files: [] });
@@ -333,16 +347,19 @@ async function drafted(
 async function save(
   env: WebWriteEnvironment,
   principal: MailPrincipal,
-  draft: DraftRevision | null,
+  draft: DraftRevision,
   written: Written,
 ) {
   const input = await drafted(env, principal, written);
-  if (draft === null) {
-    const saved = await createDraft(env, principal, input);
-    return { status: "saved", draft: { id: saved.draft_id, revision: saved.revision } } as const;
+  if (draft.revision === 0) {
+    if (!NEW_DRAFT_ID.test(draft.id)) throw new OutboundError("draft_not_found");
+    const saved = await createDraftAs(env, principal, input, draft.id);
+    if (saved) return { status: "saved", draft: { id: draft.id, revision: 1 } } as const;
   }
   try {
-    const saved = await updateDraft(env, principal, draft.id, draft.revision, input);
+    // One that was there already: the answer to its first save was lost.
+    const revision = draft.revision || 1;
+    const saved = await updateDraft(env, principal, draft.id, revision, input);
     return { status: "saved", draft: { id: draft.id, revision: saved.revision } } as const;
   } catch (error) {
     if (!(error instanceof OutboundError) || error.code !== "draft_conflict") throw error;
@@ -430,7 +447,9 @@ export function webWrite(
         ["draft_conflict", "draft_not_found"].includes(error.code)
       )
         return { status: "conflict" };
-      if (error instanceof OutboundError || error instanceof MailReadError)
+      // The one code of src/outbound.ts for whatever failed below it: nothing is known then.
+      const unknown = error instanceof OutboundError && error.code === "storage_unavailable";
+      if (!unknown && (error instanceof OutboundError || error instanceof MailReadError))
         return { status: "refused", code: error.code };
       failed(what, error);
       return { status: "unavailable" };

@@ -37,7 +37,7 @@ import { Sheet } from "../sheet.tsx";
 import { onShortcut } from "../shortcuts.ts";
 import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
-import { useWide, WIDE } from "../wide.ts";
+import { openPane, useWide, WIDE } from "../wide.ts";
 import { MailFailed, MailWaiting, NotLoaded, PENDING, WaitingText } from "../waiting.tsx";
 
 /** What can be written of a mail, as web/routes/_panes.write.tsx names it. */
@@ -290,14 +290,16 @@ function Mail({
           key={under}
           under
           source={{ kind: KIND[under], id: mail.id }}
-          onLeave={() =>
+          onLeave={() => {
+            // What had the focus goes with it: the keyboard goes on in the mail.
+            openPane()?.focus({ preventScroll: true });
             void navigate({
               to: "/m/$id",
               params: { id: mail.id },
               replace: true,
               resetScroll: false,
-            })
-          }
+            });
+          }}
         />
       ) : null}
     </Reading>

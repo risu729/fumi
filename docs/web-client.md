@@ -957,29 +957,36 @@ owner began and the other way round. It needs `mail:read`, `mail:draft` and
 - **An answer that was begun** is what Reply opens again, whoever began it.
   Reply to all does so when that one goes to everybody it would.
 - **Addresses** are separated by a comma, a semicolon or a new line; one typed
-  or pasted as `Name <address>` counts. While one is typed, the people
-  whom mail names ([search suggestions](#conditions)) are offered. An entry that
-  is no address stays in its field, is not in the draft, and is named when Send
-  is pressed. An address in two fields counts for the first.
+  or pasted as `Name <address>` counts. While one is typed, the people whom mail
+  names ([search suggestions](#conditions)) are offered; Enter or Tab takes the
+  first one only while what is typed is no whole address. An entry that is no
+  address stays in its field, is not in the draft, and is named when Send is
+  pressed. An address in two fields counts for the first.
 - **The mail itself** follows the text: quoted under an answer, which can be
   turned off, and always in a forward, whose files can be left out. Neither is
-  drawn in the text field. The text is plain; an agent's draft in HTML shows as
-  text and keeps its HTML until that text is changed.
+  drawn in the text field. The files named are all that would go, also an image
+  that the mail's HTML shows. The text is plain; an agent's draft in HTML shows
+  as text and keeps its HTML until that text is changed. Where answers go
+  (Reply-To), files of the mail and a subject that an agent's draft carries are
+  shown too, as they would be sent.
 - **Files** are stored as they are added, 10 MB each at most and 16 MB for one
   mail.
 - **The draft** is saved 1.5 s after the last change, one save at a time
   (`web/draft-keeper.ts`), and at once when the screen is closed, another mail
   is opened or the app goes to the background. "Draft kept" says that it holds
   everything. A save that did not reach fumi is tried again every 10 s; closing
-  meanwhile says so once instead. When the draft was changed or sent elsewhere,
-  the owner opens the latest or keeps this one as a new draft. Deleting a draft
-  has an Undo, which makes it a new draft.
+  meanwhile, or while a file is still being stored, says so once instead. After
+  another mail was opened over it, it is tried twice and a notice says if it
+  could not be kept. When the draft was changed or sent elsewhere, the owner
+  opens the latest or keeps this one as a new draft. The browser chooses a new
+  draft's ID, so that a first save whose answer was lost makes one draft.
+  Deleting a draft has an Undo, which makes it a new draft.
 - **Send** (Control or Command and Enter) keeps the draft, then sends exactly
   that revision after ten seconds
   ([scheduled sends](agent-mail.md#scheduled-sends)). The screen closes at once;
-  "Sending" stays with an Undo that opens the draft again, and then says whether
-  it was sent (`web/sending.ts`). One that was not sent also sends a
-  [push](#notifications).
+  "Sending" stays with an Undo that opens the draft again, on a line of its own
+  that Done or Keep does not take, and then says whether it was sent
+  (`web/sending.ts`). One that was not sent also sends a [push](#notifications).
 - **An answer that is lost** may mean that the send is stored. The fields then
   stay as they are, and Try again repeats the same idempotency key and revision,
   which sends nothing twice.

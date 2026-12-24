@@ -2,10 +2,18 @@ import type { SendOutcome } from "../src/web-context.ts";
 import { say } from "./notice.tsx";
 import { getSendOutcome, takeSendBack } from "./writing.ts";
 
-/** How long after its seconds a send is asked about: by then it has been handed over. */
-const SETTLED_MS = 5000;
+/** When a send is asked about, each time after the one before, the first after its seconds:
+ * handing it over takes up to 15 s, during which it reads unknown. */
+const ASK_MS = [5000, 10_000, 20_000];
 
-const WORDS: Record<Exclude<SendOutcome, "waiting">, string> = {
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const WORDS: Record<SendOutcome | "unavailable", string> = {
+  waiting: "It has not gone yet. A push tells you if it cannot.",
+  unavailable: "fumi could not be reached. Sent shows whether it went.",
   sent: "Sent",
   failed: "Not sent. Its draft is kept.",
   unknown: "It is not known whether it was sent. Sent shows it.",
@@ -25,31 +33,37 @@ export function followSend(options: {
   onSent: () => void;
 }) {
   const { operation } = options;
+  const tell = (text: string) => say({ text, undo: null }, "send");
   let over = false;
   const undo = async () => {
     over = true;
-    say({ text: "Taking it back", undo: null });
+    tell("Taking it back");
     const answer = await takeSendBack({ data: { operation } }).catch(() => "unavailable" as const);
     if (answer === "taken") {
-      say({ text: "Not sent", undo: null });
+      tell("Not sent");
       options.reopen();
     } else
-      say({
-        text:
-          answer === "gone"
-            ? "It was already on its way."
-            : "It could not be taken back. Sent shows whether it went.",
-        undo: null,
-      });
+      tell(
+        answer === "gone"
+          ? "It was already on its way."
+          : "It is not known whether it was taken back. Sent shows whether it went.",
+      );
   };
-  say({ text: "Sending", undo: () => void undo(), ms: options.ms });
-  const ask = async () => {
+  say({ text: "Sending", undo: () => void undo(), ms: options.ms }, "send");
+  const follow = async () => {
+    await pause(options.ms);
+    let outcome: SendOutcome | "unavailable" = "waiting";
+    for (const ms of ASK_MS) {
+      // oxlint-disable-next-line no-await-in-loop -- Asked again only while it is not settled.
+      await pause(ms);
+      if (over) return;
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      outcome = await getSendOutcome({ data: { operation } }).catch(() => "unavailable" as const);
+      if (outcome === "sent" || outcome === "failed") break;
+    }
     if (over) return;
-    const outcome = await getSendOutcome({ data: { operation } }).catch(() => "unavailable");
-    // One that still waits goes with the next pass, which sends a push should it fail.
-    if (over || outcome === "waiting" || outcome === "unavailable") return;
-    say({ text: WORDS[outcome as keyof typeof WORDS], undo: null });
+    tell(WORDS[outcome]);
     if (outcome === "sent") options.onSent();
   };
-  setTimeout(() => void ask(), options.ms + SETTLED_MS);
+  void follow();
 }

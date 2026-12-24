@@ -5,6 +5,7 @@ import { createDraft, updateDraft } from "../src/outbound.ts";
 import { dispatchUndoable } from "../src/outbound-schedule.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { WriteOpening, WriteSource, Written } from "../src/web-context.ts";
+import { newDraft } from "../web/draft-keeper.ts";
 import { webWrite, type WebWriteEnvironment } from "../src/web-write.ts";
 
 const owner: MailPrincipal = {
@@ -46,7 +47,7 @@ const empty: Written = {
   replyTo: null,
 };
 const saved = async (written: Partial<Written>) => {
-  const answer = await write().save(null, { ...empty, ...written });
+  const answer = await write().save(newDraft(), { ...empty, ...written });
   if (answer.status !== "saved") throw new Error(JSON.stringify(answer));
   return answer.draft;
 };
@@ -93,6 +94,15 @@ async function received(id: string, metadata: Record<string, unknown> = {}) {
           sha256: await digest("A file"),
           related: false,
         },
+        {
+          index: 1,
+          filename: "logo.png",
+          mimeType: "image/png",
+          key: `synthetic/${id}/logo`,
+          size: 4,
+          sha256: await digest("Logo"),
+          related: true,
+        },
       ]),
       bodyKey,
     ),
@@ -131,7 +141,14 @@ describe("what writing starts with", () => {
       subject: "Re: A question",
       about: { how: "reply", id },
     });
-    expect(about).toEqual({ who: "Jane Doe", files: [{ name: "plan.txt", size: 6 }] });
+    expect(about).toEqual({
+      who: "Jane Doe",
+      files: [
+        { name: "plan.txt", size: 6 },
+        // Shown in the mail's HTML and not among its files, but sent along.
+        { name: "logo.png", size: 4 },
+      ],
+    });
   });
 
   it("answers the Reply-To address, and everyone else but the owner", async () => {
@@ -216,8 +233,51 @@ describe("keeping what is written", () => {
     expect(await write().save(draft, written)).toEqual({ status: "conflict" });
   });
 
+  it("keeps a first save whose answer was lost only once, and no one else's ID", async () => {
+    const draft = newDraft();
+    await write().save(draft, { ...empty, text: "a" });
+    expect(await write().save(draft, { ...empty, text: "ab" })).toEqual({
+      status: "saved",
+      draft: { id: draft.id, revision: 2 },
+    });
+    const stranger = { ...owner, id: "user:other" };
+    expect(await write(stranger).save(draft, { ...empty, text: "b" })).toEqual({
+      status: "conflict",
+    });
+    expect(await write().save({ id: "draft_mine", revision: 0 }, empty)).toEqual({
+      status: "conflict",
+    });
+    expect((await ready({ kind: "draft", id: draft.id })).written.text).toBe("ab");
+  });
+
+  it("tells a storage that fails from a mail it does not take", async () => {
+    const draft = await saved({ to: ["jane@two.example"], text: "Text" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const prepare = () => {
+      throw new Error("synthetic D1 failure");
+    };
+    const failing = webWrite(
+      {
+        ...environment,
+        MAIL_CATALOG: { prepare, batch: prepare, withSession: () => ({ prepare, batch: prepare }) },
+      } as unknown as WebWriteEnvironment,
+      owner,
+      "UTC",
+    );
+    expect(await failing.save(draft, empty)).toEqual({ status: "unavailable" });
+    expect(await failing.send("attempt-1", draft)).toEqual({ status: "unavailable" });
+    expect(await failing.open({ kind: "draft", id: draft.id })).toEqual({ status: "unavailable" });
+    expect(await failing.takeBack("send_synthetic")).toBe("unavailable");
+    expect(await failing.outcome("send_synthetic")).toBe("unavailable");
+    expect(await failing.discard(draft.id)).toBe(false);
+    expect(await failing.drafts()).toEqual({ status: "unavailable" });
+    expect(log).toHaveBeenCalledTimes(7);
+    expect(log.mock.calls.flat().join()).not.toMatch(/synthetic D1|jane|Text/);
+    log.mockRestore();
+  });
+
   it("says why it does not take one", async () => {
-    expect(await write().save(null, { ...empty, from: "me@two.example" })).toEqual({
+    expect(await write().save(newDraft(), { ...empty, from: "me@two.example" })).toEqual({
       status: "refused",
       code: "sender_forbidden",
     });
@@ -328,7 +388,8 @@ describe("sending what is written", () => {
       from_address: "owner@example.invalid",
       to: ["jane@two.example"],
       subject: "Hello",
-      payload: { html: "<p>From an <b>agent</b></p>" },
+      // What most recipients would see is what the owner sees.
+      payload: { text: "Something else", html: "<p>From an <b>agent</b></p>" },
       reply_to: "answers@example.invalid",
     });
     const opened = await ready({ kind: "draft", id });
@@ -337,7 +398,7 @@ describe("sending what is written", () => {
       html: "<p>From an <b>agent</b></p>",
       replyTo: "answers@example.invalid",
     });
-    await write().save(opened.draft, { ...opened.written, text: "Mine", html: null });
+    await write().save(opened.draft!, { ...opened.written, text: "Mine", html: null });
     const { written } = await ready({ kind: "draft", id });
     expect(written).toMatchObject({ text: "Mine", html: null, replyTo: "answers@example.invalid" });
     await updateDraft(environment, owner, id, 2, {

@@ -42,7 +42,7 @@ describe("keeping a draft", () => {
 
   /** A keeper whose saves answer when told to. */
   function kept(draft: DraftRevision | null = null) {
-    const asked: { draft: DraftRevision | null; text: string }[] = [];
+    const asked: { draft: DraftRevision; text: string }[] = [];
     const answers: ((answer: SaveDraftResult) => void)[] = [];
     const said: Keeping["status"][] = [];
     const keeper = draftKeeper({
@@ -74,12 +74,16 @@ describe("keeping a draft", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(asked).toEqual([]);
     await vi.advanceTimersByTimeAsync(500);
-    expect(asked).toEqual([{ draft: null, text: "ab" }]);
+    expect(asked).toEqual([
+      { draft: { id: expect.stringMatching(/^draft_/), revision: 0 }, text: "ab" },
+    ]);
+    // On its way, it is not kept yet.
+    expect(keeper.unsaved()).toBe(true);
     keeper.change(written("abc"));
     await answer(saved(1));
     expect(asked[1]).toEqual({ draft: { id: "draft_a", revision: 1 }, text: "abc" });
-    expect(keeper.unsaved()).toBe(false);
     await answer(saved(2));
+    expect(keeper.unsaved()).toBe(false);
     expect(said.at(-1)).toBe("saved");
   });
 
@@ -94,6 +98,15 @@ describe("keeping a draft", () => {
     await answer(saved(5));
     expect(await flushed).toEqual({ id: "draft_a", revision: 5 });
     expect(asked.map(({ text }) => text)).toEqual(["a", "ab"]);
+  });
+
+  it("asks for a new draft by the same ID until it has an answer", async () => {
+    const { keeper, asked, answer } = kept();
+    keeper.change(written("a"));
+    void keeper.flush();
+    await answer({ status: "unavailable" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(asked[1]!.draft).toEqual(asked[0]!.draft);
   });
 
   it("tries again what did not reach fumi, but not a draft that was changed elsewhere", async () => {
@@ -113,7 +126,10 @@ describe("keeping a draft", () => {
     const forked = keeper.flush();
     await answer(saved(1));
     expect(await forked).toEqual({ id: "draft_a", revision: 1 });
-    expect(asked[2]).toEqual({ draft: null, text: "a" });
+    expect(asked[2]).toEqual({
+      draft: { id: expect.not.stringMatching(/^draft_a$/), revision: 0 },
+      text: "a",
+    });
   });
 
   it("saves nothing more once it is stopped", async () => {
@@ -124,6 +140,9 @@ describe("keeping a draft", () => {
     const stopped = keeper.stop();
     await answer(saved(1));
     expect(await stopped).toEqual({ id: "draft_a", revision: 1 });
+    // Nor does it vouch for what is written after that.
+    keeper.change(written("abc"));
+    expect(await keeper.flush()).toBeNull();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(asked).toHaveLength(1);
     expect(keeper.unsaved()).toBe(false);

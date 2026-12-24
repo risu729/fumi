@@ -913,15 +913,22 @@ async function draftInput(
   };
 }
 
-async function createDraftImpl(ctx: OutboundContext, principal: MailPrincipal, input: unknown) {
+/** `chosen` names a new draft beforehand, so that it can be asked for again; undefined when
+ * this principal has it already. */
+async function createNamedDraft(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  input: unknown,
+  draftId: string,
+) {
   scope(principal, "mail:draft");
   const saved = await draftInput(ctx, principal, input);
-  const draftId = `draft_${crypto.randomUUID()}`;
   const now = Date.now();
-  await db(ctx)
-    .prepare("INSERT INTO outbound_drafts VALUES (?, ?, 1, ?, ?, ?)")
+  const { meta } = await db(ctx)
+    .prepare("INSERT INTO outbound_drafts VALUES (?, ?, 1, ?, ?, ?) ON CONFLICT DO NOTHING")
     .bind(draftId, principal.id, JSON.stringify(saved), now, now)
     .run();
+  if (!meta.changes) return undefined;
   return {
     draft_id: draftId,
     revision: 1,
@@ -929,6 +936,13 @@ async function createDraftImpl(ctx: OutboundContext, principal: MailPrincipal, i
     created_at: now,
     updated_at: now,
   };
+}
+
+async function createDraftImpl(ctx: OutboundContext, principal: MailPrincipal, input: unknown) {
+  return (
+    (await createNamedDraft(ctx, principal, input, `draft_${crypto.randomUUID()}`)) ??
+    fail("draft_conflict")
+  );
 }
 
 async function getDraftImpl(ctx: OutboundContext, principal: MailPrincipal, draftId: string) {
@@ -1895,6 +1909,8 @@ export const bindArchivedAttachment = withOutboundErrors(bindArchivedAttachmentI
 /** What a draft of this input would keep. */
 export const draftedInput = withOutboundErrors(draftInput);
 export const createDraft = withOutboundErrors(createDraftImpl);
+/** A draft with an ID that the caller chose; undefined when there is one by it. */
+export const createDraftAs = withOutboundErrors(createNamedDraft);
 export const getDraft = withOutboundErrors(getDraftImpl);
 export const updateDraft = withOutboundErrors(updateDraftImpl);
 export const deleteDraft = withOutboundErrors(deleteDraftImpl);

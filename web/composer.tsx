@@ -18,7 +18,7 @@ import type {
   WrittenFile,
 } from "../src/web-context.ts";
 import { AddressField, Field, FIELD_TEXT } from "./address-field.tsx";
-import { draftKeeper, type Keeping } from "./draft-keeper.ts";
+import { draftKeeper, type Keeping, newDraft } from "./draft-keeper.ts";
 import { say } from "./notice.tsx";
 import { useCorrespondents } from "./people.ts";
 import { followSend } from "./sending.ts";
@@ -43,20 +43,47 @@ interface Common {
   onDraft?: (id: string) => void;
 }
 
+/** The last saves of screens that were left: a draft is only opened once it holds them. */
+const leaving = new Set<Promise<unknown>>();
+/** How long to wait for them: one that takes longer has not reached fumi. */
+const LEAVING_MS = 5000;
+
 /** Reads what the screen starts with, and shows that it does. */
 export function Writing(props: Common & { source: WriteSource }) {
   // Read anew, the draft is another one: what is in the fields belongs to the old.
-  const [tries, setTries] = useState(0);
-  return <Opened key={tries} {...props} onReload={() => setTries(tries + 1)} />;
+  const [read, setRead] = useState({ tries: 0, source: props.source });
+  return (
+    <Opened
+      key={read.tries}
+      {...props}
+      source={read.source}
+      onReload={(draft) =>
+        setRead({
+          tries: read.tries + 1,
+          source: draft === undefined ? read.source : { kind: "draft", id: draft },
+        })
+      }
+    />
+  );
 }
 
-function Opened(props: Common & { source: WriteSource; onReload: () => void }) {
+type Reload = (draft?: string) => void;
+
+function Opened(props: Common & { source: WriteSource; onReload: Reload }) {
   const { kind } = props.source;
   const id = "id" in props.source ? props.source.id : null;
   const [opening, setOpening] = useState<WriteOpening | null>(null);
   useEffect(() => {
     let gone = false;
     const open = async () => {
+      if (leaving.size > 0)
+        await Promise.race([
+          Promise.allSettled(leaving),
+          new Promise((resolve) => {
+            setTimeout(resolve, LEAVING_MS);
+          }),
+        ]);
+      if (gone) return;
       const answer = await openWriting({
         data: id === null ? { kind: "new" } : ({ kind, id } as WriteSource),
       }).catch((): WriteOpening => ({ status: "unavailable" }));
@@ -76,7 +103,7 @@ function Opened(props: Common & { source: WriteSource; onReload: () => void }) {
           <WaitingText />
         </>
       ) : opening.status === "unavailable" ? (
-        <NotLoaded words="This could not be opened." onRetry={props.onReload} />
+        <NotLoaded words="This could not be opened." onRetry={() => props.onReload()} />
       ) : (
         <p className="px-4 py-6 text-sm text-muted">
           {opening.status === "not_allowed"
@@ -218,6 +245,7 @@ interface Fields {
   files: WrittenFile[];
   quote: boolean;
   originals: boolean;
+  replyTo: string | null;
 }
 
 /** The mail as it is saved: an address belongs to the first field that has it. */
@@ -241,12 +269,18 @@ function writtenOf(fields: Fields, opened: Written): Written {
     files: fields.files,
     quote: fields.quote,
     originals: fields.originals,
+    replyTo: fields.replyTo,
   };
 }
 
 const NOBODY: never[] = [];
+const UNSURE = "It is not known whether it was sent. Sent shows it.";
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
-function Composer(props: Common & { opening: Ready; onReload: () => void }) {
+function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   const { opening, under, onLeave, onDraft } = props;
   const { written, about, senders } = opening;
   const router = useRouter();
@@ -262,6 +296,7 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
     files: written.files,
     quote: written.quote,
     originals: written.originals,
+    replyTo: written.replyTo,
   }));
   const [copies, setCopies] = useState(written.cc.length + written.bcc.length > 0);
   const [coming, setComing] = useState<Coming[]>([]);
@@ -273,6 +308,8 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
   const [problem, setProblem] = useState<{
     text: string;
     at: "from" | "to" | "cc" | "bcc" | null;
+    /** The draft is another one by now. */
+    conflict?: boolean;
   } | null>(null);
   const [keeper] = useState(() =>
     draftKeeper({
@@ -295,6 +332,13 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
   const latest = useRef(fields);
   /** The owner has been told that closing loses something. */
   const closing = useRef(false);
+  /** It is done with, or another screen has taken its place: it leaves no more. */
+  const left = useRef(false);
+  const leave = () => {
+    if (left.current) return;
+    left.current = true;
+    onLeave();
+  };
   const change = useCallback(
     (some: Partial<Fields>) => {
       const next = { ...latest.current, ...some };
@@ -322,6 +366,7 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
 
   // What is not saved yet is, as the page goes to the back or another one opens.
   useEffect(() => {
+    left.current = false;
     const hidden = () => {
       if (document.visibilityState === "hidden") void keeper.flush();
     };
@@ -336,17 +381,28 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("online", online);
       window.removeEventListener("beforeunload", unload);
+      left.current = true;
       if (!keeper.unsaved()) return;
-      // Another mail was opened from the list, say.
+      // Another mail was opened from the list, say. Nothing is saved behind its back later.
       const last = async () => {
-        if (!(await keeper.flush())) say({ text: "The draft could not be kept.", undo: null });
+        const kept = (await keeper.flush()) ?? (await pause(3000).then(() => keeper.flush()));
+        await keeper.stop();
+        if (!kept) say({ text: "The draft could not be kept.", undo: null });
       };
-      void last();
+      const saving = last();
+      leaving.add(saving);
+      void saving.finally(() => leaving.delete(saving));
     };
   }, [keeper]);
 
   const toDraft = (one: string) => void router.navigate({ to: "/write", search: { draft: one } });
 
+  const notSent = (text: string, field?: "from", conflict = false) => {
+    if (left.current)
+      say({ text: `Not sent; its draft is kept. ${text}`, undo: null, ms: 15_000 }, "send");
+    setPhase("writing");
+    setProblem({ text, at: field ?? null, conflict });
+  };
   const handOver = async () => {
     const asked = attempt.current;
     if (!asked) return;
@@ -356,13 +412,14 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
       () => ({ status: "unavailable" }) as const,
     );
     if (answer.status === "unavailable") {
+      if (left.current) say({ text: UNSURE, undo: null }, "send");
       setPhase("unsure");
       return;
     }
     attempt.current = null;
     if (answer.status === "waiting") {
       await keeper.stop();
-      onLeave();
+      leave();
       followSend({
         operation: answer.operation,
         // The seconds run since fumi stored it, a moment before its answer came.
@@ -373,23 +430,17 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
       return;
     }
     if ("code" in answer || answer.status === "conflict" || answer.status === "not_allowed") {
-      setPhase("writing");
       const { text, field } = refusalOf(answer as WriteRefusal);
-      setProblem({ text, at: field ?? null });
+      notSent(text, field, answer.status === "conflict");
       return;
     }
     if (answer.status !== "failed") {
       await keeper.stop();
-      onLeave();
-      say({
-        text:
-          answer.status === "sent" ? "Sent" : "It is not known whether it was sent. Sent shows it.",
-        undo: null,
-      });
+      leave();
+      say({ text: answer.status === "sent" ? "Sent" : UNSURE, undo: null }, "send");
       return;
     }
-    setPhase("writing");
-    setProblem({ text: "It was not sent. Try again.", at: null });
+    notSent("It was not sent. Try again.");
   };
 
   const send = async () => {
@@ -439,34 +490,47 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
   };
 
   const refused = keeping.status === "failed" ? refusalOf(keeping.why) : null;
-  const conflict = keeping.status === "failed" && keeping.why.status === "conflict";
+  const conflict =
+    problem?.conflict === true ||
+    (keeping.status === "failed" && keeping.why.status === "conflict");
+  const busy = useRef(false);
   const close = async () => {
-    if (phase === "sending") return;
+    if (phase === "sending" || busy.current || left.current) return;
     if (phase === "unsure") {
-      onLeave();
-      say({ text: "It is not known whether it was sent. Sent shows it.", undo: null });
+      leave();
+      say({ text: UNSURE, undo: null }, "send");
       return;
     }
     const began = keeping.status !== "none";
+    const adding = coming.some((file) => file.problem === null);
+    busy.current = true;
     const kept = await keeper.flush();
+    busy.current = false;
     // What cannot be kept is lost by a second try alone.
-    if (began && !kept && !closing.current) {
+    if ((adding || (began && !kept)) && !closing.current) {
       closing.current = true;
       setProblem({
-        text: "It could not be kept. Close it again to lose the last changes.",
+        text: adding
+          ? "A file is still on its way. Close it again to go without the file."
+          : "It could not be kept. Close it again to lose the last changes.",
         at: null,
       });
       return;
     }
     await keeper.stop();
-    onLeave();
+    leave();
     if (began && kept) say({ text: "Draft kept", undo: null });
   };
-  const bringBack = async (last: Written) => {
+  const bringBack = async (last: Written, again = newDraft()) => {
     say(null);
-    const answer = await saveDraft({ data: { draft: null, written: last } }).catch(() => null);
+    const answer = await saveDraft({ data: { draft: again, written: last } }).catch(() => null);
     if (answer?.status === "saved") toDraft(answer.draft.id);
-    else say({ text: "The draft could not be brought back.", undo: null });
+    else
+      say({
+        text: "The draft could not be brought back yet.",
+        undo: () => void bringBack(last, again),
+        ms: 30_000,
+      });
   };
   const discard = async () => {
     const last = writtenOf(latest.current, written);
@@ -474,7 +538,7 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
     const kept = await keeper.stop();
     const gone =
       kept === null || (await discardDraft({ data: { id: kept.id } }).catch(() => false));
-    onLeave();
+    leave();
     say(
       gone
         ? {
@@ -510,6 +574,7 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
       const answer = await attachFile({ data: form }).catch(
         () => ({ status: "unavailable" }) as const,
       );
+      if (left.current) return;
       if (answer.status === "stored") {
         setComing((lines) => lines.filter(({ key }) => key !== line.key));
         change({ files: [...latest.current.files, answer.file] });
@@ -528,7 +593,14 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
     },
   });
 
+  // The fields were locked while it was sent, which took the focus from them.
   const locked = phase !== "writing";
+  const wasLocked = useRef(false);
+  useEffect(() => {
+    if (wasLocked.current && !locked && document.activeElement === document.body)
+      textField.current?.focus({ preventScroll: true });
+    wasLocked.current = locked;
+  }, [locked]);
   const solid =
     "flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-text px-4.5 text-[15px] font-semibold text-on hover:opacity-90 disabled:opacity-50 lg:h-10 lg:px-3.5 lg:text-sm";
   const at = (field: "from" | "to" | "cc" | "bcc") => (problem?.at === field ? problem.text : null);
@@ -614,7 +686,7 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
             void send();
           } else if (event.key === "Escape") {
             event.preventDefault();
-            void close();
+            if (!event.repeat) void close();
           }
         }}
       >
@@ -627,13 +699,21 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
           <Problem>
             This draft was changed or sent elsewhere.
             <span className="mt-2 flex flex-wrap gap-2">
-              <button type="button" onClick={props.onReload} className={OUTLINED}>
+              <button
+                type="button"
+                onClick={() => {
+                  void keeper.stop();
+                  props.onReload(draft?.id);
+                }}
+                className={OUTLINED}
+              >
                 Open the latest
               </button>
               <button
                 type="button"
                 onClick={() => {
                   keeper.fork();
+                  change({});
                   void keeper.flush();
                 }}
                 className={OUTLINED}
@@ -688,7 +768,8 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
               />
             ))
           : null}
-        {under ? null : (
+        {/* An answer that is begun here has the subject one expects; a kept one may have another. */}
+        {under && opening.draft === null ? null : (
           <Field id={`${id}-subject`} name="Subject">
             <input
               id={`${id}-subject`}
@@ -762,7 +843,15 @@ function Composer(props: Common & { opening: Ready; onReload: () => void }) {
             <Line icon>{`The mail from ${about.who ?? "its sender"} follows your text`}</Line>
           )
         ) : null}
-        {written.about?.how === "forward" && about && about.files.length > 0 ? (
+        {fields.replyTo === null ? null : (
+          <Line button="Take off" onPick={() => change({ replyTo: null })}>
+            {`Answers to it go to ${fields.replyTo}`}
+          </Line>
+        )}
+        {/* An agent's answer may carry them too. */}
+        {(written.about?.how === "forward" || written.originals) &&
+        about &&
+        about.files.length > 0 ? (
           <Line
             button={fields.originals ? "Leave out" : "Add"}
             onPick={() => change({ originals: !fields.originals })}

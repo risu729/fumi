@@ -4801,7 +4801,7 @@ async function writeMail(size, colorScheme) {
   await page.goto(`${access.origin}/m/mail_synthetic-1`);
   await button("More").click();
   await button("Forward").click();
-  await page.getByText(/^With its 3 files: /).waitFor();
+  await page.getByText(/^With its 4 files: /).waitFor();
   await field("To").fill("nobody");
   await button("Send").click();
   await page.getByText('"nobody" is not a mail address.').waitFor();
@@ -4818,6 +4818,11 @@ async function writeMail(size, colorScheme) {
   await page.keyboard.press("Enter");
   await button("Send").click();
   await page.getByText("Write something first.").waitFor();
+  // A whole address stays as it is typed; the suggestions are there for an arrow key.
+  await field("To").fill("sender@example.invali");
+  await field("To").press("Tab");
+  assert.equal(await field("To").inputValue(), "sender@example.invali");
+  await field("To").fill("sender@example.invalid, ");
   await field("Subject").fill("A new synthetic mail");
   await field("Message").fill("Its text.");
   await page
@@ -4826,6 +4831,20 @@ async function writeMail(size, colorScheme) {
   await page.getByText("5 B").waitFor();
   await kept();
   await shot("write");
+  if (panes) {
+    // Write again is another mail, and Back from it the one that was kept.
+    await page.waitForURL(/draft=draft_/);
+    await page.getByRole("link", { name: "Write", exact: true }).click();
+    await page.waitForFunction(() => !location.search);
+    await page.waitForFunction(() => document.querySelector("textarea[id$=text]")?.value === "");
+    await button("Close and keep the draft").click();
+    await page.waitForURL(/draft=draft_/);
+    await page.waitForFunction(
+      () => document.querySelector("textarea[id$=text]")?.value === "Its text.",
+    );
+    await field("Message").fill("Its later text.");
+    await kept();
+  }
   await page.goto(`${access.origin}/drafts`);
   const drafts = page.locator("li[data-draft]");
   await drafts.first().waitFor();
