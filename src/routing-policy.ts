@@ -312,6 +312,8 @@ export interface ClassifierBody {
   body: string;
   /** Present only when `body` is the beginning of a longer text. */
   truncated?: true;
+  /** Present only when `body` was converted from the HTML part. */
+  fromHtml?: true;
 }
 /** The text itself, or its first `BODY_LIMIT` bytes without a character cut in half. */
 function clipped(text: string): ClassifierBody {
@@ -324,51 +326,57 @@ function clipped(text: string): ClassifierBody {
   return { body, truncated: true };
 }
 
+type BodyReader = Pick<PolicyEnvironment, "MAIL_ARCHIVE">;
+/** The text/plain part, or the code of why it cannot be read. */
+async function plainBody(env: BodyReader, key: string): Promise<ClassifierBody | { code: string }> {
+  try {
+    // The whole part, whatever its length: its digest covers all of it.
+    const item = await boundedObjectText(env.MAIL_ARCHIVE, key, MIME_LIMITS.decodedBodyBytes);
+    if (!item) return { code: "body_unavailable" };
+    if ((await sha256(item.input.bytes)) !== key.split("/").at(-1)) return { code: "body_changed" };
+    return clipped(item.input.text);
+  } catch {
+    return { code: "body_exceeds_bound" };
+  }
+}
+/** The text a reader of the HTML part sees, or the code of why it cannot be read. */
+async function convertedBody(
+  env: BodyReader,
+  key: string,
+): Promise<ClassifierBody | { code: string }> {
+  let html: string;
+  try {
+    const item = await boundedObjectText(env.MAIL_ARCHIVE, key, HTML_LIMIT);
+    if (!item) return { code: "body_unavailable" };
+    if ((await sha256(item.input.bytes)) !== key.split("/").at(-1)) return { code: "body_changed" };
+    html = item.input.text;
+  } catch {
+    return { code: "html_exceeds_bound" };
+  }
+  try {
+    return { ...clipped(htmlToText(html)), fromHtml: true };
+  } catch {
+    return { code: "html_conversion_failed" };
+  }
+}
+
 /** The text the classifier reads, plain or converted from HTML, or the code of why it
  * cannot be classified. Also read by the administrator's comparison
- * (`routing-compare.ts`). */
+ * (`routing-compare.ts`), which can try the HTML part before a text part: then the text
+ * part is read only when the HTML gives no text or cannot be read. */
 export async function classifierBody(
-  env: Pick<PolicyEnvironment, "MAIL_ARCHIVE">,
+  env: BodyReader,
   source: Pick<PolicySource, "sms" | "bodyTextKey" | "bodyHtmlKey">,
+  htmlFirst = false,
 ): Promise<ClassifierBody | { code: string }> {
-  const refused = (code: string) => ({ code });
   if (source.sms) return clipped(source.sms.text);
-  if (source.bodyTextKey) {
-    try {
-      // The whole part, whatever its length: its digest covers all of it.
-      const item = await boundedObjectText(
-        env.MAIL_ARCHIVE,
-        source.bodyTextKey,
-        MIME_LIMITS.decodedBodyBytes,
-      );
-      if (!item) return refused("body_unavailable");
-      const text = item.input;
-      if ((await sha256(text.bytes)) !== source.bodyTextKey.split("/").at(-1))
-        return refused("body_changed");
-      return clipped(text.text);
-    } catch {
-      return refused("body_exceeds_bound");
-    }
+  if (htmlFirst && source.bodyHtmlKey && source.bodyTextKey) {
+    const converted = await convertedBody(env, source.bodyHtmlKey);
+    if ("body" in converted && converted.body.trim()) return converted;
   }
-  if (source.bodyHtmlKey) {
-    // Mail without a text part: classify the text a reader of its HTML sees.
-    let html: string;
-    try {
-      const item = await boundedObjectText(env.MAIL_ARCHIVE, source.bodyHtmlKey, HTML_LIMIT);
-      if (!item) return refused("body_unavailable");
-      if ((await sha256(item.input.bytes)) !== source.bodyHtmlKey.split("/").at(-1))
-        return refused("body_changed");
-      html = item.input.text;
-    } catch {
-      return refused("html_exceeds_bound");
-    }
-    try {
-      return clipped(htmlToText(html));
-    } catch {
-      return refused("html_conversion_failed");
-    }
-  }
-  return refused("body_not_supported");
+  if (source.bodyTextKey) return plainBody(env, source.bodyTextKey);
+  if (source.bodyHtmlKey) return convertedBody(env, source.bodyHtmlKey);
+  return { code: "body_not_supported" };
 }
 
 /** What the prompt says about `fumiChecks` in `classifierMessage`. */

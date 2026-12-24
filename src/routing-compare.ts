@@ -75,6 +75,8 @@ const targets = {
     v.minLength(1),
     v.maxLength(3),
   ),
+  /** Read the HTML part, converted to text, also for mail with a text part. */
+  body: v.optional(v.literal("html")),
 };
 const requestSchema = v.union([
   v.strictObject({
@@ -128,7 +130,7 @@ export async function handleRoutingCompare(
   for (const mailId of input.mailIds) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- One mail at a time keeps calls bounded.
-      mails.push(await compareMail(env, send, mailId, input.models, trial));
+      mails.push(await compareMail(env, send, mailId, input, trial));
     } catch {
       // Answers already gathered, and paid for, are still returned.
       mails.push({ mail_id: mailId, error: "unavailable" });
@@ -137,12 +139,13 @@ export async function handleRoutingCompare(
   return Response.json({ mails });
 }
 
-/** One mail's answer from each model, read as the classifier would have read it. */
+/** One mail's answer from each model, read as the classifier would have read it, or by
+ * its HTML part first with `body`. */
 async function compareMail(
   env: Env,
   send: ClaudeFetch,
   mailId: string,
-  models: readonly string[],
+  { models, body }: { models: readonly string[]; body?: "html" | undefined },
   trial: Trial,
 ) {
   const row = await env.MAIL_CATALOG.prepare(
@@ -153,7 +156,7 @@ async function compareMail(
   const source =
     row && (await liveClassifierSource(env.MAIL_CATALOG.withSession("first-primary"), row.raw_key));
   if (!source) return { mail_id: mailId, error: "not_found" };
-  const content = await classifierBody(env, source);
+  const content = await classifierBody(env, source, body === "html");
   if ("code" in content) return { mail_id: mailId, error: content.code };
   const receivedAt = routingReceivedAt(source.receivedAt);
   const inForce = activeSenderNotes(
@@ -207,7 +210,13 @@ async function compareMail(
       return { model, ms: Date.now() - started, ...answer };
     }),
   );
-  return { mail_id: mailId, notes: notes.map((note) => note.id), results };
+  return {
+    mail_id: mailId,
+    notes: notes.map((note) => note.id),
+    // Which part was read, since HTML that gives nothing falls back to the text part.
+    ...(body && { body: content.fromHtml ? "html" : "text" }),
+    results,
+  };
 }
 
 async function ask(send: ClaudeFetch, model: string, system: string, user: string) {
