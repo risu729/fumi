@@ -1536,7 +1536,9 @@ async function attempt(
       !frozen.classification ||
       frozen.classification.category !== resolution.category ||
       frozen.classification.urgent !== resolution.urgent ||
-      failed(frozen.classification.evidenceCode) !== failed(resolution.evidenceCode)
+      // Only a failure that never left fumi gives way to an answer.
+      (existing.attempts === 0 &&
+        failed(frozen.classification.evidenceCode) !== failed(resolution.evidenceCode))
     );
   };
   // A payload that no attempt has claimed has never left fumi, so it is rebuilt

@@ -34,6 +34,11 @@ const output = (value: unknown = review) =>
     content: [{ type: "text", text: JSON.stringify(value) }],
   });
 const modelEnv = () => ({ ...env, ROUTING_ANTHROPIC_API_KEY: "synthetic-test-key" });
+function withoutCredential() {
+  const settings: Parameters<typeof resolveRoutingPolicy>[0] = modelEnv();
+  delete settings.ROUTING_ANTHROPIC_API_KEY;
+  return settings;
+}
 async function source(
   id = "synthetic-one",
   notify = 1,
@@ -468,6 +473,37 @@ describe("bounded private routing policy in workerd", () => {
     });
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it("starts the hour again after a pass that was not held for the same kind of reason", async () => {
+    await configure({ maxCallsPerDay: 1 });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => output());
+    await resolveRoutingPolicy(modelEnv(), await source("synthetic-budget"), {
+      fetch: fetcher,
+      now: () => now,
+    });
+    const input = await source("synthetic-passing-error");
+    const at = async (minutes: number, settings = withoutCredential()) =>
+      (
+        await resolveRoutingPolicy(settings, input, {
+          fetch: fetcher,
+          now: () => now + minutes * 60_000,
+        })
+      ).evidenceCode;
+    expect(await at(0)).toBe("model_not_configured");
+    expect(await at(5, modelEnv())).toBe("model_budget_exhausted");
+    expect(await at(120)).toBe("model_not_configured");
+    // Neither does a new snapshot of the mail inherit the old count.
+    const next = { ...input, manifestKey: `${input.manifestKey}-v2`, extractionUpdatedAt: 2 };
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE mail_extractions SET manifest_key=?,updated_at=2 WHERE raw_key=?",
+    )
+      .bind(next.manifestKey, input.rawKey)
+      .run();
+    const snapshot = await resolveRoutingPolicy(withoutCredential(), next, {
+      now: () => now + 180 * 60_000,
+    });
+    expect(snapshot.evidenceCode).toBe("model_not_configured");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it("leaves a third attempt that is still running alone", async () => {
     await configure({ maxCallsPerDay: 10 });
     const input = await source();
@@ -488,6 +524,15 @@ describe("bounded private routing policy in workerd", () => {
           fetch: failing,
           now: () => at + 1000,
         });
+        // Nor does a pass that cannot reach the classifier touch the running call.
+        await resolveRoutingPolicy(withoutCredential(), input, {
+          now: () => at + 2000,
+        });
+        expect(
+          await env.MAIL_CATALOG.prepare(
+            "SELECT state,held_since FROM routing_classifications",
+          ).first(),
+        ).toEqual({ state: "pending", held_since: null });
         return output();
       },
       now: () => at,
@@ -796,8 +841,8 @@ describe("bounded private routing policy in workerd", () => {
       reasonCode: "no_value_notice",
     };
     // Routing already read this original's authenticated domain (migration 0049).
-    const authenticated = async (id: string, domain = "news.example") => {
-      const input = await source(id);
+    const authenticated = async (id: string, domain = "news.example", text?: string) => {
+      const input = await source(id, 1, undefined, text);
       await env.MAIL_CATALOG.prepare(
         "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES (?,?,?,'pass',?)",
       )
@@ -845,6 +890,14 @@ describe("bounded private routing policy in workerd", () => {
       }),
     ).toMatchObject({ outcome: "ignore", senderNote: "synthetic-news" });
     expect(allowed.fetcher).toHaveBeenCalledTimes(1);
+    // Mail read only in part is not closed, whatever the note allows.
+    const cut = await authenticated("note-cut", undefined, "x".repeat(25_000));
+    expect(await run(cut, ignore).result).toEqual({
+      outcome: "leave",
+      category: null,
+      urgent: false,
+      evidenceCode: "model_no_value_notice",
+    });
     // An ignore for a code no matched note allows leaves the mail.
     expect(
       await run(await authenticated("note-other-code"), {

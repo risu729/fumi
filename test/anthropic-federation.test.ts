@@ -212,7 +212,8 @@ describe("Claude calls through a federated credential binding", () => {
 
   it.each(REFUSED)("holds a message refused with %s, and asks again later", async (code) => {
     await configure();
-    const source = await original();
+    // Received long ago: the hour is counted from the first refusal.
+    const source = { ...(await original()), receivedAt: "2026-12-01T00:00:00.000Z" };
     const refused = fakeBinding(() => {
       throw new Error(`${code}: synthetic detail`);
     });
@@ -232,10 +233,11 @@ describe("Claude calls through a federated credential binding", () => {
     const row = await env.MAIL_CATALOG.prepare("SELECT * FROM sms_routing_classifications").first();
     expect(row).toMatchObject({ state: "held", failure_code: `model_${code}`, attempts: 0 });
     expect(JSON.stringify(row)).not.toContain("synthetic detail");
-    // Within the wait after a failure nothing is asked.
+    // Within the wait after a failure nothing is asked; the failure still stands.
     expect(await classify(source, refused.binding, now + 4 * 900_001 + 1)).toMatchObject({
-      evidenceCode: "model_attempt_held",
+      evidenceCode: "classification_failed",
     });
+    expect(refused.calls).toHaveBeenCalledTimes(5);
     // Once the rule is right, the message is classified.
     const fixed = fakeBinding(() => reply(decision));
     expect(await classify(source, fixed.binding, now + 5 * 900_001)).toMatchObject({

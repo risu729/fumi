@@ -454,7 +454,8 @@ export async function resolveRoutingPolicy(
   /** A hold that spends no attempt: recorded, and a failure an hour after the first. */
   const unjudged = async (code: string) => {
     const row = await db
-      .prepare(`UPDATE ${table} SET state='held',failure_code=?,held_since=COALESCE(held_since,?),updated_at=?
+      .prepare(`UPDATE ${table} SET state='held',result_json=NULL,failure_code=?,
+      held_since=COALESCE(held_since,?),updated_at=?
       WHERE raw_key=? AND policy_sha256=? AND source_sha256=? AND manifest_key=? AND state!='complete'
       AND lease_until<=? RETURNING held_since`)
       .bind(code, now, now, source.rawKey, policySha, source.rawSha256, source.manifestKey, now)
@@ -516,12 +517,13 @@ export async function resolveRoutingPolicy(
     )
     .first();
   if (!reservation) {
-    const spent = await db
-      .prepare(`SELECT 1 AS spent FROM ${table} WHERE raw_key=? AND policy_sha256=? AND source_sha256=?
-      AND manifest_key=? AND state!='complete' AND lease_until<=? AND attempts>=3`)
-      .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey, now)
+    const failed = await db
+      .prepare(`SELECT 1 AS failed FROM ${table} WHERE raw_key=? AND policy_sha256=? AND source_sha256=?
+      AND manifest_key=? AND state!='complete' AND lease_until<=?
+      AND (attempts>=3 OR held_since<=?)`)
+      .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey, now, now - UNJUDGED_MS)
       .first();
-    return spent ? failedOrChanged() : held("model_attempt_held");
+    return failed ? failedOrChanged() : held("model_attempt_held");
   }
   let resolution: PolicyResolution = held("model_unavailable");
   let spamAnswer = false;
@@ -646,7 +648,7 @@ export async function resolveRoutingPolicy(
   const finishedAt = runtime.now?.() ?? Date.now();
   const saved = await db
     .prepare(`UPDATE ${table} SET state=?,result_json=?,failure_code=?,
-    attempts=attempts-?,held_since=CASE WHEN ? THEN COALESCE(held_since,?) ELSE held_since END,
+    attempts=attempts-?,held_since=CASE WHEN ? THEN COALESCE(held_since,?) END,
     lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?
     WHERE raw_key=? AND policy_sha256=? AND lease_token=? AND lease_until>? RETURNING held_since`)
     .bind(

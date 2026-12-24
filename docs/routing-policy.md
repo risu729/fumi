@@ -109,11 +109,12 @@ ends the wait is an agent's choice:
   first attempt.
 - **An hour after the first hold** that spends no attempt (`held_since` in the
   classification's row, migration 0064), so that one passing error on an old
-  mail is not a failure yet: a body or HTML that is missing, altered or cannot
-  be read or converted (`body_not_supported`, `body_unavailable`,
-  `body_changed`, `body_exceeds_bound`, `html_exceeds_bound`,
-  `html_conversion_failed`), an original a sender note needs and that cannot be
-  read (`auth_domain_unavailable`), and a missing or
+  mail is not a failure yet. A pass that gets as far as asking the classifier,
+  or finds the budget spent, ends the count. These holds are a body or HTML that
+  is missing, altered or cannot be read or converted (`body_not_supported`,
+  `body_unavailable`, `body_changed`, `body_exceeds_bound`,
+  `html_exceeds_bound`, `html_conversion_failed`), an original a sender note
+  needs and that cannot be read (`auth_domain_unavailable`), and a missing or
   [refused](anthropic-federation.md#failures) credential. While the credential
   is broken every mail that no rule decides is therefore notified. A text part
   so large that extraction keeps it
