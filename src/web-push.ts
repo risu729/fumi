@@ -3,9 +3,13 @@
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 import * as v from "valibot";
 import { apiOrigin } from "./auth.ts";
+import { controlFree, truncateBytes } from "./outbound-compose.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
+import { sha256Hex } from "./search-text.ts";
 import {
   WEB_PUSH_DEVICES,
+  type PushDevice,
+  type PushRemoveResult,
   type PushSaveResult,
   type PushState,
   type WebPush,
@@ -28,6 +32,8 @@ export interface WebPushEnvironment {
 
 export const WEB_PUSH_LIMITS = {
   devices: WEB_PUSH_DEVICES,
+  /** Bytes of a device's name. */
+  nameBytes: 80,
   /** How long the push service keeps a test notification for a device that is offline. */
   testTtlSeconds: 300,
   /** How long one push request may take. */
@@ -86,45 +92,79 @@ export interface StoredSubscription {
   auth: string;
 }
 
-async function deviceCount(env: WebPushEnvironment, principal: MailPrincipal): Promise<number> {
-  const row = await env.MAIL_CATALOG.prepare(
-    "SELECT COUNT(*) AS count FROM web_push_subscriptions WHERE principal_id = ?",
+const DEVICE_ID = /^[0-9a-f]{64}$/;
+const deviceId = (endpoint: string) => sha256Hex(new TextEncoder().encode(endpoint));
+
+/** The principal's stored devices with their IDs, the last registered first. */
+async function storedDevices(env: WebPushEnvironment, principal: MailPrincipal) {
+  const { results } = await env.MAIL_CATALOG.prepare(
+    `SELECT endpoint, p256dh, auth, name, created_at FROM web_push_subscriptions
+     WHERE principal_id = ? ORDER BY created_at DESC, endpoint`,
   )
     .bind(principal.id)
-    .first<{ count: number }>();
-  return row?.count ?? 0;
+    .all<StoredSubscription & { name: string | null; created_at: number }>();
+  return Promise.all(results.map(async (row) => ({ ...row, id: await deviceId(row.endpoint) })));
+}
+
+/** Removes a device. Its browser learns of it as it next opens fumi (web/push-device.ts). */
+async function remove(
+  env: WebPushEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  now: () => number,
+): Promise<PushRemoveResult> {
+  if (!DEVICE_ID.test(id)) return "gone";
+  const row = (await storedDevices(env, principal)).find((device) => device.id === id);
+  await env.MAIL_CATALOG.batch([
+    // Also without a row, which the push service's answer may just have deleted: its browser
+    // would subscribe again.
+    env.MAIL_CATALOG.prepare(
+      `INSERT OR REPLACE INTO web_push_removed (endpoint_sha256, principal_id, removed_at)
+       VALUES (?, ?, ?)`,
+    ).bind(id, principal.id, now()),
+    env.MAIL_CATALOG.prepare(
+      "DELETE FROM web_push_subscriptions WHERE endpoint = ? AND principal_id = ?",
+    ).bind(row?.endpoint ?? "", principal.id),
+  ]);
+  return row ? "removed" : "gone";
 }
 
 async function save(
   env: WebPushEnvironment,
   principal: MailPrincipal,
   input: unknown,
+  name: unknown,
   now: () => number,
 ): Promise<PushSaveResult> {
   if (!vapidKeys(env)) return { saved: false, reason: "not_configured" };
   const parsed = v.safeParse(subscriptionSchema, input);
   const endpoint = parsed.success ? pushEndpoint(parsed.output.endpoint) : null;
   if (!parsed.success || !endpoint) return { saved: false, reason: "invalid_subscription" };
-  // The same browser subscribing again replaces its row and does not count twice.
-  const others = await env.MAIL_CATALOG.prepare(
-    "SELECT COUNT(*) AS count FROM web_push_subscriptions WHERE principal_id = ? AND endpoint <> ?",
-  )
-    .bind(principal.id, endpoint)
-    .first<{ count: number }>();
-  if ((others?.count ?? 0) >= WEB_PUSH_LIMITS.devices)
-    return { saved: false, reason: "too_many_devices" };
-  await env.MAIL_CATALOG.prepare(
-    `INSERT INTO web_push_subscriptions (endpoint, principal_id, p256dh, auth, created_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (endpoint) DO UPDATE SET
-       principal_id = excluded.principal_id,
-       p256dh = excluded.p256dh,
-       auth = excluded.auth,
-       created_at = excluded.created_at`,
-  )
-    .bind(endpoint, principal.id, parsed.output.keys.p256dh, parsed.output.keys.auth, now())
-    .run();
-  return { saved: true, devices: await deviceCount(env, principal) };
+  const words =
+    typeof name === "string"
+      ? truncateBytes(controlFree(name, " ").trim(), WEB_PUSH_LIMITS.nameBytes)
+      : "";
+  const { p256dh, auth } = parsed.output.keys;
+  const [stored] = await env.MAIL_CATALOG.batch([
+    // The same browser subscribing again replaces its row and does not count twice.
+    env.MAIL_CATALOG.prepare(
+      `INSERT INTO web_push_subscriptions (endpoint, principal_id, p256dh, auth, name, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (
+         SELECT COUNT(*) FROM web_push_subscriptions WHERE principal_id = ?2 AND endpoint <> ?1
+       ) < ?7
+       ON CONFLICT (endpoint) DO UPDATE SET
+         principal_id = excluded.principal_id,
+         p256dh = excluded.p256dh,
+         auth = excluded.auth,
+         name = excluded.name,
+         created_at = excluded.created_at`,
+    ).bind(endpoint, principal.id, p256dh, auth, words || null, now(), WEB_PUSH_LIMITS.devices),
+    env.MAIL_CATALOG.prepare(
+      `DELETE FROM web_push_removed WHERE endpoint_sha256 = ? AND EXISTS (
+         SELECT 1 FROM web_push_subscriptions WHERE endpoint = ?)`,
+    ).bind(await deviceId(endpoint), endpoint),
+  ]);
+  return stored?.meta.changes ? { saved: true } : { saved: false, reason: "too_many_devices" };
 }
 
 export interface PushNotification {
@@ -149,9 +189,9 @@ export async function pushDevices(
   if (!vapidKeys(env)) return [];
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT endpoint, p256dh, auth FROM web_push_subscriptions
-     WHERE principal_id = ? ORDER BY created_at DESC, endpoint LIMIT ?`,
+     WHERE principal_id = ? ORDER BY created_at DESC, endpoint`,
   )
-    .bind(principal.id, WEB_PUSH_LIMITS.devices)
+    .bind(principal.id)
     .all<StoredSubscription>();
   return results;
 }
@@ -220,8 +260,16 @@ export async function pushToDevices(
 export function webPush(
   env: WebPushEnvironment,
   principal: MailPrincipal,
+  timeZone: string,
   now: () => number = Date.now,
 ): WebPush {
+  const failed = (what: string, error: unknown) =>
+    console.error(
+      JSON.stringify({
+        event: `web_push_${what}_failed`,
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
   // Notifications will carry mail content, so they need the scope that reads mail.
   const allowed = hasScope(principal, "mail:read");
   return {
@@ -234,44 +282,73 @@ export function webPush(
         return {
           status: "ready",
           publicKey: vapid.publicKey,
-          devices: await deviceCount(env, principal),
+          devices: (await storedDevices(env, principal)).map(
+            ({ id, name, created_at: at }): PushDevice => ({
+              id,
+              name,
+              registeredAt: new Date(at).toISOString(),
+            }),
+          ),
+          now: now(),
+          timeZone,
         };
       } catch (error) {
-        // The page loads this with everything else it shows; a failed count costs this
+        // The page loads this with everything else it shows; a failed read costs this
         // section, not the page.
-        console.error(
-          JSON.stringify({
-            event: "web_push_state_failed",
-            error: error instanceof Error ? error.name : "unknown",
-          }),
-        );
+        failed("state", error);
         return { status: "unavailable" };
       }
     },
-    save: async (subscription) =>
-      allowed ? save(env, principal, subscription, now) : { saved: false, reason: "not_allowed" },
+    save: async (subscription, name) =>
+      allowed
+        ? save(env, principal, subscription, name, now)
+        : { saved: false, reason: "not_allowed" },
     registered: async (endpoint) => {
       // Not allowed or not set up: nothing to repair, so the page does not subscribe.
       if (!allowed || !vapidKeys(env)) return "stored";
       const stored = typeof endpoint === "string" ? pushEndpoint(endpoint) : null;
       if (!stored) return "stored";
       const row = await env.MAIL_CATALOG.prepare(
-        "SELECT principal_id FROM web_push_subscriptions WHERE endpoint = ?",
+        "SELECT principal_id, name FROM web_push_subscriptions WHERE endpoint = ?",
       )
         .bind(stored)
-        .first<{ principal_id: string }>();
+        .first<{ principal_id: string; name: string | null }>();
       // Another principal's live subscription is not taken over on page open.
-      return row === null ? "missing" : row.principal_id === principal.id ? "stored" : "other";
+      if (row)
+        return row.principal_id !== principal.id
+          ? "other"
+          : row.name === null
+            ? "unnamed"
+            : "stored";
+      const removed = await env.MAIL_CATALOG.prepare(
+        "SELECT 1 FROM web_push_removed WHERE endpoint_sha256 = ? AND principal_id = ?",
+      )
+        .bind(await deviceId(stored), principal.id)
+        .first();
+      return removed ? "removed" : "missing";
     },
-    sendTest: async () =>
-      allowed
-        ? pushToDevices(
-            env,
-            principal,
-            await pushDevices(env, principal),
-            { title: "fumi", body: "Test notification", path: "/" },
-            WEB_PUSH_LIMITS.testTtlSeconds,
-          )
-        : { devices: 0, accepted: 0 },
+    remove: async (device) => {
+      if (!allowed) return "failed";
+      try {
+        return await remove(env, principal, device, now);
+      } catch (error) {
+        failed("remove", error);
+        return "failed";
+      }
+    },
+    sendTest: async (id) => {
+      if (!allowed || !vapidKeys(env)) return "refused";
+      const find = async () => (await storedDevices(env, principal)).find((one) => one.id === id);
+      const device = await find();
+      if (!device) return "gone";
+      const { accepted } = await pushToDevices(
+        env,
+        principal,
+        [device],
+        { title: "fumi", body: "Test notification", path: "/" },
+        WEB_PUSH_LIMITS.testTtlSeconds,
+      );
+      return accepted ? "sent" : (await find()) ? "refused" : "gone";
+    },
   };
 }

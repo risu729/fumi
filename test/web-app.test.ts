@@ -94,12 +94,17 @@ type Sent = {
   headers?: Record<string, string>;
   host?: string;
   with?: Partial<Env>;
+  body?: string;
 };
 async function send(path: string, sent: Sent = {}) {
   const headers = new Headers(sent.headers);
   if (sent.as) headers.set("cf-access-jwt-assertion", tokens[sent.as]!);
   const response = await handleHttp(
-    new Request((sent.host ?? origin) + path, { method: sent.method ?? "GET", headers }),
+    new Request((sent.host ?? origin) + path, {
+      method: sent.method ?? "GET",
+      headers,
+      ...(sent.body === undefined ? {} : { body: sent.body }),
+    }),
     { ...settings, ...sent.with },
   );
   return { response, text: await response.text() };
@@ -208,7 +213,7 @@ describe("web client", () => {
     for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
     expect(text).not.toContain("<img/src=x");
     expect(text).not.toContain("<script>alert(2)");
-    expect(text).toContain("Signed in as");
+    expect(text).toContain("Signed in through Cloudflare Access");
     // One tag for each colour scheme.
     expect(text.match(/<meta name="theme-color"/g)).toHaveLength(2);
     expect(text).toContain("user:x&quot;&#x27;&lt;img/src=x/onerror=alert(1)&gt;");
@@ -1993,20 +1998,43 @@ describe("web client", () => {
 
     const page = await send("/settings", { as: "reader", with: keys });
     expect(page.response.status).toBe(200);
-    expect(page.text).toContain("0 devices registered.");
-    expect(page.text).toContain("Allow notifications on this device");
+    expect(page.text).toContain('aria-label="Notify this device"');
     expect(page.text).not.toContain("Notifications are not set up");
     // The private key stays on the Worker.
     expect(page.text).not.toContain(JSON.parse(keys.WEB_PUSH_VAPID).privateKey);
 
     // Sending is a POST: it also has to name this origin.
-    const call = { as: "reader", with: keys, method: "POST" };
+    const object = (key: string, value: unknown) => ({
+      t: 10,
+      i: 0,
+      p: { k: [key], v: [value] },
+      o: 0,
+    });
+    const call = {
+      as: "reader",
+      with: keys,
+      method: "POST",
+      // Start's own encoding of { data: { device: "none" } }.
+      body: JSON.stringify({
+        t: object("data", { ...object("device", { t: 1, s: "none" }), i: 1 }),
+        f: 127,
+        m: [],
+      }),
+    };
     const unnamed = await send(sendTestPush.url, { ...call, headers: scriptCall });
     expect(unnamed.text).toBe('{"error":{"code":"cross_site_request"}}');
-    const sent = await send(sendTestPush.url, { ...call, headers: { ...scriptCall, origin } });
+    const sent = await send(sendTestPush.url, {
+      ...call,
+      headers: {
+        ...scriptCall,
+        origin,
+        "content-type": "application/json",
+        "x-tsr-serverfn": "true",
+      },
+    });
     expect(sent.response.status).toBe(200);
-    // Start's own encoding of { devices: 0, accepted: 0 }.
-    expect(sent.text).toContain('"k":["devices","accepted"],"v":[{"t":0,"s":0},{"t":0,"s":0}]');
+    // There is no such device.
+    expect(sent.text).toContain('"gone"');
   });
 
   it("serves a BIMI logo only as an image of fumi's own pages, cached by its hash", async () => {

@@ -14,30 +14,46 @@ export interface PushSubscriptionInput {
  */
 export interface WebPush {
   state(): Promise<PushState>;
-  save(subscription: PushSubscriptionInput): Promise<PushSaveResult>;
+  /** `name`: the device in words, as its browser gives them. */
+  save(subscription: PushSubscriptionInput, name?: string): Promise<PushSaveResult>;
   /** Whether this browser's endpoint is stored: `missing` once the push service answered
-   * 404 or 410 for it, so the page subscribes again; `other` when it belongs to another
-   * principal, which the page leaves; `stored` otherwise, and when there is nothing to
-   * repair (no `mail:read`, no keys, an endpoint fumi would not store). */
-  registered(endpoint: string): Promise<"stored" | "other" | "missing">;
-  /** Sends one test notification to each device and counts what the push service accepted. */
-  sendTest(): Promise<{ devices: number; accepted: number }>;
+   * 404 or 410 for it, so the page subscribes again; `removed` when the owner removed the
+   * device, which stays off; `unnamed` when it is stored without its name; `other` when it
+   * belongs to another principal, which the page leaves; `stored` otherwise, and when there
+   * is nothing to repair (no `mail:read`, no keys, an endpoint fumi would not store). */
+  registered(endpoint: string): Promise<"stored" | "unnamed" | "other" | "missing" | "removed">;
+  /** Removes a device, which then stays off. */
+  remove(device: string): Promise<PushRemoveResult>;
+  /** Sends a device one test notification. `gone`: it takes none any more. */
+  sendTest(device: string): Promise<"sent" | "refused" | "gone">;
+}
+
+/** `gone`: it was not registered any more, and its browser may be back as another device. */
+export type PushRemoveResult = "removed" | "gone" | "failed";
+
+/** A browser that gets this principal's notifications. */
+export interface PushDevice {
+  /** The SHA-256 of its endpoint: the endpoint itself is its push address, and no one's to see. */
+  id: string;
+  name: string | null;
+  /** When it last subscribed (ISO 8601). */
+  registeredAt: string;
 }
 
 /**
- * `ready` carries the key a browser subscribes with and this principal's device count.
+ * `ready` carries the key a browser subscribes with and this principal's devices.
  * `not_configured`: the key pair is not set. `not_allowed`: the principal lacks
- * `mail:read`. `unavailable`: the device count could not be read.
+ * `mail:read`. `unavailable`: the devices could not be read.
  */
 export type PushState =
-  | { status: "ready"; publicKey: string; devices: number }
+  | { status: "ready"; publicKey: string; devices: PushDevice[]; now: number; timeZone: string }
   | { status: "not_configured" | "not_allowed" | "unavailable" };
 
 /** Subscriptions per principal: a few browsers and phones, not a growing list. */
 export const WEB_PUSH_DEVICES = 10;
 
 export type PushSaveResult =
-  | { saved: true; devices: number }
+  | { saved: true }
   | {
       saved: false;
       reason: "not_configured" | "not_allowed" | "invalid_subscription" | "too_many_devices";

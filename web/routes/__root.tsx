@@ -2,7 +2,7 @@
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
 import css from "../app.css?url";
-import { keepSubscribed } from "../notifications.tsx";
+import { keepSubscribed } from "../push-device.ts";
 
 export const Route = createRootRoute({
   head: () => ({

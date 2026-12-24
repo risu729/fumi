@@ -17,16 +17,15 @@ Implemented: the build, [To do](#to-do), the home screen at `/`,
 frame that runs no scripts (its remote images loaded through fumi, and the
 images attached to it), or its text, and its [files](#files-of-a-mail) in a
 viewer that shows images and PDFs and downloads every file, the settings screen
-at `/settings` (the signed-in identity, its scopes and
-[notifications](#notifications)), [writing](#writing) at `/write` and under a
-mail, with the [drafts](#drafts) at `/drafts` and mail that waits for
-[its time](#scheduled) at `/scheduled`, the web app manifest, the icons and the
-service worker.
+at `/settings` ([notifications](#notifications) and the devices that get them,
+the signed-in identity and what it may do in words), [writing](#writing) at
+`/write` and under a mail, with the [drafts](#drafts) at `/drafts` and mail that
+waits for [its time](#scheduled) at `/scheduled`, the web app manifest, the
+icons and the service worker.
 
 The redesign of [ADR 0030](adr/0030-redesign-the-web-client.md) is built in
 parts: its look, the two-line rows, To do as the home screen and the
-[panes](#places-and-panes) of a wide window are in. The settings screen still
-has its earlier layout in the new colours.
+[panes](#places-and-panes) of a wide window, and the settings are in.
 
 ## Requests
 
@@ -1918,15 +1917,16 @@ same members
 ## Notifications
 
 Web Push to the owner's browsers (ADR 0013). Implemented: subscribing a browser,
-sending one test notification, and pushing a new mail a routing rule asks for,
-such as the owner's push-only rule for verification codes and sign-in links
-([verification codes: push](verification-codes.md#push), ADR 0017 item 15).
+listing and removing devices, sending a device a test, and pushing a new mail a
+routing rule asks for, such as the owner's push-only rule for verification codes
+and sign-in links ([verification codes: push](verification-codes.md#push), ADR
+0017 item 15).
 
-- **Scope.** The server functions (state, store a subscription, check it, send
-  the test) need `mail:read`, because notifications will carry mail content. A
-  principal without it sees "This sign-in may not use notifications." and gets
-  neither the public key nor a device count; storing and sending do nothing for
-  it.
+- **Scope.** The server functions (state, store a subscription, check it, remove
+  a device, send a test) need `mail:read`, because notifications will carry mail
+  content. A principal without it sees "This sign-in may not use notifications."
+  and gets neither the public key nor the devices; storing, removing and sending
+  do nothing for it.
 - **Keys.** The optional secret `WEB_PUSH_VAPID` holds one VAPID key pair as
   JSON: `{"publicKey":"B…","privateKey":"…"}`, the public key as an uncompressed
   P-256 point (87 base64url characters) and the private scalar (43). The page
@@ -1943,7 +1943,7 @@ such as the owner's push-only rule for verification codes and sign-in links
   page replaces its old subscription, under a new endpoint). Delete the rows of
   `web_push_subscriptions` when replacing the pair, or the old ones count toward
   the limit.
-- **Subscriptions.** "Allow notifications on this device" asks the browser for
+- **Subscriptions.** The switch "Notify this device" asks the browser for
   permission, subscribes through the service worker and stores what the browser
   returns in D1 `web_push_subscriptions` (migration 0034): the push service's
   endpoint URL and the browser's two keys, under the signed-in principal. Only
@@ -1961,25 +1961,41 @@ such as the owner's push-only rule for verification codes and sign-in links
   push service answered 404 or 410 and the row was deleted, or the browser holds
   no subscription, the page drops the old subscription, subscribes again and
   stores the new one, unless the principal already has 10 devices. A row of
-  another principal is left alone: only "Allow notifications on this device"
+  another principal is left alone: only the switch in that browser
   moves it. Tabs take turns (a Web Lock), so one tab's unsubscribe does not end
   what another stored. Chrome does not fire the service worker's
   `pushsubscriptionchange`, so the page does this. Added after the first real
   push on 2026-12-12 at 09:49 UTC got 410 for the owner's only device, which was
   deleted, so later pushes reached no device until the owner allowed
   notifications again.
-- **Test notification.** "Send a test notification" pushes
-  `{"title":"fumi","body":"Test notification","path":"/"}` to each of the
-  principal's subscriptions, encrypted to that browser's keys (`aes128gcm`, RFC
-  8291), with a lifetime of 300 seconds at the push service, and shows how many
-  the push service accepted. The service worker shows it; a tap opens `/`.
+- **Devices.** The settings list each browser that gets the notifications, the
+  one in hand first, by the name it gave when it subscribed (its model or
+  system, and the browser: "Pixel 8, Chrome") and the day it last did. A row of
+  before migration 0068 has no name until that browser opens fumi again. The
+  page knows a device by the SHA-256 of its endpoint, not by the endpoint.
+- **Turning a device off.** The switch ends this browser's subscription, and a
+  row's trash button, after a second question, removes another device. Its row
+  is deleted and its hash is kept in `web_push_removed`. Without that, a browser
+  whose permission still stands would subscribe again as it next opens
+  ("Staying subscribed"); it is told that it was removed, unsubscribes and
+  remembers in its own storage to stay off (`web/push-switch.ts`). Only the
+  switch in that browser turns it on again. fumi cannot know a browser whose
+  site data was cleared while its permission stayed, or that dropped its
+  subscription after it was removed elsewhere: such a one is new, subscribes as
+  it opens and is in the list again.
+- **Test notification.** "Send a test" beside a device pushes
+  `{"title":"fumi","body":"Test notification","path":"/"}` to that one,
+  encrypted to its keys (`aes128gcm`, RFC 8291), with a lifetime of 300 seconds
+  at the push service, and says whether the push service took it, or that the
+  device takes none any more and is off the list. The service worker shows it; a
+  tap opens `/`.
 - **Gone devices.** When the push service answers 404 or 410 for a subscription
   (the browser unsubscribed or the subscription expired), its row is deleted, so
   stale rows do not fill the limit. Any other refusal or failure keeps the row:
   it may be fumi's own fault or an outage.
-- **Failures.** If the device count cannot be read, the page still renders and
-  this section says "Notifications could not be loaded. Refresh to try again."
-  (`web_push_state_failed` in the logs). The count comes from the screen's
+- **Failures.** If the devices cannot be read, the page still renders and
+  this section says "Notifications could not be loaded. Reload to try again."
+  (`web_push_state_failed` in the logs). The list comes from the screen's
   loader, so opening the screen and every action on it update it. If the loader
   itself fails in the browser, the page shows "The page could not be loaded."
   with "Try again", which loads the address anew.
@@ -2042,16 +2058,15 @@ such as the owner's push-only rule for verification codes and sign-in links
   recipient and the subject, so the principal's grant must still have
   `mail:read`.
 
-Not implemented: a control to remove a device (roadmap step D). A real
-subscription and delivery through Chrome's push service cannot be checked from
-the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
+A real subscription and delivery through Chrome's push service cannot be checked
+from the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 ([roadmap](roadmap.md#phase-4-owner-web-client)).
 
 ## Files
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `send-later.tsx`, `answering.tsx`, `drafts-list.tsx`, `scheduled-list.tsx` ([writing](#writing)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `send-later.tsx`, `answering.tsx`, `drafts-list.tsx`, `scheduled-list.tsx` ([writing](#writing)), `notifications.tsx`, `push-device.ts`, `push-switch.ts` (this browser's [notifications](#notifications)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
@@ -2205,7 +2220,8 @@ paths at those sizes; nothing in the build generates them.
   do not see each other's, that `mail:read` is needed, and a sent test
   notification: the VAPID signature verifies with the public key, the body opens
   with the subscribing browser's keys and no other, the logs name no endpoint,
-  and rows the push service reports as gone are deleted.
+  rows the push service reports as gone are deleted, and a removed device is
+  told so. No list names a push address.
 - `test/artifact.mjs` (in `mise run test:artifact`) runs the production build:
   the screens and files need the JWT, the built list query shows a synthetic
   mail from D1, every file the page names is in the build, the built server
@@ -2270,31 +2286,33 @@ paths at those sizes; nothing in the build generates them.
   (not its SVG part), nothing in it runs, the Worker asked for exactly its
   eleven public remote images and none of its tracking ones, and its only
   reported problems are the policy's refusals of its style sheet's remote image.
-  On the settings screen it checks that a device stored meanwhile shows when the
-  screen is opened again, that the test button then reaches the push service's
-  stand-in, and that an action updates the count. Last, an SMS stored meanwhile
-  shows among the mail, opens its page and returns, and Type keeps SMS alone
-  (its cross showing mail again) and Mail alone. Then a kept mail is the one row
-  of `/mail?q=is:todo`, marked "kept" for a screen reader; its page's "Status"
-  region shows the note, Done records `web` (and beside the list opens the mail
-  still to do) and offers Keep, Back to To do takes the decision back, and Keep
-  keeps it again with no note ([mail state](mail-state.md#the-web-client)).
-  Working through To do on its own, at both sizes: Keep on the first row on
-  screen and its Undo, and a code that expires, leave the other rows where they
-  are; Undo of Keep on a done mail writes back its note; from an opened mail the
-  arrows go to the ones around it, Done opens the next one, a second tap leaves
-  that one as it is, Undo returns, and Back is the list without what is done; on
-  the laptop the page itself never scrolls, a mail prints without the list, the
-  opened mail takes the keyboard, the list keeps its place over Back, Settings
-  and Back finds the same list, and a list that cannot be read says so and is
-  read again. The keys and several rows chosen, at both sizes: a finger that
-  rests on a row chooses it and one that moves does not, Done of three and its
-  Undo with the notes they had, one that somebody else decided meanwhile, a try
-  without a connection that keeps the rows chosen, every key from a row and from
-  an opened mail, also once its own text has the focus, and Escape back to its
-  row. Nothing in `mise run ci` covers the checks of this paragraph. The
-  task fails on a script error, a policy violation, a failed request or sideways
-  scrolling. It is not part of `mise run ci`: it needs a Chromium
+  On the settings screen it checks that a blocked permission says so; and, with
+  a stand-in for the browser's push service, the switch on and off, a test that
+  reaches the push service's stand-in, a device removed after a second question,
+  a forgotten subscription made again, and a browser that was removed elsewhere
+  staying off. Last, an SMS stored meanwhile shows among the mail, opens its
+  page and returns, and Type keeps SMS alone (its cross showing mail again) and
+  Mail alone. Then a kept mail is the one row of `/mail?q=is:todo`, marked
+  "kept" for a screen reader; its page's "Status" region shows the note, Done
+  records `web` (and beside the list opens the mail still to do) and offers
+  Keep, Back to To do takes the decision back, and Keep keeps it again with no
+  note ([mail state](mail-state.md#the-web-client)). Working through To do on
+  its own, at both sizes: Keep on the first row on screen and its Undo, and a
+  code that expires, leave the other rows where they are; Undo of Keep on a done
+  mail writes back its note; from an opened mail the arrows go to the ones
+  around it, Done opens the next one, a second tap leaves that one as it is,
+  Undo returns, and Back is the list without what is done; on the laptop the
+  page itself never scrolls, a mail prints without the list, the opened mail
+  takes the keyboard, the list keeps its place over Back, Settings and Back
+  finds the same list, and a list that cannot be read says so and is read again.
+  The keys and several rows chosen, at both sizes: a finger that rests on a row
+  chooses it and one that moves does not, Done of three and its Undo with the
+  notes they had, one that somebody else decided meanwhile, a try without a
+  connection that keeps the rows chosen, every key from a row and from an opened
+  mail, also once its own text has the focus, and Escape back to its row.
+  Nothing in `mise run ci` covers the checks of this paragraph. The task fails
+  on a script error, a policy violation, a failed request or sideways scrolling.
+  It is not part of `mise run ci`: it needs a Chromium
   (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the

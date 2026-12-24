@@ -3436,40 +3436,9 @@ async function visit(size, colorScheme) {
   await page.getByText("user:synthetic").waitFor();
   assert.equal(new URL(page.url()).pathname, "/settings", name);
   await shot("settings");
-  // No device is registered, so there is nothing to test yet; this Chromium refuses the
-  // permission, and the page says so instead of failing.
-  assert.equal(
-    await page.getByRole("button", { name: "Send a test notification" }).isDisabled(),
-    true,
-    name,
-  );
-  await page.getByRole("button", { name: "Allow notifications on this device" }).click();
-  await page.getByText("Notifications are blocked for this site").waitFor();
-  // A device registered elsewhere shows when the screen is opened again, and the test
-  // then reaches the push service, which is the stand-in here and refuses.
-  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
-    "deriveBits",
-  ]);
-  await catalog
-    .prepare(
-      "INSERT INTO web_push_subscriptions (endpoint, principal_id, p256dh, auth, created_at) VALUES (?, 'user:synthetic', ?, ?, 1)",
-    )
-    .bind(
-      "https://fcm.googleapis.com/fcm/send/synthetic",
-      Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url"),
-      Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url"),
-    )
-    .run();
-  await openAllMail();
-  await openSettings();
-  await page.getByText("1 device registered.").waitFor();
-  await page.getByRole("button", { name: "Send a test notification" }).click();
-  await page.getByText("Sent to 0 of 1 devices.").waitFor();
-  // An action reads the count again by itself.
-  await catalog.prepare("DELETE FROM web_push_subscriptions").run();
-  await page.getByRole("button", { name: "Send a test notification" }).click();
-  await page.getByText("Sent to 0 of 0 devices.").waitFor();
-  await page.getByText("0 devices registered.").waitFor();
+  // This Chromium refuses the permission, and the page says so (useDevices has the rest).
+  await page.getByText("Notifications are blocked for fumi").waitFor();
+  assert.equal(await page.getByRole("switch", { name: "Notify this device" }).isDisabled(), true);
   // An SMS from the owner's phone shows among the mail, newest here, and opens its page;
   // it is taken away again for the next visit.
   const smsId = "sms_5f1e0c1a-7d1b-4c3e-9a2b-0c4d5e6f7a8b";
@@ -4745,6 +4714,146 @@ async function chooseAndPress(size, colorScheme) {
   await context.close();
 }
 
+/** Notifications in the settings: on, a test, another device removed, and off. */
+async function useDevices(size, colorScheme) {
+  const context = await browser.newContext({ ...sizes[size], colorScheme });
+  // A browser that may subscribe, whose push service is a stand-in: this one has none.
+  await context.addInitScript(() => {
+    const kept = () => JSON.parse(localStorage.getItem("synthetic-push") ?? "null");
+    const subscription = (made) =>
+      made && {
+        ...made,
+        toJSON: () => made,
+        unsubscribe: async () => {
+          localStorage.removeItem("synthetic-push");
+          return true;
+        },
+      };
+    Object.defineProperty(Notification, "permission", {
+      get: () => localStorage.getItem("synthetic-permission") ?? "default",
+    });
+    Notification.requestPermission = async () => {
+      localStorage.setItem("synthetic-permission", "granted");
+      return "granted";
+    };
+    PushManager.prototype.getSubscription = async () => subscription(kept());
+    PushManager.prototype.subscribe = async () => {
+      // As a browser does: the one it has, also when its push service refuses it.
+      if (kept()) return subscription(kept());
+      const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(66))))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_");
+      const made = {
+        endpoint: `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`,
+        keys: { p256dh: `B${key.slice(0, 86)}`, auth: key.slice(0, 22) },
+      };
+      localStorage.setItem("synthetic-push", JSON.stringify(made));
+      return subscription(made);
+    };
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(`console: ${message.text()}`);
+  });
+  const shot = async (name) => {
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      `${size}: ${name} scrolls sideways`,
+    );
+    await page.screenshot({ path: `${screens}/${name}-${size}-${colorScheme}.png`, scale: "css" });
+  };
+  const said = (text) => page.locator("output").getByText(text).waitFor();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const names = async () =>
+    (
+      await catalog.prepare("SELECT name FROM web_push_subscriptions ORDER BY name").all()
+    ).results.map(({ name }) => name);
+  await catalog
+    .prepare(
+      "INSERT INTO web_push_subscriptions (endpoint, principal_id, p256dh, auth, name, created_at) VALUES ('https://fcm.googleapis.com/fcm/send/synthetic', 'user:synthetic', 'p', 'a', 'Synthetic phone, Chrome', ?)",
+    )
+    .bind(Date.UTC(2026, 11, 12, 3))
+    .run();
+
+  await page.goto(`${access.origin}/settings`);
+  const toggle = page.getByRole("switch", { name: "Notify this device" });
+  const isOn = (on) =>
+    page.locator(`[role=switch][aria-checked=${on}][aria-disabled=false]`).waitFor();
+  await isOn(false);
+  await page.getByText("Last registered 12 Dec").waitFor();
+  await toggle.click();
+  await said("This device gets notifications");
+  await isOn(true);
+  await page.getByText("This device", { exact: true }).waitFor();
+  await shot("settings-devices");
+  const [here] = (await names()).filter((name) => name !== "Synthetic phone, Chrome");
+  await button(`Send a test to ${here}`).click();
+  await said(/^The push service did not take it/);
+  // Another device is removed after a second question.
+  await button("Remove Synthetic phone, Chrome").click();
+  await button("Keep").click();
+  await button("Remove Synthetic phone, Chrome").click();
+  await button("Remove").waitFor();
+  await shot("settings-remove");
+  await button("Remove").click();
+  await said("Removed Synthetic phone, Chrome");
+  assert.deepEqual(await names(), [here]);
+
+  // The push service forgets this one: the next visit subscribes it again.
+  await catalog.prepare("DELETE FROM web_push_subscriptions").run();
+  const stored = async (count) => {
+    // oxlint-disable-next-line no-await-in-loop -- Asked until the page has done it.
+    for (let tries = 0; (await names()).length !== count; tries++) {
+      assert.ok(tries < 50, `${size}: ${count} devices`);
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      await page.waitForTimeout(100);
+    }
+  };
+  await page.goto(`${access.origin}/settings`);
+  await stored(1);
+  // Also when the settings are what it opens on.
+  await isOn(true);
+  // Removed on another device it is off, and stays off.
+  await catalog.batch([
+    catalog
+      .prepare(
+        "INSERT INTO web_push_removed (endpoint_sha256, principal_id, removed_at) VALUES (?, 'user:synthetic', 1)",
+      )
+      .bind(
+        await page.evaluate(async () => {
+          const { endpoint } = JSON.parse(localStorage.getItem("synthetic-push"));
+          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
+          return [...new Uint8Array(digest)]
+            .map((byte) => byte.toString(16).padStart(2, "0"))
+            .join("");
+        }),
+      ),
+    catalog.prepare("DELETE FROM web_push_subscriptions"),
+  ]);
+  await page.goto(`${access.origin}/settings`);
+  await page.waitForFunction(() => localStorage.getItem("synthetic-push") === null);
+  await page.goto(`${access.origin}/settings`);
+  await isOn(false);
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(await names(), []);
+  // Turned on again and off again, here.
+  await toggle.click();
+  await isOn(true);
+  await stored(1);
+  await toggle.click();
+  await said("This device gets no notifications any more");
+  await isOn(false);
+  await page.goto(`${access.origin}/settings`);
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(await names(), []);
+  await catalog.prepare("DELETE FROM web_push_removed").run();
+  assert.deepEqual(problems, [], size);
+  await context.close();
+}
+
 /**
  * Writing: an answer under the mail on a laptop and on a screen of its own on a phone, kept as
  * a draft while it is typed, taken back after Send, sent, and a draft of the list deleted. Then
@@ -5006,6 +5115,8 @@ try {
   await chooseAndPress("laptop", "light");
   await writeMail("phone", "light");
   await writeMail("laptop", "dark");
+  await useDevices("phone", "light");
+  await useDevices("laptop", "dark");
   for (const size of Object.keys(sizes))
     for (const colorScheme of ["light", "dark"])
       // oxlint-disable-next-line no-await-in-loop -- One browser context at a time.
