@@ -31,14 +31,14 @@ Between full passes at the
 configuration revision also starts, Cron reads only the `waiting` and `held`
 jobs that are due, oldest first. A job whose notification has a retry due goes
 before them, on a full pass too: a source that stays undecided for good, such as
-one held as `body_exceeds_bound`, is due on every pass, and by age alone a
-notification's retry would wait for more passes the more such sources there are.
-Unless the pass has used up its three sends, such a turn uses one of the
-notification's five attempts, so the others still get theirs. On a full pass one
-of its three slots stays with the first due retry, so a backlog of past sources
-cannot hold a live mail's retry: on 2026-12-12 a backlog of about 1,000 past
-sources took every slot for 29 hours, and a mail held as `model_uncertain` on
-12-11 was notified only after it. A guaranteed-no-effect owner answer
+one held while the classifier is turned off, is due on every pass, and by age
+alone a notification's retry would wait for more passes the more such sources
+there are. Unless the pass has used up its three sends, such a turn uses one of
+the notification's five attempts, so the others still get theirs. On a full pass
+one of its three slots stays with the first due retry, so a backlog of past
+sources cannot hold a live mail's retry: on 2026-12-12 a backlog of about 1,000
+past sources took every slot for 29 hours, and a mail held as `model_uncertain`
+on 12-11 was notified only after it. A guaranteed-no-effect owner answer
 (`retryable_error`, or `not_found` from a status query) is retried after 1, 2
 and 4 seconds, inside an OTP owner's sixty-second window. The fifth and last
 offer of the budget is due 60 seconds later, past the window, and goes out from
@@ -890,14 +890,18 @@ chosen over "rules only" and "notify everything").
   Anthropic as well, about five messages a day. Such mail that arrived after the
   cutoff and was held before the change is classified on the next pass and may
   notify late; the owner chose that over moving the cutoff.
-- **Known limits.** Messages whose text part is over 24 KiB are held without a
-  classifier call and never notified: 7 of the 886 sample messages. A future
-  destination that grants `text` could not project an HTML-only body until
-  2026-12-12 ([HTML-only text](#html-only-text)); the live webhook destination
-  grants no fields. Held jobs are due again after 30 seconds and the scheduled
-  pass (every five minutes) retries them, so HTML-only mail held as
-  `html_exceeds_bound` reads and converts its HTML (at most 512 KiB) on each
-  pass; none of the sample needed that. tayori answers 503 while Grok account A
+- **Long mail and classifier failures (owner, 2026-12-24 07:53 UTC).** Until
+  then, mail whose text part is over 24 KiB was held without a classifier call
+  and never notified (7 of the 886 sample messages), and so was mail whose three
+  classifier attempts failed. The classifier now reads the first 24 KiB, and
+  mail it cannot judge is notified with the evidence code
+  `classification_failed`
+  ([routing policy](routing-policy.md#mail-the-classifier-cannot-judge)). The 8
+  long messages held on 2026-12-24 are judged after the deploy and may notify
+  late.
+- **Known limits.** A future destination that grants `text` could not project an
+  HTML-only body until 2026-12-12 ([HTML-only text](#html-only-text)); the live
+  webhook destination grants no fields. tayori answers 503 while Grok account A
   is active, because `TARGET_GROK_A_INBOX` is not set yet, and fumi gives up
   after its retries. The 1.5-hour sweep still reads every message; the Grok
   routine keys its handoff by the Gmail thread found by Message-ID, so the sweep

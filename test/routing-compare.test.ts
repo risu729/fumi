@@ -219,15 +219,23 @@ describe("outcome trial on stored live mail", () => {
     });
   });
 
-  it("asks no model about mail the classifier could not read or that is not live", async () => {
+  it("shows the beginning of a long mail and says so", async () => {
     await liveMail("long", { text: "x".repeat(24 * 1024 + 1) });
+    const sent = claude(() => ({ decision: "leave_for_sweep", reason: "information" }));
+    expect((await compare(body({ mailIds: ["mail_long"] }))).status).toBe(200);
+    const [request] = sent;
+    expect(JSON.stringify(request)).toContain("fumiChecks.bodyTruncated means");
+    expect(JSON.stringify(request)).toContain('bodyTruncated\\":true');
+    expect(JSON.stringify(request)).not.toContain("x".repeat(24 * 1024 + 1));
+  });
+
+  it("asks no model about mail the classifier could not read or that is not live", async () => {
     await liveMail("empty", { text: null });
     await liveMail("imported", { kind: "gmail" });
     const sent = claude(() => ({ decision: "leave_for_sweep", reason: "information" }));
-    const response = await compare(body({ mailIds: ["mail_long", "mail_empty", "mail_imported"] }));
+    const response = await compare(body({ mailIds: ["mail_empty", "mail_imported"] }));
     expect(await response.json()).toEqual({
       mails: [
-        { mail_id: "mail_long", error: "body_exceeds_bound" },
         { mail_id: "mail_empty", error: "body_not_supported" },
         { mail_id: "mail_imported", error: "not_found" },
       ],

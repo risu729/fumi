@@ -3753,6 +3753,40 @@ describe("durable routing dispatch in workerd", () => {
     expect(destination.requests[1]?.classification?.category).toBe("billing");
     expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["handled", 2]]);
   });
+  it("sends a real answer instead of a classifier failure that was never sent", async () => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    config.routing.configJson = JSON.stringify({
+      schemaVersion: 1,
+      adoptions: [],
+      rules: [],
+      fallback: "unresolved",
+    });
+    await configure(config);
+    const item = await source();
+    const sent: string[] = [];
+    const run = webhookRuntime({ synthetic: signingSecret }, async (request) => {
+      sent.push(await request.text());
+      return new Response(null, { status: 202 });
+    });
+    let evidenceCode = "classification_failed";
+    run.resolveFallback = async () => ({
+      outcome: "notify",
+      category: null,
+      urgent: false,
+      evidenceCode,
+    });
+    run.gateNotification = async () => ({ outcome: "hold", evidenceCode: "synthetic_hold" });
+    await repairRoutingDispatch(env, run);
+    expect((await rows())[0]).toMatchObject({ state: "ready", attempts: 0 });
+    evidenceCode = "model_action_required";
+    run.gateNotification = async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" });
+    await repairRoutingDispatch(env, run, item.rawKey);
+    expect(sent.map((body) => JSON.parse(body).classification.evidenceCode)).toEqual([
+      "model_action_required",
+    ]);
+  });
   const ignoreAll = JSON.stringify({
     schemaVersion: 1,
     adoptions: [],

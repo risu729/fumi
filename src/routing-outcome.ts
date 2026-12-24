@@ -13,6 +13,8 @@ export const ROUTING_OUTCOMES = ["notify", "leave", "ignore", "unknown"] as cons
 export const NOTE_IGNORE_PREFIX = "model_note_";
 /** The evidence code of the classifier's spam answer, left or closed (ADR 0021). */
 export const SPAM_EVIDENCE = "model_spam";
+/** The evidence code of a notification for mail the classifier could not judge. */
+export const CLASSIFICATION_FAILED_EVIDENCE = "classification_failed";
 /**
  * A classifier answer by its ADR 0017 name. Answers saved before it say `review` for
  * `notify` and `hold` for `unknown`; their `ignore`, which always carried

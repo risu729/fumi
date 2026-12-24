@@ -11,7 +11,8 @@ classifier's `ignore`), `allowSpamIgnore` (the switch for its spam answer,
 The [credential](anthropic-federation.md#configuration) is the optional Worker
 secret `ROUTING_ANTHROPIC_API_KEY`, or a binding without a stored key. Absent,
 disabled or invalid configuration holds unresolved mail without calling a
-provider.
+provider; with an enabled policy and no credential the mail is
+[notified as a failure](#mail-the-classifier-cannot-judge) an hour later.
 
 The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`,
 `model`, `instructions`, `maxCallsPerDay` (1–1000), `minimumConfidence` (0.5–1),
@@ -86,10 +87,53 @@ model still answers `review` or `ignore`; fumi turns the answer into a
 6. Any other `review` answer is `notify` with its category and urgency.
 
 A refusal, an invalid answer, a provider error or a spent budget is `unknown`
-and is retried as before. A decision cached before ADR 0017 is read by its new
-name: `review` → `notify`, `ignore` → `leave`, `hold` → `unknown`. A cached
-`ignore` is `ignore` only when its code starts with `model_note_` or is
-`model_spam`.
+and is retried, until the mail is
+[notified as a failure](#mail-the-classifier-cannot-judge). A decision cached
+before ADR 0017 is read by its new name: `review` → `notify`, `ignore` →
+`leave`, `hold` → `unknown`. A cached `ignore` is `ignore` only when its code
+starts with `model_note_` or is `model_spam`.
+
+## Mail the classifier cannot judge
+
+Decision (owner, 2026-12-24 07:53 UTC, on a decision card): a long mail is
+judged by its first 24 KiB, and mail that stays without an answer is notified as
+a failure of the classifier. Until then both were held and never notified; only
+the inbox sweep read them.
+
+Such mail is `notify` with the fixed classification
+`{category: null, urgent: false, evidenceCode: "classification_failed"}`. What
+ends the wait is an agent's choice:
+
+- **After three failed attempts** (a provider error, an invalid answer, or a
+  call that stopped without one): at the next pass, about 35 minutes after the
+  first attempt.
+- **An hour after the first hold** that spends no attempt (`held_since` in the
+  classification's row, migration 0064), so that one passing error on an old
+  mail is not a failure yet. A pass that gets as far as asking the classifier,
+  or finds the budget spent, ends the count. These holds are a body or HTML that
+  is missing, altered or cannot be read or converted (`body_not_supported`,
+  `body_unavailable`, `body_changed`, `body_exceeds_bound`,
+  `html_exceeds_bound`, `html_conversion_failed`), an original a sender note
+  needs and that cannot be read (`auth_domain_unavailable`), and a missing or
+  [refused](anthropic-federation.md#failures) credential. While the credential
+  is broken every mail that no rule decides is therefore notified. A text part
+  so large that extraction keeps it
+  [as a file](mime-extraction.md#large-text-parts) counts as
+  `body_not_supported`.
+
+Mail judged only by its beginning is never closed: an `ignore` answer is `leave`
+for it, so the sweep reads the rest (an agent's choice).
+
+Mail stays held, as before, when the day's budget is spent (it is judged after
+00:00 UTC), when there is no usable policy or the owner disabled it, and while
+the mail or the policy changes during the call. A mail whose original cannot be
+read is also held before the classifier while any rule reads `authDomain`
+([rule inputs](routing-shadow.md#cel-implementation-and-bounds)).
+
+A failure is not stored as the classifier's answer. Before its first attempt to
+notify, an answer that comes after all, such as under a new policy, replaces it;
+after that the notification
+[keeps its classification](routing-dispatch.md#owner-failures).
 
 ## Spam
 
@@ -112,28 +156,29 @@ search selects it with `is:spam` and `-is:spam`; a flagged live mail loads no
 remote images by itself
 ([web client](web-client.md#mail-html)).
 
-Input is complete UTF-8 plain text of at most 24 KiB, verified against its
-stored SHA-256. Mail without a text/plain part uses the text of its stored HTML
-part instead (owner, 2026-12-10 09:45 UTC): fumi reads at most 512 KiB of HTML,
-verifies its SHA-256 and converts it with `htmlToText` (`src/html-text.ts`). The
-converter keeps the text a reader sees, image `alt` text and line breaks at
-block elements, and shows the content of `noscript`, `textarea`, `xmp` and
+Input is UTF-8 plain text, verified in full against its stored SHA-256. The
+model gets at most its first 24 KiB, without a character cut in half. For a mail
+that was cut, `fumiChecks.bodyTruncated` is `true` and one sentence of the
+system prompt says what that means; the request of any other mail is unchanged.
+Mail without a text/plain part uses the text of its stored HTML part instead
+(owner, 2026-12-10 09:45 UTC): fumi reads at most 512 KiB of HTML, verifies its
+SHA-256 and converts it with `htmlToText` (`src/html-text.ts`). The converter
+keeps the text a reader sees, image `alt` text and line breaks at block
+elements, and shows the content of `noscript`, `textarea`, `xmp` and
 `plaintext`. It drops `head`, `title`, `script`, `style`, `iframe`, `noembed`,
 `noframes`, `template`, `svg`, `math` and link targets, decodes character
 references and removes format characters such as zero-width spaces. CSS is not
 applied, so hidden text such as a `display:none` preheader is kept, as a
 divergent text/plain part could carry it anyway. Mail with a text part keeps
-using it, even an empty one. Larger messages hold for review rather than
-silently classifying a truncated prefix: text over 24 KiB as
-`body_exceeds_bound`; HTML over 512 KiB, or its text over 24 KiB, as
-`html_exceeds_bound`. As on the text path, a failed or timed-out read is
-reported with the same exceeds code, a missing object as `body_unavailable` and
-a digest mismatch as `body_changed`; a conversion error holds as
-`html_conversion_failed`. The private policy is at most 64 KiB; responses are at
-most 64 KiB (thinking blocks come first), with a twenty-second request/body
-deadline. Redirects are not followed. Provider failures and invalid outputs use
-fixed error codes; neither prompts nor provider responses appear in logs or
-durable result records.
+using it, even an empty one. HTML over 512 KiB is not converted and holds as
+`html_exceeds_bound`. A failed or timed-out read is reported with the same code,
+or as `body_exceeds_bound` for a text part, a missing object as
+`body_unavailable` and a digest mismatch as `body_changed`; a conversion error
+holds as `html_conversion_failed`. The private policy is at most 64 KiB;
+responses are at most 64 KiB (thinking blocks come first), with a twenty-second
+request/body deadline. Redirects are not followed. Provider failures and invalid
+outputs use fixed error codes; neither prompts nor provider responses appear in
+logs or durable result records.
 
 Migration `0012_routing_policy.sql` persists classification leases, results,
 attempt counts and a shared UTC-day budget. A sixty-second lease excludes
@@ -141,7 +186,8 @@ overlapping calls for the same source/policy. Calls reserve budget atomically
 before submission.
 [Link selection](link-downloads.md#implemented-model-selection) is counted apart
 and never reserves from this budget. Errors retry no sooner than fifteen minutes
-and at most three submitted attempts per source/policy; ambiguous provider
+and at most three submitted attempts per source/policy, after which the mail is
+[notified as a failure](#mail-the-classifier-cannot-judge); ambiguous provider
 requests consume budget. Changing policy cannot reset the shared daily budget.
 The exception is a request that
 [the credential binding refused](anthropic-federation.md#failures) before it

@@ -23,6 +23,7 @@ import {
   matchedSenderNotes,
   SENDER_NOTE_LIMIT,
   senderNoteSchema,
+  TRUNCATED_PROMPT,
 } from "./routing-policy.ts";
 import { routingReceivedAt } from "./routing.ts";
 
@@ -136,13 +137,13 @@ async function compareMail(env: Env, send: ClaudeFetch, mailId: string, input: C
     ...source.metadata,
     authDomain: signals?.authDomain ?? null,
   });
-  const system = `${PROMPT}\n\n${input.instructions}${
+  const system = `${PROMPT}${content.truncated ? TRUNCATED_PROMPT : ""}\n\n${input.instructions}${
     notes.length
       ? `\n\nSender notes for this email:\n${notes.map((note) => note.text).join("\n")}`
       : ""
   }`;
   // As if classified when it arrived, so "today" means the day it meant then.
-  const user = classifierMessage(source, signals, content.body, receivedAt ?? Date.now());
+  const user = classifierMessage(source, signals, content, receivedAt ?? Date.now());
   const results = await Promise.all(
     input.models.map(async (model) => {
       const started = Date.now();

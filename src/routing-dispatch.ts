@@ -1,4 +1,9 @@
-import { NOTE_IGNORE_PREFIX, SPAM_EVIDENCE, type RoutingOutcome } from "./routing-outcome.ts";
+import {
+  CLASSIFICATION_FAILED_EVIDENCE,
+  NOTE_IGNORE_PREFIX,
+  SPAM_EVIDENCE,
+  type RoutingOutcome,
+} from "./routing-outcome.ts";
 import {
   AuthDomainUnavailableError,
   type RoutingAuthEnvironment,
@@ -1524,12 +1529,16 @@ async function attempt(
   const classificationChanged = (existing: Outbox) => {
     if (lane !== "action" || !resolution) return false;
     const frozen = JSON.parse(existing.payload_json) as {
-      classification?: { category: string | null; urgent: boolean };
+      classification?: { category: string | null; urgent: boolean; evidenceCode: string };
     };
+    const failed = (code: string) => code === CLASSIFICATION_FAILED_EVIDENCE;
     return (
       !frozen.classification ||
       frozen.classification.category !== resolution.category ||
-      frozen.classification.urgent !== resolution.urgent
+      frozen.classification.urgent !== resolution.urgent ||
+      // Only a failure that never left fumi gives way to an answer.
+      (existing.attempts === 0 &&
+        failed(frozen.classification.evidenceCode) !== failed(resolution.evidenceCode))
     );
   };
   // A payload that no attempt has claimed has never left fumi, so it is rebuilt
