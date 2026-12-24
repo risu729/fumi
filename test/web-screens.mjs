@@ -1798,6 +1798,7 @@ async function visit(size, colorScheme) {
     [
       "a.png?x=1&y=2",
       "body.png",
+      "confirm.png",
       "divider.png",
       "dup-first.png",
       "inline.png",

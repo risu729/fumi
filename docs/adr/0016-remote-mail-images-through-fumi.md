@@ -17,7 +17,8 @@ fetcher gains a BIMI fetch policy and sends a `User-Agent` for it. Amended by
 [ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md) on 2026-12-12: the
 route cleans once per opening, live mail's images are fetched at receipt and
 served from R2, and spam shows remote images only after the owner presses a
-button.
+button. Amended on 2026-12-24 ([below](#amendment-2026-12-24)): images no longer
+follow the link policy's word rule, and their fetches send a `User-Agent`.
 
 Date: 2026-12-11
 
@@ -105,7 +106,8 @@ Date: 2026-12-11
   long mail from asking for every image at once.
 - `src/link-fetch.ts` now runs in production, for images only. Image paths with
   action or login words (`confirm.png`, `login-banner.png`) do not load: the
-  same rule keeps a mail from making fumi open a confirmation link.
+  same rule keeps a mail from making fumi open a confirmation link (until the
+  amendment of 2026-12-24).
 - Images attached to the mail (`cid:`) are not part of this decision; they have
   their own route
   ([ADR 0013](0013-web-client-server-rendering-and-libraries.md), built on
@@ -126,3 +128,38 @@ Date: 2026-12-11
   secret and still allows any address the key signed.
 - **Checking the image's pixel size after fetching**: too late, since the sender
   has already seen the request.
+
+## Amendment 2026-12-24
+
+The owner asked at 09:09 UTC to fix mail whose images do not load, since the
+rules may be too strict
+("画像読み込まれないの多すぎなんだけど厳しすぎなんじゃない？直して"). The two
+changes below were chosen by agents and are not confirmed by the owner.
+
+What was measured: of the images fetched at receipt since 2026-12-12
+([ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md)), 1,693 were stored
+and 240 were not, 235 of them because the sender's host answered 403 (25 mails,
+five hosts). In the 330 live mails looked at, the word rule took images from 10.
+
+1. **Fetches name fumi.** A Worker's `fetch` sends no `User-Agent` by itself,
+   and three of the five hosts (four of the 25 mails) refuse any request without
+   one. Each answered 200 to `fumi-image/1 (+https://github.com/risu729/fumi)`,
+   tried from a Worker and from another network.
+2. **The word rule no longer applies to images.** Decision 1's link policy
+   refused paths with action or login words, which took a login notice's banner
+   (`login_01.jpg`) and logos (`logo-new.png` compacts to `logonew…`, which
+   holds `logon`). The rule keeps a link a model chose from acting for the
+   owner. An image's address is written by the sender, who can request it
+   without fumi, and fumi sends no cookie, so fetching it does nothing the
+   sender could not do. The destination rules (private and reserved addresses,
+   fumi's zone, `workers.dev`, ports, user names) stay, also for each redirect,
+   and so do the tracking rules for the address the mail names.
+
+**What follows.** An older mail's image that the word rule took was never
+fetched at receipt, so opening that mail now asks its sender. An image whose
+fetch at receipt failed is still not asked for again.
+
+**Not fixed by this.** The other two hosts (21 of the 25 mails), both behind the
+same content delivery network, answer 403 to a Worker whatever `User-Agent` it
+sends, while the owner's browser loads the same images. fumi does not pretend to
+be a browser to get past that.

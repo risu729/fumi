@@ -1313,17 +1313,19 @@ part of the page's own HTML.
   `/api/web/mail/<id>/image/<key>`, where `<key>` is the first 128 bits of the
   address's SHA-256 in hex, for an absolute `http(s)` address (`//host/x` is
   read as https) that has no user name, is not fumi's own host and passes the
-  [link policy](link-downloads.md) (no private or reserved host, fumi's zone,
-  `workers.dev`, port, or action or login word in the path, such as
-  `confirm.png`). Other addresses go (`none` in CSS). A remote image gets
-  `loading="lazy"`. Of two attributes with one name, the first is read and kept,
-  as a browser does. The route serves the first 100 remote addresses the cleaned
-  document names (`MAIL_IMAGE_LIMITS.perMail`); later ones are not served.
-  Before that the cleaner removes an image that is plainly there to report the
-  opening: every size its `width` and `height` attributes state is at most 2 px;
-  it has `hidden`; or it has no `class` or `id` (by which a style sheet could
-  show or size it, as mails do with images for phones only) and its sizes with
-  its inline style winning are all at most 2 px or one is 0, or its inline style
+  image policy (`checkImageUrl`, `src/link-policy.ts`: no private or reserved
+  host, fumi's zone, `workers.dev` or port). Words that stop a link, such as
+  `login` or `confirm`, stop no image since 2026-12-24
+  ([ADR 0016 amendment](adr/0016-remote-mail-images-through-fumi.md#amendment-2026-12-24)).
+  Other addresses go (`none` in CSS). A remote image gets `loading="lazy"`. Of
+  two attributes with one name, the first is read and kept, as a browser does.
+  The route serves the first 100 remote addresses the cleaned document names
+  (`MAIL_IMAGE_LIMITS.perMail`); later ones are not served. Before that the
+  cleaner removes an image that is plainly there to report the opening: every
+  size its `width` and `height` attributes state is at most 2 px; it has
+  `hidden`; or it has no `class` or `id` (by which a style sheet could show or
+  size it, as mails do with images for phones only) and its sizes with its
+  inline style winning are all at most 2 px or one is 0, or its inline style
   hides it (`display:none`, `visibility:hidden` or `collapse`, `opacity` of 0 or
   less, `max-width` or `max-height` at most 2 px); or its path is `/wf/open`,
   `/track/open`, `/tracking/open`, `/trk/open`, `open.gif`, or a file named
@@ -1349,24 +1351,25 @@ part of the page's own HTML.
   ([ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md) decision 1, so
   a mail with 22 images no longer queues 22 cleans: 3.9 s measured on
   2026-12-11). The Worker fetches it with `src/link-fetch.ts`: `Accept` for the
-  image types below and no cookie, referrer or other request header, at most 5
-  redirects, each checked by the policy, 10 s and 4 MiB (`MAIL_IMAGE_LIMITS`).
-  It serves the image only when its first bytes are PNG, JPEG, GIF, WebP or AVIF
-  (never SVG), typed by them, with `Content-Disposition: attachment`, `nosniff`,
+  image types below,
+  `User-Agent: fumi-image/1 (+https://github.com/risu729/fumi)` and no cookie,
+  referrer or other request header, at most 5 redirects, each checked by the
+  policy, 10 s and 4 MiB (`MAIL_IMAGE_LIMITS`). It serves the image only when
+  its first bytes are PNG, JPEG, GIF, WebP or AVIF (never SVG), typed by them,
+  with `Content-Disposition: attachment`, `nosniff`,
   `Content-Security-Policy: default-src 'none'; sandbox`,
   `Cross-Origin-Resource-Policy: same-origin` and
   `Cache-Control: private, max-age=86400`, so opening the mail again on the same
   device does not ask the sender ([timings](remote-image-timings.md)). Anything
-  else is 502, and the log has
-  `web_mail_image_unavailable` with the outcome (`http_404`, `not_an_image`,
-  `too_large`…), never the address. Image hosts see Cloudflare's address and the
-  `CF-Worker` header Cloudflare adds, which names fumi's zone. Known limit: the
-  mail's style sheet can name one of the mail's own image paths relative to the
-  frame (`url(image/<key>)`, a sender can compute the key) and so load an image
-  the mail already shows on a condition such as `:hover`
-  ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)). The size and hiding
-  rules look at `img` only: a 1 px `div` with a background image loads through
-  fumi.
+  else is 502, and the log has `web_mail_image_unavailable` with the outcome
+  (`http_404`, `not_an_image`, `too_large`…), never the address. Image hosts see
+  Cloudflare's address and the `CF-Worker` header Cloudflare adds, which names
+  fumi's zone. Known limit: the mail's style sheet can name one of the mail's
+  own image paths relative to the frame (`url(image/<key>)`, a sender can
+  compute the key) and so load an image the mail already shows on a condition
+  such as `:hover` ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
+  The size and hiding rules look at `img` only: a 1 px `div` with a background
+  image loads through fumi.
 
 - **Images fetched at receipt.** A live mail's remote images are fetched once,
   right after routing, and kept in R2 (owner, 2026-12-12 04:52 UTC,

@@ -6,7 +6,8 @@ owner decided parts C and D on 2026-12-12
 ([ADR 0023](adr/0023-download-linked-files-at-receipt.md)). For link downloads
 nothing in production calls them: there is no migration, scheduled job or MCP
 tool for them. The URL policy and the fetcher also serve the web client's remote
-images in mail ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)). Part B
+images in mail ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)), whose
+policy leaves out the action and login words. Part B
 adds one optional private configuration field, off by default, and no new
 binding. Parts C and D below are proposed and not implemented. No production
 behavior of link downloads has changed.

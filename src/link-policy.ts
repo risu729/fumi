@@ -276,3 +276,15 @@ export function checkBimiUrl(
     return { ok: false, outcome: "blocked_destination" };
   return { ok: true, url };
 }
+
+/**
+ * The policy of a mail's remote images ([ADR 0016](../docs/adr/0016-remote-mail-images-through-fumi.md),
+ * amendment of 2026-12-24): the destination rules, over `http` too, without the
+ * action-word rule. That rule keeps a link a model chose from acting for the owner. An
+ * image's address is written by the sender, who can request it without fumi, and fumi
+ * sends no cookie, so asking for it does nothing the sender could not do. The rule only
+ * lost pictures: `login_01.jpg`, and `logo-new.png`, which compacts to `logonew`.
+ */
+export function checkImageUrl(value: string | URL): LinkPolicyResult {
+  return checkBimiUrl(value, { allowHttp: true });
+}
