@@ -21,8 +21,8 @@
   src: url("@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
 }
 
-/* Light and dark follow the system setting; the app has no switch (ADR 0013). Neutral ink,
-   one accent for what is kept (still owed) and one colour for problems (ADR 0030). */
+/* Light and dark follow the system setting; the app has no switch (ADR 0013). Neutral ink
+   and one colour for problems (ADR 0030). */
 :root {
   color-scheme: light dark;
   --surface: light-dark(#ffffff, #17191c);
@@ -31,9 +31,8 @@
   --line: light-dark(#e1e4e6, #2a2e32);
   /* Fields, chips' grounds and what a pointer is over. */
   --hover: light-dark(#eceeef, #24282c);
-  --accent: light-dark(#bf3a1d, #ff8364);
   --warn: light-dark(#855500, #e9b552);
-  /* Text on a solid button, whose ground is the ink or the accent. */
+  /* Text on a solid button, whose ground is the ink. */
   --on: light-dark(#ffffff, #121416);
 }
 
@@ -43,7 +42,6 @@
   --color-muted: var(--muted);
   --color-line: var(--line);
   --color-hover: var(--hover);
-  --color-accent: var(--accent);
   --color-warn: var(--warn);
   --color-on: var(--on);
   --font-sans: "IBM Plex Sans Variable", system-ui, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;

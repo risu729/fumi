@@ -1743,8 +1743,8 @@ left a tap on a code's notification showing nothing on the owner's phone
 
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch. They are named in `web/app.css`:
-ink, muted ink, hairlines and one hover ground, `accent` for what is kept and
-`warn` for problems ([ADR 0030](adr/0030-redesign-the-web-client.md)). Text is
+ink, muted ink, hairlines and one hover ground, and `warn` for problems
+alone ([ADR 0030](adr/0030-redesign-the-web-client.md)). Text is
 in IBM Plex Sans and codes in IBM Plex Mono, two Latin files the build takes
 from their packages and fumi serves; Japanese is in the device's own font.
 

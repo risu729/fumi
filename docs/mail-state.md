@@ -293,7 +293,8 @@ The [web client](web-client.md) reads and changes the same state:
   an unread mail in a mail app; `kept`, `done` and stateless rows are of normal
   weight, and a `done` row's are muted (owner, 2026-12-12 17:30 UTC:
   "new in bold, like Gmail"). A `kept` row shows `bookmark` and a `done` row
-  `check` before its time, and a `kept` row its note on a third line. A screen
+  `check` before its time, and a `kept` row its note on a third line, neither in
+  a colour of its own (owner, 2026-12-24 13:04 UTC). A screen
   reader hears "to do", "kept" or "done" in the row's link.
 - **Swipe.** With `mail:state`, a finger swipes a row of the list or of the
   search (owner, 2026-12-12 17:30 UTC): to the left sets `done`, or `new` on a

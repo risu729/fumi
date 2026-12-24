@@ -44,10 +44,12 @@ Date: 2026-12-24
 - **A wide window shows a list and what it opens side by side** (from 1,024 px):
   the places, the list and the mail, each scrolling by itself. The list stays as
   it is while one mail after another is opened. A phone shows one at a time.
-- **Look.** Neutral ink on a plain ground, solid ink buttons, one accent
-  (vermilion) for what is kept, amber for problems. IBM Plex Sans and Mono,
-  served by fumi; Japanese uses the device's own font. Light and dark follow the
-  system.
+- **Look.** Neutral ink on a plain ground, solid ink buttons, and amber for
+  problems alone. What is kept had an accent of its own (vermilion) until the
+  owner saw To do with a red note on every row ("stop making it bright red",
+  2026-12-24 13:04 UTC); its note and mark are in ink now. IBM Plex Sans and
+  Mono, served by fumi; Japanese uses the device's own font. Light and dark
+  follow the system.
 - **Sender logos** stay as [ADR 0018](0018-show-bimi-logos-verified-by-fumi.md)
   has them: with or without a certificate, and nothing for a sender that
   publishes none, no initials either. The owner asked at 11:37 UTC for no

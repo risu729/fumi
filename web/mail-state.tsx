@@ -78,12 +78,7 @@ export function MailStatePanel(props: {
       className="mt-2 rounded-xl border border-line px-3 py-2 text-[14px]"
     >
       <p className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-        <Icon
-          aria-hidden="true"
-          size={15}
-          strokeWidth={1.8}
-          className={state.value === "kept" ? "text-accent" : "text-muted"}
-        />
+        <Icon aria-hidden="true" size={15} strokeWidth={1.8} className="text-muted" />
         <span className="font-medium">{WORDS[state.value]}</span>
         {state.actor ? <span className="text-muted">by {state.actor}</span> : null}
         {at && state.at ? (
