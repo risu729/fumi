@@ -91,6 +91,7 @@ const reasons = new Map([
   ["model_not_configured", "The model connection was not set up."],
   ["model_lease_changed", "The classification attempt was no longer valid."],
   ["model_attempt_held", "No new classification attempt was available."],
+  ["classification_failed", "The classifier could not judge the mail."],
   ["policy_unavailable", "The classifier policy could not be read."],
   ["policy_disabled", "The classifier was turned off."],
   ["policy_not_configured", "No classifier policy was set."],

@@ -216,13 +216,15 @@ describe("Claude calls through a federated credential binding", () => {
     const refused = fakeBinding(() => {
       throw new Error(`${code}: synthetic detail`);
     });
-    // Longer than the three attempts a message has when Claude itself was asked.
+    // Longer than the three attempts a message has when Claude itself was asked. An hour
+    // after receipt the message is notified as one the classifier could not judge.
     for (let attempt = 0; attempt < 5; attempt++) {
       // oxlint-disable-next-line no-await-in-loop -- Each attempt follows the wait after the last.
-      expect(await classify(source, refused.binding, now + attempt * 900_001)).toMatchObject({
-        outcome: "unknown",
-        evidenceCode: `model_${code}`,
-      });
+      expect(await classify(source, refused.binding, now + attempt * 900_001)).toMatchObject(
+        attempt < 4
+          ? { outcome: "unknown", evidenceCode: `model_${code}` }
+          : { outcome: "notify", evidenceCode: "classification_failed" },
+      );
     }
     expect(refused.calls).toHaveBeenCalledTimes(5);
     // Claude was never asked, so the day's budget is untouched.
