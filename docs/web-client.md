@@ -353,12 +353,12 @@ A row, as the server function returns it:
   its own ([ADR 0030](adr/0030-redesign-the-web-client.md)): the sender is bold
   on new and kept mail; the subject is in full ink on new mail and muted on any
   other; the preview, the time and "Not notified" are faint; a kept mail's note
-  is in the colour of what is owed and takes the preview's place. Done mail is
-  muted throughout. Under To do's headings "Kept" and "New" a row does not mark
-  that state again. The rows of a day stand under its name ("Today",
-  "Yesterday", "22 Dec"), with the time of day alone. The whole row is one link;
-  for a screen reader it starts with the sender, the state, the files, the full
-  time and the outcome in words.
+  is in the colour of what is owed and takes the preview's place. On done mail
+  the sender is muted and the rest faint. Under To do's headings "Kept" and
+  "New" a row does not mark that state again. The rows of a day stand under its
+  name ("Today", "Yesterday", "22 Dec"), with the time of day alone. The whole
+  row is one link; for a screen reader it starts with the sender, the state, the
+  files, the full time and the outcome in words.
 - **Top.** The search box, a `GET` form to `/mail`, 44 px tall, with the
   [filters](#filters)' chips under it.
 - **Failures.** When the Worker cannot read the list, the screen says "Mail
@@ -535,11 +535,12 @@ list left it out), as fumi did not notify the owner of it.
 ### State
 
 `/mail?q=is:todo` (State: To do) lists the live mail and SMS still to do as one
-list. A `new` row is bold, a `kept` or `done` row has a mark, and a finger
-swipes a row left to Done (or back to To do) and right to Keep, with an Undo for
-6 s; a mail or SMS page has a "Status" region with Done, Keep and Back to To do.
-[Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
-2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
+list. A `new` or `kept` row's sender is bold, a `kept` or `done` row has a mark,
+and a finger swipes a row left to Done (or back to To do) and right to Keep,
+with an Undo for 6 s; a mail or SMS page has a "Status" region with Done, Keep
+and Back to To do. [Mail state](mail-state.md#the-web-client) describes them, as
+the owner asked on 2026-12-11 at 16:44 UTC for a state that replaces Gmail's
+INBOX.
 
 ### Filters
 

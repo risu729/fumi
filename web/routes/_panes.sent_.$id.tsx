@@ -127,7 +127,7 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
         <p className="mt-3 flex items-baseline justify-between gap-3">
           <span className="min-w-0 text-base font-semibold wrap-anywhere">{mail.from}</span>
           {sent ? (
-            <time dateTime={mail.sentAt} className="shrink-0 text-[13px] text-muted tabular-nums">
+            <time dateTime={mail.sentAt} className="shrink-0 text-[13px] text-faint tabular-nums">
               {sent.full}
             </time>
           ) : null}

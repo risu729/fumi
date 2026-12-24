@@ -116,7 +116,7 @@ function Row(props: {
   const handling = mail.outcome ? handlingOf(mail.outcome) : null;
   // Three levels, so that the eye finds who wrote and what is owed (owner, 2026-12-24 13:49
   // UTC): the sender stands out while something is owed, the subject only while nobody has
-  // decided on the mail (its note says more on a kept one), and the preview never.
+  // decided on the mail (its note says more on a kept one), and the preview never. Done mail is a level lower.
   const owed = state === "new" || state === "kept";
   const from = mail.from ?? "Unknown sender";
   // An SMS has no subject: its text takes the subject's place.
@@ -175,7 +175,13 @@ function Row(props: {
       </span>
       <span className="flex h-5 min-w-0 items-center gap-1.5 text-sm leading-5 text-faint">
         <span className="min-w-0 flex-1 truncate">
-          <span className={state === "new" ? "text-text" : "text-muted"}>{title}</span>
+          <span
+            className={
+              state === "new" ? "text-text" : state === "done" ? "text-faint" : "text-muted"
+            }
+          >
+            {title}
+          </span>
           {more ? <span>{`\u2002${more}`}</span> : null}
         </span>
         {mail.files > 0 ? (

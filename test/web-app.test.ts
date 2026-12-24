@@ -135,6 +135,26 @@ async function spoken(html: string): Promise<string> {
   return text;
 }
 
+/**
+ * The level each part of a row is drawn in, so that the sender, the subject and the note or
+ * the preview never look alike (ADR 0030): the classes of the sender and the subject, the
+ * colour of the preview and of the note where there is one, and the state it is marked with.
+ */
+function levels(html: string, id: string) {
+  const row = new RegExp(`<li data-mail="mail_synthetic-${id}".*?</li>`, "s").exec(html)![0];
+  const [, line, subject, preview] =
+    /<span class="flex [^"]*?(text-\w+)"><span class="min-w-0 flex-1 truncate"><span class="([^"]*)">[^<]*<\/span>(<span>)?/.exec(
+      row,
+    )!;
+  return [
+    /text-\[15px\] leading-5 ([^"]*)">/.exec(row)![1]!.trim(),
+    subject,
+    preview ? line : null,
+    /<span class="block truncate [^"]*?(text-\w+)">/.exec(row)?.[1] ?? null,
+    ["Kept", "Done"].filter((mark) => row.includes(`title="${mark}"`)),
+  ];
+}
+
 describe("web client", () => {
   it("requires the Access JWT for pages and files, and asks ASSETS only after it", async () => {
     const paths = ["/", "/m/x", "/assets/app-synthetic.css", "/sw.js", "/MCP", "//mcp"];
@@ -283,7 +303,7 @@ describe("web client", () => {
     const page = await send(`/sms/${sms!.id}`, { as: "texts" });
     expect(page.response.status).toBe(200);
     expect(page.text).toContain('<span class="sr-only">SMS from </span>Bank&quot;&gt;&lt;img');
-    expect(page.text).toContain('<span class="text-muted">To </span>+817000000000');
+    expect(page.text).toContain('<span class="text-faint">To </span>+817000000000');
     expect(page.text).toContain("Your verification code is 482913. &quot;&gt;&lt;img");
     expect(page.text).toContain('aria-label="Copy code 482913"');
     expect(page.text).toContain(`<code class="font-mono">${sms!.id}</code>`);
@@ -368,6 +388,8 @@ describe("web client", () => {
     for (const script of text.matchAll(/<script\b[^>]*>/gi))
       expect(script[0]).toContain(`nonce="${nonce}"`);
     expect(text).toContain("Sender &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;");
+    // No state is kept yet, so nothing is owed on a mail and nothing marks it.
+    expect(levels(text, "plain")).toEqual(["", "text-muted", "text-faint", null, []]);
     // Newest first, with each field.
     expect(text.indexOf("Sender &quot;")).toBeLessThan(text.indexOf("plain@example.invalid"));
     for (const shown of ["Synthetic subject", "Your sign-in code is L-236213."])
@@ -550,20 +572,9 @@ describe("web client", () => {
       at("See done mail"),
     ];
     expect(order).toEqual(order.toSorted((a, b) => a - b));
-    // Each line of a row has a level of its own: the sender, the subject and the note or the
-    // preview never look alike (ADR 0030).
-    const levels = (html: string, id: string) => {
-      const row = new RegExp(`<li data-mail="mail_synthetic-${id}".*?</li>`, "s").exec(html)![0];
-      return [
-        /text-\[15px\] leading-5 ([^"]*)">/.exec(row)![1]!.trim(),
-        /truncate"><span class="([^"]*)">/.exec(row)![1],
-        row.includes("text-owed"),
-        ["Kept", "Done"].filter((mark) => row.includes(`title="${mark}"`)),
-      ];
-    };
     // The heading of To do names the state, so its rows do not mark it.
-    expect(levels(text, "kept")).toEqual(["font-semibold", "text-muted", true, []]);
-    expect(levels(text, "new")).toEqual(["font-semibold", "text-text", false, []]);
+    expect(levels(text, "kept")).toEqual(["font-semibold", "text-muted", null, "text-owed", []]);
+    expect(levels(text, "code")).toEqual(["font-semibold", "text-text", "text-faint", null, []]);
     // Done mail is not here, its code neither.
     expect(text).not.toContain("mail_synthetic-done");
     expect(text).not.toContain("111111");
@@ -571,8 +582,20 @@ describe("web client", () => {
     const all = await send("/mail", { as: "reader" });
     expect(all.text).toContain("mail_synthetic-done");
     expect(all.text).not.toContain("No note is shown for done mail</span>");
-    expect(levels(all.text, "kept")).toEqual(["font-semibold", "text-muted", true, ["Kept"]]);
-    expect(levels(all.text, "done")).toEqual(["text-muted", "text-muted", false, ["Done"]]);
+    expect(levels(all.text, "kept")).toEqual([
+      "font-semibold",
+      "text-muted",
+      null,
+      "text-owed",
+      ["Kept"],
+    ]);
+    expect(levels(all.text, "done")).toEqual([
+      "text-muted",
+      "text-faint",
+      "text-faint",
+      null,
+      ["Done"],
+    ]);
     // The list was at this address before: what an old link asks for is on All mail.
     for (const [from, to] of [
       ["/?q=is%3Adone", "/mail?q=is%3Adone"],

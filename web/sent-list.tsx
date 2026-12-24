@@ -67,13 +67,13 @@ export function SentList({ loaded, later }: { loaded: SentData; later: boolean }
 /**
  * One sent mail. A send through fumi opens its own page; imported sent mail is a mail
  * like any other and opens the mail page. Every text here is the sender's or a
- * recipient's: React writes it as text only. The link covers the whole row.
+ * recipient's: React writes it as text only. The link is the whole row.
  */
 function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
   const { mail } = props;
   const sent = receivedTime(mail.sentAt, props.now, props.timeZone);
   const link =
-    "block after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-text";
+    "block px-4 py-[7px] hover:bg-hover aria-[current]:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-text";
   const text = (
     <>
       <span className="flex items-baseline justify-between gap-3">
@@ -107,10 +107,7 @@ function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
     </>
   );
   return (
-    <li
-      data-sent={mail.id}
-      className="relative border-b border-line px-4 py-[7px] hover:bg-hover has-[a[aria-current]]:bg-hover"
-    >
+    <li data-sent={mail.id} className="border-b border-line">
       {mail.imported ? (
         <Link to="/m/$id" params={{ id: mail.id }} className={link}>
           {text}

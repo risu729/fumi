@@ -158,6 +158,8 @@ export function reasonOf(outcome: MailOutcome): string | null {
 export function Outcome({ outcome }: { outcome: MailOutcome }) {
   const result = resultOf(outcome.result);
   const done = outcome.result === "notified" || outcome.result === "owner";
+  // As on its row: nobody has decided, or it failed.
+  const problem = outcome.result === "unknown" || outcome.result === "failed";
   const decided: ReactNode =
     outcome.by === "rule" ? (
       <>
@@ -182,7 +184,7 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
           outcome.owner === null && outcome.category === null && decided === null && !outcome.spam
         }
         // A little room before the icon of who decided, so the two read as two.
-        className={done ? "mr-0.5 text-text" : "mr-0.5"}
+        className={`mr-0.5 ${done ? "text-text" : problem ? "text-warn" : ""}`}
       />
       {/* The decision marked it as spam (ADR 0021 decision 4). */}
       {outcome.spam ? <span className="font-semibold text-warn"> Spam</span> : null}

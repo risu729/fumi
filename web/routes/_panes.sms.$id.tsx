@@ -83,20 +83,20 @@ function Sms({ sms, now, timeZone }: { sms: SmsPage; now: number; timeZone: stri
           {received ? (
             <time
               dateTime={sms.receivedAt}
-              className="shrink-0 text-[13px] text-muted tabular-nums"
+              className="shrink-0 text-[13px] text-faint tabular-nums"
             >
               {received.full}
             </time>
           ) : null}
         </div>
         {sms.line ? (
-          <p className="mt-1 text-sm wrap-anywhere">
-            <span className="text-muted">To </span>
+          <p className="mt-1 text-[13px] wrap-anywhere text-muted">
+            <span className="text-faint">To </span>
             {sms.line}
           </p>
         ) : null}
         {sms.outcome ? (
-          <p className="mt-2 flex min-w-0 text-[14px]">
+          <p className="mt-2 flex min-w-0 text-sm text-muted">
             <Outcome outcome={sms.outcome} />
           </p>
         ) : null}
