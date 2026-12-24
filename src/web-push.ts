@@ -91,15 +91,16 @@ export interface StoredSubscription {
   auth: string;
 }
 
+const DEVICE_ID = /^[0-9a-f]{64}$/;
 const deviceId = (endpoint: string) => sha256Hex(new TextEncoder().encode(endpoint));
 
 /** The principal's stored devices with their IDs, the last registered first. */
 async function storedDevices(env: WebPushEnvironment, principal: MailPrincipal) {
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT endpoint, p256dh, auth, name, created_at FROM web_push_subscriptions
-     WHERE principal_id = ? ORDER BY created_at DESC, endpoint LIMIT ?`,
+     WHERE principal_id = ? ORDER BY created_at DESC, endpoint`,
   )
-    .bind(principal.id, WEB_PUSH_LIMITS.devices)
+    .bind(principal.id)
     .all<StoredSubscription & { name: string | null; created_at: number }>();
   return Promise.all(results.map(async (row) => ({ ...row, id: await deviceId(row.endpoint) })));
 }
@@ -111,15 +112,18 @@ async function remove(
   id: string,
   now: () => number,
 ): Promise<void> {
+  if (!DEVICE_ID.test(id)) return;
   const row = (await storedDevices(env, principal)).find((device) => device.id === id);
-  if (!row) return;
   await env.MAIL_CATALOG.batch([
+    // Also without a row, which the push service's answer may just have deleted: its browser
+    // would subscribe again.
     env.MAIL_CATALOG.prepare(
-      "INSERT OR REPLACE INTO web_push_removed (endpoint_sha256, removed_at) VALUES (?, ?)",
-    ).bind(id, now()),
+      `INSERT OR REPLACE INTO web_push_removed (endpoint_sha256, principal_id, removed_at)
+       VALUES (?, ?, ?)`,
+    ).bind(id, principal.id, now()),
     env.MAIL_CATALOG.prepare(
       "DELETE FROM web_push_subscriptions WHERE endpoint = ? AND principal_id = ?",
-    ).bind(row.endpoint, principal.id),
+    ).bind(row?.endpoint ?? "", principal.id),
   ]);
 }
 
@@ -134,35 +138,31 @@ async function save(
   const parsed = v.safeParse(subscriptionSchema, input);
   const endpoint = parsed.success ? pushEndpoint(parsed.output.endpoint) : null;
   if (!parsed.success || !endpoint) return { saved: false, reason: "invalid_subscription" };
-  // The same browser subscribing again replaces its row and does not count twice.
-  const others = await env.MAIL_CATALOG.prepare(
-    "SELECT COUNT(*) AS count FROM web_push_subscriptions WHERE principal_id = ? AND endpoint <> ?",
-  )
-    .bind(principal.id, endpoint)
-    .first<{ count: number }>();
-  if ((others?.count ?? 0) >= WEB_PUSH_LIMITS.devices)
-    return { saved: false, reason: "too_many_devices" };
   const words =
     typeof name === "string"
       ? truncateBytes(controlFree(name, " ").trim(), WEB_PUSH_LIMITS.nameBytes)
       : "";
   const { p256dh, auth } = parsed.output.keys;
-  await env.MAIL_CATALOG.batch([
+  const [stored] = await env.MAIL_CATALOG.batch([
+    // The same browser subscribing again replaces its row and does not count twice.
     env.MAIL_CATALOG.prepare(
       `INSERT INTO web_push_subscriptions (endpoint, principal_id, p256dh, auth, name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (
+         SELECT COUNT(*) FROM web_push_subscriptions WHERE principal_id = ?2 AND endpoint <> ?1
+       ) < ?7
        ON CONFLICT (endpoint) DO UPDATE SET
          principal_id = excluded.principal_id,
          p256dh = excluded.p256dh,
          auth = excluded.auth,
          name = excluded.name,
          created_at = excluded.created_at`,
-    ).bind(endpoint, principal.id, p256dh, auth, words || null, now()),
-    env.MAIL_CATALOG.prepare("DELETE FROM web_push_removed WHERE endpoint_sha256 = ?").bind(
-      await deviceId(endpoint),
-    ),
+    ).bind(endpoint, principal.id, p256dh, auth, words || null, now(), WEB_PUSH_LIMITS.devices),
+    env.MAIL_CATALOG.prepare(
+      `DELETE FROM web_push_removed WHERE endpoint_sha256 = ? AND EXISTS (
+         SELECT 1 FROM web_push_subscriptions WHERE endpoint = ?)`,
+    ).bind(await deviceId(endpoint), endpoint),
   ]);
-  return { saved: true };
+  return stored?.meta.changes ? { saved: true } : { saved: false, reason: "too_many_devices" };
 }
 
 export interface PushNotification {
@@ -319,9 +319,9 @@ export function webPush(
             ? "unnamed"
             : "stored";
       const removed = await env.MAIL_CATALOG.prepare(
-        "SELECT 1 FROM web_push_removed WHERE endpoint_sha256 = ?",
+        "SELECT 1 FROM web_push_removed WHERE endpoint_sha256 = ? AND principal_id = ?",
       )
-        .bind(await deviceId(stored))
+        .bind(await deviceId(stored), principal.id)
         .first();
       return removed ? "removed" : "missing";
     },

@@ -236,9 +236,15 @@ describe("web push", () => {
     // Not `missing`, for which its browser would subscribe again.
     expect(await push.registered(phone!.subscription.endpoint)).toBe("removed");
     expect(await push.remove(id)).toBe(true);
-    // No push address is kept of it.
-    const kept = await env.MAIL_CATALOG.prepare("SELECT * FROM web_push_removed").all();
-    expect(kept.results).toEqual([{ endpoint_sha256: id, removed_at: expect.any(Number) }]);
+    // Nor what is no ID. No push address is kept of it.
+    expect(await push.remove(phone!.subscription.endpoint)).toBe(true);
+    const kept = await env.MAIL_CATALOG.prepare(
+      "SELECT endpoint_sha256, principal_id FROM web_push_removed ORDER BY principal_id DESC",
+    ).all();
+    expect(kept.results).toEqual([
+      { endpoint_sha256: id, principal_id: owner.id },
+      { endpoint_sha256: id, principal_id: other.id },
+    ]);
 
     expect(await push.save(phone!.subscription, "Phone")).toEqual({ saved: true });
     expect(await push.registered(phone!.subscription.endpoint)).toBe("stored");
@@ -283,6 +289,13 @@ describe("web push", () => {
     expect(results.at(-1)).toEqual({ saved: false, reason: "too_many_devices" });
     // A registered device can still subscribe again at the limit.
     expect(await push.save(devices[0]!.subscription)).toEqual({ saved: true });
+    // Two at the same time for one free place: one gets it.
+    await push.remove(await idOf(devices[0]!.subscription));
+    const both = await Promise.all(
+      [devices[0]!, devices.at(-1)!].map(({ subscription }) => push.save(subscription)),
+    );
+    expect(both.filter(({ saved }) => saved)).toHaveLength(1);
+    expect(await push.state()).toMatchObject({ devices: { length: WEB_PUSH_LIMITS.devices } });
   });
 
   it("sends a notification each device can open, signed with the VAPID key", async () => {

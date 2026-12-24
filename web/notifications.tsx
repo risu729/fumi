@@ -1,10 +1,11 @@
 import { useRouter } from "@tanstack/react-router";
 import Trash2 from "lucide-react/icons/trash-2";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { PushDevice, PushState } from "../src/web-context.ts";
 import { say } from "./notice.tsx";
 import { useOwnZone } from "./own-zone.ts";
-import { type ThisDevice, deviceName, thisDevice, turnOff, turnOn } from "./push-device.ts";
+import { deviceName, onPushChange, thisDevice, turnOff, turnOn } from "./push-device.ts";
+import type { ThisDevice } from "./push-switch.ts";
 import { removePushDevice, sendTestPush } from "./push.ts";
 import { ICON_BUTTON } from "./shell.tsx";
 import { receivedTime } from "./time.ts";
@@ -40,7 +41,7 @@ export function SettingRow(props: { title: string; note?: string; children?: Rea
 }
 
 const BUTTON =
-  "h-11 shrink-0 rounded-xl border border-line px-3.5 text-sm font-semibold hover:bg-hover disabled:opacity-50 lg:h-10";
+  "h-11 shrink-0 rounded-xl border border-line px-3.5 text-sm font-semibold hover:bg-hover aria-disabled:opacity-50 lg:h-10";
 
 export function Notifications({ push }: { push: PushState }) {
   if (push.status !== "ready")
@@ -60,9 +61,15 @@ function Devices({ publicKey, devices, now, timeZone }: Extract<PushState, { sta
   const [here, setHere] = useState<Awaited<ReturnType<typeof look>> | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    const first = async () => setHere(await look());
-    first().catch(() => {});
-  }, []);
+    const ask = async () => setHere(await look());
+    ask().catch(() => {});
+    // The app may have subscribed this browser again as it opened, after the list was read.
+    return onPushChange(() => {
+      ask().catch(() => {});
+      void router.invalidate();
+    });
+  }, [router]);
+  const toggle = useRef<HTMLButtonElement>(null);
   const mine = here?.is.status === "ready" ? here.is.device : null;
   const on = devices.some(({ id }) => id === mine);
 
@@ -99,13 +106,15 @@ function Devices({ publicKey, devices, now, timeZone }: Extract<PushState, { sta
         }
       >
         <button
+          ref={toggle}
           type="button"
           role="switch"
           aria-checked={on}
           aria-label="Notify this device"
-          disabled={busy || here?.is.status !== "ready"}
+          disabled={here?.is.status !== "ready"}
+          aria-disabled={busy}
           onClick={() => void flip()}
-          className="flex h-11 w-13 shrink-0 items-center rounded-full disabled:opacity-50"
+          className="flex h-11 w-13 shrink-0 items-center rounded-full disabled:opacity-50 aria-disabled:opacity-50"
         >
           <span
             aria-hidden="true"
@@ -122,6 +131,7 @@ function Devices({ publicKey, devices, now, timeZone }: Extract<PushState, { sta
               device={device}
               name={device.name ?? (device.id === mine ? here!.name : "A browser")}
               own={device.id === mine}
+              onRemoved={() => toggle.current?.focus()}
               {...{ now, timeZone, busy, run }}
             />
           </li>
@@ -143,6 +153,8 @@ function Device(props: {
   timeZone: string;
   busy: boolean;
   run: (action: () => Promise<string>) => Promise<void>;
+  /** The keyboard cannot stay on a row that is gone. */
+  onRemoved: () => void;
 }) {
   const { device, name, own, busy, run } = props;
   /** `kept`: asked, and answered with no. */
@@ -152,6 +164,7 @@ function Device(props: {
   const test = () =>
     run(async () => {
       const answer = await sendTestPush({ data: { device: device.id } });
+      if (answer === "gone") props.onRemoved();
       return answer === "sent"
         ? `A test is on its way to ${name}`
         : answer === "gone"
@@ -159,24 +172,19 @@ function Device(props: {
           : "The push service did not take it. Try again later.";
     });
   const remove = () =>
-    run(async () =>
-      (await removePushDevice({ data: { device: device.id } }))
-        ? `Removed ${name}`
-        : "It could not be removed. Try again.",
-    );
+    run(async () => {
+      if (!(await removePushDevice({ data: { device: device.id } })))
+        return "It could not be removed. Try again.";
+      props.onRemoved();
+      return `Removed ${name}`;
+    });
   if (asking === "asked")
     return (
       <SettingRow title={name} note="It gets no notifications until you turn them on there again.">
-        <button type="button" onClick={() => setAsking("kept")} className={BUTTON}>
+        <button ref={focus} type="button" onClick={() => setAsking("kept")} className={BUTTON}>
           Keep
         </button>
-        <button
-          type="button"
-          ref={focus}
-          disabled={busy}
-          onClick={() => void remove()}
-          className={BUTTON}
-        >
+        <button type="button" aria-disabled={busy} onClick={() => void remove()} className={BUTTON}>
           Remove
         </button>
       </SettingRow>
@@ -185,7 +193,7 @@ function Device(props: {
     <SettingRow title={name} note={own ? "This device" : `Last registered ${since}`}>
       <button
         type="button"
-        disabled={busy}
+        aria-disabled={busy}
         onClick={() => void test()}
         aria-label={`Send a test to ${name}`}
         className={BUTTON}

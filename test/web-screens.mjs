@@ -4714,11 +4714,7 @@ async function chooseAndPress(size, colorScheme) {
   await context.close();
 }
 
-/**
- * Writing: an answer under the mail on a laptop and on a screen of its own on a phone, kept as
- * a draft while it is typed, taken back after Send, sent, and a draft of the list deleted. Then
- * one that did not arrive sent again, at a set time, held, and followed up on.
- */
+/** Notifications in the settings: on, a test, another device removed, and off. */
 async function useDevices(size, colorScheme) {
   const context = await browser.newContext({ ...sizes[size], colorScheme });
   // A browser that may subscribe, whose push service is a stand-in: this one has none.
@@ -4742,6 +4738,8 @@ async function useDevices(size, colorScheme) {
     };
     PushManager.prototype.getSubscription = async () => subscription(kept());
     PushManager.prototype.subscribe = async () => {
+      // As a browser does: the one it has, also when its push service refuses it.
+      if (kept()) return subscription(kept());
       const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(66))))
         .replaceAll("+", "-")
         .replaceAll("/", "_");
@@ -4815,10 +4813,14 @@ async function useDevices(size, colorScheme) {
   };
   await page.goto(`${access.origin}/settings`);
   await stored(1);
+  // Also when the settings are what it opens on.
+  await isOn(true);
   // Removed on another device it is off, and stays off.
   await catalog.batch([
     catalog
-      .prepare("INSERT INTO web_push_removed (endpoint_sha256, removed_at) VALUES (?, 1)")
+      .prepare(
+        "INSERT INTO web_push_removed (endpoint_sha256, principal_id, removed_at) VALUES (?, 'user:synthetic', 1)",
+      )
       .bind(
         await page.evaluate(async () => {
           const { endpoint } = JSON.parse(localStorage.getItem("synthetic-push"));
@@ -4851,6 +4853,11 @@ async function useDevices(size, colorScheme) {
   await context.close();
 }
 
+/**
+ * Writing: an answer under the mail on a laptop and on a screen of its own on a phone, kept as
+ * a draft while it is typed, taken back after Send, sent, and a draft of the list deleted. Then
+ * one that did not arrive sent again, at a set time, held, and followed up on.
+ */
 async function writeMail(size, colorScheme) {
   const context = await browser.newContext({ ...sizes[size], colorScheme });
   const page = await context.newPage();

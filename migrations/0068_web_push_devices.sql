@@ -5,8 +5,11 @@
 ALTER TABLE web_push_subscriptions ADD COLUMN name TEXT;
 
 -- Devices that were removed. A browser whose subscription is not stored subscribes again as
--- it opens fumi; one that is listed here stays off until the owner turns it on there.
+-- it opens fumi; one that is listed here stays off until the owner turns it on there. For the
+-- principal that removed it alone: another one's device is not its to put off.
 CREATE TABLE web_push_removed (
-  endpoint_sha256 TEXT PRIMARY KEY,
-  removed_at INTEGER NOT NULL
+  endpoint_sha256 TEXT NOT NULL,
+  principal_id TEXT NOT NULL,
+  removed_at INTEGER NOT NULL,
+  PRIMARY KEY (endpoint_sha256, principal_id)
 );

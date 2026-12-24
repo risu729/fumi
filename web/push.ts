@@ -15,9 +15,10 @@ export const savePushSubscription = createServerFn({ method: "POST" })
   .handler(({ data }) => requestContext().push.save(data.subscription, data.name));
 
 /** Whether this browser's subscription is still stored for the principal. */
-export const pushRegistered = createServerFn({ method: "GET" })
-  .validator((endpoint: string) => endpoint)
-  .handler(({ data }) => requestContext().push.registered(data));
+export const pushRegistered = createServerFn({ method: "POST" })
+  // A POST, whose body no request log has: the endpoint is the device's push address.
+  .validator((input: { endpoint: string }) => input)
+  .handler(({ data }) => requestContext().push.registered(data.endpoint));
 
 /** Removes one of the principal's devices. */
 export const removePushDevice = createServerFn({ method: "POST" })

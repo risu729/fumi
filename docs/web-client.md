@@ -1978,8 +1978,11 @@ and sign-in links ([verification codes: push](verification-codes.md#push), ADR
   is deleted and its hash is kept in `web_push_removed`. Without that, a browser
   whose permission still stands would subscribe again as it next opens
   ("Staying subscribed"); it is told that it was removed, unsubscribes and
-  remembers in its own storage to stay off (`web/push-device.ts`). Only the
-  switch in that browser turns it on again.
+  remembers in its own storage to stay off (`web/push-switch.ts`). Only the
+  switch in that browser turns it on again. fumi cannot know a browser whose
+  site data was cleared while its permission stayed, or that dropped its
+  subscription after it was removed elsewhere: such a one is new, subscribes as
+  it opens and is in the list again.
 - **Test notification.** "Send a test" beside a device pushes
   `{"title":"fumi","body":"Test notification","path":"/"}` to that one,
   encrypted to its keys (`aes128gcm`, RFC 8291), with a lifetime of 300 seconds
@@ -2063,7 +2066,7 @@ from the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `send-later.tsx`, `answering.tsx`, `drafts-list.tsx`, `scheduled-list.tsx` ([writing](#writing)), `notifications.tsx`, `push-device.ts` (this browser's [notifications](#notifications)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `send-later.tsx`, `answering.tsx`, `drafts-list.tsx`, `scheduled-list.tsx` ([writing](#writing)), `notifications.tsx`, `push-device.ts`, `push-switch.ts` (this browser's [notifications](#notifications)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
