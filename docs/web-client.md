@@ -1269,6 +1269,9 @@ part of the page's own HTML.
   sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox
   ```
 
+  `img-src` also names each image the frame loads from its sender (see "Images
+  whose sender refuses fumi" below).
+
 - **Cleaner.** `HTMLRewriter` with two lists. Elements whose content a parser
   does not read as markup or that hold a page, object or form control of their
   own (`script`, `noscript`, `template`, `xmp`, `plaintext`, `textarea`,
@@ -1370,6 +1373,19 @@ part of the page's own HTML.
   such as `:hover` ([ADR 0016](adr/0016-remote-mail-images-through-fumi.md)).
   The size and hiding rules look at `img` only: a 1 px `div` with a background
   image loads through fumi.
+
+- **Images whose sender refuses fumi.** Some hosts answer 403 to every Worker.
+  For an image with that outcome in `mail_remote_images` (from the fetch at
+  receipt, or recorded by the image route at an earlier opening), the frame
+  names the sender's address itself and its `img-src` allows that exact address,
+  so the owner's browser asks for it, without a referrer, when the address does
+  not look like tracking (owner, 2026-12-24 09:28 UTC,
+  [ADR 0016 amendment](adr/0016-remote-mail-images-through-fumi.md#amendment-2026-12-24)):
+  `directImage` (`src/mail-image.ts`) wants `https`, a file's name at the end,
+  at most 200 characters, no query, only plain words in the host and path, no
+  open-tracking path and no action or login word, and a frame names at most 40.
+  The others stay with fumi's route, which answers 502. Mail treated as spam
+  never does this, also after "Show images".
 
 - **Images fetched at receipt.** A live mail's remote images are fetched once,
   right after routing, and kept in R2 (owner, 2026-12-12 04:52 UTC,
@@ -1870,7 +1886,7 @@ paths at those sizes; nothing in the build generates them.
   browser parses in the frame is on the allow-list, its only links are the
   allowed ones, its images come only from `data:`, fumi's image route or its
   attached raster part (not its SVG part), nothing in it runs, the Worker asked
-  for exactly its ten public remote images and none of its tracking ones, and
+  for exactly its eleven public remote images and none of its tracking ones, and
   its only reported problems are the policy's refusals of its style sheet's
   remote image. On the settings screen it checks that a device stored meanwhile
   shows when the screen is opened again, that the test button then reaches the

@@ -6,6 +6,8 @@
 import { decodeHTMLAttribute } from "entities/decode";
 import {
   DATA_IMAGE,
+  DIRECT_IMAGES,
+  directImage,
   imageKey,
   MAIL_IMAGE_LIMITS,
   imagesInStyle,
@@ -227,6 +229,10 @@ interface Images {
   /** The mail's image parts by Content-ID, for `cid:` images (ADR 0013). */
   inline: ReadonlyMap<string, number>;
   remote: RemoteImages;
+  /** Keys of images whose senders refused fumi; those that look shared load directly. */
+  refused: ReadonlySet<string>;
+  /** Addresses the frame asks their senders for itself. */
+  direct: Set<string>;
 }
 
 /**
@@ -250,6 +256,15 @@ async function imagePath(value: string, ownHost: string, images: Images): Promis
   if (address === null || trackingAddress(address)) return null;
   if (images.remote === "held") return null;
   const key = await imageKey(address);
+  if (
+    images.remote === "load" &&
+    images.refused.has(key) &&
+    directImage(address) &&
+    (images.direct.has(address) || images.direct.size < DIRECT_IMAGES.perFrame)
+  ) {
+    images.direct.add(address);
+    return address;
+  }
   images.found.set(key, address);
   return (
     mailImagePrefix(images.mailId) + key + (images.remote === "shown" ? `?${SHOWN_IMAGE}` : "")
@@ -279,6 +294,8 @@ export interface CleanMail {
   document: string;
   /** The remote images the document names, address by key (ADR 0016). */
   images: Map<string, string>;
+  /** The addresses it asks their senders for, for `mailDocumentHeaders`. */
+  direct: string[];
 }
 
 /**
@@ -309,8 +326,9 @@ export async function partsShownInFrame(
  * names. `ownHost` is the host of fumi's own origin, whose links are removed: a
  * navigation from the frame counts as same-origin. `mailId` names the mail in its image
  * paths; `inline` holds its image parts by Content-ID, which `cid:` images name; `remote`
- * says whether remote images get paths. Throws when HTMLRewriter cannot parse the
- * document.
+ * says whether remote images get paths; `refused` holds the keys of images whose senders
+ * refused fumi, which the frame loads itself when they look shared. Throws when
+ * HTMLRewriter cannot parse the document.
  */
 export async function cleanMailHtml(
   html: string,
@@ -318,8 +336,16 @@ export async function cleanMailHtml(
   mailId: string,
   inline: ReadonlyMap<string, number> = new Map(),
   remote: RemoteImages = "load",
+  refused: ReadonlySet<string> = new Set(),
 ): Promise<CleanMail> {
-  const images: Images = { mailId, found: new Map(), inline, remote };
+  const images: Images = {
+    mailId,
+    found: new Map(),
+    inline,
+    remote,
+    refused,
+    direct: new Set(),
+  };
   /**
    * What an allowed element keeps of one attribute, as setAttribute writes it (it
    * escapes quotes but not `&`), or null to drop it. A URL is checked as a browser
@@ -427,7 +453,7 @@ export async function cleanMailHtml(
           for (const [attribute, result] of decided)
             if (result !== null) element.setAttribute(attribute, result);
         }
-        if (name === "img" && element.getAttribute("src")?.startsWith("/"))
+        if (name === "img" && /^(?:\/|https:)/.test(element.getAttribute("src") ?? ""))
           // A remote image is asked for when it is about to be seen.
           element.setAttribute("loading", "lazy");
         if (name === "a" && !element.getAttribute("href")?.startsWith("#")) {
@@ -441,6 +467,7 @@ export async function cleanMailHtml(
   // HTMLRewriter runs handlers inside an element it removes too, so an image in a
   // removed `object` or `svg` was given a key: only the keys the document names stay.
   const named = new Set<string>();
+  const direct = new Set<string>();
   const prefix = mailImagePrefix(mailId);
   const collect = (value: string | null) => {
     if (value === null) return;
@@ -449,6 +476,7 @@ export async function cleanMailHtml(
       // Only so many are served for one mail: each one is a fetch from its sender.
       if (named.size < MAIL_IMAGE_LIMITS.perMail) named.add(key);
     }
+    for (const address of images.direct) if (value.includes(address)) direct.add(address);
   };
 
   await new HTMLRewriter()
@@ -463,6 +491,7 @@ export async function cleanMailHtml(
   return {
     document,
     images: new Map([...images.found].filter(([key]) => named.has(key))),
+    direct: [...direct],
   };
 }
 
@@ -476,12 +505,14 @@ export function textDocument(text: string): string {
 
 /**
  * The mail document's headers (ADR 0013). Images come only from the mail itself and
- * from fumi's route for this mail's remote images on `origin` (ADR 0016).
+ * from fumi's route for this mail's remote images on `origin` (ADR 0016), and from the
+ * exact `direct` addresses, whose senders refused fumi.
  */
 export function mailDocumentHeaders(
   origin: string,
   mailId: string,
   remote: RemoteImages = "load",
+  direct: readonly string[] = [],
 ): Record<string, string> {
   // A held frame may load the mail's own parts only, whatever its style sheet names.
   const remoteSource = remote === "held" ? "" : ` ${origin}${mailImagePrefix(mailId)}`;
@@ -490,7 +521,9 @@ export function mailDocumentHeaders(
     "Content-Security-Policy": [
       "default-src 'none'",
       "style-src 'unsafe-inline'",
-      `img-src data:${remoteSource} ${origin}${mailInlinePrefix(mailId)}`,
+      ["img-src", `data:${remoteSource}`, `${origin}${mailInlinePrefix(mailId)}`, ...direct].join(
+        " ",
+      ),
       "form-action 'none'",
       "base-uri 'none'",
       "frame-ancestors 'self'",
