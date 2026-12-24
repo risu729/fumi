@@ -3723,6 +3723,15 @@ async function workThroughToDo(size) {
     // With no next mail to go on to, "Back to To do" takes the place of Done: a double tap
     // does not take Done back.
     await page.reload();
+    await actions.getByRole("button", { name: "Done" }).waitFor();
+    // The page is read again slowly, so that the time counts from the new buttons.
+    await page.route("**/api/web/fn/**", async (route) => {
+      if (route.request().method() === "GET")
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1_200);
+        });
+      await route.continue().catch(() => {});
+    });
     await actions.getByRole("button", { name: "Done" }).click();
     const reopen = actions.getByRole("button", { name: "Back to To do" });
     await reopen.click();
@@ -3730,6 +3739,7 @@ async function workThroughToDo(size) {
     assert.equal((await noteOf()).state, "done");
     await reopen.click();
     await actions.getByRole("button", { name: "Done" }).waitFor();
+    await page.unroute("**/api/web/fn/**", { behavior: "wait" });
   } else {
     // A tap in the empty part of the side sheet leaves it open; one beside it closes it.
     await page.getByRole("button", { name: "More" }).click();

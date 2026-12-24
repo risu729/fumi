@@ -111,6 +111,11 @@ export function Reading(props: {
     navigate({ to: route(stop), params: { id: stop.id }, replace: true });
   // The address the router is at or on its way to: the owner may have gone on meanwhile.
   const isAt = (mail: string) => router.state.location.pathname.endsWith(`/${mail}`);
+  /** Reads the page again and waits for it: other buttons may stand here then. */
+  const readAgain = async () => {
+    await router.invalidate({ sync: true });
+    came = { id, at: performance.now() };
+  };
   /** Sets the state, or says why not; the page reads again what somebody else changed. */
   const set = async (from: State, to: State, note: string | null) => {
     try {
@@ -125,7 +130,7 @@ export function Reading(props: {
               : "Someone changed it meanwhile. Open the mail to see its state.",
         undo: null,
       });
-      if (status === "mismatch") await router.invalidate();
+      if (status === "mismatch") await readAgain();
     } catch {
       say({ text: "It could not be changed. Try again.", undo: null });
     }
@@ -163,10 +168,7 @@ export function Reading(props: {
         await open(goOn);
         // The owner went elsewhere meanwhile: opened later, that mail is no second tap's.
         if (!isAt(goOn.id)) comingNext = null;
-      } else {
-        await router.invalidate();
-        came = { id, at: performance.now() };
-      }
+      } else await readAgain();
     } finally {
       setBusy(false);
     }
