@@ -1842,8 +1842,8 @@ describe("reservations on the mail page", () => {
       {
         kind: "event",
         references: ["TK-1"],
-        status: null,
         more: false,
+        status: null,
         name: "Synthetic concert",
         starts: { local: "2027-03-05T19:00", zone: "GMT+9" },
         ends: null,

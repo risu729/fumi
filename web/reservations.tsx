@@ -5,7 +5,12 @@ import Copy from "lucide-react/icons/copy";
 import MapPin from "lucide-react/icons/map-pin";
 import Plane from "lucide-react/icons/plane";
 import Ticket from "lucide-react/icons/ticket";
-import type { Reservation, ReservationAirport, ReservationFlight } from "../src/reservation.ts";
+import type {
+  Reservation,
+  ReservationAirport,
+  ReservationFlight,
+  ReservationStatus,
+} from "../src/reservation.ts";
 import { useCopy } from "./mail-parts.tsx";
 import { reservationSpan, reservationWhen } from "./reservation-time.ts";
 
@@ -26,7 +31,7 @@ export function Reservations({ reservations, now }: { reservations: Reservation[
       ].join(", ")}
       className="mt-3 max-w-[440px] rounded-2xl bg-hover"
     >
-      <Status status={reservation.status} />
+      {reservation.kind === "event" ? <Status status={reservation.status} /> : null}
       {reservation.kind === "flight" ? (
         <ol className="divide-y divide-line">
           {reservation.flights.map((flight, place) => (
@@ -48,10 +53,10 @@ export function Reservations({ reservations, now }: { reservations: Reservation[
 }
 
 /** Only what changes what the owner would do: a confirmed booking needs no word. */
-function Status({ status }: { status: Reservation["status"] }) {
+function Status({ status }: { status: ReservationStatus }) {
   if (status === null || status === "confirmed") return null;
   return (
-    <p className="border-b border-line px-4 py-2.5 text-[15px] font-semibold text-warn">
+    <p className="px-4 pt-3.5 text-[15px] font-semibold text-warn">
       {{ cancelled: "Cancelled", postponed: "Postponed", pending: "Not confirmed yet" }[status]}
     </p>
   );
@@ -61,23 +66,26 @@ function Flight({ flight, now }: { flight: ReservationFlight; now: number }) {
   const times = [flight.departs, flight.arrives].filter((time) => time !== null);
   const local = times.length > 0 && times.every((time) => time.zone === null);
   return (
-    <li className="px-4 py-3.5">
-      <p className="flex items-center gap-2 pb-2 text-sm">
-        <Plane aria-hidden="true" size={17} strokeWidth={1.8} className="shrink-0" />
-        <span className="sr-only">Flight </span>
-        <b className="min-w-0 truncate font-semibold">{flight.number}</b>
-        <span className="min-w-0 flex-1 truncate text-muted">{flight.airline}</span>
-        {local ? <span className="shrink-0 text-[13px] text-muted">Local times</span> : null}
-      </p>
-      <div className="flex gap-3">
-        <End word="Departs" at={flight.departs} airport={flight.from} now={now} />
-        <ArrowRight
-          aria-hidden="true"
-          size={19}
-          strokeWidth={1.8}
-          className="mt-1.5 shrink-0 text-muted"
-        />
-        <End word="Arrives" at={flight.arrives} airport={flight.to} now={now} right />
+    <li>
+      <Status status={flight.status} />
+      <div className="px-4 py-3.5">
+        <p className="flex items-center gap-2 pb-2 text-sm">
+          <Plane aria-hidden="true" size={17} strokeWidth={1.8} className="shrink-0" />
+          <span className="sr-only">Flight </span>
+          <b className="min-w-0 truncate font-semibold">{flight.number}</b>
+          <span className="min-w-0 flex-1 truncate text-muted">{flight.airline}</span>
+          {local ? <span className="shrink-0 text-[13px] text-muted">Local times</span> : null}
+        </p>
+        <div className="flex gap-3">
+          <End word="Departs" at={flight.departs} airport={flight.from} now={now} />
+          <ArrowRight
+            aria-hidden="true"
+            size={19}
+            strokeWidth={1.8}
+            className="mt-1.5 shrink-0 text-muted"
+          />
+          <End word="Arrives" at={flight.arrives} airport={flight.to} now={now} right />
+        </div>
       </div>
     </li>
   );

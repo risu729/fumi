@@ -27,7 +27,7 @@ draft of the IETF's `sml` working group proposes.
 
 | Type | What is kept |
 | --- | --- |
-| `FlightReservation` | reference, status, and for each flight its number, airline, airports (IATA code and name), departure and arrival time |
+| `FlightReservation` | reference, and for each flight its status, number, airline, airports (IATA code and name), departure and arrival time |
 | `EventReservation` | references, status, and the event's name, start, end, venue and address |
 
 Everything else is ignored: other reservation types, which the measured mail did

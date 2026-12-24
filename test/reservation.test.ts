@@ -80,7 +80,6 @@ describe("reservations in a mail's HTML", () => {
         kind: "flight",
         references: ["K7Q2MX"],
         more: false,
-        status: "confirmed",
         flights: [
           {
             number: "S0 21",
@@ -89,6 +88,7 @@ describe("reservations in a mail's HTML", () => {
             to: { code: "SYD", name: "Sydney" },
             departs: { local: "2027-01-15T22:05", zone: null },
             arrives: { local: "2027-01-16T09:40", zone: null },
+            status: "confirmed",
           },
           {
             number: "S0 705",
@@ -97,6 +97,7 @@ describe("reservations in a mail's HTML", () => {
             to: { code: "HBA", name: "Hobart" },
             departs: { local: "2027-01-16T12:15", zone: null },
             arrives: { local: "2027-01-16T14:05", zone: null },
+            status: "confirmed",
           },
         ],
       },
@@ -138,7 +139,6 @@ describe("reservations in a mail's HTML", () => {
         kind: "flight",
         references: ["A&B12"],
         more: false,
-        status: "confirmed",
         flights: [
           {
             number: "SO 21",
@@ -147,6 +147,7 @@ describe("reservations in a mail's HTML", () => {
             to: { code: "SYD", name: "Sydney" },
             departs: { local: "2027-01-15T22:05", zone: null },
             arrives: null,
+            status: "confirmed",
           },
         ],
       },
@@ -177,14 +178,15 @@ describe("reservations in a mail's HTML", () => {
     ["Unconfirmed", null],
     [undefined, null],
   ])("reads the status %s as %s", (stated, status) => {
-    expect(first(script(flight({}, { reservationStatus: stated }))).status).toBe(status);
+    const html = script(flight({}, { reservationStatus: stated }));
+    expect(flightsOf(first(html))[0]?.status).toBe(status);
   });
 
   it("reads a cancelled event from the event's own status", () => {
     const html = script(event({ eventStatus: "https://schema.org/EventCancelled" }));
-    expect(first(html).status).toBe("cancelled");
+    expect(first(html)).toMatchObject({ status: "cancelled" });
     const later = script(event({ eventStatus: "https://schema.org/EventPostponed" }));
-    expect(first(later).status).toBe("postponed");
+    expect(first(later)).toMatchObject({ status: "postponed" });
   });
 
   it.each([
@@ -201,15 +203,57 @@ describe("reservations in a mail's HTML", () => {
     expect(flightsOf(first(html))[0]?.number).toBe(number);
   });
 
-  it("keeps one block for a booking stated with and without its status", () => {
-    const [block, ...others] = read(
-      script([flight({}, { reservationStatus: undefined }), flight()]),
+  it("gives each flight its own status, and one stated again what it lacked", () => {
+    const stated = (flightNumber: string, reservationStatus?: string, over = {}) =>
+      flight({ flightNumber, ...over }, { reservationStatus });
+    const cases: [ReturnType<typeof stated>[], [string, string | null][]][] = [
+      [[stated("1"), stated("1", "Confirmed")], [["S0 1", "confirmed"]]],
+      [
+        [stated("1"), stated("2", "Cancelled")],
+        [
+          ["S0 1", null],
+          ["S0 2", "cancelled"],
+        ],
+      ],
+      [
+        [stated("1"), stated("2", "Confirmed"), stated("1", "Cancelled")],
+        [
+          ["S0 1", "cancelled"],
+          ["S0 2", "confirmed"],
+        ],
+      ],
+    ];
+    for (const [flights, expected] of cases) {
+      const blocks = read(script(flights));
+      expect(blocks).toHaveLength(1);
+      expect(blocks.flatMap(flightsOf).map(({ number, status }) => [number, status])).toEqual(
+        expected,
+      );
+    }
+    const bare = flight(
+      { airline: undefined, flightNumber: "S0 21", arrivalTime: undefined },
+      { reservationNumber: undefined },
     );
-    expect(others).toEqual([]);
-    expect(block).toMatchObject({ status: "confirmed", flights: [{ number: "S0 21" }] });
-    // Legs of one booking that were cancelled stay apart from those that were not.
-    const cancelled = flight({ flightNumber: "22" }, { reservationStatus: "Cancelled" });
-    expect(read(script([flight(), cancelled]))).toHaveLength(2);
+    const [whole] = read(script([flight()]));
+    expect(read(script([bare, flight()]))).toEqual([whole]);
+    expect(read(script([flight(), bare]))).toEqual([whole]);
+  });
+
+  it("keeps a cancelled ticket apart from the others", () => {
+    const ticket = (reservationNumber: string, reservationStatus?: string) =>
+      event({}, { reservationNumber, reservationStatus });
+    const blocks = (tickets: ReturnType<typeof ticket>[]) =>
+      read(script(tickets)).map(({ references, ...rest }) => [
+        references.join(" "),
+        rest.kind === "event" ? rest.status : null,
+      ]);
+    expect(blocks([ticket("A"), ticket("B"), ticket("D", "Cancelled")])).toEqual([
+      ["A B", null],
+      ["D", "cancelled"],
+    ]);
+    expect(blocks([ticket("A"), ticket("A", "Confirmed"), ticket("B", "Confirmed")])).toEqual([
+      ["A B", "confirmed"],
+    ]);
   });
 
   it("keeps the legs of one flight number, and every flight of one reservation", () => {
@@ -309,6 +353,11 @@ describe("reservations in a mail's HTML", () => {
       `${marker}${'<script type="application/ld+json">['.repeat(size / 10)}`,
       `${marker}<script type="application/ld+json">${"[".repeat(size)}${"]".repeat(size)}</script>`,
       script(flight({ flightNumber: "A".repeat(size) })),
+      script({
+        "@type": "FlightReservation",
+        reservationStatus: Array.from({ length: 4900 }, () => " ".repeat(200)),
+        reservationFor: Array.from({ length: 4900 }, () => ({})),
+      }),
     ])
       read(html);
     expect(Date.now() - started).toBeLessThan(5000);
@@ -339,6 +388,8 @@ describe("reservation times", () => {
     "",
     "15 January 2027",
     "2027-02-30",
+    "0001-01-01T00:00:00Z",
+    "9999-12-31T23:59:59Z",
     "2027-13-01T10:00Z",
     "2027-01-15T25:00",
     "2027-01-15T10:00+99:00",

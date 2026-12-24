@@ -49,18 +49,20 @@ export interface ReservationFlight {
   to: ReservationAirport;
   departs: ReservationTime | null;
   arrives: ReservationTime | null;
+  /** Its own: one flight of a booking can be cancelled. */
+  status: ReservationStatus;
 }
 /** Null when the mail states none, or one fumi does not know. */
 export type ReservationStatus = "confirmed" | "pending" | "cancelled" | "postponed" | null;
 export type Reservation = {
   references: string[];
-  status: ReservationStatus;
   /** The mail states more than fumi keeps (`RESERVATION_LIMITS`). */
   more: boolean;
 } & (
   | { kind: "flight"; flights: ReservationFlight[] }
   | {
       kind: "event";
+      status: ReservationStatus;
       name: string;
       starts: ReservationTime | null;
       ends: ReservationTime | null;
@@ -336,10 +338,14 @@ function offsetName(local: string, instant: number): string {
   return `GMT${minutes < 0 ? "-" : "+"}${hours}${rest === 0 ? "" : `:${String(rest).padStart(2, "0")}`}`;
 }
 
+/** Each zone's formatter: making one costs more than using it. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
 /** The wall clock of `instant` in a zone, as `2027-01-15T22:05`. */
 function wallClock(instant: number, timeZone: string): string {
-  const parts = new Map(
-    new Intl.DateTimeFormat("en-GB", {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-GB", {
       timeZone,
       calendar: "gregory",
       numberingSystem: "latn",
@@ -349,9 +355,11 @@ function wallClock(instant: number, timeZone: string): string {
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
-    })
-      .formatToParts(instant)
-      .map((part) => [part.type, part.value]),
+    });
+    formatters.set(timeZone, formatter);
+  }
+  const parts = new Map(
+    formatter.formatToParts(instant).map((part) => [part.type, part.value] as const),
   );
   return `${parts.get("year")}-${parts.get("month")}-${parts.get("day")}T${parts.get("hour")}:${parts.get("minute")}`;
 }
@@ -371,6 +379,8 @@ export function reservationTime(
   const match = value === null ? null : DATE_TIME.exec(value);
   if (!match) return null;
   const [, year, month, day, hour, minute, offset] = match;
+  // An empty date of a sender's own system, such as `0001-01-01T00:00:00Z`, is none.
+  if (Number(year) < 1990 || Number(year) > 2199) return null;
   const date = `${year}-${month}-${day}`;
   const written = hour === undefined ? date : `${date}T${hour}:${minute}`;
   const asUtc = Date.parse(hour === undefined ? `${date}T00:00Z` : `${written}Z`);
@@ -387,13 +397,16 @@ export function reservationTime(
   return { local, zone: offsetName(local, instant) };
 }
 
-function statusOf(reservation: Item, about: Item | undefined): ReservationStatus {
-  const status = term(textOf(reservation, "reservationStatus") ?? "").toLowerCase();
-  const event = term(textOf(about, "eventStatus") ?? "").toLowerCase();
-  if (/cancel/.test(status) || /cancel/.test(event)) return "cancelled";
+/** A status as its last word, lowercase. */
+const statusWord = (item: Item, name: string) => term(textOf(item, name) ?? "").toLowerCase();
+
+/** The status of what is booked, from the word of its reservation and its own. */
+function statusOf(word: string, about: Item): ReservationStatus {
+  const event = statusWord(about, "eventStatus");
+  if (/cancel/.test(word) || /cancel/.test(event)) return "cancelled";
   if (/postponed$/.test(event)) return "postponed";
-  if (/^(?:reservation)?confirmed$/.test(status)) return "confirmed";
-  return /(?:hold|pending)$/.test(status) ? "pending" : null;
+  if (/^(?:reservation)?confirmed$/.test(word)) return "confirmed";
+  return /(?:hold|pending)$/.test(word) ? "pending" : null;
 }
 
 function airport(flight: Item, name: string): ReservationAirport {
@@ -405,7 +418,11 @@ function airport(flight: Item, name: string): ReservationAirport {
   return { code, name: text === code ? null : text };
 }
 
-function flightOf(flight: Item, readerZone: string): ReservationFlight | null {
+function flightOf(
+  flight: Item,
+  status: ReservationStatus,
+  readerZone: string,
+): ReservationFlight | null {
   const airline = itemOf(flight, "airline") ?? itemOf(flight, "provider");
   const iata = textOf(airline, "iataCode")?.toUpperCase() ?? "";
   const code = /^[A-Z0-9]{2}$/.test(iata) ? iata : null;
@@ -432,6 +449,7 @@ function flightOf(flight: Item, readerZone: string): ReservationFlight | null {
     to,
     departs,
     arrives: reservationTime(textOf(flight, "arrivalTime"), airportTimeZone(to.code), readerZone),
+    status,
   };
 }
 
@@ -456,6 +474,12 @@ const sameFlight = (one: ReservationFlight, other: ReservationFlight) =>
   !differ(one.from, other.from) &&
   !differ(one.to, other.to);
 
+/** One airport stated twice, with what either lacks. */
+const fuller = (one: ReservationAirport, other: ReservationAirport): ReservationAirport => ({
+  code: one.code ?? other.code,
+  name: one.name ?? other.name,
+});
+
 /** Whether the HTML can state a reservation at all: most mail does not. */
 export const mayStateReservations = (html: string) => /(?:Flight|Event)Reservation/.test(html);
 
@@ -472,63 +496,92 @@ export function extractReservations(html: string, readerZone: string): Reservati
   const items = findItems(readItems(html, budget), (type) =>
     /^(?:Flight|Event)Reservation$/.test(type),
   );
-  if (budget.left <= 0) return [];
+  if (budget.left < 0) return [];
   const bookings: Reservation[] = [];
   let left = false;
-  /** The block `matches` accepts whose status does not contradict this one, or a new one. */
-  const booking = (made: Reservation, matches: (known: Reservation) => boolean) => {
-    const known = bookings.find(
-      (other) =>
-        (other.status === made.status || other.status === null || made.status === null) &&
-        matches(other),
-    );
-    if (known) {
-      known.status ??= made.status;
-      return known;
-    }
+  /** Adds a block, or says that one was left out. */
+  const block = (made: Reservation) => {
     if (bookings.length < RESERVATION_LIMITS.bookings) bookings.push(made);
     else left = true;
-    return made;
+  };
+  const addFlight = (reference: string | null, flight: ReservationFlight) => {
+    const known = bookings.filter((booking) => booking.kind === "flight");
+    // The flight stated again, in this booking or without a reference.
+    for (const booking of known) {
+      const [other] = booking.references;
+      if (other !== undefined && reference !== null && other !== reference) continue;
+      const same = booking.flights.find((entry) => sameFlight(entry, flight));
+      if (!same) continue;
+      same.airline ??= flight.airline;
+      same.arrives ??= flight.arrives;
+      same.from = fuller(same.from, flight.from);
+      same.to = fuller(same.to, flight.to);
+      if (same.status === null || flight.status === "cancelled") same.status = flight.status;
+      if (other === undefined && reference !== null && booking.flights.length === 1)
+        booking.references.push(reference);
+      return;
+    }
+    const booking = known.find(({ references }) => (references[0] ?? null) === reference);
+    if (!booking)
+      block({
+        kind: "flight",
+        references: reference === null ? [] : [reference],
+        more: false,
+        flights: [flight],
+      });
+    else if (booking.flights.length < RESERVATION_LIMITS.flights) booking.flights.push(flight);
+    else booking.more = true;
+  };
+  const addEvent = (reference: string | null, event: Extract<Reservation, { kind: "event" }>) => {
+    const known = bookings.filter(
+      (booking) =>
+        booking.kind === "event" &&
+        booking.name === event.name &&
+        booking.starts?.local === event.starts?.local,
+    ) as (typeof event)[];
+    // The ticket stated again: a status it lacked is this one's, if the block is its alone.
+    const again = known.find(({ references }) =>
+      reference === null ? references.length === 0 : references.includes(reference),
+    );
+    if (
+      again &&
+      (again.status === event.status || again.status === null || event.status === null)
+    ) {
+      if (again.references.length <= 1) again.status ??= event.status;
+      return;
+    }
+    // Another ticket: a cancelled one stays apart from those that are not.
+    const booking = known.find(({ status }) => status === event.status);
+    if (!booking) block({ ...event, references: reference === null ? [] : [reference] });
+    else if (reference === null) return;
+    else if (booking.references.length < RESERVATION_LIMITS.references)
+      booking.references.push(reference);
+    else booking.more = true;
   };
   for (const item of items) {
     const reference = textOf(item, "reservationNumber") ?? textOf(item, "reservationId");
-    const references = reference === null ? [] : [reference];
+    // Read once for all that the reservation is for.
+    const word = statusWord(item, "reservationStatus");
     for (const about of item.properties.get("reservationFor")?.filter(isItem) ?? []) {
-      const status = statusOf(item, about);
+      const status = statusOf(word, about);
       if (item.types.includes("FlightReservation")) {
-        const flight = flightOf(about, readerZone);
-        if (!flight) continue;
-        const block = booking(
-          { kind: "flight", references, status, more: false, flights: [] },
-          (known) => known.kind === "flight" && known.references[0] === references[0],
-        );
-        if (block.kind !== "flight") continue;
-        if (block.flights.some((known) => sameFlight(known, flight))) continue;
-        if (block.flights.length < RESERVATION_LIMITS.flights) block.flights.push(flight);
-        else block.more = true;
+        const flight = flightOf(about, status, readerZone);
+        if (flight) addFlight(reference, flight);
         continue;
       }
       const name = textOf(about, "name");
       if (name === null) continue;
-      const starts = reservationTime(textOf(about, "startDate"), null, readerZone);
-      const block = booking(
-        {
-          kind: "event",
-          references: [],
-          status,
-          more: false,
-          name,
-          starts,
-          ends: reservationTime(textOf(about, "endDate"), null, readerZone),
-          venue: textOf(about, "location"),
-          address: addressOf(itemOf(about, "location")),
-        },
-        (known) =>
-          known.kind === "event" && known.name === name && known.starts?.local === starts?.local,
-      );
-      if (reference === null || block.references.includes(reference)) continue;
-      if (block.references.length < RESERVATION_LIMITS.references) block.references.push(reference);
-      else block.more = true;
+      addEvent(reference, {
+        kind: "event",
+        references: [],
+        more: false,
+        status,
+        name,
+        starts: reservationTime(textOf(about, "startDate"), null, readerZone),
+        ends: reservationTime(textOf(about, "endDate"), null, readerZone),
+        venue: textOf(about, "location"),
+        address: addressOf(itemOf(about, "location")),
+      });
     }
   }
   const last = bookings.at(-1);
