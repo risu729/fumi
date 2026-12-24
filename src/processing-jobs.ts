@@ -155,6 +155,32 @@ async function ensureProcessingJob(
   await processingJobStatement(db, rawKey, now, pipelineVersion).run();
 }
 
+/**
+ * Marks a mail's first attempt `running` before its Workflow exists, for the head start at
+ * receipt (ADR 0029): the extraction writes only for a running attempt. It leaves
+ * `dispatched_at` empty, so the Workflow is still created, and the Workflow's own begin
+ * takes the job over as it is. Returns the attempt's instance ID, or null when the job was
+ * already running or has ended.
+ */
+export async function startProcessingAtReceipt(
+  db: D1Database,
+  rawKey: string,
+  now = Date.now(),
+): Promise<string | null> {
+  const instanceId = processingInstanceId(rawKey);
+  const result = await db
+    .withSession("first-primary")
+    .prepare(`INSERT INTO processing_jobs (
+    raw_key, pipeline_version, instance_id, state, created_at, updated_at, next_check_at
+  ) VALUES (?, ?, ?, 'running', ?, ?, 0)
+  ON CONFLICT (raw_key, pipeline_version) DO UPDATE SET
+    state = 'running', updated_at = excluded.updated_at
+  WHERE processing_jobs.state = 'pending' AND processing_jobs.instance_id = excluded.instance_id`)
+    .bind(rawKey, PIPELINE_VERSION, instanceId, now, now)
+    .run();
+  return result.meta.changes === 1 ? instanceId : null;
+}
+
 /** Most sources one dispatchProcessingJobs call takes: one `createBatch`. */
 export const PROCESSING_DISPATCH_BATCH = 100;
 
@@ -354,11 +380,12 @@ async function dispatchJob(
 
   if (job.dispatched_at === null) {
     if (now - job.created_at >= DISPATCH_WINDOW_MS) {
+      // A `running` job without a dispatch is one the head start marked (ADR 0029).
       const expire = db
         .prepare(`UPDATE processing_jobs SET state = 'failed',
         failure_code = 'dispatch_expired', updated_at = ?
         WHERE raw_key = ? AND pipeline_version = ? AND instance_id = ?
-          AND state = 'pending' AND dispatched_at IS NULL`)
+          AND state IN ('pending', 'running') AND dispatched_at IS NULL`)
         .bind(now, rawKey, pipelineVersion, job.instance_id);
       const [expired] = await db.batch([
         expire,

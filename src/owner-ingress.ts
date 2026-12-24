@@ -1,8 +1,7 @@
-// Exclusive owner offers from the email handler (ADR 0012). Mail content stays untrusted
+// Exclusive owner offers at receipt (ADR 0012), made by src/receipt-runner.ts. Mail content stays untrusted
 // data: it is matched by the adopted CEL rules and passed only as granted fields.
 import PostalMime from "postal-mime";
 import { readEscapePairs } from "./iso-2022-jp.ts";
-import { indexArchiveSource } from "./reconcile.ts";
 import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import {
   addressList,
@@ -26,8 +25,7 @@ export const INGRESS_OWNER_LIMITS = {
   headersBytes: 64 * 1024,
   partCount: 64,
   nestingDepth: 16,
-  /** No offer starts later than this after receipt, inside the email event's
-   * `waitUntil` lifetime. */
+  /** No offer starts later than this after receipt: the Workflow has caught up by then. */
   windowMs: 20_000,
   /** Catalog commits that lose a revision race are tried again this many times. */
   catalogTries: 3,
@@ -47,31 +45,18 @@ export type PreparedOwnerOffer =
     }
   | {
       status: "skipped";
-      reason:
-        | "oversize"
-        | "no_owner"
-        | "invalid_mime"
-        | "no_match"
-        | "text_unavailable"
-        | "catalog_unavailable"
-        | "late";
+      reason: "oversize" | "no_owner" | "invalid_mime" | "no_match" | "text_unavailable";
     };
 
 const encoder = new TextEncoder();
 
 /**
  * Decides from the original bytes in memory whether an exclusive owner would be offered
- * this message, and if so catalogues it so the offer can be fenced on the catalog row.
+ * this message. The caller catalogues it, so that the offer can be fenced on its row.
  * It never throws for mail content: anything it cannot read leaves the message to the
  * MIME Workflow, which offers it as before.
  */
-export async function prepareOwnerOffer(
-  env: Env,
-  rawKey: string,
-  bytes: Uint8Array,
-  /** No catalog commit starts after this instant (epoch milliseconds). */
-  deadline = Number.POSITIVE_INFINITY,
-): Promise<PreparedOwnerOffer> {
+export async function prepareOwnerOffer(env: Env, bytes: Uint8Array): Promise<PreparedOwnerOffer> {
   // Checked before any parsing, so a large message costs nothing here.
   if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes)
     return { status: "skipped", reason: "oversize" };
@@ -130,17 +115,6 @@ export async function prepareOwnerOffer(
   // the operation ID the Workflow uses too, so it is left to the Workflow.
   if (matches[0]!.owner.offerFields.includes("text") && text === null)
     return { status: "skipped", reason: "text_unavailable" };
-  for (let tries = 1; ; tries++) {
-    if (Date.now() > deadline) return { status: "skipped", reason: "late" };
-    try {
-      // oxlint-disable-next-line no-await-in-loop -- A commit that lost a revision race is tried again.
-      await indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, rawKey);
-      break;
-    } catch {
-      if (tries >= INGRESS_OWNER_LIMITS.catalogTries)
-        return { status: "skipped", reason: "catalog_unavailable" };
-    }
-  }
   return {
     status: "ready",
     config,

@@ -45,7 +45,9 @@ under the same ten-job limit.
 Once the original and receipt writes settle, the Email handler schedules a
 background start using `waitUntil`; in forwarding mode it does not wait for the
 Gmail forward first
-([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)).
+([v5 receipts](ingress.md#receipts-written-before-the-forward-settles-v5)). For
+most live mail that start is the [head start](#head-start) below, which also
+requests the Workflow.
 Neither D1 nor Workflows changes the forwarding result. This best-effort start
 is not the durable recovery mechanism: the existing R2 sweep discovers raw-only
 and receipt-only sources if invocation time runs out. Every scheduled invocation
@@ -65,6 +67,50 @@ starts up to 100 due jobs that were never started (`dispatchDueProcessingJobs`),
 so leftovers do not wait for these ten per run. That query reads only the
 partial index `processing_jobs_undispatched` (migration 0025), not the started
 jobs that wait for a Workflow slot.
+
+### Head start
+
+Decision ([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md), owner,
+2026-12-24 11:32 UTC): a new live mail does not wait for its Workflow to start.
+The email handler hands the stored original to one of four `ReceiptRunner`
+Durable Objects (`src/receipt-runner.ts`, `locationHint: "apac-ne"`), which runs
+at once what the Workflow's first steps do:
+
+```text
+email() - store - RPC - ReceiptRunner - mark the job running - extract - preview, sign-in link - push
+                                      - catalog - request the Workflow
+                                                - offer the exclusive owner - (the push waits for it)
+```
+
+- **Which mail.** Live mail and Gmail relays whose original and receipt are both
+  stored, up to 256 KiB. Anything else, and any mail that no object is known to
+  have taken within 3 seconds, only has its Workflow requested.
+- **The Workflow stays in charge.** It is created for every mail, repeats each
+  step, and finds the finished ones done: `extract-mime-v1` returns this
+  attempt's complete extraction without writing it again, the preview and
+  sign-in link steps answer `current`, and the push is claimed once per mail.
+  Only the Workflow completes or fails the job, records a blocked extraction,
+  writes lifecycle events, routes, asks the classifier and notifies.
+- **The job row.** The object inserts it as `running` with an empty
+  `dispatched_at` (`startProcessingAtReceipt`), and requests the Workflow once
+  its catalog commit has ended or was given up after 5 seconds. A job left
+  `running` without a dispatch is dispatched by the scheduled repair and expires
+  after 24 hours, like a pending one.
+- **The push** is sent only when the preview and the sign-in link were both
+  read without an error, and after the exclusive owner's offer has ended. An
+  owner that has not answered leaves it to the Workflow's push rounds.
+- **Failures** cost only the head start. The object stores nothing and retries
+  only the catalog commit.
+- **Logs.** One `receipt_runner` line for each mail: `status` is the push's
+  result (`pushed`, `none`, `owner_handled`, `owner_pending`, ...),
+  `not_extracted`, `not_catalogued`, `not_started` (another pass has the job) or
+  `deferred` (a step failed); `acceptedMs`, `cataloguedMs`, `extractedMs`,
+  `readMs` and `pushedMs` are milliseconds since receipt. The email handler logs
+  `not_accepted` when it fell back to the Workflow. No line has mail content.
+
+Before the head start, eight mails with a code or link from 2026-12-22 to
+2026-12-24 had their push claimed at a median of 8.4 seconds after receipt.
+[ADR 0029](adr/0029-start-live-mail-near-the-catalog.md#context) has the stages.
 
 ### Scheduled scan cadence
 
@@ -144,20 +190,21 @@ extraction for each MIME completion (382 calls at 18:00) until it read its
 source by key
 ([routing dispatch](routing-dispatch.md#runtime-and-ownership)).
 
-The catalog Workflow has three checkpointed stages: begin, observe/catalog,
-complete. MIME jobs insert a separate extraction stage before completion. Only
-small outcome counters leave that stage; message content stays in R2/D1. A
-durable blocked extraction fails the job with its coverage reason retained in
-`mail_extractions`. Each stage has five retries with exponential delay starting
-at ten seconds and a one-minute timeout. A stage that finds its attempt no
-longer active fails at once without those retries: before observation (another
-attempt owns the ledger row or the job is no longer `running`), after extraction
-(`attempt_inactive`) and at completion (the ledger row belongs to another
-attempt or has already failed). Retrying the same attempt cannot change that
-answer; an operator retry gets a new instance identity. The failure stage that
-follows only updates a ledger row that still has this attempt's instance and is
-pending or running, so a newer attempt's row and a terminal state stay as they
-are. D1 and R2 request failures inside a stage, including the ledger read
+The catalog Workflow has three checkpointed stages: begin, observe/catalog (up
+to three tries at once within the stage, for a commit that another one
+overtook), complete. MIME jobs insert a separate extraction stage before
+completion. Only small outcome counters leave that stage; message content stays
+in R2/D1. A durable blocked extraction fails the job with its coverage reason
+retained in `mail_extractions`. Each stage has five retries with exponential
+delay starting at ten seconds and a one-minute timeout. A stage that finds its
+attempt no longer active fails at once without those retries: before observation
+(another attempt owns the ledger row or the job is no longer `running`), after
+extraction (`attempt_inactive`) and at completion (the ledger row belongs to
+another attempt or has already failed). Retrying the same attempt cannot change
+that answer; an operator retry gets a new instance identity. The failure stage
+that follows only updates a ledger row that still has this attempt's instance
+and is pending or running, so a newer attempt's row and a terminal state stay as
+they are. D1 and R2 request failures inside a stage, including the ledger read
 itself, keep the five retries. Catalog writes and checkpoint changes use one D1
 batch guarded by both observation revision and the currently running instance.
 Single-source observations advance the revision without advancing the sweep
@@ -178,12 +225,13 @@ Live ingress and historical import share `MAIL_PROCESSING`, and the declared
 limit of 25 and catalog compare-and-swap improvements do not reserve live
 capacity or prioritize live mail. Exclusive owners therefore do not wait for
 this Workflow: since [ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md)
-the email handler catalogues a message that an adopted owner rule matches and
-offers it from the original bytes without waiting for the Workflow
+a message that an adopted owner rule matches is offered from the original bytes
+at receipt, now by the [head start](#head-start), without waiting for the
+Workflow
 ([owner offers at ingress](routing-dispatch.md#owner-offers-at-ingress)). The
 Workflow still runs for that message and returns or retries the same frozen
-offer. A message the handler could not offer (no text within 16 KiB, a missing
-catalog row, an original over 256 KiB) is offered by the Workflow after
+offer. A message that could not be offered there (no text within 16 KiB, a
+missing catalog row, an original over 256 KiB) is offered by the Workflow after
 extraction as before, and a historical backlog can still delay that past
 Kogane's sixty-second challenge window.
 
@@ -191,7 +239,7 @@ Kogane's sixty-second challenge window.
 
 Since the owner's request (2026-12-11 16:33 UTC), every processing instance is
 created with `locationHint: "apac"` (`PROCESSING_LOCATION_HINT` in
-`src/processing-jobs.ts`), by the email handler's dispatch, the scheduled repair
+`src/processing-jobs.ts`), by the dispatch at receipt, the scheduled repair
 and the bulk importers' `dispatchProcessingJobs` alike. The catalog's D1 primary
 (served by HKG) and the `fumi-mail` bucket are in APAC, and one instance makes
 about sixty sequential D1 and R2 calls. Without the hint, 36 of the 61 live

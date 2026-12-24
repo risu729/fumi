@@ -11,6 +11,9 @@ items A-1 to A-4 below, starting on 2026-12-18 16:00 JST
 removed separately before this record. Step names, placement, retries and which
 scheduled passes stay as repairs were chosen by agents and are not confirmed by
 the owner. Not implemented yet.
+Since 2026-12-24 ([ADR 0029](0029-start-live-mail-near-the-catalog.md)) a
+Durable Object runs a new mail's first steps before the Workflow starts. The
+Workflow still does all of a mail's work and repeats what was not finished.
 
 Date: 2026-12-18
 

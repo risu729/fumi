@@ -8,7 +8,7 @@ import {
   processingInstanceId,
   readProcessingJob,
 } from "./processing-jobs.ts";
-import { indexArchiveSource } from "./reconcile.ts";
+import { indexArchiveSourceAgain } from "./reconcile.ts";
 import { extractArchiveMail } from "./mime-extraction.ts";
 import { dispatchRoutingSource } from "./routing-dispatch.ts";
 import { routingRuntime } from "./routing-runtime.ts";
@@ -34,6 +34,9 @@ const retry: WorkflowStepConfig = {
   retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },
   timeout: "1 minute",
 };
+/** Tries of the catalog commit within one attempt of its step: the head start (ADR 0029)
+ * may commit the same source at that moment. */
+const INDEX_TRIES = 3;
 // The BIMI check (ADR 0018) records a temporary failure itself and the scheduled pass
 // retries it, so the step retries only briefly.
 const bimiRetry: WorkflowStepConfig = {
@@ -208,11 +211,11 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
             // attempt with its own identity can make progress, never a retry of this one.
             throw new NonRetryableError("Processing attempt is no longer active");
           }
-          return indexArchiveSource(
+          return indexArchiveSourceAgain(
             this.env.MAIL_ARCHIVE,
             this.env.MAIL_CATALOG,
             params.rawKey,
-            event.instanceId,
+            { instanceId: event.instanceId, tries: INDEX_TRIES },
           );
         }),
       );

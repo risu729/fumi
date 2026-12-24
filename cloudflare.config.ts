@@ -36,6 +36,8 @@ export default defineConfig({
     exports: {
       // The open mail lists' WebSockets (ADR 0026). It stores nothing but its alarm.
       MailLive: exports.durableObject({ storage: "sqlite" }),
+      // The first steps of a new live mail (ADR 0029). It stores nothing.
+      ReceiptRunner: exports.durableObject({ storage: "sqlite" }),
       MailProcessing: exports.workflow({
         name: "fumi-mail-processing",
         concurrency: { limit: 25 },
@@ -119,6 +121,7 @@ export default defineConfig({
       // cf secret declarations mark credentials required; optional Env types live
       // in gmail-import-http.ts so deployment does not require import activation.
       MAIL_LIVE: bindings.durableObject({ worker: "fumi", exportName: "MailLive" }),
+      RECEIPT_RUNNER: bindings.durableObject({ worker: "fumi", exportName: "ReceiptRunner" }),
       MAIL_PROCESSING: bindings.workflow({
         name: "fumi-mail-processing",
         worker: "fumi",

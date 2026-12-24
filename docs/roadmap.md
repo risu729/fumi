@@ -644,6 +644,11 @@ and verification codes arrive by Web Push.
       and the backfill, the code with its copy button on the list's rows and the
       mail page, and the push of code and sign-in-link mail
       ([push](verification-codes.md#push)).
+- [ ] Push a code 3 to 5 seconds after receipt instead of about 9
+      ([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md), owner
+      2026-12-24 11:32 UTC): start live mail in a Durable Object near the
+      catalog. Done when the [head start](processing-workflows.md#head-start) is
+      live and its times on real code mail are recorded there.
 - [ ] Mail state and routing outcomes
       ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md), owner
       2026-12-12 03:38 UTC): (a) `new` / `kept` / `done` per live mail and SMS

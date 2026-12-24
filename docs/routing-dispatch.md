@@ -50,33 +50,32 @@ notified as an [owner failure](#owner-failures). Other lanes keep their backoff.
 The hook waits in place for a retry that is due within four seconds, and for up
 to four seconds when another pass holds the source's lease, at most four times.
 Neither helper starts a promise of its own; the only background work is the
-email handler's offer at ingress, below, which runs in the email event's
-`ctx.waitUntil`. There, a preparation that outlives its 5-second bound is no
-longer awaited but can still run until its next deadline check, and commits
-nothing after it.
+offer at ingress, below, which runs in the lifetime of the `ReceiptRunner`
+object. There, a catalog commit that outlives its 5-second bound is no longer
+awaited but can still run until its next deadline check, and none starts after
+it.
 
 ### Owner offers at ingress
 
 Decision ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md), owner,
-2026-12-11 03:33 UTC): exclusive owners are offered from the email handler, not
-after the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress`
-implement it.
+2026-12-11 03:33 UTC): exclusive owners are offered at receipt, not after the
+MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it.
+Since [ADR 0029](adr/0029-start-live-mail-near-the-catalog.md) the
+[head start](processing-workflows.md#head-start) makes the offer, not the email
+handler itself.
 
 - **When.** After the original and its receipt are stored and delivery was
-  attempted, for live mail and relayed copies from Gmail alike, inside
-  `ctx.waitUntil`. An original over 256 KiB is not decoded. Nothing here changes
-  the email event's result.
-- **Match.** The handler reads the private artifact, decodes the original bytes
-  it holds with postal-mime (nesting 16, headers 64 KiB, 64 parts, as the
+  attempted, for live mail and relayed copies from Gmail alike. An original over
+  256 KiB is not handed over. Nothing here changes the email event's result.
+- **Match.** The object reads the rule configuration, decodes the original bytes
+  it was given with postal-mime (nesting 16, headers 64 KiB, 64 parts, as the
   extraction) and evaluates the adopted CEL rules over the same four metadata
-  fields as the Workflow. Without a matching exclusive owner it only starts the
-  Workflow.
-- **Catalog first.** A matching message is catalogued with `indexArchiveSource`
-  (up to three tries when another commit changed the catalog revision) before
-  the Workflow is requested, so the two catalog commits do not race; the
-  Workflow is requested at the latest 5 seconds after this preparation starts,
-  and then runs alongside the offer. A preparation past that bound starts no
-  further catalog commit. Like the extraction, input that does not start with a
+  fields as the Workflow. Without a matching exclusive owner it offers nothing.
+- **Catalog first.** The message is catalogued with `indexArchiveSource` (up to
+  three tries) before it is offered and before the Workflow is requested, so the
+  two catalog commits do not race; the Workflow is requested at the latest 5
+  seconds after the commit starts, and then runs alongside the offer. No try
+  starts past that bound. Like the extraction, input that does not start with a
   header line is not decoded. The offer then needs the live `archive_sources`
   row (`email_routing`, `notify_events=1`, original present) holding the SHA-256
   of the decoded bytes; its `receipt_snapshot` supplies the trusted envelope.
@@ -1175,8 +1174,8 @@ fields only an exclusive owner may be granted:
   refused; an attempt ends such a row itself before sending, and the sending
   claim refuses it. A row still being sent is scrubbed by the first sweep after
   its attempt ends.
-- An owner offer at ingress carries these fields only when the email handler
-  passes the decoded parts and the original; without them an owner granted
+- An owner offer at ingress carries these fields only when its caller passes the
+  decoded parts and the original; without them an owner granted
   either field is left to the Workflow.
 
 ## Idempotency, receipts and attempt expiry
