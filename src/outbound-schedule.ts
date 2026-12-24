@@ -17,7 +17,7 @@ import {
   prepareOperation,
   rejectExpiredClaim,
   scheduledMessage,
-  sentInput,
+  sentEnvelope,
   validateSendKey,
   withOutboundErrors,
   type OutboundContext,
@@ -29,18 +29,23 @@ import { scheduledReply } from "./scheduled-reply.ts";
 const HORIZON = 30 * 24 * 60 * 60 * 1000;
 const GRACE = 15 * 60 * 1000;
 const MINUTE = 60_000;
+/** How long a send by hand waits before it goes, so that it can be taken back. */
+export const UNDO_SECONDS = 10;
+/** A Worker runs on for 30 seconds after its answer, and a submission can take 15 of them and
+ * then has its result to store: one that is not under way this long after is left to the pass. */
+const UNDO_LATEST = 13_000;
 // Bounded reads and a time budget for the shared cron, no limit on pending mail.
 const PAGE = 20;
 
 function fail(code: string): never {
   throw new OutboundError(code);
 }
-function authorize(principal: MailPrincipal, draft = false, reply = false) {
+function authorize(principal: MailPrincipal, draft = false, reads = false) {
   if (
     !principal.id ||
     !principal.scopes.includes("mail:send") ||
     (draft && !principal.scopes.includes("mail:draft")) ||
-    (reply && !principal.scopes.includes("mail:read"))
+    (reads && !principal.scopes.includes("mail:read"))
   )
     fail("forbidden");
 }
@@ -68,16 +73,22 @@ function instant(value: string): number {
   return at;
 }
 
+/** An immediate send goes whatever arrived in its conversation meanwhile, as any other. */
+const ANY_CONVERSATION = { hash: null, sql: "1", bindings: [] };
+
 type Request =
   | { draft: { id: string; revision: number } }
   | { mail: { reply_message_id?: string | undefined }; resolve: () => Promise<unknown> };
 
-async function requestHash(request: Request, at: number) {
+/** When a send goes: at the approved time, or once the seconds to take it back have passed. */
+type When = { at: number } | { undo: true };
+
+async function requestHash(request: Request, when: When) {
   const input = "draft" in request ? { draft: request.draft } : { mail: request.mail };
   // Object property order and equivalent UTC offsets carry no intent. Array
   // order, the exact draft revision, and every authored field do.
   return digest(
-    JSON.stringify({ version: "scheduled-request-v1", at, ...input }, (_key, value: unknown) =>
+    JSON.stringify({ version: "scheduled-request-v1", ...when, ...input }, (_key, value: unknown) =>
       value && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(
             Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
@@ -87,18 +98,36 @@ async function requestHash(request: Request, at: number) {
   );
 }
 
-async function schedule(
+const schedule = (
   ctx: OutboundContext,
   principal: MailPrincipal,
   key: string,
   sendAt: string,
   request: Request,
+) => reserve(ctx, principal, key, () => ({ at: instant(sendAt) }), request);
+
+/** Send a draft now, but let it be taken back with `cancelScheduledSend` for a few seconds.
+ * The caller runs `dispatchUndoable`; the scheduled pass sends what that one missed. */
+const sendUndoable = (
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  key: string,
+  draft: { id: string; revision: number },
+) => reserve(ctx, principal, key, () => ({ undo: true }), { draft });
+
+async function reserve(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  key: string,
+  asked: () => When,
+  request: Request,
 ) {
   const draft = "draft" in request ? request.draft : undefined;
   authorize(principal, !!draft, "mail" in request && request.mail.reply_message_id !== undefined);
   validateSendKey(key);
-  const at = instant(sendAt);
-  const hash = await requestHash(request, at);
+  const when = asked();
+  const undo = "undo" in when;
+  const hash = await requestHash(request, when);
   const db = ctx.MAIL_CATALOG.withSession("first-primary");
   const existing = async () => {
     // A due schedule can turn into an operation between two independent reads.
@@ -124,8 +153,8 @@ async function schedule(
   // or the original mail needed to compose a reply is no longer readable.
   const retry = await existing();
   if (retry) return retry;
-  const now = Date.now();
-  if (at <= now || at > now + HORIZON) fail("invalid_send_at");
+  const asOf = Date.now();
+  if (!undo && (when.at <= asOf || when.at > asOf + HORIZON)) fail("invalid_send_at");
   let author: unknown;
   if ("draft" in request) {
     const saved = await getDraft(ctx, principal, request.draft.id);
@@ -139,13 +168,13 @@ async function schedule(
       throw error;
     }
   }
-  const input = await freezeScheduledMail(ctx, principal, author);
-  const reply = await scheduledReply(ctx, principal, input);
+  const { input, forward } = await freezeScheduledMail(ctx, principal, author);
+  const reply = undo ? ANY_CONVERSATION : await scheduledReply(ctx, principal, input);
   const json = JSON.stringify({
     version: "outbound-v1",
     input,
     draft: draft ?? null,
-    forward_message_id: null,
+    forward_message_id: forward ?? null,
   });
   const inputHash = await digest(json);
   const operation = `send_${crypto.randomUUID()}`;
@@ -158,12 +187,15 @@ async function schedule(
   const fence = draft
     ? "AND EXISTS (SELECT 1 FROM outbound_drafts WHERE draft_id=? AND principal_id=? AND revision=?)"
     : "";
+  // The seconds to take it back start here, not before its files were read.
+  const now = Date.now();
+  const at = undo ? now + UNDO_SECONDS * 1000 : when.at;
   const inserted = await db
     .prepare(
       `INSERT OR IGNORE INTO outbound_schedules
       (operation_id,principal_id,idempotency_key,request_hash,input_key,input_hash,reply_hash,draft_id,draft_revision,
-        send_at,next_attempt_at,state,created_at,updated_at)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,'scheduled',?,? WHERE (${reply.sql}) ${fence}`,
+        send_at,next_attempt_at,undo,state,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'scheduled',?,? WHERE (${reply.sql}) ${fence}`,
     )
     .bind(
       operation,
@@ -177,6 +209,7 @@ async function schedule(
       draft?.revision ?? null,
       at,
       at,
+      undo ? 1 : 0,
       now,
       now,
       ...reply.bindings,
@@ -238,6 +271,7 @@ async function cancel(ctx: OutboundContext, principal: MailPrincipal, id: string
 }
 
 export const scheduleSend = withOutboundErrors(schedule);
+export const sendWithUndo = withOutboundErrors(sendUndoable);
 export const listScheduledSends = withOutboundErrors(list);
 export const cancelScheduledSend = withOutboundErrors(cancel);
 
@@ -248,12 +282,20 @@ interface Pending extends ScheduledStatus {
   input_key: string;
   input_hash: string;
   reply_hash: string | null;
+  undo: number;
 }
 
 type Environment = OutboundContext & { MAIL_GRANTS: string };
 type Clock = () => number;
 
-async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, clock: Clock) {
+async function dispatch(
+  ctx: Environment,
+  db: D1DatabaseSession,
+  row: Pending,
+  clock: Clock,
+  /** Whether there is still time to submit it; asked last, before it is claimed. */
+  inTime: () => boolean = () => true,
+) {
   const operationId = row.operation_id;
   const hold = async (code: string) => {
     const changed = await db
@@ -272,16 +314,20 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
   let reply;
   try {
     authorize(principal, row.draft_id !== null);
-    input = await sentInput(ctx, row);
+    const envelope = await sentEnvelope(ctx, row);
+    input = envelope.input;
+    // It holds what a mail said, so the permission to read mail must still stand.
+    const reads = input.reply_message_id !== undefined || !!envelope.forward_message_id;
+    authorize(principal, row.draft_id !== null, reads);
     message = await scheduledMessage(ctx, principal, input);
-    reply = await scheduledReply(ctx, principal, input);
+    reply = row.undo ? ANY_CONVERSATION : await scheduledReply(ctx, principal, input);
     // Check any rotation visible after preflight. An in-flight Worker can still
     // have its version's original binding, so cancellation is fenced in D1 too.
     const current = ctx.MAIL_GRANTS;
     if (current !== grants) {
       principal = resolveGrant(current, row.principal_id);
       if (!principal) return hold("permission_changed");
-      authorize(principal, row.draft_id !== null, input.reply_message_id !== undefined);
+      authorize(principal, row.draft_id !== null, reads);
       authorizedSender(principal, input.from_address);
     }
   } catch (error) {
@@ -294,6 +340,7 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
   if (reply.hash !== row.reply_hash) return hold("reply_changed");
   const now = clock();
   if (now > row.send_at + GRACE) return hold("too_late");
+  if (!inTime()) return "deferred" as const;
   const receiptKey = `outbound/sent/${operationId}/receipt.json`;
   const insert = prepareOperation(
     db,
@@ -343,6 +390,53 @@ async function dispatch(ctx: Environment, db: D1DatabaseSession, row: Pending, c
   }
   await deliverClaimed(ctx, db, principal, operationId, message, row.input_hash, receiptKey);
   return "submitted" as const;
+}
+
+/** Send one that can be taken back, once its seconds have passed. What fails, or is not ready
+ * in time, before it is claimed is left to the scheduled pass. Never throws: a storage error
+ * can contain mail, and nobody waits for this one. */
+export async function dispatchUndoable(
+  ctx: Environment,
+  operationId: string,
+  wait: (ms: number) => Promise<unknown> = (ms) => scheduler.wait(ms),
+  clock: Clock = Date.now,
+) {
+  try {
+    return await afterUndo(ctx, operationId, wait, clock);
+  } catch {
+    return "deferred" as const;
+  }
+}
+
+async function afterUndo(
+  ctx: Environment,
+  operationId: string,
+  wait: (ms: number) => Promise<unknown>,
+  clock: Clock,
+) {
+  const start = clock();
+  const db = ctx.MAIL_CATALOG.withSession("first-primary");
+  const read = () =>
+    db
+      .prepare(
+        "SELECT * FROM outbound_schedules WHERE operation_id=? AND undo=1 AND state='scheduled'",
+      )
+      .bind(operationId)
+      .first<Pending>();
+  const waiting = await read();
+  if (!waiting) return "skipped" as const;
+  await wait(Math.max(0, waiting.send_at - clock()));
+  // Read again: it may have been taken back, or sent by a pass.
+  const row = await read();
+  if (!row) return "skipped" as const;
+  // A timer may end a moment before the clock reaches the time, which the claim compares.
+  return dispatch(
+    ctx,
+    db,
+    row,
+    () => Math.max(clock(), row.send_at),
+    () => clock() - start <= UNDO_LATEST,
+  );
 }
 
 /** A full page is followed by another while this stage has time. A transient

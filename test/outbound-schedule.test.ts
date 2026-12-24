@@ -5,12 +5,17 @@ import { buildMailReplyLinks } from "../src/mail-reply-links.ts";
 import {
   cancelScheduledSend,
   dispatchScheduledSends,
+  dispatchUndoable,
   listScheduledSends,
   scheduleSend,
+  sendWithUndo,
+  UNDO_SECONDS,
 } from "../src/outbound-schedule.ts";
 import {
   createDraft,
+  deleteDraft,
   forwardMail,
+  getDraft,
   getSendStatus,
   getSentMail,
   listSentMail,
@@ -724,5 +729,248 @@ describe("scheduled submission in workerd", () => {
       state: "unknown",
     });
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  describe("a send that can be taken back (ADR 0030)", () => {
+    const now = async (ctx: ReturnType<typeof context>["ctx"], id: string) => {
+      const waits: number[] = [];
+      const result = await dispatchUndoable(ctx, id, async (ms) => waits.push(ms));
+      return { result, waits };
+    };
+
+    it("goes once its seconds have passed, whatever arrived in the conversation", async () => {
+      const { ctx, send } = context();
+      const parent = await received("undo-parent");
+      const draft = await createDraft(ctx, owner, {
+        ...mail,
+        reply_message_id: parent,
+        quote: false,
+      });
+      const revision = { id: draft.draft_id, revision: 1 };
+      const waiting = await sendWithUndo(ctx, owner, "undo", revision);
+      expect(waiting).toMatchObject({ state: "scheduled", draft_id: draft.draft_id });
+      // The same key asks for the same send, also later: its time is not part of it.
+      expect(await sendWithUndo(ctx, owner, "undo", revision)).toEqual(waiting);
+      await expect(scheduleSend(ctx, owner, "undo", at, { draft: revision })).rejects.toMatchObject(
+        { code: "idempotency_conflict" },
+      );
+      await received("undo-answer", true);
+      const { result, waits } = await now(ctx, waiting.operation_id);
+      expect(result).toBe("submitted");
+      expect(waits).toHaveLength(1);
+      expect(waits[0]).toBeGreaterThan((UNDO_SECONDS - 5) * 1000);
+      expect(waits[0]).toBeLessThanOrEqual(UNDO_SECONDS * 1000);
+      expect(send).toHaveBeenCalledOnce();
+      expect(await getSendStatus(ctx, owner, waiting.operation_id)).toMatchObject({
+        state: "accepted",
+      });
+      expect((await now(ctx, waiting.operation_id)).result).toBe("skipped");
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("is not sent once it is taken back, and the same draft can be sent again", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const revision = { id: draft.draft_id, revision: 1 };
+      const { operation_id } = await sendWithUndo(ctx, owner, "first", revision);
+      const result = dispatchUndoable(ctx, operation_id, async () => {
+        await cancelScheduledSend(ctx, owner, operation_id);
+      });
+      expect(await result).toBe("skipped");
+      expect(send).not.toHaveBeenCalled();
+      const again = await sendWithUndo(ctx, owner, "second", revision);
+      expect((await now(ctx, again.operation_id)).result).toBe("submitted");
+      expect(send).toHaveBeenCalledOnce();
+      await expect(cancelScheduledSend(ctx, owner, again.operation_id)).rejects.toMatchObject({
+        code: "too_late_to_cancel",
+      });
+    });
+
+    it("is sent by the scheduled pass when its own request ended before", async () => {
+      const { ctx, send } = context();
+      const parent = await received("undo-pass");
+      const draft = await createDraft(ctx, owner, {
+        ...mail,
+        reply_message_id: parent,
+        quote: false,
+      });
+      await sendWithUndo(ctx, owner, "undo", { id: draft.draft_id, revision: 1 });
+      expect(await dispatchScheduledSends(ctx)).toMatchObject({ submitted: 0 });
+      await received("undo-pass-answer", true);
+      const later = Date.now() + 5 * 60_000;
+      expect(await dispatchScheduledSends(ctx, () => later)).toMatchObject({ submitted: 1 });
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("starts the seconds once the send is ready", async () => {
+      const { ctx } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const put = env.MAIL_ARCHIVE.put.bind(env.MAIL_ARCHIVE);
+      let stored = 0;
+      const slow = {
+        ...ctx,
+        MAIL_ARCHIVE: {
+          put: async (...values: Parameters<typeof put>) => {
+            await scheduler.wait(60);
+            stored = Date.now();
+            return put(...values);
+          },
+        } as unknown as R2Bucket,
+      };
+      const waiting = await sendWithUndo(slow, owner, "undo", { id: draft.draft_id, revision: 1 });
+      expect("send_at" in waiting && Date.parse(waiting.send_at)).toBeGreaterThanOrEqual(
+        stored + UNDO_SECONDS * 1000,
+      );
+    });
+
+    it("is left to the pass when it would be submitted too late in its request", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
+        id: draft.draft_id,
+        revision: 1,
+      });
+      let time = Date.now();
+      const wait = async (ms: number) => {
+        // Its files took five more seconds.
+        time += ms + 5_000;
+      };
+      expect(await dispatchUndoable(ctx, operation_id, wait, () => time)).toBe("deferred");
+      expect(send).not.toHaveBeenCalled();
+      expect(await dispatchScheduledSends(ctx, () => time)).toMatchObject({ submitted: 1 });
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("keeps a storage error to itself and leaves the send to the pass", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
+        id: draft.draft_id,
+        revision: 1,
+      });
+      const broken = {
+        ...ctx,
+        MAIL_ARCHIVE: {
+          get: async () => {
+            throw new Error("synthetic private content");
+          },
+        } as unknown as R2Bucket,
+      };
+      expect((await now(broken, operation_id)).result).toBe("deferred");
+      const later = Date.now() + 5 * 60_000;
+      expect(await dispatchScheduledSends(ctx, () => later)).toMatchObject({ submitted: 1 });
+      expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("goes once when its request and the pass meet", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
+        id: draft.draft_id,
+        revision: 1,
+      });
+      const later = Date.now() + UNDO_SECONDS * 1000;
+      await Promise.all([now(ctx, operation_id), dispatchScheduledSends(ctx, () => later)]);
+      expect(send).toHaveBeenCalledOnce();
+      expect(await getSendStatus(ctx, owner, operation_id)).toMatchObject({ state: "accepted" });
+    });
+
+    it("is held, not dropped, when its draft is edited meanwhile", async () => {
+      const { ctx, send } = context();
+      const draft = await createDraft(ctx, owner, mail);
+      const { operation_id } = await sendWithUndo(ctx, owner, "undo", {
+        id: draft.draft_id,
+        revision: 1,
+      });
+      await updateDraft(ctx, owner, draft.draft_id, 1, { ...mail, subject: "Another subject" });
+      expect((await now(ctx, operation_id)).result).toBe("skipped");
+      expect(send).not.toHaveBeenCalled();
+      expect(await getSendStatus(ctx, owner, operation_id)).toMatchObject({
+        state: "needs_review",
+        failure_code: "draft_changed",
+      });
+    });
+
+    it("can be sent again once the provider has refused it, but not when it may have gone", async () => {
+      const refusals = ["E_RATE_LIMIT_EXCEEDED", "E_SYNTHETIC_UNKNOWN"];
+      const { ctx, send } = context(
+        vi.fn(async () => {
+          throw Object.assign(new Error("synthetic refusal"), { code: refusals.shift() });
+        }),
+      );
+      const draft = await createDraft(ctx, owner, mail);
+      const revision = { id: draft.draft_id, revision: 1 };
+      const first = await sendWithUndo(ctx, owner, "first", revision);
+      expect((await now(ctx, first.operation_id)).result).toBe("submitted");
+      // The key that was refused still reports its own send.
+      expect(await sendWithUndo(ctx, owner, "first", revision)).toMatchObject({
+        operation_id: first.operation_id,
+        state: "rejected",
+      });
+      const second = await sendWithUndo(ctx, owner, "second", revision);
+      expect((await now(ctx, second.operation_id)).result).toBe("submitted");
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(await getSendStatus(ctx, owner, second.operation_id)).toMatchObject({
+        state: "unknown",
+      });
+      await expect(sendWithUndo(ctx, owner, "third", revision)).rejects.toMatchObject({
+        code: "draft_conflict",
+      });
+    });
+
+    it("leaves an approved schedule to its own time", async () => {
+      const { ctx, send } = context();
+      const scheduled = await scheduleSend(ctx, owner, "later", at, schedule());
+      expect((await now(ctx, scheduled.operation_id)).result).toBe("skipped");
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
+  it("saves an incomplete draft and refuses to send it", async () => {
+    const { ctx, send } = context();
+    const draft = await createDraft(ctx, owner, { ...mail, to: [], bcc: [], payload: {} });
+    const revision = { id: draft.draft_id, revision: 1 };
+    await expect(sendWithUndo(ctx, owner, "undo", revision)).rejects.toMatchObject({
+      code: "invalid_recipients",
+    });
+    await expect(sendDraft(ctx, owner, draft.draft_id, 1, "now")).rejects.toMatchObject({
+      code: "invalid_recipients",
+    });
+    await updateDraft(ctx, owner, draft.draft_id, 1, { ...mail, payload: { text: "" } });
+    await expect(
+      sendWithUndo(ctx, owner, "undo", { ...revision, revision: 2 }),
+    ).rejects.toMatchObject({ code: "invalid_body" });
+    await expect(
+      createDraft(ctx, owner, { ...mail, from_address: "someone@else.invalid" }),
+    ).rejects.toMatchObject({ code: "sender_forbidden" });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("deletes a draft, and what still waited to be sent from it", async () => {
+    const { ctx, send } = context();
+    const draft = await createDraft(ctx, owner, mail);
+    const revision = { id: draft.draft_id, revision: 1 };
+    const waiting = await scheduleSend(ctx, owner, "later", at, { draft: revision });
+    await expect(deleteDraft(ctx, other, draft.draft_id)).rejects.toMatchObject({
+      code: "draft_not_found",
+    });
+    await deleteDraft(ctx, owner, draft.draft_id);
+    await expect(getDraft(ctx, owner, draft.draft_id)).rejects.toMatchObject({
+      code: "draft_not_found",
+    });
+    expect(await getSendStatus(ctx, owner, waiting.operation_id)).toMatchObject({
+      state: "cancelled",
+      failure_code: "draft_deleted",
+    });
+    // One sent by hand is held: its sender believes that it went.
+    const second = await createDraft(ctx, owner, mail);
+    const sent = await sendWithUndo(ctx, owner, "undo", { id: second.draft_id, revision: 1 });
+    await deleteDraft(ctx, owner, second.draft_id);
+    expect(await getSendStatus(ctx, owner, sent.operation_id)).toMatchObject({
+      state: "needs_review",
+      failure_code: "draft_deleted",
+    });
+    await dispatchScheduledSends(ctx, () => due);
+    expect(send).not.toHaveBeenCalled();
   });
 });

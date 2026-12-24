@@ -781,8 +781,16 @@ First line
 - Inline blocks were chosen over attaching the original MIME as
   `message/rfc822`: they match Gmail's default and read the same in every
   client.
-- `preview_email` has no forward mode and there are no forward drafts, so a
-  forward's composed block is visible only in its sent record.
+- `preview_email` has no forward mode, so a forward's composed block is visible
+  only in its sent record. A draft of a forward comes from the web client: it
+  has `forward_message_id`, `update_draft` keeps it, and sending the draft
+  forwards that mail as `forward_emails` does. The tools do not make one.
+
+A draft may still lack recipients (`to: []`) or a body (`payload: {}`): the web
+client saves one while it is being written
+([ADR 0030](adr/0030-redesign-the-web-client.md)), and an agent can leave them
+for the owner. Sending, scheduling or previewing it then fails with
+`invalid_recipients` or `invalid_body`.
 
 Drafts store the author's own input, including `quote`. `preview_email`, sends
 and the sent archive (`input.json`, `read_email` on `sent_` IDs) contain the
@@ -857,7 +865,8 @@ For example, after reviewing revision 3, a `send_draft` call could use
   approval survives logout, Access token expiry and Access-only revocation.
   The Worker stores no token. At dispatch it checks the `MAIL_GRANTS`
   entry for `mail:send`, the allowed sender, `mail:draft` for a draft and
-  `mail:read` for a reply. It rechecks changes visible before claim.
+  `mail:read` for a reply or a forward. It rechecks changes visible before
+  claim.
   Revoking a required permission prevents dispatch once the Worker sees
   the new grant. A running Worker can retain its version's old secret.
   To stop a pending send, cancel it before claim. Neither revocation nor
@@ -865,8 +874,9 @@ For example, after reviewing revision 3, a `send_draft` call could use
 - The reviewed envelope, including reply headers, quotes and attachment
   hashes, is frozen. Editing a draft automatically cancels its pending send.
   The same revision cannot be submitted immediately while scheduled or
-  scheduled again under another key. A fresh approved revision can be
-  scheduled with a new key.
+  scheduled again under another key, unless the provider refused it
+  (`rejected`; migration 0067). A fresh approved revision can be scheduled
+  with a new key.
 - A scheduled reply requires an observable [conversation](#conversation).
   This applies both to archived mail and to
   [follow-ups on your own sent mail](#following-up-on-sent-mail).
@@ -897,6 +907,19 @@ For example, after reviewing revision 3, a `send_draft` call could use
   revision or authored fields, or switching between scheduled and immediate,
   gives `idempotency_conflict`. Cancelled keys stay reserved. An `unknown`
   submission must never be retried with a new key.
+- A send from the web client is a scheduled send too: it waits 10 seconds so
+  that the owner can take it back
+  ([ADR 0030](adr/0030-redesign-the-web-client.md)). `outbound_schedules.undo`
+  (migration 0067) marks it. It needs no observable conversation and goes
+  whatever arrived in it meanwhile, as any immediate send does. The request that
+  asked for it submits it when the seconds have passed. If that one ended, met a
+  storage error or was not ready to submit within 13 seconds of its start, the
+  five-minute pass submits it, under the same 15 minutes. As with any send, one
+  that stops after its claim ends as `unknown`. `list_scheduled_sends` shows it
+  while it waits. An edit of the draft (`draft_changed`) or its deletion
+  (`draft_deleted`), which only the web client does, holds it in `needs_review`
+  and its sender gets [a push](web-client.md#notifications): they believe that
+  it went. Any other pending send of the draft is cancelled by both.
 
 ## Sending and recovery
 
