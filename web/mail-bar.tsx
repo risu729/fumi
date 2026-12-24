@@ -102,7 +102,16 @@ export function Reading(props: {
   const { id, state, waiting = false } = props;
   const router = useRouter();
   const navigate = useNavigate();
-  const { previous, next, owed } = useAround(id);
+  const around = useAround(id);
+  const { owed } = around;
+  // What stood around it as its state was set here: on To do it goes to another place in the
+  // list then, or leaves it, and the arrows go on from where it was.
+  const [stood, setStood] = useState<{
+    id: string;
+    previous: Stop | null;
+    next: Stop | null;
+  } | null>(null);
+  const { previous, next } = stood?.id === id ? stood : around;
   const [busy, setBusy] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => () => hush(id), [id]);
@@ -167,6 +176,7 @@ export function Reading(props: {
     if (goOn) void router.preloadRoute({ to: route(goOn), params: { id: goOn.id } });
     try {
       if (!(await set(from, to, null))) return;
+      setStood({ id, previous, next });
       const undo = async () => {
         say(null);
         // Taken back on purpose: what is tapped next is meant.
@@ -203,8 +213,8 @@ export function Reading(props: {
   const step = (way: "previous" | "next") => {
     const at = router.state.location.pathname.split("/").at(-1) ?? id;
     // Its row has left the list, as from To do with the last Done: the list goes on from there.
-    if (!isListed(at)) return false;
-    const to = nextTo(at, way);
+    const to = at === id ? { previous, next }[way] : nextTo(at, way);
+    if (!to && !isListed(at)) return false;
     if (to) void open(to);
     return true;
   };

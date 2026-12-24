@@ -963,10 +963,11 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   before.
 - **Arrows** at the top right go to the mail before and after it in the list it
   was opened from, as that list was on screen (`web/reading-order.ts`; To do's
-  sections one after the other). They and Done replace the page's address, so
-  Back is the list, however many mails were read. Beside the list of sent mail
-  there are none. On a wide window the row of the mail they open is scrolled
-  into view in its list.
+  sections one after the other). After its state was set on the page they go on
+  from where it was: a mail kept goes up to Kept. They and Done replace the
+  page's address, so Back is the list, however many mails were read. Beside the
+  list of sent mail there are none. On a wide window the row of the mail they
+  open is scrolled into view in its list.
 - **More** holds what is needed seldom: Sender and handling (the
   [details](#details)), All mail from the sender (the list with that From
   filter), Show as plain text or as the sender wrote it, and Copy mail ID; an

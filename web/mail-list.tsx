@@ -558,6 +558,9 @@ export function MailList(props: {
     change.start !== null &&
     mail.receivedAt !== null &&
     mail.receivedAt >= change.start;
+  // Set from this list: when such a row leaves it, the owner knows.
+  const own = useRef(new Set<string>());
+  /** False when the row stays as it was, so that the same can be asked again. */
   const swipe = async (
     mail: Row,
     from: State,
@@ -565,6 +568,7 @@ export function MailList(props: {
     taking: { note: string | null } | null,
   ): Promise<boolean> => {
     say(null);
+    own.current.add(mail.id);
     const before = swiped.get(mail.id);
     const base = before?.base ?? (mail.state as State);
     setSwiped((current) => new Map(current).set(mail.id, { base, from, to }));
@@ -597,7 +601,7 @@ export function MailList(props: {
           undo: () => void swipe(mail, to, from, { note: mail.state === from ? mail.note : null }),
         });
       await router.invalidate();
-      return result.status === "changed";
+      return true;
     } catch {
       undo();
       setProblem("It could not be changed. Try again.");
@@ -627,7 +631,7 @@ export function MailList(props: {
             there.has(row.id),
           );
     if (!next) return;
-    if (next !== stands) moved.current = performance.now();
+    if (next !== stands && !own.current.has(before[at]!.id)) moved.current = performance.now();
     // The bar may have the focus until it leaves.
     focused.current = next.id;
     if (document.activeElement === document.body) focusRow(next.id);
@@ -635,10 +639,13 @@ export function MailList(props: {
   useReturnToRow(true);
   const openId = useLocation({ select: ({ pathname }) => pathname.split("/").at(-1) ?? "" });
 
-  const [setting, setSetting] = useState(false);
+  /** The chosen rows that are being set. */
+  const [setting, setSetting] = useState<typeof picked>(null);
+  const busy = setting !== null && setting === picked;
   /** The focus is about to go with the bar: to a chosen row, but none that is out of view. */
   const leaveBar = () => {
-    if (focusedRow() === null)
+    const at = document.activeElement;
+    if (at === document.body || at?.closest("[data-selection]"))
       focused.current = firstRowInView(picked ?? undefined) ?? firstRowInView();
   };
   const stop = () => {
@@ -646,9 +653,10 @@ export function MailList(props: {
     stopSelecting();
   };
   const settle = async (to: "done" | "kept") => {
-    if (setting || chosen.length === 0) return;
+    if (busy || chosen.length === 0) return;
     leaveBar();
-    setSetting(true);
+    setSetting(picked);
+    for (const { id } of chosen) own.current.add(id);
     try {
       const again = await setSeveral(
         chosen.map((mail) => {
@@ -666,13 +674,13 @@ export function MailList(props: {
       );
       settleSelection(picked, again);
     } finally {
-      setSetting(false);
+      setSetting((now) => (now === picked ? null : now));
     }
   };
 
   /** Not while the chosen ones are being set: they are what is said of them after. */
   const choose = (id: string) => {
-    if (!setting) togglePick(id);
+    if (!busy) togglePick(id);
   };
   const here = () => rows.get(focusedRow() ?? "") ?? null;
   const step = (by: 1 | -1) => {
@@ -845,7 +853,7 @@ export function MailList(props: {
       {picked === null ? null : (
         <SelectionBar
           count={chosen.length}
-          busy={setting}
+          busy={busy}
           onSet={(to) => void settle(to)}
           onStop={stop}
         />

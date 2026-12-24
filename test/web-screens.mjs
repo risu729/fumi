@@ -4565,11 +4565,15 @@ async function chooseAndPress(size, colorScheme) {
   await subject(20);
   await page.waitForTimeout(900);
   await press("s");
+  await said("Kept");
+  // It has gone up to Kept: the arrows go on from where it was.
+  await press("j");
+  await subject(21);
   await reads(20, "kept");
   if (panes) await shot("mail-keys");
   await press("Escape");
-  await focusOn(20);
-  assert.equal(new URL(page.url()).pathname, panes ? "/m/mail_synthetic-20" : "/");
+  await focusOn(21);
+  assert.equal(new URL(page.url()).pathname, panes ? "/m/mail_synthetic-21" : "/");
   if (panes) {
     // Beside the open mail the keys are for the row now; X takes the open mail from there.
     await press("j");
@@ -4701,6 +4705,19 @@ async function chooseAndPress(size, colorScheme) {
   await page.frameLocator("iframe").locator("body").click();
   await press("Escape");
   await focusOn(1);
+  // In a list whose rows leave once it is read again, E after E still goes from row to row.
+  await page.goto(`${access.origin}/mail?q=is:new`);
+  await row(6).waitFor();
+  await page.waitForLoadState("networkidle");
+  await row(6).getByRole("link").focus();
+  await press("e");
+  await focusOn(7);
+  await press("e");
+  await focusOn(8);
+  await reads(6, "done");
+  await reads(7, "done");
+  await page.goto(`${access.origin}/mail`);
+  await row(2).waitFor();
   // Mail from before the start time has no state: only the others are set.
   await row(2).scrollIntoViewIfNeeded();
   await row(2).getByRole("link").focus();
