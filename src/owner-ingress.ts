@@ -29,7 +29,8 @@ export const INGRESS_OWNER_LIMITS = {
   windowMs: 20_000,
   /** Catalog commits that lose a revision race are tried again this many times. */
   catalogTries: 3,
-  /** The MIME Workflow is requested at the latest this long after preparation starts. */
+  /** The MIME Workflow is requested at the latest this long after the catalog commit
+   * starts, and the message is decoded for its owner within the same time. */
   prepareMs: 5_000,
 } as const;
 

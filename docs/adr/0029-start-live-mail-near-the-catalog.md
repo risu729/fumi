@@ -60,7 +60,8 @@ Eight live mails with a code or sign-in link that were pushed from 2026-12-22 to
 Conditions that keep the two from disturbing each other:
 
 1. An attempt that already has a complete extraction of the catalogued original
-   returns it and leaves the row as it is. Written again, its `updated_at` would
+   returns it and leaves the row as it is, also when two runs of the attempt
+   overlap. Written again, its `updated_at` would
    change and routing would take the mail for one to route again.
 2. The object marks the job `running`, which the extraction requires, and
    nothing else: a job with a dispatch time gets no Workflow, and a completed
@@ -75,9 +76,11 @@ Conditions that keep the two from disturbing each other:
 5. The object requests the Workflow once its catalog commit has ended or was
    given up after 5 seconds. The Workflow's own commit is tried again at once
    when another came between, not after a step's 10 seconds.
-6. The RPC answers when the object has taken the mail, and the work goes on in
-   the object's lifetime. When the answer is an error or takes over 3 seconds,
-   the handler requests only the Workflow: the object may be running after all.
+6. The RPC answers when the object has written the job row, and the work goes on
+   in the object's lifetime. Before that row, only the R2 sweep would find the
+   mail of an object that stops. When the answer is an error or takes over 3
+   seconds, the handler requests only the Workflow: the object may be running
+   after all.
 7. Errors are logged as fixed states, never with their text.
 
 ## Consequences
@@ -88,14 +91,22 @@ Conditions that keep the two from disturbing each other:
   preview and the mail page are ready earlier by the same amount.
 - An owner is offered from the object, beside the extraction. Every mail the
   object takes is catalogued there, not only one that an owner rule matches.
-- When the object stops midway, the Workflow does the work at today's speed. The
-  exception is a push that was claimed but not sent, which is lost, as it
-  already was in the Workflow.
+- When the object stops after it requested the Workflow, the Workflow does the
+  work at today's speed. When it stops in the second or two before that, for
+  example because a deploy or a runtime update resets it, the scheduled repair
+  requests the Workflow, usually within five minutes. A push that was claimed
+  but not sent is lost, as it already was in the Workflow.
+- A Workflow that fails before its extraction can leave a mail that is already
+  extracted and pushed. The mail is then readable, and routed or notified as a
+  failed one as before.
 - When the object cannot be reached, the owner is offered only after the
   extraction, as before ADR 0012. A Cloudflare outage of Durable Objects
   therefore slows owners down, but loses no mail.
 - The location is a hint that counts when an object is first made. One made
   elsewhere stays there, and would need a new name.
+- Cloudflare does not roll a Worker back past the version that created a Durable
+  Object class. To turn the head start off, deploy a change that hands no mail
+  over in `email()` (pass `null` to `afterStore`) and keeps the class.
 - Large mail stays on the slower path. Mail that carries a code is a few KiB.
 
 ## Alternatives

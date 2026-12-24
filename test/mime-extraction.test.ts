@@ -110,6 +110,24 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("bounded MIME extraction in workerd", () => {
+  it("keeps the first of two overlapping extractions of one attempt", async () => {
+    const input = await source();
+    const head = env.MAIL_ARCHIVE.head.bind(env.MAIL_ARCHIVE);
+    let first: Awaited<ReturnType<typeof row>> = null;
+    // The other run (the head start or the Workflow, ADR 0029) finishes while this one
+    // checks the original for the last time.
+    vi.spyOn(env.MAIL_ARCHIVE, "head").mockImplementationOnce(async (key) => {
+      expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+      first = await row(input.key);
+      // A later write would have a later time.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return head(key);
+    });
+    expect(await process(input)).toEqual({ status: "complete", attachmentCount: 0 });
+    expect(first).not.toBeNull();
+    expect(await row(input.key)).toEqual(first);
+  });
+
   it("stores Japanese bodies, binary and inline attachments, bounded headers and provenance", async () => {
     const input = await source(
       [

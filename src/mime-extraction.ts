@@ -627,11 +627,11 @@ async function extract(
       AND lease_until <= ?
       AND extraction_updated_at = (SELECT updated_at FROM mail_extractions
         WHERE raw_key = ? AND extractor_version = 'mime-v1' AND status = 'complete'
-          AND raw_sha256 = ?)
+          AND raw_sha256 = ? AND instance_id != ?)
       AND EXISTS (SELECT 1 FROM processing_jobs WHERE raw_key = ?
         AND pipeline_version = 'mime-v1' AND instance_id = ? AND state = 'running'
         AND keep_routing = 1)`)
-    .bind(now, rawKey, digest, now, rawKey, digest, rawKey, instanceId);
+    .bind(now, rawKey, digest, now, rawKey, digest, instanceId, rawKey, instanceId);
   const write = db
     .prepare(`INSERT INTO mail_extractions (
       raw_key, extractor_version, raw_sha256, raw_size, instance_id, status,
@@ -647,7 +647,11 @@ async function extract(
       attachment_count = excluded.attachment_count, body_json_key = excluded.body_json_key,
       body_text_key = excluded.body_text_key, body_html_key = excluded.body_html_key,
       manifest_key = excluded.manifest_key, updated_at = excluded.updated_at
-    WHERE mail_extractions.raw_sha256 IS NULL OR mail_extractions.raw_sha256 = excluded.raw_sha256`)
+    WHERE mail_extractions.raw_sha256 IS NULL OR (
+      mail_extractions.raw_sha256 = excluded.raw_sha256
+      -- Another run of this attempt finished first: its extraction stands (attemptState).
+      AND NOT (mail_extractions.status = 'complete'
+        AND mail_extractions.instance_id = excluded.instance_id))`)
     .bind(
       rawKey,
       digest,
@@ -668,6 +672,13 @@ async function extract(
   if (!result?.meta.changes) {
     if (!(await active(db, rawKey, instanceId)))
       return { status: "blocked", attachmentCount: 0, code: "attempt_inactive" };
+    const first = await db
+      .prepare(`SELECT attachment_count FROM mail_extractions WHERE raw_key = ?
+        AND extractor_version = 'mime-v1' AND status = 'complete' AND instance_id = ?
+        AND raw_sha256 = ?`)
+      .bind(rawKey, instanceId, digest)
+      .first<number>("attachment_count");
+    if (first !== null) return { status: "complete", attachmentCount: first };
     throw new ExtractionBlocked("source_changed");
   }
   return { status: "complete", attachmentCount: attachments.length };

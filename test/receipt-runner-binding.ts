@@ -1,3 +1,4 @@
+import { startProcessingAtReceipt } from "../src/processing-jobs.ts";
 import { runReceipt, type StoredMail } from "../src/receipt-runner.ts";
 
 /**
@@ -11,7 +12,17 @@ export function withReceiptRunner(bindings: Env, ctx: ExecutionContext): Env {
     ...bindings,
     RECEIPT_RUNNER: {
       getByName: () => ({
-        accept: async (mail: StoredMail) => ctx.waitUntil(runReceipt(whole, mail)),
+        accept: async (mail: StoredMail) => {
+          const started = startProcessingAtReceipt(whole.MAIL_CATALOG, mail.rawKey);
+          ctx.waitUntil(
+            runReceipt(
+              whole,
+              mail,
+              started.catch(() => null),
+            ),
+          );
+          await started;
+        },
       }),
     } as unknown as Env["RECEIPT_RUNNER"],
   };

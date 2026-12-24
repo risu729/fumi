@@ -93,14 +93,16 @@ email() - store - RPC - ReceiptRunner - mark the job running - extract - preview
   writes lifecycle events, routes, asks the classifier and notifies.
 - **The job row.** The object inserts it as `running` with an empty
   `dispatched_at` (`startProcessingAtReceipt`), and requests the Workflow once
-  its catalog commit has ended or was given up after 5 seconds. A job left
-  `running` without a dispatch is dispatched by the scheduled repair and expires
-  after 24 hours, like a pending one.
+  its catalog commit has ended or was given up after 5 seconds. The handler's
+  RPC is answered once this row is written; when it cannot be, the handler
+  requests the Workflow itself. A job left `running` without a dispatch, as when
+  the object is reset in between, is dispatched by the scheduled repair and
+  expires after 24 hours, like a pending one.
 - **The push** is sent only when the preview and the sign-in link were both
   read without an error, and after the exclusive owner's offer has ended. An
   owner that has not answered leaves it to the Workflow's push rounds.
-- **Failures** cost only the head start. The object stores nothing and retries
-  only the catalog commit.
+- **Failures** of a step cost only the head start. The object stores nothing and
+  retries only the catalog commit.
 - **Logs.** One `receipt_runner` line for each mail: `status` is the push's
   result (`pushed`, `none`, `owner_handled`, `owner_pending`, ...),
   `not_extracted`, `not_catalogued`, `not_started` (another pass has the job) or
@@ -256,8 +258,8 @@ wherever Workflows places it; the log says
 `{"event":"processing_create","status":"retry_without_hint"}` with the error's
 kind only. A retry of an instance the first call did create answers 10405, which
 counts as acknowledged, so the retry never makes a second instance. When both
-calls fail, the job stays pending with `dispatch_unavailable` for the repair
-loop, as before.
+calls fail, the job stays pending (or `running` after a head start) with
+`dispatch_unavailable` for the repair loop, as before.
 
 The platform queues instances above available capacity on a best-effort basis.
 Account and Workflow capacity both apply; 25 reserves no slots and cannot raise

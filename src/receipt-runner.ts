@@ -31,11 +31,28 @@ export interface StoredMail {
   bytes: Uint8Array;
 }
 
-/** Stores nothing: an object that stops loses only the head start. */
+/** Stores nothing itself: the job row it writes first is what outlives it. */
 export class ReceiptRunner extends DurableObject<Env> {
-  /** Answers at once; the work goes on in the object's own lifetime. */
-  accept(mail: StoredMail): void {
-    this.ctx.waitUntil(runReceipt(this.env, mail));
+  /**
+   * Answers once the mail has its job row, and goes on in the object's own lifetime: the
+   * scheduled repair requests the Workflow of a job whose object stopped. Without the row
+   * only the R2 sweep would find the mail, so it rejects then and the email handler
+   * requests the Workflow itself.
+   */
+  async accept(mail: StoredMail): Promise<void> {
+    const started = startProcessingAtReceipt(this.env.MAIL_CATALOG, mail.rawKey);
+    this.ctx.waitUntil(
+      runReceipt(
+        this.env,
+        mail,
+        started.catch(() => null),
+      ),
+    );
+    try {
+      await started;
+    } catch {
+      throw new Error("Receipt not recorded");
+    }
   }
 }
 
@@ -69,10 +86,16 @@ type HeadStart =
   | "deferred";
 
 /**
- * Everything the object does for one mail. It never rejects, and logs fixed states and
- * milliseconds since receipt only: an error can carry mail content or SQL parameters.
+ * Everything the object does for one mail. `started` is the attempt it may run, or null
+ * when another pass has the job or it could not be recorded: then the mail is left to the
+ * Workflow. It never rejects, and logs fixed states and milliseconds since receipt only:
+ * an error can carry mail content or SQL parameters.
  */
-export async function runReceipt(env: Env, mail: StoredMail): Promise<void> {
+export async function runReceipt(
+  env: Env,
+  mail: StoredMail,
+  started: Promise<string | null>,
+): Promise<void> {
   const { rawKey, ingestId } = mail;
   const received = Date.parse(mail.receivedAt);
   const times: Record<string, number> = {};
@@ -86,7 +109,6 @@ export async function runReceipt(env: Env, mail: StoredMail): Promise<void> {
     notices.push(notifyMailLive(env));
   };
 
-  const started = startProcessingAtReceipt(env.MAIL_CATALOG, rawKey).catch(() => null);
   const catalogued = catalogue(env, rawKey).then((done) => {
     if (done) {
       mark("cataloguedMs");
@@ -102,6 +124,8 @@ export async function runReceipt(env: Env, mail: StoredMail): Promise<void> {
       console.error(JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }));
     });
   const offered = (async () => {
+    // An offer of a mail that another pass routes could reopen its outcome.
+    if ((await started) === null) return;
     // The owner's answer is the outcome the list shows.
     if (await offerOwner(env, mail, catalogued)) shown();
   })();
@@ -140,7 +164,8 @@ export async function runReceipt(env: Env, mail: StoredMail): Promise<void> {
   else console.log(line);
 }
 
-/** Whether the mail is in the catalog, within the bound. No commit starts after it. */
+/** Whether the mail is in the catalog, within the bound. No try starts after it; one under
+ * way may still commit, which the Workflow's own tries allow for. */
 async function catalogue(env: Env, rawKey: string): Promise<boolean> {
   const { prepareMs, catalogTries } = INGRESS_OWNER_LIMITS;
   try {

@@ -3,13 +3,24 @@ import {
   applyD1Migrations,
   createExecutionContext,
   introspectWorkflowInstance,
+  runInDurableObject,
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import type { PluginOfferRequest, RoutingOfferService } from "../src/plugin-offer.ts";
-import { processingInstanceId, readProcessingJob } from "../src/processing-jobs.ts";
-import { runReceipt, type ReceiptRunner, type StoredMail } from "../src/receipt-runner.ts";
+import {
+  processingInstanceId,
+  readProcessingJob,
+  startProcessingAtReceipt,
+} from "../src/processing-jobs.ts";
+import {
+  handOffReceipt,
+  RECEIPT_RUNNER,
+  runReceipt,
+  type ReceiptRunner,
+  type StoredMail,
+} from "../src/receipt-runner.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 // The head start of a new live mail (ADR 0029). Synthetic mail, owner and subscription only.
@@ -117,6 +128,10 @@ function owner(answer: () => Promise<"handled" | "not_applicable">) {
   };
 }
 
+/** What the object does for a mail, with the test's bindings. */
+const headStart = (whole: Env, mail: StoredMail) =>
+  runReceipt(whole, mail, startProcessingAtReceipt(whole.MAIL_CATALOG, mail.rawKey));
+
 const job = (rawKey: string) =>
   readProcessingJob(env.MAIL_CATALOG.withSession("first-primary"), rawKey);
 const row = (table: string, rawKey: string) =>
@@ -195,7 +210,7 @@ describe("head start at receipt (ADR 0029)", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const mail = await stored();
     const { whole, createBatch } = bindings();
-    await runReceipt(whole, mail);
+    await headStart(whole, mail);
     expect(await row("mail_previews", mail.rawKey)).toMatchObject({ code_value: "482913" });
     expect(fetched).toHaveBeenCalledOnce();
     expect(await row("mail_pushes", mail.rawKey)).toMatchObject({ reason: "code", accepted: 1 });
@@ -216,7 +231,7 @@ describe("head start at receipt (ADR 0029)", () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const mail = await stored();
     // Created once the head start is over, so nothing of it is left to race.
-    await runReceipt(bindings().whole, mail);
+    await headStart(bindings().whole, mail);
     const before = await row("mail_extractions", mail.rawKey);
     await using instance = await introspectWorkflowInstance(
       env.MAIL_PROCESSING,
@@ -248,7 +263,7 @@ describe("head start at receipt (ADR 0029)", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const handled = owner(async () => "handled");
     const first = await stored(OWNER_SUBJECT);
-    await runReceipt(bindings(handled).whole, first);
+    await headStart(bindings(handled).whole, first);
     expect(handled.offers).toHaveLength(1);
     expect(line(log)).toMatchObject({ status: "owner_handled" });
     log.mockClear();
@@ -256,7 +271,7 @@ describe("head start at receipt (ADR 0029)", () => {
       throw new Error("private owner diagnostic");
     });
     const second = await stored(OWNER_SUBJECT);
-    await runReceipt(bindings(failing).whole, second);
+    await headStart(bindings(failing).whole, second);
     expect(failing.offers).toHaveLength(1);
     // Left to the Workflow's rounds, which wait for the owner.
     expect(line(log)).toMatchObject({ status: "owner_pending" });
@@ -271,7 +286,7 @@ describe("head start at receipt (ADR 0029)", () => {
       () => new Promise((resolve) => (answer = () => resolve("not_applicable"))),
     );
     const mail = await stored(OWNER_SUBJECT);
-    const running = runReceipt(bindings(declining).whole, mail);
+    const running = headStart(bindings(declining).whole, mail);
     await vi.waitFor(async () =>
       expect(await row("mail_previews", mail.rawKey)).toMatchObject({ code_value: "482913" }),
     );
@@ -295,7 +310,7 @@ describe("head start at receipt (ADR 0029)", () => {
       return options ? get(key, options) : get(key);
     }) as typeof env.MAIL_ARCHIVE.get);
     const { whole, createBatch } = bindings();
-    await runReceipt(whole, mail);
+    await headStart(whole, mail);
     expect(line(error)).toMatchObject({ status: "deferred" });
     expect(JSON.stringify(error.mock.calls)).not.toMatch(/private object/);
     expect(fetched).not.toHaveBeenCalled();
@@ -307,7 +322,7 @@ describe("head start at receipt (ADR 0029)", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const mail = await stored("", "\r\nNot a header line\r\n\r\nBody\r\n");
     const { whole, createBatch } = bindings();
-    await runReceipt(whole, mail);
+    await headStart(whole, mail);
     expect(line(log)).toMatchObject({ status: "not_extracted" });
     expect(await row("mail_extractions", mail.rawKey)).toBeNull();
     expect(await job(mail.rawKey)).toMatchObject({ state: "running" });
@@ -323,27 +338,70 @@ describe("head start at receipt (ADR 0029)", () => {
       catalogued = await row("archive_sources", mail.rawKey);
       return { created: instances, errors: [] };
     });
-    await runReceipt(whole, mail);
+    await headStart(whole, mail);
     expect(catalogued).toMatchObject({ raw_state: "present", notify_events: 1 });
   });
 
-  it("does nothing but request the Workflow when another pass has the job", async () => {
+  it("neither pushes nor offers a mail it could not catalogue, and requests the Workflow", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const mail = await stored();
-    const { whole } = bindings();
+    const answering = owner(async () => "handled");
+    const mail = await stored(OWNER_SUBJECT);
+    // Every try of the catalog commit fails; the extraction reads the original otherwise.
+    const head = vi.spyOn(env.MAIL_ARCHIVE, "head");
+    for (let tries = 0; tries < 3; tries++)
+      head.mockRejectedValueOnce(new Error("private object diagnostic"));
+    const { whole, createBatch } = bindings(answering);
+    await headStart(whole, mail);
+    expect(line(error)).toMatchObject({ status: "not_catalogued" });
+    expect(await row("archive_sources", mail.rawKey)).toBeNull();
+    expect(answering.offers).toHaveLength(0);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(createBatch).toHaveBeenCalledOnce();
+    expect(JSON.stringify(error.mock.calls)).not.toMatch(/private object/);
+  });
+
+  it("leaves a mail alone when another pass has ended its job", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answering = owner(async () => "handled");
+    const mail = await stored(OWNER_SUBJECT);
+    const { whole, createBatch } = bindings(answering);
     const now = Date.now();
     await env.MAIL_CATALOG.prepare(`INSERT INTO processing_jobs (raw_key,pipeline_version,
         instance_id,state,created_at,updated_at,next_check_at,completed_at)
         VALUES(?,'mime-v1',?,'complete',?,?,0,?)`)
       .bind(mail.rawKey, processingInstanceId(mail.rawKey), now, now, now)
       .run();
-    await runReceipt(whole, mail);
+    await headStart(whole, mail);
     expect(line(error)).toMatchObject({ status: "not_started" });
     expect(await row("mail_extractions", mail.rawKey)).toBeNull();
+    expect(answering.offers).toHaveLength(0);
+    expect(createBatch).not.toHaveBeenCalled();
     expect(await job(mail.rawKey)).toMatchObject({ state: "complete" });
   });
 
-  it("answers at once and works in the object's own lifetime", async () => {
+  it("rejects a mail whose job it cannot record, and still requests its Workflow", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const mail = await stored();
+    await using instance = await introspectWorkflowInstance(
+      env.MAIL_PROCESSING,
+      processingInstanceId(mail.rawKey),
+    );
+    const runners = env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>;
+    await runInDurableObject(runners.getByName("receipt-1"), async (runner) => {
+      const own = (runner as unknown as { env: Env }).env;
+      // The job row is the first thing written.
+      vi.spyOn(own.MAIL_CATALOG, "withSession").mockImplementationOnce(() => {
+        throw new Error("private database diagnostic");
+      });
+      await expect(runner.accept(mail)).rejects.toThrow("Receipt not recorded");
+    });
+    await instance.waitForStatus("complete");
+    expect(line(error)).toMatchObject({ status: "not_started" });
+    expect(JSON.stringify(error.mock.calls)).not.toMatch(/private database/);
+  });
+
+  it("answers once the job is recorded, before its work is done", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const mail = await stored();
@@ -353,6 +411,9 @@ describe("head start at receipt (ADR 0029)", () => {
     );
     const runners = env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>;
     await runners.getByName("receipt-0").accept(mail);
+    expect(await job(mail.rawKey)).not.toBeNull();
+    // No push could have been sent within the answer.
+    expect(await row("mail_pushes", mail.rawKey)).toBeNull();
     await vi.waitFor(async () =>
       expect(await row("mail_previews", mail.rawKey)).toMatchObject({ code_value: "482913" }),
     );
@@ -396,6 +457,24 @@ describe("hand-off from the email handler (ADR 0029)", () => {
     expect(given).toMatchObject({ rawSha256, bytes });
     expect(await env.MAIL_ARCHIVE.head(given.rawKey)).not.toBeNull();
     expect(createBatch).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting for an object that does not answer", async () => {
+    const mail = await stored();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const silent = handOffReceipt(
+        {
+          RECEIPT_RUNNER: { getByName: () => ({ accept: () => new Promise(() => {}) }) },
+        } as unknown as Env,
+        mail,
+      );
+      const outcome = expect(silent).rejects.toThrow("Receipt deadline");
+      await vi.advanceTimersByTimeAsync(RECEIPT_RUNNER.acceptMs);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("requests only the Workflow when the object is not known to have taken the mail", async () => {

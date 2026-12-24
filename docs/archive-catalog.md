@@ -159,8 +159,10 @@ database. Provisioning uses separately authorized credentials.
 
 Rollback restores the prior Worker version. CI synchronizes triggers on every
 deploy, so to keep the Cron schedule off, remove it from `triggers` in the same
-change. Keep R2 originals and additive D1 data. No destructive rollback
-migration is needed.
+change. Cloudflare refuses a rollback past the version that created a Durable
+Object class; deploy a revert that keeps the class instead
+([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md#consequences)). Keep R2
+originals and additive D1 data. No destructive rollback migration is needed.
 
 ## References
 
