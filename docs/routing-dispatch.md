@@ -29,8 +29,13 @@ outbox as `repairRoutingDispatch(env, runtime)`, the bounded Cron repair path.
 Between full passes at the
 [scan cadence](processing-workflows.md#scheduled-scan-cadence), which a new
 configuration revision also starts, Cron reads only the `waiting` and `held`
-jobs that are due. On a full pass one of its three slots stays with the oldest
-due retry, so a backlog of past sources cannot hold a live mail's retry: on
+jobs that are due, oldest first. A job whose notification has a retry due goes
+before them, on a full pass too: a source that stays undecided for good, such as
+one held as `body_exceeds_bound`, is due on every pass, and by age alone a
+notification's retry would wait for more passes the more such sources there are.
+Each such turn uses one of the notification's five attempts, so the others still
+get theirs. On a full pass one of its three slots stays with the first due
+retry, so a backlog of past sources cannot hold a live mail's retry: on
 2026-12-12 a backlog of about 1,000 past sources took every slot for 29 hours,
 and a mail held as `model_uncertain` on 12-11 was notified only after it. A
 guaranteed-no-effect owner answer (`retryable_error`, or `not_found` from a
@@ -919,8 +924,8 @@ MIME outcome, success or failure, and a failure is always notified.
   the failure (step `dispatch-routing-failure-v1`; a superseded or completed
   attempt does not). Every scheduled pass also selects failed sources without a
   current job through the `processing_jobs` state index, ahead of the full-pass
-  sources. Their due retries share the leftover slots with due extractions,
-  oldest first, so held failures cannot keep a full pass from finishing.
+  sources. Their due retries share the leftover slots with due extractions, in
+  the same order, so held failures cannot keep a full pass from finishing.
 - **Identity.** The operation ID is the source's ordinary `action` ID. The
   routing job and outbox row of a failure store minus the failed job's
   `updated_at` as `extraction_updated_at` and `mime-v1:failed` as
@@ -930,8 +935,9 @@ MIME outcome, success or failure, and a failure is always notified.
 - **A later success.** An accepted failure notification ends the source. One
   sent at least once and not yet accepted keeps retrying its frozen body and
   `webhook-id`, checked only against the same original bytes, before any owner
-  or rule runs. One never sent is rebuilt from the completed extraction and
-  routed as usual, as is the source of one that ended `dead` or `rejected`.
+  or rule runs, also when an ingress owner's answer never came; an owner found
+  handled still ends it. One never sent is rebuilt from the completed extraction
+  and routed as usual, as is the source of one that ended `dead` or `rejected`.
   While an operator retry runs, the source is not a failure, and a pending
   failure retry waits for the new outcome.
 - **Receiver.** The body has only the ID and classification. `read_email`
