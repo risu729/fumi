@@ -404,8 +404,8 @@ code, with the time and tokens taken; never the mail or the model's text. A
 reason of another decision is `model_invalid_answer`. The route decides nothing:
 it reads neither the live policy nor stored classifications, and writes no
 classification, job, mail state, notification or model budget. Only the
-sender-signal cache of rules (`routing_auth_domains`) can gain a row. Its calls
-are billed to the classifier's credential and are not counted in
+sender-signal cache of rules (`routing_auth_domains`) can gain or refresh a row.
+Its calls are billed to the classifier's credential and are not counted in
 `maxCallsPerDay`, so the operator bounds the run.
 
 ### Before any live trial
@@ -420,15 +420,17 @@ eligibility. Displaying the new reason through the sweep and after rollback
 still needs verification. The old
 [scheduled shadow pass](routing-shadow.md#the-shadow-removed) is gone.
 
-A separate decision is needed before any private evaluation. Use an
-owner-labeled chronological holdout, keep copies and threads together and
-report unfamiliar senders separately. Keep CEL, owner handling and critical
-notifications intact. Audit every proposed closure, including replies,
-security, payments, deadlines, bookings and misleading promotions. Require
-zero false closures, missed critical alerts, hidden actionable abstentions
-or duplicate effects in the evaluation. Report missed actions, unnecessary
-alerts, sweep work, abstention volume, actual latency and cost. Test failed
-and late second calls against a real remaining budget before any rollout.
+The owner's decision of 2026-12-24 covers only the
+[replay above](#trial-on-stored-live-mail). Any adoption still needs all of the
+following and a separate decision. Use an owner-labeled chronological holdout,
+keep copies and threads together and report unfamiliar senders separately. Keep
+CEL, owner handling and critical notifications intact. Audit every proposed
+closure, including replies, security, payments, deadlines, bookings and
+misleading promotions. Require zero false closures, missed critical alerts,
+hidden actionable abstentions or duplicate effects in the evaluation. Report
+missed actions, unnecessary alerts, sweep work, abstention volume, actual
+latency and cost. Test failed and late second calls against a real remaining
+budget before any rollout.
 
 Keep historical reasons, sender-note codes, policy hashes and confidence
 settings readable under the old contract. A new decision can share a name

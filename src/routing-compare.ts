@@ -4,7 +4,8 @@
  * `leave_for_sweep`, `close_no_action` or `insufficient_information` under instructions
  * given in the request, and returns the answers. It decides nothing: no classification,
  * job, mail state, notification or model budget is read or written, and the live policy
- * is not consulted. Behind Access and the `mail:routing` scope like the other
+ * is not consulted. The one write is the sender signals' cache (`routing_auth_domains`,
+ * src/routing-auth.ts), as for any reader of them. Behind Access and the `mail:routing` scope like the other
  * administrator routes.
  */
 import * as v from "valibot";
@@ -15,6 +16,7 @@ import { hasScope, type MailPrincipal } from "./principal.ts";
 import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from "./routing-auth.ts";
 import { liveClassifierSource } from "./routing-dispatch.ts";
 import {
+  activeSenderNotes,
   classifierBody,
   classifierMessage,
   FUMI_CHECKS_PROMPT,
@@ -119,13 +121,18 @@ async function compareMail(env: Env, send: ClaudeFetch, mailId: string, input: C
   if (!source) return { mail_id: mailId, error: "not_found" };
   const content = await classifierBody(env, source);
   if ("code" in content) return { mail_id: mailId, error: content.code };
+  const receivedAt = routingReceivedAt(source.receivedAt);
+  const inForce = activeSenderNotes(input.senderNotes, receivedAt);
   let signals: RoutingSignals | null = null;
   try {
     signals = await routingSignals(env, source.rawKey, source.rawSha256);
   } catch (cause) {
     if (!(cause instanceof AuthDomainUnavailableError)) throw cause;
+    // The classifier holds the mail too, since a note might apply to it.
+    if (inForce.some((note) => note.field === "authDomain"))
+      return { mail_id: mailId, error: "auth_domain_unavailable" };
   }
-  const notes = matchedSenderNotes(input.senderNotes, {
+  const notes = matchedSenderNotes(inForce, {
     ...source.metadata,
     authDomain: signals?.authDomain ?? null,
   });
@@ -135,12 +142,7 @@ async function compareMail(env: Env, send: ClaudeFetch, mailId: string, input: C
       : ""
   }`;
   // As if classified when it arrived, so "today" means the day it meant then.
-  const user = classifierMessage(
-    source,
-    signals,
-    content.body,
-    routingReceivedAt(source.receivedAt) ?? Date.now(),
-  );
+  const user = classifierMessage(source, signals, content.body, receivedAt ?? Date.now());
   const results = await Promise.all(
     input.models.map(async (model) => {
       const started = Date.now();

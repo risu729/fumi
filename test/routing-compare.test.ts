@@ -181,6 +181,36 @@ describe("outcome trial on stored live mail", () => {
     expect(sent[0]?.system).not.toContain("Other note.");
   });
 
+  it("reads notes as the classifier does: not expired, and none unread by domain", async () => {
+    await liveMail("compare-a");
+    const sent = claude(() => ({ decision: "leave_for_sweep", reason: "offer" }));
+    const note = { field: "from", value: "news@example.com", ignore: [] };
+    const after = new Date(Date.parse(RECEIVED) + 1).toISOString();
+    const response = await compare(
+      body({
+        senderNotes: [
+          { ...note, id: "expired", text: "Expired note.", expiresAt: RECEIVED },
+          { ...note, id: "in-force", text: "Note in force.", expiresAt: after },
+        ],
+      }),
+    );
+    expect(await response.json()).toMatchObject({ mails: [{ notes: ["in-force"] }] });
+    expect(sent[0]?.system).not.toContain("Expired note.");
+
+    // The original is not stored, so its authenticated domain cannot be read.
+    const unread = await compare(
+      body({
+        senderNotes: [
+          { ...note, id: "domain", field: "authDomain", value: "example.com", text: "A note." },
+        ],
+      }),
+    );
+    expect(await unread.json()).toEqual({
+      mails: [{ mail_id: "mail_compare-a", error: "auth_domain_unavailable" }],
+    });
+    expect(sent).toHaveLength(1);
+  });
+
   it("refuses a reason of another decision", async () => {
     await liveMail("compare-a");
     claude(() => ({ decision: "close_no_action", reason: "security" }));
