@@ -641,7 +641,7 @@ and verification codes arrive by Web Push.
         the rest behind More;
   - [x] the file viewer opened from the list;
   - [x] the screens shown while something loads;
-  - [ ] keyboard shortcuts and choosing several mails;
+  - [x] keyboard shortcuts and choosing several mails;
   - [ ] writing and sending (C below), taking a send back, a push when a sent
         mail could not be delivered, and the settings screen with the control of
         D below.

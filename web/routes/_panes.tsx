@@ -1,4 +1,10 @@
-import { Outlet, createFileRoute, useLocation, useMatches } from "@tanstack/react-router";
+import {
+  Outlet,
+  createFileRoute,
+  useLocation,
+  useMatches,
+  useNavigate,
+} from "@tanstack/react-router";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AllMail, type AllMailData } from "../all-mail.tsx";
 import { type ListSearch, sentPosition } from "../list-address.ts";
@@ -8,6 +14,8 @@ import { Notice } from "../notice.tsx";
 import { markReadingOrder } from "../reading-order.ts";
 import { type SentData, SentList } from "../sent-list.tsx";
 import { Shell } from "../shell.tsx";
+import { ShortcutList } from "../shortcut-list.tsx";
+import { useShortcutKeys, useShortcuts, wantSearch } from "../shortcuts.ts";
 import { useStateNews } from "../state-news.ts";
 import { ToDo } from "../todo.tsx";
 import { WaitingRows } from "../waiting.tsx";
@@ -124,6 +132,14 @@ function Panes() {
 
   // On a phone the list is not there to hear of what is done on the mail opened from it.
   useStateNews(markReadingOrder);
+  const navigate = useNavigate();
+  useShortcutKeys();
+  useShortcuts("app", {
+    "/": () => {
+      wantSearch();
+      void navigate({ to: "/mail" });
+    },
+  });
 
   return (
     <Shell place={address ? undefined : (last?.place ?? own)} reading={!address}>
@@ -161,9 +177,10 @@ function Panes() {
                 view, or its failure in view. */}
             <Outlet key={`${open?.id}:${open?.status}`} />
             {list ? (
-              <p className="hidden flex-1 items-center justify-center text-sm text-muted lg:flex">
-                Choose a mail to read it here.
-              </p>
+              <div className="hidden flex-1 flex-col items-center justify-center gap-7 text-sm text-muted lg:flex">
+                <p>Choose a mail to read it here.</p>
+                <ShortcutList />
+              </div>
             ) : null}
           </>
         ) : (

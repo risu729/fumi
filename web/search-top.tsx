@@ -3,7 +3,7 @@ import SearchIcon from "lucide-react/icons/search";
 import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
 import User from "lucide-react/icons/user";
 import X from "lucide-react/icons/x";
-import { type ComponentType, type ReactNode, useId, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   Conditions,
   ConditionsButton,
@@ -13,6 +13,7 @@ import {
 } from "./filters.tsx";
 import { type PersonField, useCorrespondents } from "./people.ts";
 import { listReads, readQuery, withTyped, writeQuery } from "./search-query.ts";
+import { takeSearch, useShortcuts } from "./shortcuts.ts";
 import { suggestionsFor } from "./suggestions.ts";
 import { listScroll } from "./wide.ts";
 
@@ -64,6 +65,11 @@ export function SearchTop(props: {
       pinned: listScroll() > 0,
       lines,
     }));
+  // Asked first, whatever has the focus: beside an open mail the box is there too.
+  useShortcuts("row", { "/": () => input.current?.focus() });
+  useEffect(() => {
+    if (takeSearch()) input.current?.focus();
+  }, []);
   const [typed, setTyped] = useState(rest);
   /** The box takes a person for this field, not words: what it said and what that asks for
    * are kept meanwhile. */

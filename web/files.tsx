@@ -10,6 +10,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import type { MailPage } from "../src/web-context.ts";
 import { getMailFiles } from "./mail.ts";
 import { PDF_PAGES, PdfPage, usePdf } from "./pdf-view.tsx";
+import { useShortcuts } from "./shortcuts.ts";
 import { size, sizeSoFar } from "./size.ts";
 
 type MailFile = MailPage["attachments"][number];
@@ -29,6 +30,7 @@ const COUNTED_BYTES = 5_000_000;
  */
 export function FileStrip({ files }: { files: MailFile[] }) {
   const [shown, setShown] = useState<number | null>(null);
+  useShortcuts("mail", { f: () => setShown(0) });
   return (
     <section aria-label="Attachments" className="mt-2.5">
       <ul className="-mx-4 flex gap-2 overflow-x-auto overscroll-x-contain px-4 lg:-mx-5 lg:px-5">

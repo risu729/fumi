@@ -31,6 +31,7 @@ import { NO_FILTERS, writeQuery } from "../search-query.ts";
 import { foldHtml, quotedHtml } from "../frame-quote.ts";
 import { QuoteButton, ReplyText } from "../reply-text.tsx";
 import { Sheet } from "../sheet.tsx";
+import { onShortcut } from "../shortcuts.ts";
 import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
 import { MailFailed, MailWaiting, NotLoaded, PENDING, WaitingText } from "../waiting.tsx";
@@ -488,6 +489,9 @@ function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void
     const prepare = (document: Document) => {
       drawn = document;
       drawnDark = scheme.matches;
+      // A tap on its text takes the focus into the frame, and the page's keys with it. It
+      // runs no script of its own to hear them.
+      document.addEventListener("keydown", onShortcut);
       try {
         if (drawnDark) darkenMail(document);
       } catch (error) {

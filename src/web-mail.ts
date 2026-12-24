@@ -31,6 +31,7 @@ import type { Reservation } from "./reservation.ts";
 import { newestFirst } from "./list-order.ts";
 import { listSmsRows, readSms } from "./sms-read.ts";
 import {
+  MAIL_STATE_LIMITS,
   type MailState,
   safeStateOfMail,
   readsNew,
@@ -44,6 +45,7 @@ import { notifyMailLiveLater, type MailLiveEnvironment } from "./mail-live.ts";
 import { extractVerificationCode } from "./verification-code.ts";
 import { codeExpiresAt, codeView, type CodeView } from "./code-expiry.ts";
 import type {
+  MailStateAsk,
   SetMailStateResult,
   WebMailState,
   ConversationResult,
@@ -461,17 +463,41 @@ async function safeStateStart(env: MailReadEnvironment) {
   }
 }
 
-/** Done, Keep or Back to To do from a page (docs/mail-state.md#the-web-client). */
-async function setState(
+/** How many of the items asked for at once are set side by side. */
+const STATES_AT_ONCE = 10;
+
+/**
+ * Done, Keep or Back to To do from the web client, on one item or on several
+ * (docs/mail-state.md#the-web-client). Each is set on its own, so that one that fails says
+ * nothing of the rest.
+ */
+async function setStates(
   env: MailReadEnvironment & MailLiveEnvironment,
   principal: MailPrincipal,
-  id: string,
-  state: "new" | "kept" | "done",
-  expected: "new" | "kept" | "done",
-  note: string | null,
+  asks: MailStateAsk[],
+): Promise<SetMailStateResult[]> {
+  const all = (status: "not_allowed" | "invalid") => asks.map(() => ({ status }));
+  if (!canSetState(principal)) return all("not_allowed");
+  if (asks.length > MAIL_STATE_LIMITS.ids) return all("invalid");
+  const answers: SetMailStateResult[] = [];
+  for (let from = 0; from < asks.length; from += STATES_AT_ONCE)
+    answers.push(
+      // oxlint-disable-next-line no-await-in-loop -- A few at a time.
+      ...(await Promise.all(
+        asks.slice(from, from + STATES_AT_ONCE).map((ask) => setOneState(env, principal, ask)),
+      )),
+    );
+  // A write whose answer was lost may have been made.
+  if (answers.some(({ status }) => status === "changed" || status === "unavailable"))
+    notifyMailLiveLater(env);
+  return answers;
+}
+
+async function setOneState(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  { id, state, expected, note }: MailStateAsk,
 ): Promise<SetMailStateResult> {
-  if (!hasScope(principal, "mail:read") || !hasScope(principal, "mail:state"))
-    return { status: "not_allowed" };
   const input = v.safeParse(setMailStateSchema, {
     ids: [id],
     state,
@@ -481,21 +507,29 @@ async function setState(
     ...(note === null ? {} : { note }),
   });
   if (!input.success) return { status: "invalid" };
-  let result: SetResult;
   try {
-    [result] = (await setMailStates(env, principal, input.output, { actor: "web" })).results as [
-      SetResult,
-    ];
+    const { results } = await setMailStates(env, principal, input.output, { actor: "web" });
+    return answerOf(results[0]!);
   } catch (error) {
     if (error instanceof MailReadError)
-      return error.code === "forbidden" ? { status: "not_allowed" } : { status: "invalid" };
-    throw error;
+      return { status: error.code === "forbidden" ? "not_allowed" : "invalid" };
+    // A thrown error would reach the browser with its message, which can quote the
+    // catalog's rows or SQL. The screen gets a state instead, and the log the name.
+    console.error(
+      JSON.stringify({
+        event: "web_mail_set_state_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return { status: "unavailable" };
   }
+}
+
+function answerOf(result: SetResult): SetMailStateResult {
   if (result.error === "state_mismatch") return { status: "mismatch" };
   if (result.error === "forbidden") return { status: "not_allowed" };
   if (result.error === "before_start") return { status: "invalid" };
   if (result.error !== undefined) return { status: "not_found" };
-  if (result.changed) notifyMailLiveLater(env);
   return { status: "changed", state: result.state };
 }
 
@@ -1239,19 +1273,10 @@ export function webMail(
       }
     },
     async setState(id, state, expected, note) {
-      try {
-        return await setState(env, principal, id, state, expected, note);
-      } catch (error) {
-        // As above.
-        console.error(
-          JSON.stringify({
-            event: "web_mail_set_state_failed",
-            error: error instanceof Error ? error.name : "unknown",
-          }),
-        );
-        return { status: "unavailable" };
-      }
+      const [answer] = await setStates(env, principal, [{ id, state, expected, note }]);
+      return answer!;
     },
+    setStates: (asks) => setStates(env, principal, asks),
     async search(query, page) {
       try {
         return await search(env, principal, query, page, timeZone, now);

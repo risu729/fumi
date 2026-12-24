@@ -6,6 +6,7 @@ import { Glyph } from "./mail-parts.tsx";
 import type { getSentList } from "./mail.ts";
 import { setOpenings } from "./opening.ts";
 import { setReadingOrder } from "./reading-order.ts";
+import { useReturnToRow } from "./row-focus.ts";
 import { Delivery } from "./sent-parts.tsx";
 import { Bar } from "./shell.tsx";
 import { receivedTime } from "./time.ts";
@@ -20,6 +21,7 @@ export type SentData = Awaited<ReturnType<typeof getSentList>>;
 export function SentList({ loaded, later }: { loaded: SentData | null; later: boolean }) {
   // The arrows of an opened mail follow no list that is not beside it.
   useEffect(() => setReadingOrder([]), []);
+  useReturnToRow(loaded?.status === "ready");
   useEffect(() => {
     if (loaded?.status !== "ready") return;
     setOpenings(

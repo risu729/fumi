@@ -5,6 +5,7 @@ import Mails from "lucide-react/icons/mails";
 import Send from "lucide-react/icons/send";
 import Settings from "lucide-react/icons/settings";
 import type { ReactNode } from "react";
+import { useSelection } from "./selection.ts";
 
 /**
  * The places of the app (ADR 0030). Settings is opened rarely, so on a phone it is an icon
@@ -23,8 +24,14 @@ export const ICON_BUTTON =
 
 /** A list's own width on a phone or beside a mail, at least as tall as the screen over the places. */
 export function Column({ children }: { children: ReactNode }) {
+  // The bar for the chosen rows stands over the foot of the list, so its end scrolls clear of it.
+  const { picked } = useSelection();
   return (
-    <div className="mx-auto min-h-[calc(100dvh-60px)] max-w-3xl pb-4 md:min-h-dvh">{children}</div>
+    <div
+      className={`mx-auto min-h-[calc(100dvh-60px)] max-w-3xl md:min-h-dvh ${picked ? "pb-9 md:pb-22" : "pb-4"}`}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -62,11 +69,13 @@ export function Shell({
   reading?: boolean;
   children: ReactNode;
 }) {
+  // On a phone the bar for the chosen rows stands in its place.
+  const { picked } = useSelection();
   return (
     <div className="md:flex">
       <nav
         aria-label="Places"
-        className={`fixed inset-x-0 bottom-0 z-10 h-[60px] border-t border-line bg-surface px-2 md:sticky md:top-0 md:h-dvh md:w-52 md:shrink-0 md:flex-col md:gap-0.5 md:border-t-0 md:border-r md:px-3 md:py-3 print:hidden ${reading ? "hidden" : "flex"} md:flex`}
+        className={`fixed inset-x-0 bottom-0 z-10 h-[60px] border-t border-line bg-surface px-2 md:sticky md:top-0 md:h-dvh md:w-52 md:shrink-0 md:flex-col md:gap-0.5 md:border-t-0 md:border-r md:px-3 md:py-3 print:hidden ${reading || picked ? "hidden" : "flex"} md:flex`}
       >
         <p className="hidden h-11 shrink-0 items-center gap-3 px-3 text-lg font-semibold md:mb-1 md:flex">
           <img src="/icon.svg" alt="" width={24} height={24} />

@@ -242,6 +242,78 @@ describe("web mail state", () => {
     });
   });
 
+  it("sets several at once, each with its own answer", async () => {
+    await fourMails();
+    await insertMail(env.MAIL_CATALOG, "web-state-import", { sourceKind: "gmail" });
+    await setStart("2026-12-19T00:00:00.000Z");
+    const ask = (
+      name: string,
+      state: "new" | "kept" | "done",
+      expected: typeof state,
+      note = "",
+    ) => ({
+      id: `mail_web-state-${name}`,
+      state,
+      expected,
+      note: note || null,
+    });
+    const done = [
+      ask("new", "done", "new"),
+      ask("kept", "done", "kept"),
+      // Its row still showed it as new.
+      ask("done", "done", "new"),
+      ask("import", "done", "new"),
+    ];
+    expect(await mail(reader).setStates(done)).toEqual(done.map(() => ({ status: "not_allowed" })));
+    expect(await mail().setStates(done)).toEqual([
+      { status: "changed", state: "done" },
+      { status: "changed", state: "done" },
+      { status: "mismatch" },
+      { status: "not_found" },
+    ]);
+    // Undo gives each the state and the note it had.
+    expect(
+      await mail().setStates([
+        ask("new", "new", "done"),
+        ask("kept", "kept", "done", "a reply is owed"),
+      ]),
+    ).toEqual([
+      { status: "changed", state: "new" },
+      { status: "changed", state: "kept" },
+    ]);
+    expect(page(await mail().read("mail_web-state-new"))).toMatchObject({ value: "new" });
+    expect(page(await mail().read("mail_web-state-kept"))).toMatchObject({
+      value: "kept",
+      actor: "web",
+      note: "a reply is owed",
+    });
+    expect(await mail().setStates([])).toEqual([]);
+    // One that cannot be written says nothing of the others.
+    await env.MAIL_CATALOG.exec(
+      "CREATE TRIGGER synthetic_refusal BEFORE INSERT ON mail_states WHEN NEW.raw_key LIKE '%web-state-old%' BEGIN SELECT RAISE(ABORT,'synthetic'); END",
+    );
+    try {
+      expect(
+        await mail().setStates([
+          ask("new", "done", "new"),
+          ask("old", "done", "new"),
+          ask("kept", "done", "kept"),
+        ]),
+      ).toEqual([
+        { status: "changed", state: "done" },
+        { status: "unavailable" },
+        { status: "changed", state: "done" },
+      ]);
+    } finally {
+      await env.MAIL_CATALOG.exec("DROP TRIGGER synthetic_refusal");
+    }
+    // More than set_mail_state takes: none of them.
+    const many = Array.from({ length: 51 }, (_, index) => ask(`many-${index}`, "done", "new"));
+    expect(new Set((await mail().setStates(many)).map(({ status }) => status))).toEqual(
+      new Set(["invalid"]),
+    );
+  });
+
   it("reads is: and rfc822msgid: as operators of the search", () => {
     expect(splitSearch("invoice is:todo rfc822msgid:<a@b.invalid>")).toEqual({
       words: "invoice",
