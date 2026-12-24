@@ -412,7 +412,7 @@ function FileViewer(props: {
 /** A file that is still read: how much of it has come, when that is known. */
 function Waiting({ file, read }: { file: MailFile; read: number | null }) {
   return (
-    <div className="mx-auto flex min-h-[60%] w-full max-w-[640px] flex-col items-center justify-center gap-3 bg-[#1c1f22] text-sm text-white/85">
+    <div className="relative mx-auto flex min-h-[60%] w-full max-w-[640px] flex-col items-center justify-center gap-3 bg-[#1c1f22] text-sm text-white/85">
       {/* Said once: the count changes many times a second. */}
       <output className="sr-only">Loading</output>
       <span aria-hidden="true" className="tabular-nums">

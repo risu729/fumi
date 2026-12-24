@@ -1106,7 +1106,7 @@ async function visit(size, colorScheme) {
   const waiting = new Promise((resolve) => {
     release = resolve;
   });
-  await page.route("**/pdf/0", async (route) => {
+  await page.route(/\/(pdf\/0|inline\/3)$/, async (route) => {
     await waiting;
     await route.continue();
   });
@@ -1116,6 +1116,12 @@ async function visit(size, colorScheme) {
   // How much of the file has come, while it is read.
   await over.getByText("Loading 0 of 48 kB").waitFor();
   await shot("list-files-loading");
+  // A picture still read beside the shown file leaves the viewer as wide as the window.
+  await page.keyboard.press("ArrowRight");
+  await over.getByText("2 of 3").waitFor();
+  await over.locator("img").waitFor({ state: "attached" });
+  assert.equal(await over.evaluate((it) => it.scrollWidth - it.clientWidth), 0, name);
+  await page.keyboard.press("ArrowLeft");
   release();
   await over.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/mail", name);
