@@ -291,8 +291,11 @@ function Mail({
           under
           source={{ kind: KIND[under], id: mail.id }}
           onLeave={() => {
-            // What had the focus goes with it: the keyboard goes on in the mail.
-            openPane()?.focus({ preventScroll: true });
+            // What had the focus goes with it: the keyboard goes on in the mail. Not what the
+            // owner types elsewhere meanwhile.
+            const at = document.activeElement;
+            if (!at || at === document.body || at.closest("[data-writing]"))
+              openPane()?.focus({ preventScroll: true });
             void navigate({
               to: "/m/$id",
               params: { id: mail.id },

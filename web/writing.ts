@@ -12,8 +12,8 @@ export const openWriting = createServerFn({ method: "GET" })
 
 /** Keeps what is written as a draft. */
 export const saveDraft = createServerFn({ method: "POST" })
-  .validator((input: { draft: DraftRevision; written: Written }) => input)
-  .handler(({ data }) => requestContext().write.save(data.draft, data.written));
+  .validator((input: { draft: DraftRevision; written: Written; lost: Written[] }) => input)
+  .handler(({ data }) => requestContext().write.save(data.draft, data.written, data.lost));
 
 export const discardDraft = createServerFn({ method: "POST" })
   .validator((input: { id: string }) => input)

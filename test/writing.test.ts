@@ -109,6 +109,21 @@ describe("keeping a draft", () => {
     expect(asked[1]!.draft).toEqual(asked[0]!.draft);
   });
 
+  it("vouches for nothing while a save goes on that another flush began", async () => {
+    const { keeper, asked, answer } = kept({ id: "draft_a", revision: 3 });
+    keeper.change(written("a"));
+    // A save runs, the app goes to the background, and Send is pressed.
+    void keeper.flush();
+    const hidden = keeper.flush();
+    const send = keeper.flush();
+    await answer({ status: "unavailable" });
+    // One of the two has begun the next save, which the other waits for too.
+    expect(asked).toHaveLength(2);
+    await answer(saved(4));
+    const draft = { id: "draft_a", revision: 4 };
+    expect([await hidden, await send]).toEqual([draft, draft]);
+  });
+
   it("tries again what did not reach fumi, but not a draft that was changed elsewhere", async () => {
     const { keeper, asked, answer } = kept({ id: "draft_a", revision: 1 });
     keeper.change(written("a"));

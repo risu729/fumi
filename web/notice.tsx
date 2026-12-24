@@ -18,26 +18,38 @@ export interface Said {
   ms?: number;
 }
 
-/** A send that can still be taken back keeps its place whatever is done meanwhile. */
-type Slot = "send" | "deed";
-const SLOTS = ["send", "deed"] as const;
+/** The line of what was done last. A send has one of its own, by its operation: it can be taken
+ * back whatever is done meanwhile, another send too. */
+const DEED = "deed";
+type Line = Said & { slot: string };
 
 // Only what the owner does sets them, in the browser alone: the Worker's copy stays empty.
-let lines: Readonly<Record<Slot, Said | null>> = { send: null, deed: null };
-const NONE = lines;
+let lines: readonly Line[] = [];
+const NONE: readonly Line[] = [];
 const listeners = new Set<() => void>();
 
-const timers: Partial<Record<Slot, ReturnType<typeof setTimeout>>> = {};
-export function say(next: Said | null, slot: Slot = "deed") {
-  clearTimeout(timers[slot]);
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+export function say(next: Said | null, slot = DEED) {
+  clearTimeout(timers.get(slot));
+  timers.delete(slot);
   // Counted here, so that it also ends on a screen that does not show it.
-  if (next) timers[slot] = setTimeout(() => say(null, slot), next.ms ?? NOTICE_MS);
-  lines = { ...lines, [slot]: next };
+  if (next)
+    timers.set(
+      slot,
+      setTimeout(() => say(null, slot), next.ms ?? NOTICE_MS),
+    );
+  const others = lines.filter((line) => line.slot !== slot);
+  // What was done last stands lowest, as when it is alone.
+  lines = !next
+    ? others
+    : slot === DEED
+      ? [...others, { ...next, slot }]
+      : [{ ...next, slot }, ...others];
   for (const listener of listeners) listener();
 }
 /** The page of a mail is left, and what was said of it alone with it. */
 export const hush = (of: string) => {
-  if (lines.deed?.of === of) say(null);
+  if (lines.some((line) => line.slot === DEED && line.of === of)) say(null);
 };
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -52,17 +64,16 @@ export function Notice() {
   );
   // Over the bar for the chosen rows, which stays when some of them could not be set.
   const { picked } = useSelection();
-  const said = SLOTS.flatMap((slot) => (shown[slot] ? [{ slot, ...shown[slot] }] : []));
   return (
     // Always there, so that a screen reader hears what is put in it.
     <output
       className={
-        said.length > 0
+        shown.length > 0
           ? `fixed inset-x-4 z-20 mx-auto flex max-w-md flex-col gap-2 lg:inset-x-auto lg:left-55 lg:w-84 xl:w-100 print:hidden ${picked ? "bottom-24 lg:bottom-22" : "bottom-20 lg:bottom-6"}`
           : undefined
       }
     >
-      {said.map(({ slot, text, undo }) => (
+      {shown.map(({ slot, text, undo }) => (
         <span
           key={slot}
           className="flex min-h-12 items-center gap-3 rounded-xl bg-text pr-1 pl-4 text-sm text-on"

@@ -153,6 +153,7 @@ function Frame(props: {
     return (
       <section
         aria-label={props.title}
+        data-writing
         className="sticky bottom-4 z-[2] mx-5 mb-4 flex max-h-[70dvh] max-w-178 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-lg print:hidden"
       >
         <div className="min-h-0 flex-1 overflow-y-auto">{props.children}</div>
@@ -314,7 +315,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   const [keeper] = useState(() =>
     draftKeeper({
       draft: opening.draft,
-      save: (current, next) => saveDraft({ data: { draft: current, written: next } }),
+      save: (current, next, lost) => saveDraft({ data: { draft: current, written: next, lost } }),
       onChange: (next, current) => {
         setKeeping(next);
         setDraft(current);
@@ -334,7 +335,13 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   const closing = useRef(false);
   /** It is done with, or another screen has taken its place: it leaves no more. */
   const left = useRef(false);
+  /** It was closed, sent or deleted: nothing is added to it any more. */
+  const over = useRef(false);
+  /** The files on their way; true once all of them are there. */
+  const uploads = useRef<Promise<boolean> | null>(null);
+  const unsure = useRef(false);
   const leave = () => {
+    over.current = true;
     if (left.current) return;
     left.current = true;
     onLeave();
@@ -382,12 +389,21 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       window.removeEventListener("online", online);
       window.removeEventListener("beforeunload", unload);
       left.current = true;
-      if (!keeper.unsaved()) return;
+      if (over.current) return;
       // Another mail was opened from the list, say. Nothing is saved behind its back later.
+      if (unsure.current) say({ text: UNSURE, undo: null }, "send");
+      const files = uploads.current;
+      if (!files && !keeper.unsaved()) return;
       const last = async () => {
-        const kept = (await keeper.flush()) ?? (await pause(3000).then(() => keeper.flush()));
+        const added = files === null || (await files);
+        let kept = await keeper.flush();
+        if (!kept && keeper.unreached()) {
+          await pause(3000);
+          kept = await keeper.flush();
+        }
         await keeper.stop();
         if (!kept) say({ text: "The draft could not be kept.", undo: null });
+        else if (!added) say({ text: "The draft is kept without a file.", undo: null });
       };
       const saving = last();
       leaving.add(saving);
@@ -413,9 +429,11 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     );
     if (answer.status === "unavailable") {
       if (left.current) say({ text: UNSURE, undo: null }, "send");
+      unsure.current = !left.current;
       setPhase("unsure");
       return;
     }
+    unsure.current = false;
     attempt.current = null;
     if (answer.status === "waiting") {
       await keeper.stop();
@@ -482,6 +500,8 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     const kept = await keeper.flush();
     // Why not stands where the draft's state does.
     if (!kept) {
+      if (left.current)
+        say({ text: "Not sent. Drafts has what could be kept.", undo: null, ms: 15_000 }, "send");
       setPhase("writing");
       return;
     }
@@ -523,7 +543,9 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   };
   const bringBack = async (last: Written, again = newDraft()) => {
     say(null);
-    const answer = await saveDraft({ data: { draft: again, written: last } }).catch(() => null);
+    const answer = await saveDraft({ data: { draft: again, written: last, lost: [] } }).catch(
+      () => null,
+    );
     if (answer?.status === "saved") toDraft(answer.draft.id);
     else
       say({
@@ -566,7 +588,9 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       },
     }));
     setComing((lines) => [...lines, ...waiting.map(({ line }) => line)]);
+    let all = true;
     for (const { file, line } of waiting) {
+      if (over.current) return false;
       if (line.problem) continue;
       const form = new FormData();
       form.set("file", file);
@@ -574,17 +598,31 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       const answer = await attachFile({ data: form }).catch(
         () => ({ status: "unavailable" }) as const,
       );
-      if (left.current) return;
       if (answer.status === "stored") {
         setComing((lines) => lines.filter(({ key }) => key !== line.key));
         change({ files: [...latest.current.files, answer.file] });
       } else {
+        all = false;
         const { text } = refusalOf(answer);
         setComing((lines) =>
           lines.map((one) => (one.key === line.key ? { ...one, problem: text } : one)),
         );
       }
     }
+    return all;
+  };
+  /** Adds files, beside the ones still on their way. */
+  const add = (chosen: File[]) => {
+    const before = uploads.current;
+    const all = async () => {
+      const [first, then] = await Promise.all([before ?? true, attach(chosen)]);
+      return first && then;
+    };
+    const mine = all();
+    uploads.current = mine;
+    void mine.finally(() => {
+      if (uploads.current === mine) uploads.current = null;
+    });
   };
 
   useShortcuts("mail", {
@@ -672,7 +710,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
           const chosen = [...(event.target.files ?? [])];
           // The same file can be chosen again.
           event.target.value = "";
-          if (chosen.length) void attach(chosen);
+          if (chosen.length) add(chosen);
         }}
       />
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- A key of the fields in it. */}
@@ -703,7 +741,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
                 type="button"
                 onClick={() => {
                   void keeper.stop();
-                  props.onReload(draft?.id);
+                  props.onReload(keeper.id());
                 }}
                 className={OUTLINED}
               >

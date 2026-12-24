@@ -247,7 +247,17 @@ describe("keeping what is written", () => {
     expect(await write().save({ id: "draft_mine", revision: 0 }, empty)).toEqual({
       status: "conflict",
     });
-    expect((await ready({ kind: "draft", id: draft.id })).written.text).toBe("ab");
+    // Two more answers were lost, the first of saves that did reach fumi.
+    const held = { ...empty, text: "ab" };
+    const more = { ...empty, text: "abc" };
+    expect(await write().save(draft, more, [held])).toEqual({
+      status: "saved",
+      draft: { id: draft.id, revision: 3 },
+    });
+    expect(await write().save(draft, { ...empty, text: "abcd" }, [held])).toEqual({
+      status: "conflict",
+    });
+    expect((await ready({ kind: "draft", id: draft.id })).written.text).toBe("abc");
   });
 
   it("tells a storage that fails from a mail it does not take", async () => {

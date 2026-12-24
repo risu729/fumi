@@ -349,6 +349,7 @@ async function save(
   principal: MailPrincipal,
   draft: DraftRevision,
   written: Written,
+  lost: Written[],
 ) {
   const input = await drafted(env, principal, written);
   if (draft.revision === 0) {
@@ -363,14 +364,25 @@ async function save(
     return { status: "saved", draft: { id: draft.id, revision: saved.revision } } as const;
   } catch (error) {
     if (!(error instanceof OutboundError) || error.code !== "draft_conflict") throw error;
-    // The answer to the last save may have been lost: then this is what is there already.
+    // The answer to an earlier save may have been lost: then that is what is there.
     const there = await getDraft(env, principal, draft.id);
-    const same =
-      JSON.stringify(there.input) === JSON.stringify(await draftedInput(env, principal, input));
-    if (!same) throw error;
-    return { status: "saved", draft: { id: draft.id, revision: there.revision } } as const;
+    const stored = JSON.stringify(there.input);
+    const holds = async (one: DraftInput) =>
+      JSON.stringify(await draftedInput(env, principal, one)) === stored;
+    if (await holds(input))
+      return { status: "saved", draft: { id: draft.id, revision: there.revision } } as const;
+    for (const one of lost.slice(-LOST_SAVES))
+      // oxlint-disable-next-line no-await-in-loop -- Three at most, and rarely any.
+      if (await holds(await drafted(env, principal, one))) {
+        // oxlint-disable-next-line no-await-in-loop -- See above.
+        const saved = await updateDraft(env, principal, draft.id, there.revision, input);
+        return { status: "saved", draft: { id: draft.id, revision: saved.revision } } as const;
+      }
+    throw error;
   }
 }
+/** As many as web/draft-keeper.ts remembers. */
+const LOST_SAVES = 3;
 
 async function send(
   env: WebWriteEnvironment,
@@ -476,7 +488,8 @@ export function webWrite(
         return { status: "not_found" };
       return opening as WriteOpening;
     },
-    save: (draft, written) => guarded("save", () => save(env, principal, draft, written)),
+    save: (draft, written, lost = []) =>
+      guarded("save", () => save(env, principal, draft, written, lost)),
     async discard(id) {
       const answer = await guarded("discard", async () => {
         await deleteDraft(env, principal, id);

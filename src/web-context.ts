@@ -825,8 +825,9 @@ export type DraftListResult =
 export interface WebWrite {
   open(source: WriteSource): Promise<WriteOpening>;
   /** Keeps what is written as the draft's next revision: of revision 0, whose ID the browser
-   * chose, as a new draft. */
-  save(draft: DraftRevision, written: Written): Promise<SaveDraftResult>;
+   * chose, as a new draft. `lost`: what earlier saves held whose answer did not come, one of
+   * which the draft may hold already. */
+  save(draft: DraftRevision, written: Written, lost?: Written[]): Promise<SaveDraftResult>;
   /** Removes a draft; true also when there is none any more. */
   discard(id: string): Promise<boolean>;
   /** Stores a file to send. */

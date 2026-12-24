@@ -33,7 +33,7 @@ export function followSend(options: {
   onSent: () => void;
 }) {
   const { operation } = options;
-  const tell = (text: string) => say({ text, undo: null }, "send");
+  const tell = (text: string) => say({ text, undo: null }, operation);
   let over = false;
   const undo = async () => {
     over = true;
@@ -49,7 +49,7 @@ export function followSend(options: {
           : "It is not known whether it was taken back. Sent shows whether it went.",
       );
   };
-  say({ text: "Sending", undo: () => void undo(), ms: options.ms }, "send");
+  say({ text: "Sending", undo: () => void undo(), ms: options.ms }, operation);
   const follow = async () => {
     await pause(options.ms);
     let outcome: SendOutcome | "unavailable" = "waiting";

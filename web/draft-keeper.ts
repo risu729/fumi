@@ -2,6 +2,8 @@ import type { DraftRevision, SaveDraftResult, WriteRefusal, Written } from "../s
 
 /** How long after the last change a draft is saved. */
 const SETTLE_MS = 1500;
+/** How many saves without an answer are remembered. */
+const LOST = 3;
 /** How long until a save that did not reach fumi is tried again. */
 const AGAIN_MS = 10_000;
 
@@ -20,13 +22,16 @@ export type Keeping =
  */
 export function draftKeeper(options: {
   draft: DraftRevision | null;
-  /** `draft` has revision 0 until it is kept. */
-  save: (draft: DraftRevision, written: Written) => Promise<SaveDraftResult>;
+  /** `draft` has revision 0 until it is kept. `lost`: what earlier saves held that had no
+   * answer, any of which the draft may hold by now. */
+  save: (draft: DraftRevision, written: Written, lost: Written[]) => Promise<SaveDraftResult>;
   onChange: (keeping: Keeping, draft: DraftRevision | null) => void;
 }) {
   let draft = options.draft ?? newDraft();
   const kept = () => (draft.revision > 0 ? draft : null);
   let unsaved: Written | null = null;
+  let lost: Written[] = [];
+  let failure: WriteRefusal["status"] | null = null;
   let running: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -41,16 +46,20 @@ export function draftKeeper(options: {
       tell({ status: "saving" });
       // oxlint-disable-next-line no-await-in-loop -- Each save needs the revision of the last.
       const answer = await options
-        .save(draft, written)
+        .save(draft, written, lost)
         .catch((): WriteRefusal => ({ status: "unavailable" }));
       if (answer.status !== "saved") {
         // What was typed meanwhile holds this too.
         unsaved ??= written;
+        failure = answer.status;
+        if (failure === "unavailable") lost = [...lost, written].slice(-LOST);
         tell({ status: "failed", why: answer });
         if (answer.status === "unavailable" && !stopped) later(AGAIN_MS);
         return;
       }
       ({ draft } = answer);
+      lost = [];
+      failure = null;
       tell({ status: unsaved ? "changed" : "saved" });
     }
   };
@@ -76,16 +85,22 @@ export function draftKeeper(options: {
     /** Saves what is not saved yet, now. The draft that then holds all of it, else null; also
      * null once it is stopped. */
     async flush(): Promise<DraftRevision | null> {
-      // One that ends as another change comes takes that along; a failure ends it.
+      // One that ends as another change comes takes that along; a failure ends it. Another
+      // flush may have waited for the same one and begun the next: then for that too.
       if (running) await running;
-      if (unsaved) await start();
-      return unsaved || stopped ? null : kept();
+      await (unsaved ? start() : running);
+      return unsaved || running || stopped ? null : kept();
     },
     /** Whether something written is not in the draft yet. */
     unsaved: () => !stopped && (unsaved !== null || running !== null),
+    /** Its ID, also before it is kept. */
+    id: () => draft.id,
+    /** Whether the last save did not reach fumi, so that another try may. */
+    unreached: () => failure === "unavailable",
     /** Goes on as a draft of its own: the one it was has been changed or deleted elsewhere. */
     fork() {
       draft = newDraft();
+      lost = [];
     },
     /** Nothing is saved from here on; the draft there is when the save under way has ended. */
     async stop(): Promise<DraftRevision | null> {
