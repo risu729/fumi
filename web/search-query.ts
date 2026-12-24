@@ -9,14 +9,15 @@ import {
 
 /**
  * The filters of the search box as the operators of the search tools (docs/web-client.md,
- * "Filters"): `from:`, `to:`, `after:`, `before:`, `has:attachment`, `is:` (the mail
+ * "Conditions"): `from:`, `to:`, `subject:`, `after:`, `before:`, `has:attachment`, `is:` (the mail
  * state, docs/mail-state.md#searching-by-state), `outcome:` (the routing result) and
- * `is:spam` or `-is:spam` (the spam flag, ADR 0021). A filter chip changes these
+ * `is:spam` or `-is:spam` (the spam flag, ADR 0021). A condition changes these
  * tokens of the query and leaves the rest as typed.
  */
 export interface Filters {
   from: string | null;
   to: string | null;
+  subject: string | null;
   /** `YYYY-MM-DD`, as the operators take it: the start of that day in UTC. */
   after: string | null;
   before: string | null;
@@ -53,6 +54,7 @@ const spamOf = (token: string): boolean | undefined => {
 export const NO_FILTERS: Filters = {
   from: null,
   to: null,
+  subject: null,
   after: null,
   before: null,
   attachment: false,
@@ -63,20 +65,20 @@ export const NO_FILTERS: Filters = {
 
 /** The search tools' own tokens: runs of characters, where quotes keep spaces in a value. */
 const tokensOf = (query: string) => query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
-const FIELD = /^(from|to|after|before):(.+)$/;
+const FIELD = /^(from|to|subject|after|before):(.+)$/;
 /** A day as the search takes it: `YYYY-MM-DD`, and a day of the calendar. */
 const isDay = (value: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   !Number.isNaN(Date.parse(value)) &&
   new Date(value).toISOString().slice(0, 10) === value;
-/** A value a chip can show and write back: quoted whole, or with no quotes. */
+/** A value a condition can show and write back: quoted whole, or with no quotes. */
 const isPlain = (value: string) => !value.includes('"') || /^"[^"]*"$/.test(value);
 
 /**
  * The filters a query holds, and the rest of it. The first token of each operator is its
- * filter. An operator given more than once, or a value a chip cannot show (a day
+ * filter. An operator given more than once, or a value a condition cannot show (a day
  * not on the calendar, a value quoted in part), stays in the rest as typed, every copy
- * of it: a chip never holds one of several.
+ * of it: a condition never holds one of several.
  */
 export function readQuery(query: string): { filters: Filters; rest: string } {
   const filters: Filters = { ...NO_FILTERS };
@@ -103,7 +105,7 @@ export function readQuery(query: string): { filters: Filters; rest: string } {
       continue;
     }
     const match = FIELD.exec(token);
-    const operator = match?.[1] as "from" | "to" | "after" | "before" | undefined;
+    const operator = match?.[1] as "from" | "to" | "subject" | "after" | "before" | undefined;
     const typed = match?.[2] ?? "";
     const value = isPlain(typed) ? typed.replace(/^"(.*)"$/, "$1") : "";
     const state = stateOf(token);
@@ -137,6 +139,7 @@ export function writeQuery(rest: string, filters: Filters): string {
   const operators = [
     filters.from === null ? null : operatorToken("from", filters.from),
     filters.to === null ? null : operatorToken("to", filters.to),
+    filters.subject === null ? null : operatorToken("subject", filters.subject),
     filters.after !== null && isDay(filters.after) ? `after:${filters.after}` : null,
     filters.before !== null && isDay(filters.before) ? `before:${filters.before}` : null,
     filters.attachment ? "has:attachment" : null,
@@ -165,6 +168,7 @@ export function withTyped(text: string, filters: Filters): string {
   const merged: Filters = {
     from: typed.filters.from ?? filters.from,
     to: typed.filters.to ?? filters.to,
+    subject: typed.filters.subject ?? filters.subject,
     ...(typed.filters.after !== null || typed.filters.before !== null
       ? { after: typed.filters.after, before: typed.filters.before }
       : { after: filters.after, before: filters.before }),
@@ -201,8 +205,8 @@ export function listReads(query: string): boolean {
   return query.replace(/(?:[^\s"]+|"[^"]*")+/g, "").trim() === "" && tokens.every(listToken);
 }
 
-/** A repeated operator or a negated outcome can stay in the box instead of a chip.
- * Keep those tokens when editing SMS filters or switching from a mail search to SMS. */
+/** A repeated operator or a negated outcome can stay in the box instead of a condition.
+ * Keep those tokens when changing SMS conditions or switching from a mail search to SMS. */
 export const smsQueryRest = (rest: string) => tokensOf(rest).filter(listToken).join(" ");
 
 /** The filters SMS have, a state and a handling; the rest are mail's alone. */

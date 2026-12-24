@@ -260,34 +260,30 @@ describe("web client", () => {
     expect((await send(`/sms/${sms!.id}`, { as: "reader" })).text).toContain(
       "This sign-in may not read SMS.",
     );
-    // Each kind alone, with a chip that takes it off; any other value shows both.
+    // Each kind alone, with a cross that takes it off; any other value shows both.
     const smsOnly = await send("/mail?type=sms", { as: "texts" });
     expect(smsOnly.text).toContain(sms!.id);
     expect(smsOnly.text).not.toContain("mail_synthetic-beside");
-    expect(smsOnly.text).toContain('aria-label="Type: SMS, take off"');
-    // SMS go with no filter of the search's.
-    expect(smsOnly.text).not.toContain(">From<");
+    expect(smsOnly.text).toContain('aria-label="Take off SMS"');
     const mailAlone = await send("/mail?type=mail", { as: "texts" });
     expect(mailAlone.text).not.toContain(sms!.id);
     expect(mailAlone.text).toContain("mail_synthetic-beside");
-    expect(mailAlone.text).toContain('aria-label="Type: Mail, take off"');
-    expect(mailAlone.text).toContain(">From<");
+    expect(mailAlone.text).toContain('aria-label="Take off Mail"');
     const both = await send("/mail?type=synthetic", { as: "texts" });
     expect(both.text).toContain(sms!.id);
-    expect(both.text).not.toContain('aria-label="Type: ');
-    // With "Not notified" too, both have a chip, and SMS have State beside them alone.
+    expect(both.text).not.toContain('aria-label="Take off ');
+    // With "Not notified" too, both are in force, and nothing else stands there.
     const twice = await send(`/mail?q=${encodeURIComponent("-outcome:notified")}&type=sms`, {
       as: "texts",
     });
     expect(twice.text).toContain(sms!.id);
-    const chips = /<ul aria-label="Filters"[^]*?<\/ul>/.exec(twice.text)![0];
-    expect([...chips.matchAll(/aria-label="([^"]*)"/g)].map(([, label]) => label)).toEqual([
-      "Filters",
-      "Edit Handling: Not notified",
-      "Handling: Not notified, take off",
-      "Edit Type: SMS",
-      "Type: SMS, take off",
-      "State",
+    const inForce = /<ul aria-label="Conditions"[^]*?<\/ul>/.exec(twice.text)![0];
+    expect([...inForce.matchAll(/aria-label="([^"]*)"/g)].map(([, label]) => label)).toEqual([
+      "Conditions",
+      "Change SMS",
+      "Take off SMS",
+      "Change Not notified",
+      "Take off Not notified",
     ]);
     // The list's address from before it and the search became one screen leads there.
     const legacy = await send("/?show=not-notified&type=sms", { as: "texts" });
@@ -454,20 +450,20 @@ describe("web client", () => {
     );
 
     // The list narrowed to what was not notified (-outcome:notified, which the list reads
-    // itself) shows its chip, which takes the narrowing off; the whole list shows none.
-    const chip = 'aria-label="Handling: Not notified, take off"';
-    expect(text).not.toContain(chip);
+    // itself) shows it with a cross, which takes the narrowing off; the whole list shows none.
+    const cross = 'aria-label="Take off Not notified"';
+    expect(text).not.toContain(cross);
     const narrowed = await send(`/mail?q=${encodeURIComponent("-outcome:notified")}`, {
       as: "reader",
     });
     expect(narrowed.response.status).toBe(200);
-    expect(narrowed.text).toContain(chip);
+    expect(narrowed.text).toContain(cross);
     expect(await spoken(narrowed.text)).toContain("body not supported");
     expect(narrowed.text).not.toContain('title="Notified');
     // The address of the list from before keeps working, and any other value of it shows
     // all of the list.
     expect((await send("/?show=not-notified", { as: "reader" })).response.status).toBe(307);
-    expect((await send("/?show=synthetic", { as: "reader" })).text).not.toContain(chip);
+    expect((await send("/?show=synthetic", { as: "reader" })).text).not.toContain(cross);
     const inherited = await Promise.all(
       ["constructor", "toString", "__proto__"].map((name) =>
         send(`/?show=${name}`, { as: "reader" }),
@@ -701,14 +697,14 @@ describe("web client", () => {
       expect(typed.text).toContain(`name="q" value="${value}"`);
       expect(typed.text).toContain("Nothing found.");
     }
-    // Filters in the query show as chips, and the box keeps the words.
+    // Conditions in the query show under the box, which keeps the words.
     const filtered = await send(
       `/mail?q=${encodeURIComponent('needle to:"Owner Name" has:attachment')}`,
       { as: "reader" },
     );
     expect(filtered.text).toContain('name="q" value="needle"');
-    expect(filtered.text).toContain('aria-label="To: Owner Name, take off"');
-    expect(filtered.text).toContain('aria-label="Has files, take off"');
+    expect(filtered.text).toContain('aria-label="Take off To Owner Name"');
+    expect(filtered.text).toContain('aria-label="Take off With files"');
     // The top is a form that sends its words to the same screen.
     expect((await send("/mail", { as: "reader" })).text).toContain('action="/mail" method="get"');
   });
@@ -772,6 +768,7 @@ describe("web client", () => {
       filters: {
         from: "Example Cloud",
         to: null,
+        subject: null,
         after: "2026-12-04",
         before: null,
         attachment: true,
@@ -781,6 +778,9 @@ describe("web client", () => {
       },
       rest: "invoice",
     });
+    expect(readQuery('subject:"your order" x').filters.subject).toBe("your order");
+    expect(readQuery("subject:a subject:b").rest).toBe("subject:a subject:b");
+    expect(withTyped("subject:b", { ...NO_FILTERS, subject: "a" })).toBe("subject:b");
     // The state of live mail reads from `is:`; other `is:` words, and two states,
     // stay in the box.
     expect(readQuery("is:todo invoice is:starred")).toEqual({
@@ -844,15 +844,17 @@ describe("web client", () => {
       "x outcome:left -is:spam",
     );
     expect(withTyped("is:spam", { ...NO_FILTERS, spam: false })).toBe("is:spam");
-    // Every copy of an operator given twice, a date the chip cannot show and other
+    // Every copy of an operator given twice, a date no condition can show and other
     // operators stay in the box as typed.
     expect(
-      readQuery("to:a to:b after:2026-1-4 subject:x in:sent has:attachment has:attachment from:c"),
+      readQuery(
+        "to:a to:b after:2026-1-4 rfc822msgid:x in:sent has:attachment has:attachment from:c",
+      ),
     ).toEqual({
       filters: { ...NO_FILTERS, from: "c" },
-      rest: "to:a to:b after:2026-1-4 subject:x in:sent has:attachment has:attachment",
+      rest: "to:a to:b after:2026-1-4 rfc822msgid:x in:sent has:attachment has:attachment",
     });
-    // So a chip set beside them keeps them as they are.
+    // So a condition set beside them keeps them as they are.
     const twice = readQuery("from:bob from:carol");
     expect(writeQuery(twice.rest, { ...twice.filters, attachment: true })).toBe(
       "from:bob from:carol has:attachment",
@@ -862,6 +864,7 @@ describe("web client", () => {
       writeQuery("words", {
         from: 'Ex "ample"  Cloud',
         to: "b@example.invalid",
+        subject: "your order",
         after: "2026-12-04",
         before: "not a day",
         attachment: true,
@@ -869,7 +872,9 @@ describe("web client", () => {
         outcome: null,
         spam: null,
       }),
-    ).toBe('words from:"Ex ample Cloud" to:b@example.invalid after:2026-12-04 has:attachment');
+    ).toBe(
+      'words from:"Ex ample Cloud" to:b@example.invalid subject:"your order" after:2026-12-04 has:attachment',
+    );
     expect(writeQuery("", { ...NO_FILTERS, from: "  " })).toBe("");
     // A day that is not on the calendar, and a value quoted in part, stay as typed.
     expect(readQuery('after:2026-02-30 from:"a b"c')).toEqual({

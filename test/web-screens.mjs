@@ -1086,10 +1086,10 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByText("The page could not be loaded.").count(), 0, name);
   problems.length = 0;
   // "Not notified" (-outcome:notified) narrows the list to mail nobody was told about,
-  // which the list reads itself, and its chip undoes it. The address of the list from
+  // which the list reads itself, and its cross undoes it. The address of the list from
   // before it and the search became one screen leads there.
   await page.goto(`${access.origin}/?show=not-notified`);
-  await page.getByRole("button", { name: "Handling: Not notified, take off" }).waitFor();
+  await page.getByRole("button", { name: "Take off Not notified" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/mail", name);
   assert.equal(new URL(page.url()).search, "?q=-outcome%3Anotified", name);
   assert.deepEqual(
@@ -1110,7 +1110,7 @@ async function visit(size, colorScheme) {
   // Mail an owner handled was not notified either (owner, 2026-12-18 15:30 UTC).
   assert.equal(await page.locator("li[data-mail]").count(), rows - 2, name);
   assert.equal(new URL(page.url()).search, "?q=-outcome%3Anotified", name);
-  await page.getByRole("button", { name: "Handling: Not notified, take off" }).click();
+  await page.getByRole("button", { name: "Take off Not notified" }).click();
   await page.getByText("[Example] Please verify your device").waitFor();
   assert.equal(new URL(page.url()).search, "", name);
   assert.deepEqual(problems, [], name);
@@ -2060,19 +2060,95 @@ async function visit(size, colorScheme) {
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
   // Search, from the box at the top of the list, on the same screen: words are found in
-  // bodies, live and imported, and marked where they were found. The empty box says
-  // what it takes while it has the focus.
-  const box = page.getByRole("searchbox", { name: "Search mail" });
+  // bodies, live and imported, and marked where they were found. The list at rest has the
+  // box alone over it, and the box opens every condition (ADR 0030).
+  const box = page.getByRole("combobox", { name: "Search mail" });
+  const conditions = page.getByRole("button", { name: "Conditions", exact: true });
+  const isOpen = async () => (await conditions.getAttribute("aria-expanded")) === "true";
+  /** A line of the open conditions, and one of its choices. */
+  const line = (label) => page.getByRole("group", { name: label, exact: true });
+  const choice = (where, label) => line(where).getByRole("button", { name: label, exact: true });
+  const inForce = page.getByRole("list", { name: "Conditions" }).getByRole("listitem");
+  const takeOff = (label) => page.getByRole("button", { name: `Take off ${label}`, exact: true });
+  const suggested = page.getByRole("listbox", { name: "Suggestions" }).getByRole("option");
+  const query = () => new URL(page.url()).searchParams.get("q");
+  /** Every choice on screen, with those in force marked. */
+  const choices = () =>
+    page
+      .locator("fieldset legend + div button")
+      .evaluateAll((buttons) =>
+        buttons.map(
+          (button) =>
+            (button.classList.contains("bg-text") ? "* " : "") +
+            button.textContent.replace("…", ""),
+        ),
+      );
+  const unfold = async () => {
+    if (!(await isOpen())) await conditions.click();
+    await line("State").waitFor();
+  };
+  const shut = async () => {
+    await conditions.click();
+    await line("State").waitFor({ state: "detached" });
+  };
+  /** Taps a choice, which applies at once and leaves the conditions open. */
+  const choose = async (where, label) => {
+    await unfold();
+    await choice(where, label).click();
+  };
+  assert.equal(await isOpen(), false, name);
+  assert.equal(await inForce.count(), 0, name);
+  await conditions.click();
+  assert.deepEqual(
+    await choices(),
+    [
+      ...["From", "To", "Last 7 days", "Last 30 days", "Dates", "With files", "Mail", "SMS"],
+      ...["To do", "Kept", "Done"],
+      ...["Notified", "Not notified", "By a plugin", "Undecided or failed", "Spam"],
+    ],
+    name,
+  );
+  // The button shows them without the box, whose focus would raise a phone's keyboard; they
+  // stand over the rows, not on them.
+  assert.equal(await box.evaluate((input) => input === document.activeElement), false, name);
+  const spam = await choice("Handling", "Spam").boundingBox();
+  assert.ok((await page.locator("li[data-mail]").first().boundingBox()).y > spam.y + spam.height);
+  // A target is 44 px tall: the pill and 4 px over and under it.
+  for (const edge of [spam.y - 3, spam.y + spam.height + 3])
+    assert.equal(
+      // oxlint-disable-next-line no-await-in-loop -- One place after another.
+      await page.evaluate(
+        ([left, top]) => document.elementFromPoint(left, top).closest("button")?.textContent,
+        [spam.x + spam.width / 2, edge],
+      ),
+      "Spam",
+      name,
+    );
+  // Escape closes them from wherever the focus is in them.
+  await choice("Handling", "Spam").focus();
+  await page.keyboard.press("Escape");
+  await line("State").waitFor({ state: "detached" });
+  assert.equal(await conditions.evaluate((it) => it === document.activeElement), true, name);
+  await conditions.click();
+  await shot("conditions");
+  await shut();
   await box.focus();
-  await page.getByText("Words are looked for in bodies").waitFor();
+  await line("State").waitFor();
+  // What is typed becomes suggestions in place of the lines; the first is words in mail.
   await box.fill("invoice");
-  await page.getByText("Words are looked for in bodies").waitFor({ state: "detached" });
+  await line("State").waitFor({ state: "detached" });
+  assert.deepEqual(
+    await suggested.allTextContents(),
+    ["Text contains invoice", "Subject contains invoice"],
+    name,
+  );
   await Promise.all([called(), box.press("Enter")]);
   await page.getByText("Invoice for September").waitFor();
   assert.equal(new URL(page.url()).pathname, "/mail", name);
   assert.equal(new URL(page.url()).search, "?q=invoice", name);
-  // The same top and chips as the list.
-  await page.getByRole("button", { name: "Handling", exact: true }).waitFor();
+  // The search made, its rows have the screen: the lines and a phone's keyboard are gone.
+  assert.equal(await isOpen(), false, name);
+  assert.equal(await box.evaluate((input) => input === document.activeElement), false, name);
   assert.equal(await page.getByRole("link", { name: /^Example Cloud, / }).count(), 2, name);
   assert.deepEqual(await page.locator("li[data-mail] mark").allTextContents(), [
     "invoice",
@@ -2098,273 +2174,271 @@ async function visit(size, colorScheme) {
   await Promise.all([called(), box.press("Enter")]);
   await page.locator("li[data-mail] mark", { hasText: "発送準備" }).waitFor();
   assert.equal(await page.locator("li[data-mail]").count(), 1, name);
-  await box.fill("subject:注文");
+  // Text is searched from three characters, so two are looked for in subjects.
+  await page.getByRole("button", { name: "Clear the words" }).click();
+  await page.getByText("[Example] Please verify your device").waitFor();
+  assert.equal(new URL(page.url()).search, "", name);
+  await box.fill("注文");
+  assert.deepEqual(await suggested.allTextContents(), ["Subject contains 注文"], name);
   await Promise.all([called(), box.press("Enter")]);
-  // The mail found before is found again, so the marks going away tell the new answer.
-  await page.locator("li[data-mail] mark").first().waitFor({ state: "detached" });
+  await takeOff("Subject 注文").waitFor();
+  assert.equal(query(), "subject:注文", name);
   await page.getByText("ご注文の確認（注文番号 K-20481）").waitFor();
-  await box.fill("ab");
-  await Promise.all([called(), box.press("Enter")]);
+  assert.equal(await box.inputValue(), "", name);
+  // The space of a Japanese keyboard is a space.
+  await box.fill(`ご注文${String.fromCodePoint(0x3000)}確認`);
+  assert.deepEqual(
+    await suggested.allTextContents(),
+    ["Text contains ご注文 確認", "Subject contains ご注文 確認"],
+    name,
+  );
+  await box.press("Escape");
+  await page.goto(`${access.origin}/mail?q=ab`);
   await page.getByText("Search for at least 3 characters.").waitFor();
-  // Each field of the query is a chip under the box (ADR 0030). A tap opens its choices,
-  // at the foot of a phone's screen and under the chip on a wide window; a choice applies
-  // at once, as the search's own operators, and the box keeps the words.
+
+  // A sender is suggested while words are typed, by name or address, most mails first; a
+  // tap takes the words for the name they were, and keeps the words searched before.
   await box.fill("invoice");
   await Promise.all([called(), box.press("Enter")]);
   await page.getByText("Invoice for September").waitFor();
-  const chips = page.getByRole("list", { name: "Filters" });
-  const option = (where, label) => where.getByRole("button", { name: label, exact: true });
-  const off = (label) => option(chips, `${label}, take off`);
-  const query = () => new URL(page.url()).searchParams.get("q");
-  const openFilter = async (field, label = field) => {
-    await option(chips, label).click();
-    const panel = page.getByRole("dialog", { name: field, exact: true });
-    await panel.waitFor();
-    return panel;
-  };
-  /** What a field offers, with the choice in force marked. */
-  const choices = (panel) =>
-    panel
-      .locator("button[aria-pressed]")
-      .evaluateAll((buttons) =>
-        buttons.map(
-          (button) =>
-            (button.ariaPressed === "true" ? "* " : "") +
-            button.querySelector("span.font-medium").textContent,
-        ),
-      );
-  const choose = async (field, label, from = field) => {
-    const panel = await openFilter(field, from);
-    await panel.getByText(label, { exact: true }).click();
-    await panel.waitFor({ state: "detached" });
-  };
-  const allChips = ["State", "From", "Handling", "Date", "Has files", "Type", "To"];
-  assert.deepEqual(await chips.getByRole("listitem").allTextContents(), allChips, name);
-  // From lists who mail named most before anything is typed, then what is typed: by name
-  // or address, most mails first.
-  let panel = await openFilter("From");
-  const fromField = panel.getByRole("combobox", { name: "From" });
-  const suggested = panel.getByRole("listbox", { name: "From suggestions" }).getByRole("option");
-  await suggested.nth(2).waitFor();
-  // Nothing is typed, so there is nothing to apply as it is.
-  assert.equal(await panel.getByRole("button", { name: /^From contains/ }).count(), 0, name);
-  await fromField.fill("clo");
-  await panel.getByRole("button", { name: "From contains clo" }).waitFor();
+  await box.fill("invoice clo");
+  await suggested.nth(3).waitFor();
   assert.deepEqual(
     await suggested.allTextContents(),
-    ["Example Cloudcloud@example.invalid", "clock@example.invalid"],
-    name,
-  );
-  const panelBox = await panel.boundingBox();
-  const chipBox = await chips.getByRole("listitem").nth(1).boundingBox();
-  if (panes) {
-    assert.ok(Math.abs(panelBox.x - chipBox.x) < 1, name);
-    assert.ok(panelBox.y > chipBox.y + chipBox.height, name);
-  } else {
-    assert.equal(panelBox.width, sizes[size].viewport.width, name);
-    assert.equal(panelBox.y + panelBox.height, sizes[size].viewport.height, name);
-  }
-  await shot("filter-from");
-  if (!panes) {
-    // A phone's keyboard covers the foot of the page: the choices stand above it.
-    const covered = 300;
-    await page.evaluate((keyboard) => {
-      const height = window.innerHeight - keyboard;
-      Object.defineProperty(visualViewport, "height", { configurable: true, value: height });
-      visualViewport.dispatchEvent(new Event("resize"));
-    }, covered);
-    await page.waitForFunction(
-      ({ element, foot }) => element.getBoundingClientRect().bottom === foot,
-      { element: await panel.elementHandle(), foot: sizes[size].viewport.height - covered },
-    );
-    await page.evaluate(() => {
-      delete visualViewport.height;
-      visualViewport.dispatchEvent(new Event("resize"));
-    });
-  }
-  // Text marked with the mouse out of the field and past the dialog is no tap outside.
-  const fieldBox = await fromField.boundingBox();
-  await page.mouse.move(fieldBox.x + 40, fieldBox.y + 20);
-  await page.mouse.down();
-  await page.mouse.move(4, 4);
-  await page.mouse.up();
-  assert.equal(await fromField.inputValue(), "clo", name);
-  // Escape and a tap outside leave the query as it is.
-  await fromField.press("Escape");
-  await panel.waitFor({ state: "detached" });
-  await openFilter("From");
-  await page.mouse.click(4, 4);
-  await panel.waitFor({ state: "detached" });
-  assert.equal(query(), "invoice", name);
-  // What is typed applies as it is on Enter; the arrow keys and Enter, and a tap, take a
-  // suggestion; the last line takes what is typed, also with a suggestion marked.
-  await openFilter("From");
-  await fromField.fill("clo");
-  await suggested.first().waitFor();
-  await fromField.press("ArrowDown");
-  await panel.getByRole("button", { name: "From contains clo" }).click();
-  await option(chips, "Edit From: clo").waitFor();
-  assert.equal(query(), "invoice from:clo", name);
-  await off("From: clo").click();
-  await option(chips, "From").waitFor();
-  await openFilter("From");
-  await fromField.fill("clo");
-  await Promise.all([called(), fromField.press("Enter")]);
-  await option(chips, "Edit From: clo").waitFor();
-  assert.equal(query(), "invoice from:clo", name);
-  await openFilter("From", "Edit From: clo");
-  assert.equal(await fromField.inputValue(), "clo", name);
-  await suggested.first().waitFor();
-  await fromField.press("ArrowDown");
-  await Promise.all([called(), fromField.press("Enter")]);
-  await off("From: cloud@example.invalid").waitFor();
-  assert.equal(query(), "invoice from:cloud@example.invalid", name);
-  assert.equal(await box.inputValue(), "invoice", name);
-  // The chips change before the rows of the new search arrive.
-  const clouds = page.getByRole("link", { name: /^Example Cloud, / });
-  await clouds.nth(1).waitFor({ state: "detached" });
-  assert.equal(await clouds.count(), 1, name);
-  panel = await openFilter("To");
-  await panel.getByRole("combobox", { name: "To" }).fill("own");
-  await panel.getByRole("option", { name: "owner@example.invalid" }).click();
-  await off("To: owner@example.invalid").waitFor();
-  // The chips in force come first, in the fields' order.
-  assert.deepEqual(
-    await chips.getByRole("listitem").allTextContents(),
     [
-      "cloud@example.invalid",
-      "owner@example.invalid",
-      "State",
-      "Handling",
-      "Date",
-      "Has files",
-      "Type",
+      "Text contains invoice clo",
+      "Subject contains clo",
+      "From Example Cloudcloud@example.invalid",
+      "From clock@example.invalid",
     ],
     name,
   );
-  await off("To: owner@example.invalid").click();
-  await option(chips, "To").waitFor();
-  await choose("Date", "Last 7 days");
-  await off("Date: Last 7 days").waitFor();
-  assert.match(query(), /^invoice from:cloud@example\.invalid after:\d{4}-\d{2}-\d{2}$/, name);
-  // The row of a phone starts at the ones in force again.
-  assert.equal(await chips.evaluate((row) => row.scrollLeft), 0, name);
-  await shot("search-filters");
-  // Dates of the owner's choice, in the same place.
-  panel = await openFilter("Date", "Edit Date: Last 7 days");
+  await shot("suggestions");
+  // Escape leaves the query as it is, and the box says it again.
+  await box.press("Escape");
+  await suggested.first().waitFor({ state: "hidden" });
+  assert.equal(await box.inputValue(), "invoice", name);
+  assert.equal(query(), "invoice", name);
+  await box.fill("invoice clo");
+  await suggested.nth(3).waitFor();
+  // Up goes round to the last one, Down back to the first.
+  await box.press("ArrowUp");
+  assert.equal(await suggested.nth(3).getAttribute("aria-selected"), "true", name);
+  await box.press("ArrowDown");
+  await box.press("ArrowDown");
+  await box.press("ArrowDown");
+  await Promise.all([called(), box.press("Enter")]);
+  await takeOff("From cloud@example.invalid").waitFor();
+  assert.equal(query(), "invoice from:cloud@example.invalid", name);
+  assert.equal(await box.inputValue(), "invoice", name);
+  // The conditions change before the rows of the new search arrive.
+  const clouds = page.getByRole("link", { name: /^Example Cloud, / });
+  await clouds.nth(1).waitFor({ state: "detached" });
+  assert.equal(await clouds.count(), 1, name);
+  // A condition of the name typed is suggested as well.
+  await box.fill("invoice file");
+  await suggested.getByText("With files", { exact: true }).click();
+  await takeOff("With files").waitFor();
+  assert.equal(query(), "invoice from:cloud@example.invalid has:attachment", name);
+  await takeOff("With files").click();
+  await takeOff("With files").waitFor({ state: "detached" });
+  // The focus stays by the box when what had it goes away.
+  assert.equal(await conditions.evaluate((it) => it === document.activeElement), true, name);
+
+  // To, from its line: the box takes a person, whom mail named most first, and what is
+  // typed as it is.
+  const person = page.getByRole("combobox", { name: "To", exact: true });
+  await choose("Who", "To…");
+  assert.equal(await person.evaluate((input) => input === document.activeElement), true, name);
+  await suggested.first().waitFor();
+  await shot("condition-to");
+  await person.fill("own");
+  await suggested.nth(1).waitFor();
+  assert.equal(await suggested.first().textContent(), "To contains own", name);
+  await suggested.getByText("owner@example.invalid").first().click();
+  await takeOff("To owner@example.invalid").waitFor();
   assert.deepEqual(
-    await choices(panel),
-    ["Any time", "* Last 7 days", "Last 30 days", "Pick dates"],
+    await inForce.allTextContents(),
+    ["Fromcloud@example.invalid", "Toowner@example.invalid"],
     name,
   );
-  await panel.getByRole("button", { name: /^Pick dates/ }).click();
-  await panel.getByLabel("On or after").fill("2025-01-01");
+  assert.equal(await box.inputValue(), "invoice", name);
+  // The cross and Backspace in the empty box lead back to words.
+  await choose("Who", "To owner@example.invalid");
+  assert.equal(await person.inputValue(), "owner@example.invalid", name);
+  await page.getByRole("button", { name: "Back to words" }).click();
+  assert.equal(await box.inputValue(), "invoice", name);
+  await choose("Who", "To owner@example.invalid");
+  await person.fill("");
+  await person.press("Backspace");
+  assert.equal(await box.inputValue(), "invoice", name);
+  await choose("Who", "To owner@example.invalid");
+  await person.fill("own");
+  await Promise.all([called(), person.press("Enter")]);
+  await takeOff("To own").waitFor();
+  // Enter with nothing typed takes the field off, and names nobody.
+  await choose("Who", "To own");
+  await person.fill("");
+  await suggested.first().waitFor();
+  await person.press("Enter");
+  await takeOff("To own").waitFor({ state: "detached" });
+  assert.equal(query(), "invoice from:cloud@example.invalid", name);
+
+  // A choice applies at once and the lines stay, so the next one adds to it.
+  await choose("When", "Last 7 days");
+  await page.waitForURL(/after/);
+  assert.match(query(), /^invoice from:cloud@example\.invalid after:\d{4}-\d{2}-\d{2}$/, name);
+  await choice("What", "Mail").click();
+  await page.waitForURL(/type=mail/);
+  assert.deepEqual(
+    (await choices()).filter((label) => label.startsWith("* ")),
+    ["* From cloud@example.invalid", "* Last 7 days", "* Mail"],
+    name,
+  );
+  await shot("conditions-chosen");
+  await shut();
+  assert.deepEqual(
+    await inForce.allTextContents(),
+    ["Fromcloud@example.invalid", "Last 7 days", "Mail"],
+    name,
+  );
+  await shot("search-conditions");
+  // Dates of the owner's choice, in the same place.
+  await page.getByRole("button", { name: "Change Last 7 days" }).click();
+  await choice("When", "Dates…").click();
+  const dates = page.getByRole("form", { name: "Dates" });
+  await dates.getByLabel("On or after").fill("2025-01-01");
   // A range that holds no day is not taken.
-  await panel.getByLabel("Before", { exact: true }).fill("2025-01-01");
-  await panel.getByRole("button", { name: "Show" }).click();
-  assert.equal(
-    await panel
-      .getByLabel("Before", { exact: true })
-      .evaluate((input) => input.validity.rangeUnderflow),
-    true,
-    name,
-  );
-  await panel.getByLabel("Before", { exact: true }).fill("2025-02-01");
-  await shot("filter-dates");
-  await panel.getByRole("button", { name: "Show" }).click();
-  await off("Date: Jan 1, 2025 – Feb 1, 2025").waitFor();
+  const until = dates.getByLabel("Before", { exact: true });
+  await until.fill("2025-01-01");
+  await dates.getByRole("button", { name: "Show" }).click();
+  assert.equal(await until.evaluate((input) => input.validity.rangeUnderflow), true, name);
+  await until.fill("2025-02-01");
+  await shot("condition-dates");
+  await dates.getByRole("button", { name: "Show" }).click();
+  await choice("When", "Jan 1, 2025 – Feb 1, 2025").waitFor();
+  await dates.waitFor({ state: "detached" });
+  assert.equal(await conditions.evaluate((it) => it === document.activeElement), true, name);
   assert.equal(
     query(),
     "invoice from:cloud@example.invalid after:2025-01-01 before:2025-02-01",
     name,
   );
-  await choose("Date", "Any time", "Edit Date: Jan 1, 2025 – Feb 1, 2025");
-  await option(chips, "Date").waitFor();
-  // An operator typed in the box takes the place of its chip and leaves the box, which
-  // gives up the focus, so that a phone's keyboard goes.
+  await shut();
+  // Clear takes off the conditions, not the words.
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await inForce.first().waitFor({ state: "detached" });
+  assert.equal(new URL(page.url()).search, "?q=invoice", name);
+  // An operator typed in the box becomes a condition.
   await box.fill("invoice from:billing");
+  assert.deepEqual(await suggested.allTextContents(), ["invoice from:billing"], name);
   await Promise.all([called(), box.press("Enter")]);
-  await off("From: billing").waitFor();
+  await takeOff("From billing").waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
-  assert.equal(await box.evaluate((input) => input === document.activeElement), false, name);
-  await off("From: billing").click();
-  await option(chips, "From").waitFor();
-  assert.equal(query(), "invoice", name);
-  // A filter set in the address shows as its chip, and a value with a space is quoted.
+  // Words typed stay when conditions are added to them, and words deleted are gone.
+  await box.fill("receipt");
+  await conditions.click();
+  assert.equal(await box.inputValue(), "receipt", name);
+  await choose("What", "With files");
+  await page.waitForURL(/receipt/);
+  assert.equal(query(), "receipt from:billing has:attachment", name);
+  await box.fill("");
+  await choose("What", "With files");
+  await page.waitForURL((url) => !url.search.includes("receipt"));
+  assert.equal(query(), "from:billing", name);
+  // So do operators typed: they stay beside a person, and a choice takes one off again.
+  await box.fill("invoice is:done");
+  await conditions.click();
+  await choice("Who", "From billing").click();
+  await page.getByRole("button", { name: "Back to words" }).click();
+  assert.equal(await box.inputValue(), "invoice is:done", name);
+  await conditions.click();
+  await choice("Who", "From billing").click();
+  const sender = page.getByRole("combobox", { name: "From", exact: true });
+  await sender.fill("");
+  await sender.press("Enter");
+  await page.waitForURL((url) => url.searchParams.get("q") === "invoice is:done");
+  await box.fill("invoice is:kept");
+  await conditions.click();
+  await choice("State", "Done").waitFor();
+  await choice("State", "Kept").click();
+  await page.waitForURL((url) => url.searchParams.get("q") === "invoice");
+  assert.equal(await box.inputValue(), "invoice", name);
+  // Two characters are looked for in subjects here too.
+  await box.fill("注文");
+  await conditions.click();
+  await choice("What", "With files").click();
+  await page.waitForURL(/subject/);
+  assert.equal(query(), "subject:注文 has:attachment", name);
+  await shut();
+  // One set in the address shows too, and a value with a space is quoted.
   await page.goto(
     `${access.origin}/mail?q=${encodeURIComponent('to:"Owner Name" before:2025-01-02 words')}`,
   );
-  await off("To: Owner Name").waitFor();
-  await off("Date: Before Jan 2, 2025").waitFor();
+  await takeOff("To Owner Name").waitFor();
+  await takeOff("Before Jan 2, 2025").waitFor();
   assert.equal(await box.inputValue(), "words", name);
-  // Operators that no choice writes show in words on their chip, and none is marked.
+  // Operators that no choice writes show in words after the choices of their line.
   await page.goto(
     `${access.origin}/mail?q=${encodeURIComponent("invoice is:new,unmarked outcome:left -is:spam")}`,
   );
-  await off("State: New, Unmarked").waitFor();
+  await takeOff("New, Unmarked").waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
-  panel = await openFilter("Handling", "Edit Handling: Left, Not spam");
-  assert.deepEqual(
-    await choices(panel),
-    ["Any", "Notified", "Not notified", "Handled by a plugin", "Undecided or failed", "Spam"],
-    name,
-  );
-  await panel.getByRole("button", { name: "Any" }).click();
-  await option(chips, "Handling").waitFor();
+  await choose("Handling", "Left, Not spam");
+  await choice("Handling", "Left, Not spam").waitFor({ state: "detached" });
+  await page.waitForURL((url) => !url.search.includes("outcome"));
   assert.equal(query(), "invoice is:new,unmarked", name);
 
-  // On the list the same chips write its query, and taking the last one off leads back to
-  // all mail without an empty search.
+  // A long address is cut and widens nothing, on the narrowest phone too.
+  const long = `${"a-long-address".repeat(5)}@example.invalid`;
+  if (!panes) await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(`${access.origin}/mail?q=from:${long}`);
+  await takeOff(`From ${long}`).waitFor();
+  assert.equal(await sideways(), false, name);
+  await unfold();
+  const cut = await choice("Who", `From ${long}`).boundingBox();
+  const column = await pane.boundingBox();
+  assert.ok(cut.x + cut.width <= column.x + column.width, `${name}: ${cut.x + cut.width}`);
+  assert.equal(await sideways(), false, name);
+  await page.setViewportSize(sizes[size].viewport);
+
+  // On the list the same conditions write its query, and taking the last one off leads back
+  // to all mail without an empty search.
   await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
-  assert.deepEqual(await chips.getByRole("listitem").allTextContents(), allChips, name);
-  panel = await openFilter("Handling");
-  assert.equal((await choices(panel))[0], "* Any", name);
-  await shot("filter-handling");
-  // Up and Down move between the choices from the one in force.
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await Promise.all([called(), page.keyboard.press("Enter")]);
-  await off("Handling: Not notified").waitFor();
-  assert.equal(new URL(page.url()).search, "?q=-outcome%3Anotified", name);
-  // The keyboard stays on the chip, also when its cross is gone.
-  const focused = () => page.locator("[data-field] :focus").getAttribute("aria-label");
-  assert.equal(await focused(), "Edit Handling: Not notified", name);
-  await off("Handling: Not notified").press("Enter");
-  await option(chips, "Handling").waitFor();
-  await page.locator('[data-field="handling"] :focus').waitFor();
-  assert.equal(await focused(), "Handling", name);
-  await choose("Handling", "Not notified");
-  await off("Handling: Not notified").waitFor();
-  await choose("Handling", "Undecided or failed", "Edit Handling: Not notified");
-  await off("Handling: Undecided or failed").waitFor();
-  assert.equal(query(), "outcome:unknown,failed", name);
-  // One of its choices takes the place of the other, the spam flag included.
-  await choose("Handling", "Spam", "Edit Handling: Undecided or failed");
-  await off("Handling: Spam").waitFor();
-  assert.equal(query(), "is:spam", name);
-  await off("Handling: Spam").click();
-  await page.getByText("[Example] Please verify your device").waitFor();
-  assert.equal(new URL(page.url()).search, "", name);
-  for (const [label, operator] of [
-    ["To do", "is:todo"],
-    ["Kept", "is:kept"],
-    ["Done", "is:done"],
+  const pressed = (where, label) =>
+    line(where).locator('button[aria-pressed="true"]', { hasText: label });
+  for (const [where, label, operator] of [
+    ["Handling", "Not notified", "-outcome:notified"],
+    // Another of the line takes its place, the spam flag included.
+    ["Handling", "Undecided or failed", "outcome:unknown,failed"],
+    ["Handling", "Spam", "is:spam"],
+    ["State", "To do", "is:todo is:spam"],
+    ["State", "Kept", "is:kept is:spam"],
+    ["State", "Done", "is:done is:spam"],
   ]) {
     /* oxlint-disable no-await-in-loop -- One choice after another. */
-    await choose("State", label);
-    await off(`State: ${label}`).waitFor();
-    assert.equal(query(), operator, name);
-    await off(`State: ${label}`).click();
-    await option(chips, "State").waitFor();
+    await choose(where, label);
+    await pressed(where, label).waitFor();
+    await page.waitForFunction(
+      (expected) => new URLSearchParams(location.search).get("q") === expected,
+      operator,
+    );
+    assert.equal(await line(where).locator('[aria-pressed="true"]').count(), 1, name);
     /* oxlint-enable no-await-in-loop */
   }
-  // Has files has no choices: a tap turns it on, and its cross off.
-  await Promise.all([called(), option(chips, "Has files").click()]);
-  await off("Has files").waitFor();
-  assert.equal(query(), "has:attachment", name);
-  await page.getByText("【約定のお知らせ】国内株式").waitFor();
-  assert.equal(await box.inputValue(), "", name);
+  // Another tap takes one off, also from the keyboard, which stays on it.
+  await choice("Handling", "Spam").click();
+  await pressed("Handling", "Spam").waitFor({ state: "detached" });
+  await choice("State", "Done").press("Enter");
+  await pressed("State", "Done").waitFor({ state: "detached" });
+  assert.equal(
+    await choice("State", "Done").evaluate((button) => button === document.activeElement),
+    true,
+    name,
+  );
+  await page.waitForURL((url) => url.search === "");
+  await page.getByText("[Example] Please verify your device").waitFor();
   // A choice shows at once, and the next one is added to it while the list is still read.
   let answer;
   const held = new Promise((resolve) => {
@@ -2375,38 +2449,80 @@ async function visit(size, colorScheme) {
     await route.continue();
   });
   await choose("State", "Kept");
-  await off("State: Kept").waitFor();
-  await off("Has files").click();
-  await option(chips, "Has files").waitFor();
-  // Choices opened meanwhile, and what is typed, stay when the list comes.
-  panel = await openFilter("To");
-  await panel.getByRole("combobox", { name: "To" }).fill("own");
+  await pressed("State", "Kept").waitFor();
+  await choice("What", "With files").click();
+  await pressed("What", "With files").waitFor();
+  await choice("What", "With files").click();
+  // What is typed meanwhile stays when the list comes.
+  await choice("Who", "To…").click();
+  await person.fill("own");
   answer();
   await page.unroute("**/api/web/fn/**", { behavior: "wait" });
   await page.waitForLoadState("networkidle");
   assert.equal(query(), "is:kept", name);
-  assert.equal(await panel.getByRole("combobox", { name: "To" }).inputValue(), "own", name);
+  assert.equal(await person.inputValue(), "own", name);
   await page.keyboard.press("Escape");
-  await off("State: Kept").click();
-  await option(chips, "State").waitFor();
-  assert.equal(new URL(page.url()).search, "", name);
+  await takeOff("Kept").click();
   await page.getByText("[Example] Please verify your device").waitFor();
-  // SMS alone keep State and Handling, and drop mail's own filters.
-  await choose("Handling", "Not notified");
-  await off("Handling: Not notified").waitFor();
-  await choose("Type", "SMS");
-  await off("Type: SMS").waitFor();
+  assert.equal(new URL(page.url()).search, "", name);
+
+  // Down the list the box is still there, and so are the conditions it opens; a choice
+  // starts at the top. A mail opened from the rows closes them.
+  const scrolled = () =>
+    page.evaluate(
+      () =>
+        (document.querySelector("[data-list-pane]").scrollHeight >
+        document.querySelector("[data-list-pane]").clientHeight
+          ? document.querySelector("[data-list-pane]").scrollTop
+          : 0) + window.scrollY,
+    );
+  await page.locator("li[data-mail]").nth(30).scrollIntoViewIfNeeded();
+  assert.ok((await scrolled()) > 200, name);
+  // Playwright scrolls to what it clicks, so the box is looked for first.
+  const stuck = await box.boundingBox();
+  assert.ok(stuck.y >= 0 && stuck.y < 80, `${name}: box at ${stuck.y}`);
+  await conditions.click();
+  const inView = await choice("Who", "From…").boundingBox();
+  assert.ok(inView.y > 0 && inView.y < 150, `${name}: conditions at ${inView.y}`);
+  await choice("Handling", "Not notified").click();
+  await page.waitForURL(/outcome/);
+  await page.waitForFunction(() => window.scrollY === 0);
+  await page.waitForLoadState("networkidle");
+  assert.equal(await scrolled(), 0, name);
+  // Opened at the top and scrolled away with the rows, they come back in one tap.
+  await page.locator("li[data-mail]").nth(30).scrollIntoViewIfNeeded();
+  await conditions.click();
+  const back = await choice("Who", "From…").boundingBox();
+  assert.ok(back.y > 0 && back.y < 150, `${name}: conditions at ${back.y}`);
+  // A mail opened leaves what was typed and not searched.
+  await box.fill("draft");
+  await page.locator("li[data-mail] a").first().click();
+  await page.waitForURL((url) => url.pathname.startsWith("/m/"));
+  await page.goBack();
+  await takeOff("Not notified").waitFor();
+  assert.equal(await isOpen(), false, name);
+  assert.equal(await box.inputValue(), "", name);
+
+  // SMS alone keep State and Handling, and drop mail's own conditions.
+  await choose("What", "SMS");
+  await pressed("What", "SMS").waitFor();
   assert.equal(new URL(page.url()).search, "?type=sms&q=-outcome%3Anotified", name);
   assert.deepEqual(
-    await chips.getByRole("listitem").allTextContents(),
-    ["Not notified", "SMS", "State"],
+    await page.locator("fieldset legend").allTextContents(),
+    ["What", "State", "Handling"],
     name,
   );
+  // Words are not found in SMS, so they are a search of mail.
+  await box.fill("invoice");
+  await Promise.all([called(), box.press("Enter")]);
+  await page.waitForURL((url) => !url.search.includes("type"));
+  assert.equal(query(), "invoice -outcome:notified", name);
   assert.deepEqual(problems, [], name);
-  // A negation left in the box stays in place when a chip of SMS changes.
+  // A negation left in the box stays in place when a condition of SMS changes.
   await page.goto(`${access.origin}/mail?type=sms&q=-outcome:failed`);
   await choose("State", "Kept");
-  await off("State: Kept").waitFor();
+  await pressed("State", "Kept").waitFor();
+  await page.waitForURL(/kept/);
   assert.equal(query(), "-outcome:failed is:kept", name);
   assert.equal(await box.inputValue(), "-outcome:failed", name);
   // The search's address from before leads to the same screen, which the Worker renders
@@ -2512,12 +2628,13 @@ async function visit(size, colorScheme) {
       )
       .bind(replyKey),
   ]);
-  // The sent list's own answer: a refresh of the list before can still arrive first.
+  // The sent list's own answer: a refresh of the list before, which holds the reply of
+  // the same subject, can still arrive first.
   const [sentList] = await Promise.all([
     page.waitForResponse(
       async (response) =>
         response.url().includes("/api/web/fn/") &&
-        (await response.text().catch(() => "")).includes("Synthetic quarterly report"),
+        (await response.text().catch(() => "")).includes("sent_send_synthetic-screens"),
     ),
     page.getByRole("link", { name: "Sent", exact: true }).click(),
   ]);
@@ -3058,27 +3175,26 @@ async function visit(size, colorScheme) {
   await page.goto(`${access.origin}/mail`);
   await smsRow.waitFor();
 
-  // Type keeps SMS alone, and its chip's cross shows mail again; Mail leaves the SMS out.
+  // SMS keeps SMS alone, and its cross shows mail again; Mail leaves the SMS out.
   const mailRows = page.locator('li[data-mail^="mail_"]');
-  await choose("Type", "SMS");
-  await off("Type: SMS").waitFor();
+  await choose("What", "SMS");
+  await pressed("What", "SMS").waitFor();
   assert.equal(new URL(page.url()).search, "?type=sms", name);
   await smsRow.waitFor();
   await mailRows.first().waitFor({ state: "detached" });
-  await shot("filters-sms");
+  await shot("conditions-sms");
+  await shut();
   // A fresh read keeps SMS alone.
   await page.waitForLoadState("networkidle");
   await Promise.all([called(), pullDown()]);
   await settled();
   assert.equal(await mailRows.count(), 0, name);
   await smsRow.waitFor();
-  await off("Type: SMS").click();
+  await takeOff("SMS").click();
   await mailRows.first().waitFor();
   assert.equal(new URL(page.url()).search, "", name);
-  panel = await openFilter("Type");
-  assert.deepEqual(await choices(panel), ["* Mail and SMS", "Mail", "SMS"], name);
-  await option(panel, "Mail").click();
-  await off("Type: Mail").waitFor();
+  await choose("What", "Mail");
+  await pressed("What", "Mail").waitFor();
   assert.equal(new URL(page.url()).search, "?type=mail", name);
   await mailRows.first().waitFor();
   await smsRow.waitFor({ state: "detached" });
@@ -3093,12 +3209,12 @@ async function visit(size, colorScheme) {
     .bind(new Date(start - 47 * 60_000).toISOString(), Date.now() - 60_000)
     .run();
   await page.goto(`${access.origin}/mail?q=is:todo`);
-  await off("State: To do").waitFor();
+  await takeOff("To do").waitFor();
   assert.equal(await page.locator("li[data-mail]").count(), 1, name);
   const keptRow = page.locator('li[data-mail="mail_synthetic-1"]');
   await keptRow.getByRole("link", { name: /, kept, / }).waitFor();
   await pane.getByText("The owner must reply.").waitFor();
-  await shot("filter-to-do");
+  await shot("to-do-search");
   // A start time before the mail, so Back to To do is offered (it reads new once taken
   // back); set after the To do list, where it would make the other mail new too.
   await catalog
@@ -3124,8 +3240,11 @@ async function visit(size, colorScheme) {
   await actions.getByRole("button", { name: "Keep" }).waitFor();
   assert.equal(await actions.getByRole("button", { name: "Done" }).count(), 0, name);
   // Back to To do takes the decision back; Keep then keeps it with no note.
+  // The buttons that came are deaf at first, as a second tap was meant for the ones before.
+  await page.waitForTimeout(900);
   await Promise.all([called(), actions.getByRole("button", { name: "Back to To do" }).click()]);
   await actions.getByRole("button", { name: "Done" }).waitFor();
+  await page.waitForTimeout(900);
   await Promise.all([called(), actions.getByRole("button", { name: "Keep" }).click()]);
   await actions.getByRole("button", { name: "Back to To do" }).waitFor();
   assert.equal(await actions.getByRole("button", { name: "Keep" }).count(), 0, name);

@@ -17,7 +17,7 @@ Gmail's INBOX label as the Grok inbox bot's to-do list.
 | `kept` without a note, `new` to take a decision back, page buttons Done, Keep and Back to To do (ADR 0017 amendment of 2026-12-18) | done |
 | Bold `new` rows and row swipes (left Done or back to To do, right Keep) | [done](#the-web-client) |
 | `outcome:` search operator and the search's Outcome filter | [done](#searching-by-state) |
-| The search's Spam filter (`is:spam`, `-is:spam`) | [done](web-client.md#filters) |
+| The search's Spam filter (`is:spam`, `-is:spam`) | [done](web-client.md#conditions) |
 | Four routing outcomes `notify`, `leave`, `ignore`, `unknown` (ADR 0017 item 7), low confidence → `leave` (item 8) | implemented ([routing dispatch](routing-dispatch.md#outcomes)) |
 | Routing writes `done` (`ignore` rule, owner `handled`) | [implemented](#routing-closes-mail) |
 | Classifier `ignore` writes `done` when a sender note allows it (item 12) | [implemented](#routing-closes-mail) |
@@ -258,13 +258,13 @@ is not found yet.
 `src/mail-read.ts` mirrors `mailOutcome`): a delivered notification, then an
 owner that handled the mail, then the job's outcome, then its state. Its value
 takes any case. The owner asked for it on 2026-12-12 at 04:53 UTC, with the
-state and, later, spam. `outcome:none` covers mail with no routing job for
-its bytes or a record with no result. `outcome:unknown` means a recorded
-undecided result. Negation keeps mail with no result unless `none` is one of
-the exclusions. The owner chose on 2026-12-18 at 15:30
-UTC that "Not notified" means every mail fumi did not notify, not only the
-`left` result, when the list and the search become one screen;
-`-outcome:notified` writes it ([web client filters](web-client.md#filters)).
+state and, later, spam. `outcome:none` covers mail with no routing job for its
+bytes or a record with no result. `outcome:unknown` means a recorded undecided
+result. Negation keeps mail with no result unless `none` is one of the
+exclusions. The owner chose on 2026-12-18 at 15:30 UTC that "Not notified" means
+every mail fumi did not notify, not only the `left` result, when the list and
+the search become one screen; `-outcome:notified` writes it
+([web client conditions](web-client.md#conditions)).
 
 A search with `is:`, `outcome:` or `-outcome:` walks only live captures (since
 the start time for `is:new`); one with `rfc822msgid:` or `is:kept` reads its few
@@ -285,8 +285,8 @@ The [web client](web-client.md) reads and changes the same state:
   Before the start time it lists only `kept` items.
 - **As a list.** `/mail?q=is:todo` lists both together, newest first, with the
   `is:todo` condition of the search tools (`listFilterSql` gives `listLiveMail`
-  and the SMS list the clause). The State chip's "To do" writes it. It goes with
-  Handling and Type on the list, and with any other filter in a mail search.
+  and the SMS list the clause). The State line's "To do" writes it. It goes with
+  Handling and the kind on the list, and with any other filter in a mail search.
 - **Row marks.** A `new` or `kept` row's sender is bold, and a `new` row's
   subject (an SMS's text) is in full ink, as an unread mail in a mail app
   (owner, 2026-12-12 17:30 UTC: "new in bold, like Gmail"); `done` and stateless
@@ -328,12 +328,12 @@ The [web client](web-client.md) reads and changes the same state:
   so a double tap is one change. The buttons are 48 px tall on a phone. The
   actor is `web`, which agents cannot claim. Imported mail and stateless items
   show no region and no buttons.
-- **State filter.** The [State chip](web-client.md#filters) has Any, To do, Kept
+- **State filter.** The [State line](web-client.md#conditions) has To do, Kept
   and Done on every view, written as the
-  [`is:` operators](#searching-by-state); any typed state sets the chip
-  (`is:unmarked` shows "Unmarked"), and `is:TODO` reads as `is:todo`, as the
-  search reads it. A second `is:` state
-  stays in the box as typed, as other repeated operators do.
+  [`is:` operators](#searching-by-state); any typed state shows there
+  (`is:unmarked` as "Unmarked"), and `is:TODO` reads as `is:todo`, as the search
+  reads it. A second `is:` state stays in the box as typed, as other repeated
+  operators do.
 - **Copies.** Each original keeps its own state, as `set_mail_state` changes one
   original: a message that reached two fumi addresses is two rows of "To do",
   and Done on one leaves the other. The page does not list the copies' states

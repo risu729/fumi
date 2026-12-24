@@ -26,9 +26,6 @@ export function getRouter() {
       placed = entry;
       return true;
     },
-    // The router carries the place of what scrolls sideways to the next address. The filter
-    // chips start over there, as the ones in force come first (web/filters.tsx).
-    scrollToTopSelectors: ["[data-chips]"],
     parseSearch,
     stringifySearch,
     ...(nonce ? { ssr: { nonce } } : {}),
