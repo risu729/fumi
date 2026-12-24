@@ -68,7 +68,7 @@ export function Marked({ text, words }: { text: string; words: string | null }) 
 
 /**
  * How fumi handled the mail, in one icon and the words a pointer or a screen reader gets.
- * A row answers only "was I told?" (ADR 0029): mail left alone and mail a rule ignored
+ * A row answers only "was I told?" (ADR 0030): mail left alone and mail a rule ignored
  * look alike, and the mail's page says which it was and why.
  */
 function handlingOf(outcome: MailOutcome) {
@@ -90,7 +90,7 @@ const STATE_WORDS = { new: "to do", kept: "kept", done: "done" } as const;
 const count = (files: number) => (files === 1 ? "1 attachment" : `${files} attachments`);
 
 /**
- * One mail in two lines (ADR 0029): who and when, then the subject running into the
+ * One mail in two lines (ADR 0030): who and when, then the subject running into the
  * preview. A third line only for what is still owed on a kept mail, or for where a search
  * found its words. The whole row is one link to the mail; every text here is the sender's
  * or an agent's, and React writes it as text only.

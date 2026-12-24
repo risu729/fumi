@@ -1,4 +1,4 @@
-# ADR 0029: Redesign the web client around what is still to do
+# ADR 0030: Redesign the web client around what is still to do
 
 Status: accepted by the owner on 2026-12-24. At 11:08 UTC, on the filter sheet,
 the owner asked for a redesign of every screen with Claude Design, a fundamental

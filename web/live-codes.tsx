@@ -1,4 +1,4 @@
-// The codes and sign-in links that still work, at the top of To do (ADR 0029): what the
+// The codes and sign-in links that still work, at the top of To do (ADR 0030): what the
 // owner opens fumi for in a hurry, one tap from the clipboard or the site.
 import { Link } from "@tanstack/react-router";
 import Check from "lucide-react/icons/check";

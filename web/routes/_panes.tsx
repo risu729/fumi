@@ -10,7 +10,7 @@ import { ToDo } from "../todo.tsx";
 import { useWide } from "../wide.ts";
 
 /**
- * The lists and what they open (ADR 0029). A phone shows one or the other; a wide window
+ * The lists and what they open (ADR 0030). A phone shows one or the other; a wide window
  * shows them side by side, each scrolling by itself, and the list stays as it is while one
  * mail after another is opened from it. So this frame draws the list, from what its route
  * read, and the routes of the lists draw nothing themselves.

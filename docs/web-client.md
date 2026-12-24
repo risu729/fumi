@@ -3,7 +3,7 @@
 fumi's own web client for the owner
 ([ADR 0008](adr/0008-owner-web-client-and-gmail-as-backup.md),
 [ADR 0013](adr/0013-web-client-server-rendering-and-libraries.md),
-[ADR 0029](adr/0029-redesign-the-web-client.md)). This page says what is
+[ADR 0030](adr/0030-redesign-the-web-client.md)). This page says what is
 implemented. The order of the remaining work is in the
 [roadmap](roadmap.md#phase-4-owner-web-client).
 
@@ -20,7 +20,7 @@ images and PDFs and download every file, the settings screen at `/settings` (the
 signed-in identity, its scopes and [notifications](#notifications)), the web app
 manifest, the icons and the service worker.
 
-The redesign of [ADR 0029](adr/0029-redesign-the-web-client.md) is built in
+The redesign of [ADR 0030](adr/0030-redesign-the-web-client.md) is built in
 parts: its look, the two-line rows, To do as the home screen and the
 [panes](#places-and-panes) of a wide window are in. The filters, the mail page
 and the settings screen still have their earlier layout in the new colours.
@@ -328,7 +328,7 @@ A row, as the server function returns it:
   newest page; a `before` that is not text (`?before=123`) is ignored. A
   position written by hand lists the mail older than it, which the same sign-in
   can read anyway.
-- **Rows** ([ADR 0029](adr/0029-redesign-the-web-client.md), `Row` in
+- **Rows** ([ADR 0030](adr/0030-redesign-the-web-client.md), `Row` in
   `web/mail-list.tsx`). Two lines, 55 px: the sender with its
   [logo](bimi.md#showing-it) if it has one, a mark for kept or done, and the
   time; then the subject running into the preview, the number of files with a
@@ -390,7 +390,7 @@ reader ("Notified · security"). Left and ignored mail have the same icon and
 and why, in the line below. The owner first asked for the outcome on seeing the
 list without it (2026-12-11 08:49 UTC: "え、 どう対応されたかわかんないじゃん");
 the reasons in words left the row for its density
-([ADR 0029](adr/0029-redesign-the-web-client.md)).
+([ADR 0030](adr/0030-redesign-the-web-client.md)).
 
 | On a row | Icon (lucide) |
 | --- | --- |
@@ -1012,7 +1012,7 @@ is `{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
 details could not be loaded." with a "Try again" button, and is tried again on
 the next opening too; a second opening reads nothing. The sheets the list opened
 from a row's icon and sender until 2026-12-24 are gone
-([ADR 0029](adr/0029-redesign-the-web-client.md)): a tap on a row opens the
+([ADR 0030](adr/0030-redesign-the-web-client.md)): a tap on a row opens the
 mail.
 
 - **"How it arrived"** (`readMailSender` in `src/mail-read.ts`): one line each,
@@ -1725,7 +1725,7 @@ left a tap on a code's notification showing nothing on the owner's phone
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch. They are named in `web/app.css`:
 ink, muted ink, hairlines and one hover ground, `accent` for what is kept and
-`warn` for problems ([ADR 0029](adr/0029-redesign-the-web-client.md)). Text is
+`warn` for problems ([ADR 0030](adr/0030-redesign-the-web-client.md)). Text is
 in IBM Plex Sans and codes in IBM Plex Mono, two Latin files the build takes
 from their packages and fumi serves; Japanese is in the device's own font.
 

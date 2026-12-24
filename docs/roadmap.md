@@ -629,7 +629,7 @@ and verification codes arrive by Web Push.
       conversation on both pages, and the conversation in MCP `read_email`
       (owner, 15:33 UTC;
       [agent mail: conversation](agent-mail.md#conversation)).
-- [ ] The redesign ([ADR 0029](adr/0029-redesign-the-web-client.md), owner
+- [ ] The redesign ([ADR 0030](adr/0030-redesign-the-web-client.md), owner
       2026-12-24 11:49 UTC), the phone and the laptop together in each part:
   - [x] the look, two-line rows, To do as the home screen, the list beside the
         mail on a wide window;

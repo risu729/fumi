@@ -45,7 +45,7 @@ const live = (shown: Shown) => (
 );
 
 /**
- * To do, the home screen (ADR 0029): the codes and sign-in links that still work, then the
+ * To do, the home screen (ADR 0030): the codes and sign-in links that still work, then the
  * mail and SMS an agent or the owner kept, then the new ones nobody has decided on.
  */
 export function ToDo({ loaded }: { loaded: ListAnswer }) {

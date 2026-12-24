@@ -7,7 +7,7 @@ import Settings from "lucide-react/icons/settings";
 import type { ReactNode } from "react";
 
 /**
- * The places of the app (ADR 0029). Settings is opened rarely, so on a phone it is an icon
+ * The places of the app (ADR 0030). Settings is opened rarely, so on a phone it is an icon
  * at the top of To do and not a fourth place under the thumb.
  */
 const places = [

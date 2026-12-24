@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Text in IBM Plex Sans, codes in IBM Plex Mono (ADR 0029), served by fumi: the page's
+/* Text in IBM Plex Sans, codes in IBM Plex Mono (ADR 0030), served by fumi: the page's
    policy allows no other font host. Japanese uses the device's own font. */
 @font-face {
   font-family: "IBM Plex Sans Variable";
@@ -22,7 +22,7 @@
 }
 
 /* Light and dark follow the system setting; the app has no switch (ADR 0013). Neutral ink,
-   one accent for what is kept (still owed) and one colour for problems (ADR 0029). */
+   one accent for what is kept (still owed) and one colour for problems (ADR 0030). */
 :root {
   color-scheme: light dark;
   --surface: light-dark(#ffffff, #17191c);

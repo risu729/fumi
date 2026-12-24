@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * From this width a list and what it opens stand side by side (ADR 0029): Tailwind's `lg`,
+ * From this width a list and what it opens stand side by side (ADR 0030): Tailwind's `lg`,
  * which the classes of web/routes/_panes.tsx use.
  */
 const WIDE = "(min-width: 64rem)";

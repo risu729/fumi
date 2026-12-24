@@ -279,7 +279,7 @@ new, new for over a day, kept, and kept for over seven days.
 The [web client](web-client.md) reads and changes the same state:
 
 - **To do** (`/`) is the home screen since 2026-12-24
-  ([ADR 0029](adr/0029-redesign-the-web-client.md),
+  ([ADR 0030](adr/0030-redesign-the-web-client.md),
   [web client: To do](web-client.md#to-do)): the codes and links that still
   work, then the `kept` mail and SMS with their notes, then the `new` ones.
   Before the start time it lists only `kept` items.

@@ -4,7 +4,7 @@ import { PaneFailed } from "../load-failed.tsx";
 import { getToDo } from "../mail.ts";
 
 /**
- * Old addresses of the list, which was `/` until To do took its place (ADR 0029):
+ * Old addresses of the list, which was `/` until To do took its place (ADR 0030):
  * `?q=`, `?type=` and `?before=` go to All mail as they are. `?show=todo` is this screen,
  * `?show=not-notified` the query `-outcome:notified` (owner, 2026-12-18 15:30 UTC).
  */
