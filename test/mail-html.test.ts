@@ -122,6 +122,7 @@ describe("mail HTML cleaner", () => {
       "protocol-relative.png",
       "divider.png",
       "a.png?x=1&y=2",
+      "confirm.png",
       "dup-first.png",
       "mobile.png",
       "body.png",
@@ -147,13 +148,14 @@ describe("mail HTML cleaner", () => {
     expect(sources.map((img) => img["src"] ?? null)).toEqual([
       proxied(evil("photo.png")),
       proxied(evil("protocol-relative.png")),
-      // fumi's own host, a private address, a port, an action word in the path.
+      // fumi's own host, a private address, a port.
       null,
       null,
       null,
       proxied(evil("divider.png")),
       proxied(evil("a.png?x=1&y=2")),
-      null,
+      // An action word stops a link, not an image.
+      proxied(evil("confirm.png")),
       // A browser reads the first of two sources.
       proxied(evil("dup-first.png")),
       // Hidden by its inline style but with a class: the style sheet may show it.

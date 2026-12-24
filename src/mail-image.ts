@@ -8,7 +8,7 @@
 // docs/web-client.md has the rules.
 import { HttpError } from "./auth.ts";
 import { fetchLinkFile } from "./link-fetch.ts";
-import { checkLinkUrl } from "./link-policy.ts";
+import { checkImageUrl } from "./link-policy.ts";
 
 /** Limits of one image fetch: smaller than a link download's, as a page waits for it. */
 export const MAIL_IMAGE_LIMITS = {
@@ -18,6 +18,12 @@ export const MAIL_IMAGE_LIMITS = {
   /** Remote addresses served for one mail; each one is a fetch from its sender. */
   perMail: 100,
 } as const;
+
+/**
+ * Sent with every image fetch: some hosts answer 403 to a request without one (seen
+ * 2026-12-24), as a Worker's `fetch` sends none by itself. It names fumi, never a browser.
+ */
+export const MAIL_IMAGE_USER_AGENT = "fumi-image/1 (+https://github.com/risu729/fumi)";
 
 /** `/api/web/mail/mail_<id>/image/<key>`: one remote image of one mail. */
 export const MAIL_IMAGE_ROUTE =
@@ -68,8 +74,8 @@ const withoutRootDot = (host: string) => host.toLowerCase().replace(/\.(?=:\d+$|
 
 /**
  * The address of a remote image fumi may fetch, or null: not `http(s)`, fumi's own host,
- * a user name, or refused by the link policy (a private or reserved host, fumi's zone,
- * a port, an action or login word in the path).
+ * a user name, or refused by the image policy (a private or reserved host, fumi's zone,
+ * a port).
  */
 export function remoteImage(value: string, ownHost: string): string | null {
   let url: URL;
@@ -81,10 +87,8 @@ export function remoteImage(value: string, ownHost: string): string | null {
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  // The link policy would drop a user name quietly; an image has no use for one.
-  if (url.username !== "" || url.password !== "") return null;
   if (withoutRootDot(url.host) === withoutRootDot(ownHost)) return null;
-  const checked = checkLinkUrl(url);
+  const checked = checkImageUrl(url);
   return checked.ok ? checked.url.href : null;
 }
 
@@ -273,6 +277,8 @@ export async function fetchRemoteImage(
   const result = await fetchLinkFile(address, {
     limits: MAIL_IMAGE_LIMITS,
     accept: "image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9",
+    userAgent: MAIL_IMAGE_USER_AGENT,
+    check: checkImageUrl,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
   if (!result.ok) return { ok: false, outcome: result.outcome };

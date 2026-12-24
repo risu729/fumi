@@ -6,6 +6,7 @@ import {
   inlineImageResponse,
   inlinePart,
   MAIL_IMAGE_LIMITS,
+  MAIL_IMAGE_USER_AGENT,
   remoteImage,
   remoteImageResponse,
   trackingImage,
@@ -41,6 +42,14 @@ describe("remote images in mail", () => {
     ])
       expect(remoteImage(refused, "fumi.example.com"), refused).toBeNull();
     expect(remoteImage("https://img.example.com/x.png", "fumi.example.com")).not.toBeNull();
+    // Words that stop a link stop no image: `logo-new` compacts to `logonew`.
+    for (const kept of [
+      "https://img.example.com/login/banner.png",
+      "https://img.example.com/logo-new2024.png",
+      "https://img.example.com/confirm.png",
+      "https://img.example.com/a.png?verified=1",
+    ])
+      expect(remoteImage(kept, own), kept).toBe(kept);
     expect(await imageKey("https://img.example.com/logo.png")).toMatch(/^[0-9a-f]{32}$/);
     expect(await imageKey("https://img.example.com/logo.png")).not.toBe(
       await imageKey("https://img.example.com/logo.png?x"),
@@ -58,8 +67,6 @@ describe("remote images in mail", () => {
       "https://localhost/x.png",
       "https://img.example.com:8443/x.png",
       "https://user@img.example.com/x.png",
-      "https://img.example.com/unsubscribe.png",
-      "https://img.example.com/login/banner.png",
       "https://worker.example.workers.dev/x.png",
     ])
       expect(remoteImage(refused, own), refused).toBeNull();
@@ -236,9 +243,11 @@ describe("remote images in mail", () => {
     expect(send).toHaveBeenCalledTimes(1);
     const [asked, init] = send.mock.calls[0]!;
     expect(asked).toBe(url);
-    // Only what it accepts: no cookie, referrer, or anything of the owner's browser.
+    // Only what it accepts and fumi's own name: no cookie, referrer, or anything of the
+    // owner's browser.
     expect([...new Headers(init?.headers)]).toEqual([
       ["accept", "image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9"],
+      ["user-agent", MAIL_IMAGE_USER_AGENT],
     ]);
     expect(init?.redirect).toBe("manual");
 
@@ -260,6 +269,20 @@ describe("remote images in mail", () => {
       });
       expect(typed.headers.get("Content-Type")).toBe(type);
     }
+  });
+
+  it("follows a redirect to a path with an action word", async () => {
+    const asked: string[] = [];
+    const response = await remoteImageResponse("http://img.example.com/a.png", false, {
+      fetch: async (url) => {
+        asked.push(String(url));
+        return asked.length === 1
+          ? new Response(null, { status: 302, headers: { Location: "/login/a.png" } })
+          : new Response(png);
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(asked).toEqual(["http://img.example.com/a.png", "http://img.example.com/login/a.png"]);
   });
 
   it("answers 502 for what is not an image, and logs no address", async () => {

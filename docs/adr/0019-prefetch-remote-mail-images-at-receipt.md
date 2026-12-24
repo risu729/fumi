@@ -101,8 +101,10 @@ Date: 2026-12-12
   longer visible to them. Unlike Apple's relays, one relay and one recipient do
   not hide the owner among many readers.
 - Any sender whose mail is not spam can make fumi send up to 100 image requests
-  per mail without the owner's action; one-time image addresses the action-word
-  list misses are used up at receipt; images that change after sending
+  per mail without the owner's action; one-time image addresses are used up at
+  receipt (all of them since the 2026-12-24 amendment of
+  [ADR 0016](0016-remote-mail-images-through-fumi.md), which stopped applying
+  the action-word list to images); images that change after sending
   (countdowns, prices) show as they were at receipt; personal images (names,
   codes, tickets) stay in R2 with the mail.
 - Storage grew by 55 KB, 93 KB and 1.7 MB in three measured mails; even 1 MB for
