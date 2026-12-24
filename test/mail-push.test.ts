@@ -428,6 +428,73 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect(fetched).not.toHaveBeenCalled();
     expect(await run(unreadable)).toEqual({ status: "none" });
   });
+
+  it("tags with the domain the rules read, without reading it again", async () => {
+    const fetched = pushService();
+    const router = await compileShadowRouter(
+      JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [],
+        rules: [
+          { id: "synthetic-code", priority: 0, match: "hasCode", push: true },
+          {
+            id: "synthetic-domain",
+            priority: 1,
+            match: 'authDomain == "other.invalid"',
+            outcome: "ignore",
+            push: true,
+          },
+        ],
+        fallback: "unresolved",
+      }),
+      [],
+    );
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    let domainReads = 0;
+    const database = new Proxy(env.MAIL_CATALOG, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        if (key !== "withSession") return value.bind(target) as unknown;
+        return (constraint: string) =>
+          new Proxy(target.withSession(constraint), {
+            get(session, name) {
+              const member: unknown = Reflect.get(session, name);
+              if (typeof member !== "function") return member;
+              return (...args: unknown[]) => {
+                if (name === "prepare" && String(args[0]).includes("FROM routing_auth_domains"))
+                  domainReads++;
+                return Reflect.apply(member, session, args) as unknown;
+              };
+            },
+          });
+      },
+    });
+    const run = async (id: string, domain: string) => {
+      const rawKey = await mail(id, { code });
+      await env.MAIL_CATALOG.prepare(
+        "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES(?,?,?,'pass',0)",
+      )
+        .bind(rawKey, sha256, domain)
+        .run();
+      const result = await pushMail({ ...configured, MAIL_CATALOG: database }, rawKey, {
+        final: true,
+        now: NOW,
+        configuration: async () => ({ artifact: { enabled: true }, owners: [], router }),
+        rulePushStored: async () => true,
+      });
+      expect(result.status).toBe("pushed");
+      const init = fetched.mock.calls.at(-1)![1]!;
+      return open(new Uint8Array(await new Response(init.body).arrayBuffer()), phone);
+    };
+    expect(await run("authenticated", "example.invalid")).toMatchObject({
+      tag: "from:sender@example.invalid",
+    });
+    expect(await run("another-domain", "other.invalid")).not.toHaveProperty("tag");
+    expect(await run("no-domain", "")).not.toHaveProperty("tag");
+    expect(domainReads).toBe(3);
+  });
+
   it("waits for an owner that has not answered, then pushes anyway", async () => {
     const fetched = pushService();
     const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
