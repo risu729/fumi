@@ -1685,8 +1685,8 @@ when `navigate` fails the focused window stays on its page, and when `focus`
 fails nothing opens. The earlier order (navigate, then focus the old client)
 left a tap on a code's notification showing nothing on the owner's phone
 (2026-12-21 04:08 UTC). The new order is checked with stand-in clients in
-`test/web-screens.mjs`; a real tap on the phone is not checked yet.
-It has no `fetch` handler and stores nothing.
+`test/web-screens.mjs`, and the owner confirmed it on the phone (2026-12-24
+03:20 UTC). It has no `fetch` handler and stores nothing.
 
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch.
