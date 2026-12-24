@@ -368,6 +368,46 @@ signed acceptance. **Broader closure fails the safety check.** The earlier
 [spam check](adr/0021-flag-and-close-spam.md#rollout-2026-12-12) also cannot
 establish safety for arbitrary mail.
 
+### Trial on stored live mail
+
+The owner chose on 2026-12-24 at 04:05 UTC to try this proposal without
+changing what production does. The trial replays stored live mail instead of
+running beside new mail, so it can be compared with what later happened to each
+mail. Adopting any of it needs another decision by the owner.
+
+`POST /api/admin/routing-compare` (`src/routing-compare.ts`), behind Access with
+the `mail:routing` scope, takes up to 10 live mails and 3 models with the
+instructions to try:
+
+```json
+{
+  "mailIds": ["mail_…"],
+  "models": ["claude-haiku-5-5"],
+  "instructions": "Close only mail that …",
+  "senderNotes": []
+}
+```
+
+Each model reads what the classifier would have read (the same body, bounds,
+`fumiChecks` and matching of sender notes, with the receive time as the
+evaluation time) and answers with one decision and one of its reasons:
+
+| Decision | Reasons |
+| --- | --- |
+| `notify_now` | `security`, `deadline`, `schedule`, `payment`, `reply` |
+| `leave_for_sweep` | `action`, `information`, `offer` |
+| `close_no_action` | `promotion`, `acknowledgement`, `routine_notice`, `sender_note`, `spam` |
+| `insufficient_information` | `ambiguous_action`, `missing_fact` |
+
+The response holds, per mail and model, the decision and reason, or a fixed
+code, with the time and tokens taken; never the mail or the model's text. A
+reason of another decision is `model_invalid_answer`. The route decides nothing:
+it reads neither the live policy nor stored classifications, and writes no
+classification, job, mail state, notification or model budget. Only the
+sender-signal cache of rules (`routing_auth_domains`) can gain a row. Its calls
+are billed to the classifier's credential and are not counted in
+`maxCallsPerDay`, so the operator bounds the run.
+
 ### Before any live trial
 
 An ordinary `leave` can enable [remote images](../src/remote-image-gate.ts) and

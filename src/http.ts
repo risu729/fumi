@@ -11,6 +11,7 @@ import {
   handleLinkSelectionCompare,
   LINK_SELECTION_COMPARE_PATH,
 } from "./link-selection-compare.ts";
+import { handleRoutingCompare, ROUTING_COMPARE_PATH } from "./routing-compare.ts";
 import { handleArchiveRepair } from "./archive-repair-http.ts";
 import { handleProcessingRetry } from "./processing-retry-http.ts";
 import { DOWNLOAD_PATH_PREFIX, handleAttachmentDownload } from "./attachment-download.ts";
@@ -157,6 +158,9 @@ app.all(CLAUDE_CREDENTIAL_CHECK_PATH, sameOrigin, accessJwt, (c) =>
 );
 app.all(LINK_SELECTION_COMPARE_PATH, sameOrigin, accessJwt, (c) =>
   handleLinkSelectionCompare(c.req.raw, c.env, c.var.principal),
+);
+app.all(ROUTING_COMPARE_PATH, sameOrigin, accessJwt, (c) =>
+  handleRoutingCompare(c.req.raw, c.env, c.var.principal),
 );
 app.all(`/api/admin/gmail-import/${REST}`, sameOrigin, accessJwt, (c) => {
   const principal = c.var.principal;
