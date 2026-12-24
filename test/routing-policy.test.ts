@@ -1280,6 +1280,10 @@ describe("bounded private routing policy in workerd", () => {
       );
     }
     expect(fetcher).toHaveBeenCalledTimes(3);
+    // Also when that pass cannot reach the classifier: no other hour starts.
+    expect(
+      await resolveRoutingPolicy(withoutCredential(), input, { now: () => now + 2_700_000 }),
+    ).toMatchObject({ outcome: "notify", evidenceCode: "classification_failed" });
     // A new policy asks again.
     await configure({ maxCallsPerDay: 9 });
     fetcher.mockResolvedValueOnce(output());

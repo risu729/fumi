@@ -451,16 +451,27 @@ export async function resolveRoutingPolicy(
       AND ${table}.lease_until<=?`)
     .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey, now, now)
     .run();
-  /** A hold that spends no attempt: recorded, and a failure an hour after the first. */
+  /** A hold that spends no attempt: recorded, and a failure an hour after the first or
+   * once no attempt is left. */
   const unjudged = async (code: string) => {
     const row = await db
       .prepare(`UPDATE ${table} SET state='held',result_json=NULL,failure_code=?,
       held_since=COALESCE(held_since,?),updated_at=?
       WHERE raw_key=? AND policy_sha256=? AND source_sha256=? AND manifest_key=? AND state!='complete'
-      AND lease_until<=? RETURNING held_since`)
-      .bind(code, now, now, source.rawKey, policySha, source.rawSha256, source.manifestKey, now)
-      .first<{ held_since: number }>();
-    return row && now >= row.held_since + UNJUDGED_MS ? failedOrChanged() : held(code);
+      AND lease_until<=? RETURNING (attempts>=3 OR held_since<=?) AS failed`)
+      .bind(
+        code,
+        now,
+        now,
+        source.rawKey,
+        policySha,
+        source.rawSha256,
+        source.manifestKey,
+        now,
+        now - UNJUDGED_MS,
+      )
+      .first<{ failed: number }>();
+    return row?.failed ? failedOrChanged() : held(code);
   };
   const failedOrChanged = async () =>
     (await currentPolicy(env, source, object.etag))
