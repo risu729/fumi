@@ -15,6 +15,7 @@ import {
   MailReadError,
   type MailReadEnvironment,
   readMailHtml,
+  readMailReservations,
   readMailPage,
   readMailRows,
   readMailSender,
@@ -26,6 +27,7 @@ import { readMailConversation, readSentConversation, sentSummaries } from "./mai
 import { previewText } from "./mail-preview.ts";
 import { getSentMail, OutboundError } from "./outbound.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
+import type { Reservation } from "./reservation.ts";
 import { newestFirst } from "./list-order.ts";
 import { listSmsRows, readSms } from "./sms-read.ts";
 import {
@@ -496,6 +498,28 @@ async function setState(
   return { status: "changed", state: result.state };
 }
 
+/** The mail's reservations, or none when they cannot be read: the mail opens without them. */
+async function safeReservations(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  timeZone: string,
+): Promise<Reservation[]> {
+  try {
+    return await readMailReservations(env, principal, id, timeZone);
+  } catch (error) {
+    // No such mail is the page's own answer, given by the reads beside this one.
+    if (!noSuchMail(error))
+      console.error(
+        JSON.stringify({
+          event: "mail_reservations_read_failed",
+          error: error instanceof Error ? error.name : "unknown",
+        }),
+      );
+    return [];
+  }
+}
+
 async function read(
   env: MailReadEnvironment,
   principal: MailPrincipal,
@@ -507,14 +531,16 @@ async function read(
   let mail: Awaited<ReturnType<typeof readMailPage>>;
   let labels: Map<string, string>;
   let html: Awaited<ReturnType<typeof readMailHtml>>;
+  let reservations: Reservation[];
   let state: MailState | null;
   let remoteImages: boolean;
   let start: string | null;
   try {
-    [mail, labels, html, state, remoteImages, start] = await Promise.all([
+    [mail, labels, html, reservations, state, remoteImages, start] = await Promise.all([
       readMailPage(env, principal, id),
       readRuleLabels(env),
       readMailHtml(env, principal, id, { withImagePartsOnly: true }),
+      safeReservations(env, principal, id, timeZone),
       safeStateOfMail(env, id),
       mayLoadRemoteImages(env, id),
       safeStateStart(env),
@@ -558,6 +584,9 @@ async function read(
         stated: mail.sign_in.stated,
         expired: mail.sign_in.expired,
       },
+      // The same answer as for its images (`mayLoadRemoteImages`): mail treated as spam, or
+      // still waiting for routing, is given no block that reads like fumi's own words.
+      reservations: remoteImages ? reservations : [],
       outcome: labelled(mail.routing ? mailOutcome(mail.routing) : null, labels),
       logo: mail.logo,
       state: webState(state, canSetState(principal), readsNew(mail.received_at, start)),

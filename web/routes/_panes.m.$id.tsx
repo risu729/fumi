@@ -15,6 +15,7 @@ import { LaterConversation } from "../conversation.tsx";
 import { darkenMail } from "../mail-dark.ts";
 import { cutSideways, fitWidth, unfit, wrapLongLines } from "../mail-fit.ts";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
+import { Reservations } from "../reservations.tsx";
 import { SignInLinks } from "../sign-in-link.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
 import { getConversation, getMail } from "../mail.ts";
@@ -202,6 +203,7 @@ function Mail({
         {mail.signIn ? (
           <SignInLinks signIn={mail.signIn} receivedAt={mail.receivedAt} now={now} />
         ) : null}
+        <Reservations reservations={mail.reservations} now={now} />
         {mail.html ? (
           <button
             type="button"

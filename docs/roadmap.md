@@ -689,6 +689,9 @@ and verification codes arrive by Web Push.
       S/MIME row under "How it arrived", `smime` in `read_email`, and the
       signature part hidden from the attachments
       ([S/MIME signatures](smime.md)).
+- [x] Reservations ([reservations](reservations.md), owner 2026-12-24 12:01
+      UTC): the flights and events a mail states as schema.org data, JSON-LD or
+      Microdata, above the mail's body.
 - [ ] Faster remote images
       ([ADR 0019](adr/0019-prefetch-remote-mail-images-at-receipt.md), owner
       2026-12-12 04:51 and 04:52 UTC): (a) one clean per opening for the image

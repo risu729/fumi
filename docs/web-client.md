@@ -839,6 +839,10 @@ mail has no code or outcome.
   red frame and "Expired" (or a plain frame and "Likely expired (no expiry
   stated)"), each host struck through, no Open or Copy. URLs are opened only
   when they start with `https://`.
+- **Reservations** (`web/reservations.tsx`), below the sign-in links: the
+  flights and events the mail states about itself, with their times and a copy
+  button for each booking reference, only for a live mail whose sender is
+  authenticated and that is not spam ([reservations](reservations.md)).
 - **Mail ID.** The ID the MCP tools take (`mail_<uuid>`), in a monospace line at
   the foot of the page, with a 44 px copy button like the code's, beside which
   "Copied mail ID" shows for a moment (not the ID again, which would make the
