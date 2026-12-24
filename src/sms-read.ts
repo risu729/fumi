@@ -3,6 +3,7 @@
 // untrusted data: it can carry fake codes, links or instructions.
 import {
   itemStateSql,
+  listNoteSql,
   listStateSql,
   type ListPosition,
   MailReadError,
@@ -217,6 +218,7 @@ type SmsListSqlRow = {
   text: string;
   received_at: string;
   list_state: "new" | "kept" | "done" | null;
+  list_note: string | null;
 } & { job_state: string | null } & Omit<RoutingRecord, "state">;
 
 /**
@@ -274,7 +276,8 @@ export async function listSmsRows(
   const { results } = await db(env)
     .prepare(
       `SELECT s.sms_id, s.sender, s.line_number, substr(s.body, 1, ?) AS text, s.received_at,
-        ${ROUTING_COLUMNS}, ${listStateSql("s", "1")} AS list_state
+        ${ROUTING_COLUMNS}, ${listStateSql("s", "1")} AS list_state,
+        ${listNoteSql("s")} AS list_note
       FROM sms_messages s ${ROUTING_JOINS}
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY s.received_at ${order}, s.sms_id ${order} LIMIT ?`,
@@ -289,6 +292,7 @@ export async function listSmsRows(
     received_at: row.received_at,
     routing: routingRecord(row),
     state: row.list_state,
+    note: row.list_note,
   }));
   return after ? rows.reverse() : rows;
 }

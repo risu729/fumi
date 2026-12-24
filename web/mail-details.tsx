@@ -3,7 +3,6 @@
 // itself, and for no policy IDs (2026-12-11 16:05 UTC), then for all of a mail's metadata
 // folded behind one tap on its page (2026-12-11 17:13 UTC), but the addresses and the
 // outcome line as the list shows it on the page (2026-12-12 03:15 UTC).
-import AtSign from "lucide-react/icons/at-sign";
 import BadgeCheck from "lucide-react/icons/badge-check";
 import CircleAlert from "lucide-react/icons/circle-alert";
 import CircleCheck from "lucide-react/icons/circle-check";
@@ -15,8 +14,7 @@ import Reply from "lucide-react/icons/reply";
 import Server from "lucide-react/icons/server";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import Signature from "lucide-react/icons/signature";
-import X from "lucide-react/icons/x";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type {
   MailAuth,
   MailBimi,
@@ -29,108 +27,29 @@ import { getMailDetails } from "./mail.ts";
 import { SenderLogo } from "./sender-logo.tsx";
 import { receivedTime } from "./time.ts";
 
-export type DetailsKind = "sender" | "handling";
-
 /**
- * What a mail's details show, and `show`, which opens them on what was tapped (the mail
- * page opens all of them in place, so its kind is always "sender"). Where one sheet
- * serves many mails (the list), the hook is given no ID and `show` takes the tapped
- * mail's, with what the row showed of it (`seen`): the details are read again once that
- * changed, as a row that was pending when first opened may be notified now. The details
- * are read when first opened, once for each mail and `seen`; a failed read is tried
- * again on the next opening, or on `show` while open.
+ * A mail's details, which the mail page opens in place: read when first opened, once, and
+ * kept while the page is open; a failed read is tried again on the next `show`.
  */
-export function useMailDetails(id?: string) {
-  const [open, setOpen] = useState<{ kind: DetailsKind; id: string } | null>(null);
-  // The answers read so far, by mail, and the mails being read now: an answer that comes
-  // late is kept under its own mail, never shown for another.
-  const [loaded, setLoaded] = useState<Readonly<Record<string, MailDetailsResult>>>({});
-  const reading = useRef(new Set<string>());
-  const show = (kind: DetailsKind, mail: string | undefined = id, seen = "") => {
-    if (mail === undefined) return;
-    // The key of the answer: the mail, and what its row showed when it was read.
-    const of = `${mail}\n${seen}`;
-    setOpen({ kind, id: of });
-    if (reading.current.has(of)) return;
-    const known = Object.hasOwn(loaded, of) ? loaded[of] : undefined;
-    if (known && known.status !== "unavailable") return;
-    reading.current.add(of);
+export function useMailDetails(id: string) {
+  const [open, setOpen] = useState(false);
+  const [details, setDetails] = useState<MailDetailsResult | null>(null);
+  const reading = useRef(false);
+  const show = () => {
+    setOpen(true);
+    if (reading.current || (details && details.status !== "unavailable")) return;
+    reading.current = true;
     // A failed read shows as loading again while it is tried.
-    if (known)
-      setLoaded((before) =>
-        Object.fromEntries(Object.entries(before).filter(([key]) => key !== of)),
-      );
-    void getMailDetails({ data: { id: mail } })
+    setDetails(null);
+    void getMailDetails({ data: { id } })
       .catch((): MailDetailsResult => ({ status: "unavailable" }))
-      .then((details) => {
-        setLoaded((before) => ({ ...before, [of]: details }));
-        reading.current.delete(of);
+      .then((answer) => {
+        setDetails(answer);
+        reading.current = false;
         return undefined;
       });
   };
-  const shown = open?.id ?? (id === undefined ? undefined : `${id}\n`);
-  return {
-    open: open?.kind ?? null,
-    show,
-    close: () => setOpen(null),
-    details: shown !== undefined && Object.hasOwn(loaded, shown) ? loaded[shown]! : null,
-  };
-}
-
-/**
- * A mail's details over the window: a sheet from the bottom on a phone, a box in the
- * middle on a wider window. Escape, the back gesture on Android, the close button and a
- * tap beside the sheet close it.
- */
-export function MailDetails(props: {
-  state: ReturnType<typeof useMailDetails>;
-  /** The sheet's title and the line below it, as the mail's page shows them. */
-  heading: Record<DetailsKind, { title: ReactNode; label: string; sub?: ReactNode }>;
-}) {
-  const { open, close, details } = props.state;
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (open && !element.open) element.showModal();
-    if (!open && element.open) element.close();
-  }, [open]);
-  const heading = open ? props.heading[open] : null;
-  return (
-    <dialog
-      ref={dialog}
-      onClose={close}
-      aria-label={heading?.label}
-      // A tap beside the sheet closes it too.
-      closedby="any"
-      className="m-0 mt-auto max-h-[85dvh] w-full max-w-none overflow-y-auto rounded-t-2xl bg-surface p-0 text-text shadow-xl backdrop:bg-black/40 md:m-auto md:max-w-lg md:rounded-2xl"
-    >
-      {open && heading ? (
-        <div className="flex flex-col">
-          <div className="flex items-center gap-2 border-b border-line py-2 pr-2 pl-5">
-            <div className="min-w-0 flex-1">
-              <h2 className="text-[17px] font-semibold wrap-anywhere">{heading.title}</h2>
-              {heading.sub ? (
-                <p className="text-[13px] text-muted wrap-anywhere">{heading.sub}</p>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              aria-label="Close"
-              title="Close"
-              onClick={() => dialog.current?.close()}
-              className="flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-hover"
-            >
-              <X aria-hidden="true" size={20} strokeWidth={1.8} />
-            </button>
-          </div>
-          <div className="px-5 pt-4 pb-6">
-            <Content kind={open} details={details} />
-          </div>
-        </div>
-      ) : null}
-    </dialog>
-  );
+  return { open, show, close: () => setOpen(false), details };
 }
 
 /**
@@ -140,39 +59,48 @@ export function MailDetails(props: {
  */
 export function MailInfo(props: { id: string; state: ReturnType<typeof useMailDetails> }) {
   const { details, show } = props.state;
-  const ready = details?.status === "ready" ? details : null;
   return (
     <section
       id={props.id}
       aria-label="About this mail"
       className="mt-2 flex flex-col gap-5 rounded-xl border border-line px-4 py-4"
     >
-      {ready ? (
+      {details?.status === "ready" ? (
         <>
           <div>
             <h2 className="mb-3 text-[13px] font-semibold text-muted">How fumi handled it</h2>
-            <Content kind="handling" details={ready} />
+            {details.handling ? (
+              <HandlingRows
+                handling={details.handling}
+                now={details.now}
+                timeZone={details.timeZone}
+              />
+            ) : (
+              <p className="text-sm text-muted">
+                {/* Without `mail:routing` the answer holds none either. */}
+                fumi recorded nothing more on how it handled this mail, or this sign-in may not see
+                it.
+              </p>
+            )}
           </div>
           <div>
             <h2 className="mb-3 text-[13px] font-semibold text-muted">How it arrived</h2>
-            <Sender sender={ready.sender} withFrom={false} at={ready} />
+            <Sender sender={details.sender} at={details} />
           </div>
         </>
       ) : (
         // Loading, or why it could not be shown.
-        <Content kind="sender" details={details} retry={() => show("sender")} />
+        <NotReady details={details} retry={show} />
       )}
     </section>
   );
 }
 
-function Content(props: {
-  kind: DetailsKind;
-  details: MailDetailsResult | null;
-  /** Reads again in place; without it, closing and opening again does. */
-  retry?: () => void;
+function NotReady(props: {
+  details: Exclude<MailDetailsResult, { status: "ready" }> | null;
+  retry: () => void;
 }) {
-  const { kind, details, retry } = props;
+  const { details, retry } = props;
   if (details === null)
     return (
       <p className="flex justify-center py-6 text-muted">
@@ -180,70 +108,37 @@ function Content(props: {
         <span className="sr-only">Loading</span>
       </p>
     );
-  if (details.status === "unavailable" && retry)
+  if (details.status === "unavailable")
     return (
       <p className="flex items-center gap-3 text-sm text-muted">
         The details could not be loaded.
         <button
           type="button"
           onClick={retry}
-          className="-my-2 flex h-11 items-center rounded-full px-3 font-medium text-accent hover:bg-hover"
+          className="-my-2 flex h-11 items-center rounded-full px-3 font-semibold text-text hover:bg-hover"
         >
           Try again
         </button>
       </p>
     );
-  if (details.status !== "ready")
-    return (
-      <p className="text-sm text-muted">
-        {details.status === "not_allowed"
-          ? "This sign-in may not read mail."
-          : details.status === "not_found"
-            ? "There is no such mail."
-            : "The details could not be loaded. Close and open them to try again."}
-      </p>
-    );
-  if (kind === "sender") return <Sender sender={details.sender} at={details} />;
-  return details.handling ? (
-    <HandlingRows handling={details.handling} now={details.now} timeZone={details.timeZone} />
-  ) : (
+  return (
     <p className="text-sm text-muted">
-      {/* Without `mail:routing` the answer holds none either. */}
-      fumi recorded nothing more on how it handled this mail, or this sign-in may not see it.
+      {details.status === "not_allowed"
+        ? "This sign-in may not read mail."
+        : "There is no such mail."}
     </p>
   );
 }
-
-/** `Name <address>`, or whichever of the two is known. */
-const named = (from: MailSender["from"]) =>
-  from === null
-    ? "Unknown"
-    : from.name && from.address
-      ? `${from.name} <${from.address}>`
-      : (from.name ?? from.address ?? "Unknown");
 
 /**
  * Who sent the mail: the header fields, the envelope, the server, Cloudflare's verdict and
  * the BIMI check. `at`: the time and zone the details were read in, for the check's time.
  */
-function Sender({
-  sender,
-  withFrom = true,
-  at,
-}: {
-  sender: MailSender;
-  withFrom?: boolean;
-  at: { now: number; timeZone: string };
-}) {
+function Sender({ sender, at }: { sender: MailSender; at: { now: number; timeZone: string } }) {
   const { auth } = sender;
   return (
     <>
       <dl className={ROWS}>
-        {withFrom ? (
-          <Row icon={AtSign} word="From">
-            {named(sender.from)}
-          </Row>
-        ) : null}
         {sender.replyTo.length > 0 ? (
           <Row icon={Reply} word="Reply-To">
             {sender.replyTo.join(", ")}
@@ -331,9 +226,9 @@ const BAD = new Set(["fail", "softfail", "permerror"]);
 /** `pass` with a check, `fail` with a mark of alarm, others plain. */
 function Result({ result }: { result: string }) {
   const [Icon, tone] = GOOD.has(result)
-    ? [CircleCheck, "text-good"]
+    ? [CircleCheck, "text-text"]
     : BAD.has(result)
-      ? [CircleAlert, "text-bad"]
+      ? [CircleAlert, "text-warn"]
       : [CircleMinus, "text-muted"];
   return (
     <span className={`inline-flex items-center gap-1 font-medium ${tone}`}>

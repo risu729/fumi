@@ -1,16 +1,14 @@
-import Check from "lucide-react/icons/check";
-import Copy from "lucide-react/icons/copy";
 import ExternalLink from "lucide-react/icons/external-link";
 import LinkIcon from "lucide-react/icons/link";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
-import type { MailListRow, MailPage } from "../src/web-context.ts";
+import type { MailPage } from "../src/web-context.ts";
 import { ago, phase, span, useNow } from "./expiry.ts";
-import { Copyable, useCopy } from "./mail-parts.tsx";
+import { Copyable } from "./mail-parts.tsx";
 
 /**
- * Sign-in links (docs/sign-in-links.md#in-the-web-client): the list row's one link and
- * the mail page's candidates, each with Open and Copy until the link expires, then for
+ * Sign-in links (docs/sign-in-links.md#in-the-web-client): To do's one link of a mail
+ * (web/live-codes.tsx) and the mail page's candidates, usable until the link expires, then for
  * 12 hours as expired without either, then nothing (the owner, 2026-12-11 16:20 UTC and
  * 2026-12-12 05:34 UTC). With no lifetime stated, the link is taken to expire 30 minutes
  * after receipt and is said to have likely expired. fumi never opens a link itself: a GET can use up a
@@ -19,98 +17,9 @@ import { Copyable, useCopy } from "./mail-parts.tsx";
 
 /** The host as the chip shows it: its end, where its registrable domain is, kept whole,
  * so `accounts.example.com.evil.example` cannot pass for `accounts.example.com`. */
-const hostEnd = (host: string, length: number) =>
+export const hostEnd = (host: string, length: number) =>
   host.length > length ? `…${host.slice(-(length - 1))}` : host;
-const https = (url: string | null) => (url?.startsWith("https://") ? url : null);
-
-/**
- * A list row's sign-in link, on a line of its own under the row's text: who verifiably
- * sent it on the left, and on the right Open (a plain link to a new tab, its host in the
- * name) and Copy, or a red "Link expired" once expired; nothing once it is gone. The line
- * lets taps through to the row's link beneath, except on Open and Copy, which are drawn
- * 28 px tall and reach 44 px with their `::after` inside the row's padding.
- */
-export function SignInLinkLine({
-  link,
-  receivedAt,
-  now: initial,
-}: {
-  link: NonNullable<MailListRow["signInLink"]>;
-  receivedAt: string | null;
-  now: number;
-}) {
-  const now = useNow(initial);
-  const url = https(link.url);
-  const { result, copy } = useCopy(url ?? "");
-  const state = phase(link, now);
-  if (state === "gone") return null;
-  const expired = state === "expired" || url === null;
-  const received = ago(receivedAt, now);
-  const left = span(Date.parse(link.expiresAt) - now);
-  const about = [
-    `From ${link.domain} (verified)`,
-    received && `received ${received}`,
-    link.stated ? `expires in ${left}` : "expiry not stated",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <div className="pointer-events-none col-start-2 mt-1 flex min-w-0 items-center gap-2">
-      <span className="flex min-w-24 flex-1 items-center gap-1 text-[13px] text-muted">
-        <span className="sr-only">Verified sender: </span>
-        <ShieldCheck
-          aria-hidden="true"
-          size={14}
-          strokeWidth={1.8}
-          className="shrink-0 text-good"
-        />
-        <span className="truncate">{link.domain}</span>
-      </span>
-      {expired ? (
-        <span
-          title={`Sign-in link on ${link.host} ${link.stated ? "expired" : "likely expired (no expiry stated)"}`}
-          className={`flex h-7 shrink-0 items-center gap-1 text-[13px] font-medium ${link.stated ? "text-bad" : "text-muted"}`}
-        >
-          <LinkIcon aria-hidden="true" size={14} strokeWidth={1.8} />
-          {link.stated ? "Link expired" : "Link likely expired"}
-        </span>
-      ) : (
-        <span className="pointer-events-auto flex shrink-0 items-center gap-1">
-          <a
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Open sign-in link on ${link.host}`}
-            title={`Open sign-in link on ${link.host}. ${about}`}
-            className="relative flex h-7 items-center gap-1 rounded-md border border-line bg-hover px-2 text-[13px] font-medium whitespace-nowrap text-accent after:absolute after:inset-x-0 after:-inset-y-2"
-          >
-            <ExternalLink aria-hidden="true" size={14} strokeWidth={1.8} className="shrink-0" />
-            {/* Short on a phone, so the verified sender beside it keeps room. */}
-            <span className="sm:hidden">{hostEnd(link.host, 16)}</span>
-            <span className="hidden sm:inline">{hostEnd(link.host, 28)}</span>
-          </a>
-          <button
-            type="button"
-            aria-label={`Copy sign-in link on ${link.host}`}
-            title={`Copy sign-in link on ${link.host}`}
-            onClick={() => void copy()}
-            className="relative flex h-7 w-8 items-center justify-center rounded-md border border-line bg-hover text-accent after:absolute after:-inset-x-1.5 after:-inset-y-2"
-          >
-            {result?.copied ? (
-              <Check aria-hidden="true" size={14} strokeWidth={1.8} />
-            ) : (
-              <Copy aria-hidden="true" size={14} strokeWidth={1.8} />
-            )}
-          </button>
-          {/* Outside the button, whose name stays the action. Never the URL itself. */}
-          <output className="sr-only">
-            {result === null ? "" : result.copied ? "Copied sign-in link" : "Not copied"}
-          </output>
-        </span>
-      )}
-    </div>
-  );
-}
+export const https = (url: string | null) => (url?.startsWith("https://") ? url : null);
 
 /** One warning line. */
 function Warning({ children }: { children: string }) {
@@ -167,19 +76,19 @@ export function SignInLinks({
   return (
     <section
       aria-label="Sign-in links"
-      className={`mt-3 rounded-lg border px-3 py-2 ${expired && signIn.stated ? "border-bad" : "border-line"}`}
+      className={`mt-3 rounded-lg border px-3 py-2 ${expired && signIn.stated ? "border-warn" : "border-line"}`}
     >
       <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
         {signIn.domain === null ? null : (
           <span className="flex items-center gap-1 text-text">
-            <ShieldCheck aria-hidden="true" size={14} strokeWidth={1.8} className="text-good" />
+            <ShieldCheck aria-hidden="true" size={14} strokeWidth={1.8} className="text-muted" />
             From {signIn.domain} (verified)
           </span>
         )}
         {received ? <span>Received {received}</span> : null}
         {expired ? (
           signIn.stated ? (
-            <span className="font-medium text-bad">Expired</span>
+            <span className="font-medium text-warn">Expired</span>
           ) : (
             <span className="font-medium">Likely expired (no expiry stated)</span>
           )
@@ -215,7 +124,7 @@ export function SignInLinks({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`Open sign-in link on ${candidate.host}`}
-                  className="flex min-h-11 min-w-0 items-center gap-2 rounded-full px-3 -ml-3 font-medium text-accent hover:bg-hover"
+                  className="flex min-h-11 min-w-0 items-center gap-2 rounded-full px-3 -ml-3 font-semibold text-text hover:bg-hover"
                 >
                   <ExternalLink
                     aria-hidden="true"

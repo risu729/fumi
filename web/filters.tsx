@@ -114,7 +114,7 @@ function Chip(props: {
   const active = value !== null;
   return (
     <div
-      className={`flex h-8 shrink-0 items-center rounded-full border bg-surface text-sm ${active ? "border-accent font-medium text-accent" : "border-line text-text"}`}
+      className={`flex h-8 shrink-0 items-center rounded-full border bg-surface text-sm ${active ? "border-text font-medium text-text" : "border-line text-text"}`}
     >
       <button
         type="button"
@@ -211,7 +211,7 @@ export function FilterButton(props: { on: boolean; onOpen: () => void }) {
       {props.on ? (
         <span
           aria-hidden="true"
-          className="absolute top-2.5 right-2.5 size-2 rounded-full bg-accent"
+          className="absolute top-2.5 right-2.5 size-2 rounded-full bg-text"
         />
       ) : null}
     </button>
@@ -242,7 +242,7 @@ function Option(props: { on: boolean; icon?: Icon; label: string; onClick: () =>
       type="button"
       aria-pressed={props.on}
       onClick={props.onClick}
-      className={`${PILL} ${props.on ? "border-accent font-medium text-accent" : "border-line text-text"} bg-surface hover:bg-hover`}
+      className={`${PILL} ${props.on ? "border-text font-medium text-text" : "border-line text-text"} bg-surface hover:bg-hover`}
     >
       {Glyph ? <Glyph aria-hidden="true" size={15} strokeWidth={1.8} /> : null}
       {props.label}
@@ -298,7 +298,7 @@ function Choices<T extends string>(props: {
 }
 
 const FIELD =
-  "min-h-11 w-full rounded-lg border border-line bg-page px-3 text-base text-text outline-none placeholder:text-muted focus:border-accent";
+  "min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-base text-text outline-none placeholder:text-muted focus:border-text";
 
 /** Mounted fresh on each opening. Every native close path applies the draft once,
  * including Escape and a tap outside the sheet. */
@@ -359,7 +359,7 @@ export function FilterSheet(props: {
             type="button"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => dialog.current?.close("clear")}
-            className="min-h-11 rounded-full px-3 text-sm font-semibold text-accent hover:bg-hover"
+            className="min-h-11 rounded-full px-3 text-sm font-semibold text-text hover:bg-hover"
           >
             Clear
           </button>

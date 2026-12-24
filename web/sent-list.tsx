@@ -1,0 +1,125 @@
+import { Link } from "@tanstack/react-router";
+import Archive from "lucide-react/icons/archive";
+import type { SentListRow } from "../src/web-context.ts";
+import { Glyph } from "./mail-parts.tsx";
+import type { getSentList } from "./mail.ts";
+import { Delivery } from "./sent-parts.tsx";
+import { Bar } from "./shell.tsx";
+import { receivedTime } from "./time.ts";
+
+export type SentData = Awaited<ReturnType<typeof getSentList>>;
+
+/** Mail that was sent, newest first; `later`: a page that starts below the newest. */
+export function SentList({ loaded, later }: { loaded: SentData; later: boolean }) {
+  return (
+    <div className="mx-auto max-w-3xl">
+      <Bar title="Sent" />
+      <div>
+        {loaded.status === "ready" ? (
+          <>
+            {later ? (
+              <p className="border-b border-line px-4 text-sm">
+                <Link to="/sent" className="inline-flex min-h-11 items-center text-text">
+                  Newest sent mail
+                </Link>
+              </p>
+            ) : null}
+            {loaded.rows.length === 0 ? (
+              <p className="px-4 py-6 text-sm text-muted">No sent mail.</p>
+            ) : (
+              <ul>
+                {loaded.rows.map((mail) => (
+                  <Row key={mail.id} mail={mail} now={loaded.now} timeZone={loaded.timeZone} />
+                ))}
+              </ul>
+            )}
+            {loaded.older === null ? null : (
+              <p className="px-4 py-2 text-sm">
+                <Link
+                  to="/sent"
+                  search={{ page: loaded.older }}
+                  className="inline-flex min-h-11 items-center text-text"
+                >
+                  Older sent mail
+                </Link>
+              </p>
+            )}
+          </>
+        ) : loaded.status === "not_allowed" ? (
+          <p className="px-4 py-6 text-sm text-muted">This sign-in may not read mail.</p>
+        ) : loaded.status === "page_gone" ? (
+          <p className="px-4 py-6 text-sm text-muted">
+            This page is no longer available.{" "}
+            <Link to="/sent" className="inline-flex min-h-11 items-center text-text">
+              Newest sent mail
+            </Link>
+          </p>
+        ) : (
+          <p className="px-4 py-6 text-sm text-muted">
+            Sent mail could not be loaded. Reload to try again.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One sent mail. A send through fumi opens its own page; imported sent mail is a mail
+ * like any other and opens the mail page. Every text here is the sender's or a
+ * recipient's: React writes it as text only. The link covers the whole row.
+ */
+function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
+  const { mail } = props;
+  const sent = receivedTime(mail.sentAt, props.now, props.timeZone);
+  const link =
+    "block after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-text";
+  const text = (
+    <>
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="truncate text-[15px] font-semibold">
+          {mail.to ? (
+            `To ${mail.to.address}${mail.to.others > 0 ? ` and ${mail.to.others} more` : ""}`
+          ) : (
+            <span className="text-muted">No recipients</span>
+          )}
+        </span>
+        {sent && mail.sentAt ? (
+          <time
+            dateTime={mail.sentAt}
+            title={sent.full}
+            className="shrink-0 text-[13px] text-muted tabular-nums"
+          >
+            {sent.short}
+          </time>
+        ) : null}
+      </span>
+      <span className="block truncate">{mail.subject || "(no subject)"}</span>
+      {mail.preview ? (
+        <span className="block truncate text-sm text-muted">{mail.preview}</span>
+      ) : null}
+    </>
+  );
+  return (
+    <li
+      data-sent={mail.id}
+      className="relative border-b border-line px-4 py-2.5 hover:bg-hover has-[a[aria-current]]:bg-hover"
+    >
+      {mail.imported ? (
+        <Link to="/m/$id" params={{ id: mail.id }} className={link}>
+          {text}
+        </Link>
+      ) : (
+        <Link to="/sent/$id" params={{ id: mail.id }} className={link}>
+          {text}
+        </Link>
+      )}
+      {mail.imported || mail.delivery ? (
+        <p className="mt-1 flex gap-3 text-[13px] text-muted">
+          {mail.imported ? <Glyph icon={Archive} word="Imported" alone /> : null}
+          {mail.delivery ? <Delivery delivery={mail.delivery} /> : null}
+        </p>
+      ) : null}
+    </li>
+  );
+}

@@ -9,17 +9,18 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
+import { Route as PanesRouteImport } from './routes/_panes'
 import { Route as SearchRouteImport } from './routes/search'
-import { Route as SentRouteImport } from './routes/sent'
 import { Route as SettingsRouteImport } from './routes/settings'
-import { Route as MIdRouteImport } from './routes/m.$id'
-import { Route as SentIdRouteImport } from './routes/sent_.$id'
-import { Route as SmsIdRouteImport } from './routes/sms.$id'
+import { Route as PanesIndexRouteImport } from './routes/_panes.index'
+import { Route as PanesMailRouteImport } from './routes/_panes.mail'
+import { Route as PanesSentRouteImport } from './routes/_panes.sent'
+import { Route as PanesMIdRouteImport } from './routes/_panes.m.$id'
+import { Route as PanesSentIdRouteImport } from './routes/_panes.sent_.$id'
+import { Route as PanesSmsIdRouteImport } from './routes/_panes.sms.$id'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const PanesRoute = PanesRouteImport.update({
+  id: '/_panes',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SearchRoute = SearchRouteImport.update({
@@ -27,107 +28,121 @@ const SearchRoute = SearchRouteImport.update({
   path: '/search',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SentRoute = SentRouteImport.update({
-  id: '/sent',
-  path: '/sent',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MIdRoute = MIdRouteImport.update({
+const PanesIndexRoute = PanesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => PanesRoute,
+} as any)
+const PanesMailRoute = PanesMailRouteImport.update({
+  id: '/mail',
+  path: '/mail',
+  getParentRoute: () => PanesRoute,
+} as any)
+const PanesSentRoute = PanesSentRouteImport.update({
+  id: '/sent',
+  path: '/sent',
+  getParentRoute: () => PanesRoute,
+} as any)
+const PanesMIdRoute = PanesMIdRouteImport.update({
   id: '/m/$id',
   path: '/m/$id',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => PanesRoute,
 } as any)
-const SentIdRoute = SentIdRouteImport.update({
+const PanesSentIdRoute = PanesSentIdRouteImport.update({
   id: '/sent_/$id',
   path: '/sent/$id',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => PanesRoute,
 } as any)
-const SmsIdRoute = SmsIdRouteImport.update({
+const PanesSmsIdRoute = PanesSmsIdRouteImport.update({
   id: '/sms/$id',
   path: '/sms/$id',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => PanesRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
+  '/': typeof PanesIndexRoute
   '/search': typeof SearchRoute
-  '/sent': typeof SentRoute
   '/settings': typeof SettingsRoute
-  '/m/$id': typeof MIdRoute
-  '/sent/$id': typeof SentIdRoute
-  '/sms/$id': typeof SmsIdRoute
+  '/mail': typeof PanesMailRoute
+  '/sent': typeof PanesSentRoute
+  '/m/$id': typeof PanesMIdRoute
+  '/sent/$id': typeof PanesSentIdRoute
+  '/sms/$id': typeof PanesSmsIdRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
   '/search': typeof SearchRoute
-  '/sent': typeof SentRoute
   '/settings': typeof SettingsRoute
-  '/m/$id': typeof MIdRoute
-  '/sent/$id': typeof SentIdRoute
-  '/sms/$id': typeof SmsIdRoute
+  '/mail': typeof PanesMailRoute
+  '/sent': typeof PanesSentRoute
+  '/': typeof PanesIndexRoute
+  '/m/$id': typeof PanesMIdRoute
+  '/sent/$id': typeof PanesSentIdRoute
+  '/sms/$id': typeof PanesSmsIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
+  '/_panes': typeof PanesRouteWithChildren
   '/search': typeof SearchRoute
-  '/sent': typeof SentRoute
   '/settings': typeof SettingsRoute
-  '/m/$id': typeof MIdRoute
-  '/sent_/$id': typeof SentIdRoute
-  '/sms/$id': typeof SmsIdRoute
+  '/_panes/mail': typeof PanesMailRoute
+  '/_panes/sent': typeof PanesSentRoute
+  '/_panes/': typeof PanesIndexRoute
+  '/_panes/m/$id': typeof PanesMIdRoute
+  '/_panes/sent_/$id': typeof PanesSentIdRoute
+  '/_panes/sms/$id': typeof PanesSmsIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/search'
-    | '/sent'
     | '/settings'
+    | '/mail'
+    | '/sent'
     | '/m/$id'
     | '/sent/$id'
     | '/sms/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/'
     | '/search'
-    | '/sent'
     | '/settings'
+    | '/mail'
+    | '/sent'
+    | '/'
     | '/m/$id'
     | '/sent/$id'
     | '/sms/$id'
   id:
     | '__root__'
-    | '/'
+    | '/_panes'
     | '/search'
-    | '/sent'
     | '/settings'
-    | '/m/$id'
-    | '/sent_/$id'
-    | '/sms/$id'
+    | '/_panes/mail'
+    | '/_panes/sent'
+    | '/_panes/'
+    | '/_panes/m/$id'
+    | '/_panes/sent_/$id'
+    | '/_panes/sms/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
+  PanesRoute: typeof PanesRouteWithChildren
   SearchRoute: typeof SearchRoute
-  SentRoute: typeof SentRoute
   SettingsRoute: typeof SettingsRoute
-  MIdRoute: typeof MIdRoute
-  SentIdRoute: typeof SentIdRoute
-  SmsIdRoute: typeof SmsIdRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
+    '/_panes': {
+      id: '/_panes'
+      path: ''
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+      preLoaderRoute: typeof PanesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/search': {
@@ -137,13 +152,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SearchRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/sent': {
-      id: '/sent'
-      path: '/sent'
-      fullPath: '/sent'
-      preLoaderRoute: typeof SentRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -151,38 +159,75 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/m/$id': {
-      id: '/m/$id'
+    '/_panes/': {
+      id: '/_panes/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof PanesIndexRouteImport
+      parentRoute: typeof PanesRoute
+    }
+    '/_panes/mail': {
+      id: '/_panes/mail'
+      path: '/mail'
+      fullPath: '/mail'
+      preLoaderRoute: typeof PanesMailRouteImport
+      parentRoute: typeof PanesRoute
+    }
+    '/_panes/sent': {
+      id: '/_panes/sent'
+      path: '/sent'
+      fullPath: '/sent'
+      preLoaderRoute: typeof PanesSentRouteImport
+      parentRoute: typeof PanesRoute
+    }
+    '/_panes/m/$id': {
+      id: '/_panes/m/$id'
       path: '/m/$id'
       fullPath: '/m/$id'
-      preLoaderRoute: typeof MIdRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof PanesMIdRouteImport
+      parentRoute: typeof PanesRoute
     }
-    '/sent_/$id': {
-      id: '/sent_/$id'
+    '/_panes/sent_/$id': {
+      id: '/_panes/sent_/$id'
       path: '/sent/$id'
       fullPath: '/sent/$id'
-      preLoaderRoute: typeof SentIdRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof PanesSentIdRouteImport
+      parentRoute: typeof PanesRoute
     }
-    '/sms/$id': {
-      id: '/sms/$id'
+    '/_panes/sms/$id': {
+      id: '/_panes/sms/$id'
       path: '/sms/$id'
       fullPath: '/sms/$id'
-      preLoaderRoute: typeof SmsIdRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof PanesSmsIdRouteImport
+      parentRoute: typeof PanesRoute
     }
   }
 }
 
+interface PanesRouteChildren {
+  PanesMailRoute: typeof PanesMailRoute
+  PanesSentRoute: typeof PanesSentRoute
+  PanesIndexRoute: typeof PanesIndexRoute
+  PanesMIdRoute: typeof PanesMIdRoute
+  PanesSentIdRoute: typeof PanesSentIdRoute
+  PanesSmsIdRoute: typeof PanesSmsIdRoute
+}
+
+const PanesRouteChildren: PanesRouteChildren = {
+  PanesMailRoute: PanesMailRoute,
+  PanesSentRoute: PanesSentRoute,
+  PanesIndexRoute: PanesIndexRoute,
+  PanesMIdRoute: PanesMIdRoute,
+  PanesSentIdRoute: PanesSentIdRoute,
+  PanesSmsIdRoute: PanesSmsIdRoute,
+}
+
+const PanesRouteWithChildren = PanesRoute._addFileChildren(PanesRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
+  PanesRoute: PanesRouteWithChildren,
   SearchRoute: SearchRoute,
-  SentRoute: SentRoute,
   SettingsRoute: SettingsRoute,
-  MIdRoute: MIdRoute,
-  SentIdRoute: SentIdRoute,
-  SmsIdRoute: SmsIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

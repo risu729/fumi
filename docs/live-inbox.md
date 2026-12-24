@@ -22,7 +22,7 @@ decision.
    of the web client and of MCP, the routing administration, and SMS ingest.
 3. **The object sends `changed`** to every connection: always that one word,
    with no ID, reason or content.
-4. **The page reads its newest page** as it does for "Update now", under the
+4. **The page reads its newest page** as it does for a pull, under the
    same checks. It starts at most one read a second for notices, and one that
    comes during a read leads to another after it.
 
@@ -202,7 +202,7 @@ Keep both, whatever the transport.
 
 - **Polling** at 60 seconds while connected covers a lost or forgotten notice.
   While disconnected, use the interval without push.
-- **Pull to update** and "Update now" cost nothing, and they are how the owner
+- **Pull to update** costs nothing, and it is how the owner
   checks whether the list is current.
 
 ### Which views
@@ -210,7 +210,7 @@ Keep both, whatever the transport.
 | View | Worth updating | Why |
 | --- | --- | --- |
 | Mail list, with its Status, Outcome and spam filters | Yes | New mail, SMS, codes and outcomes |
-| Results of a search | No | Someone searching looks for mail already there, and each read is expensive; "Update now" stays |
+| Results of a search | No | Someone searching looks for mail already there, and each read is expensive; a pull reads them again |
 | Mail page, opened within a minute of arrival, such as from a notification | Perhaps | The code, sign-in link or outcome can still be missing. A few reads of its own in the first minute are enough; no transport is needed |
 | Sent mail | Not live | Delivery results arrive later. Reading again when the window comes back to the front, which it does not do today, would be enough |
 | SMS page | No | Its text never changes; only its outcome can follow |

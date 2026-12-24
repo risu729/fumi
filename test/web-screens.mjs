@@ -735,6 +735,26 @@ async function visit(size, colorScheme) {
   const called = () => page.waitForResponse((response) => response.url().includes("/api/web/fn/"));
   const sideways = () =>
     page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  // A wide window has the list in its own pane, beside what it opens; on a phone they are
+  // screens of their own, which the page scrolls.
+  const panes = size === "laptop";
+  const pane = page.locator("[data-list-pane]");
+  const listTop = () =>
+    page.evaluate(
+      (beside) => (beside ? document.querySelector("[data-list-pane]").scrollTop : window.scrollY),
+      panes,
+    );
+  // Scrolls the list, or the open mail, to its top or its end.
+  const scrollTo = (what, end) =>
+    page.evaluate(
+      ([beside, selector, bottom]) => {
+        const element = beside ? document.querySelector(selector) : document.documentElement;
+        (beside ? element : window).scrollTo(0, bottom ? element.scrollHeight : 0);
+      },
+      [panes, what === "list" ? "[data-list-pane]" : "[data-scroll-restoration-id=open]", end],
+    );
+  // The list has read what it was asked to.
+  const settled = () => pane.locator('[aria-busy="false"]').waitFor();
   const shot = async (screen) => {
     assert.equal(await sideways(), false, `${screen}-${name} scrolls sideways`);
     // Move the pointer away so the screenshot shows no hover state.
@@ -744,7 +764,7 @@ async function visit(size, colorScheme) {
   };
 
   // The mail list, rendered on the Worker.
-  await page.goto(`${access.origin}/`);
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   // The first row's sender carries its BIMI logo, drawn; no other row has one.
@@ -758,61 +778,56 @@ async function visit(size, colorScheme) {
     [[0, true]],
     name,
   );
-  // Each row says what fumi did with the mail: the result's icon, a button whose word is
-  // its label and tooltip, and why at the start of the preview line.
+  // Each row ends with an icon for whether the owner was told of the mail; its words, with
+  // the reason, are its tooltip and part of the link's name.
   const handledAs = (first) =>
     page
-      .getByRole("listitem")
+      .locator("li[data-mail] a")
       .evaluateAll(
-        (items, length) =>
-          items
+        (links, length) =>
+          links
             .slice(0, length)
-            .map((item) =>
-              [
-                item
-                  .querySelector(":scope > div > div > button:first-child")
-                  ?.getAttribute("title") ?? "",
-                item.querySelector("a > span:last-child > span.font-medium")?.textContent ?? "",
-              ]
-                .join(" ")
-                .trim(),
-            ),
+            .map((link) => [...link.querySelectorAll("span[title]")].at(-1)?.title ?? ""),
         first,
       );
   assert.deepEqual(
     await handledAs(9),
     [
-      "Notified security",
-      "Notified schedule",
-      "Left policy exclusion",
-      "Ignored synthetic shop receipts",
-      "Undecided body not supported",
-      "Handled by synthetic-owner",
+      "Notified · security",
+      "Notified · schedule",
+      "Not notified · policy exclusion",
+      "Not notified · synthetic shop receipts",
+      "Undecided · body not supported",
+      "Handled by · synthetic-owner",
       "Failed",
-      "Ignored Rule",
-      "Left policy exclusion",
+      "Not notified · Rule",
+      "Not notified · policy exclusion",
     ],
     name,
   );
-  // The words of the icons are for a screen reader and the tooltip alone.
-  assert.deepEqual(
-    await page
-      .locator("li > div > div > button:first-child")
-      .evaluateAll((buttons) => [...new Set(buttons.map((button) => button.textContent))]),
-    [""],
+  await page
+    .getByRole("link", { name: /^Example Code Host, .+, Notified · security: \[Example\] Please/ })
+    .waitFor();
+  // Two lines a row: many mails on one screen (owner, 2026-12-24 11:37 UTC).
+  assert.equal(
+    Math.round((await page.locator("li[data-mail]").nth(1).boundingBox()).height),
+    55,
     name,
   );
+  // The mails of one day stand under its name.
+  assert.ok((await pane.getByRole("heading", { level: 2 }).count()) >= 2, name);
   // The list reads itself again when it is pulled down at its top, by a finger or a
   // wheel; that works only after React has taken over the server's HTML, and the read
   // calls a server function from the browser. A pull does nothing while the list reads,
   // which it does once its WebSocket is connected, so that read ends first.
   await page.waitForLoadState("networkidle");
-  await page.getByText(/^Updated \d+ s ago$/).waitFor();
-  const pullDown = () =>
-    page.evaluate(() => {
-      window.scrollTo(0, 0);
-      window.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
-    });
+  await settled();
+  const pullDown = async () => {
+    await scrollTo("list", false);
+    await pane.evaluate((list) =>
+      list.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true })),
+    );
+  };
   const [refreshed] = await Promise.all([called(), pullDown()]);
   assert.equal(refreshed.status(), 200, name);
   const fingerPull = () =>
@@ -835,25 +850,41 @@ async function visit(size, colorScheme) {
     });
   if (sizes[size].hasTouch) {
     // Once the first read has ended: a pull while one runs reads nothing more.
-    await page.getByText(/^Updated \d+ s ago$/).waitFor();
+    await settled();
     const [pulled] = await Promise.all([called(), fingerPull()]);
     assert.equal(pulled.status(), 200, name);
   }
-  // The one mail with a verification code shows it with a button that copies it: the
-  // value, not the code as the mail wrote it. The clipboard is cleared first, so what
-  // it holds afterwards is this click's.
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: access.origin });
-  await page.evaluate(() => navigator.clipboard.writeText(""));
-  const code = page.getByRole("listitem").first();
-  const copy = page.getByRole("listitem").getByRole("button", { name: /^Copy code / });
+  // To do, the home screen: the codes that still work with a button that copies the value
+  // (not the code as the mail wrote it), then the new mail. Mail is new from a start time.
+  const toDo = {
+    set: () =>
+      catalog
+        .prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+        .bind(new Date(start - 12 * 3_600_000).toISOString())
+        .run(),
+    clear: () => catalog.prepare("DELETE FROM mail_state_start").run(),
+  };
+  await toDo.set();
+  await page.goto(`${access.origin}/`);
+  const codes = page.getByRole("region", { name: "Codes and links" });
+  await codes.getByText("G-482913", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "New" }).getByRole("listitem").first().waitFor();
+  const copy = codes.getByRole("button");
   assert.equal(await copy.count(), 1, name);
-  await code.getByText("G-482913", { exact: true }).waitFor();
   assert.equal(await copy.getAttribute("aria-label"), "Copy code 482913", name);
+  await page.waitForLoadState("networkidle");
+  // The clipboard is cleared first, so what it holds afterwards is this click's.
+  await page.evaluate(() => navigator.clipboard.writeText(""));
   await copy.click();
-  // The row says so for a moment.
-  await code.getByRole("status").getByText("Copied 482913").waitFor();
+  // The button says so for a moment.
+  await copy.getByText("Copied").waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "482913", name);
-  await code.getByText("Copied 482913").waitFor({ state: "detached" });
+  await copy.getByText("Copy", { exact: true }).waitFor();
+  await shot("to-do");
+  await toDo.clear();
+  await page.goto(`${access.origin}/mail`);
+  await page.getByText("【約定のお知らせ】国内株式").waitFor();
   const registered = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
     return new URL(registration.active.scriptURL).pathname;
@@ -1042,17 +1073,21 @@ async function visit(size, colorScheme) {
   // before it and the search became one screen leads there.
   await page.goto(`${access.origin}/?show=not-notified`);
   await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/mail", name);
   assert.equal(new URL(page.url()).search, "?q=-outcome%3Anotified", name);
   assert.deepEqual(
     await handledAs(3),
-    ["Left policy exclusion", "Ignored synthetic shop receipts", "Undecided body not supported"],
+    [
+      "Not notified · policy exclusion",
+      "Not notified · synthetic shop receipts",
+      "Undecided · body not supported",
+    ],
     name,
   );
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   await shot("not-notified");
   // Near the end of the narrowed list its older mail loads by itself, still narrowed.
-  const toBottom = () =>
-    page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const toBottom = () => scrollTo("list", true);
   await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
   // Mail an owner handled was not notified either (owner, 2026-12-18 15:30 UTC).
@@ -1065,30 +1100,57 @@ async function visit(size, colorScheme) {
   // The link to older mail is a real address before the script runs; the script reads
   // the rows instead when the screen nears it, and the list ends without one.
   const olderAddress = await page.getByRole("link", { name: "Older mail" }).getAttribute("href");
-  assert.match(olderAddress, /^\/\?before=/, name);
+  assert.match(olderAddress, /^\/mail\?before=/, name);
   await toBottom();
   await page.getByText("Synthetic subject 56").waitFor();
   assert.equal(await page.getByRole("listitem").count(), rows, name);
   assert.equal(new URL(page.url()).search, "", name);
   await page.getByRole("link", { name: "Older mail" }).waitFor({ state: "detached" });
-  // A mail opened from far down the list, and back: the rows and the place are kept.
-  const deep = page.getByText("Synthetic subject 54", { exact: true });
+  // A mail opened from far down the list, and back: the rows and the place are kept. On a
+  // wide window the list stays beside the mail, at its place.
+  const deep = pane.getByText("Synthetic subject 54", { exact: true });
   await deep.scrollIntoViewIfNeeded();
-  const placed = await page.evaluate(() => window.scrollY);
+  const placed = await listTop();
   const rowAt = (await deep.boundingBox()).y;
+  const inPlace = async () => {
+    await deep.waitFor();
+    // oxlint-disable-next-line no-await-in-loop -- Asks until the list is in its place.
+    for (let tries = 0; Math.abs((await listTop()) - placed) >= 2; tries += 1) {
+      assert.ok(tries < 50, name);
+      // oxlint-disable-next-line no-await-in-loop -- Waits for the router's own scroll.
+      await page.waitForTimeout(50);
+    }
+    assert.ok(Math.abs((await deep.boundingBox()).y - rowAt) < 2, name);
+    assert.equal(await pane.getByRole("listitem").count(), rows, name);
+  };
   await deep.click();
   await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
-  await page.getByRole("link", { name: "Back to the mail list" }).click();
-  await deep.waitFor();
-  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, placed);
-  assert.ok(Math.abs((await deep.boundingBox()).y - rowAt) < 2, name);
-  assert.equal(await page.getByRole("listitem").count(), rows, name);
-  // So is a return by the browser's own Back.
-  await deep.click();
-  await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+  const backLink = page.getByRole("link", { name: "Back to the mail list" });
+  if (panes) {
+    await inPlace();
+    // The open mail's row is marked, and another one opens in its place.
+    assert.equal(
+      await pane.locator('a[aria-current="page"]').getAttribute("href"),
+      "/m/mail_synthetic-54",
+      name,
+    );
+    assert.equal(await backLink.count(), 0, name);
+    await pane.getByText("Synthetic subject 53", { exact: true }).click();
+    await page.getByRole("heading", { name: "Synthetic subject 53" }).waitFor();
+    await inPlace();
+    await page.goBack();
+    await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+    await inPlace();
+  } else {
+    await backLink.click();
+    await inPlace();
+    // So is a return by the browser's own Back.
+    await deep.click();
+    await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
+  }
   await page.goBack();
-  await deep.waitFor();
-  await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 2, placed);
+  await inPlace();
+  assert.equal(new URL(page.url()).pathname, "/mail", name);
   // Opened at an older page, the list reads newer mail above it when the screen nears
   // its top, and the rows on screen stay where they are.
   await page.goto(`${access.origin}${olderAddress}`);
@@ -1102,22 +1164,22 @@ async function visit(size, colorScheme) {
   // Of the links, only the place in the navigation and the shown list are marked.
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail"],
+    ["All mail"],
     name,
   );
   // A `before` that is not text is no position: the newest page.
-  await page.goto(`${access.origin}/?before=123`);
+  await page.goto(`${access.origin}/mail?before=123`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await page.getByRole("link", { name: "Newer mail" }).count(), 0, name);
   assert.equal(await page.getByRole("link", { name: "Newest mail" }).count(), 0, name);
   assert.deepEqual(problems, [], name);
-  // When a pull cannot read the list, the rows stay and the line under the search box
+  // When a pull cannot read the list, the rows stay and a line above them
   // says so; the next pull works again. The read of the new connection ends first.
   await page.waitForLoadState("networkidle");
-  await page.getByText(/^Updated \d+ s ago$/).waitFor();
+  await settled();
   await page.route("**/api/web/fn/**", (route) => route.abort());
   await Promise.all([page.waitForEvent("requestfailed"), pullDown()]);
-  await page.getByText(/^Could not update · Updated /).waitFor();
+  await page.getByText(/^Could not update\. This list is from /).waitFor();
   assert.equal(await page.getByRole("listitem").count(), 50, name);
   await page.unroute("**/api/web/fn/**");
   // A new turn of the wheel: the one that read has ended.
@@ -1126,75 +1188,11 @@ async function visit(size, colorScheme) {
   await page.getByText(/^Could not update/).waitFor({ state: "detached" });
   problems.length = 0;
 
-  // A tap on a row's icon opens how fumi handled the mail, and a tap on its sender who
-  // sent it and how it arrived (the owner, 2026-12-11 16:05 UTC); neither leaves the list.
-  await page.goto(`${access.origin}/`);
+  // A tap anywhere on a row opens the mail: here on its icon at the end.
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
-  const second = page.getByRole("listitem").nth(1);
-  const rowSheet = (label) => page.getByRole("dialog", { name: label });
-  const outcomeIcon = second.getByRole("button", { name: /^How fumi handled it: Notified/ });
-  // With a mouse, the icon lies above the row's link, so its tooltip shows.
-  if (!sizes[size].hasTouch) {
-    const bell = await outcomeIcon.boundingBox();
-    assert.ok(
-      await page.evaluate(
-        ([left, down]) =>
-          document.elementFromPoint(left, down)?.closest("button[title='Notified']") !== null,
-        [bell.x + bell.width / 2, bell.y + bell.height / 2],
-      ),
-      name,
-    );
-  }
-  await outcomeIcon.click();
-  const handling = rowSheet("How fumi handled it");
-  await handling.getByRole("heading", { name: "Notified", exact: true }).waitFor();
-  await handling.getByText("Loading").waitFor({ state: "detached" });
-  assert.equal(await handling.getByText(/could not be loaded/).count(), 0, name);
-  // The handling lines: the notification and the routing job.
-  await handling.getByText("Notification", { exact: true }).waitFor();
-  await handling.getByText("Result", { exact: true }).waitFor();
-  await handling.getByText("HTTP acceptance does not confirm delivery to the bot.").waitFor();
-  await handling
-    .getByText("Last run used version 1 of the routing rules. The latest version is 2.")
-    .waitFor();
-  assert.equal(new URL(page.url()).pathname, "/", name);
-  await shot("handling-sheet");
-  await page.keyboard.press("Escape");
-  await handling.waitFor({ state: "hidden" });
-  const sender = second.getByRole("button", { name: /, about the sender$/ });
-  const from = await sender.textContent();
-  await sender.click();
-  const aboutSheet = rowSheet("About the sender");
-  await aboutSheet.getByRole("heading", { name: from, exact: true }).waitFor();
-  await aboutSheet.getByText("Loading").waitFor({ state: "detached" });
-  assert.equal(await aboutSheet.getByText(/could not be loaded/).count(), 0, name);
-  // How it arrived, starting with the header's sender.
-  await aboutSheet.getByText("From", { exact: true }).waitFor();
-  await aboutSheet.getByText(new RegExp(`^${from} <[^>]+>$`)).waitFor();
-  assert.equal(new URL(page.url()).pathname, "/", name);
-  await shot("sender-sheet");
-  await aboutSheet.getByRole("button", { name: "Close" }).click();
-  await aboutSheet.waitFor({ state: "hidden" });
-  // The one sheet then shows another row's mail, not the last one's.
-  await page
-    .getByRole("listitem")
-    .nth(2)
-    .getByRole("button", { name: /^How fumi handled it: Left/ })
-    .click();
-  await handling.getByRole("heading", { name: "Left", exact: true }).waitFor();
-  await handling.getByText("policy exclusion", { exact: true }).waitFor();
-  await handling.getByText("Loading").waitFor({ state: "detached" });
-  await handling.getByText("Left for routine review").waitFor();
-  await handling.getByText("The classifier found this outside the alert policy.").waitFor();
-  assert.equal(await handling.getByText(/could not be loaded/).count(), 0, name);
-  await page.keyboard.press("Escape");
-  await handling.waitFor({ state: "hidden" });
-  // A tap anywhere else on a row but its copy button opens the mail: here between the
-  // sender and the time, which is the row's link.
-  const first = page.getByRole("listitem").first();
-  const name0 = await first.getByRole("button", { name: /, about the sender$/ }).boundingBox();
-  const time0 = await first.locator("time").boundingBox();
-  await page.mouse.click((name0.x + name0.width + time0.x) / 2, name0.y + name0.height / 2);
+  const bell = await page.locator('li[data-mail] span[title^="Notified"]').first().boundingBox();
+  await page.mouse.click(bell.x + bell.width / 2, bell.y + bell.height / 2);
   await page.getByRole("heading", { name: "[Example] Please verify your device" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-0", name);
   // The page says who sent it and to whom, how fumi handled it as the list does, and its
@@ -1378,15 +1376,27 @@ async function visit(size, colorScheme) {
   await idLine.getByText("Copied mail ID").waitFor({ state: "detached" });
   // The place of the app stays marked while a mail is open.
   assert.deepEqual(
-    await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail"],
+    await page
+      .locator("nav a[aria-current]")
+      .evaluateAll((links) => links.map((a) => a.textContent)),
+    ["All mail"],
     name,
   );
+  // A mail opened by its address alone has all mail beside it on a wide window.
+  if (panes) await pane.locator('a[aria-current="page"]').waitFor();
   await shot("mail-page");
   // Back goes to the list, and the link of a row opens the next mail: one written in
   // HTML only, shown as text, with its attachments named.
-  await page.getByRole("link", { name: "Back to the mail list" }).click();
-  await page.getByText("Synthetic subject 20").waitFor();
+  // From a mail opened by its address alone, back is To do, the home screen.
+  const leaveMail = async () => {
+    if (panes) return;
+    await backLink.click();
+    await page.getByRole("heading", { name: "To do", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/", name);
+    await page.getByRole("link", { name: "All mail", exact: true }).click();
+  };
+  await leaveMail();
+  await pane.getByText("Synthetic subject 20").waitFor();
   await page.getByRole("link", { name: /【約定のお知らせ】国内株式/ }).click();
   await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
   // Its HTML is in a frame that runs no scripts, as tall as the mail; the link opens
@@ -1436,7 +1446,7 @@ async function visit(size, colorScheme) {
   // text does (owner, 2026-12-12 03:29 UTC).
   const inset = await page.evaluate(() => {
     const frame = document.querySelector("iframe").getBoundingClientRect();
-    const subject = document.querySelector("h1").parentElement.getBoundingClientRect();
+    const subject = document.querySelector("main h1").parentElement.getBoundingClientRect();
     return {
       left: frame.left - subject.left,
       right: subject.right - frame.right,
@@ -1484,7 +1494,7 @@ async function visit(size, colorScheme) {
           highlightText: "rgb(216, 220, 225)",
           picture: "rgb(51, 51, 51)",
           ready: true,
-          ground: "rgb(17, 19, 21)",
+          ground: "rgb(23, 25, 28)",
           text: "rgb(216, 220, 225)",
           header: "rgb(11, 61, 145)",
           headerText: "rgb(255, 255, 255)",
@@ -1523,7 +1533,7 @@ async function visit(size, colorScheme) {
   // The attachments are tiles: each image whole, as fumi serves it, and a file icon with
   // its extension for the rest.
   const tiles = page.locator("section[aria-label=Attachments] li");
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await scrollTo("mail", true);
   await tiles.locator("img").first().waitFor();
   // The PDF's first page, drawn by PDF.js in the page.
   await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).waitFor();
@@ -1558,6 +1568,7 @@ async function visit(size, colorScheme) {
   // Every control of the page and of the app's places is at least 44 px each way.
   const small = await page.evaluate(() =>
     [...document.querySelectorAll("nav a, main a, main button, header a")]
+      .filter((control) => control.checkVisibility())
       .map((control) => [
         control.getAttribute("aria-label") ?? control.textContent,
         control.getBoundingClientRect(),
@@ -1634,7 +1645,7 @@ async function visit(size, colorScheme) {
   assert.deepEqual(await readFile(savedPath), statement, name);
   // The page stays where it was.
   assert.equal(page.url(), before, name);
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await scrollTo("mail", false);
   await shot("mail-page-html");
   // "Text only" shows the mail's text instead of its HTML, and back.
   await page.getByRole("button", { name: "Text only" }).click();
@@ -1659,8 +1670,8 @@ async function visit(size, colorScheme) {
   await page.waitForLoadState("networkidle");
   await page.goto(`${access.origin}/m/mail_synthetic-none`);
   await page.getByText("There is no such mail.").waitFor();
-  await page.getByRole("link", { name: "Back to the mail list" }).click();
-  await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  await leaveMail();
+  await pane.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.deepEqual(problems, [], name);
 
   // A hostile mail: what reaches the frame is only what the allow-list holds, nothing in
@@ -1708,7 +1719,7 @@ async function visit(size, colorScheme) {
   await page.frameLocator("iframe").getByText("Kept paragraph").waitFor();
   // Remote images load when they are about to be seen: scroll to the end and wait for
   // every shown one.
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await scrollTo("mail", true);
   await page.locator("iframe").evaluate((frame) =>
     Promise.all(
       [...frame.contentDocument.images]
@@ -2031,7 +2042,7 @@ async function visit(size, colorScheme) {
       catalog.prepare("DELETE FROM archive_sources WHERE raw_key=?").bind(key),
     ]),
   );
-  await page.goto(`${access.origin}/`);
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
   // Search, from the box at the top of the list, on the same screen: words are found in
@@ -2044,30 +2055,25 @@ async function visit(size, colorScheme) {
   await page.getByText("Words are looked for in bodies").waitFor({ state: "detached" });
   await Promise.all([called(), box.press("Enter")]);
   await page.getByText("Invoice for September").waitFor();
-  assert.equal(new URL(page.url()).pathname, "/", name);
+  assert.equal(new URL(page.url()).pathname, "/mail", name);
   assert.equal(new URL(page.url()).search, "?q=invoice", name);
   // The same top and chips as the list: Status and Outcome are there too.
   await page.getByRole("button", { name: "Status", exact: true }).waitFor();
-  assert.deepEqual(
-    await page.getByRole("button", { name: /, about the sender$/ }).allTextContents(),
-    ["Example Cloud", "Example Cloud"],
-    name,
-  );
-  assert.deepEqual(await page.locator("main li mark").allTextContents(), [
+  assert.equal(await page.getByRole("link", { name: /^Example Cloud, / }).count(), 2, name);
+  assert.deepEqual(await page.locator("li[data-mail] mark").allTextContents(), [
     "invoice",
     "invoice",
     "invoice",
   ]);
-  assert.equal(await page.locator("main li span[title='Imported']").count(), 1, name);
+  assert.equal(await page.locator("li[data-mail] span[title='Imported']").count(), 1, name);
   assert.deepEqual(
     await page.locator("a[aria-current]").evaluateAll((links) => links.map((a) => a.textContent)),
-    ["Mail"],
+    ["All mail"],
     name,
   );
   await shot("search");
-  // A click on the "Imported" icon opens the mail too, like the rest of the row: with a
-  // mouse the icon takes it (for its tooltip), with a finger the row's link below it.
-  const imported = await page.locator("main li span[title='Imported']").boundingBox();
+  // A click on the "Imported" icon opens the mail too, like the rest of the row.
+  const imported = await page.locator("li[data-mail] span[title='Imported']").boundingBox();
   await page.mouse.click(imported.x + imported.width / 2, imported.y + imported.height / 2);
   await page.waitForURL((url) => url.pathname.startsWith("/m/"));
   await page.waitForLoadState("networkidle");
@@ -2076,12 +2082,12 @@ async function visit(size, colorScheme) {
   // Japanese words, and a search of headers alone, which shows the preview.
   await box.fill("発送準備");
   await Promise.all([called(), box.press("Enter")]);
-  await page.locator("main li mark", { hasText: "発送準備" }).waitFor();
+  await page.locator("li[data-mail] mark", { hasText: "発送準備" }).waitFor();
   assert.equal(await page.getByRole("listitem").count(), 1, name);
   await box.fill("subject:注文");
   await Promise.all([called(), box.press("Enter")]);
   // The mail found before is found again, so the marks going away tell the new answer.
-  await page.locator("main li mark").first().waitFor({ state: "detached" });
+  await page.locator("li[data-mail] mark").first().waitFor({ state: "detached" });
   await page.getByText("ご注文の確認（注文番号 K-20481）").waitFor();
   await box.fill("ab");
   await Promise.all([called(), box.press("Enter")]);
@@ -2137,11 +2143,7 @@ async function visit(size, colorScheme) {
     name,
   );
   assert.equal(await box.inputValue(), "invoice", name);
-  assert.deepEqual(
-    await page.getByRole("button", { name: /, about the sender$/ }).allTextContents(),
-    ["Example Cloud"],
-    name,
-  );
+  assert.equal(await page.getByRole("link", { name: /^Example Cloud, / }).count(), 1, name);
   // The sheet opens with the filters in force, and adds a range of days.
   await page.getByRole("button", { name: "All filters, some set" }).click();
   assert.equal(await fromField.inputValue(), "cloud@example.invalid", name);
@@ -2182,24 +2184,24 @@ async function visit(size, colorScheme) {
   assert.match(new URL(page.url()).searchParams.get("q"), /^invoice after:/, name);
   // A filter set in the address shows as its chip, and a value with a space is quoted.
   await page.goto(
-    `${access.origin}/?q=${encodeURIComponent('to:"Owner Name" before:2025-01-02 words')}`,
+    `${access.origin}/mail?q=${encodeURIComponent('to:"Owner Name" before:2025-01-02 words')}`,
   );
   await page.getByRole("button", { name: "To: Owner Name, take off" }).waitFor();
   await page.getByRole("button", { name: "Date: Before Jan 2, 2025, take off" }).waitFor();
   assert.equal(await box.inputValue(), "words", name);
   // The routing result is a chip of the search too, read from `outcome:`.
-  await page.goto(`${access.origin}/?q=${encodeURIComponent("invoice outcome:left -is:spam")}`);
+  await page.goto(`${access.origin}/mail?q=${encodeURIComponent("invoice outcome:left -is:spam")}`);
   await page.getByRole("button", { name: "Outcome: Left, take off" }).waitFor();
   // And the spam flag, read from `-is:spam`.
   await page.getByRole("button", { name: "Spam: Not spam, take off" }).waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
   // "Not notified" is every live mail fumi did not notify: -outcome:notified.
-  await page.goto(`${access.origin}/?q=${encodeURIComponent("invoice -outcome:notified")}`);
+  await page.goto(`${access.origin}/mail?q=${encodeURIComponent("invoice -outcome:notified")}`);
   await page.getByRole("button", { name: "Outcome: Not notified, take off" }).waitFor();
   assert.equal(await box.inputValue(), "invoice", name);
   // Common fields have small editors of their own. From also narrows a word search,
   // and clearing just that chip keeps the words and restores the live result.
-  await page.goto(`${access.origin}/?q=invoice`);
+  await page.goto(`${access.origin}/mail?q=invoice`);
   await page.getByText("Invoice for September").waitFor();
   const shortcut = async (field, label = field) => {
     await option(page, label).click();
@@ -2249,7 +2251,7 @@ async function visit(size, colorScheme) {
   await option(page, "Edit Status: New, Unmarked").waitFor();
   assert.equal(new URL(page.url()).searchParams.get("q"), "invoice is:new,unmarked", name);
   assert.equal(await page.getByRole("listitem").count(), 1, name);
-  assert.equal(await page.locator("main li span[title='Imported']").count(), 0, name);
+  assert.equal(await page.locator("li[data-mail] span[title='Imported']").count(), 0, name);
   await shortcut("Status", "Edit Status: New, Unmarked");
   assert.deepEqual(await checked(quickStatus), ["New", "Unmarked"], name);
   await option(quickStatus, "Any").click();
@@ -2260,7 +2262,7 @@ async function visit(size, colorScheme) {
 
   // On the inbox the same editors write the list's query. Clearing all fields returns
   // to the unfiltered inbox, including the type, without an empty search.
-  await page.goto(`${access.origin}/`);
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.deepEqual(
     await page.locator("fieldset").getByRole("button").allTextContents(),
@@ -2291,7 +2293,7 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).searchParams.get("q"), "outcome:left,ignored", name);
   assert.deepEqual(
     await handledAs(2),
-    ["Left policy exclusion", "Ignored synthetic shop receipts"],
+    ["Not notified · policy exclusion", "Not notified · synthetic shop receipts"],
     name,
   );
   const quickSpam = await shortcut("Spam");
@@ -2313,7 +2315,7 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).searchParams.get("q"), "has:attachment", name);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await box.inputValue(), "", name);
-  await page.goto(`${access.origin}/`);
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   await page.getByRole("button", { name: "All filters" }).click();
   await sheet.getByRole("button", { name: "Not notified" }).click();
@@ -2332,7 +2334,7 @@ async function visit(size, colorScheme) {
   assert.equal(await page.getByRole("button", { name: "From", exact: true }).count(), 0, name);
   assert.deepEqual(problems, [], name);
   // A negation left in the box stays in place when an SMS status chip changes.
-  await page.goto(`${access.origin}/?type=sms&q=-outcome:failed`);
+  await page.goto(`${access.origin}/mail?type=sms&q=-outcome:failed`);
   await shortcut("Status");
   await option(quickStatus, "New").click();
   await option(quickStatus, "Close").click();
@@ -2342,16 +2344,16 @@ async function visit(size, colorScheme) {
   // The search's address from before leads to the same screen, which the Worker renders
   // from the address alone, and the mail opens from the results.
   await page.goto(`${access.origin}/search?q=${encodeURIComponent("billing console")}`);
-  assert.equal(new URL(page.url()).pathname, "/", name);
-  await page.locator("main li mark", { hasText: "billing console" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/mail", name);
+  await page.locator("li[data-mail] mark", { hasText: "billing console" }).waitFor();
   await page.getByText("Your invoice for November is available").click();
   await page.getByRole("heading", { name: "Your invoice for November is available" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-4", name);
   assert.deepEqual(problems, [], name);
-  await page.goto(`${access.origin}/`);
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
-  // Sent, from the list's header: a send through fumi with its delivery, and its page.
+  // Sent, from its place: a send through fumi with its delivery, and its page.
   const earlier = "On Tue, Nov 17, 2026 Sender <sender@example.invalid> wrote:";
   const showQuote = page.getByRole("button", { name: "Show quoted text", exact: true });
   const hideQuote = page.getByRole("button", { name: "Hide quoted text", exact: true });
@@ -2449,9 +2451,9 @@ async function visit(size, colorScheme) {
   await page.getByText("Synthetic quarterly report").waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent", name);
   await page.getByText("To first@example.invalid and 1 more").waitFor();
-  await page.locator("main li span[title='Not delivered']").waitFor();
+  await page.locator("li[data-sent] span[title='Not delivered']").waitFor();
   await shot("sent");
-  await page.getByText("Synthetic quarterly report").click();
+  await pane.getByText("Synthetic quarterly report").click();
   await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent/sent_send_synthetic-screens", name);
   await page.getByText("The quarterly report is attached in the next mail.").waitFor();
@@ -2498,14 +2500,16 @@ async function visit(size, colorScheme) {
     "sent_send_synthetic-follow-up",
     name,
   );
-  await page.getByRole("link", { name: "Back to sent mail" }).click();
+  const backToSent = page.getByRole("link", { name: "Back to sent mail" });
+  if (panes) await page.goBack();
+  else await backToSent.click();
   await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
   assert.equal(await page.getByText("Copied sent mail ID").count(), 0, name);
   // Back shows the cached list immediately. Wait for its refresh to finish
   // before page.goto leaves this document and aborts that request.
   await Promise.all([
     page.waitForEvent("requestfinished", (request) => request.url() === sentList.url()),
-    page.getByRole("link", { name: "Back to sent mail" }).click(),
+    panes ? page.goBack() : backToSent.click(),
   ]);
   await page.getByText("To first@example.invalid and 1 more").waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent", name);
@@ -2572,7 +2576,7 @@ async function visit(size, colorScheme) {
       (table) => catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(replyKey),
     ),
   );
-  await page.goto(`${access.origin}/`);
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
   // A blockquote alone, a forward using Gmail's class and a reply below the
@@ -2626,11 +2630,11 @@ async function visit(size, colorScheme) {
     `<div style="display:none">Preview</div><div style="max-height:0;overflow:hidden">Preview</div><div style="opacity:0">Preview</div>${quotedHtml}`,
     "Earlier report",
   );
-  await page.goto(`${access.origin}/`);
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
-  // A sign-in link (docs/sign-in-links.md#in-the-web-client): the list row's Open and
-  // Copy, and the mail page's links with their warnings. Synthetic, as stored.
+  // A sign-in link (docs/sign-in-links.md#in-the-web-client): To do's button, which opens
+  // it, and the mail page's links with their warnings. Synthetic, as stored.
   const signInUrl = `https://app.example.invalid/login/${"a1".repeat(10)}`;
   const otherUrl = `https://links.example.invalid/c/${"b2".repeat(10)}`;
   const signInKey = await insertMail("synthetic-sign-in", Date.now() - 2 * 60_000, [
@@ -2663,16 +2667,16 @@ async function visit(size, colorScheme) {
       Date.now() + 13 * 60_000,
     )
     .run();
-  await page.reload();
-  const open = page.getByRole("link", { name: "Open sign-in link on app.example.invalid" });
+  await toDo.set();
+  await page.goto(`${access.origin}/`);
+  const open = page.getByRole("link", { name: "Sign in on app.example.invalid" });
   await open.waitFor();
   assert.equal(await open.getAttribute("href"), signInUrl, name);
   assert.equal(await open.getAttribute("target"), "_blank", name);
   assert.equal(await open.getAttribute("rel"), "noopener noreferrer", name);
-  await page.getByRole("button", { name: "Copy sign-in link" }).waitFor();
-  await shot("sign-in-list");
-  // A tap on the link's line beside its buttons opens the mail, as anywhere on the row.
-  await page.getByText("example.invalid", { exact: true }).click({ force: true });
+  await shot("sign-in-to-do");
+  // A tap on the line beside its button opens the mail.
+  await page.getByText("Opens app.example.invalid").click();
   await page.getByRole("heading", { name: "Sign in to Example App" }).waitFor();
   const links = page.getByRole("region", { name: "Sign-in links" });
   await links.getByText("From example.invalid (verified)").waitFor();
@@ -2684,7 +2688,7 @@ async function visit(size, colorScheme) {
     .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height)))
     assert.ok(height >= 44, `${name} sign-in target ${height}`);
   await shot("sign-in-page");
-  // Expired: a red line with the host, and nothing to open or copy.
+  // Expired: gone from the top of To do, and on the page its host with nothing to open.
   await catalog
     .prepare(
       `UPDATE mail_sign_in_links SET link_url=NULL,candidates_json=NULL,hosts_json=?,expires_at=?
@@ -2700,9 +2704,9 @@ async function visit(size, colorScheme) {
     )
     .run();
   await page.goto(`${access.origin}/`);
-  await page.getByText("Link expired").waitFor();
-  assert.equal(await page.getByRole("link", { name: /Open sign-in link/ }).count(), 0, name);
-  assert.equal(await page.getByRole("button", { name: /Copy sign-in link/ }).count(), 0, name);
+  await page.getByText("Sign in to Example App").waitFor();
+  assert.equal(await open.count(), 0, name);
+  await toDo.clear();
   await page.goto(`${access.origin}/m/mail_synthetic-sign-in`);
   await links.getByText("Expired").waitFor();
   assert.equal(await links.getByRole("link").count(), 0, name);
@@ -2714,11 +2718,21 @@ async function visit(size, colorScheme) {
       catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(signInKey),
     ),
   );
-  await page.goto(`${access.origin}/`);
+  await page.goto(`${access.origin}/mail`);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
 
-  // Settings: who is signed in, and notifications.
-  await page.getByRole("link", { name: "Settings" }).click();
+  // Settings: who is signed in, and notifications. A phone has it at the top of To do, a
+  // wide window among the places.
+  const openAllMail = async () => {
+    await page.getByRole("link", { name: "All mail", exact: true }).click();
+    await page.getByText("【約定のお知らせ】国内株式").waitFor();
+  };
+  const openSettings = async () => {
+    await page.getByRole("link", { name: "To do", exact: true }).click();
+    await page.getByRole("heading", { name: "To do", exact: true }).waitFor();
+    await page.getByRole("link", { name: "Settings" }).click();
+  };
+  await openSettings();
   await page.getByText("user:synthetic").waitFor();
   assert.equal(new URL(page.url()).pathname, "/settings", name);
   await shot("settings");
@@ -2746,9 +2760,8 @@ async function visit(size, colorScheme) {
       Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url"),
     )
     .run();
-  await page.getByRole("link", { name: "Mail" }).click();
-  await page.getByText("【約定のお知らせ】国内株式").waitFor();
-  await page.getByRole("link", { name: "Settings" }).click();
+  await openAllMail();
+  await openSettings();
   await page.getByText("1 device registered.").waitFor();
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await page.getByText("Sent to 0 of 1 devices.").waitFor();
@@ -2773,18 +2786,10 @@ async function visit(size, colorScheme) {
       "a".repeat(64),
     )
     .run();
-  await page.getByRole("link", { name: "Mail" }).click();
+  await openAllMail();
   const smsRow = page.getByRole("link", { name: /^SMS from SyntheticBank, / });
   await smsRow.waitFor();
   assert.equal(await smsRow.getAttribute("href"), `/sms/${smsId}`, name);
-  assert.equal(
-    await page
-      .locator(`li[data-mail="${smsId}"]`)
-      .getByRole("button", { name: "Copy code 482913" })
-      .count(),
-    1,
-    name,
-  );
   await shot("sms-row");
   await page
     .locator(`li[data-mail="${smsId}"]`)
@@ -2794,12 +2799,13 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).pathname, `/sms/${smsId}`, name);
   assert.equal(await page.title(), "SMS from SyntheticBank · fumi", name);
   await page.getByText("+817000000000").waitFor();
-  await page.getByText("Do not share it with anyone.", { exact: false }).waitFor();
+  await page.locator("main").getByText("Do not share it with anyone.", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Copy code 482913" }).waitFor();
   await shot("sms-page");
-  await page.getByRole("link", { name: "Back to the mail list" }).click();
+  if (panes) await page.goBack();
+  else await backLink.click();
   await smsRow.waitFor();
-  assert.equal(new URL(page.url()).pathname, "/", name);
+  assert.equal(new URL(page.url()).pathname, "/mail", name);
   // Exercise extraction too. Build the mail's preview from its body, and let the
   // Worker read the SMS on each request. A zero amount still has a code to copy.
   const mailDigits = "07".repeat(4);
@@ -2820,9 +2826,13 @@ async function visit(size, colorScheme) {
       smsId,
     )
     .run();
+  await toDo.set();
   const checkPassword = async (id, digits, kind) => {
     await page.goto(`${access.origin}/`);
-    const row = page.locator(`li[data-mail="${id}"]`);
+    const row = page
+      .getByRole("region", { name: "Codes and links" })
+      .getByRole("listitem")
+      .filter({ has: page.locator(`a[href$="/${id}"]`) });
     const copyDigits = async (container) => {
       await page.evaluate(() => navigator.clipboard.writeText(""));
       await container.getByRole("button", { name: `Copy code ${digits}`, exact: true }).click();
@@ -2834,7 +2844,7 @@ async function visit(size, colorScheme) {
     await row.getByRole("link").click();
     const copyId = page.getByRole("button", { name: `Copy ${kind} ID` });
     await copyId.waitFor();
-    await copyDigits(page.getByRole("main"));
+    await copyDigits(page.locator("main"));
     await copyId.click();
     await page.getByRole("status").getByText(`Copied ${kind} ID`).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), id, name);
@@ -2842,7 +2852,10 @@ async function visit(size, colorScheme) {
   };
   await checkPassword(smsId, smsDigits, "SMS");
   await checkPassword("mail_synthetic-password", mailDigits, "mail");
-  await page.getByText(/^Expires in /).waitFor();
+  await page
+    .locator("main")
+    .getByText(/^Expires in /)
+    .waitFor();
   await catalog
     .prepare("UPDATE mail_previews SET code_expires_at=? WHERE raw_key=?")
     .bind(Date.now() - 60_000, passwordKey)
@@ -2855,12 +2868,13 @@ async function visit(size, colorScheme) {
       catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(passwordKey),
     ),
   );
-  await page.goto(`${access.origin}/`);
+  await toDo.clear();
+  await page.goto(`${access.origin}/mail`);
   await smsRow.waitFor();
 
   // The sheet keeps SMS alone, with no filter of the search's, and its chip shows mail
   // again; Mail alone leaves the SMS out.
-  const mailRows = page.locator('main li[data-mail^="mail_"]');
+  const mailRows = page.locator('li[data-mail^="mail_"]');
   await page.getByRole("button", { name: "All filters" }).click();
   await sheet.getByRole("button", { name: "SMS", exact: true }).click();
   assert.equal(await sheet.getByRole("combobox", { name: "From" }).count(), 0, name);
@@ -2872,9 +2886,9 @@ async function visit(size, colorScheme) {
   await mailRows.first().waitFor({ state: "detached" });
   assert.equal(await page.getByRole("button", { name: "From", exact: true }).count(), 0, name);
   // A fresh read keeps SMS alone.
-  await Promise.all([called(), page.getByRole("button", { name: "Update now" }).click()]);
-  // The button is free again once the answer is on screen.
-  await page.locator('button[aria-label="Update now"][aria-disabled="false"]').waitFor();
+  await page.waitForLoadState("networkidle");
+  await Promise.all([called(), pullDown()]);
+  await settled();
   assert.equal(await mailRows.count(), 0, name);
   await smsRow.waitFor();
   await page.getByRole("link", { name: "SMS: show mail too" }).click();
@@ -2897,12 +2911,13 @@ async function visit(size, colorScheme) {
     )
     .bind(new Date(start - 47 * 60_000).toISOString(), Date.now() - 60_000)
     .run();
-  await page.goto(`${access.origin}/?q=is:todo`);
+  await page.goto(`${access.origin}/mail?q=is:todo`);
   await page.getByRole("button", { name: "Status: To do, take off" }).waitFor();
   assert.equal(await page.getByRole("listitem").count(), 1, name);
   const keptRow = page.locator('li[data-mail="mail_synthetic-1"]');
   await keptRow.getByRole("link", { name: /, kept, / }).waitFor();
-  await shot("todo");
+  await pane.getByText("The owner must reply.").waitFor();
+  await shot("filter-to-do");
   // A start time before the mail, so Back to To do is offered (it reads new once taken
   // back); set after the To do list, where it would make the other mail new too.
   await catalog
@@ -2918,6 +2933,8 @@ async function visit(size, colorScheme) {
   await shot("mail-state");
   await Promise.all([called(), status.getByRole("button", { name: "Done" }).click()]);
   await status.getByText("by web").waitFor();
+  // The row beside the open mail says so too.
+  if (panes) await keptRow.getByRole("link", { name: /, done, / }).waitFor();
   await status.getByRole("button", { name: "Keep" }).waitFor();
   assert.equal(await status.getByRole("button", { name: "Done" }).count(), 0, name);
   // Back to To do takes the decision back; Keep then keeps it with no note.
@@ -2927,10 +2944,10 @@ async function visit(size, colorScheme) {
   await status.getByRole("button", { name: "Back to To do" }).waitFor();
   assert.equal(await status.getByRole("button", { name: "Keep" }).count(), 0, name);
   if (sizes[size].hasTouch) {
-    // The list with a start time: mail since it is new and bold, the kept mail is not.
+    // All mail with a start time: mail since it is new and bold, the kept mail is not.
     // A finger swipes the kept row left to Done, left again back to To do (it came after
     // the start time), and right to Keep; a mouse drag does nothing.
-    await page.goto(`${access.origin}/`);
+    await page.goto(`${access.origin}/mail`);
     const row = page.locator('li[data-mail="mail_synthetic-1"]');
     await row.getByRole("link", { name: /, kept, / }).waitFor();
     await shot("list-states");
@@ -2967,7 +2984,7 @@ async function visit(size, colorScheme) {
       name,
     );
     // The page did not open: a swipe is no tap.
-    assert.equal(new URL(page.url()).pathname, "/", name);
+    assert.equal(new URL(page.url()).pathname, "/mail", name);
   }
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_states"),

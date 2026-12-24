@@ -61,3 +61,18 @@ export function receivedTime(
     full: `${day} ${at.year}, ${at.clock}`,
   };
 }
+
+/** The day a mail arrived, as a list's heading: "Today", "Yesterday", "21 Dec", "3 Nov 2025". */
+export function dayOf(iso: string | null, now: number, timeZone: string): string | null {
+  const time = iso === null ? Number.NaN : Date.parse(iso);
+  if (Number.isNaN(time)) return null;
+  const name = (value: number) => {
+    const { year, month, day } = parts(value, timeZone);
+    return `${day} ${month} ${year}`;
+  };
+  const day = name(time);
+  if (day === name(now)) return "Today";
+  if (day === name(now - 86_400_000)) return "Yesterday";
+  const { year } = parts(now, timeZone);
+  return day.endsWith(` ${year}`) ? day.slice(0, -year.length - 1) : day;
+}

@@ -206,6 +206,7 @@ describe("web mail list", () => {
           files: 0,
           sms: null,
           state: null,
+          note: null,
           logo: null,
         },
         {
@@ -227,6 +228,7 @@ describe("web mail list", () => {
           files: 0,
           sms: null,
           state: null,
+          note: null,
           logo: null,
         },
         {
@@ -242,6 +244,7 @@ describe("web mail list", () => {
           files: 0,
           sms: null,
           state: null,
+          note: null,
           logo: null,
         },
       ],
@@ -310,6 +313,7 @@ describe("web mail list", () => {
         files: 0,
         sms: null,
         state: null,
+        note: null,
         logo: null,
       },
     ]);
@@ -1868,6 +1872,7 @@ describe("web mail list with SMS", () => {
       files: 0,
       sms: { line: "+817000000000" },
       state: null,
+      note: null,
       logo: null,
     });
     expect(rows[3]).toMatchObject({ preview: "Synthetic same time", code: null, outcome: null });
@@ -2139,6 +2144,7 @@ describe("web mail search", () => {
         files: 0,
         sms: null,
         state: null,
+        note: null,
         logo: null,
         excerpt: "Copy of INVOICE 4821 for your records.",
         imported: true,
@@ -2162,6 +2168,7 @@ describe("web mail search", () => {
         files: 1,
         sms: null,
         state: null,
+        note: null,
         logo: null,
         excerpt: "Invoice 4821, details.",
         imported: false,

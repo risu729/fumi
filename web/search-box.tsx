@@ -27,9 +27,9 @@ export function SearchBox(props: {
   return (
     <search className="relative min-w-0 flex-1">
       <form
-        action="/"
+        action="/mail"
         method="get"
-        className="flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 focus-within:border-accent"
+        className="flex min-h-11 items-center gap-2 rounded-xl border border-transparent bg-hover px-3.5 focus-within:border-text"
         onSubmit={(event) => {
           event.preventDefault();
           const value = new FormData(event.currentTarget).get("q");

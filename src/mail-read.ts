@@ -1447,10 +1447,14 @@ export const listStateSql = (alias: string, live: string) =>
     (SELECT state FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key),
     CASE WHEN COALESCE(${alias}.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)
       THEN 'new' END) END`;
+/** The note of a kept item `alias`, what is still owed on it: the list shows it. */
+export const listNoteSql = (alias: string) =>
+  `(SELECT note FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key AND ms.state='kept')`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
        pv.code_display AS list_code_display,pv.code_expires_at AS list_code_expires_at,
        pv.code_lifetime_stated AS list_code_lifetime_stated,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS},
        ${listStateSql("s", "s.source_kind='email_routing'")} AS list_state,
+       CASE WHEN s.source_kind='email_routing' THEN ${listNoteSql("s")} END AS list_note,
        ${bimiLogoSql("s")} AS list_logo`;
 const WEB_JOINS = `LEFT JOIN mail_previews pv ON pv.raw_key=e.raw_key AND pv.manifest_key=e.manifest_key
        AND ${CURRENT_EXTRACTION_SQL}
@@ -1464,6 +1468,7 @@ type WebRow = RoutingRow & {
   list_code_expires_at: number | null;
   list_code_lifetime_stated: number | null;
   list_state: "new" | "kept" | "done" | null;
+  list_note: string | null;
   list_logo: string | null;
 } & SignInLinkRow;
 /**
@@ -1516,6 +1521,7 @@ function webFields(row: WebRow) {
     sign_in_link: signInLinkView(row),
     routing: routingRecord(row),
     state: row.list_state,
+    note: row.list_note,
     logo: row.list_logo && bimiLogoPath(row.list_logo),
   };
 }

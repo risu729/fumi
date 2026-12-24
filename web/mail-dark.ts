@@ -8,9 +8,9 @@
 type Rgba = [red: number, green: number, blue: number, alpha: number];
 
 /** The app's dark surface (`--surface` in web/app.css), the ground of the frame. */
-const SURFACE: Rgba = [0x11, 0x13, 0x15, 1];
+const SURFACE: Rgba = [0x17, 0x19, 0x1c, 1];
 /** The app's dark text (`--text`), for text with no colour of its own. */
-const TEXT = "#e8eaed";
+const TEXT = "#eceef0";
 /** Grounds lighter than this (relative luminance) are made dark. */
 const LIGHT_GROUND = 0.4;
 /** The contrast text keeps with its ground before it is made light (WCAG AA). */

@@ -11,7 +11,7 @@ button and pushes code mail to the owner's devices
 | Extractor `src/verification-code.ts` | implemented, tested on synthetic texts |
 | D1 table `mail_previews` and Workflow step beside routing | implemented |
 | Scheduled fill and backfill since 2026-11-11 | implemented; the backfill runs through the scheduled fill (owner approved it, 2026-12-11 03:34 UTC) |
-| `code` on web client list rows | implemented ([web client: mail list](web-client.md#mail-list)) |
+| `code` with a copy button at the top of To do | implemented ([web client: To do](web-client.md#to-do)); on every row of the list until 2026-12-24 |
 | `code` on the mail page | implemented ([web client: mail page](web-client.md#mail-page)) |
 | Code expiry: read from the text, shown, hidden 12 hours later ([below](#expiry)) | implemented |
 | `code` on SMS rows and the SMS page | implemented, read from the text at each request |
@@ -88,8 +88,9 @@ and copy rules apply.
 The owner asked on 2026-12-12 05:33 UTC that codes expire like sign-in links,
 and at 05:34 UTC that an expired code or link stay shown as expired for 12
 hours. The web client shows a code until it stops working, then for 12 hours as
-expired without Copy, then not at all. The mail keeps its text: only the code's
-chip and line go.
+expired without Copy on the mail's page, then not at all;
+[To do](web-client.md#to-do) shows only those that work. The mail keeps its
+text: only the code's line goes.
 
 `codeExpiresAt(subject, text, receivedAt)` (`src/code-expiry.ts`) reads when the
 code stops working from the first 8,000 characters of the subject and the text
