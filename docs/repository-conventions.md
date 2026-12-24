@@ -63,9 +63,9 @@ Recorded 2026-12-20 at 17:36 UTC. Apply the
 
 ## Local tooling and dependencies
 
-The shared `hk-config` preset and `@risu729/tsconfigs/bundler` remain the source
-of common policy. Fumi uses TypeScript, import and promise lint plugins with
-correctness, suspicious and performance findings treated as errors. The
+The shared `repo-checks` preset and `@risu729/tsconfigs/bundler` remain the
+source of common policy. Fumi uses TypeScript, import and promise lint plugins
+with correctness, suspicious and performance findings treated as errors. The
 sequential streaming read has a narrow documented exception because the next
 chunk depends on the previous read.
 
@@ -94,7 +94,7 @@ is locked under `.mise/locks/`, and each install must show npm provenance from
 the repository `mise.lock` records for it. LF line endings (`.gitattributes`),
 private mail exclusions and generated Cloudflare type exclusions are retained.
 There is no `.editorconfig`; formatting follows each tool's default
-([hk-config ADR 0002](https://github.com/risu729/hk-config/blob/main/docs/adr/0002-no-editorconfig.md)).
+([repo-checks ADR 0002](https://github.com/risu729/repo-checks/blob/main/docs/adr/0002-no-editorconfig.md)).
 
 ## Intentional differences
 

@@ -107,7 +107,7 @@ run = "cf deploy --prebuilt --mode production --no-provision"
 [tasks.check]
 description = "Run all linters, security checks, and type checking."
 # In GitHub Actions, hk also reports findings as annotations and in the job summary.
-# There it also runs hk's `ci` profile (GitHub API checks, hk-config ADR 0004).
+# There it also runs hk's `ci` profile (GitHub API checks, repo-checks ADR 0004).
 run = "hk check --all --no-progress --no-fail-fast{% if env.GITHUB_ACTIONS is defined %} --github-annotations --profile ci{% endif %}"
 
 [tasks.ci]
