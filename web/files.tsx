@@ -201,16 +201,29 @@ function FileViewer(props: {
     if (element && !element.open) element.showModal();
   }, []);
   const { length } = files;
-  const { first } = props;
+  const resting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const current = useRef(props.first);
+  // Its place is in pixels: a new width (a phone turned, a window resized) keeps the file.
   useEffect(() => {
     const element = track.current;
     if (!element || length === 0) return;
-    element.scrollLeft = first * element.clientWidth;
-  }, [first, length]);
+    const place = () => {
+      // The browser may have snapped to another one first; that was nobody's choice.
+      clearTimeout(resting.current);
+      element.scrollTo({ left: current.current * element.clientWidth, behavior: "instant" });
+    };
+    const sized = new ResizeObserver(place);
+    sized.observe(element);
+    return () => {
+      sized.disconnect();
+      clearTimeout(resting.current);
+    };
+  }, [length]);
   // The file has the focus, so that up, down and space scroll it; a button that was
   // pressed to get here keeps it.
   const pressed = useRef(false);
   useEffect(() => {
+    current.current = index;
     if (length === 0) return;
     if (!pressed.current)
       track.current?.children[index]
@@ -229,8 +242,6 @@ function FileViewer(props: {
     element.scrollTo({ left: to * element.clientWidth, behavior: still ? "instant" : "smooth" });
   };
   // A swipe is the browser's own scroll; the file it comes to rest on is the one shown.
-  const resting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(resting.current), []);
   const onScroll = () => {
     clearTimeout(resting.current);
     resting.current = setTimeout(() => {
@@ -401,8 +412,10 @@ function FileViewer(props: {
 /** A file that is still read: how much of it has come, when that is known. */
 function Waiting({ file, read }: { file: MailFile; read: number | null }) {
   return (
-    <output className="mx-auto flex min-h-[60%] w-full max-w-[640px] flex-col items-center justify-center gap-3 bg-[#1c1f22] text-sm text-white/85">
-      <span className="tabular-nums">
+    <div className="mx-auto flex min-h-[60%] w-full max-w-[640px] flex-col items-center justify-center gap-3 bg-[#1c1f22] text-sm text-white/85">
+      {/* Said once: the count changes many times a second. */}
+      <output className="sr-only">Loading</output>
+      <span aria-hidden="true" className="tabular-nums">
         {read === null ? "Loading" : `Loading ${sizeSoFar(read, file.size)}`}
       </span>
       {read === null || file.size === 0 ? null : (
@@ -413,7 +426,7 @@ function Waiting({ file, read }: { file: MailFile; read: number | null }) {
           />
         </span>
       )}
-    </output>
+    </div>
   );
 }
 

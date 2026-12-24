@@ -38,6 +38,10 @@ function hold(path: string): Entry {
     const made: Entry = { loaded, stop, users: 0, read: 0, hear };
     entry = made;
     open.set(path, entry);
+    // One that could not be read is read again the next time it is asked for.
+    loaded.catch(() => {
+      if (open.get(path) === made) open.delete(path);
+    });
   }
   entry.users += 1;
   return entry;

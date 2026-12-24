@@ -1129,6 +1129,20 @@ async function visit(size, colorScheme) {
   await over.waitFor({ state: "detached" });
   await page.getByText("2 pages · 48 kB").waitFor();
   await page.waitForLoadState("networkidle");
+  // A PDF that could not be read, beside the strip of the same mail or not, is read again
+  // when it is opened again.
+  await page.route("**/pdf/0", (route) => route.fulfill({ status: 503, body: "" }));
+  await page.reload();
+  await page.locator("section[aria-label=Attachments] li").first().waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.unroute("**/pdf/0");
+  await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).click();
+  await over.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
+  assert.ok(problems.length > 0, name);
+  for (const problem of problems) assert.match(problem, /503/, `${name} ${problem}`);
+  problems.length = 0;
+  await page.waitForLoadState("networkidle");
+  await page.keyboard.press("Escape");
   // Files that cannot be read say so, and are asked for again.
   await page.goto(`${access.origin}/mail`);
   await clip.waitFor();
@@ -1704,6 +1718,7 @@ async function visit(size, colorScheme) {
       },
       [at, file],
     );
+  const { viewport } = sizes[size];
   const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
   await showing(0, "取引報告書_20261211.pdf");
   assert.equal(await focused(), "取引報告書_20261211.pdf", name);
@@ -1718,13 +1733,20 @@ async function visit(size, colorScheme) {
     name,
   );
   await shot("attachment-no-preview");
+  // A phone turned, or a window resized, keeps the file that is shown.
+  for (const turned of [{ width: 915, height: 412 }, { width: 700, height: 900 }, viewport]) {
+    /* oxlint-disable no-await-in-loop -- One size after another. */
+    await page.setViewportSize(turned);
+    await page.waitForTimeout(300);
+    await showing(1, longName);
+    /* oxlint-enable no-await-in-loop */
+  }
   await page.keyboard.press("ArrowRight");
   await showing(2, "receipt-photo.png");
   await page.keyboard.press("ArrowRight");
   // An image is as large as it fits.
   await viewer.getByRole("img", { name: "receipt-photo.png" }).waitFor();
   const shownBox = await viewer.getByRole("img").boundingBox();
-  const viewport = sizes[size].viewport;
   assert.ok(
     shownBox.width >= Math.min(800, viewport.width - 16) - 1 ||
       shownBox.height >= viewport.height - 180,
