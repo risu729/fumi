@@ -288,6 +288,25 @@ describe("web mail state", () => {
       note: "a reply is owed",
     });
     expect(await mail().setStates([])).toEqual([]);
+    // One that cannot be written says nothing of the others.
+    await env.MAIL_CATALOG.exec(
+      "CREATE TRIGGER synthetic_refusal BEFORE INSERT ON mail_states WHEN NEW.raw_key LIKE '%web-state-old%' BEGIN SELECT RAISE(ABORT,'synthetic'); END",
+    );
+    try {
+      expect(
+        await mail().setStates([
+          ask("new", "done", "new"),
+          ask("old", "done", "new"),
+          ask("kept", "done", "kept"),
+        ]),
+      ).toEqual([
+        { status: "changed", state: "done" },
+        { status: "unavailable" },
+        { status: "changed", state: "done" },
+      ]);
+    } finally {
+      await env.MAIL_CATALOG.exec("DROP TRIGGER synthetic_refusal");
+    }
     // More than set_mail_state takes: none of them.
     const many = Array.from({ length: 51 }, (_, index) => ask(`many-${index}`, "done", "new"));
     expect(new Set((await mail().setStates(many)).map(({ status }) => status))).toEqual(

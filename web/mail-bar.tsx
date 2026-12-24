@@ -13,8 +13,8 @@ import { type ComponentType, type ReactNode, useEffect, useState } from "react";
 import type { WebMailState } from "../src/web-context.ts";
 import { changeMailState, problemOf } from "./mail-state.tsx";
 import { hush, say } from "./notice.tsx";
-import { nextTo, type Stop, useAround } from "./reading-order.ts";
-import { focusRow, leaveFor, showRow } from "./row-focus.ts";
+import { isListed, nextTo, type Stop, useAround } from "./reading-order.ts";
+import { firstRowInView, focusRow, leaveFor, showRow } from "./row-focus.ts";
 import { Sheet, useCloseSheet } from "./sheet.tsx";
 import { ICON_BUTTON } from "./shell.tsx";
 import { Key } from "./shortcut-list.tsx";
@@ -201,8 +201,12 @@ export function Reading(props: {
     if (deeds.includes(to) && isAt(id)) void change(state!.value, to);
   };
   const step = (way: "previous" | "next") => {
-    const to = nextTo(router.state.location.pathname.split("/").at(-1) ?? id, way);
+    const at = router.state.location.pathname.split("/").at(-1) ?? id;
+    // Its row has left the list, as from To do with the last Done: the list goes on from there.
+    if (!isListed(at)) return false;
+    const to = nextTo(at, way);
     if (to) void open(to);
+    return true;
   };
   const toList = () => {
     if (router.history.canGoBack()) router.history.back();
@@ -213,9 +217,11 @@ export function Reading(props: {
     k: () => step("previous"),
     e: () => press("done"),
     s: () => press("kept"),
+    // Its row is asked first (web/mail-list.tsx); a mail that has none leaves it to the list.
+    x: () => false,
     Escape: () => {
       // Beside the mail its row has the focus then; elsewhere the list comes back with it.
-      if (listPane()) return focusRow(id);
+      if (listPane()) return focusRow(id) || focusRow(firstRowInView() ?? "");
       leaveFor(id);
       toList();
       return true;

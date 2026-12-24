@@ -21,8 +21,15 @@ import { TONES, reasonOf, resultOf } from "./mail-parts.tsx";
 import { clockTime, dayOf, receivedTime } from "./time.ts";
 import { setOpenings } from "./opening.ts";
 import { setReadingOrder } from "./reading-order.ts";
-import { firstRowOnScreen, focusedRow, focusRow, takeLeft } from "./row-focus.ts";
-import { offerSelection, pick, stopSelecting, togglePick, useSelection } from "./selection.ts";
+import { firstRowInView, focusedRow, focusRow, useReturnToRow } from "./row-focus.ts";
+import {
+  offerSelection,
+  pick,
+  settleSelection,
+  stopSelecting,
+  togglePick,
+  useSelection,
+} from "./selection.ts";
 import { SelectionBar } from "./selection-bar.tsx";
 import { SenderLogo } from "./sender-logo.tsx";
 import { setSeveral } from "./set-several.ts";
@@ -269,8 +276,13 @@ const SWIPES = {
   new: { word: "To do", icon: RotateCcw, tone: "bg-text text-on" },
 } as const;
 
-/** How long a finger rests on a row to choose it, a little before a phone's own menu comes. */
+/**
+ * How long a finger rests on a row to choose it, where the browser does not say so itself:
+ * Chrome on Android asks for its own menu after 400 ms, or as long as the phone is set to.
+ */
 const HOLD_MS = 450;
+/** How long E and S rest once the focus went to another row by itself. */
+const MOVED_MS = 800;
 
 /**
  * A row a finger can swipe (owner, 2026-12-12 17:30 UTC): to the left sets `left`, to
@@ -307,6 +319,13 @@ function SwipeRow(props: {
     holding.current = null;
   };
   useEffect(() => () => clearTimeout(holding.current?.timer), []);
+  const held = () => {
+    letGo();
+    gesture.current = null;
+    // The click that may come as the finger lifts would take it back.
+    swiped.current = true;
+    onPick?.();
+  };
   const reach = () => Math.min(120, width * 0.3);
   const target = (value: number) =>
     value <= -reach() ? props.left : value >= reach() ? props.right : null;
@@ -364,13 +383,7 @@ function SwipeRow(props: {
           holding.current = {
             x: event.clientX,
             y: event.clientY,
-            timer: setTimeout(() => {
-              holding.current = null;
-              gesture.current = null;
-              // The click that may come as the finger lifts would take it back.
-              swiped.current = true;
-              onPick();
-            }, HOLD_MS),
+            timer: setTimeout(held, HOLD_MS),
           };
         if (!props.left && !props.right) return;
         gesture.current = {
@@ -426,8 +439,14 @@ function SwipeRow(props: {
         if (!event.repeat) onPick?.();
       }}
       onContextMenu={(event) => {
-        // A phone's menu for a link held down would come over the row just chosen.
-        if (touched.current && onPick) event.preventDefault();
+        // A phone's menu for a link held down would come over the row that this chooses.
+        if (!touched.current || !onPick) return;
+        event.preventDefault();
+        if (holding.current) held();
+      }}
+      onDragStart={(event) => {
+        // A finger that rests would pick up the link instead, and end the touch.
+        if (touched.current) event.preventDefault();
       }}
     >
       {side ? (
@@ -544,7 +563,7 @@ export function MailList(props: {
     from: State,
     to: State,
     taking: { note: string | null } | null,
-  ) => {
+  ): Promise<boolean> => {
     say(null);
     const before = swiped.get(mail.id);
     const base = before?.base ?? (mail.state as State);
@@ -570,7 +589,7 @@ export function MailList(props: {
       } else if (result.status !== "changed") {
         undo();
         setProblem(problemOf(result.status));
-        return;
+        return false;
       } else if (!taking)
         say({
           text: to === "done" ? "Done" : to === "kept" ? "Kept" : "Back in To do",
@@ -578,9 +597,11 @@ export function MailList(props: {
           undo: () => void swipe(mail, to, from, { note: mail.state === from ? mail.note : null }),
         });
       await router.invalidate();
+      return result.status === "changed";
     } catch {
       undo();
       setProblem("It could not be changed. Try again.");
+      return false;
     }
   };
 
@@ -588,6 +609,7 @@ export function MailList(props: {
   // focus with it: the row after it has it then, so that the keys go on from there.
   const focused = useRef<string | null>(null);
   const order = useRef<{ id: string; section: string }[]>([]);
+  const moved = useRef(-MOVED_MS);
   useLayoutEffect(() => {
     const before = order.current;
     const now = props.sections.flatMap((section) =>
@@ -595,7 +617,7 @@ export function MailList(props: {
     );
     order.current = now;
     const at = before.findIndex((row) => row.id === focused.current);
-    if (at < 0 || document.activeElement !== document.body) return;
+    if (at < 0) return;
     const stands = now.find((row) => row.id === before[at]!.id);
     const there = new Set(now.map((row) => row.id));
     const next =
@@ -604,24 +626,28 @@ export function MailList(props: {
         : [...before.slice(at + 1), ...before.slice(0, at).toReversed()].find((row) =>
             there.has(row.id),
           );
-    if (next) focusRow(next.id);
+    if (!next) return;
+    if (next !== stands) moved.current = performance.now();
+    // The bar may have the focus until it leaves.
+    focused.current = next.id;
+    if (document.activeElement === document.body) focusRow(next.id);
   });
-  // Escape left a mail for this list, on a window that shows one or the other.
-  useEffect(() => {
-    const id = takeLeft();
-    if (id !== null) focusRow(id);
-  }, []);
+  useReturnToRow(true);
   const openId = useLocation({ select: ({ pathname }) => pathname.split("/").at(-1) ?? "" });
 
   const [setting, setSetting] = useState(false);
-  /** Ends choosing; the focus goes from the bar, which leaves, to the first of the rows. */
+  /** The focus is about to go with the bar: to a chosen row, but none that is out of view. */
+  const leaveBar = () => {
+    if (focusedRow() === null)
+      focused.current = firstRowInView(picked ?? undefined) ?? firstRowInView();
+  };
   const stop = () => {
-    if (focusedRow() === null && chosen[0]) focused.current = chosen[0].id;
+    leaveBar();
     stopSelecting();
   };
   const settle = async (to: "done" | "kept") => {
     if (setting || chosen.length === 0) return;
-    if (focusedRow() === null) focused.current = chosen[0]!.id;
+    leaveBar();
     setSetting(true);
     try {
       const again = await setSeveral(
@@ -638,13 +664,16 @@ export function MailList(props: {
         to,
         () => router.invalidate(),
       );
-      if (again.length > 0) pick(again);
-      else stopSelecting();
+      settleSelection(picked, again);
     } finally {
       setSetting(false);
     }
   };
 
+  /** Not while the chosen ones are being set: they are what is said of them after. */
+  const choose = (id: string) => {
+    if (!setting) togglePick(id);
+  };
   const here = () => rows.get(focusedRow() ?? "") ?? null;
   const step = (by: 1 | -1) => {
     const mail = here();
@@ -654,7 +683,7 @@ export function MailList(props: {
     return true;
   };
   const start = () => {
-    const first = firstRowOnScreen();
+    const first = firstRowInView();
     return first !== null && focusRow(first);
   };
   const setHere = (to: "done" | "kept") => {
@@ -664,15 +693,20 @@ export function MailList(props: {
     }
     const mail = here();
     if (!mail) return false;
+    // Meant for the row that has just left from under it.
+    if (performance.now() - moved.current < MOVED_MS) return true;
     const state = stateOf(mail);
     if (change === null || state === null || state === to) return true;
     // It is about to leave a heading that names its state: the next key is for the row after it.
-    if (props.sections.some((section) => section.state && section.rows.includes(mail))) {
-      const at = all.indexOf(mail);
-      const next = all[at + 1] ?? all[at - 1];
-      if (next) focusRow(next.id);
-    }
-    void swipe(mail, state, to, null);
+    const leaves = props.sections.some((section) => section.state && section.rows.includes(mail));
+    const at = all.indexOf(mail);
+    const next = leaves ? (all[at + 1] ?? all[at - 1]) : undefined;
+    if (next) focusRow(next.id);
+    void swipe(mail, state, to, null).then((set) => {
+      // It stays, so that the key can be pressed again for it.
+      if (!set && next && focusedRow() === next.id) focusRow(mail.id);
+      return undefined;
+    });
     return true;
   };
   useShortcuts("row", {
@@ -689,7 +723,7 @@ export function MailList(props: {
     x: () => {
       const mail = here() ?? rows.get(openId);
       if (!mail || change === null) return false;
-      togglePick(mail.id);
+      choose(mail.id);
       return true;
     },
     c: () => {
@@ -743,7 +777,7 @@ export function MailList(props: {
           if (state !== null) void swipe(mail, state, to, null);
         }}
         picked={isPicked}
-        onPick={change === null ? null : () => togglePick(mail.id)}
+        onPick={change === null ? null : () => choose(mail.id)}
       >
         <Row
           mail={mail}
@@ -763,7 +797,10 @@ export function MailList(props: {
   return (
     <div
       onFocus={() => {
-        focused.current = focusedRow();
+        const now = focusedRow();
+        // The owner went to it, whatever moved the focus before.
+        if (now !== focused.current) moved.current = -MOVED_MS;
+        focused.current = now;
       }}
       onBlur={({ target, relatedTarget }) => {
         // A row taken off the page is gone by then; one that is still there was left.

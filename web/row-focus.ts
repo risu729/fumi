@@ -1,4 +1,5 @@
 // The rows of a list for the keyboard: which one has the focus, and giving it to one.
+import { useEffect } from "react";
 import { listPane } from "./wide.ts";
 
 const rowOf = (id: string) =>
@@ -29,11 +30,15 @@ export function showRow(id: string) {
   if (by !== 0) (listPane() ?? window).scrollBy(0, by);
 }
 
-/** The first row that is not under the list's header. */
-export function firstRowOnScreen(): string | null {
-  const { from } = seen();
-  for (const row of document.querySelectorAll<HTMLElement>("li[data-mail]"))
-    if (row.getBoundingClientRect().top >= from - 1) return row.dataset["mail"] ?? null;
+/** The first of these rows, or of all of them, that is in view. */
+export function firstRowInView(ids?: ReadonlySet<string>): string | null {
+  const { from, to } = seen();
+  for (const row of document.querySelectorAll<HTMLElement>("li[data-mail]")) {
+    const { top } = row.getBoundingClientRect();
+    if (top >= to) break;
+    const id = row.dataset["mail"] ?? "";
+    if (top >= from - 1 && (!ids || ids.has(id))) return id;
+  }
   return null;
 }
 
@@ -51,8 +56,15 @@ let left: string | null = null;
 export const leaveFor = (id: string) => {
   left = id;
 };
-export const takeLeft = () => {
-  const id = left;
-  left = null;
-  return id;
-};
+/** Gives that row the focus as its list comes back, once its rows are there. */
+export function useReturnToRow(ready: boolean) {
+  useEffect(() => {
+    if (!ready) return undefined;
+    const id = left;
+    left = null;
+    if (id === null || !focusRow(id)) return undefined;
+    // Once more when the list has gone back to its own place: other mail was read since.
+    const frame = requestAnimationFrame(() => showRow(id));
+    return () => cancelAnimationFrame(frame);
+  }, [ready]);
+}

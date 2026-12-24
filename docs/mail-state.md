@@ -315,8 +315,11 @@ The [web client](web-client.md) reads and changes the same state:
 - **Several at once.** Rows can be [chosen](web-client.md#choosing-several) and
   set to `done` or `kept` together, in requests of at most 50 items
   (`MAIL_STATE_LIMITS.ids`), each with the state its row showed as
-  `expected_state`. Each item has its own answer, so one that was decided
-  meanwhile does not stop the rest, and Undo takes back those that changed.
+  `expected_state`. Each item is set on its own and has its own answer, so one
+  that was decided meanwhile, or could not be written, does not stop the rest,
+  and Undo takes back those that changed.
+- **One after another.** Two changes of one mail made quickly (Done, then Keep)
+  are written in that order.
 - **Page.** A mail or SMS page with a state that somebody decided shows a
   "Status" region under its header: the `kept` note, the value ("To do" for
   `new`), who decided it and when, and the earlier changes behind "History".

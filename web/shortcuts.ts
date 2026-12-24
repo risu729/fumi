@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { focusedRow } from "./row-focus.ts";
 
 /**
  * The keys of the lists and the mail opened from them (docs/web-client.md#keyboard-shortcuts):
@@ -12,7 +13,8 @@ type Shortcuts = Partial<Record<Key, () => boolean | void>>;
 
 /**
  * Who hears a key first: the row that has the focus or the rows that are chosen, then the
- * opened mail, then the list as a whole, which is asked only while no mail is open.
+ * opened mail, then the list as a whole, which is asked while a mail is open only for what that
+ * mail left to it.
  */
 const PLACES = ["row", "mail", "list", "app"] as const;
 type Place = (typeof PLACES)[number];
@@ -40,11 +42,14 @@ export function useShortcuts(place: Place, shortcuts: Shortcuts) {
 }
 
 function run(key: Key): boolean {
+  let left = known.mail.size === 0;
   for (const place of PLACES) {
-    if (place === "list" && known.mail.size > 0) continue;
+    if (place === "list" && !left) continue;
     for (const shortcuts of known[place]) {
       const deed = shortcuts.current[key];
-      if (deed && deed() !== false) return true;
+      if (!deed) continue;
+      if (deed() !== false) return true;
+      if (place === "mail") left = true;
     }
   }
   return false;
@@ -65,7 +70,8 @@ export function onShortcut(event: KeyboardEvent) {
   if (!key) return;
   // Held down, only the way through the rows goes on; opening a mail each time would read
   // every one of them.
-  if (event.repeat && !((key === "j" || key === "k") && known.mail.size === 0)) return;
+  const rows = known.mail.size === 0 || focusedRow() !== null;
+  if (event.repeat && !((key === "j" || key === "k") && rows)) return;
   // A mail's own document has other classes than the page's, so no `instanceof`.
   if ((event.target as Element | null)?.closest?.(TYPING)) return;
   // A sheet or the file viewer is open over all of it.

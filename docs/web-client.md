@@ -168,9 +168,14 @@ tablet can have a keyboard too.
 
 - **The focus decides.** A row that has the focus comes first, then the open
   mail. A mail that is opened takes the focus, so the keys are for it until
-  Escape goes to its row. On To do a row whose state is set leaves its heading,
-  and the row after it has the focus at once, so E after E works through the
-  list.
+  Escape goes to its row. When the open mail's row has left the list, as with
+  the last Done on To do, J, K and Escape go on in the list. On To do a row
+  whose state is set leaves its heading, and the row after it has the focus at
+  once, so E after E works through the list; refused, the row has the focus
+  again.
+- **A row that leaves by itself** (somebody else decided) gives the focus to the
+  one after it, where E and S do nothing for 0.8 s: they were meant for the row
+  that left.
 - **They rest** while something is typed, with Control, Alt, Command or Shift
   held (but `/` where the keyboard has it on Shift), while an input method is
   picking a word, and under an open sheet or the file viewer. A key held down
@@ -188,10 +193,10 @@ The states of several rows are set in one go (`web/selection.ts`,
 `web/set-several.ts`), on To do, All mail and its search, by a sign-in with
 `mail:state`.
 
-- **Starting.** A finger that rests on a row for 0.45 s without moving 8 px
-  chooses it (a little before Android's own menu for a link, which does not open
-  then); X does with the keyboard; and To do has the button "Select several" at
-  its top.
+- **Starting.** A finger that rests on a row chooses it, when the browser would
+  open its own menu for a link (which does not open then), or after 0.45 s
+  without moving 8 px; X does with the keyboard; and To do has the button
+  "Select several" at its top.
 - **While choosing**, every row has a box at its left and is a checkbox: a tap
   anywhere on it, Space or Enter chooses it or takes that back. Nothing swipes,
   and the paperclip opens no files. A bar has a cross that stops, "3 selected",
@@ -204,7 +209,8 @@ The states of several rows are set in one go (`web/selection.ts`,
   mail", received before the start time), "Someone changed the rest meanwhile.",
   or "Try the rest again.", where the rest stays chosen.
 - **It ends** with that, with Escape or the cross, and when another list is
-  shown.
+  shown. While the states are being set no row is chosen or taken back, and an
+  answer that comes after the list was left changes no choice on another one.
 
 ## While something loads
 

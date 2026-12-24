@@ -463,9 +463,13 @@ async function safeStateStart(env: MailReadEnvironment) {
   }
 }
 
+/** How many of the items asked for at once are set side by side. */
+const STATES_AT_ONCE = 10;
+
 /**
  * Done, Keep or Back to To do from the web client, on one item or on several
- * (docs/mail-state.md#the-web-client). Those that ask for the same are set together.
+ * (docs/mail-state.md#the-web-client). Each is set on its own, so that one that fails says
+ * nothing of the rest.
  */
 async function setStates(
   env: MailReadEnvironment & MailLiveEnvironment,
@@ -475,54 +479,49 @@ async function setStates(
   const all = (status: "not_allowed" | "invalid") => asks.map(() => ({ status }));
   if (!canSetState(principal)) return all("not_allowed");
   if (asks.length > MAIL_STATE_LIMITS.ids) return all("invalid");
-  const alike = Map.groupBy(asks, ({ state, expected, note }) =>
-    JSON.stringify([state, expected, note]),
-  );
-  const answers = new Map<string, SetMailStateResult>();
-  let changed = false;
-  for (const group of alike.values()) {
-    // oxlint-disable-next-line no-await-in-loop -- Written one after another, as one set_mail_state call writes them.
-    for (const [id, answer, wrote] of await setAlike(env, principal, group)) {
-      answers.set(id, answer);
-      changed ||= wrote;
-    }
-  }
-  if (changed) notifyMailLiveLater(env);
-  return asks.map(({ id }) => answers.get(id) ?? { status: "invalid" });
+  const answers: SetMailStateResult[] = [];
+  for (let from = 0; from < asks.length; from += STATES_AT_ONCE)
+    answers.push(
+      // oxlint-disable-next-line no-await-in-loop -- A few at a time.
+      ...(await Promise.all(
+        asks.slice(from, from + STATES_AT_ONCE).map((ask) => setOneState(env, principal, ask)),
+      )),
+    );
+  // A write whose answer was lost may have been made.
+  if (answers.some(({ status }) => status === "changed" || status === "unavailable"))
+    notifyMailLiveLater(env);
+  return answers;
 }
 
-/** Sets items that ask for the same change; the last value says whether it was written. */
-async function setAlike(
+async function setOneState(
   env: MailReadEnvironment,
   principal: MailPrincipal,
-  asks: MailStateAsk[],
-): Promise<[string, SetMailStateResult, boolean][]> {
-  const { state, expected, note } = asks[0]!;
-  const refused = (status: "not_allowed" | "invalid" | "unavailable") =>
-    asks.map(({ id }): [string, SetMailStateResult, boolean] => [id, { status }, false]);
+  { id, state, expected, note }: MailStateAsk,
+): Promise<SetMailStateResult> {
   const input = v.safeParse(setMailStateSchema, {
-    ids: asks.map(({ id }) => id),
+    ids: [id],
     state,
     expected_state: expected,
     // Replaced by `web` below; the schema needs a valid name here.
     actor: "web-client",
     ...(note === null ? {} : { note }),
   });
-  if (!input.success) return refused("invalid");
+  if (!input.success) return { status: "invalid" };
   try {
     const { results } = await setMailStates(env, principal, input.output, { actor: "web" });
-    return results.map((result) => [result.id, answerOf(result), result.changed]);
+    return answerOf(results[0]!);
   } catch (error) {
     if (error instanceof MailReadError)
-      return refused(error.code === "forbidden" ? "not_allowed" : "invalid");
-    // What was asked beside these may have been written: only these are unknown.
+      return { status: error.code === "forbidden" ? "not_allowed" : "invalid" };
+    // A thrown error would reach the browser with its message, which can quote the
+    // catalog's rows or SQL. The screen gets a state instead, and the log the name.
     console.error(
       JSON.stringify({
         event: "web_mail_set_state_failed",
         error: error instanceof Error ? error.name : "unknown",
       }),
     );
-    return refused("unavailable");
+    return { status: "unavailable" };
   }
 }
 

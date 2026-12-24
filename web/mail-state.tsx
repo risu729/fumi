@@ -18,16 +18,29 @@ export function problemOf(status: "invalid" | "not_allowed" | "not_found" | "una
       : "It could not be changed. Try again.";
 }
 
-/** Sets a state as the actor `web`; only an Undo gives a note, the one the mail had. */
+/** What is still being written of each mail: only what the owner does adds to it. */
+const writing = new Map<string, Promise<unknown>>();
+
+/** Sets a state as the actor `web`, after what was asked for the same mail before; only an Undo gives a note, the one the mail had. */
 export async function changeMailState(
   id: string,
   to: "new" | "kept" | "done",
   expected: "new" | "kept" | "done",
   note: string | null = null,
 ) {
-  const result = await setMailState({ data: { id, state: to, expected, note } });
-  if (result.status === "changed") tellStates([{ id, state: to, note }]);
-  return result;
+  const before = writing.get(id);
+  const change = (async () => {
+    await before?.catch(() => {});
+    return setMailState({ data: { id, state: to, expected, note } });
+  })();
+  writing.set(id, change);
+  try {
+    const result = await change;
+    if (result.status === "changed") tellStates([{ id, state: to, note }]);
+    return result;
+  } finally {
+    if (writing.get(id) === change) writing.delete(id);
+  }
 }
 
 /**

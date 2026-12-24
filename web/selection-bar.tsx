@@ -24,7 +24,7 @@ export function SelectButton() {
 }
 
 const DEED =
-  "flex h-12 items-center justify-center gap-2 rounded-xl px-3.5 text-[15px] font-semibold disabled:opacity-50 md:h-11 md:text-sm";
+  "flex h-12 items-center justify-center gap-2 rounded-xl px-3.5 text-[15px] font-semibold aria-disabled:opacity-50 md:h-11 md:text-sm";
 
 /**
  * What to do with the rows that are chosen: in place of the app's places on a phone, and at
@@ -53,11 +53,14 @@ export function SelectionBar(props: {
         <X aria-hidden="true" size={21} strokeWidth={1.8} />
       </button>
       <output className="min-w-0 flex-1 truncate text-[15px] font-semibold tabular-nums">
-        {`${props.count} selected`}
+        {props.count}
+        {/* The number alone where it would not fit beside the buttons. */}
+        <span className="max-[379px]:sr-only"> selected</span>
       </output>
       <button
         type="button"
-        disabled={idle}
+        // Not `disabled`, which would take the focus from it.
+        aria-disabled={idle}
         onClick={() => props.onSet("kept")}
         aria-keyshortcuts="s"
         className={`${DEED} border border-line hover:bg-hover`}
@@ -67,10 +70,10 @@ export function SelectionBar(props: {
       </button>
       <button
         type="button"
-        disabled={idle}
+        aria-disabled={idle}
         onClick={() => props.onSet("done")}
         aria-keyshortcuts="e"
-        className={`${DEED} min-w-28 bg-text text-on hover:opacity-90 md:min-w-0`}
+        className={`${DEED} min-[380px]:min-w-28 bg-text text-on hover:opacity-90 md:min-w-0`}
       >
         <Check aria-hidden="true" size={17} strokeWidth={2} />
         Done

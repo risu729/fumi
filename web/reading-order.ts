@@ -45,6 +45,8 @@ const subscribe = (listener: () => void) => {
  * mail it asked for is on screen.
  */
 export const nextTo = (id: string, way: "previous" | "next") => around(order, id)[way];
+/** Whether it is in that list still: To do loses what is done. */
+export const isListed = (id: string) => order.some((stop) => stop.id === id);
 
 /** What stands around a mail in the list it was opened from. */
 export interface Around {

@@ -105,9 +105,9 @@ export async function setSeveral(
     text:
       settled === 0
         ? failed.length > 0
-          ? "Nothing was changed. Try again."
+          ? "They could not be changed. Try again."
           : mismatched > 0
-            ? "Nothing was changed: someone else did meanwhile."
+            ? "Someone changed them meanwhile."
             : "fumi refused this change."
         : settled < chosen.length
           ? `${WORDS[to]}: ${settled} of ${chosen.length}. ${why}`

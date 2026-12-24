@@ -33,6 +33,15 @@ export const pick = (ids: Iterable<string>) => set({ ...selection, picked: new S
 export const stopSelecting = () => {
   if (selection.picked !== null) set({ ...selection, picked: null });
 };
+/**
+ * What was asked for the rows in `asked` is done: `again` stay chosen, and with none it ends.
+ * Another list, or another choice begun since, is left alone.
+ */
+export const settleSelection = (asked: Selection["picked"], again: string[]) => {
+  if (selection.picked !== asked) return;
+  if (again.length > 0) pick(again);
+  else stopSelecting();
+};
 /** Chooses a row or takes it back; the first one starts choosing. */
 export const togglePick = (id: string) => {
   const picked = new Set(selection.picked);
