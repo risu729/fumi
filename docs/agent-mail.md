@@ -33,6 +33,24 @@ Three paths are exceptions, and Access bypasses exactly these:
 The Worker answers these three paths without the Access assertion and nothing
 else; every other path still verifies it.
 
+### MCP version
+
+`/mcp` supports only MCP 2026-07-28, as the
+[handbook](https://github.com/risu729/handbook/blob/main/development/mcp-version.md)
+asks. A JSON-RPC request in an older version, or with no version, gets HTTP 400
+with the error code `-32022` and `supported: ["2026-07-28"]`. The version a
+client uses with the MCP Portal does not matter here, because the
+[Portal chooses the version for each side separately](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/#transport).
+
+Evidence from the Worker's request logs, 2026-12-17 to 2026-12-24 UTC, before
+older versions were refused
+([#627](https://github.com/risu729/fumi/issues/627)): about 10,000 requests to
+`/mcp`. All that came through the Portal used 2026-07-28, whichever client was
+behind it. The other 74 look like `fetch` calls by hand from a signed-in browser
+tab on 2026-12-24, 20 with 2025-06-18 and 54 with no version. No client
+connected directly. A client that later connects directly, such as ChatGPT for
+MCP Events, must use 2026-07-28.
+
 Server secrets:
 
 | Name | Value |
@@ -554,8 +572,10 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 Decision by the owner, 2026-12-09
 ([ADR 0009](adr/0009-attachment-upload-target.md)): a client that holds a file
 and can run a command uploads it out of band instead of typing base64. The
-Claude app's and Claude Code's code sandboxes reach `fumi.takuk.me` (checked on
-2026-12-09), so this is their path for real files.
+command must reach `fumi.takuk.me`, which depends on the sandbox's own network
+settings: the Claude app and a Claude Code cloud session reached it on
+2026-12-09, and a Claude Duet task did not on 2026-12-24
+([issue 655](https://github.com/risu729/fumi/issues/655)).
 
 1. Call `create_attachment_upload` with `filename`, `content_type`, the exact
    `size` in bytes and the `sha256` as 64 lowercase hex digits (`sha256sum`

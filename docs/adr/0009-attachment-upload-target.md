@@ -105,6 +105,9 @@ Date: 2026-12-09
   before.
 - Not covered: a client that can neither reach fumi.takuk.me nor substitute
   files (the Grok bot keeps its `$file:` route through `upload_attachment`).
+  Whether a sandbox reaches the host depends on its own network settings. fumi
+  does nothing for a client that cannot: another of the owner's agents sends the
+  mail (owner, 2026-12-24 14:14 UTC).
 
 ## Verification
 
@@ -143,3 +146,15 @@ limit ruleset) were applied:
   ([proposal reasoning](../mcp-file-transfer.md#implications-for-fumi)).
 - **Wait for Claude app file references**: no date, and the 2026-11-17 and
   2026-12-09 checks found none for fumi.
+- **fumi fetches the file from a GitHub repository** at a given commit, checked
+  against the declared size and SHA-256, for a client that cannot reach
+  `fumi.takuk.me` ([issue 655](https://github.com/risu729/fumi/issues/655)): the
+  file would stay in Git history, and an MCP caller would name what fumi fetches
+  into outgoing mail. A private repository also needs either a GitHub credential
+  in fumi, which every principal that may draft or send could read through, or a
+  short-lived URL from the client. Rejected by the owner (2026-12-24 14:13 and
+  14:14 UTC), also when the host cannot be allowed.
+- **Tell clients in the tool descriptions and server instructions** to upload
+  before asking for approval to send, and what to do when the PUT cannot
+  connect: rejected by the owner (2026-12-24 14:14 UTC) as not the MCP server's
+  job.

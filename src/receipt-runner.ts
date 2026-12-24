@@ -198,8 +198,17 @@ async function offerOwner(
     );
     if (prepared.status !== "ready") return false;
     // The offer is fenced on the catalog row.
-    if (!(await catalogued)) throw new Error("Not catalogued");
-    const offered = await offerPreparedOwner(env, prepared, { rawKey, rawSha256, receivedAt });
+    const inCatalog = (async () => {
+      if (!(await catalogued)) throw new Error("Not catalogued");
+    })();
+    // An offer that ends before it needs the row leaves this unread.
+    inCatalog.catch(() => undefined);
+    const offered = await offerPreparedOwner(env, prepared, {
+      rawKey,
+      rawSha256,
+      receivedAt,
+      catalogued: inCatalog,
+    });
     // Latency evidence: fixed states and milliseconds since receipt, no mail content.
     const { firstSentAt, ...outcome } =
       offered.status === "offered" ? offered : { ...offered, firstSentAt: 0 };

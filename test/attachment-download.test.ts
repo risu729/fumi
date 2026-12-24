@@ -272,7 +272,10 @@ describe("out-of-band attachment download", () => {
 
   it("is an MCP tool for principals that read mail", async () => {
     const connect = async (principal: MailPrincipal) => {
-      const client = new Client({ name: "synthetic-agent", version: "1" });
+      const client = new Client(
+        { name: "synthetic-agent", version: "1" },
+        { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+      );
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
           fetch: async (url, init) =>

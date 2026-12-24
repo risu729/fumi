@@ -60,7 +60,10 @@ async function seed(
 }
 
 async function connect(principal: MailPrincipal) {
-  const client = new Client({ name: "synthetic-agent", version: "1" });
+  const client = new Client(
+    { name: "synthetic-agent", version: "1" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+  );
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
       fetch: async (url, init) => handleMcp(new Request(url, init), context(), principal),

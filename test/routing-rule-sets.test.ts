@@ -175,7 +175,10 @@ afterEach(() => {
 });
 
 async function clientFor(principal: MailPrincipal) {
-  const client = new Client({ name: "synthetic-operator", version: "1" });
+  const client = new Client(
+    { name: "synthetic-operator", version: "1" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+  );
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
       fetch: async (url, init) =>
