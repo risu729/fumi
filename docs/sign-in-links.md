@@ -30,8 +30,10 @@ accepted; see its
    `log-in`, `login`, `ログイン`, `サインイン`, `magic link`, `secure link`,
    `verification`, `認証`, `code`, `passcode`, `authcode` or `コード`, the
    English ones as whole words, also as "signing in", "log into", "sign-ins" or
-   "codes" (not "encode", "Codex" or "designing"), and `コード` not in
-   `バーコード`, `レコード`, `エンコード`, `コードレス` or `コードレビュー`.
+   "codes" (not "encode", "Codex" or "designing"). A promo, promotional,
+   promotion, coupon, discount, voucher, gift, referral or source code does not
+   count, nor `コード` in `バーコード`, `レコード`, `エンコード`, `デコード`,
+   `クーポンコード`, `プロモーションコード`, `コードレス` or `コードレビュー`.
    Otherwise the mail has no sign-in links. Neither has a mail whose subject
    reports a sign-in or an attempt at one (`SIGN_IN_NOTICES`): "New sign-in to
    Example" (but not "new sign-in request" or "requested"), "login attempt",
