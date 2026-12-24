@@ -44,7 +44,7 @@ const access = await syntheticAccess(
       // sms:read shows SMS in the list, once the visit's last steps store one.
       // mail:state shows the Done, Keep and Back to To do buttons on a page.
       scopes: ["mail:read", "mail:draft", "mail:send", "mail:routing", "mail:state", "sms:read"],
-      fromAddresses: [],
+      fromAddresses: ["owner@example.invalid"],
     },
   },
   `https://mail.example.invalid:${port}`,
@@ -257,6 +257,8 @@ const written = [
 <img src="https://tracker.example.invalid/open.gif" width="1" height="1" alt="">
 <script>parent.pwnedBy = "fixture"; document.title = "script ran";</script></body></html>`,
       cc: ["family@example.invalid"],
+      // Without one it could not be answered.
+      headers: { messageId: "<trade-screens@sample-sec.example.invalid>" },
       attachments: [
         { filename: "取引報告書_20261211.pdf", mimeType: "application/pdf", bytes: statement },
         {
@@ -359,6 +361,10 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
     // oxlint-disable-next-line no-await-in-loop -- A few synthetic parts.
     if (file.bytes) await archive.put(`synthetic/${id}/attachment-${index}`, file.bytes);
   const htmlKey = await part("html", body?.html);
+  // What an answer quotes, named by its digest.
+  const whole = JSON.stringify({ text: body?.text ?? null, html: body?.html ?? null });
+  const wholeKey = `synthetic/${id}/body-json/${createHash("sha256").update(whole).digest("hex")}`;
+  await archive.put(wholeKey, whole);
   await catalog.batch([
     catalog
       .prepare(
@@ -369,7 +375,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
     catalog
       .prepare(
         `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,attachment_count,body_json_key,body_text_key,body_html_key,manifest_key,updated_at)
-         VALUES(?1,'mime-v1',?2,1,?3,'complete',?4,?6,?7,'synthetic/body-json',?8,?9,?5,0)`,
+         VALUES(?1,'mime-v1',?2,1,?3,'complete',?4,?6,?7,?10,?8,?9,?5,0)`,
       )
       .bind(
         rawKey,
@@ -399,6 +405,7 @@ async function insertMail(id, receivedAt, [name, to, subject, preview, code, bod
         body?.attachments?.length ?? 0,
         textKey,
         htmlKey,
+        wholeKey,
       ),
     ...(preview
       ? [
@@ -4738,6 +4745,119 @@ async function chooseAndPress(size, colorScheme) {
   await context.close();
 }
 
+/**
+ * Writing: an answer under the mail on a laptop and on a screen of its own on a phone, kept as
+ * a draft while it is typed, taken back after Send, sent, and a draft of the list deleted.
+ */
+async function writeMail(size, colorScheme) {
+  const context = await browser.newContext({ ...sizes[size], colorScheme });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !/^Blocked script execution/.test(message.text()))
+      problems.push(`console: ${message.text()}`);
+  });
+  const panes = size === "laptop";
+  const shot = async (name) => {
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      `${size}: ${name} scrolls sideways`,
+    );
+    await page.screenshot({ path: `${screens}/${name}-${size}-${colorScheme}.png`, scale: "css" });
+  };
+  const said = (text) => page.locator("output").getByText(text, { exact: true }).waitFor();
+  const button = (name) => page.getByRole("button", { name, exact: true }).locator("visible=true");
+  const field = (name) => page.getByLabel(name, { exact: true });
+  const kept = () =>
+    page.getByText("Draft kept", { exact: true }).locator("visible=true").waitFor();
+
+  await page.goto(`${access.origin}/m/mail_synthetic-1`);
+  await button("Reply").waitFor();
+  await page.waitForLoadState("networkidle");
+  await button("Reply").click();
+  await field("Message").waitFor();
+  assert.equal(new URL(page.url()).pathname, panes ? "/m/mail_synthetic-1" : "/write");
+  await shot("reply");
+  await field("Message").fill("A synthetic answer.\n\nWith a second paragraph.");
+  await kept();
+  await shot("reply-typed");
+  await button("Send").click();
+  await said("Sending");
+  await field("Message").waitFor({ state: "detached" });
+  await shot("reply-sending");
+  await button("Undo").click();
+  await field("Message").waitFor();
+  assert.equal(
+    await field("Message").inputValue(),
+    "A synthetic answer.\n\nWith a second paragraph.",
+  );
+  // Taken back on a laptop, it is a screen of its own too, and names its draft.
+  assert.match(page.url(), /\/write\?draft=draft_/);
+  await button("Close and keep the draft").click();
+
+  // Forwarded, with its files; a second Send of another mail then goes out by itself.
+  await page.goto(`${access.origin}/m/mail_synthetic-1`);
+  await button("More").click();
+  await button("Forward").click();
+  await page.getByText(/^With its 3 files: /).waitFor();
+  await field("To").fill("nobody");
+  await button("Send").click();
+  await page.getByText('"nobody" is not a mail address.').waitFor();
+  await shot("forward-refused");
+  await field("To").press("Escape");
+  await field("Message").waitFor({ state: "detached" });
+  await said("Draft kept");
+
+  await page.goto(`${access.origin}/write`);
+  await field("To").waitFor();
+  await field("To").pressSequentially("send");
+  await page.getByRole("option").first().waitFor();
+  await shot("write-people");
+  await page.keyboard.press("Enter");
+  await button("Send").click();
+  await page.getByText("Write something first.").waitFor();
+  await field("Subject").fill("A new synthetic mail");
+  await field("Message").fill("Its text.");
+  await page
+    .locator("input[type=file]")
+    .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Notes") });
+  await page.getByText("5 B").waitFor();
+  await kept();
+  await shot("write");
+  await page.goto(`${access.origin}/drafts`);
+  const drafts = page.locator("li[data-draft]");
+  await drafts.first().waitFor();
+  assert.equal(await drafts.count(), 3, size);
+  await shot("drafts");
+  // The forward has nobody to go to yet; it is deleted, brought back and deleted again.
+  await drafts.filter({ hasText: "No recipients yet" }).click();
+  await button("Delete the draft").click();
+  await said("Draft deleted");
+  await button("Undo").click();
+  await field("Message").waitFor();
+  await button("Delete the draft").click();
+  await said("Draft deleted");
+  // The new mail is sent with the keyboard, and goes once its seconds are over.
+  await page.goto(`${access.origin}/drafts`);
+  await drafts.filter({ hasText: "A new synthetic mail" }).click();
+  await field("Message").waitFor();
+  await page.getByText("notes.txt").waitFor();
+  await field("Message").press("Control+Enter");
+  await said("Sending");
+  await page.locator("output").getByText("Sent", { exact: true }).waitFor({ timeout: 25_000 });
+  await page.goto(`${access.origin}/sent`);
+  await page.locator("li[data-sent]").filter({ hasText: "A new synthetic mail" }).waitFor();
+  await catalog.batch(
+    ["outbound_drafts", "outbound_schedules", "outbound_recipients", "outbound_operations"].map(
+      (table) => catalog.prepare(`DELETE FROM ${table}`),
+    ),
+  );
+  assert.deepEqual(problems, [], size);
+  await context.close();
+}
+
 try {
   await mkdir(screens, { recursive: true });
   await openBeforeItsParts();
@@ -4745,6 +4865,8 @@ try {
   await workThroughToDo("laptop");
   await chooseAndPress("phone", "dark");
   await chooseAndPress("laptop", "light");
+  await writeMail("phone", "light");
+  await writeMail("laptop", "dark");
   for (const size of Object.keys(sizes))
     for (const colorScheme of ["light", "dark"])
       // oxlint-disable-next-line no-await-in-loop -- One browser context at a time.

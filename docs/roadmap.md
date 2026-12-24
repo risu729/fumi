@@ -643,9 +643,11 @@ and verification codes arrive by Web Push.
   - [x] the screens shown while something loads;
   - [x] keyboard shortcuts and choosing several mails;
   - [x] a push when a sent mail could not be delivered;
-  - [ ] writing and sending (C below), taking a send back, and the settings
-        screen with the control of D below.
-- [ ] C, send: compose in plain text, reply, forward, drafts, address
+  - [x] writing, the drafts, and taking a send back;
+  - [ ] sending at a set time, following up on a sent mail and sending again one
+        that did not arrive;
+  - [ ] the settings screen with the control of D below.
+- [x] C, send: compose in plain text, reply, forward, drafts, address
       suggestions, the sent list and delivery status through the existing
       outbound path. The browser principal needs `mail:read`, `mail:draft` and
       `mail:send` grants.

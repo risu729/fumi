@@ -8,6 +8,7 @@ import ChevronDown from "lucide-react/icons/chevron-down";
 import ChevronUp from "lucide-react/icons/chevron-up";
 import Copy from "lucide-react/icons/copy";
 import Ellipsis from "lucide-react/icons/ellipsis";
+import Reply from "lucide-react/icons/reply";
 import RotateCcw from "lucide-react/icons/rotate-ccw";
 import { type ComponentType, type ReactNode, useEffect, useState } from "react";
 import type { WebMailState } from "../src/web-context.ts";
@@ -25,7 +26,7 @@ type State = WebMailState["value"];
 const DEEDS = {
   done: { word: "Done", icon: Check, key: "E" },
   kept: { word: "Keep", icon: Bookmark, key: "S" },
-  new: { word: "Back to To do", icon: RotateCcw, key: null },
+  new: { word: "To do", icon: RotateCcw, key: null },
 } as const;
 const SAID = { done: "Done", kept: "Kept", new: "Back in To do" } as const;
 
@@ -97,6 +98,10 @@ export function Reading(props: {
   waiting?: boolean;
   /** The lines of More. */
   more?: ReactNode;
+  /** Writes an answer to it. */
+  onReply?: () => void;
+  /** An answer is open under it, which Escape closes first. */
+  answering?: boolean;
   children: ReactNode;
 }) {
   const { id, state, waiting = false } = props;
@@ -229,7 +234,9 @@ export function Reading(props: {
     s: () => press("kept"),
     // Its row is asked first (web/mail-list.tsx); a mail that has none leaves it to the list.
     x: () => false,
+    ...(props.onReply ? { r: props.onReply } : {}),
     Escape: () => {
+      if (props.answering) return false;
       // Beside the mail its row has the focus then; elsewhere the list comes back with it.
       if (listPane()) return focusRow(id) || focusRow(firstRowInView() ?? "");
       leaveFor(id);
@@ -246,6 +253,7 @@ export function Reading(props: {
         disabled={busy}
         onClick={() => void change(state!.value, to)}
         {...(key ? { "aria-keyshortcuts": key.toLowerCase() } : {})}
+        {...(to === "new" ? { "aria-label": "Back to To do", title: "Back to To do" } : {})}
         // The one that settles the mail, or takes that back, stands out.
         className={`flex h-12 items-center justify-center gap-2 rounded-xl px-2.5 text-[15px] font-semibold whitespace-nowrap disabled:opacity-50 min-[360px]:px-3.5 lg:h-10 lg:text-sm ${
           index === 0
@@ -256,7 +264,7 @@ export function Reading(props: {
         <Icon aria-hidden="true" size={17} strokeWidth={2} />
         {word}
         {key ? (
-          <span aria-hidden="true" className="hidden lg:inline-flex">
+          <span aria-hidden="true" className="hidden xl:inline-flex">
             <Key name={key} on={index === 0} />
           </span>
         ) : null}
@@ -273,6 +281,19 @@ export function Reading(props: {
       className={ICON_BUTTON}
     >
       <Ellipsis aria-hidden="true" size={21} strokeWidth={1.8} />
+    </button>
+  ) : null;
+
+  const reply = props.onReply ? (
+    <button
+      type="button"
+      onClick={props.onReply}
+      aria-label="Reply"
+      title="Reply (R)"
+      aria-keyshortcuts="r"
+      className={ICON_BUTTON}
+    >
+      <Reply aria-hidden="true" size={21} strokeWidth={1.8} />
     </button>
   ) : null;
 
@@ -306,6 +327,7 @@ export function Reading(props: {
         </Link>
         <fieldset aria-label="Actions" className="hidden gap-2 lg:flex">
           {buttons}
+          {reply}
         </fieldset>
         <span className="flex-1" />
         {previous || next ? (
@@ -317,12 +339,13 @@ export function Reading(props: {
         <span className="hidden lg:block">{more}</span>
       </header>
       <div className="mx-auto w-full max-w-3xl flex-1 lg:mx-0">{props.children}</div>
-      {buttons.length > 0 || more ? (
+      {buttons.length > 0 || reply || more ? (
         <fieldset
           aria-label="Actions"
           className="sticky bottom-0 z-[2] flex items-center justify-end gap-2 border-t border-line bg-surface px-4 py-3 lg:hidden print:hidden"
         >
           {buttons}
+          {reply}
           {more}
         </fieldset>
       ) : null}

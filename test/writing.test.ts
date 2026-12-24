@@ -1,0 +1,131 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DraftRevision, SaveDraftResult, Written } from "../src/web-context.ts";
+import { draftKeeper, type Keeping } from "../web/draft-keeper.ts";
+import { lastTyped, typedAddresses, withLast } from "../web/typed-addresses.ts";
+
+describe("the addresses typed in a field", () => {
+  it("reads them however they are separated, each once", () => {
+    expect(
+      typedAddresses(
+        'a@one.example, "Doe, Jane" <Jane@Two.Example>;b@one.example\nA@one.example\u3001c@one.example,',
+      ),
+    ).toEqual({
+      found: ["a@one.example", "Jane@two.example", "b@one.example", "c@one.example"],
+      wrong: [],
+    });
+  });
+
+  it("tells what is no address", () => {
+    expect(typedAddresses("Jane, a@one, b@one.example")).toEqual({
+      found: ["b@one.example"],
+      wrong: ["Jane", "a@one"],
+    });
+  });
+
+  it("puts a suggestion in place of the last one alone", () => {
+    expect(lastTyped("a@one.example, ja")).toBe("ja");
+    expect(withLast("a@one.example, ja", "jane@two.example")).toBe(
+      "a@one.example, jane@two.example, ",
+    );
+    expect(withLast("ja", "jane@two.example")).toBe("jane@two.example, ");
+  });
+});
+
+describe("keeping a draft", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const written = (text: string) => ({ text }) as Written;
+
+  /** A keeper whose saves answer when told to. */
+  function kept(draft: DraftRevision | null = null) {
+    const asked: { draft: DraftRevision | null; text: string }[] = [];
+    const answers: ((answer: SaveDraftResult) => void)[] = [];
+    const said: Keeping["status"][] = [];
+    const keeper = draftKeeper({
+      draft,
+      save: (current, next) => {
+        asked.push({ draft: current, text: next.text });
+        return new Promise((resolve) => {
+          answers.push(resolve);
+        });
+      },
+      onChange: ({ status }) => said.push(status),
+    });
+    const answer = async (result: SaveDraftResult) => {
+      answers.shift()!(result);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    return { keeper, asked, said, answer };
+  }
+  const saved = (revision: number): SaveDraftResult => ({
+    status: "saved",
+    draft: { id: "draft_a", revision },
+  });
+
+  it("saves once the writing pauses, and what came meanwhile on the revision it got", async () => {
+    const { keeper, asked, said, answer } = kept();
+    keeper.change(written("a"));
+    await vi.advanceTimersByTimeAsync(1000);
+    keeper.change(written("ab"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(asked).toEqual([{ draft: null, text: "ab" }]);
+    keeper.change(written("abc"));
+    await answer(saved(1));
+    expect(asked[1]).toEqual({ draft: { id: "draft_a", revision: 1 }, text: "abc" });
+    expect(keeper.unsaved()).toBe(false);
+    await answer(saved(2));
+    expect(said.at(-1)).toBe("saved");
+  });
+
+  it("answers a flush with the draft that holds all of it", async () => {
+    const { keeper, asked, answer } = kept({ id: "draft_a", revision: 3 });
+    expect(await keeper.flush()).toEqual({ id: "draft_a", revision: 3 });
+    keeper.change(written("a"));
+    const flushed = keeper.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    keeper.change(written("ab"));
+    await answer(saved(4));
+    await answer(saved(5));
+    expect(await flushed).toEqual({ id: "draft_a", revision: 5 });
+    expect(asked.map(({ text }) => text)).toEqual(["a", "ab"]);
+  });
+
+  it("tries again what did not reach fumi, but not a draft that was changed elsewhere", async () => {
+    const { keeper, asked, answer } = kept({ id: "draft_a", revision: 1 });
+    keeper.change(written("a"));
+    const flushed = keeper.flush();
+    await answer({ status: "unavailable" });
+    expect(await flushed).toBeNull();
+    expect(keeper.unsaved()).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(asked).toHaveLength(2);
+    await answer({ status: "conflict" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toHaveLength(2);
+    // Kept as a draft of its own instead.
+    keeper.fork();
+    const forked = keeper.flush();
+    await answer(saved(1));
+    expect(await forked).toEqual({ id: "draft_a", revision: 1 });
+    expect(asked[2]).toEqual({ draft: null, text: "a" });
+  });
+
+  it("saves nothing more once it is stopped", async () => {
+    const { keeper, asked, answer } = kept();
+    keeper.change(written("a"));
+    void keeper.flush();
+    keeper.change(written("ab"));
+    const stopped = keeper.stop();
+    await answer(saved(1));
+    expect(await stopped).toEqual({ id: "draft_a", revision: 1 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toHaveLength(1);
+    expect(keeper.unsaved()).toBe(false);
+  });
+});

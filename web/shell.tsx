@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 // One module per icon: the package's main entry loads every icon it has.
 import ListTodo from "lucide-react/icons/list-todo";
 import Mails from "lucide-react/icons/mails";
+import PenLine from "lucide-react/icons/pen-line";
 import Send from "lucide-react/icons/send";
 import Settings from "lucide-react/icons/settings";
 import type { ReactNode } from "react";
@@ -21,6 +22,18 @@ const places = [
 /** An icon alone in a screen's bar, 44 px each way. */
 export const ICON_BUTTON =
   "flex size-11 shrink-0 items-center justify-center rounded-xl hover:bg-hover";
+
+/** The way to a new mail, in the bar of a list on a phone; a wider window has it in the places. */
+export const WriteButton = () => (
+  <Link
+    to="/write"
+    aria-label="Write a mail"
+    title="Write a mail"
+    className={`${ICON_BUTTON} md:hidden`}
+  >
+    <PenLine aria-hidden="true" size={20} strokeWidth={1.8} />
+  </Link>
+);
 
 /** A list's own width on a phone or beside a mail, at least as tall as the screen over the places. */
 export function Column({ children }: { children: ReactNode }) {
@@ -81,6 +94,13 @@ export function Shell({
           <img src="/icon.svg" alt="" width={24} height={24} />
           fumi
         </p>
+        <Link
+          to="/write"
+          className="mb-3 hidden h-11 shrink-0 items-center gap-3 rounded-xl border border-line px-3 text-[15px] font-semibold hover:bg-hover md:flex"
+        >
+          <PenLine aria-hidden="true" size={19} strokeWidth={1.8} />
+          Write
+        </Link>
         {places.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}

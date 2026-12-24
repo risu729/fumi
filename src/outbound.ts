@@ -1,6 +1,7 @@
 import type { MailPrincipal } from "./principal.ts";
 import { eventStatement } from "./event-store.ts";
 import { parseReceipt } from "./receipt-schema.ts";
+import { mailAddress } from "./mail-address.ts";
 import { CURRENT_EXTRACTION_SQL, SENT_ID } from "./mail-read.ts";
 import { DOWNLOAD_PART_BASE } from "./conversion-part.ts";
 import { messageIds } from "./mail-reply-links.ts";
@@ -204,23 +205,7 @@ function text(value: unknown, max: number, header = false): string {
 }
 
 function address(value: unknown): string {
-  const result = text(value, 254, true);
-  // A deliberately narrow mailbox syntax avoids display-name/header ambiguity.
-  const separator = result.lastIndexOf("@");
-  const local = result.slice(0, separator);
-  const domain = result.slice(separator + 1);
-  if (
-    separator < 1 ||
-    local.length > 64 ||
-    !/^[A-Za-z0-9.!#$%&'*+\-/=?^_`{|}~]+$/.test(local) ||
-    local.split(".").some((part) => !part) ||
-    domain.split(".").length < 2 ||
-    domain
-      .split(".")
-      .some((label) => !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label))
-  )
-    fail("invalid_address");
-  return result.slice(0, separator) + result.slice(separator).toLowerCase();
+  return mailAddress(text(value, 254, true)) ?? fail("invalid_address");
 }
 
 export function authorizedSender(principal: MailPrincipal, sender: unknown) {
@@ -273,7 +258,7 @@ function lifecycle(
  * followed by its Message-ID. A chain over 21 IDs or 2048 bytes keeps the thread
  * root and the newest IDs that fit, as RFC 5537 section 3.4.4 does for News.
  */
-function replyHeaders(metadata: Record<string, unknown>) {
+export function replyHeaders(metadata: Record<string, unknown>) {
   const messageId = metadata["messageId"];
   if (
     typeof messageId !== "string" ||
@@ -768,6 +753,20 @@ async function uploadAttachmentImpl(
   if (!bytes.length || bytes.length > OUTBOUND_LIMITS.inlineAttachmentBytes)
     fail("attachment_limit");
   return stageAttachment(ctx, principal, bytes, await digest(bytes), filename, contentType);
+}
+
+/** The same for bytes that the web client was given as a file (src/web-write.ts). */
+async function uploadFileImpl(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  file: { filename: string; contentType: string; bytes: Uint8Array },
+) {
+  scope(principal, "mail:draft");
+  if (!file.bytes.length || file.bytes.length > OUTBOUND_LIMITS.attachmentBytes)
+    fail("attachment_limit");
+  const { filename, contentType } = attachmentName(file.filename, file.contentType);
+  const sha256 = await digest(file.bytes);
+  return stageAttachment(ctx, principal, file.bytes, sha256, filename, contentType);
 }
 
 /** Grant an immutable extracted original attachment to this principal. */
@@ -1891,7 +1890,10 @@ async function sentSearchFields(archive: R2Bucket, key: string, hash: string) {
 
 export const previewMail = withOutboundErrors(previewMailImpl);
 export const uploadAttachment = withOutboundErrors(uploadAttachmentImpl);
+export const uploadFile = withOutboundErrors(uploadFileImpl);
 export const bindArchivedAttachment = withOutboundErrors(bindArchivedAttachmentImpl);
+/** What a draft of this input would keep. */
+export const draftedInput = withOutboundErrors(draftInput);
 export const createDraft = withOutboundErrors(createDraftImpl);
 export const getDraft = withOutboundErrors(getDraftImpl);
 export const updateDraft = withOutboundErrors(updateDraftImpl);

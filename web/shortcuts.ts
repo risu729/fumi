@@ -5,7 +5,7 @@ import { focusedRow } from "./row-focus.ts";
  * The keys of the lists and the mail opened from them (docs/web-client.md#keyboard-shortcuts):
  * single letters, as in other mail apps, so none while something is typed.
  */
-const KEYS = ["j", "k", "e", "s", "f", "x", "c", "/", "Escape"] as const;
+const KEYS = ["j", "k", "e", "s", "f", "r", "x", "c", "/", "Escape"] as const;
 type Key = (typeof KEYS)[number];
 
 /** What a key does; `false` leaves it to the next place that knows it. */

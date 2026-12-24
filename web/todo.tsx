@@ -6,7 +6,7 @@ import { LiveList, type Shown } from "./live-list.tsx";
 import type { Section } from "./mail-list.tsx";
 import { getToDo, type ListAnswer } from "./mail.ts";
 import { SelectButton } from "./selection-bar.tsx";
-import { Bar, Column, ICON_BUTTON } from "./shell.tsx";
+import { Bar, Column, ICON_BUTTON, WriteButton } from "./shell.tsx";
 import { WaitingList } from "./waiting.tsx";
 
 const newRows = (shown: Shown) => {
@@ -41,6 +41,7 @@ function sections(shown: Shown): Section[] {
 const header = (
   <Bar title="To do">
     <SelectButton />
+    <WriteButton />
     <Link to="/mail" aria-label="Search all mail" title="Search all mail" className={ICON_BUTTON}>
       <Search aria-hidden="true" size={21} strokeWidth={1.8} />
     </Link>

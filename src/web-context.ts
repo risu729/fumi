@@ -728,6 +728,117 @@ export interface WebMail {
   setStates(asks: MailStateAsk[]): Promise<SetMailStateResult[]>;
 }
 export type MailListDirection = "older" | "newer";
+
+/** What writing starts from: nothing, a mail it answers or forwards, or a kept draft. */
+export type WriteSource =
+  | { kind: "new" }
+  | { kind: "reply" | "replyAll" | "forward"; id: string }
+  | { kind: "draft"; id: string };
+
+/** An outgoing file, stored already: a draft and a send name it by both. */
+export interface WrittenFile {
+  id: string;
+  sha256: string;
+  name: string;
+  size: number;
+}
+
+/** The mail that is written, as it is saved. */
+export interface Written {
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  /** The HTML of a draft that an agent wrote, until its text is changed here. It is never
+   * drawn, only kept. */
+  html: string | null;
+  files: WrittenFile[];
+  /** The mail it answers or forwards: a `mail_<id>`, or a `sent_<id>` it follows up on. */
+  about: { how: "reply" | "forward"; id: string } | null;
+  /** Whether the mail it answers is quoted under it; a forward always holds its mail. */
+  quote: boolean;
+  /** Whether the files of that mail go with it. */
+  originals: boolean;
+  /** An address answers go to that an agent's draft names. */
+  replyTo: string | null;
+}
+
+export interface DraftRevision {
+  id: string;
+  revision: number;
+}
+
+/**
+ * What the screen for writing starts with. The names in it are a sender's, untrusted.
+ * `draft` is null while nothing is saved.
+ */
+export type WriteOpening =
+  | {
+      status: "ready";
+      draft: DraftRevision | null;
+      written: Written;
+      /** Addresses to send from, the one last used first; any other that the principal's
+       * grant allows can be typed. */
+      senders: string[];
+      /** Who wrote the mail that it answers or forwards, and the files of that mail. */
+      about: { who: string | null; files: { name: string; size: number }[] } | null;
+    }
+  /** `not_allowed`: the sign-in lacks `mail:read`, `mail:draft` or `mail:send`.
+   * `not_found`: no such draft or mail, or one that cannot be answered. */
+  | { status: "not_allowed" | "not_found" | "unavailable" };
+
+/** `conflict`: the draft was changed or deleted elsewhere. `refused`: fumi does not take
+ * what was written, by the code of the MCP tools' error. */
+export type WriteRefusal =
+  | { status: "refused"; code: string }
+  | { status: "conflict" | "not_allowed" | "unavailable" };
+export type SaveDraftResult = { status: "saved"; draft: DraftRevision } | WriteRefusal;
+/**
+ * `waiting`: it goes in `seconds`, unless it is taken back by then. The others answer a
+ * repeated ask, with the outcome of the first one.
+ */
+export type SendDraftResult =
+  | { status: "waiting"; operation: string; seconds: number }
+  | { status: Exclude<SendOutcome, "waiting"> }
+  | WriteRefusal;
+/** Where a send by hand stands: `failed` was refused or held and nothing was sent;
+ * `unknown` may have been sent. */
+export type SendOutcome = "waiting" | "sent" | "failed" | "unknown";
+
+export interface DraftRow {
+  id: string;
+  /** ISO 8601. */
+  updatedAt: string;
+  to: { address: string; others: number } | null;
+  subject: string;
+  preview: string;
+  how: "reply" | "forward" | null;
+}
+/** `more`: there are older drafts than the ones listed. */
+export type DraftListResult =
+  | { status: "ready"; rows: DraftRow[]; more: boolean; now: number; timeZone: string }
+  | { status: "not_allowed" | "unavailable" };
+
+/** Writing and sending mail for the signed-in principal (src/web-write.ts). */
+export interface WebWrite {
+  open(source: WriteSource): Promise<WriteOpening>;
+  /** Keeps what is written: a new draft without `draft`, else its next revision. */
+  save(draft: DraftRevision | null, written: Written): Promise<SaveDraftResult>;
+  /** Removes a draft; true also when there is none any more. */
+  discard(id: string): Promise<boolean>;
+  /** Stores a file to send. */
+  attach(file: File): Promise<{ status: "stored"; file: WrittenFile } | WriteRefusal>;
+  /** Sends exactly this revision once its seconds have passed. `key` names the attempt:
+   * the same one, asked again, sends nothing twice. */
+  send(key: string, draft: DraftRevision): Promise<SendDraftResult>;
+  /** Takes a send back: `taken`, or `gone` when it was already on its way. */
+  takeBack(operation: string): Promise<"taken" | "gone" | "unavailable">;
+  outcome(operation: string): Promise<SendOutcome | "unavailable">;
+  /** Drafts not sent, the last changed first. */
+  drafts(): Promise<DraftListResult>;
+}
 export type MailListKind = "all" | "mail" | "sms";
 
 /**
@@ -740,6 +851,7 @@ export interface WebContext {
   /** The host of the request, fumi's own: links in mail text to it stay text. */
   host: string;
   mail: WebMail;
+  write: WebWrite;
   push: WebPush;
 }
 

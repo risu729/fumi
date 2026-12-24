@@ -14,6 +14,8 @@ export interface Said {
   undo: (() => void) | null;
   /** The mail it is of alone: it goes as that mail's page does. */
   of?: string;
+  /** How long it stays, when that is not as long as any other. */
+  ms?: number;
 }
 
 // Only what the owner does sets it, in the browser alone: the Worker's copy stays null.
@@ -24,7 +26,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 export function say(next: Said | null) {
   clearTimeout(timer);
   // Counted here, so that it also ends on a screen that does not show it.
-  if (next) timer = setTimeout(() => say(null), NOTICE_MS);
+  if (next) timer = setTimeout(() => say(null), next.ms ?? NOTICE_MS);
   said = next;
   for (const listener of listeners) listener();
 }

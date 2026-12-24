@@ -8,7 +8,7 @@ import { setOpenings } from "./opening.ts";
 import { setReadingOrder } from "./reading-order.ts";
 import { useReturnToRow } from "./row-focus.ts";
 import { Delivery } from "./sent-parts.tsx";
-import { Bar } from "./shell.tsx";
+import { SentBar } from "./drafts-list.tsx";
 import { receivedTime } from "./time.ts";
 import { WaitingList } from "./waiting.tsx";
 
@@ -38,7 +38,7 @@ export function SentList({ loaded, later }: { loaded: SentData | null; later: bo
   }, [loaded]);
   return (
     <div className="mx-auto max-w-3xl">
-      <Bar title="Sent" />
+      <SentBar />
       <div>
         {loaded === null ? (
           <WaitingList words="Loading sent mail" />

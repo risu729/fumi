@@ -44,6 +44,7 @@ import type { MailReadEnvironment } from "./mail-read.ts";
 import type { WebContext } from "./web-context.ts";
 import { requestTimeZone, webMail } from "./web-mail.ts";
 import { webPush, type WebPushEnvironment } from "./web-push.ts";
+import { webWrite, type WebWriteEnvironment } from "./web-write.ts";
 
 export const SERVER_FUNCTION_PREFIX = "/api/web/fn/";
 /** `/api/web/mail/mail_<id>/html`: a mail's cleaned HTML, for the mail page's frame. */
@@ -269,16 +270,22 @@ function withHeaders(response: Response, headers: Record<string, string>): Respo
 
 export async function handleWeb(
   request: Request,
-  env: Pick<Env, "ASSETS"> & MailReadEnvironment & MailLiveEnvironment & WebPushEnvironment,
+  env: Pick<Env, "ASSETS"> &
+    MailReadEnvironment &
+    MailLiveEnvironment &
+    WebPushEnvironment &
+    WebWriteEnvironment,
   principal: MailPrincipal,
 ): Promise<Response> {
   const { pathname, host } = new URL(request.url);
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+  const timeZone = requestTimeZone(request);
   const context: WebContext = {
     principal,
     nonce,
     host,
-    mail: webMail(env, principal, requestTimeZone(request)),
+    mail: webMail(env, principal, timeZone),
+    write: webWrite(env, principal, timeZone),
     push: webPush(env, principal),
   };
 
