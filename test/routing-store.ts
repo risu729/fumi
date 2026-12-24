@@ -98,6 +98,7 @@ export async function storePolicy(
     maxCallsPerDay: config["maxCallsPerDay"] as number,
     allowModelIgnore: config["allowModelIgnore"] as boolean,
     allowSpamIgnore: config["allowSpamIgnore"] === true,
+    closeCheckModel: (config["closeCheckModel"] as string | undefined) ?? null,
     linkSelectionEnabled: linkSelection ? linkSelection.enabled : null,
     // Notes in the policy object's shape: `expiresAt` as a `toISOString` instant.
     senderNotes: (

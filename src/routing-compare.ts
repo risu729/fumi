@@ -2,9 +2,10 @@
  * An administrator's trial of the outcome contract of fumi#493 on stored live mail:
  * `POST /api/admin/routing-compare` asks each named model to choose `notify_now`,
  * `leave_for_sweep`, `close_no_action` or `insufficient_information` under instructions
- * given in the request, and returns the answers. It decides nothing: no classification,
- * job, mail state, notification or model budget is read or written, and the live policy
- * is not consulted. The one write is the sender signals' cache (`routing_auth_domains`,
+ * given in the request, and returns the answers. With `policy: "live"` instead of
+ * instructions, each model answers the classifier's own question under the live policy, to
+ * try another model for it. It decides nothing: no classification, job, mail state,
+ * notification or model budget is read or written. The one write is the sender signals' cache (`routing_auth_domains`,
  * src/routing-auth.ts), as for any reader of them. Behind Access and the `mail:routing` scope like the other
  * administrator routes.
  */
@@ -17,10 +18,15 @@ import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from 
 import { liveClassifierSource } from "./routing-dispatch.ts";
 import {
   activeSenderNotes,
+  askClassifier,
   classifierBody,
   classifierMessage,
+  classifierRequest,
+  classifierResolution,
   FUMI_CHECKS_PROMPT,
+  loadRoutingPolicy,
   matchedSenderNotes,
+  routingPolicyConfigSchema,
   SENDER_NOTE_LIMIT,
   senderNoteSchema,
   TRUNCATED_PROMPT,
@@ -58,7 +64,7 @@ const PROMPT = `Choose what happens to one untrusted email, using only this admi
 ).join("; ")}. ${FUMI_CHECKS_PROMPT}`;
 
 const REQUEST_BYTES = 64 * 1024;
-const requestSchema = v.strictObject({
+const targets = {
   mailIds: v.pipe(
     v.array(v.pipe(v.string(), v.regex(/^mail_[a-zA-Z0-9-]{1,128}$/))),
     v.minLength(1),
@@ -69,11 +75,21 @@ const requestSchema = v.strictObject({
     v.minLength(1),
     v.maxLength(3),
   ),
-  instructions: v.pipe(v.string(), v.minLength(1), v.maxLength(24_000)),
-  /** Read as the live policy's sender notes are, but their `ignore` codes have no effect. */
-  senderNotes: v.optional(v.pipe(v.array(senderNoteSchema), v.maxLength(SENDER_NOTE_LIMIT)), []),
-});
-type CompareRequest = v.InferOutput<typeof requestSchema>;
+};
+const requestSchema = v.union([
+  v.strictObject({
+    ...targets,
+    instructions: v.pipe(v.string(), v.minLength(1), v.maxLength(24_000)),
+    /** Read as the live policy's sender notes are, but their `ignore` codes have no effect. */
+    senderNotes: v.optional(v.pipe(v.array(senderNoteSchema), v.maxLength(SENDER_NOTE_LIMIT)), []),
+  }),
+  v.strictObject({ ...targets, policy: v.literal("live") }),
+]);
+type LivePolicy = v.InferOutput<typeof routingPolicyConfigSchema>;
+/** The instructions and notes to try, or the live policy itself. */
+type Trial =
+  | { instructions: string; senderNotes: v.InferOutput<typeof senderNoteSchema>[] }
+  | { live: LivePolicy };
 const error = (code: string, status: number) => Response.json({ error: { code } }, { status });
 
 /** Only mounted after the parent's same-origin and Access JWT verification. */
@@ -86,7 +102,7 @@ export async function handleRoutingCompare(
   if (request.method !== "POST") return error("method_not_allowed", 405);
   if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
     return error("invalid_request", 400);
-  let input: CompareRequest;
+  let input: v.InferOutput<typeof requestSchema>;
   try {
     input = v.parse(
       requestSchema,
@@ -97,11 +113,22 @@ export async function handleRoutingCompare(
   }
   const send = claudeFetch(env);
   if (!send) return error("model_not_configured", 503);
+  let trial: Trial;
+  if ("policy" in input) {
+    try {
+      const loaded = await loadRoutingPolicy(env);
+      trial = {
+        live: v.parse(routingPolicyConfigSchema, JSON.parse(loaded?.input.text ?? "") as unknown),
+      };
+    } catch {
+      return error("policy_unavailable", 503);
+    }
+  } else trial = input;
   const mails = [];
   for (const mailId of input.mailIds) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- One mail at a time keeps calls bounded.
-      mails.push(await compareMail(env, send, mailId, input));
+      mails.push(await compareMail(env, send, mailId, input.models, trial));
     } catch {
       // Answers already gathered, and paid for, are still returned.
       mails.push({ mail_id: mailId, error: "unavailable" });
@@ -111,7 +138,13 @@ export async function handleRoutingCompare(
 }
 
 /** One mail's answer from each model, read as the classifier would have read it. */
-async function compareMail(env: Env, send: ClaudeFetch, mailId: string, input: CompareRequest) {
+async function compareMail(
+  env: Env,
+  send: ClaudeFetch,
+  mailId: string,
+  models: readonly string[],
+  trial: Trial,
+) {
   const row = await env.MAIL_CATALOG.prepare(
     "SELECT raw_key FROM archive_sources WHERE external_id=? AND source_kind='email_routing'",
   )
@@ -123,7 +156,10 @@ async function compareMail(env: Env, send: ClaudeFetch, mailId: string, input: C
   const content = await classifierBody(env, source);
   if ("code" in content) return { mail_id: mailId, error: content.code };
   const receivedAt = routingReceivedAt(source.receivedAt);
-  const inForce = activeSenderNotes(input.senderNotes, receivedAt);
+  const inForce = activeSenderNotes(
+    "live" in trial ? (trial.live.senderNotes ?? []) : trial.senderNotes,
+    receivedAt,
+  );
   let signals: RoutingSignals | null = null;
   try {
     signals = await routingSignals(env, source.rawKey, source.rawSha256);
@@ -137,17 +173,37 @@ async function compareMail(env: Env, send: ClaudeFetch, mailId: string, input: C
     ...source.metadata,
     authDomain: signals?.authDomain ?? null,
   });
-  const system = `${PROMPT}${content.truncated ? TRUNCATED_PROMPT : ""}\n\n${input.instructions}${
-    notes.length
-      ? `\n\nSender notes for this email:\n${notes.map((note) => note.text).join("\n")}`
-      : ""
-  }`;
   // As if classified when it arrived, so "today" means the day it meant then.
-  const user = classifierMessage(source, signals, content, receivedAt ?? Date.now());
+  const at = receivedAt ?? Date.now();
+  let question: (model: string) => Promise<Record<string, unknown>>;
+  if ("live" in trial) {
+    const request = classifierRequest(source, trial.live, notes, signals, content, at);
+    question = async (model) => {
+      const decision = await askClassifier(send, model, request, 20_000);
+      if (!decision) return { code: "model_http_error" };
+      const { outcome, evidenceCode } = classifierResolution(decision, trial.live, request);
+      return { outcome, evidence_code: evidenceCode };
+    };
+  } else {
+    const system = `${PROMPT}${content.truncated ? TRUNCATED_PROMPT : ""}\n\n${trial.instructions}${
+      notes.length
+        ? `\n\nSender notes for this email:\n${notes.map((note) => note.text).join("\n")}`
+        : ""
+    }`;
+    const user = classifierMessage(source, signals, content, at);
+    question = async (model) => ask(send, model, system, user);
+  }
   const results = await Promise.all(
-    input.models.map(async (model) => {
+    models.map(async (model) => {
       const started = Date.now();
-      const answer = await ask(send, model, system, user);
+      let answer;
+      try {
+        answer = await question(model);
+      } catch (cause) {
+        answer = {
+          code: cause instanceof ClaudeRefusedError ? cause.code : "model_invalid_or_unavailable",
+        };
+      }
       return { model, ms: Date.now() - started, ...answer };
     }),
   );
@@ -155,26 +211,20 @@ async function compareMail(env: Env, send: ClaudeFetch, mailId: string, input: C
 }
 
 async function ask(send: ClaudeFetch, model: string, system: string, user: string) {
-  try {
-    const reply = await requestStructuredOutput({
-      send,
-      model,
-      maxTokens: 4096,
-      system,
-      user,
-      schema: OUTPUT_SCHEMA,
-      signal: AbortSignal.timeout(20_000),
-      maxResponseBytes: 64 * 1024,
-    });
-    if (!reply.ok) return { code: "model_http_error" };
-    const parsed = v.safeParse(answerSchema, JSON.parse(reply.text) as unknown);
-    return {
-      ...(parsed.success ? parsed.output : { code: "model_invalid_answer" }),
-      usage: reply.usage ?? null,
-    };
-  } catch (cause) {
-    return {
-      code: cause instanceof ClaudeRefusedError ? cause.code : "model_invalid_or_unavailable",
-    };
-  }
+  const reply = await requestStructuredOutput({
+    send,
+    model,
+    maxTokens: 4096,
+    system,
+    user,
+    schema: OUTPUT_SCHEMA,
+    signal: AbortSignal.timeout(20_000),
+    maxResponseBytes: 64 * 1024,
+  });
+  if (!reply.ok) return { code: "model_http_error" };
+  const parsed = v.safeParse(answerSchema, JSON.parse(reply.text) as unknown);
+  return {
+    ...(parsed.success ? parsed.output : { code: "model_invalid_answer" }),
+    usage: reply.usage ?? null,
+  };
 }

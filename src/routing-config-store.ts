@@ -445,6 +445,8 @@ export interface StoredPolicy {
   allowModelIgnore: boolean;
   /** The switch for the classifier's spam `ignore` (ADR 0021 decision 5, migration 0054). */
   allowSpamIgnore: boolean;
+  /** The model that must also decide to close a mail (migration 0065); null asks none. */
+  closeCheckModel: string | null;
   linkSelectionEnabled: boolean | null;
   /** In order; empty for a policy without notes (migration 0052). */
   senderNotes: SenderNote[];
@@ -484,6 +486,8 @@ interface PolicyRow {
   allow_model_ignore: number;
   /** Migration 0054: NULL (or absent before it) is off. */
   allow_spam_ignore?: number | null;
+  /** Absent before migration 0065. */
+  close_check_model?: string | null;
   link_selection_enabled: number | null;
 }
 
@@ -521,6 +525,7 @@ export async function readPolicy(database: D1Database, id?: number): Promise<Sto
     maxCallsPerDay: row.max_calls_per_day,
     allowModelIgnore: row.allow_model_ignore === 1,
     allowSpamIgnore: row.allow_spam_ignore === 1,
+    closeCheckModel: row.close_check_model ?? null,
     linkSelectionEnabled:
       row.link_selection_enabled === null ? null : row.link_selection_enabled === 1,
     senderNotes: notes.results.map((note) => ({
@@ -572,6 +577,7 @@ export function policyJson(policy: StoredPolicy): string {
     allowModelIgnore: policy.allowModelIgnore,
     // Left out while off, so a policy from before the switch keeps its hash.
     ...(policy.allowSpamIgnore ? { allowSpamIgnore: true } : {}),
+    ...(policy.closeCheckModel === null ? {} : { closeCheckModel: policy.closeCheckModel }),
     ...(policy.linkSelectionEnabled === null
       ? {}
       : { linkSelection: { enabled: policy.linkSelectionEnabled } }),
@@ -605,8 +611,8 @@ export function policyStatements(
     database
       .prepare(`INSERT INTO routing_policies(id,created_at,created_by,operation,rolled_back_to,enabled,provider,
     model,instructions,minimum_confidence,max_calls_per_day,allow_model_ignore,allow_spam_ignore,
-    link_selection_enabled)
-    VALUES(?,CASE WHEN (SELECT max(id) FROM routing_policies) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    close_check_model,link_selection_enabled)
+    VALUES(?,CASE WHEN (SELECT max(id) FROM routing_policies) IS ? THEN ? END,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(
         policy.id,
         after,
@@ -623,6 +629,7 @@ export function policyStatements(
         policy.allowModelIgnore ? 1 : 0,
         // NULL while off, as a policy written before the switch.
         policy.allowSpamIgnore ? 1 : null,
+        policy.closeCheckModel,
         policy.linkSelectionEnabled === null ? null : policy.linkSelectionEnabled ? 1 : 0,
       ),
     ...policy.senderNotes.flatMap((note, position) => [

@@ -80,6 +80,8 @@ const reasons = new Map([
   ["model_security_alert", "The classifier flagged a security alert."],
   ["model_spam", "The classifier flagged possible spam."],
   ["model_uncertain", "The classifier was unsure."],
+  ["model_close_unconfirmed", "A second model did not agree to close the mail."],
+  ["model_close_check_failed", "The second model gave no usable answer about closing the mail."],
   ["model_budget_exhausted", "The daily limit for model calls was reached."],
   ["model_http_error", "The model service returned an error."],
   ["model_invalid_or_unavailable", "The model gave no usable answer."],

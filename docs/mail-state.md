@@ -171,6 +171,10 @@ Routing writes `done` itself in these cases (ADR 0017 item 7, ADR 0021 decision
 | The classifier answered `ignore` with a reason that a matched `authDomain` sender note allows, with `allowModelIgnore` on | `model` (note `sender note <id>`) |
 | The classifier answered the reason `spam` for mail, with `allowSpamIgnore` on ([ADR 0021](adr/0021-flag-and-close-spam.md) decision 5) | `model` (note `spam`) |
 
+A classifier `ignore` closes the mail only once the policy's
+[second model](routing-policy.md#second-model-before-closing), when it has one,
+decides `ignore` too.
+
 The row is written in the same D1 batch as the routing job, only when that job
 update held its lease, and only while the item is `new` and nobody ever decided
 it (no stored decision and no history, so a decision taken back to `new` stays

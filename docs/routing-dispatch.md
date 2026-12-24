@@ -197,7 +197,7 @@ Each source ends in one of four outcomes
 | Outcome | Job state | Written when |
 | --- | --- | --- |
 | `notify` | `waiting`, then `complete` or `dead` | a `notify` rule, the classifier, a [failure](#failed-mime-processing) or an [owner failure](#owner-failures) starts the notification |
-| `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` no sender note allowed), the [cutoff](#notification-cutoff), the notification gate, or an owner result that asked to suppress the notification |
+| `leave` | `ignored` | a `leave` rule or fallback, a classifier answer that is not a notification (including low confidence and a classifier `ignore` that no sender note allowed or the [second model](routing-policy.md#second-model-before-closing) did not confirm), the [cutoff](#notification-cutoff), the notification gate, or an owner result that asked to suppress the notification |
 | `ignore` | `ignored` | an `ignore` rule or fallback, a classifier `ignore` that a matched `authDomain` [sender note](routing-policy.md#sender-notes) allowed (`model_note_<reason>`), or a classifier spam answer that `allowSpamIgnore` allowed (`model_spam`) |
 | `unknown` | `held` | no decision yet: `unresolved` with no classifier answer, a classifier that gave none, no destination, a source not readable yet |
 

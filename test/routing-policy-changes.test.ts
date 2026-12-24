@@ -315,6 +315,38 @@ describe("live classifier policy changes", () => {
     expect(await readPolicy(env.MAIL_CATALOG)).toMatchObject({ id: 4, allowSpamIgnore: true });
   });
 
+  it("sets, keeps and removes the second model before closing", async () => {
+    await seed();
+    const first = (await call("get_routing_policy", {})) as {
+      policy: { close_check_model: string | null; policy_sha256: string };
+    };
+    expect(first.policy.close_check_model).toBeNull();
+    await call("update_routing_policy", {
+      expected_policy_id: 1,
+      close_check_model: "claude-opus-5-6",
+    });
+    expect(JSON.parse((await loadRoutingPolicy(env))!.input.text)).toEqual({
+      ...policy,
+      closeCheckModel: "claude-opus-5-6",
+    });
+    await call("update_routing_policy", { expected_policy_id: 2, max_calls_per_day: 299 });
+    expect(await call("get_routing_policy", {})).toMatchObject({
+      policy: { id: 3, close_check_model: "claude-opus-5-6" },
+    });
+    expect(
+      await call("update_routing_policy", {
+        expected_policy_id: 3,
+        max_calls_per_day: 300,
+        close_check_model: null,
+      }),
+    ).toMatchObject({ policy_sha256: first.policy.policy_sha256 });
+    await call("rollback_routing_policy", { expected_policy_id: 4, to_policy_id: 2 });
+    expect(await readPolicy(env.MAIL_CATALOG)).toMatchObject({
+      id: 5,
+      closeCheckModel: "claude-opus-5-6",
+    });
+  });
+
   it("replaces, keeps and rolls back sender notes with the policy (ADR 0017 item 11)", async () => {
     await seed();
     const before = (await call("get_routing_policy", {})) as {

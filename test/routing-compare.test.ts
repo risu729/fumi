@@ -3,6 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailPrincipal } from "../src/principal.ts";
 import { handleRoutingCompare, OUTCOME_REASONS } from "../src/routing-compare.ts";
+import { clearRoutingConfiguration, storePolicy } from "./routing-store.ts";
 
 const admin: MailPrincipal = { id: "synthetic-admin", scopes: ["mail:routing"], fromAddresses: [] };
 const reader: MailPrincipal = { id: "synthetic-reader", scopes: ["mail:read"], fromAddresses: [] };
@@ -211,6 +212,59 @@ describe("outcome trial on stored live mail", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("asks the classifier's own question under the live policy", async () => {
+    await liveMail("compare-a");
+    const live = { mailIds: ["mail_compare-a"], models: ["claude-synthetic-a"], policy: "live" };
+    await clearRoutingConfiguration();
+    expect((await compare(live)).status).toBe(503);
+    await storePolicy({
+      schemaVersion: 1,
+      enabled: true,
+      provider: "anthropic",
+      model: "claude-synthetic-live",
+      instructions: "Synthetic live policy.",
+      maxCallsPerDay: 1,
+      minimumConfidence: 0.65,
+      allowModelIgnore: true,
+      allowSpamIgnore: true,
+      senderNotes: [
+        { id: "live", field: "from", value: "news@example.com", text: "Live note.", ignore: [] },
+      ],
+    });
+    const before = await counts();
+    const spam = { outcome: "ignore", category: null, urgent: false, reasonCode: "spam" };
+    const sent = claude(({ model }) =>
+      model === "claude-synthetic-c"
+        ? new Response("overloaded", { status: 529 })
+        : { ...spam, confidence: model === "claude-synthetic-a" ? 0.9 : 0.1 },
+    );
+    const response = await compare({
+      ...live,
+      models: ["claude-synthetic-a", "claude-synthetic-b", "claude-synthetic-c"],
+    });
+    const ms = expect.any(Number) as number;
+    expect(await response.json()).toEqual({
+      mails: [
+        {
+          mail_id: "mail_compare-a",
+          notes: ["live"],
+          results: [
+            { model: "claude-synthetic-a", ms, outcome: "ignore", evidence_code: "model_spam" },
+            { model: "claude-synthetic-b", ms, outcome: "leave", evidence_code: "model_uncertain" },
+            { model: "claude-synthetic-c", ms, code: "model_http_error" },
+          ],
+        },
+      ],
+    });
+    expect(sent[0]?.system).toContain("Synthetic live policy.");
+    expect(sent[0]?.system).toContain("Live note.");
+    expect(JSON.parse(sent[0]?.messages[0]?.content ?? "")).toMatchObject({
+      evaluationTime: RECEIVED,
+    });
+    expect(sent[0]?.output_config.format.schema.properties["reasonCode"]?.enum).toContain("spam");
+    expect(await counts()).toEqual(before);
+  });
+
   it("refuses a reason of another decision", async () => {
     await liveMail("compare-a");
     claude(() => ({ decision: "close_no_action", reason: "security" }));
@@ -251,6 +305,7 @@ describe("outcome trial on stored live mail", () => {
       { models: ["gpt-4"] },
       { instructions: "" },
       { unknown: true },
+      { policy: "live" },
       { mailIds: Array.from({ length: 11 }, (_, index) => `mail_${index}`) },
     ])
       // oxlint-disable-next-line no-await-in-loop -- Each refusal is checked on its own.

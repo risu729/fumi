@@ -1118,6 +1118,116 @@ describe("bounded private routing policy in workerd", () => {
       }),
     ).toMatchObject({ outcome: "ignore", spam: true });
   });
+  describe("second model before closing", () => {
+    const spam = { ...review, outcome: "ignore", category: null, reasonCode: "spam" };
+    const check = { maxCallsPerDay: 20, allowSpamIgnore: true, closeCheckModel: "claude-second" };
+    const left = { outcome: "leave", category: null, urgent: false };
+    const models = (fetcher: ReturnType<typeof vi.fn<typeof fetch>>) =>
+      fetcher.mock.calls.map(
+        ([, init]) => (JSON.parse(init?.body as string) as { model: string }).model,
+      );
+    const calls = async () =>
+      env.MAIL_CATALOG.prepare("SELECT sum(calls) AS n FROM routing_model_budget").first("n");
+
+    it("closes mail only when the second model would close it too", async () => {
+      await configure(check);
+      const input = await source("both-close");
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(output(spam))
+        .mockResolvedValueOnce(output(spam));
+      const runtime = { fetch: fetcher, now: () => now };
+      const closed = { ...left, outcome: "ignore", evidenceCode: "model_spam", spam: true };
+      expect(await resolveRoutingPolicy(modelEnv(), input, runtime)).toEqual(closed);
+      expect(models(fetcher)).toEqual(["claude-synthetic-test", "claude-second"]);
+      // The same question to both; both count toward the day's calls.
+      const [first, second] = fetcher.mock.calls.map(
+        ([, init]) => JSON.parse(init?.body as string) as Record<string, unknown>,
+      );
+      expect({ ...second, model: first?.["model"] }).toEqual(first);
+      expect(await calls()).toBe(2);
+      // The stored result is reused without asking either again.
+      expect(await resolveRoutingPolicy(modelEnv(), input, runtime)).toEqual(closed);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves mail the second model would not close, never notifying it", async () => {
+      await configure(check);
+      for (const [index, answer] of [
+        review,
+        { ...review, reasonCode: "security_alert", urgent: true },
+        { ...spam, confidence: 0.2 },
+      ].entries()) {
+        const fetcher = vi
+          .fn<typeof fetch>()
+          .mockResolvedValueOnce(output(spam))
+          .mockResolvedValueOnce(output(answer));
+        expect(
+          // oxlint-disable-next-line no-await-in-loop -- Each answer is checked on its own.
+          await resolveRoutingPolicy(modelEnv(), await source(`disagree-${index}`), {
+            fetch: fetcher,
+            now: () => now,
+          }),
+        ).toEqual({ ...left, evidenceCode: "model_close_unconfirmed", spam: true });
+      }
+    });
+
+    it("leaves mail when the second model gives no answer, and does not retry", async () => {
+      await configure(check);
+      const failed = { ...left, evidenceCode: "model_close_check_failed", spam: true };
+      const failures = [
+        async () => new Response("overloaded", { status: 529 }),
+        async () => output({ ...spam, reasonCode: "not_offered" }),
+        async () => {
+          throw new Error("synthetic network failure");
+        },
+      ];
+      for (const [index, failure] of failures.entries()) {
+        const fetcher = vi
+          .fn<typeof fetch>()
+          .mockResolvedValueOnce(output(spam))
+          .mockImplementationOnce(failure);
+        // oxlint-disable-next-line no-await-in-loop -- Each failure is checked on its own.
+        const input = await source(`no-answer-${index}`);
+        const runtime = { fetch: fetcher, now: () => now };
+        // oxlint-disable-next-line no-await-in-loop -- Each failure is checked on its own.
+        expect(await resolveRoutingPolicy(modelEnv(), input, runtime)).toEqual(failed);
+        // oxlint-disable-next-line no-await-in-loop -- Each failure is checked on its own.
+        expect(await resolveRoutingPolicy(modelEnv(), input, runtime)).toEqual(failed);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+      }
+    });
+
+    it("leaves mail when the day's calls are spent before the second", async () => {
+      await configure({ ...check, maxCallsPerDay: 1 });
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(output(spam));
+      expect(
+        await resolveRoutingPolicy(modelEnv(), await source("budget"), {
+          fetch: fetcher,
+          now: () => now,
+        }),
+      ).toEqual({ ...left, evidenceCode: "model_close_check_failed", spam: true });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(await calls()).toBe(1);
+    });
+
+    it("asks no second model about mail that is not closed", async () => {
+      await configure(check);
+      for (const [index, answer] of [
+        review,
+        { ...spam, confidence: 0.2 },
+        { ...review, outcome: "ignore", reasonCode: "policy_exclusion" },
+      ].entries()) {
+        const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(output(answer));
+        // oxlint-disable-next-line no-await-in-loop -- Each answer is checked on its own.
+        await resolveRoutingPolicy(modelEnv(), await source(`open-${index}`), {
+          fetch: fetcher,
+          now: () => now,
+        });
+        expect(fetcher).toHaveBeenCalledTimes(1);
+      }
+    });
+  });
   it("leaves the policy hash of a policy without the spam switch as it was", async () => {
     await configure();
     const { loadRoutingPolicy } = await import("../src/routing-policy.ts");

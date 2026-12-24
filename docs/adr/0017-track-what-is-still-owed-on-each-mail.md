@@ -179,7 +179,10 @@ Date: 2026-12-12
     close itself, SMS are never closed by the classifier, and mail matching no
     note is never closed by the model. This replaces the policy's single
     `allowModelIgnore` switch and needs new reason codes in the output schema
-    (today `ignore` allows only `policy_exclusion`).
+    (today `ignore` allows only `policy_exclusion`). *Amended on 2026-12-24
+    (owner, 09:07 UTC):* a
+    [second model](../routing-policy.md#second-model-before-closing) must also
+    decide to close the mail; otherwise it is `leave`.
 13. Kogane's login notices: the owner `kogane-login-notice` (thread "Let Kogane
     claim its own login notices") answers `handled` for logins Kogane made,
     which closes them. A login it does not claim is never closed by a rule: the

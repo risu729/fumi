@@ -6,7 +6,9 @@ newest row of D1 `routing_policies` (once the R2 object
 `config/routing-policy-v1.json`) selects a model, administrator instructions,
 minimum confidence, daily call cap, `allowModelIgnore` (the switch for the
 classifier's `ignore`), `allowSpamIgnore` (the switch for its spam answer,
-[spam](#spam)) and [sender notes](#sender-notes)
+[spam](#spam)), `closeCheckModel` (a
+[second model before closing](#second-model-before-closing)) and
+[sender notes](#sender-notes)
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 11 and 12).
 The [credential](anthropic-federation.md#configuration) is the optional Worker
 secret `ROUTING_ANTHROPIC_API_KEY`, or a binding without a stored key. Absent,
@@ -17,6 +19,7 @@ provider; with an enabled policy and no credential the mail is
 The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`,
 `model`, `instructions`, `maxCallsPerDay` (1–1000), `minimumConfidence` (0.5–1),
 and `allowModelIgnore`, an optional `allowSpamIgnore: true` (absent while off),
+an optional `closeCheckModel` (absent when there is none),
 an optional `senderNotes` list (absent when there are none), plus an optional
 `linkSelection: { "enabled": boolean }` that routing ignores and that only
 [link selection](link-downloads.md#implemented-model-selection) reads. Link
@@ -30,7 +33,8 @@ the policy lives in D1 `routing_policies`: the newest row is in force, and the
 R2 object (copied into policy 1 on 2026-12-12 at 07:47 UTC) is no longer read.
 Each row has the fields above as columns (`enabled`, `provider`, `model`,
 `instructions`, `minimum_confidence`, `max_calls_per_day`, `allow_model_ignore`,
-`allow_spam_ignore` (migration 0054; NULL while off), `link_selection_enabled`)
+`allow_spam_ignore` (migration 0054; NULL while off), `close_check_model`
+(migration 0065; NULL when there is none), `link_selection_enabled`)
 plus `id`, `created_at`, `created_by`, `operation` (`import`, `update` or
 `rollback`) and `rolled_back_to`; its sender notes are rows of
 `routing_sender_notes` and `routing_sender_note_ignores` (migration 0052) keyed
@@ -92,6 +96,39 @@ and is retried, until the mail is
 before ADR 0017 is read by its new name: `review` → `notify`, `ignore` →
 `leave`, `hold` → `unknown`. A cached `ignore` is `ignore` only when its code
 starts with `model_note_` or is `model_spam`.
+
+With `closeCheckModel` set, an `ignore` of steps 4 and 5 closes the mail only
+once the [second model](#second-model-before-closing) decides `ignore` too.
+
+## Second model before closing
+
+Decision (owner, 2026-12-24 09:07 UTC, on a decision card): before the
+classifier closes a mail, `claude-opus-5-6` must agree. The owner's condition
+(08:38 UTC) is that nothing else gets slower. The
+[replay of 2026-12-24](#result-2026-12-24) had found two mails that production
+closed wrongly, and Opus left both open.
+
+`closeCheckModel` names the second model. It gets the same system prompt, sender
+notes, mail and output schema as `model`, without being told the first answer,
+and its answer goes through the same steps above:
+
+| Second answer | Outcome | Evidence code |
+| --- | --- | --- |
+| also `ignore` | `ignore`, with the first answer's reason and note | `model_spam` or `model_note_<reason>` |
+| anything else, also a security alert or an urgent answer | `leave` | `model_close_unconfirmed` |
+| none: a provider error, an invalid answer, no answer within 10 seconds, or the day's budget is spent | `leave` | `model_close_check_failed` |
+
+- Only mail about to be closed is asked about, about five a day. Every other
+  outcome is decided by the first answer alone, so notifications take no longer.
+- The mail stays open while the second model is asked. It is asked once: its
+  failure neither holds the mail nor retries it, and the sweep reads the mail.
+- Mail the first model called spam keeps the [spam](#spam) flag when it is left,
+  so it loads no remote images by itself.
+- Its call counts in `maxCallsPerDay` like the first one.
+- A rule's `ignore` and an owner's `handled` close mail without it.
+
+That it asks the same question instead of having a prompt of its own, and the
+details in the list, are an agent's choices.
 
 ## Mail the classifier cannot judge
 
@@ -305,6 +342,7 @@ scopes as the rule tools (no new gate, per
   hash again, so classifications made under it are reused.
 - Instructions must be well-formed Unicode (no lone surrogate), because D1 would
   store a replacement character and the stored policy would hash differently.
+- `close_check_model` takes a model name, or `null` to ask no second model.
 - `link_selection_enabled` can be set to `true` or `false`, which changes the
   hash; only a rollback returns it to unset.
 - `sender_notes` replaces the whole list (`[]` removes every note); notes are
@@ -434,9 +472,16 @@ instructions to try:
 }
 ```
 
-Each model reads what the classifier would have read (the same body, bounds,
-`fumiChecks` and matching of sender notes, with the receive time as the
-evaluation time) and answers with one decision and one of its reasons:
+With `"policy": "live"` instead of `instructions` and `senderNotes`, each model
+answers the classifier's own question under the live policy, and the response
+holds the `outcome` and `evidence_code` its answer would give. That tries
+another model, such as a [second model](#second-model-before-closing), before it
+is set.
+
+With instructions, each model reads what the classifier would have read (the
+same body, bounds, `fumiChecks` and matching of sender notes, with the receive
+time as the evaluation time) and answers with one decision and one of its
+reasons:
 
 | Decision | Reasons |
 | --- | --- |
@@ -448,7 +493,7 @@ evaluation time) and answers with one decision and one of its reasons:
 The response holds, per mail and model, the decision and reason, or a fixed
 code, with the time and tokens taken; never the mail or the model's text. A
 reason of another decision is `model_invalid_answer`. The route decides nothing:
-it reads neither the live policy nor stored classifications, and writes no
+it reads no stored classifications, and writes no
 classification, job, mail state, notification or model budget. Only the
 sender-signal cache of rules (`routing_auth_domains`) can gain or refresh a row.
 Its calls are billed to the classifier's credential and are not counted in
@@ -512,8 +557,9 @@ were not grouped, and unfamiliar senders were not reported separately.
 
 **The replay does not support adoption.** The measured saving is small, the
 extra alerts are a regression, and one wrong closure in 34 fails the gate below.
-A stronger model confirming closures is the part that helped; production has no
-such step, and adding one is a separate decision for the owner.
+A stronger model confirming closures is the part that helped. The owner chose to
+add [that step](#second-model-before-closing) to production, and nothing else of
+the trial.
 
 ### Before any live trial
 

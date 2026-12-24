@@ -89,6 +89,9 @@ allows it.
    notifies, the safe error), an answer under the policy's minimum confidence
    (`leave`, flagged), and an SMS (`leave`, flagged; ADR 0017 item 12). Owners,
    rules that decide first, and the code and sign-in-link push are not affected.
+   *Amended on 2026-12-24 (owner, 09:07 UTC):* a
+   [second model](../routing-policy.md#second-model-before-closing) must also
+   decide to close the mail; otherwise it is `leave`, flagged.
 
 6. **Remote images** ([ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md)
    decision 5): `mayLoadRemoteImages` answers no for a live mail whose decision
