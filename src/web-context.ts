@@ -12,9 +12,6 @@ export interface PushSubscriptionInput {
  * functions instead of its bindings, so the browser's program never sees Workers types
  * and the UI code cannot name another principal.
  */
-/** `gone`: it was not registered any more, and its browser may be back as another device. */
-export type PushRemoveResult = "removed" | "gone" | "failed";
-
 export interface WebPush {
   state(): Promise<PushState>;
   /** `name`: the device in words, as its browser gives them. */
@@ -30,6 +27,9 @@ export interface WebPush {
   /** Sends a device one test notification. `gone`: it takes none any more. */
   sendTest(device: string): Promise<"sent" | "refused" | "gone">;
 }
+
+/** `gone`: it was not registered any more, and its browser may be back as another device. */
+export type PushRemoveResult = "removed" | "gone" | "failed";
 
 /** A browser that gets this principal's notifications. */
 export interface PushDevice {
