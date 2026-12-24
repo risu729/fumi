@@ -29,7 +29,14 @@ accepted; see its
 1. **Subject.** The subject (NFKC) has `sign in`, `sign-in`, `signin`, `log in`,
    `log-in`, `login`, `ログイン`, `サインイン`, `magic link`, `secure link`,
    `verification`, `認証`, `code` or `コード`. Otherwise the mail has no sign-in
-   links.
+   links. Neither has a mail whose subject reports a sign-in that already
+   happened (`SIGN_IN_NOTICES`): "New sign-in to Example" (but not "new sign-in
+   request"), "login attempt", "sign-in activity", "alert" or "detected",
+   "successful login", "was used to sign in", "Did you just sign in",
+   `ログイン通知`, `ログインのお知らせ`, `ログインがありました`,
+   `新しい機器でのサインイン`, ... "Log in to Example" in such a mail only opens
+   the site. A subject that also names a link, a URL or a code ("Login attempt:
+   your code is 123456") is read as usual.
 2. **Not another device's sign-in.** A link that approves a sign-in started on
    another device or browser looks exactly like a magic link: same label, same
    kind of path. So no cross-device stem may appear in the subject, the text of
@@ -40,8 +47,9 @@ accepted; see its
    was you", "it was you", "was it you", "is it you", "was that you", "is that
    you", "are you trying", "someone is trying", `デバイス`, `端末`, `ブラウザ`,
    `スマートフォン`, `パソコン`, `テレビ`, `タブレット`, `承認`, `あなたによる`,
-   `お客様による`), compared as in rule 6. Otherwise the mail has no sign-in
-   links. This is checked last, only for a mail that would offer a link.
+   `お客様による`), compared as in rule 6 (Slack's sentence, rule 6, is taken
+   out first). Otherwise the mail has no sign-in links. This is checked last,
+   only for a mail that would offer a link.
 3. **Destination.** After normalization (userinfo and fragment dropped, as in
    [link downloads](link-downloads.md)): `https:`, no port other than 443, a
    host that the link policy's `isBlockedHostname` accepts, and at most 2,048
@@ -60,13 +68,20 @@ accepted; see its
    `sign in to <name>` and `log in to <name>` where the name is one to four
    words of at most 41 characters that the subject has right after `to` or
    `for `, ending at a word boundary ("Sign in to Acme requested", "Your sign-in
-   link for Acme"). A name with `to`, `and` or a verb such as `pay`, `link`,
-   `transfer` or `withdraw` is not a service name ("Log in to pay", "Log in to
-   Acme to pay"). Every other label is a sign-in phrase too or neutral
-   (`click here`, `here`, `continue`, `open`, `link`, `こちら`,
-   `ここをクリック`, a URL, `continue to <name>` with the name as above, ...). A
-   link labelled only "Click here", or an image without `alt`, is not offered,
-   whatever its path says.
+   link for Acme"), or that a subject starting with `your` has right before
+   `sign-in link`, `login link`, `sign-in code` or `login code` ("Your Acme
+   sign-in code", and "Log in to your customer portal" under "Your customer
+   portal login link"; not a bare "your account"). `confirm and sign in` and
+   `confirm and log in` count only when the link stands in for typing the mail's
+   code: the subject is `<name> confirmation code`, with or without the code,
+   and Slack's sentence is beside the link (rule 6). "Confirm login" never
+   counts. A name with `to`, `and` or a verb such as `pay`, `link`, `transfer`
+   or `withdraw` is not a service name ("Log in to pay", "Log in to Acme to
+   pay"). Every other label is a sign-in phrase too or neutral (`click here`,
+   `here`, `continue`, `open`, `link`, `こちら`, `ここをクリック`, a URL,
+   `continue to <name>` with the name as above, ...). A link labelled only
+   "Click here", or an image without `alt`, is not offered, whatever its path
+   says.
 6. **No exclusion.** No exclusion stem appears in the whole path and query
    (tokens included, percent-decoded up to four times), in any label or image
    file name inside the link, or in the text around it: for an HTML hyperlink
@@ -103,12 +118,20 @@ accepted; see its
      safely ignore it.", "If you did not try to sign in to Example.com, please
      disregard this email.",
      `お心当たりがない場合は、このメールを破棄してください。` (owner, 2026-12-11
-     16:18 UTC). Only the whole notice goes, and only when it says to ignore,
+     16:18 UTC), also with "there's nothing to worry about" before the ignoring.
+     Only the whole notice goes, and only when it says to ignore,
      disregard or delete the mail itself, with any apostrophe form (`'`, U+2018,
      U+2019, U+02BC, `&rsquo;`, `&#8217;`, ...) and across the context lines of
      a text part (a notice wrapped past the one line read after a text URL still
      refuses it): "If you didn't request this, reset your password" or "If you
      didn't request this, [Sign in]" still refuse the link.
+   - Two sentences of genuine sign-in mail are taken out next, each only as a
+     whole (owner, 2026-12-24 12:02 UTC). "Sign in with the secure link below"
+     (Anthropic), unless "to", "and" or "or" follows. And, around a `confirm and
+     sign in` link only, Slack's "Here's your confirmation code. You can copy it
+     into the open browser window or click the link below to confirm this email
+     address." with the heading "Confirm your email address" above it. In any
+     other sentence "secure", "confirm" and "browser" refuse the link as before.
    - A random token spells a stem only rarely (about 0.1% of 32-character
      tokens); such a link is then not offered.
 7. **Occurrences.** A URL is offered when one of its occurrences passes rules 3
@@ -143,7 +166,9 @@ characters. The text before a hyperlink is the visible text of the whole part
 read with the same tokenizer, with references decoded and whitespace collapsed,
 so markup, indentation and `&nbsp;` spacers do not count against its 200
 characters. A URL written in text has as its label the rest of its own line
-("Sign in: <URL>"); a label or context line over 4,096 characters excludes it.
+("Sign in: <URL>"), without the brackets of "Sign in (<URL>)" (an image's
+"[<URL>] Sign in" keeps them, and is no sign-in label); a label or
+context line over 4,096 characters excludes it.
 
 The result is `{url, host}`, with `host` the URL's hostname without a trailing
 dot.
@@ -270,6 +295,21 @@ Status: extraction, lifetime, storage and the list and mail page UI
 ([web client](web-client.md#mail-list)) are implemented and tested.
 
 ## Evaluation
+
+After the exclusion words were reviewed against real mail (2026-12-24, owner
+12:02 UTC), the old and new rules were compared over 180 mails, chosen to cover
+as many senders and subjects as possible from 533 mails found by searching
+subjects for sign-in, code, link and verification wording. The strict rule
+offers a link in 15 mails instead of 10. The 5 added are genuine: a Slack
+"Confirm and Sign In", two Stripe "Log in to your customer portal", a GeoGuessr
+"Sign in to GeoGuessr" and an older Anthropic "Sign in to Claude.ai". No other
+link is offered, and none was lost. Still refused on purpose: a Magic link (its
+path and text say that it confirms a request made elsewhere), a Socket link (its
+mail lists a device and its path says `verification`), a privacy-request login,
+and every "This wasn't me", "Verify email" and "Confirm email" link. Of the 533
+subjects, 149 report a finished sign-in; all 149 are such notices. Limits: 65 of
+the 180 HTML parts were read only up to their first 16,000 characters, so words
+after that were not seen.
 
 After the secure-link, fragment and notice changes (2026-12-11, owner 16:18
 UTC), over the live mail of 2026-11-11 to 2026-12-11 whose subject has sign-in,

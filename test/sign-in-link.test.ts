@@ -793,3 +793,158 @@ describe("candidates for the mail page (owner, 2026-12-11 17:37 UTC)", () => {
     });
   });
 });
+
+describe("exclusion words reviewed against real mail (owner, 2026-12-24 12:02 UTC)", () => {
+  const url = `https://app.example.com/get-started/${token}`;
+  const read = (subject: string, body: string, part: "html" | "text" = "html") =>
+    readSignInLinks(subject, {
+      html: part === "html" ? body.replaceAll("URL", url) : null,
+      text: part === "text" ? body.replaceAll("URL", url) : null,
+    });
+  const urls = (subject: string, body: string, part: "html" | "text" = "html") =>
+    read(subject, body, part).links.map((link) => link.url);
+  const signIn = '<a href="URL">Sign in</a>';
+
+  const codeSubject = "Example confirmation code: AB1-C2D";
+  const codeOrLink =
+    "Here\u2019s your confirmation code. You can copy it into the open browser window or click the link below to confirm this email address.";
+  const ignore =
+    "If you didn\u2019t request this email, there\u2019s nothing to worry about \u2014 you can safely ignore it.";
+  /** The layout of a mail with a code and a link that stands in for it. */
+  const codeMail = (label: string, sentence = codeOrLink) =>
+    `<h1>Confirm your email address</h1><p>${sentence}</p><p>AB1-C2D</p><p><a href="URL">${label}</a></p><p>${ignore}</p>`;
+
+  it("offers a link that confirms and signs in, where it stands in for the mail's code", () => {
+    expect(
+      readSignInLinks(codeSubject, {
+        html: codeMail("Confirm and Sign In").replaceAll("URL", url),
+        text: `Confirm your email address\n\n${codeOrLink}\n\nAB1-C2D\n\nConfirm and Sign In [${url}]\n\n${ignore}`,
+      }),
+    ).toEqual({
+      links: [{ url, host: "app.example.com" }],
+      candidates: [{ url, host: "app.example.com", label: "sign_in", words: [], offered: true }],
+      crossDevice: null,
+    });
+  });
+  it.each([
+    ["Sign in to Example", "Confirm and Sign In"],
+    ["Your code: 123456", "Confirm and Sign In"],
+    ["Delete account confirmation code: 123456", "Confirm and Sign In"],
+    ["Password reset confirmation code: 123456", "Confirm and Sign In"],
+    [codeSubject, "Confirm Sign In"],
+    [codeSubject, "Confirm login"],
+    [codeSubject, "Confirm email address"],
+    [codeSubject, "Confirm and sign in on your TV"],
+    [codeSubject, "Confirm and sign out"],
+  ])("offers nothing under the subject %j for the label %j", (subject, label) => {
+    expect(read(subject, codeMail(label))).toMatchObject({ links: [], candidates: [] });
+  });
+  it.each([
+    "Here\u2019s your confirmation code.",
+    "Your account email will change. Confirm this email address.",
+    "A sign-in from Somewhere is waiting.",
+    codeOrLink.replace("this email address", "the sign-in on the other computer"),
+    codeOrLink.replace("this email address", "this email address change"),
+    `${codeOrLink} This approves the new device.`,
+    `${codeOrLink} Not you? Reset your password.`,
+  ])("refuses a link that confirms and signs in beside: %s", (sentence) => {
+    expect(urls(codeSubject, codeMail("Confirm and Sign In", sentence))).toEqual([]);
+  });
+
+  it("offers a sign-in link beside the words that point at it as a secure link", () => {
+    for (const lines of [
+      "Sign in with the secure link below",
+      "Sign in with the secure\nlink below",
+    ])
+      expect(urls("Your login link", `<p>${lines}</p>${signIn}`)).toEqual([url]);
+  });
+  it.each([
+    `<p>Sign in with the secure link below to change your email address.</p>${signIn}`,
+    `<p>Sign in with the secure link below and update your bank details.</p>${signIn}`,
+    `<p>Use the secure link below to close your account.</p>${signIn}`,
+    `<p>Use the link below to secure your account.</p>${signIn}`,
+    `<p>Confirm your email address.</p>${signIn}`,
+    `<p>Your verification code was entered incorrectly 5 times.</p>${signIn}`,
+    `<p>Use this verification code to change your email address: 123456</p>${signIn}`,
+    `<p>We received a sign-in request from Somewhere.</p>${signIn}<p>Or paste this link into your browser: https://app.example.com/</p>`,
+    `<p>${signIn} If you didn't request this, there's nothing to worry about, but reset your password.</p>`,
+  ])("still refuses a sign-in link beside: %s", (body) => {
+    expect(urls("Your login link", body)).toEqual([]);
+  });
+  it("still refuses a link whose path confirms or verifies something", () => {
+    for (const path of ["confirm", "auth/verification-callback"])
+      expect(html(`<a href="https://app.example.com/${path}?token=${token}">Sign in</a>`)).toEqual(
+        [],
+      );
+  });
+
+  it.each([
+    ["Your Example sign-in code", "Sign in to Example"],
+    ["Your Example Cloud login link", "Log in to Example Cloud"],
+    ["Your customer portal login link", "Log in to your customer portal"],
+  ])("reads the name under the subject %j in the label %j", (subject, label) => {
+    expect(urls(subject, `<a href="URL">${label}</a>`)).toEqual([url]);
+  });
+  it.each([
+    ["Your customer portal has a new login link", "Log in to your customer portal"],
+    ["Your account login code", "Log in to your account"],
+    ["Someone used your Example sign-in code", "Sign in to Example"],
+    ["Not your Example login code?", "Log in to Example"],
+    ["Your Example sign-in code", "Sign in to Examples"],
+    ["Your pay login link", "Log in to pay"],
+  ])("does not read the name under the subject %j in the label %j", (subject, label) => {
+    expect(urls(subject, `<a href="URL">${label}</a>`)).toEqual([]);
+  });
+
+  it.each([
+    "New sign-in to Example",
+    "New login to Example",
+    "New sign-in to LinkedIn",
+    "New login to your CodePen account",
+    "[Alert] New login from a different IP address",
+    "Example account sign in from a new device",
+    "Your recent login attempt on Example",
+    "Sign-in notification from Example",
+    "Example sign in activity",
+    "Login alerts",
+    "Successful login to Example",
+    "New sign-in detected on your Example account",
+    "Your Example account was used to sign in to a service",
+    "Did you just sign in to Example?",
+    "ログイン通知",
+    "【Example】ログインのお知らせ",
+    "Example 新しい環境からログインがありました",
+    "ログインしました",
+    "新しい機器でのサインイン",
+    "新しいサインインが検出されました",
+    "Example アカウントのサインインアラート",
+  ])("finds nothing in a mail that reports a finished sign-in: %j", (subject) => {
+    for (const label of ["Log in", "Log in to Example", "Click here"])
+      expect(read(subject, `<a href="URL">${label}</a>`)).toEqual({
+        links: [],
+        candidates: [],
+        crossDevice: null,
+      });
+  });
+  it.each([
+    "Your new login link",
+    "Your new Example login",
+    "New login verification code",
+    "New sign-in request for Example",
+    "Login attempt: your code is 123456",
+    "ログイン用認証コードのお知らせ",
+    "ログイン用URLのお知らせ",
+    "ログイン通知: 認証コード 123456",
+  ])("still reads a mail whose subject brings a link, a code or a request: %j", (subject) => {
+    expect(urls(subject, signIn)).toEqual([url]);
+  });
+
+  it("reads a text line without the brackets after its label", () => {
+    for (const line of ["Sign in (URL)", "Sign in [URL]", "Sign in <URL>"])
+      expect(urls("Your login link", line, "text")).toEqual([url]);
+    // An image's URL says nothing about where it leads.
+    for (const line of ["[URL]", "[URL] Sign in"])
+      expect(read("Your login link", line, "text").candidates).toEqual([]);
+    expect(urls("Your login link", "Freeze (URL)", "text")).toEqual([]);
+  });
+});
