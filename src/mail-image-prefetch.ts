@@ -3,14 +3,15 @@
 // the mail and lists the image keys still to fetch, and `fetch` fetches one batch of them.
 // Each image gets one D1 row in `mail_remote_images`, so a retried step skips what it did,
 // and the image route (src/web-app.ts) serves the stored bytes or, when the fetch at
-// receipt failed, does not ask the sender at opening either.
+// receipt failed, does not ask the sender at opening either. An image whose sender
+// refused fumi (403) may be loaded by the frame itself (`refusedImages`).
 //
 // Only a live mail received moments ago is fetched: a retry, repair or re-extraction of
 // an older mail, or an import, never "opens" it again. A mail that may not load remote
 // images by itself (spam, src/remote-image-gate.ts) is never fetched.
 import { apiOrigin, type AuthEnvironment } from "./auth.ts";
 import { cleanMailHtml } from "./mail-html.ts";
-import { fetchRemoteImage, type MailImageOptions } from "./mail-image.ts";
+import { directImage, fetchRemoteImage, type MailImageOptions } from "./mail-image.ts";
 import { CURRENT_EXTRACTION_SQL, MAIL_PAGE_LIMITS, type MailReadEnvironment } from "./mail-read.ts";
 import { objectPrefix } from "./object-prefix.ts";
 import { mayFetchAtReceipt } from "./remote-image-gate.ts";
@@ -142,7 +143,10 @@ export async function prefetchImages(
   });
   const record = (key: string, outcome: string, type: string | null, size: number | null) =>
     env.MAIL_CATALOG.prepare(
-      "INSERT OR IGNORE INTO mail_remote_images(raw_key,image_key,outcome,type,size,fetched_at) VALUES(?,?,?,?,?,?)",
+      // Stored bytes win over a refusal that an opening recorded meanwhile.
+      `INSERT INTO mail_remote_images(raw_key,image_key,outcome,type,size,fetched_at) VALUES(?,?,?,?,?,?)
+        ON CONFLICT DO UPDATE SET outcome=excluded.outcome,type=excluded.type,size=excluded.size,
+          fetched_at=excluded.fetched_at WHERE excluded.outcome='stored'`,
     )
       .bind(rawKey, key, outcome, type, size, now())
       .run();
@@ -197,4 +201,50 @@ export async function receiptImage(
     .bind(rawKey, imageKey)
     .first<{ outcome: string }>();
   return row && row.outcome !== "stored" ? { kind: "failed" } : { kind: "fetch" };
+}
+
+/** The outcome of an image whose sender answered 403 to fumi. */
+const REFUSED = "http_403";
+
+/**
+ * The image keys of a mail whose senders refused fumi (403), at receipt or at an earlier
+ * opening: the frame may let the owner's browser ask for these (`directImage`).
+ */
+export async function refusedImages(
+  env: Pick<MailReadEnvironment, "MAIL_CATALOG">,
+  mailId: string,
+): Promise<Set<string>> {
+  if (!/^mail_[a-zA-Z0-9-]{1,128}$/.test(mailId)) return new Set();
+  const rows = await env.MAIL_CATALOG.prepare(
+    `SELECT i.image_key FROM archive_sources s JOIN mail_remote_images i ON i.raw_key=s.raw_key
+      WHERE s.external_id=? AND i.outcome=?`,
+  )
+    .bind(mailId.slice(5), REFUSED)
+    .all<{ image_key: string }>();
+  return new Set(rows.results.map((row) => row.image_key));
+}
+
+/**
+ * Record that a sender refused fumi an image at opening (a mail not fetched at receipt),
+ * so the next opening lets the frame load it. Only for an image the frame may load: any
+ * other failure may pass, so a later opening asks again.
+ */
+export async function recordRefusal(
+  env: Pick<MailReadEnvironment, "MAIL_CATALOG">,
+  rawKey: string,
+  imageKey: string,
+  address: string,
+  outcome: string,
+): Promise<void> {
+  if (outcome !== REFUSED || !directImage(address)) return;
+  try {
+    await env.MAIL_CATALOG.prepare(
+      "INSERT OR IGNORE INTO mail_remote_images(raw_key,image_key,outcome,fetched_at) VALUES(?,?,?,?)",
+    )
+      .bind(rawKey, imageKey, outcome, Date.now())
+      .run();
+  } catch {
+    // The image is unavailable either way; the next opening tries again.
+    console.error(JSON.stringify({ event: "web_mail_image_refusal_unrecorded" }));
+  }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { HttpError } from "../src/auth.ts";
 import {
+  directImage,
   imageKey,
   imagesInStyle,
   inlineImageResponse,
@@ -70,6 +71,47 @@ describe("remote images in mail", () => {
       "https://worker.example.workers.dev/x.png",
     ])
       expect(remoteImage(refused, own), refused).toBeNull();
+  });
+
+  it("lets the browser ask a sender only for an image that looks shared", () => {
+    for (const shared of [
+      "https://www.example.com/htmlmail_img/smc/rm/img/logo.png",
+      "https://www.example.com/mailmaga/limit_notice_240112/img/btn_01.png",
+      "https://www.example.com/mail/2026/1226_ol.jpg",
+      "https://img.example.com/logo-new2024.png",
+    ])
+      expect(directImage(shared), shared).toBe(true);
+    for (const refused of [
+      "http://img.example.com/logo.png",
+      "https://img.example.com/logo.png?u=1",
+      "https://img.example.com/logo.png?",
+      "https://img.example.com/logo.png#x",
+      // As a policy source these would allow everything under them.
+      "https://img.example.com/",
+      "https://img.example.com",
+      "https://img.example.com/mail/",
+      `https://img.example.com/${"mail/".repeat(40)}logo.png`,
+      "https://u8f3c9e1b2d4f6a7c8d9.example.com/logo.png",
+      "https://user@img.example.com/logo.png",
+      // One recipient's number, a hash, a UUID, a token.
+      "https://img.example.com/u/1234567890/logo.png",
+      "https://img.example.com/191459bfef508f36.png",
+      "https://img.example.com/0f3e3589-881f-40cf-b251-a6858f2e878d/logo.png",
+      "https://img.example.com/ABl7ImQiOjUxMDAsInQiOjM2NSwicyI6MTF9/logo.png",
+      "https://img.example.com/%6Cogo.png",
+      "https://img.example.com/a;b.png",
+      "https://img.example.com/a,b.png",
+      "https://img.example.com/open.gif",
+      "https://img.example.com/wf/open",
+      // The site's cookies may go with it: words that act stay out.
+      "https://img.example.com/logout/confirm.png",
+      "https://img.example.com/login.png",
+      "https://10.0.0.1/logo.png",
+      "https://img.example.com:8443/logo.png",
+      "https://fumi.takuk.me/logo.png",
+      "not an address",
+    ])
+      expect(directImage(refused), refused).toBe(false);
   });
 
   it("finds the image part a cid: address names", () => {

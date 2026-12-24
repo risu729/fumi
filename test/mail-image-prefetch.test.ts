@@ -7,6 +7,8 @@ import {
   planImagePrefetch,
   prefetchImages,
   receiptImage,
+  recordRefusal,
+  refusedImages,
   storedImageKey,
 } from "../src/mail-image-prefetch.ts";
 import { clearMail, insertMail } from "./synthetic-live-mail.ts";
@@ -157,5 +159,23 @@ describe("remote images fetched at receipt (ADR 0019)", () => {
     ).first<{ n: number }>();
     expect(capped?.n).toBe(names.length - fit);
     await Promise.all(keys.map((key) => env.MAIL_ARCHIVE.delete(storedImageKey(rawKey, key))));
+  });
+
+  it("keeps stored bytes over a refusal an opening recorded meanwhile", async () => {
+    await mail(["a"]);
+    const key = await imageKey(address("a"));
+    const fetch = (async () => {
+      await recordRefusal(settings, rawKey, key, address("a"), "http_403");
+      return new Response(png());
+    }) as typeof globalThis.fetch;
+    expect(await refusedImages(settings, "mail_synthetic-prefetch")).toEqual(new Set());
+    expect(
+      await prefetchImages(settings, rawKey, [key], { fetch, now: () => received + 1 }),
+    ).toEqual({ stored: 1, failed: 0, skipped: 0 });
+    expect(await refusedImages(settings, "mail_synthetic-prefetch")).toEqual(new Set());
+    expect((await receiptImage(settings, rawKey, key)).kind).toBe("stored");
+    // A later refusal does not replace them either.
+    await recordRefusal(settings, rawKey, key, address("a"), "http_403");
+    expect(await refusedImages(settings, "mail_synthetic-prefetch")).toEqual(new Set());
   });
 });

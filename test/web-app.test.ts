@@ -1299,6 +1299,76 @@ describe("web client", () => {
     }
   });
 
+  it("lets the frame load an image whose sender refused fumi (ADR 0016)", async () => {
+    await clearMail(env.MAIL_CATALOG);
+    await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    const refused = "https://img.example.com/mail/refused.png";
+    const missing = "https://img.example.com/mail/missing.png";
+    const personal = "https://img.example.com/mail/refused.png?u=1";
+    await env.MAIL_ARCHIVE.put(
+      "synthetic/web-app/refused-html",
+      `<p><img src="${refused}"><img src="${missing}"><img src="${personal}"></p>`,
+    );
+    await insertMail(env.MAIL_CATALOG, "synthetic-refused", {
+      bodyHtmlKey: "synthetic/web-app/refused-html",
+    });
+    const asImage = { "sec-fetch-dest": "image", "sec-fetch-site": "same-origin" };
+    const asFrame = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
+    const path = async (address: string) =>
+      `/api/web/mail/mail_synthetic-refused/image/${await imageKey(address)}`;
+    const frame = () =>
+      send("/api/web/mail/mail_synthetic-refused/html", { as: "reader", headers: asFrame });
+    const fetched = vi.mocked(globalThis.fetch);
+    const certs = fetched.getMockImplementation()!;
+    const asked: string[] = [];
+    fetched.mockImplementation(async (url, init) => {
+      if (!String(url).startsWith("https://img.example.com/")) return certs(url, init);
+      asked.push(String(url));
+      return new Response(null, { status: String(url) === missing ? 404 : 403 });
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const first = await frame();
+      expect(first.text).not.toContain("https://img.example.com");
+      for (const address of [refused, missing, personal])
+        expect(
+          // oxlint-disable-next-line no-await-in-loop -- One after the other.
+          (await send(await path(address), { as: "reader", headers: asImage })).response.status,
+        ).toBe(502);
+      expect(asked).toEqual([refused, missing, personal]);
+      // Only a refusal the frame can act on is kept: the next opening names that address.
+      const rows = await env.MAIL_CATALOG.prepare(
+        "SELECT image_key,outcome FROM mail_remote_images",
+      ).all();
+      expect(rows.results).toEqual([{ image_key: await imageKey(refused), outcome: "http_403" }]);
+      const next = await frame();
+      expect(next.text).toContain(`<img src="${refused}" loading="lazy">`);
+      expect(next.text).not.toContain(missing);
+      const policy = next.response.headers.get("content-security-policy");
+      expect(policy).toContain(` ${refused};`);
+      expect(policy).not.toContain(missing);
+      expect(policy).not.toContain("u=1");
+      // Spam names none, also once the owner asked for its images.
+      gate.load = false;
+      for (const query of ["", "?images=shown"]) {
+        // oxlint-disable-next-line no-await-in-loop -- One after the other.
+        const spam = await send(`/api/web/mail/mail_synthetic-refused/html${query}`, {
+          as: "reader",
+          headers: asFrame,
+        });
+        expect(spam.text).not.toContain("https://img.example.com");
+        expect(spam.response.headers.get("content-security-policy")).not.toContain(
+          "img.example.com",
+        );
+      }
+    } finally {
+      gate.load = true;
+      warn.mockRestore();
+      fetched.mockImplementation(certs);
+      await env.MAIL_CATALOG.exec("DELETE FROM mail_remote_images");
+    }
+  });
+
   it("holds a spam mail's remote images until the owner asks (ADR 0019)", async () => {
     await clearMail(env.MAIL_CATALOG);
     const image = "https://img.example.com/spam.png";

@@ -335,6 +335,62 @@ describe("mail HTML cleaner", () => {
     expect(document).not.toContain("<script>");
   });
 
+  it("names a refused image's own address when it looks shared", async () => {
+    const shared = "https://img.example.com/mail/logo.png";
+    const cell = "https://img.example.com/mail/cell.png";
+    const personal = "https://img.example.com/logo.png?u=1";
+    const served = "https://img.example.com/mail/served.png";
+    const gone = "https://img.example.com/mail/gone.png";
+    const html = `<table background="${shared}"><tr><td style="background:url('${cell}')"><img src="${shared}"><img src="${personal}"><img src="${served}"><img src="${shared}" width="1" height="1"><object><img src="${gone}"></object></td></tr></table>`;
+    const refused = new Set(await Promise.all([shared, cell, personal, gone].map(imageKey)));
+    const prefix = "/api/web/mail/mail_synthetic/image/";
+    const clean = (remote: "load" | "held" | "shown") =>
+      cleanMailHtml(html, own, "mail_synthetic", new Map(), remote, refused);
+
+    const { document, images, direct } = await clean("load");
+    expect(document).toContain(`<table background="${shared}">`);
+    expect(document).toContain(`background:url(&quot;${cell}&quot;)`);
+    expect(document).toContain(`<img src="${shared}" loading="lazy">`);
+    expect(document).not.toContain('width="1"');
+    // One that may name the recipient stays with fumi's route, as one not refused does.
+    expect(document).toContain(`<img src="${prefix}${await imageKey(personal)}" loading="lazy">`);
+    expect([...images.values()].toSorted()).toEqual([personal, served].toSorted());
+    // Only what the document names: not the image inside the removed `object`.
+    expect(direct.toSorted()).toEqual([cell, shared].toSorted());
+    expect(
+      mailDocumentHeaders("https://fumi.example", "mail_synthetic", "load", direct)[
+        "Content-Security-Policy"
+      ],
+    ).toContain(
+      `img-src data: https://fumi.example${prefix} https://fumi.example/api/web/mail/mail_synthetic/inline/ ${direct.join(" ")};`,
+    );
+
+    // Spam never loads from its sender, also once the owner asked for its images.
+    for (const remote of ["held", "shown"] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- Two small cases.
+      const spam = await clean(remote);
+      expect(spam.direct).toEqual([]);
+      expect(spam.document).not.toContain("https://img.example.com");
+    }
+  });
+
+  it("names at most 40 addresses in one frame's policy", async () => {
+    const addresses = Array.from(
+      { length: 41 },
+      (_, index) => `https://img.example.com/mail/a${index}.png`,
+    );
+    const { direct, images } = await cleanMailHtml(
+      addresses.map((address) => `<img src="${address}">`).join(""),
+      own,
+      "mail_synthetic",
+      new Map(),
+      "load",
+      new Set(await Promise.all(addresses.map(imageKey))),
+    );
+    expect(direct).toHaveLength(40);
+    expect(images.size).toBe(1);
+  });
+
   it("gives the document a policy without scripts, forms or remote loads but fumi's images", () => {
     const headers = mailDocumentHeaders(`https://${own}`, "mail_synthetic-1");
     expect(headers["Content-Security-Policy"]).toBe(

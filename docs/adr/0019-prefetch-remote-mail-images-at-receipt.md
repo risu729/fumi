@@ -71,7 +71,9 @@ Date: 2026-12-12
    one (the step has not run, failed or was skipped, older or imported mail) it
    fetches the address as ADR 0016 does. (agent) An image whose fetch at receipt
    failed is not fetched again at opening: that would report the opening after
-   all.
+   all. Since 2026-12-24 the owner's browser asks for one whose sender answered
+   403 and that does not look like tracking
+   ([ADR 0016 amendment](0016-remote-mail-images-through-fumi.md#amendment-2026-12-24)).
 4. **Kept with the mail.** Stored images have no end date for now, like
    downloads from mail links (owner, 2026-12-12); revisit if storage grows.
 5. **Spam shows no remote images until the owner asks.** A mail treated as spam

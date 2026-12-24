@@ -4,11 +4,12 @@
 // (`mail-image-map.ts`) and fetches it, so the sender sees Cloudflare instead of the
 // owner's browser, and no address reaches a request log or another mail. Images plainly
 // there to report that the mail was opened (1 px, hidden, a known open-tracking path) are
-// removed instead.
+// removed instead. The owner's browser asks a sender itself only for an image whose sender
+// refused fumi and that does not look like tracking (`directImage`).
 // docs/web-client.md has the rules.
 import { HttpError } from "./auth.ts";
 import { fetchLinkFile } from "./link-fetch.ts";
-import { checkImageUrl } from "./link-policy.ts";
+import { ACTION_STEMS, checkImageUrl, LOGIN_STEMS } from "./link-policy.ts";
 
 /** Limits of one image fetch: smaller than a link download's, as a page waits for it. */
 export const MAIL_IMAGE_LIMITS = {
@@ -90,6 +91,49 @@ export function remoteImage(value: string, ownHost: string): string | null {
   if (withoutRootDot(url.host) === withoutRootDot(ownHost)) return null;
   const checked = checkImageUrl(url);
   return checked.ok ? checked.url.href : null;
+}
+
+/**
+ * Image addresses one frame may load from their senders, and the longest one: each is
+ * named in the frame's policy, a response header.
+ */
+export const DIRECT_IMAGES = { perFrame: 40, characters: 200 } as const;
+
+/**
+ * One word of a shared file's address: letters, a number of at most 8 digits (a date), or
+ * a short mix (`v2`, `mail2024`). A longer mix or number may name one recipient.
+ */
+const PLAIN_WORD = /^(?:[a-z]{1,24}|\d{1,8}|(?=\d*[a-z])[a-z0-9]{1,10})$/i;
+/** An action or login word, read word by word: `logo-new.png` holds none. */
+const ACTING_WORD = new RegExp([...ACTION_STEMS, ...LOGIN_STEMS].join("|"), "i");
+
+/**
+ * True for the address of an image the owner's browser may ask its sender for, when the
+ * sender refused fumi (ADR 0016, amendment of 2026-12-24): one that does not look made for
+ * one recipient. `https`, no query, only plain words in the host and path, no
+ * open-tracking path and, as the browser may send the site's cookies, no action or login
+ * word in the path. The path ends in a file's name: a policy source that ends in `/`
+ * allows everything under it. The characters are safe as they are in an attribute, in CSS
+ * and in the frame's policy.
+ */
+export function directImage(address: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return false;
+  }
+  const words = url.pathname.split(/[/._~-]+/).filter((word) => word !== "");
+  return (
+    url.protocol === "https:" &&
+    address.length <= DIRECT_IMAGES.characters &&
+    address === `${url.origin}${url.pathname}` &&
+    /^[\w\-.~/]*[\w\-.~]$/.test(url.pathname) &&
+    [...url.hostname.split(/[.-]+/), ...words].every((word) => PLAIN_WORD.test(word)) &&
+    !words.some((word) => ACTING_WORD.test(word)) &&
+    !trackingAddress(address) &&
+    checkImageUrl(url).ok
+  );
 }
 
 /** The key of an address: the first 128 bits of its SHA-256, in hex. */
@@ -259,6 +303,8 @@ export function inlineImageResponse(bytes: Uint8Array, head: boolean): Response 
 export interface MailImageOptions {
   /** Defaults to the global `fetch`. Tests inject a local mock. */
   fetch?: typeof fetch;
+  /** Told the outcome code of a fetch that gave no image, before the 502. */
+  failed?: (outcome: string) => Promise<void>;
 }
 
 export type RemoteImage =
@@ -307,6 +353,7 @@ export async function remoteImageResponse(
   const image = await fetchRemoteImage(address, options);
   if (!image.ok) {
     console.warn(JSON.stringify({ event: "web_mail_image_unavailable", outcome: image.outcome }));
+    await options.failed?.(image.outcome);
     throw new HttpError(502, "image_unavailable");
   }
   return remoteImageServed(image.bytes, image.type, head);

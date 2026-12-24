@@ -18,7 +18,9 @@ fetcher gains a BIMI fetch policy and sends a `User-Agent` for it. Amended by
 route cleans once per opening, live mail's images are fetched at receipt and
 served from R2, and spam shows remote images only after the owner presses a
 button. Amended on 2026-12-24 ([below](#amendment-2026-12-24)): images no longer
-follow the link policy's word rule, and their fetches send a `User-Agent`.
+follow the link policy's word rule, their fetches send a `User-Agent`, and the
+owner's browser loads an image itself when its sender refuses fumi and it does
+not look like tracking.
 
 Date: 2026-12-11
 
@@ -133,8 +135,8 @@ Date: 2026-12-11
 
 The owner asked at 09:09 UTC to fix mail whose images do not load, since the
 rules may be too strict
-("画像読み込まれないの多すぎなんだけど厳しすぎなんじゃない？直して"). The two
-changes below were chosen by agents and are not confirmed by the owner.
+("画像読み込まれないの多すぎなんだけど厳しすぎなんじゃない？直して"). Changes
+1 and 2 were chosen by agents and are not confirmed by the owner.
 
 What was measured: of the images fetched at receipt since 2026-12-12
 ([ADR 0019](0019-prefetch-remote-mail-images-at-receipt.md)), 1,693 were stored
@@ -159,7 +161,32 @@ five hosts). In the 330 live mails looked at, the word rule took images from 10.
 fetched at receipt, so opening that mail now asks its sender. An image whose
 fetch at receipt failed is still not asked for again.
 
-**Not fixed by this.** The other two hosts (21 of the 25 mails), both behind the
-same content delivery network, answer 403 to a Worker whatever `User-Agent` it
-sends, while the owner's browser loads the same images. fumi does not pretend to
-be a browser to get past that.
+**Hosts that refuse every Worker.** The other two hosts (21 of the 25 mails),
+both behind the same content delivery network, answer 403 to a Worker whatever
+`User-Agent` it sends, while the owner's browser loads the same images. fumi
+does not pretend to be a browser to get past that. The owner decided at 09:28
+UTC, with no list of senders treated specially ("基本的に特別扱いはしない
+403のときはトラッキングなさそうなら表示でいいんじゃない？"):
+
+3. **The owner's browser asks for an image whose sender answered 403 to fumi,
+   when the image does not look like tracking.** The frame then names the
+   sender's address itself, and its policy allows that exact address. What looks
+   like tracking was chosen by agents (`directImage`, `src/mail-image.ts`): any
+   query, a host or path with anything but plain words (letters, numbers of at
+   most 8 digits, mixes of at most 10 characters), and the open-tracking paths
+   of decision 4. The address must also be `https`, end in a file's name, have
+   at most 200 characters, pass the destination rules, and hold no action or
+   login word (read word by word), since the browser may send the site's
+   cookies. A frame names at most 40. Everything else that was refused stays
+   unshown, and spam never loads from its sender, also after "Show images". All
+   59 addresses refused so far pass these rules.
+
+For such an image the sender's host sees the owner's IP address (Cloudflare's
+while WARP is on), the browser and the time, with no referrer, and may get its
+own cookies. Its bytes are not checked or limited by fumi. Any sender whose mail
+is not spam can bring this about by answering 403, and a token written as plain
+words passes. A policy source ignores the query, and the path after a redirect:
+the mail's style sheet can ask for an allowed address with a query added, and an
+allowed address can redirect to any path on an allowed host. fumi records such a
+403 met at opening too (mail not fetched at receipt), so that mail shows the
+image from its second opening on.

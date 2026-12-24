@@ -18,7 +18,7 @@ import {
   remoteImageResponse,
   storedImageResponse,
 } from "./mail-image.ts";
-import { receiptImage } from "./mail-image-prefetch.ts";
+import { receiptImage, recordRefusal, refusedImages } from "./mail-image-prefetch.ts";
 import { BIMI_LOGO_ROUTE, bimiLogoResponse } from "./bimi-view.ts";
 import {
   attachmentResponse,
@@ -68,9 +68,10 @@ async function mailHtml(
   )
     throw new HttpError(403, "cross_site_request");
   if (!hasScope(principal, "mail:read")) throw new HttpError(403, "forbidden");
-  const [mail, load] = await Promise.all([
+  const [mail, load, refused] = await Promise.all([
     readMailHtml(env, principal, id),
     mayLoadRemoteImages(env, id),
+    refusedImages(env, id),
   ]);
   if (mail === null) throw new HttpError(404, "not_found");
   const url = new URL(request.url);
@@ -83,9 +84,17 @@ async function mailHtml(
       ? "shown"
       : "held";
   let document: string;
+  let direct: string[] = [];
   try {
     let images;
-    ({ document, images } = await cleanMailHtml(mail.html, host, id, mail.inline, remote));
+    ({ document, images, direct } = await cleanMailHtml(
+      mail.html,
+      host,
+      id,
+      mail.inline,
+      remote,
+      refused,
+    ));
     // The image requests of this opening take their addresses from here (ADR 0019). A
     // held frame found none, which is not the mail's map.
     if (remote !== "held") keepImageMap(imageMapKey(id, mail.htmlKey, host), images);
@@ -101,7 +110,7 @@ async function mailHtml(
     document = textDocument(await mail.text());
   }
   return new Response(request.method === "HEAD" ? null : document, {
-    headers: mailDocumentHeaders(url.origin, id, remote),
+    headers: mailDocumentHeaders(url.origin, id, remote, direct),
   });
 }
 
@@ -226,7 +235,9 @@ async function mailImage(
     return stored;
   }
   if (receipt.kind === "failed") throw new HttpError(502, "image_unavailable");
-  return remoteImageResponse(address, request.method === "HEAD");
+  return remoteImageResponse(address, request.method === "HEAD", {
+    failed: (outcome) => recordRefusal(env, rawKey, key, address, outcome),
+  });
 }
 
 // Scripts run only with the nonce of this response; everything else comes from this
