@@ -147,3 +147,13 @@ limit ruleset) were applied:
   ([proposal reasoning](../mcp-file-transfer.md#implications-for-fumi)).
 - **Wait for Claude app file references**: no date, and the 2026-11-17 and
   2026-12-09 checks found none for fumi.
+- **fumi fetches the file from a GitHub repository** at a given commit, checked
+  against the declared size and SHA-256, for a client that cannot reach
+  `fumi.takuk.me` ([issue 655](https://github.com/risu729/fumi/issues/655)): the
+  file would stay in Git history, and an MCP caller would name what fumi fetches
+  into outgoing mail. A private repository also needs either a GitHub credential
+  in fumi, which every principal that may draft or send could read through, or a
+  short-lived URL from the client. The owner chose not to build it for now
+  (2026-12-24 14:13 UTC): allowing the host in the client's environment needs no
+  change in fumi. Reconsider it if the PUT still fails from an environment that
+  allows the host, or if a client the owner needs cannot allow it.
