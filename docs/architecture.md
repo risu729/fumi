@@ -93,8 +93,10 @@ metadata and jobs not yet started. Future outbox consumers
 must be idempotent. Define object-key conventions that support recovery without
 putting subject lines or addresses in keys. Add a Durable Object only for a
 demonstrated coordination need, such as active-account fencing or a serialized
-claim that cannot be handled transactionally by its existing owner. No DO per
-message by default. Workflows is the selected orchestration layer; D1 terminal
+claim that cannot be handled transactionally by its existing owner, or for a
+place near the catalog that a Worker event cannot choose
+([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md)). No DO per message by
+default. Workflows is the selected orchestration layer; D1 terminal
 state persists beyond the managed execution-history retention.
 
 ## Gmail import and search

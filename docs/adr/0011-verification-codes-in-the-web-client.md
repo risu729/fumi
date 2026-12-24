@@ -27,6 +27,9 @@ the classifier and the notification webhook) took a median of 8 s, and the code
 waited for all of it: live mail reached its code at a median of 20.9 s after
 receipt. Neither step reads what the other writes, and the push of decision 4,
 which reads the routing outcome, will run after both.
+Amended on 2026-12-24 by [ADR 0029](0029-start-live-mail-near-the-catalog.md): a
+Durable Object extracts and pushes the code of a new mail before the Workflow
+starts. The Workflow's steps repeat what it did not finish.
 
 Date: 2026-12-11
 

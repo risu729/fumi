@@ -7,6 +7,7 @@ import { canonicalOfferJson, dispatchDigest } from "../src/plugin-offer.ts";
 import type { PluginOfferRequest, RoutingOfferService } from "../src/plugin-offer.ts";
 import { routingOperationId } from "../src/routing-dispatch.ts";
 import { htmlToText } from "../src/html-text.ts";
+import { withReceiptRunner } from "./receipt-runner-binding.ts";
 import { storeRuleSet } from "./routing-store.ts";
 
 const SUBJECT = "合成の確認コードのお知らせ";
@@ -117,8 +118,8 @@ function owner(answer: () => Promise<"handled" | "not_applicable">) {
   return { service, requests };
 }
 
-/** Runs the email event with an owner binding and a Workflow that is never started, so
- * only the offer at ingress can reach the owner. */
+/** Runs the email event and the head start (ADR 0029) with an owner binding and a Workflow
+ * that is never started, so only the offer at ingress can reach the owner. */
 async function run(bytes: Uint8Array, service: RoutingOfferService) {
   const createBatch = vi.fn().mockResolvedValue({ created: [], errors: [] });
   // What open lists can show when each notice is sent (ADR 0026).
@@ -140,7 +141,7 @@ async function run(bytes: Uint8Array, service: RoutingOfferService) {
   const incoming = message(bytes);
   const ctx = createExecutionContext();
   try {
-    await worker.email(incoming, bindings, ctx);
+    await worker.email(incoming, withReceiptRunner(bindings, ctx), ctx);
   } finally {
     await waitOnExecutionContext(ctx);
   }
@@ -163,6 +164,8 @@ beforeEach(async () => {
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_jobs"),
     env.MAIL_CATALOG.prepare("DELETE FROM routing_dispatch_control"),
     env.MAIL_CATALOG.prepare("DELETE FROM processing_jobs"),
+    env.MAIL_CATALOG.prepare("DELETE FROM mail_previews"),
+    env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions"),
     env.MAIL_CATALOG.prepare("DELETE FROM archive_sources"),
   ]);
   await configure();
@@ -171,17 +174,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("exclusive owner offer from the email handler (ADR 0012)", () => {
+describe("exclusive owner offer at receipt (ADR 0012)", () => {
   it("catalogues a matching message, then requests the Workflow and offers it from the original bytes", async () => {
     const log = vi.spyOn(console, "log");
     const target = owner(async () => "handled");
     const { incoming, createBatch, notices } = await run(mime(), target.service);
     expect(incoming.forward).toHaveBeenCalledOnce();
     expect(incoming.setReject).not.toHaveBeenCalled();
-    // Open lists hear of the mail once it is catalogued, and of the owner's answer.
-    expect(notices).toHaveLength(2);
-    expect(notices[0]).toMatchObject({ catalogued: true });
-    expect(notices[1]).toEqual({ catalogued: true, answer: "handled" });
+    // Open lists hear of the mail once it is catalogued, extracted and read, and of the
+    // owner's answer.
+    expect(notices).toHaveLength(4);
+    expect(notices.every(({ catalogued }) => catalogued)).toBe(true);
+    expect(notices.at(-1)).toEqual({ catalogued: true, answer: "handled" });
     const stored = await storedSource();
     expect(stored).toMatchObject({ notify_events: 1 });
     expect(target.requests).toHaveLength(1);
@@ -265,17 +269,20 @@ describe("exclusive owner offer from the email handler (ADR 0012)", () => {
     const { createBatch } = await run(body, target.service);
     expect(target.requests).toHaveLength(0);
     expect(createBatch).toHaveBeenCalledOnce();
-    expect(await storedSource()).toBeNull();
   });
 
-  it("leaves unmatched and oversized mail to the Workflow without cataloguing it", async () => {
+  it("leaves unmatched and oversized mail to the Workflow", async () => {
     const target = owner(async () => "handled");
     const unmatched = await run(mime("unrelated subject"), target.service);
+    // The head start catalogues every mail it takes…
+    expect(await storedSource()).not.toBeNull();
+    await env.MAIL_CATALOG.prepare("DELETE FROM archive_sources").run();
     const padding = "x".repeat(INGRESS_OWNER_LIMITS.rawBytes);
     const oversized = await run(mime(SUBJECT, padding), target.service);
     expect(target.requests).toHaveLength(0);
     expect(unmatched.createBatch).toHaveBeenCalledOnce();
     expect(oversized.createBatch).toHaveBeenCalledOnce();
+    // …and it takes no original over the bound.
     expect(await storedSource()).toBeNull();
   });
 });

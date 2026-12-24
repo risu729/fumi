@@ -4,7 +4,8 @@
  * ([ADR 0017](../docs/adr/0017-track-what-is-still-owed-on-each-mail.md) items 14 to 16, [ADR 0011](../docs/adr/0011-verification-codes-in-the-web-client.md)
  * decisions 4 and 5; [web client: notifications](../docs/web-client.md#notifications)).
  *
- * A Workflow step after the preview and sign-in-link steps, beside routing: it reads
+ * Runs after the preview and the sign-in link are built, first in the head start at receipt
+ * (src/receipt-runner.ts) and then as a Workflow step beside routing: it reads
  * the stored code and link, the routing configuration's owners and rule for the mail,
  * and the owner lanes routing has written, and never waits for or calls the
  * classifier. Each mail is pushed at most once (`mail_pushes`). Only a status leaves

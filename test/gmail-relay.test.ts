@@ -11,6 +11,7 @@ import { indexArchiveSource } from "../src/reconcile.ts";
 import { canonicalReceipt, parseReceipt } from "../src/receipt-schema.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { Receipt } from "../src/index.ts";
+import { withReceiptRunner } from "./receipt-runner-binding.ts";
 
 // FORWARD_TO is synthetic-forward@gmail.com in vitest.config.ts.
 const RELAY_FROM = "synthetic-forward+caf_=relay=example.invalid@gmail.com";
@@ -85,7 +86,7 @@ const bindings: Env = {
 async function run(incoming: ForwardableEmailMessage, environment = bindings) {
   const ctx = createExecutionContext();
   try {
-    await worker.email(incoming, environment, ctx);
+    await worker.email(incoming, withReceiptRunner(environment, ctx), ctx);
   } finally {
     await waitOnExecutionContext(ctx);
   }

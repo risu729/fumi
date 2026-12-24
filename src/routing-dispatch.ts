@@ -53,7 +53,7 @@ export interface RoutingDispatchSource {
    * phone (ADR 0010), routed like mail by the same rules, classifier, gate and
    * destination, and offered only to owners whose manifest reads `channel` (ADR 0014).
    * `ingress`: live mail offered to an
-   * exclusive owner from the email handler before MIME processing (ADR 0012); its
+   * exclusive owner at receipt, before MIME processing (ADR 0012); its
    * metadata and text come from the original bytes in memory, and its rows are fenced
    * on those bytes alone. */
   basis: "mime" | "failed" | "frozen" | "sms" | "ingress";
@@ -2703,7 +2703,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * retried in place while it comes due within four seconds (an owner's 1, 2 and 4 second
  * retries, a strict adapter's first backoffs), independently of the five-minute repair
  * cadence; status reconciliation still precedes uncertain work. While another pass, such
- * as the email handler's offer at ingress, holds the source's lease, it waits up to four
+ * as the offer at ingress, holds the source's lease, it waits up to four
  * seconds and looks again. */
 export async function dispatchRoutingSource(
   env: RoutingDispatchEnvironment,
@@ -2716,8 +2716,8 @@ export async function dispatchRoutingSource(
     const db = env.MAIL_CATALOG.withSession("first-primary");
     let wait: number | null;
     if (result.processed === 0) {
-      // This pass routed nothing. Only a source held by a short lease, such as the email
-      // handler's offer at ingress, is worth waiting for; a Cron classification's lease
+      // This pass routed nothing. Only a source held by a short lease, such as the
+      // offer at ingress, is worth waiting for; a Cron classification's lease
       // is not, and neither is a retry row no current pass picks up.
       // oxlint-disable-next-line no-await-in-loop -- Only when this pass routed nothing.
       const lease = await db
@@ -2916,7 +2916,7 @@ async function ingressRound(
 }
 
 /**
- * Offers live mail to its exclusive owners from the email handler, without waiting for
+ * Offers live mail to its exclusive owners at receipt, without waiting for
  * the MIME Workflow (ADR 0012). The caller has catalogued the source and decoded its
  * metadata and text from the original bytes, whose SHA-256 must be the catalogued one.
  * It uses the same outbox, operation ID, leases, attempt expiry and claim fences as the

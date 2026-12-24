@@ -9,6 +9,7 @@ import worker from "../src/index.ts";
 import { CAPTURE_TIMEOUT_MS, MAX_RAW_BYTES, ARCHIVE_WRITE_TIMEOUT_MS } from "../src/limits.ts";
 import { parseReceipt } from "../src/receipt-schema.ts";
 import type { Receipt } from "../src/index.ts";
+import { withReceiptRunner } from "./receipt-runner-binding.ts";
 
 const mime = new TextEncoder().encode(
   [
@@ -67,7 +68,7 @@ function message(bytes = mime, rawSize = bytes.byteLength, chunkSize = 37) {
 async function run(incoming: ForwardableEmailMessage, bindings = env) {
   const ctx = createExecutionContext();
   try {
-    await worker.email(incoming, bindings, ctx);
+    await worker.email(incoming, withReceiptRunner(bindings, ctx), ctx);
   } finally {
     await waitOnExecutionContext(ctx);
   }
@@ -224,8 +225,9 @@ describe("archive and forward ingress in workerd", () => {
     const incoming = message();
     await run(incoming);
     expect(incoming.forward).toHaveBeenCalledOnce();
-    // The catalog index and the owner offer's configuration read (ADR 0020) both fail.
-    expect(database).toHaveBeenCalledTimes(2);
+    // The job, three tries of the catalog index, the owner offer's configuration read (ADR
+    // 0020) and the request of the Workflow all fail.
+    expect(database).toHaveBeenCalledTimes(6);
 
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(worker.scheduled(createScheduledController(), env)).rejects.toThrow(
@@ -458,7 +460,7 @@ describe("archive and forward ingress in workerd", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const catalog = vi.spyOn(env.MAIL_CATALOG, "withSession");
     const ctx = createExecutionContext();
-    const handled = worker.email(incoming, env, ctx);
+    const handled = worker.email(incoming, withReceiptRunner(env, ctx), ctx);
     // The receipt is written and processing requested while Gmail has not answered.
     await vi.waitFor(async () => expect(await receipts()).toHaveLength(1));
     const [receipt] = await receipts();
@@ -467,7 +469,7 @@ describe("archive and forward ingress in workerd", () => {
       archive: { status: "stored" },
       forward: { status: "skipped", reason: "not_awaited" },
     });
-    // Processing (afterStore) reaches the catalog while the forward is still pending.
+    // Processing (src/receipt-runner.ts) reaches the catalog while the forward is still pending.
     await vi.waitFor(() => expect(catalog).toHaveBeenCalled());
     expect(log.mock.calls.flat().some((line) => String(line).includes('"ingest"'))).toBe(false);
     // The email event itself still waits for the forward and then logs its outcome.
