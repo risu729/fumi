@@ -36,6 +36,7 @@ const withJwt = [
   "/api/admin/archive/repair",
   "/api/admin/routing/",
   "/api/admin/routing/x",
+  "/api/admin/routing-compare",
   "/api/admin/gmail-import/",
   "/api/admin/gmail-import/status",
 ];
@@ -67,6 +68,7 @@ const unknown = [
   "/api/admin/archive/repair/",
   "/api/admin/archive/repair/x",
   "/api/admin/routing",
+  "/api/admin/routing-compare/x",
   "/api/admin/gmail-import",
   "/api/webx",
   "/.well-known/oauth-protected-resource",

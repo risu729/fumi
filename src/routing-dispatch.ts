@@ -2682,6 +2682,14 @@ export async function liveRoutingMetadata(
   };
 }
 
+/** What the classifier reads of a live mail (`PolicySource`), or null when it is not a
+ * complete current live mail that may notify (src/routing-compare.ts). */
+export async function liveClassifierSource(db: Session, rawKey: string) {
+  if (rawKey.startsWith(SMS_PREFIX)) return null;
+  const item = await source(db, rawKey);
+  return item?.basis === "mime" ? item : null;
+}
+
 /** The exclusive owners this live metadata would be offered to, in CEL priority order:
  * candidates with an enabled adoption and a provisioned adapter, as routeOne offers them.
  * Empty when none matches. */

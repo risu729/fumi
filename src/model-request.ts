@@ -19,7 +19,14 @@ const thinkingBlockSchema = v.object({ type: v.picklist(["thinking", "redacted_t
 const responseSchema = v.object({
   stop_reason: v.literal("end_turn"),
   content: v.array(v.union([textBlockSchema, thinkingBlockSchema])),
+  // Only reported, so an unexpected shape never fails an answer.
+  usage: v.fallback(
+    v.optional(v.object({ input_tokens: v.number(), output_tokens: v.number() })),
+    undefined,
+  ),
 });
+/** The tokens Claude counted for one request. */
+export type ModelUsage = NonNullable<v.InferOutput<typeof responseSchema>["usage"]>;
 
 export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>) {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
@@ -175,7 +182,7 @@ export interface StructuredOutputRequest {
  */
 export async function requestStructuredOutput(
   request: StructuredOutputRequest,
-): Promise<{ ok: true; text: string } | { ok: false }> {
+): Promise<{ ok: true; text: string; usage?: ModelUsage } | { ok: false }> {
   const response = await request.send(ANTHROPIC_MESSAGES_URL, {
     method: "POST",
     redirect: "manual",
@@ -201,5 +208,5 @@ export async function requestStructuredOutput(
   const [answer, ...rest] = parsed.content.filter((block) => block.type === "text");
   if (!answer || rest.length > 0 || !("text" in answer))
     throw new Error("Unexpected model response");
-  return { ok: true, text: answer.text };
+  return { ok: true, text: answer.text, ...(parsed.usage ? { usage: parsed.usage } : {}) };
 }
