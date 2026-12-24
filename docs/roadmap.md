@@ -629,7 +629,7 @@ and verification codes arrive by Web Push.
       conversation on both pages, and the conversation in MCP `read_email`
       (owner, 15:33 UTC;
       [agent mail: conversation](agent-mail.md#conversation)).
-- [ ] The redesign ([ADR 0030](adr/0030-redesign-the-web-client.md), owner
+- [x] The redesign ([ADR 0030](adr/0030-redesign-the-web-client.md), owner
       2026-12-24 11:49 UTC), the phone and the laptop together in each part:
   - [x] the look, two-line rows, To do as the home screen, the list beside the
         mail on a wide window;
@@ -646,12 +646,12 @@ and verification codes arrive by Web Push.
   - [x] writing, the drafts, and taking a send back;
   - [x] sending at a set time, following up on a sent mail and sending again one
         that did not arrive;
-  - [ ] the settings screen with the control of D below.
+  - [x] the settings screen with the control of D below.
 - [x] C, send: compose in plain text, reply, forward, drafts, address
       suggestions, the sent list and delivery status through the existing
       outbound path. The browser principal needs `mail:read`, `mail:draft` and
       `mail:send` grants.
-- [ ] D, phone: what the test push above leaves of Web Push: a control to remove
+- [x] D, phone: what the test push above leaves of Web Push: a control to remove
       a device, and the pushes other items send.
 - [ ] Verification codes
       ([ADR 0011](adr/0011-verification-codes-in-the-web-client.md),

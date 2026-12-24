@@ -286,7 +286,7 @@ export async function handleWeb(
     host,
     mail: webMail(env, principal, timeZone),
     write: webWrite(env, principal, timeZone),
-    push: webPush(env, principal),
+    push: webPush(env, principal, timeZone),
   };
 
   if (pathname.startsWith(SERVER_FUNCTION_PREFIX)) {

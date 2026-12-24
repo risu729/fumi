@@ -2,24 +2,29 @@ import { createServerFn } from "@tanstack/react-start";
 import type { PushSubscriptionInput } from "../src/web-context.ts";
 import { requestContext } from "./request-context.ts";
 
-/** Whether notifications can be used, and if so the key to subscribe with and the device count. */
+// The Worker checks every value (src/web-push.ts); the validators here only state their shape.
+
+/** Whether notifications can be used, and if so the key to subscribe with and the devices. */
 export const getPushState = createServerFn({ method: "GET" }).handler(() =>
   requestContext().push.state(),
 );
 
 /** Stores this browser's subscription for the signed-in principal. */
 export const savePushSubscription = createServerFn({ method: "POST" })
-  // The Worker checks the value (src/web-push.ts); this only states its shape.
-  .validator((subscription: PushSubscriptionInput) => subscription)
-  .handler(({ data }) => requestContext().push.save(data));
+  .validator((input: { subscription: PushSubscriptionInput; name: string }) => input)
+  .handler(({ data }) => requestContext().push.save(data.subscription, data.name));
 
 /** Whether this browser's subscription is still stored for the principal. */
 export const pushRegistered = createServerFn({ method: "GET" })
-  // The Worker checks the value (src/web-push.ts); this only states its shape.
   .validator((endpoint: string) => endpoint)
   .handler(({ data }) => requestContext().push.registered(data));
 
-/** Sends one test notification to each of the principal's devices. */
-export const sendTestPush = createServerFn({ method: "POST" }).handler(() =>
-  requestContext().push.sendTest(),
-);
+/** Removes one of the principal's devices. */
+export const removePushDevice = createServerFn({ method: "POST" })
+  .validator((input: { device: string }) => input)
+  .handler(({ data }) => requestContext().push.remove(data.device));
+
+/** Sends one test notification to one of the principal's devices. */
+export const sendTestPush = createServerFn({ method: "POST" })
+  .validator((input: { device: string }) => input)
+  .handler(({ data }) => requestContext().push.sendTest(data.device));
