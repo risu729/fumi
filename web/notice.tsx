@@ -18,7 +18,7 @@ export interface Said {
   ms?: number;
 }
 
-/** The line of what was done last. A send has one of its own, by its operation: it can be taken
+/** The line of what was done last. A send has one of its own, by its draft: it can be taken
  * back whatever is done meanwhile, another send too. */
 const DEED = "deed";
 type Line = Said & { slot: string };

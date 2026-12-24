@@ -25,6 +25,8 @@ const WORDS: Record<SendOutcome | "unavailable", string> = {
  */
 export function followSend(options: {
   operation: string;
+  /** Its draft, whose earlier notice this one replaces. */
+  draft: string;
   /** How long it can still be taken back. */
   ms: number;
   /** Its draft again, to go on with. */
@@ -32,8 +34,8 @@ export function followSend(options: {
   /** It was sent, so the lists and the conversation have one more. */
   onSent: () => void;
 }) {
-  const { operation } = options;
-  const tell = (text: string) => say({ text, undo: null }, operation);
+  const { operation, draft } = options;
+  const tell = (text: string) => say({ text, undo: null }, draft);
   let over = false;
   const undo = async () => {
     over = true;
@@ -49,7 +51,7 @@ export function followSend(options: {
           : "It is not known whether it was taken back. Sent shows whether it went.",
       );
   };
-  say({ text: "Sending", undo: () => void undo(), ms: options.ms }, operation);
+  say({ text: "Sending", undo: () => void undo(), ms: options.ms }, draft);
   const follow = async () => {
     await pause(options.ms);
     let outcome: SendOutcome | "unavailable" = "waiting";

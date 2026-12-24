@@ -337,8 +337,8 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   const left = useRef(false);
   /** It was closed, sent or deleted: nothing is added to it any more. */
   const over = useRef(false);
-  /** The files on their way; true once all of them are there. */
-  const uploads = useRef<Promise<boolean> | null>(null);
+  /** How many times files were added that are still on their way. */
+  const uploads = useRef(0);
   const unsure = useRef(false);
   const leave = () => {
     over.current = true;
@@ -391,11 +391,12 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       left.current = true;
       if (over.current) return;
       // Another mail was opened from the list, say. Nothing is saved behind its back later.
-      if (unsure.current) say({ text: UNSURE, undo: null }, "send");
-      const files = uploads.current;
-      if (!files && !keeper.unsaved()) return;
+      // A file that is still on its way is not waited for: the draft may be opened again first.
+      over.current = true;
+      if (unsure.current) say({ text: UNSURE, undo: null }, keeper.id());
+      const without = uploads.current > 0;
+      if (!without && !keeper.unsaved()) return;
       const last = async () => {
-        const added = files === null || (await files);
         let kept = await keeper.flush();
         if (!kept && keeper.unreached()) {
           await pause(3000);
@@ -403,7 +404,8 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
         }
         await keeper.stop();
         if (!kept) say({ text: "The draft could not be kept.", undo: null });
-        else if (!added) say({ text: "The draft is kept without a file.", undo: null });
+        else if (without)
+          say({ text: "The draft is kept, without the file still on its way.", undo: null });
       };
       const saving = last();
       leaving.add(saving);
@@ -415,31 +417,32 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
 
   const notSent = (text: string, field?: "from", conflict = false) => {
     if (left.current)
-      say({ text: `Not sent; its draft is kept. ${text}`, undo: null, ms: 15_000 }, "send");
+      say({ text: `Not sent; its draft is kept. ${text}`, undo: null, ms: 15_000 }, keeper.id());
     setPhase("writing");
     setProblem({ text, at: field ?? null, conflict });
   };
   const handOver = async () => {
     const asked = attempt.current;
     if (!asked) return;
+    unsure.current = false;
     setPhase("sending");
     const start = performance.now();
     const answer = await sendWritten({ data: asked }).catch(
       () => ({ status: "unavailable" }) as const,
     );
     if (answer.status === "unavailable") {
-      if (left.current) say({ text: UNSURE, undo: null }, "send");
+      if (left.current) say({ text: UNSURE, undo: null }, asked.draft.id);
       unsure.current = !left.current;
       setPhase("unsure");
       return;
     }
-    unsure.current = false;
     attempt.current = null;
     if (answer.status === "waiting") {
       await keeper.stop();
       leave();
       followSend({
         operation: answer.operation,
+        draft: asked.draft.id,
         // The seconds run since fumi stored it, a moment before its answer came.
         ms: Math.max(3000, answer.seconds * 1000 - (performance.now() - start)),
         reopen: () => toDraft(asked.draft.id),
@@ -455,7 +458,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     if (answer.status !== "failed") {
       await keeper.stop();
       leave();
-      say({ text: answer.status === "sent" ? "Sent" : UNSURE, undo: null }, "send");
+      say({ text: answer.status === "sent" ? "Sent" : UNSURE, undo: null }, asked.draft.id);
       return;
     }
     notSent("It was not sent. Try again.");
@@ -501,7 +504,10 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     // Why not stands where the draft's state does.
     if (!kept) {
       if (left.current)
-        say({ text: "Not sent. Drafts has what could be kept.", undo: null, ms: 15_000 }, "send");
+        say(
+          { text: "Not sent. Drafts has what could be kept.", undo: null, ms: 15_000 },
+          keeper.id(),
+        );
       setPhase("writing");
       return;
     }
@@ -518,7 +524,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     if (phase === "sending" || busy.current || left.current) return;
     if (phase === "unsure") {
       leave();
-      say({ text: UNSURE, undo: null }, "send");
+      say({ text: UNSURE, undo: null }, keeper.id());
       return;
     }
     const began = keeping.status !== "none";
@@ -556,6 +562,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   };
   const discard = async () => {
     const last = writtenOf(latest.current, written);
+    over.current = true;
     setPhase("sending");
     const kept = await keeper.stop();
     const gone =
@@ -588,9 +595,8 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       },
     }));
     setComing((lines) => [...lines, ...waiting.map(({ line }) => line)]);
-    let all = true;
+    uploads.current += 1;
     for (const { file, line } of waiting) {
-      if (over.current) return false;
       if (line.problem) continue;
       const form = new FormData();
       form.set("file", file);
@@ -598,33 +604,19 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       const answer = await attachFile({ data: form }).catch(
         () => ({ status: "unavailable" }) as const,
       );
+      if (over.current) return;
       if (answer.status === "stored") {
         setComing((lines) => lines.filter(({ key }) => key !== line.key));
         change({ files: [...latest.current.files, answer.file] });
       } else {
-        all = false;
         const { text } = refusalOf(answer);
         setComing((lines) =>
           lines.map((one) => (one.key === line.key ? { ...one, problem: text } : one)),
         );
       }
     }
-    return all;
+    uploads.current -= 1;
   };
-  /** Adds files, beside the ones still on their way. */
-  const add = (chosen: File[]) => {
-    const before = uploads.current;
-    const all = async () => {
-      const [first, then] = await Promise.all([before ?? true, attach(chosen)]);
-      return first && then;
-    };
-    const mine = all();
-    uploads.current = mine;
-    void mine.finally(() => {
-      if (uploads.current === mine) uploads.current = null;
-    });
-  };
-
   useShortcuts("mail", {
     Escape: () => {
       void close();
@@ -710,7 +702,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
           const chosen = [...(event.target.files ?? [])];
           // The same file can be chosen again.
           event.target.value = "";
-          if (chosen.length) add(chosen);
+          if (chosen.length) void attach(chosen);
         }}
       />
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- A key of the fields in it. */}
@@ -740,6 +732,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
               <button
                 type="button"
                 onClick={() => {
+                  over.current = true;
                   void keeper.stop();
                   props.onReload(keeper.id());
                 }}

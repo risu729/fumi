@@ -52,7 +52,9 @@ export function draftKeeper(options: {
         // What was typed meanwhile holds this too.
         unsaved ??= written;
         failure = answer.status;
-        if (failure === "unavailable") lost = [...lost, written].slice(-LOST);
+        // The oldest stays: a connection is mostly lost after a save and before its answer.
+        if (failure === "unavailable" && !lost.includes(written))
+          lost = [...lost.slice(0, 1), ...lost.slice(1).slice(2 - LOST), written];
         tell({ status: "failed", why: answer });
         if (answer.status === "unavailable" && !stopped) later(AGAIN_MS);
         return;

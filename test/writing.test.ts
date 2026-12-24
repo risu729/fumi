@@ -42,13 +42,13 @@ describe("keeping a draft", () => {
 
   /** A keeper whose saves answer when told to. */
   function kept(draft: DraftRevision | null = null) {
-    const asked: { draft: DraftRevision; text: string }[] = [];
+    const asked: { draft: DraftRevision; text: string; lost: string[] }[] = [];
     const answers: ((answer: SaveDraftResult) => void)[] = [];
     const said: Keeping["status"][] = [];
     const keeper = draftKeeper({
       draft,
-      save: (current, next) => {
-        asked.push({ draft: current, text: next.text });
+      save: (current, next, lost) => {
+        asked.push({ draft: current, text: next.text, lost: lost.map(({ text }) => text) });
         return new Promise((resolve) => {
           answers.push(resolve);
         });
@@ -74,14 +74,14 @@ describe("keeping a draft", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(asked).toEqual([]);
     await vi.advanceTimersByTimeAsync(500);
-    expect(asked).toEqual([
+    expect(asked).toMatchObject([
       { draft: { id: expect.stringMatching(/^draft_/), revision: 0 }, text: "ab" },
     ]);
     // On its way, it is not kept yet.
     expect(keeper.unsaved()).toBe(true);
     keeper.change(written("abc"));
     await answer(saved(1));
-    expect(asked[1]).toEqual({ draft: { id: "draft_a", revision: 1 }, text: "abc" });
+    expect(asked[1]).toMatchObject({ draft: { id: "draft_a", revision: 1 }, text: "abc" });
     await answer(saved(2));
     expect(keeper.unsaved()).toBe(false);
     expect(said.at(-1)).toBe("saved");
@@ -107,6 +107,22 @@ describe("keeping a draft", () => {
     await answer({ status: "unavailable" });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(asked[1]!.draft).toEqual(asked[0]!.draft);
+  });
+
+  it("names the saves without an answer, the oldest and the last two", async () => {
+    const { keeper, asked, answer } = kept({ id: "draft_a", revision: 3 });
+    for (const text of ["a", "ab", "ab", "abc", "abcd", "abcde"]) {
+      if (text !== asked.at(-1)?.text) keeper.change(written(text));
+      const flushed = keeper.flush();
+      // oxlint-disable-next-line no-await-in-loop -- One save after another.
+      await answer(text === "abcde" ? saved(5) : { status: "unavailable" });
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      await flushed;
+    }
+    expect(asked.at(-1)!.lost).toEqual(["a", "abc", "abcd"]);
+    keeper.change(written("b"));
+    void keeper.flush();
+    expect(asked.at(-1)!.lost).toEqual([]);
   });
 
   it("vouches for nothing while a save goes on that another flush began", async () => {
@@ -141,7 +157,7 @@ describe("keeping a draft", () => {
     const forked = keeper.flush();
     await answer(saved(1));
     expect(await forked).toEqual({ id: "draft_a", revision: 1 });
-    expect(asked[2]).toEqual({
+    expect(asked[2]).toMatchObject({
       draft: { id: expect.not.stringMatching(/^draft_a$/), revision: 0 },
       text: "a",
     });

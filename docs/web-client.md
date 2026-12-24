@@ -976,11 +976,12 @@ owner began and the other way round. It needs `mail:read`, `mail:draft` and
   is opened or the app goes to the background. "Draft kept" says that it holds
   everything. A save that did not reach fumi is tried again every 10 s; closing
   meanwhile, or while a file is still being stored, says so once instead. After
-  another mail was opened over it, it is tried twice and a notice says if it
-  could not be kept. When the draft was changed or sent elsewhere, the owner
-  opens the latest or keeps this one as a new draft. The browser chooses a new
-  draft's ID, so that a first save whose answer was lost makes one draft.
-  Deleting a draft has an Undo, which makes it a new draft.
+  another mail was opened over it, it is tried twice, without a file that is
+  still being stored, and a notice says what was not kept. When the draft was
+  changed or sent elsewhere, the owner opens the latest or keeps this one as a
+  new draft. The browser chooses a new draft's ID, so that a first save whose
+  answer was lost makes one draft. Deleting a draft has an Undo, which makes it
+  a new draft.
 - **Send** (Control or Command and Enter) keeps the draft, then sends exactly
   that revision after ten seconds
   ([scheduled sends](agent-mail.md#scheduled-sends)). The screen closes at once;
