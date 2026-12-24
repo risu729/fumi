@@ -4780,7 +4780,8 @@ async function useDevices(size, colorScheme) {
 
   await page.goto(`${access.origin}/settings`);
   const toggle = page.getByRole("switch", { name: "Notify this device" });
-  const isOn = (on) => page.locator(`[role=switch][aria-checked=${on}]:not([disabled])`).waitFor();
+  const isOn = (on) =>
+    page.locator(`[role=switch][aria-checked=${on}][aria-disabled=false]`).waitFor();
   await isOn(false);
   await page.getByText("Last registered 12 Dec").waitFor();
   await toggle.click();

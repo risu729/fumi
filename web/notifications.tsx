@@ -82,8 +82,9 @@ function Devices({ publicKey, devices, now, timeZone }: Extract<PushState, { sta
     if (after) setHere(after);
     setBusy(false);
   };
-  const flip = () =>
-    run(async () => {
+  const flip = async () => {
+    if (here?.is.status !== "ready") return;
+    await run(async () => {
       if (on)
         return (await turnOff())
           ? "This device gets no notifications any more"
@@ -91,6 +92,7 @@ function Devices({ publicKey, devices, now, timeZone }: Extract<PushState, { sta
       const result = await turnOn(publicKey);
       return result.saved ? "This device gets notifications" : refusals[result.reason];
     });
+  };
 
   const order = devices.toSorted((a, b) => Number(b.id === mine) - Number(a.id === mine));
   return (
@@ -111,10 +113,9 @@ function Devices({ publicKey, devices, now, timeZone }: Extract<PushState, { sta
           role="switch"
           aria-checked={on}
           aria-label="Notify this device"
-          disabled={here?.is.status !== "ready"}
-          aria-disabled={busy}
+          aria-disabled={busy || here?.is.status !== "ready"}
           onClick={() => void flip()}
-          className="flex h-11 w-13 shrink-0 items-center rounded-full disabled:opacity-50 aria-disabled:opacity-50"
+          className="flex h-11 w-13 shrink-0 items-center rounded-full aria-disabled:opacity-50"
         >
           <span
             aria-hidden="true"
@@ -173,10 +174,12 @@ function Device(props: {
     });
   const remove = () =>
     run(async () => {
-      if (!(await removePushDevice({ data: { device: device.id } })))
-        return "It could not be removed. Try again.";
+      const answer = await removePushDevice({ data: { device: device.id } });
+      if (answer === "failed") return "It could not be removed. Try again.";
       props.onRemoved();
-      return `Removed ${name}`;
+      return answer === "removed"
+        ? `Removed ${name}`
+        : `${name} was not registered any more. If it is still in the list, it registered again.`;
     });
   if (asking === "asked")
     return (

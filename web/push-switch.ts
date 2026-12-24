@@ -69,9 +69,11 @@ export function pushSwitch(
         const made = await browser.subscribe(publicKey);
         // Before it is stored: when that answer is lost, the next visit puts right what is
         // missing, which it does not in a browser that is off.
+        const wasOff = browser.isOff();
         browser.setOff(false);
         const result = await store(made);
-        if (!result.saved) browser.setOff(true);
+        // Refused, a browser that was not off still comes back when there is room.
+        if (!result.saved) browser.setOff(wasOff);
         return result;
       });
     },
@@ -80,7 +82,7 @@ export function pushSwitch(
     turnOff: () =>
       browser.alone(async () => {
         const current = await browser.current();
-        if (current && !(await fumi.remove(await idOf(current)))) return false;
+        if (current && (await fumi.remove(await idOf(current))) === "failed") return false;
         browser.setOff(true);
         // Its row is gone, so this only tidies up.
         await current?.unsubscribe().catch(() => {});

@@ -12,6 +12,9 @@ export interface PushSubscriptionInput {
  * functions instead of its bindings, so the browser's program never sees Workers types
  * and the UI code cannot name another principal.
  */
+/** `gone`: it was not registered any more, and its browser may be back as another device. */
+export type PushRemoveResult = "removed" | "gone" | "failed";
+
 export interface WebPush {
   state(): Promise<PushState>;
   /** `name`: the device in words, as its browser gives them. */
@@ -22,8 +25,8 @@ export interface WebPush {
    * belongs to another principal, which the page leaves; `stored` otherwise, and when there
    * is nothing to repair (no `mail:read`, no keys, an endpoint fumi would not store). */
   registered(endpoint: string): Promise<"stored" | "unnamed" | "other" | "missing" | "removed">;
-  /** Removes a device, which then stays off; false when it could not be done. */
-  remove(device: string): Promise<boolean>;
+  /** Removes a device, which then stays off. */
+  remove(device: string): Promise<PushRemoveResult>;
   /** Sends a device one test notification. `gone`: it takes none any more. */
   sendTest(device: string): Promise<"sent" | "refused" | "gone">;
 }

@@ -95,7 +95,7 @@ describe("web push", () => {
     });
     const device = await idOf(subscription);
     expect(await push.sendTest(device)).toBe("refused");
-    expect(await push.remove(device)).toBe(false);
+    expect(await push.remove(device)).toBe("failed");
     expect(fetched).not.toHaveBeenCalled();
     expect(await web(configured, owner).state()).toMatchObject({ devices: [{ id: device }] });
   });
@@ -227,17 +227,17 @@ describe("web push", () => {
     await push.save(laptop!.subscription, "Laptop");
     const id = await idOf(phone!.subscription);
     // Not another sign-in's to remove, nor to send to.
-    expect(await web(configured, other).remove(id)).toBe(true);
+    expect(await web(configured, other).remove(id)).toBe("gone");
     expect(await web(configured, other).sendTest(id)).toBe("gone");
     expect(await push.registered(phone!.subscription.endpoint)).toBe("stored");
 
-    expect(await push.remove(id)).toBe(true);
+    expect(await push.remove(id)).toBe("removed");
     expect(await push.state()).toMatchObject({ devices: [{ name: "Laptop" }] });
     // Not `missing`, for which its browser would subscribe again.
     expect(await push.registered(phone!.subscription.endpoint)).toBe("removed");
-    expect(await push.remove(id)).toBe(true);
+    expect(await push.remove(id)).toBe("gone");
     // Nor what is no ID. No push address is kept of it.
-    expect(await push.remove(phone!.subscription.endpoint)).toBe(true);
+    expect(await push.remove(phone!.subscription.endpoint)).toBe("gone");
     const kept = await env.MAIL_CATALOG.prepare(
       "SELECT endpoint_sha256, principal_id FROM web_push_removed ORDER BY principal_id DESC",
     ).all();

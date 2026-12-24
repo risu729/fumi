@@ -9,6 +9,7 @@ import { sha256Hex } from "./search-text.ts";
 import {
   WEB_PUSH_DEVICES,
   type PushDevice,
+  type PushRemoveResult,
   type PushSaveResult,
   type PushState,
   type WebPush,
@@ -111,8 +112,8 @@ async function remove(
   principal: MailPrincipal,
   id: string,
   now: () => number,
-): Promise<void> {
-  if (!DEVICE_ID.test(id)) return;
+): Promise<PushRemoveResult> {
+  if (!DEVICE_ID.test(id)) return "gone";
   const row = (await storedDevices(env, principal)).find((device) => device.id === id);
   await env.MAIL_CATALOG.batch([
     // Also without a row, which the push service's answer may just have deleted: its browser
@@ -125,6 +126,7 @@ async function remove(
       "DELETE FROM web_push_subscriptions WHERE endpoint = ? AND principal_id = ?",
     ).bind(row?.endpoint ?? "", principal.id),
   ]);
+  return row ? "removed" : "gone";
 }
 
 async function save(
@@ -187,9 +189,9 @@ export async function pushDevices(
   if (!vapidKeys(env)) return [];
   const { results } = await env.MAIL_CATALOG.prepare(
     `SELECT endpoint, p256dh, auth FROM web_push_subscriptions
-     WHERE principal_id = ? ORDER BY created_at DESC, endpoint LIMIT ?`,
+     WHERE principal_id = ? ORDER BY created_at DESC, endpoint`,
   )
-    .bind(principal.id, WEB_PUSH_LIMITS.devices)
+    .bind(principal.id)
     .all<StoredSubscription>();
   return results;
 }
@@ -326,13 +328,12 @@ export function webPush(
       return removed ? "removed" : "missing";
     },
     remove: async (device) => {
-      if (!allowed) return false;
+      if (!allowed) return "failed";
       try {
-        await remove(env, principal, device, now);
-        return true;
+        return await remove(env, principal, device, now);
       } catch (error) {
         failed("remove", error);
-        return false;
+        return "failed";
       }
     },
     sendTest: async (id) => {
