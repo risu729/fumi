@@ -2,19 +2,21 @@
 
 Status: accepted by the owner on 2026-12-11 at 03:33 UTC, when the owner asked
 to route V Point one-time-code mail through fumi instead of directly to Kogane
-and to fix the offer delay first ("まず下の「1.
-オファーの遅れ」を直し、そのあと「2. 切り替え」を進めて ほしい", "first fix the
-offer delay, then do the cutover"). The owner made the cutover decision itself
-on 2026-12-11 at 03:17 UTC in the Kogane project. The fast path is implemented;
-the Email Routing cutover is not done and needs the owner's separate OK. It
-changes when owners are offered, as described in
-[plugins](../plugins.md#offer-and-claim-protocol) and the
-[routing dispatch runtime](../routing-dispatch.md#runtime-and-ownership).
+and to fix the offer delay first ("first fix the offer delay, then do the
+cutover"). The owner made the cutover decision itself on 2026-12-11 at 03:17 UTC
+in the Kogane project. The fast path is implemented; the Email Routing cutover
+is not done and needs the owner's separate OK. It changes when owners are
+offered, as described in [plugins](../plugins.md#offer-and-claim-protocol) and
+the [routing dispatch runtime](../routing-dispatch.md#runtime-and-ownership).
 Amended on 2026-12-11 by
 [ADR 0014](0014-offer-sign-in-codes-and-links-to-pateat.md): an owner that
 exhausts its retries, rejects, stays unknown or is not settled 15 minutes after
 receipt is notified as an owner failure instead of holding the mail (owner,
 04:38 UTC).
+Amended on 2026-12-24 by [ADR 0029](0029-start-live-mail-near-the-catalog.md):
+the offer is made by a Durable Object near the catalog, to which the email
+handler hands the stored mail, and no longer in the email event's background
+work.
 
 Date: 2026-12-11
 

@@ -4,13 +4,13 @@ Status: accepted, implemented for the routing webhook (points 1 to 3); amended
 2026-11-20 (see Amendment). On 2026-11-16 the owner asked, at 12:00 UTC, that
 MCP Events subscriptions carry only the routing-filtered result. In the same
 minute they asked that both webhook senders share their sending code
-("結局送るのってwebhookなら、 そこは共通化すべき", "if both send webhooks in the
-end, that part should be shared"). At 12:01 UTC they asked that subscribe tools
-be made permanent if `events/subscribe` cannot be used.
+("if both send webhooks in the end, that part should be shared"). At 12:01 UTC
+they asked that subscribe tools be made permanent if `events/subscribe` cannot
+be used.
 
 On 2026-11-20 at 17:13 UTC the owner accepted the re-verified recommendations
-below ("はい、そうして", "yes, do that"). This ADR amends the routing dispatch
-decision of 2026-11-12 22:50 UTC (who builds the Grok Bot proxy) and the generic
+below ("yes, do that"). This ADR amends the routing dispatch decision of
+2026-11-12 22:50 UTC (who builds the Grok Bot proxy) and the generic
 `webhook` adapter's no-retry behavior in
 [routing dispatch](../routing-dispatch.md).
 

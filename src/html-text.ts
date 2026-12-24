@@ -1,6 +1,6 @@
 /**
  * Plain text from a stored HTML body (`derived/mime-v1/<sha256>/body-html/<sha256>`),
- * for reading mail that has no text/plain part. It keeps the text a reader sees,
+ * for reading mail as text. It keeps the text a reader sees,
  * image `alt` text and line breaks at block elements, and drops markup, link
  * targets, scripts, styles and the document head.
  *

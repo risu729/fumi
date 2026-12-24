@@ -50,33 +50,32 @@ notified as an [owner failure](#owner-failures). Other lanes keep their backoff.
 The hook waits in place for a retry that is due within four seconds, and for up
 to four seconds when another pass holds the source's lease, at most four times.
 Neither helper starts a promise of its own; the only background work is the
-email handler's offer at ingress, below, which runs in the email event's
-`ctx.waitUntil`. There, a preparation that outlives its 5-second bound is no
-longer awaited but can still run until its next deadline check, and commits
-nothing after it.
+offer at ingress, below, which runs in the lifetime of the `ReceiptRunner`
+object. There, a catalog commit that outlives its 5-second bound is no longer
+awaited but can still run until its next deadline check, and none starts after
+it.
 
 ### Owner offers at ingress
 
 Decision ([ADR 0012](adr/0012-offer-exclusive-owners-at-ingress.md), owner,
-2026-12-11 03:33 UTC): exclusive owners are offered from the email handler, not
-after the MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress`
-implement it.
+2026-12-11 03:33 UTC): exclusive owners are offered at receipt, not after the
+MIME Workflow. `src/owner-ingress.ts` and `offerOwnerAtIngress` implement it.
+Since [ADR 0029](adr/0029-start-live-mail-near-the-catalog.md) the
+[head start](processing-workflows.md#head-start) makes the offer, not the email
+handler itself.
 
 - **When.** After the original and its receipt are stored and delivery was
-  attempted, for live mail and relayed copies from Gmail alike, inside
-  `ctx.waitUntil`. An original over 256 KiB is not decoded. Nothing here changes
-  the email event's result.
-- **Match.** The handler reads the private artifact, decodes the original bytes
-  it holds with postal-mime (nesting 16, headers 64 KiB, 64 parts, as the
+  attempted, for live mail and relayed copies from Gmail alike. An original over
+  256 KiB is not handed over. Nothing here changes the email event's result.
+- **Match.** The object reads the rule configuration, decodes the original bytes
+  it was given with postal-mime (nesting 16, headers 64 KiB, 64 parts, as the
   extraction) and evaluates the adopted CEL rules over the same four metadata
-  fields as the Workflow. Without a matching exclusive owner it only starts the
-  Workflow.
-- **Catalog first.** A matching message is catalogued with `indexArchiveSource`
-  (up to three tries when another commit changed the catalog revision) before
-  the Workflow is requested, so the two catalog commits do not race; the
-  Workflow is requested at the latest 5 seconds after this preparation starts,
-  and then runs alongside the offer. A preparation past that bound starts no
-  further catalog commit. Like the extraction, input that does not start with a
+  fields as the Workflow. Without a matching exclusive owner it offers nothing.
+- **Catalog first.** The message is catalogued with `indexArchiveSource` (up to
+  three tries) before it is offered and before the Workflow is requested, so the
+  two catalog commits do not race; the Workflow is requested at the latest 5
+  seconds after the commit starts, and then runs alongside the offer. No try
+  starts past that bound. Like the extraction, input that does not start with a
   header line is not decoded. The offer then needs the live `archive_sources`
   row (`email_routing`, `notify_events=1`, original present) holding the SHA-256
   of the decoded bytes; its `receipt_snapshot` supplies the trusted envelope.
@@ -112,7 +111,9 @@ implement it.
   fixed status (`offered`, `busy`, `inactive`, `not_live`, `no_owner`,
   `input_unavailable`, `late`, or `deferred` when the preparation timed out or
   anything threw), the owner lane result, the offers sent (`sends`), and
-  `firstOfferMs` and `elapsedMs` since receipt; no mail content.
+  `firstOfferMs` and `elapsedMs` since receipt; no mail content. A mail whose
+  processing job another pass has, or could not be recorded, is left to the
+  Workflow without an offer or a line.
 
 Live sources (`source_kind=email_routing`, `notify_events=1`, a present
 original) enter the path at their MIME outcome: a complete current extraction
@@ -136,11 +137,10 @@ removed.
 ### Owner failures
 
 Decision (owner, 2026-12-11 04:38 UTC,
-"失敗したときは常に通知でいい。kogane含む。
-ただ失敗したことがわかるように通知。基本無視していいので", "always notify when
-it fails, Kogane included, but so that it is clear it failed; I can usually
-ignore those"; [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)).
-Before it, such a source was held and never notified.
+"always notify when it fails, Kogane included, but so that it is clear it
+failed; I can usually ignore those";
+[ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)). Before it,
+such a source was held and never notified.
 
 - **What fails.** An exclusive owner lane that ended `rejected` or `dead` (its
   retries exhausted), an `uncertain` lane whose status reconciliation is
@@ -883,13 +883,14 @@ chosen over "rules only" and "notify everything").
 - **HTML-only mail (owner, 2026-12-10 09:45 UTC).** Until then, mail without a
   text/plain part was held as `body_not_supported` and never notified: 79 of the
   886 sample messages, including an interview reminder and a new sign-in notice.
-  The classifier now reads the text of the HTML part
-  ([routing policy](routing-policy.md)). On the 93 HTML-only live messages of
-  the sample period (HTML up to 109 KB), that text was 1.1 KB at the median and
-  5.1 KB at most, so all fit the 24 KiB bound. This sends their text to
-  Anthropic as well, about five messages a day. Such mail that arrived after the
-  cutoff and was held before the change is classified on the next pass and may
-  notify late; the owner chose that over moving the cutoff.
+  The classifier now reads the text of the HTML part, since 2026-12-24 also for
+  mail with both parts ([routing policy](routing-policy.md#which-part-is-read)).
+  On the 93 HTML-only live messages of the sample period (HTML up to 109 KB),
+  that text was 1.1 KB at the median and 5.1 KB at most, so all fit the 24 KiB
+  bound. This sends their text to Anthropic as well, about five messages a day.
+  Such mail that arrived after the cutoff and was held before the change is
+  classified on the next pass and may notify late; the owner chose that over
+  moving the cutoff.
 - **Long mail and classifier failures (owner, 2026-12-24 07:53 UTC).** Until
   then, mail whose text part is over 24 KiB was held without a classifier call
   and never notified (7 of the 886 sample messages), and so was mail whose three
@@ -958,10 +959,9 @@ comma-joined list fits 4 KiB, and drops an address over 4 KiB.
 ## SMS
 
 Decision (owner, 2026-12-10 13:55 UTC:
-"smsも同様にふぃるたーとかwebhook送信とかする
-ようになってなければして。基本メールと同字扱いでよい", "if SMS does not go
-through the filters and webhook sending like mail, make it; treat it basically
-like mail"; [ADR 0010](adr/0010-sms-from-the-owners-phone.md)): every stored SMS
+"if SMS does not go through the filters and webhook sending like mail, make it;
+treat it basically like mail";
+[ADR 0010](adr/0010-sms-from-the-owners-phone.md)): every stored SMS
 from the owner's phone goes through the same rules, classifier, gate, cutoff and
 destination as live mail.
 
@@ -1175,8 +1175,8 @@ fields only an exclusive owner may be granted:
   refused; an attempt ends such a row itself before sending, and the sending
   claim refuses it. A row still being sent is scrubbed by the first sweep after
   its attempt ends.
-- An owner offer at ingress carries these fields only when the email handler
-  passes the decoded parts and the original; without them an owner granted
+- An owner offer at ingress carries these fields only when its caller passes the
+  decoded parts and the original; without them an owner granted
   either field is left to the Workflow.
 
 ## Idempotency, receipts and attempt expiry

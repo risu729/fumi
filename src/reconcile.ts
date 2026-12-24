@@ -386,3 +386,29 @@ export async function indexArchiveSource(
     receiptState: observation.receiptState,
   };
 }
+
+/**
+ * `indexArchiveSource`, tried again at once when it fails, most often because another
+ * commit of the same source came between its read and its write: a second read then
+ * succeeds, and waiting for a Workflow step's retry would take ten seconds.
+ */
+export async function indexArchiveSourceAgain(
+  bucket: R2Bucket,
+  db: D1Database,
+  rawKey: string,
+  options: {
+    tries: number;
+    instanceId?: string;
+    /** No try starts after this instant (epoch milliseconds). */
+    until?: number;
+  },
+) {
+  for (let tries = 1; ; tries++) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- Each try follows the previous failure.
+      return await indexArchiveSource(bucket, db, rawKey, options.instanceId);
+    } catch (error) {
+      if (tries >= options.tries || Date.now() > (options.until ?? Infinity)) throw error;
+    }
+  }
+}

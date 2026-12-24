@@ -7,16 +7,15 @@ building on the verification-code extractor ("Build on it; do not add a second
 extractor") and keeping a link's URL secret ("offered only to an owner granted
 the field, never logged, never in a notification"). A proposal reviewed twice by
 independent subagents against the code went to the owner, who chose
-"推奨案で進める" ("go ahead with the recommended options") at 04:38 UTC for what
-counts as a sign-in link, how the sender's domain is authenticated and how long
+"go ahead with the recommended options" at 04:38 UTC for what counts as a
+sign-in link, how the sender's domain is authenticated and how long
 offered codes are stored. For owner failures the owner decided at 04:38 UTC:
-"失敗したときは常に通知でいい。kogane含む。ただ失敗したことが
-わかるように通知。基本無視していいので" ("always notify when it fails, Kogane
-included, but so that it is clear it failed; I can usually ignore those").
-Implemented; decision 11's SMS latency was recorded on 2026-12-18 in
-[plugins](../plugins.md). Pateat is adopted in production since 2026-12-11 15:21
-UTC (after Kogane); it takes codes since its owner setting `FUMI_OWNER_ID` was
-set at 15:34 UTC (see the [roadmap](../roadmap.md)). Amends
+"always notify when it fails, Kogane included, but so that it is clear it
+failed; I can usually ignore those". Implemented; decision 11's SMS latency was
+recorded on 2026-12-18 in [plugins](../plugins.md). Pateat is adopted in
+production since 2026-12-11 15:21 UTC (after Kogane); it takes codes since its
+owner setting `FUMI_OWNER_ID` was set at 15:34 UTC (see the
+[roadmap](../roadmap.md)). Amends
 [ADR 0011](0011-verification-codes-in-the-web-client.md): codes are now offered
 to owners granted the new field, and fumi now records an authenticated sender
 domain. Amends [ADR 0012](0012-offer-exclusive-owners-at-ingress.md): an owner
@@ -256,13 +255,12 @@ owner named once under ADR 0015.
 
 ## Amendment 2026-12-11: secure-link subjects, fragment tokens and the ignore notice
 
-Accepted by the owner at 16:18 UTC ("そうね、まず直して", "yes, fix it first"),
-after being told that no Anthropic sign-in link was ever found: the stricter
-rule above refused every one of them three times over. Over the live mail of
-2026-11-11 to 2026-12-11 the mail from `mail.anthropic.com` with the subject
-"Your secure link to Claude is here" (and "… to the Claude Console …") carried
-10 magic links, more than all other senders together. The rule changes, still
-with fixed rules and no model:
+Accepted by the owner at 16:18 UTC ("yes, fix it first"), after being told that
+no Anthropic sign-in link was ever found: the stricter rule above refused every
+one of them three times over. Over the live mail of 2026-11-11 to 2026-12-11 the
+mail from `mail.anthropic.com` with the subject "Your secure link to Claude is
+here" (and "… to the Claude Console …") carried 10 magic links, more than all
+other senders together. The rule changes, still with fixed rules and no model:
 
 - **Subject.** `secure link` counts as sign-in wording.
 - **Fragment token.** A URL whose token is only in its fragment, such as
@@ -290,11 +288,11 @@ whose subject has sign-in, link or code wording: 7 mails offered a link before,
 
 ## Amendment 2026-12-11: sign-in links in the owner's web client
 
-Accepted by the owner: asked at 16:03 UTC ("magic linkもコピー or
-開くできるようにして"), answered at 16:13-17:37 UTC and approved at 17:38 UTC
-(card "v2 で進める"). The design was reviewed by an independent subagent before
-it went to the owner. Besides owners granted `signIn`, the owner's own web
-client now shows sign-in links:
+Accepted by the owner: asked at 16:03 UTC ("make magic links copyable or
+openable too"), answered at 16:13-17:37 UTC and approved at 17:38 UTC
+(card "go ahead with v2"). The design was reviewed by an independent subagent
+before it went to the owner. Besides owners granted `signIn`, the owner's own
+web client now shows sign-in links:
 
 - **The list** shows the strict rule's link when the mail has exactly one,
   fumi's own DKIM check verifies the From domain on the routed original, and the
@@ -343,12 +341,11 @@ URL (one sender, 3 mails).
 ## Amendment 2026-12-12: Cloudflare's verdict replaces fumi's own DKIM check (owner)
 
 The owner asked to drop fumi's own DKIM verification (2026-12-12 04:11 UTC:
-"fumi 自身の DKIM
-検証も外していいのでは？厳しいのはいいけどここまでいらないでしょ"), said
-Google's ARC may be trusted (04:19 UTC: "googleは信頼していい気がする"), and,
-offered "Cloudflare's verdict only" or "Cloudflare's verdict, plus a check of
-the signature's tags for links", chose the second (04:44 UTC). Decision 7 now
-reads:
+"couldn't fumi's own DKIM verification be dropped too? Being strict is fine, but
+we don't need to go this far"), said Google's ARC may be trusted (04:19 UTC:
+"I think Google can be trusted"), and, offered "Cloudflare's verdict only" or
+"Cloudflare's verdict, plus a check of the signature's tags for links", chose
+the second (04:44 UTC). Decision 7 now reads:
 
 - **`authenticatedDomain`** is the From domain when Cloudflare's
   `Authentication-Results`, read by position as the web client reads it, holds

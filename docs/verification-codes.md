@@ -172,6 +172,9 @@ the preview hold it anyway, and readers apply the time themselves.
   follows both, then lexical indexing. The sign-in link step `sign-in-link-v1`
   ([sign-in links](sign-in-links.md#storage)) runs beside these two, and the
   [push](#push) follows the preview and the sign-in link, still beside routing.
+- **Head start.** For most live mail the
+  [head start](processing-workflows.md#head-start) (ADR 0029) has built the row
+  before the Workflow starts, and its step answers `current`.
 - **Scheduled fill.** `repairMailPreviews` runs every five minutes on the
   [scan cadence](processing-workflows.md#scheduled-scan-cadence) under the name
   `mail_previews`, newest mail first, 50 rows a run. It builds rows that are
@@ -204,6 +207,10 @@ amended, [ADR 0011](adr/0011-verification-codes-in-the-web-client.md) decisions
 `src/mail-push.ts`, D1 `mail_pushes` (migration `0046`). Without such a rule
 nothing pushes.
 
+- **First try.** The [head start](processing-workflows.md#head-start) (ADR 0029)
+  pushes most mail before the Workflow starts, under the rules below. It asks
+  once, after the owner's offer has ended, and leaves a mail whose owner has not
+  answered, or whose code or link could not be read, to the Workflow.
 - **When.** The Workflow steps `push-mail-v1-<round>` run once
   `extract-preview-v1` and `sign-in-link-v1` have ended, beside
   `dispatch-routing-v1`. A mail can push when it is a live (`email_routing`)

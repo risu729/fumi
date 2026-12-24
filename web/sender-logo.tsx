@@ -1,5 +1,5 @@
 // The sender's BIMI logo (docs/bimi.md, ADR 0018): a small icon before the sender's name,
-// "小さくアイコン表示されるくらいでいい" (owner, 2026-12-12 04:11 UTC). The same for a
+// "a small icon is enough" (owner, 2026-12-12 04:11 UTC). The same for a
 // verified mark, a common mark and a self-asserted logo; what it rests on is in the mail's
 // details. Decorative beside the name it stands for, so screen readers skip it.
 import { useState } from "react";

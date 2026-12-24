@@ -3,10 +3,11 @@
 Status: accepted by the owner at 2026-12-21 14:34 UTC after independent review.
 The owner removed the proposed limit on simultaneous schedules and accepted the
 30-day horizon and the rest of the proposal
-("同時10件とか勝手に厳しい制限をつけないで。30日はそれでいいと思う。他はいいよ").
-Implemented in the Worker and MCP with synthetic mail. No other ADR is amended
-or replaced. Storage, tool names, error codes and the implementation details
-below are agent choices, not confirmed separately by the owner.
+("do not add strict limits such as 10 at a time on your own. I think 30 days is
+fine. The rest is fine"). Implemented in the Worker and MCP with synthetic mail.
+No other ADR is amended or replaced. Storage, tool names, error codes and the
+implementation details below are agent choices, not confirmed separately by the
+owner.
 
 Date: 2026-12-21
 

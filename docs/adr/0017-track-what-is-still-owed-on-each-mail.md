@@ -1,8 +1,8 @@
 # ADR 0017: Track what is still owed on each mail, and four routing outcomes
 
-Status: accepted by the owner on 2026-12-12 03:38 UTC ("outcome,
-stateはルール案と一緒に確定では？"), together with the owner-only rules page
-that lists every rule and the classifier prompt (private, like the rules
+Status: accepted by the owner on 2026-12-12 03:38 UTC ("aren't outcome and state
+settled together with the rule proposal?"), together with the owner-only rules
+page that lists every rule and the classifier prompt (private, like the rules
 themselves). The owner's earlier choices are quoted where they apply; choices
 marked "(agent)" were made by agents and are not confirmed by the owner. The
 draft was reviewed by an independent subagent against the code. Being
@@ -21,15 +21,15 @@ Date: 2026-12-12
 ## Context
 
 - The owner, 2026-12-11 16:44 UTC:
-  "fumiに対応済みかどうかのタグあったほうがいいかな？これがないと
-  エージェントが対応してないメールを探すのが難しくなる…今まではgmailのinboxをこれに使っていたが".
-  The Grok inbox bot (risu729/techo) uses Gmail's INBOX label as that mark: its
-  1.5-hour sweep hands each new thread on and removes INBOX when nothing is left
-  for the owner, and keeps mail the owner must answer (ack `mail:keep`). Fumi
-  has no such mark, so once the sweep moves to fumi nothing tells an agent
-  "nobody dealt with this one".
+  "should fumi have a tag for whether a mail has been dealt with? Without it, it
+  gets hard for agents to find the mail nobody has dealt with... until now I
+  used the Gmail inbox for this". The Grok inbox bot (risu729/techo) uses
+  Gmail's INBOX label as that mark: its 1.5-hour sweep hands each new thread on
+  and removes INBOX when nothing is left for the owner, and keeps mail the owner
+  must answer (ack `mail:keep`). Fumi has no such mark, so once the sweep moves
+  to fumi nothing tells an agent "nobody dealt with this one".
 - This is not the reading position the owner dropped on 2026-12-09 16:39 UTC
-  ("ここまで 見た、というの別にいらないのでは"). That asked whether the owner
+  ("isn't a 'seen up to here' mark unnecessary?"). That asked whether the owner
   had looked; this asks whether anything is still owed, by anyone, and is
   changed only by an explicit act.
 - SMS never reach Gmail, so today an SMS that is not notified is read by nobody.
@@ -43,9 +43,9 @@ Date: 2026-12-12
   security check).
 - `notify` (today `review`) wakes only the Grok bot through tayori. The owner
   asked for a separate way to reach the phone (2026-12-11 17:15 UTC
-  "あと、私に通知送るかってどこ？", 17:16 UTC "web push機能はいる"). Web Push
-  subscriptions exist in the web client (`src/web-push.ts`); only its test
-  button sends today.
+  "also, where is it decided whether to notify me?", 17:16 UTC "the web push
+  feature is needed"). Web Push subscriptions exist in the web client
+  (`src/web-push.ts`); only its test button sends today.
 
 ## Decision
 
@@ -100,15 +100,17 @@ Date: 2026-12-12
    "Keep" and "Reopen" on the mail page with the last change.
 
 6. **Who closes `kept`** (owner, 2026-12-11 17:15 UTC
-   "これはちゃんとbotがdoneにするってことね？ 対応完了したら"): the bot that
-   finished the work, the owner's Done button, or the inbox sweep for leftovers
-   its records show as finished. Fumi never moves `kept` to `done`.
+   "so the bot properly sets this to done, right? Once it has dealt with it"):
+   the bot that finished the work, the owner's Done button, or the inbox sweep
+   for leftovers its records show as finished. Fumi never moves `kept` to
+   `done`.
 
 ### Routing outcomes
 
 7. Routing has four outcomes (owner, 2026-12-11 16:54 UTC
-   "notifyか、そのままか、無視か、に分ける べきか？あと不明状態もあるか"; the
-   stored names change too, 17:11 UTC "保存名変えていいんじゃない？"):
+   "should it be split into notify, leave as is, or ignore? And there is also an
+   unknown state"; the stored names change too, 17:11 UTC "isn't it fine to
+   change the stored names?"):
 
    | Outcome | Wakes the bot | State | From |
    | --- | --- | --- | --- |
@@ -162,25 +164,26 @@ Date: 2026-12-12
 ### The classifier
 
 11. **Prompt** (owner, 2026-12-11 17:26 UTC
-    "宛先、送信元でフィルターして対応するやつをだよね？"; 2026-12-12 03:18 UTC
-    "何もなければleaveだからわざわざプロンプトに書く必要あるの？",
-    "プロンプトから無駄なの消して"): common rules sent with every call and
-    cached, listing only the `notify` cases; then only the sender notes that
-    match this mail. A note is a closed list of what that sender's mail may be
-    `ignore`d for, with the reason code to use; anything it does not list
-    follows the common rules. Everything else is `leave` without listing it. The
-    output shape is fixed by the structured-output schema, not by prompt text.
+    "you mean the ones that match, filtered by recipient and sender, right?";
+    2026-12-12 03:18 UTC "it is leave when nothing applies, so is there any need
+    to write it in the prompt?", "remove the needless parts from the prompt"):
+    common rules sent with every call and cached, listing only the `notify`
+    cases; then only the sender notes that match this mail. A note is a closed
+    list of what that sender's mail may be `ignore`d for, with the reason code
+    to use; anything it does not list follows the common rules. Everything else
+    is `leave` without listing it. The output shape is fixed by the
+    structured-output schema, not by prompt text.
 12. **What the classifier may close** (owner, 2026-12-11 16:55 UTC
-    "オフにできない広告だが 無価値なら無視していい…haikuだけでできるよね"): its
-    `ignore` closes mail only when a matched note allows it with that reason
-    code; otherwise it becomes `leave`. A note that allows `ignore` must match
-    by `authDomain` (agent); notes matched only by From, To or an SMS number may
-    never allow it, since those are not authenticated. So a crafted mail cannot
-    close itself, SMS are never closed by the classifier, and mail matching no
-    note is never closed by the model. This replaces the policy's single
-    `allowModelIgnore` switch and needs new reason codes in the output schema
-    (today `ignore` allows only `policy_exclusion`). *Amended on 2026-12-24
-    (owner, 09:07 UTC):* a
+    "ads that cannot be turned off may be ignored if they are worthless... Haiku
+    alone can do that, right?"): its `ignore` closes mail only when a matched
+    note allows it with that reason code; otherwise it becomes `leave`. A note
+    that allows `ignore` must match by `authDomain` (agent); notes matched only
+    by From, To or an SMS number may never allow it, since those are not
+    authenticated. So a crafted mail cannot close itself, SMS are never closed
+    by the classifier, and mail matching no note is never closed by the model.
+    This replaces the policy's single `allowModelIgnore` switch and needs new
+    reason codes in the output schema (today `ignore` allows only
+    `policy_exclusion`). *Amended on 2026-12-24 (owner, 09:07 UTC):* a
     [second model](../routing-policy.md#second-model-before-closing) must also
     decide to close the mail; otherwise it is `leave`.
 13. Kogane's login notices: the owner `kogane-login-notice` (thread "Let Kogane
@@ -195,8 +198,8 @@ Date: 2026-12-12
 ### Push
 
 14. Separately from the outcome, a mail can push to the owner's subscribed
-    devices (owner, 2026-12-11 17:18 UTC "pushは欲しいがgrok
-    bot起動は不要ってこと"). Push does not change the state.
+    devices (owner, 2026-12-11 17:18 UTC "I mean I want the push but the Grok
+    bot need not start"). Push does not change the state.
 15. Codes and sign-in links: a live mail with a verification code, or with the
     sign-in link the mail list shows (ADR 0014's strict reading, with a verified
     domain), pushes when it is at most 10 minutes old, whichever rule matched,
@@ -234,10 +237,10 @@ Date: 2026-12-12
     `ignore` rules, before the urgent subject rules, so a sender known to be
     noise is not woken by a word in its subject; then the urgent subject rules;
     then `leave` rules by sender or recipient, kept to skip the classifier's
-    cost (owner, 2026-12-12 02:19–02:24 UTC "haiku通さないのは大事"); then the
-    cutoff and the code and link push, both before the classifier; then the
-    classifier. This changes the order: today the cutoff is checked before any
-    rule.
+    cost (owner, 2026-12-12 02:19–02:24 UTC "not going through Haiku is
+    important"); then the cutoff and the code and link push, both before the
+    classifier; then the classifier. This changes the order: today the cutoff is
+    checked before any rule.
 
 ### Start, storage and rollout
 
@@ -327,11 +330,11 @@ Date: 2026-12-12
   The code and link push is a push-only rule (item 15), so it already runs with
   the rules.
 - **Amendment of 2026-12-18** (owner, 2026-12-12 17:30 UTC, started on
-  2026-12-18: "保存に理由必須にしないで", and a list swipe that sets done or
-  "newに戻す"): items 1, 2 and 5 change. `kept` needs no note; a note stays
-  optional for agents and the owner. `new` can be set: it takes a decision back.
-  The item's row in `mail_states` is deleted, and the change is recorded in
-  `mail_state_changes` with `to_state` `new` (migration 0055 rebuilds both
+  2026-12-18: "do not require a reason to keep", and a list swipe that sets done
+  or "put back to new"): items 1, 2 and 5 change. `kept` needs no note; a note
+  stays optional for agents and the owner. `new` can be set: it takes a decision
+  back. The item's row in `mail_states` is deleted, and the change is recorded
+  in `mail_state_changes` with `to_state` `new` (migration 0055 rebuilds both
   tables to drop the note check and allow `new`). A mail received before the
   start time cannot be taken back (error `before_start`): it would have no
   state, so no page could decide it again. Routing closes a mail only when

@@ -3,14 +3,16 @@
 Status: accepted by the owner on 2026-12-12. At 04:27 UTC the owner asked why
 link downloads were proposed as a scheduled job ("why scheduled job?"). Shown
 that four kinds of main work run only in the five-minute scheduled pass, the
-owner decided at 04:34 UTC "attachment conversionもscheduled jobやめよう" ("stop
-using a scheduled job for attachment conversion too") and at 04:39 UTC to move
-items A-1 to A-4 below, starting on 2026-12-18 16:00 JST
-("A-1-4をやる、その時まで残ってたら"), adding "conversionはlive mail全部ね"
-("conversion covers all live mail"). Item A-5, the routing shadow replay, was
+owner decided at 04:34 UTC "stop using a scheduled job for attachment conversion
+too" and at 04:39 UTC to move items A-1 to A-4 below, starting on 2026-12-18
+16:00 JST ("do A-1 to A-4, if they are still left by then"), adding
+"conversion covers all live mail". Item A-5, the routing shadow replay, was
 removed separately before this record. Step names, placement, retries and which
 scheduled passes stay as repairs were chosen by agents and are not confirmed by
 the owner. Not implemented yet.
+Since 2026-12-24 ([ADR 0029](0029-start-live-mail-near-the-catalog.md)) a
+Durable Object runs a new mail's first steps before the Workflow starts. The
+Workflow still does all of a mail's work and repeats what was not finished.
 
 Date: 2026-12-18
 

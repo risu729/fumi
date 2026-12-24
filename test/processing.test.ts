@@ -13,6 +13,7 @@ import {
   readProcessingJob,
   repairProcessing,
   requestProcessing,
+  startProcessingAtReceipt,
   retryFailedProcessing,
   reextractProcessing,
   completeProcessing,
@@ -726,6 +727,45 @@ describe("mail processing Workflows in workerd", () => {
     expect(await processingEvents(source)).toBe(1);
   });
 
+  it("moves the routing job once when two runs of a re-extraction overlap", async () => {
+    const source = await putSource();
+    await using first = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await first.waitForStatus("complete");
+    const extractedAt = () =>
+      env.MAIL_CATALOG.prepare("SELECT updated_at FROM mail_extractions WHERE raw_key=?")
+        .bind(source.key)
+        .first<number>("updated_at");
+    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs (raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
+      VALUES (?,?,?,1,'ignored',7)`)
+      .bind(source.key, source.sha256, await extractedAt())
+      .run();
+    const instanceId = processingInstanceId(source.key, 1);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE processing_jobs SET attempt=1,instance_id=?,state='running',completed_at=NULL,keep_routing=1 WHERE raw_key=?",
+    )
+      .bind(instanceId, source.key)
+      .run();
+    const extract = () =>
+      extractArchiveMail(env.MAIL_ARCHIVE, env.MAIL_CATALOG, source.key, instanceId);
+    const head = env.MAIL_ARCHIVE.head.bind(env.MAIL_ARCHIVE);
+    // A step's retry finishes while its first try, past the timeout, still runs.
+    vi.spyOn(env.MAIL_ARCHIVE, "head").mockImplementationOnce(async (key) => {
+      expect(await extract()).toMatchObject({ status: "complete" });
+      // A later write would have a later time.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return head(key);
+    });
+    expect(await extract()).toMatchObject({ status: "complete" });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT extraction_updated_at FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first("extraction_updated_at"),
+    ).toBe(await extractedAt());
+  });
+
   it("routes nothing when a re-extraction fails before its mark is read", async () => {
     const source = await putSource(true);
     await notifyingSource(source);
@@ -895,6 +935,74 @@ describe("mail processing Workflows in workerd", () => {
       state: "pending",
       failure_code: "status_unavailable",
     });
+  });
+
+  it("expires a head start's running job whose Workflow was never created", async () => {
+    const source = await putSource();
+    const now = Date.now();
+    const binding = {
+      createBatch: vi.fn().mockRejectedValue(new Error("Synthetic offline")),
+      get: vi.fn(),
+    };
+    expect(await startProcessingAtReceipt(env.MAIL_CATALOG, source.key, now)).toBe(
+      source.instanceId,
+    );
+    await requestProcessing(env.MAIL_CATALOG, binding, source.key, now);
+    expect(await job(source.key)).toMatchObject({
+      state: "running",
+      dispatched_at: null,
+      failure_code: "dispatch_unavailable",
+    });
+    await repairProcessing(env.MAIL_CATALOG, binding, now + DISPATCH_WINDOW_MS);
+    expect(await job(source.key)).toMatchObject({
+      state: "failed",
+      failure_code: "dispatch_expired",
+    });
+  });
+
+  it("starts at receipt only a first attempt that no pass has begun or ended", async () => {
+    const source = await putSource();
+    const start = () => startProcessingAtReceipt(env.MAIL_CATALOG, source.key);
+    const set = (state: string, attempt = 0) =>
+      env.MAIL_CATALOG.prepare(
+        "UPDATE processing_jobs SET state=?,completed_at=?,attempt=?,instance_id=? WHERE raw_key=?",
+      )
+        .bind(
+          state,
+          state === "complete" ? 1 : null,
+          attempt,
+          processingInstanceId(source.key, attempt),
+          source.key,
+        )
+        .run();
+    expect(await start()).toBe(source.instanceId);
+    expect(await start()).toBeNull();
+    await set("pending");
+    expect(await start()).toBe(source.instanceId);
+    for (const state of ["complete", "failed"]) {
+      // oxlint-disable-next-line no-await-in-loop -- One row, one state after another.
+      await set(state);
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      expect(await start()).toBeNull();
+    }
+    await set("pending", 1);
+    expect(await start()).toBeNull();
+  });
+
+  it("commits the catalog again at once when another commit of the source came between", async () => {
+    const source = await putSource();
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    const head = env.MAIL_ARCHIVE.head.bind(env.MAIL_ARCHIVE);
+    // The Workflow's observation reads the original after it read the revision.
+    const spy = vi.spyOn(env.MAIL_ARCHIVE, "head").mockImplementationOnce(async (key) => {
+      await indexArchiveSource(env.MAIL_ARCHIVE, env.MAIL_CATALOG, source.key);
+      return head(key);
+    });
+    // Retry delays are not disabled: a step retry would outlast the test.
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await instance.waitForStatus("complete");
+    expect(spy).toHaveBeenCalled();
+    expect(await job(source.key)).toMatchObject({ state: "complete" });
   });
 
   it("expires uncertain dispatch before retained Workflow history can disappear", async () => {
