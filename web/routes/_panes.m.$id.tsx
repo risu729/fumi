@@ -4,9 +4,16 @@ import FileText from "lucide-react/icons/file-text";
 import ImageOff from "lucide-react/icons/image-off";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import User from "lucide-react/icons/user";
-import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ConversationResult } from "../../src/web-context.ts";
-import { PaneFailed } from "../load-failed.tsx";
 import { FileStrip } from "../files.tsx";
 import { CopyId, MoreItem, Reading } from "../mail-bar.tsx";
 import { StateBox } from "../mail-state.tsx";
@@ -26,6 +33,7 @@ import { QuoteButton, ReplyText } from "../reply-text.tsx";
 import { Sheet } from "../sheet.tsx";
 import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
+import { MailFailed, MailWaiting, NotLoaded, PENDING, WaitingText } from "../waiting.tsx";
 
 export const Route = createFileRoute("/_panes/m/$id")({
   // `copy=code`: a notification's tap opened the page, which copies the code once
@@ -49,7 +57,9 @@ export const Route = createFileRoute("/_panes/m/$id")({
         : [],
   }),
   component: MailPage,
-  errorComponent: PaneFailed,
+  pendingComponent: MailWaiting,
+  ...PENDING,
+  errorComponent: MailFailed,
 });
 
 function MailPage() {
@@ -63,15 +73,14 @@ function MailPage() {
     search.copy === "code"
       ? () => void navigate({ to: ".", search: {}, replace: true, resetScroll: false })
       : undefined;
+  if (loaded.status === "unavailable") return <MailFailed />;
   if (loaded.status !== "ready")
     return (
       <Reading id={id} state={null}>
         <main className="px-4 py-6 text-sm text-muted lg:px-5">
           {loaded.status === "not_allowed"
             ? "This sign-in may not read mail."
-            : loaded.status === "not_found"
-              ? "There is no such mail."
-              : "The mail could not be loaded. Reload to try again."}
+            : "There is no such mail."}
         </main>
       </Reading>
     );
@@ -113,6 +122,8 @@ function Mail({
   // (ADR 0019 decision 5): the mail they were shown for, so another mail starts held.
   const [imagesShownFor, setImagesShownFor] = useState<string | null>(null);
   const imagesHeld = mail.remoteImagesHeld && imagesShownFor !== mail.id;
+  // Each "Try again" of the mail's HTML is a frame of its own.
+  const [tries, setTries] = useState(0);
   // How fumi handled it and how it arrived stand behind one tap (owner, 2026-12-11 17:13
   // UTC); the addresses and the outcome line stay on the page (2026-12-12 03:15 UTC).
   const details = useMailDetails(mail.id);
@@ -206,7 +217,8 @@ function Mail({
           <MailFrame
             id={mail.id}
             showImages={mail.remoteImagesHeld && !imagesHeld}
-            key={`${mail.id}:${imagesHeld}`}
+            onRetry={() => setTries(tries + 1)}
+            key={`${mail.id}:${imagesHeld}:${tries}`}
           />
         ) : (
           <Body key={mail.id} body={mail.body} />
@@ -342,6 +354,39 @@ function Body({ body }: { body: Loaded["mail"]["body"] }) {
   );
 }
 
+/** Whether the page's script runs yet: not in the Worker's HTML. */
+const useRunning = () =>
+  useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
+
+/** The answer to a mail's HTML, whether that or an error, and not the frame's first empty page. */
+const answered = (document: Document) => new URL(document.URL).pathname.endsWith("/html");
+
+/**
+ * A picture still on its way is a gray place, as large as the mail says it is, until it is
+ * there or cannot be.
+ */
+function holdPictures(document: Document) {
+  for (const image of document.images) {
+    if (image.complete) continue;
+    const { style } = image;
+    const ground = style.getPropertyValue("background-color");
+    const priority = style.getPropertyPriority("background-color");
+    style.setProperty("background-color", "rgba(128, 136, 144, 0.2)", "important");
+    const done = () => {
+      style.removeProperty("background-color");
+      if (ground) style.setProperty("background-color", ground, priority);
+      image.removeEventListener("load", done);
+      image.removeEventListener("error", done);
+    };
+    image.addEventListener("load", done);
+    image.addEventListener("error", done);
+  }
+}
+
 /** The tallest the frame grows; a mail whose CSS sizes it by the frame stops here. */
 const FRAME_MAX = 20_000;
 
@@ -350,11 +395,16 @@ const FRAME_MAX = 20_000;
  * frame shares fumi's origin (`allow-same-origin`) so this page can read its height;
  * its document's policy and the sandbox keep scripts, forms and remote loads out.
  */
-function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
+function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void }) {
+  const { id, showImages, onRetry } = props;
   // A held mail's frame again, with the remote images the owner asked for (ADR 0019).
   const src = `/api/web/mail/${id}/html${showImages ? "?images=shown" : ""}`;
   const frame = useRef<HTMLIFrameElement>(null);
   const frameId = useId();
+  // Its lines are gray until the mail is there; only once this script runs, which is what
+  // takes them away.
+  const running = useRunning();
+  const [state, setState] = useState<"waiting" | "shown" | "failed">("waiting");
   const [quote, setQuote] = useState<{ parts: HTMLElement[]; fit(): void } | null>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(
@@ -406,9 +456,16 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
       return document &&
         document !== drawn &&
         document.readyState !== "loading" &&
-        new URL(document.URL).pathname.endsWith("/html")
+        answered(document) &&
+        document.contentType === "text/html"
         ? document
         : null;
+    };
+    // Offline or a sign-in that ended leaves a page that is not fumi's, which cannot be read
+    // from here; fumi answers an error as JSON.
+    const refused = () => {
+      const document = element.contentDocument;
+      return !document || (answered(document) && document.contentType !== "text/html");
     };
     const prepare = (document: Document) => {
       drawn = document;
@@ -427,7 +484,9 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
       // Measure and recolour the entire mail before folding anything. A reload
       // replaces the document, so keep only the new frame's own nodes.
       element.setAttribute("data-ready", "");
+      setState("shown");
       fit();
+      holdPictures(document);
       const parts = quotedHtml(document);
       setQuote(parts ? { parts, fit } : null);
       observer?.disconnect();
@@ -449,8 +508,8 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
       watching = undefined;
       const document = parsed();
       if (document) prepare(document);
-      // A page of the browser's own, such as a failed load: there is no mail to wait for.
-      else if (element.contentDocument) watching = requestAnimationFrame(watch);
+      else if (refused()) setState("failed");
+      else watching = requestAnimationFrame(watch);
     };
     // The load event ends the watch: by then the images near the window have arrived, so
     // the lines a wide one made too long are let wrap as well. It is also what a page in
@@ -470,9 +529,12 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
           console.error(error);
         }
         fit();
+      } else if (refused()) setState("failed");
+      // Whatever else the frame holds, it does not stay hidden.
+      else {
+        element.setAttribute("data-ready", "");
+        setState("shown");
       }
-      // Whatever the frame holds, it does not stay hidden.
-      else element.setAttribute("data-ready", "");
     };
     element.addEventListener("load", loaded);
     // A change of the system's scheme draws the mail again as written, then recoloured.
@@ -500,10 +562,18 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
       if (watching !== undefined) cancelAnimationFrame(watching);
     };
   }, []);
+  if (state === "failed")
+    return <NotLoaded words="The text of this mail could not be loaded." onRetry={onRetry} />;
   return (
     // Inset as the text is, so the mail's lines start under the subject and keep clear of
     // a phone's edges (owner, 2026-12-12 03:29 UTC). The frame's ground matches the page's.
-    <div className="px-4 py-5 lg:px-5">
+    <div className="relative px-4 py-5 lg:px-5">
+      {running && state === "waiting" ? (
+        <div className="absolute inset-0 z-[1] bg-surface">
+          <output className="sr-only">Loading the text</output>
+          <WaitingText />
+        </div>
+      ) : null}
       <iframe
         ref={frame}
         id={frameId}

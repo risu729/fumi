@@ -6,6 +6,7 @@ import { LiveList, type Shown } from "./live-list.tsx";
 import type { Section } from "./mail-list.tsx";
 import { getToDo, type ListAnswer } from "./mail.ts";
 import { Bar, Column, ICON_BUTTON } from "./shell.tsx";
+import { WaitingList } from "./waiting.tsx";
 
 const newRows = (shown: Shown) => {
   // The two lists are read side by side: mail kept meanwhile is in one of them alone. Mail
@@ -49,30 +50,37 @@ const live = (shown: Shown) => (
 
 /**
  * To do, the home screen (ADR 0030): the codes and sign-in links that still work, then the
- * mail and SMS an agent or the owner kept, then the new ones nobody has decided on.
+ * mail and SMS an agent or the owner kept, then the new ones nobody has decided on. `loaded` is null while they
+ * are read.
  */
-export function ToDo({ loaded }: { loaded: ListAnswer }) {
+export function ToDo({ loaded }: { loaded: ListAnswer | null }) {
   return (
     <Column>
       {header}
-      <LiveList
-        listKey="todo"
-        loaded={loaded}
-        address="/"
-        q="is:new"
-        kind={null}
-        read={(page, newer) => getToDo({ data: { page, newer } })}
-        above={live}
-        sections={sections}
-        empty={
-          <div className="py-28 text-center">
-            <p className="text-xl font-semibold text-text">Nothing to do</p>
-            <p className="mt-1 text-[15px]">New mail shows up here by itself.</p>
-          </div>
-        }
-        end={<More q="is:done" words="See done mail" />}
-      />
+      {loaded ? <Live loaded={loaded} /> : <WaitingList words="Loading mail" />}
     </Column>
+  );
+}
+
+function Live({ loaded }: { loaded: ListAnswer }) {
+  return (
+    <LiveList
+      listKey="todo"
+      loaded={loaded}
+      address="/"
+      q="is:new"
+      kind={null}
+      read={(page, newer) => getToDo({ data: { page, newer } })}
+      above={live}
+      sections={sections}
+      empty={
+        <div className="py-28 text-center">
+          <p className="text-xl font-semibold text-text">Nothing to do</p>
+          <p className="mt-1 text-[15px]">New mail shows up here by itself.</p>
+        </div>
+      }
+      end={<More q="is:done" words="See done mail" />}
+    />
   );
 }
 

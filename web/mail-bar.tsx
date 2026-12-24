@@ -89,11 +89,13 @@ export function Reading(props: {
   state: WebMailState | null;
   /** The list it belongs to, for a page opened by its address alone. */
   list?: "/" | "/sent";
+  /** It is still being read, or could not be: no buttons yet. */
+  waiting?: boolean;
   /** The lines of More. */
   more?: ReactNode;
   children: ReactNode;
 }) {
-  const { id, state } = props;
+  const { id, state, waiting = false } = props;
   const router = useRouter();
   const navigate = useNavigate();
   const { previous, next, owed } = useAround(id);
@@ -101,10 +103,11 @@ export function Reading(props: {
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => () => hush(id), [id]);
   useEffect(() => {
-    if (comingNext !== id) return;
+    // Counted from the buttons, which a mail on its way does not have.
+    if (waiting || comingNext !== id) return;
     comingNext = null;
     came = { id, at: performance.now() };
-  }, [id]);
+  }, [id, waiting]);
 
   // In place of this one, so that Back leads to the list whatever was read from it.
   const open = (stop: Stop) =>

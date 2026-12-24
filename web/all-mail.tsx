@@ -1,8 +1,7 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import LoaderCircle from "lucide-react/icons/loader-circle";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Kind } from "./filters.tsx";
-import { readQuery } from "./search-query.ts";
+import { listReads, readQuery } from "./search-query.ts";
 import { here, kindOf, type ListSearch, pageOf, position, queryOf } from "./list-address.ts";
 import {
   AHEAD,
@@ -19,6 +18,7 @@ import { getMailList, type ListAnswer, searchMail } from "./mail.ts";
 import { SearchTop } from "./search-top.tsx";
 import { Column } from "./shell.tsx";
 import { useStateNews, withNews } from "./state-news.ts";
+import { Searching, WaitingList, WaitingRows } from "./waiting.tsx";
 import { listPane, useWide } from "./wide.ts";
 
 /** What the screen's loader read (web/routes/_panes.mail.tsx). */
@@ -32,18 +32,24 @@ export type AllMailData =
  * query `q` says what it shows. With nothing, or only State and Handling, the list
  * reads live mail and SMS itself, newest first, both ways and kept up to date; with words
  * or any other filter, the search reads live and imported mail (docs/web-client.md, "One
- * screen").
+ * screen"). `data` is null while it is read.
  */
-export function AllMail({ data, search }: { data: AllMailData; search: ListSearch }) {
+export function AllMail({ data, search }: { data: AllMailData | null; search: ListSearch }) {
   const q = queryOf(search);
   const kind = kindOf(search);
-  const read = data.reader === "list" ? data.list : data.reader === "search" ? data.found : null;
+  const read = data?.reader === "list" ? data.list : data?.reader === "search" ? data.found : null;
   return (
     <Column>
       {/* It stays while the list under it gives way to another, with the choices open in
           it. */}
       <Top q={q} kind={kind} now={read?.status === "ready" ? read.now : null} />
-      <List data={data} search={search} />
+      {data ? (
+        <List data={data} search={search} />
+      ) : listReads(q) ? (
+        <WaitingList words={kind === "sms" ? "Loading SMS" : "Loading mail"} />
+      ) : (
+        <Searching />
+      )}
     </Column>
   );
 }
@@ -326,20 +332,15 @@ function Results(props: { resultsKey: string; search: ListSearch; found: Found |
                     event.preventDefault();
                     void more();
                   }}
-                  className="block px-4 py-4 text-center font-semibold"
+                  className={`block text-center font-semibold ${busy && !failed ? "" : "px-4 py-4"}`}
                 >
                   {failed ? (
                     "More results could not be loaded. Try again"
                   ) : busy ? (
-                    <span className="flex justify-center text-muted">
-                      <LoaderCircle
-                        aria-hidden="true"
-                        size={20}
-                        strokeWidth={1.8}
-                        className="animate-spin"
-                      />
+                    <>
+                      <WaitingRows rows={3} />
                       <span className="sr-only">More results</span>
-                    </span>
+                    </>
                   ) : (
                     "More results"
                   )}

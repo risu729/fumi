@@ -4,6 +4,7 @@ import { Notifications } from "../notifications.tsx";
 import { getPushState } from "../push.ts";
 import { getSession } from "../session.ts";
 import { Bar, Shell } from "../shell.tsx";
+import { PENDING, WaitingText } from "../waiting.tsx";
 
 export const Route = createFileRoute("/settings")({
   loader: async () => {
@@ -11,8 +12,24 @@ export const Route = createFileRoute("/settings")({
     return { session, push };
   },
   component: Settings,
+  pendingComponent: SettingsWaiting,
+  ...PENDING,
   errorComponent: LoadFailed,
 });
+
+function SettingsWaiting() {
+  return (
+    <Shell>
+      <div className="mx-auto max-w-3xl lg:mx-0">
+        <Bar title="Settings" />
+        <main className="relative">
+          <output className="sr-only">Loading the settings</output>
+          <WaitingText />
+        </main>
+      </div>
+    </Shell>
+  );
+}
 
 function Settings() {
   const { session, push } = Route.useLoaderData();

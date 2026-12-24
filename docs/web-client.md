@@ -151,6 +151,37 @@ read it here."
   screen along. So does a list whose first lines, the codes, expire.
 - **Print.** Only the mail is printed, not the list beside it.
 
+## While something loads
+
+The owner asked for these screens on 2026-12-24 at 11:37 UTC ("design the
+screens shown while something loads as well, as some of it takes long";
+`web/waiting.tsx`). A screen shows that it waits once its read has taken 200 ms,
+so a quick read does not flash, and what waits has the shape of what comes, so
+nothing moves when it is there. The gray lines pulse, and stand still for a
+browser that asks for less motion. A page opened by its address or reloaded has
+none of this: the Worker sends it with its rows or its mail in it.
+
+- **A list** has its own top (To do's name, the search box, "Sent") and gray
+  rows down to the end of the screen. A list the owner comes back to shows the
+  rows it had instead, while it is read again.
+- **A search** says "Searching mail" over the gray rows, with Cancel, which goes
+  back to what was on screen before it and gives the search up.
+- **Older rows** come where three gray ones stand at the end of the list.
+- **A mail, SMS or send** opens with what its row said, in the places its page
+  has for them: the subject, the sender with its logo, and the time
+  (`web/opening.ts`), and gray lines for its text. The arrows and the way back
+  work meanwhile. Opened from anywhere but a list, its head is gray too.
+- **The HTML of a mail** is read by its frame after the page, which keeps the
+  gray lines over the frame until then. A picture that has not come is a gray
+  place, as large as the mail says it is.
+- **The text could not be loaded.** The page keeps what the row said and says
+  "The text of this mail could not be loaded." with Try again, which loads the
+  address anew, so that a sign-in that ended goes through Access again. When
+  only the frame failed (offline, or any answer that is not the mail), it is the
+  frame alone that is read again.
+
+A file has its own ([files of a mail](#files-of-a-mail)).
+
 ## To do
 
 The home screen (`web/todo.tsx`, server function `getToDo`): what is still to
@@ -1045,8 +1076,9 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
 - **Failures.** Without `mail:read`: "This sign-in may not read mail." An ID
   that names no mail, is no mail ID, or is shared by two stored mails
   (`message_conflict`, which the MCP tools refuse too): "There is no such mail."
-  When the Worker cannot read it: "The mail could not be loaded. Reload to try
-  again.", and the log has `web_mail_read_failed` with the error's name only.
+  When the Worker cannot read it, what [its row said](#while-something-loads)
+  and that its text could not be loaded, with Try again, and the log has
+  `web_mail_read_failed` with the error's name only.
 
 ### Files of a mail
 

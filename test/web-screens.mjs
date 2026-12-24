@@ -1162,6 +1162,115 @@ async function visit(size, colorScheme) {
   await page.waitForLoadState("networkidle");
   await page.keyboard.press("Escape");
   assert.deepEqual(problems, [], name);
+  // What takes long is drawn in its shape until it is there. A mail opens with its row's words.
+  const gate = async (address) => {
+    let free;
+    const held = new Promise((resolve) => {
+      free = resolve;
+    });
+    await page.route(address, async (route) => {
+      await held;
+      // A read that was given up is no longer there to go on.
+      await route.continue().catch(() => {});
+    });
+    return async () => {
+      free();
+      await page.unroute(address, { behavior: "wait" });
+    };
+  };
+  const calls = "**/api/web/fn/**";
+  const gray = page.locator("[data-waiting]").filter({ visible: true });
+  const order = page.locator('li[data-mail="mail_synthetic-1"] a');
+  const orderHeading = page.getByRole("heading", { name: "【約定のお知らせ】国内株式" });
+  await page.goto(`${access.origin}/mail`);
+  await order.waitFor();
+  await page.waitForLoadState("networkidle");
+  let freeReads = await gate(calls);
+  let freeHtml = await gate("**/html");
+  await order.click();
+  await orderHeading.waitFor();
+  await page.getByText("Loading the mail").waitFor({ state: "attached" });
+  assert.equal(await gray.count(), 1, name);
+  assert.equal(await page.getByRole("button", { name: "More" }).count(), 0, name);
+  assert.equal(await page.locator("li[data-mail]").count(), size === "phone" ? 0 : 50, name);
+  await shot("loading-mail");
+  const headingAt = async () => (await orderHeading.boundingBox()).y;
+  const waitedAt = await headingAt();
+  await freeReads();
+  const read = page.getByRole("button", { name: "More" }).filter({ visible: true }).first();
+  await read.waitFor();
+  assert.equal(await headingAt(), waitedAt, `${name} the subject moved`);
+  // Its text comes on its own.
+  await page.getByText("Loading the text").waitFor({ state: "attached" });
+  await freeHtml();
+  await gray.waitFor({ state: "detached" });
+  await page.frameLocator("iframe").getByText("サンプル工業").first().waitFor();
+  // Back finds the rows at once, however slowly they are read again.
+  freeReads = await gate(calls);
+  await page.goBack();
+  await order.waitFor();
+  assert.equal(await gray.count(), 0, name);
+  await freeReads();
+  // A search says that it runs, and Cancel leads back to the list as it was.
+  freeReads = await gate(calls);
+  await page.getByRole("combobox", { name: "Search mail" }).fill("invoice");
+  await page.keyboard.press("Enter");
+  await page.getByText("Searching mail").waitFor();
+  assert.equal(await page.locator("li[data-mail]").count(), 0, name);
+  assert.equal(new URL(page.url()).search, "?q=invoice", name);
+  await shot("loading-search");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await order.waitFor();
+  assert.equal(new URL(page.url()).search, "", name);
+  assert.equal(await gray.count(), 0, name);
+  await freeReads();
+  // Older rows come where gray ones stood.
+  freeReads = await gate(calls);
+  await scrollTo("list", true);
+  await gray.waitFor();
+  await scrollTo("list", true);
+  await shot("loading-older");
+  await freeReads();
+  await page.getByText("Synthetic subject 56").waitFor();
+  // Another list, with its name and the way to the others.
+  freeReads = await gate(calls);
+  await page.getByRole("link", { name: "To do" }).click();
+  await page.getByText("Loading mail").waitFor({ state: "attached" });
+  await page.getByRole("heading", { name: "To do" }).waitFor();
+  await shot("loading-list");
+  await freeReads();
+  await page.getByText("Loading mail").waitFor({ state: "detached" });
+  await page.getByRole("main").getByText("Nothing to do").waitFor();
+  assert.equal(await gray.count(), 0, name);
+  assert.deepEqual(
+    problems.filter((problem) => !problem.includes("ERR_ABORTED")),
+    [],
+    name,
+  );
+  // A mail that cannot be read keeps its row's words and says so; so does its HTML alone.
+  await page.goto(`${access.origin}/mail`);
+  await order.waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.route(calls, (route) => route.abort());
+  await order.click();
+  const lost = page.getByText("The text of this mail could not be loaded.");
+  await lost.waitFor();
+  await orderHeading.waitFor();
+  await shot("mail-not-loaded");
+  await page.unroute(calls);
+  await page.route("**/html", (route) =>
+    route.fulfill({ status: 503, json: { error: "unavailable" } }),
+  );
+  await page.getByRole("button", { name: "Try again" }).click();
+  await read.waitFor();
+  await lost.waitFor();
+  assert.equal(await page.locator("iframe").count(), 0, name);
+  await page.unroute("**/html");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.frameLocator("iframe").getByText("サンプル工業").first().waitFor();
+  await lost.waitFor({ state: "detached" });
+  await page.waitForLoadState("networkidle");
+  problems.length = 0;
   // "Not notified" (-outcome:notified) narrows the list to mail nobody was told about,
   // which the list reads itself, and its cross undoes it. The address of the list from
   // before it and the search became one screen leads there.
@@ -3566,6 +3675,9 @@ async function openBeforeItsParts() {
   await page.frameLocator("iframe").getByText("The order is on its way.").waitFor();
   const image = page.frameLocator("iframe").locator("img");
   assert.equal(await image.evaluate((element) => element.complete), false);
+  // A gray place until it is there, and then as the mail has it.
+  const ground = () => image.evaluate((element) => element.style.backgroundColor);
+  assert.notEqual(await ground(), "");
   const conversation = page.getByRole("region", { name: "Earlier messages" });
   assert.equal(await conversation.count(), 0);
   answerSlowImage();
@@ -3578,6 +3690,7 @@ async function openBeforeItsParts() {
       picture.getBoundingClientRect().bottom <= frame.getBoundingClientRect().height + 1
     );
   });
+  assert.equal(await ground(), "");
   assert.equal(await conversation.count(), 0);
   const release = async () => {
     // oxlint-disable-next-line no-await-in-loop -- Waits for the answer to be held.
