@@ -2721,7 +2721,111 @@ async function visit(size, colorScheme) {
   assert.equal(await links.getByRole("link").count(), 0, name);
   assert.equal(await links.getByRole("button").count(), 0, name);
   await shot("sign-in-expired");
+  // Reservations (docs/reservations.md): the flights the mail's own data states, above its
+  // body, for a sender Cloudflare authenticated. The body is the sender's and stays as it is.
+  const airport = ([iataCode, city]) => ({ "@type": "Airport", name: city, iataCode });
+  const leg = (
+    flightNumber,
+    origin = ["HND", "Tokyo Haneda"],
+    departureTime = "20270115T130500Z",
+    destination = ["SYD", "Sydney"],
+    arrivalTime = "20270115T224000Z",
+  ) => ({
+    "@context": "http://schema.org",
+    "@type": "FlightReservation",
+    reservationNumber: "K7Q2MX",
+    reservationStatus: "http://schema.org/Confirmed",
+    reservationFor: {
+      "@type": "Flight",
+      flightNumber,
+      airline: { "@type": "Airline", name: "Synthetic Air", iataCode: "SO" },
+      departureAirport: airport(origin),
+      departureTime,
+      arrivalAirport: airport(destination),
+      arrivalTime,
+    },
+  });
+  const flightKey = await insertMail(`synthetic-flight-${name}`, Date.now(), [
+    "Synthetic Air",
+    "owner@example.invalid",
+    "Your booking is confirmed",
+    "Your itinerary is below.",
+    undefined,
+    {
+      html: `<script type="application/ld+json">${JSON.stringify([
+        leg(
+          "21",
+          ["HND", "Tokyo Haneda"],
+          "20270115T130500Z",
+          ["SYD", "Sydney"],
+          "20270115T224000Z",
+        ),
+        leg("705", ["SYD", "Sydney"], "20270116T011500Z", ["HBA", "Hobart"], "20270116T030500Z"),
+        // A number fumi cannot read is shown as it is, however long.
+        {
+          ...leg("Charter flight operated by Synthetic Air for Synthetic Tours"),
+          reservationNumber: "ZZ9",
+          reservationStatus: "http://schema.org/ReservationCancelled",
+        },
+        {},
+      ])}</script><script type="application/ld+json">${JSON.stringify({
+        "@type": "EventReservation",
+        reservationNumber: "TK-55821",
+        reservationFor: {
+          "@type": "Event",
+          name: "Harbour Lights Orchestra: New Year concert",
+          startDate: "2027-03-05T19:00:00+1100",
+          endDate: "2027-03-05T21:30:00+1100",
+          location: { "@type": "Place", name: "Aoba City Hall", address: "1-2-3 Aoba" },
+        },
+      })}</script><p>Your itinerary is below.</p>`,
+    },
+  ]);
+  await archive.put(
+    flightKey,
+    [
+      "Received: from mta.example.invalid (192.0.2.7) by cloudflare-email.net (cloudflare) id synthetic",
+      "Received-SPF: pass",
+      "Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.invalid; dmarc=pass header.from=example.invalid",
+      "X-CF-SpamH-Score: 1",
+      "From: Synthetic Air <sender@example.invalid>",
+      "",
+      "Body",
+    ].join("\r\n"),
+  );
+  await page.goto(`${access.origin}/m/mail_synthetic-flight-${name}`);
+  const flights = page.getByRole("region", { name: "Flights in this mail, K7Q2MX" });
+  const words = await flights.innerText();
+  for (const word of ["SO 21", "22:05", "Fri 15 Jan", "09:40", "SO 705", "14:05", "K7Q2MX"])
+    assert.ok(words.includes(word), `${name} flight ${word}: ${words}`);
+  assert.equal(await flights.getByRole("link").count(), 0, name);
+  const copyReference = flights.getByRole("button", { name: "Copy booking reference K7Q2MX" });
+  assert.ok((await copyReference.boundingBox()).height >= 44, name);
+  await copyReference.click();
+  await flights.getByText("Copied").waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "K7Q2MX", name);
+  await page
+    .getByRole("region", { name: "Event in this mail" })
+    .getByText("Fri 5 Mar, 19:00 to 21:30")
+    .waitFor();
+  await page
+    .getByRole("region", { name: "Flights in this mail, ZZ9" })
+    .getByText("Cancelled")
+    .waitFor();
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+    0,
+    `${name} reservations scroll sideways`,
+  );
+  await shot("reservations");
   assert.deepEqual(problems, [], name);
+  await catalog.batch(
+    ["mail_previews", "mail_extractions", "archive_sources"].map((table) =>
+      catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(flightKey),
+    ),
+  );
   await catalog.batch(
     ["mail_sign_in_links", "mail_previews", "mail_extractions", "archive_sources"].map((table) =>
       catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(signInKey),

@@ -16,7 +16,14 @@ import { decodeHTML, decodeHTMLAttribute } from "entities/decode";
 // Elements whose content is not markup and not shown. Their text is skipped up to the
 // matching end tag. `noscript` is not among them: mail clients run no scripts, so its
 // content is shown and parsed as markup.
-const rawTextElements = new Set(["script", "style", "iframe", "noembed", "noframes", "title"]);
+export const rawTextElements = new Set([
+  "script",
+  "style",
+  "iframe",
+  "noembed",
+  "noframes",
+  "title",
+]);
 // Elements whose content is not markup but is shown as text: `xmp` literally,
 // `textarea` with character references decoded, `plaintext` up to the end of input.
 const shownRawTextElements = new Set(["xmp", "textarea", "plaintext"]);
@@ -158,7 +165,7 @@ function isSpace(character: string | undefined): boolean {
   );
 }
 
-interface Tag {
+export interface Tag {
   name: string;
   end: boolean;
   selfClosing: boolean;
@@ -168,7 +175,7 @@ interface Tag {
 }
 
 /** Read the tag that starts at `open` (`html[open] === "<"`), or null for text. */
-function readTag(html: string, open: number): Tag | null {
+export function readTag(html: string, open: number): Tag | null {
   const length = html.length;
   const end = html[open + 1] === "/";
   const nameStart = open + (end ? 2 : 1);
@@ -217,6 +224,23 @@ function readTag(html: string, open: number): Tag | null {
   return { name, end, selfClosing, attributes, next: cursor < length ? cursor + 1 : -1 };
 }
 
+/** ASCII letters in lower case only, which keeps every index equal to `html`. */
+export const lowerAscii = (html: string) => html.replace(/[A-Z]+/gu, (run) => run.toLowerCase());
+
+/**
+ * The start of the end tag `</name` followed by whitespace, `/` or `>`, or -1; `lower` is
+ * `lowerAscii(html)`.
+ */
+export function endTagIndex(html: string, lower: string, name: string, from: number): number {
+  let close = lower.indexOf(`</${name}`, from);
+  while (close !== -1) {
+    const after = html[close + name.length + 2];
+    if (after === undefined || isSpace(after) || after === "/" || after === ">") return close;
+    close = lower.indexOf(`</${name}`, close + 2);
+  }
+  return -1;
+}
+
 /**
  * The visible text of `html`: a line break at each block element and `<br>`, an
  * empty line around paragraphs and headings and for two `<br>` in a row, and never
@@ -226,8 +250,7 @@ function readTag(html: string, open: number): Tag | null {
  */
 export function htmlToText(html: string): string {
   const length = html.length;
-  // ASCII-only lowering keeps every index equal to `html`.
-  const lower = html.replace(/[A-Z]+/gu, (run) => run.toLowerCase());
+  const lower = lowerAscii(html);
   const out: string[] = [];
   let inHead = false;
   let hidden: string | null = null;
@@ -242,16 +265,6 @@ export function htmlToText(html: string): string {
     if (hidden) return;
     const decoded = withoutMarkers(decode ? decodeHTML(raw) : raw);
     out.push(pre > 0 ? decoded.replace(/\r\n?/gu, "\n") : decoded.replace(/\s+/gu, " "));
-  };
-  /** The start of the end tag `</name` followed by whitespace, `/` or `>`, or -1. */
-  const endTag = (name: string, from: number) => {
-    let close = lower.indexOf(`</${name}`, from);
-    while (close !== -1) {
-      const after = html[close + name.length + 2];
-      if (after === undefined || isSpace(after) || after === "/" || after === ">") return close;
-      close = lower.indexOf(`</${name}`, close + 2);
-    }
-    return -1;
   };
   let position = 0;
   while (position < length) {
@@ -294,7 +307,7 @@ export function htmlToText(html: string): string {
     const foreign = hidden === "svg" || hidden === "math";
     if (!tag.end && !foreign && (rawTextElements.has(name) || shownRawTextElements.has(name))) {
       if (inHead && !headElements.has(name)) inHead = false;
-      const close = name === "plaintext" ? -1 : endTag(name, position);
+      const close = name === "plaintext" ? -1 : endTagIndex(html, lower, name, position);
       if (shownRawTextElements.has(name)) {
         // `xmp` and `plaintext` are blocks; `textarea` is inline.
         const edge = name === "textarea" ? " " : LINE;

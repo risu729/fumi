@@ -9,6 +9,13 @@ import {
 import type { SignInLinkRow } from "./sign-in-link-view.ts";
 import { CONVERSION_LIMITS, ConversionBlocked, readVerified } from "./attachment-conversion-io.ts";
 import { htmlToText } from "./html-text.ts";
+import { senderAuthentication } from "./dkim.ts";
+import {
+  extractReservations,
+  mayStateReservations,
+  RESERVATION_LIMITS,
+  type Reservation,
+} from "./reservation.ts";
 import { imageType } from "./mail-image.ts";
 import { type MailAuth, readMailAuth } from "./mail-auth.ts";
 import { bimiForMcp, bimiLogoPath, bimiLogoSql, readMailBimi } from "./bimi-view.ts";
@@ -1794,6 +1801,36 @@ export async function readMailSender(
     bimi,
     smime,
   };
+}
+
+/**
+ * The reservations a live mail's HTML states about itself (docs/reservations.md), for the
+ * mail page. Only when Cloudflare's verdict at receipt authenticated the From domain: the
+ * block shows a flight or an event as fumi's own words would, so mail whose sender is not
+ * known shows none, and imported mail has no verdict. The caller leaves out spam. A time
+ * the mail states in UTC for a place fumi does not know is given in `timeZone`.
+ */
+export async function readMailReservations(
+  env: MailReadEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  timeZone: string,
+): Promise<Reservation[]> {
+  requireRead(principal);
+  const row = await mailRow(env, id);
+  if (row.source_kind !== "email_routing" || !extractionCurrent(row) || !row.body_html_key)
+    return [];
+  const html = await objectPrefix(
+    env.MAIL_ARCHIVE,
+    row.body_html_key,
+    RESERVATION_LIMITS.htmlBytes,
+  );
+  if (!html || !mayStateReservations(html.text)) return [];
+  // The original is read only for the few mails that can state one, and the data of a
+  // sender not authenticated is not parsed.
+  const original = await env.MAIL_ARCHIVE.get(row.raw_key);
+  const sender = original && (await senderAuthentication(original.body));
+  return sender?.domain ? extractReservations(html.text, timeZone) : [];
 }
 
 /**

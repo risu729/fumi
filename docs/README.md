@@ -121,6 +121,7 @@ Web client:
 - [Verification codes](verification-codes.md)
 - [BIMI logos](bimi.md)
 - [S/MIME signatures](smime.md)
+- [Reservations](reservations.md)
 
 Routing:
 

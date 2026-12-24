@@ -1,0 +1,537 @@
+/**
+ * Reservations that a mail's HTML states about itself in schema.org vocabulary
+ * (docs/reservations.md): flights and events, as JSON-LD in a script element or as
+ * Microdata in the markup's attributes.
+ *
+ * This module is pure: it parses the HTML and returns text and times. Every value is the
+ * sender's. It returns no URL and no action, and the caller decides whether the sender is
+ * trusted enough to show any of it.
+ */
+import { decodeHTML, decodeHTMLAttribute } from "entities/decode";
+import { airportTimeZone } from "./airport-time-zones.ts";
+import { endTagIndex, lowerAscii, rawTextElements, readTag } from "./html-text.ts";
+
+export const RESERVATION_LIMITS = {
+  /** Bytes of the HTML part read for reservations. */
+  htmlBytes: 1024 * 1024,
+  /** Bookings kept for one mail, and flights kept in one booking. */
+  bookings: 8,
+  flights: 24,
+  /** References kept of one booking: a ticket shop may give each ticket its own. */
+  references: 20,
+  /** Characters kept of one value. */
+  value: 200,
+  /** Nodes of the mail's data read, and how deep they may nest. A mail with more nodes
+   * shows no reservation, rather than one cut in the middle. */
+  nodes: 10_000,
+  depth: 16,
+} as const;
+
+/**
+ * A wall-clock time: `2027-01-15T22:05`, or `2027-01-15` when only a date is stated.
+ * `zone` is null when it is the local time of the place, else the offset it is written in
+ * (`GMT+9`).
+ */
+export interface ReservationTime {
+  local: string;
+  zone: string | null;
+}
+export interface ReservationAirport {
+  /** The IATA code, such as `HND`. */
+  code: string | null;
+  name: string | null;
+}
+export interface ReservationFlight {
+  /** The flight number with its airline's code when the mail states it: `QF 1`. */
+  number: string;
+  airline: string | null;
+  from: ReservationAirport;
+  to: ReservationAirport;
+  departs: ReservationTime | null;
+  arrives: ReservationTime | null;
+}
+/** Null when the mail states none, or one fumi does not know. */
+export type ReservationStatus = "confirmed" | "pending" | "cancelled" | "postponed" | null;
+export type Reservation = {
+  references: string[];
+  status: ReservationStatus;
+  /** The mail states more than fumi keeps (`RESERVATION_LIMITS`). */
+  more: boolean;
+} & (
+  | { kind: "flight"; flights: ReservationFlight[] }
+  | {
+      kind: "event";
+      name: string;
+      starts: ReservationTime | null;
+      ends: ReservationTime | null;
+      venue: string | null;
+      address: string | null;
+    }
+);
+
+/** An item of either syntax: its types and, by property name, its values in order. */
+interface Item {
+  types: string[];
+  properties: Map<string, Value[]>;
+}
+type Value = string | Item;
+
+/** The last part of a schema.org name: `http://schema.org/Flight` is `Flight`. */
+const term = (name: string) => name.trim().replace(/^.*[/#:]/s, "");
+
+/** A value as one line of text without control and format characters, or null when empty. */
+function clean(value: string): string | null {
+  const line = value
+    .slice(0, RESERVATION_LIMITS.value * 8)
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .replace(/[\p{Cf}\p{Cs}]/gu, "")
+    .replace(/ {2,}/g, " ")
+    .trim();
+  return line === "" ? null : [...line].slice(0, RESERVATION_LIMITS.value).join("");
+}
+
+// JSON-LD.
+
+/** The items of a parsed JSON-LD value; `budget` bounds the nodes visited. */
+function jsonValues(value: unknown, budget: { left: number }, depth = 0): Value[] {
+  if (budget.left-- <= 0 || depth > RESERVATION_LIMITS.depth) return [];
+  // Some senders write HTML character references inside their JSON.
+  if (typeof value === "string") return [decodeHTML(value)];
+  if (typeof value === "number") return [String(value)];
+  if (Array.isArray(value)) return value.flatMap((entry) => jsonValues(entry, budget, depth + 1));
+  if (typeof value !== "object" || value === null) return [];
+  const entries = value as Record<string, unknown>;
+  const text = entries["@value"];
+  if (typeof text === "string" || typeof text === "number") return [decodeHTML(String(text))];
+  const types = [entries["@type"]].flat().filter((type) => typeof type === "string");
+  const properties = new Map<string, Value[]>();
+  for (const [name, entry] of Object.entries(entries)) {
+    if (name.startsWith("@") && name !== "@graph") continue;
+    const values = jsonValues(entry, budget, depth + 1);
+    if (values.length > 0) properties.set(name === "@graph" ? name : term(name), values);
+  }
+  return [{ types: types.map(term), properties }];
+}
+
+function jsonItems(source: string, budget: { left: number }): Value[] {
+  try {
+    return jsonValues(JSON.parse(source), budget);
+  } catch {
+    // Not JSON: the mail reads without it.
+    return [];
+  }
+}
+
+// Microdata.
+
+const voidElements = new Set(
+  "area base br col embed hr img input link meta param source track wbr".split(" "),
+);
+/** The attribute that holds an element's Microdata value; other elements hold text. */
+const valueAttributes: Record<string, string> = {
+  meta: "content",
+  a: "href",
+  area: "href",
+  link: "href",
+  img: "src",
+  audio: "src",
+  embed: "src",
+  iframe: "src",
+  source: "src",
+  track: "src",
+  video: "src",
+  object: "data",
+  data: "value",
+  meter: "value",
+  time: "datetime",
+};
+
+/** What a start tag ends when its own end tag was left out, up to the element that holds it. */
+const impliedEnds: Record<string, { closes: string[]; within: string[] }> = {
+  td: { closes: ["td", "th"], within: ["tr", "table"] },
+  th: { closes: ["td", "th"], within: ["tr", "table"] },
+  tr: { closes: ["tr"], within: ["table"] },
+  li: { closes: ["li"], within: ["ul", "ol", "menu"] },
+};
+/** How far up an element left open is looked for. */
+const IMPLIED_END_LEVELS = 64;
+
+/** An element still open: what closing it ends. */
+interface Open {
+  name: string;
+  /** The item this element starts. */
+  item: Item | null;
+  /** A property whose value is this element's text. */
+  text: { item: Item; names: string[]; value: string } | null;
+}
+
+function add(item: Item, names: string[], value: Value) {
+  for (const name of names) {
+    const values = item.properties.get(name);
+    if (values) values.push(value);
+    else item.properties.set(name, [value]);
+  }
+}
+
+/**
+ * Every item of the HTML: the top-level Microdata items and what its JSON-LD holds. A small
+ * reader of tags beside `htmlToText`: an end tag closes the elements left open inside its
+ * own, and one that matches nothing is skipped, which is enough for the markup mail holds.
+ */
+function readItems(html: string, budget: { left: number }): Value[] {
+  const lower = lowerAscii(html);
+  const found: Value[] = [];
+  const stack: Open[] = [];
+  // Open elements by name, so an end tag without its start costs nothing.
+  const open = new Map<string, number>();
+  const items: Item[] = [];
+  const texts: NonNullable<Open["text"]>[] = [];
+  const text = (raw: string) => {
+    if (texts.length === 0 || raw === "") return;
+    const decoded = decodeHTML(raw);
+    for (const entry of texts)
+      if (entry.value.length < RESERVATION_LIMITS.value * 8) entry.value += decoded;
+  };
+  const close = () => {
+    const element = stack.pop()!;
+    open.set(element.name, open.get(element.name)! - 1);
+    if (element.item) items.pop();
+    if (element.text) {
+      texts.pop();
+      add(element.text.item, element.text.names, element.text.value);
+    }
+  };
+  const closeImplied = (name: string) => {
+    const implied = impliedEnds[name];
+    if (!implied?.closes.some((closed) => (open.get(closed) ?? 0) > 0)) return;
+    const last = Math.max(0, stack.length - IMPLIED_END_LEVELS);
+    for (let index = stack.length - 1; index >= last; index -= 1) {
+      const above = stack[index]!.name;
+      if (implied.closes.includes(above)) {
+        while (stack.length > index) close();
+        return;
+      }
+      if (implied.within.includes(above)) return;
+    }
+  };
+  let position = 0;
+  while (position < html.length) {
+    const start = html.indexOf("<", position);
+    if (start === -1) {
+      text(html.slice(position));
+      break;
+    }
+    text(html.slice(position, start));
+    if (html.startsWith("<!--", start)) {
+      const end = html.indexOf("-->", start + 2);
+      if (end === -1) break;
+      position = end + 3;
+      continue;
+    }
+    const tag = readTag(html, start);
+    if (!tag) {
+      position = start + 1;
+      continue;
+    }
+    if (tag.next === -1) break;
+    position = tag.next;
+    const { name } = tag;
+    if (tag.end) {
+      if ((open.get(name) ?? 0) > 0) {
+        while (stack.at(-1)!.name !== name) close();
+        close();
+      }
+      // A word does not run into the next cell or line.
+      if (name !== "a" && name !== "b" && name !== "span") text(" ");
+      continue;
+    }
+    if (rawTextElements.has(name)) {
+      const end = endTagIndex(html, lower, name, position);
+      const type = decodeHTMLAttribute(tag.attributes.get("type") ?? "");
+      if (name === "script" && /^\s*application\/ld\+json\s*(?:;|$)/i.test(type))
+        found.push(...jsonItems(html.slice(position, end === -1 ? html.length : end), budget));
+      if (end === -1) break;
+      position = end;
+      continue;
+    }
+    closeImplied(name);
+    const parent = items.at(-1);
+    const names = parent
+      ? decodeHTMLAttribute(tag.attributes.get("itemprop") ?? "")
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 4)
+          .map(term)
+      : [];
+    const scoped =
+      tag.attributes.has("itemscope") && items.length < RESERVATION_LIMITS.depth
+        ? budget.left-- > 0
+        : false;
+    const element: Open = { name, item: null, text: null };
+    if (scoped) {
+      const item: Item = {
+        types: decodeHTMLAttribute(tag.attributes.get("itemtype") ?? "")
+          .split(/\s+/)
+          .filter(Boolean)
+          .map(term),
+        properties: new Map(),
+      };
+      element.item = item;
+      // Under one name only: an item shared by several would be walked once for each, at
+      // every level. An item without a name is one of its own, as in the specification.
+      if (parent && names.length > 0) add(parent, names.slice(0, 1), item);
+      else found.push(item);
+    } else if (parent && names.length > 0 && budget.left-- > 0) {
+      const attribute = valueAttributes[name];
+      // `content` belongs to `meta` only, but senders write it on other elements too.
+      const value =
+        tag.attributes.get("content") ??
+        (attribute === undefined ? undefined : tag.attributes.get(attribute));
+      if (value !== undefined) add(parent, names, decodeHTMLAttribute(value));
+      else if (!voidElements.has(name) && texts.length < RESERVATION_LIMITS.depth)
+        element.text = { item: parent, names, value: "" };
+    }
+    if (voidElements.has(name)) {
+      if (name === "br") text(" ");
+      continue;
+    }
+    stack.push(element);
+    open.set(name, (open.get(name) ?? 0) + 1);
+    if (element.item) items.push(element.item);
+    if (element.text) texts.push(element.text);
+  }
+  while (stack.length > 0) close();
+  return found;
+}
+
+// What an item says.
+
+const isItem = (value: Value | undefined): value is Item => typeof value === "object";
+const itemOf = (item: Item | undefined, name: string) => item?.properties.get(name)?.find(isItem);
+/** The first text of a property; of an item in its place, that item's name. */
+function textOf(item: Item | undefined, name: string): string | null {
+  for (const value of item?.properties.get(name) ?? []) {
+    const text = isItem(value) ? textOf(value, "name") : clean(value);
+    if (text !== null) return text;
+  }
+  return null;
+}
+
+/** Every item of a type `wanted` accepts, wherever it is; one is not looked into further. */
+function findItems(values: Value[], wanted: (type: string) => boolean): Item[] {
+  return values.filter(isItem).flatMap((item) => {
+    if (item.types.some(wanted)) return [item];
+    return findItems([...item.properties.values()].flat(), wanted);
+  });
+}
+
+const DATE_TIME =
+  /^(\d{4})-?(\d{2})-?(\d{2})(?:[T ]\s*(\d{2}):?(\d{2})(?::?\d{2}(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+
+/** `GMT+9` for a wall clock that is that far from UTC. */
+function offsetName(local: string, instant: number): string {
+  const minutes = Math.round((Date.parse(`${local}Z`) - instant) / 60_000);
+  if (minutes === 0) return "GMT";
+  const [hours, rest] = [Math.floor(Math.abs(minutes) / 60), Math.abs(minutes) % 60];
+  return `GMT${minutes < 0 ? "-" : "+"}${hours}${rest === 0 ? "" : `:${String(rest).padStart(2, "0")}`}`;
+}
+
+/** The wall clock of `instant` in a zone, as `2027-01-15T22:05`. */
+function wallClock(instant: number, timeZone: string): string {
+  const parts = new Map(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      calendar: "gregory",
+      numberingSystem: "latn",
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+      .formatToParts(instant)
+      .map((part) => [part.type, part.value]),
+  );
+  return `${parts.get("year")}-${parts.get("month")}-${parts.get("day")}T${parts.get("hour")}:${parts.get("minute")}`;
+}
+
+/**
+ * An ISO 8601 time as senders write it, in its extended (`2027-03-05T19:00:00+11:00`) or
+ * basic (`20270115T130500Z`) form. A time with an offset is a moment: it is given in the
+ * place's own zone when that is known. Without that zone, an offset other than zero is
+ * taken as the place's, and a moment in UTC is given in the reader's zone, with its offset. A time
+ * without an offset is the place's own clock.
+ */
+export function reservationTime(
+  value: string | null,
+  placeZone: string | null,
+  readerZone: string,
+): ReservationTime | null {
+  const match = value === null ? null : DATE_TIME.exec(value);
+  if (!match) return null;
+  const [, year, month, day, hour, minute, offset] = match;
+  const date = `${year}-${month}-${day}`;
+  const written = hour === undefined ? date : `${date}T${hour}:${minute}`;
+  const asUtc = Date.parse(hour === undefined ? `${date}T00:00Z` : `${written}Z`);
+  // `Date.parse` moves 30 February to March; such a date is none.
+  if (!Number.isFinite(asUtc) || new Date(asUtc).toISOString().slice(0, 10) !== date) return null;
+  if (hour === undefined || offset === undefined) return { local: written, zone: null };
+  const digits = offset.toUpperCase() === "Z" ? "0000" : offset.slice(1).replace(":", "");
+  const minutes = Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2) || "0");
+  if (minutes > 14 * 60) return null;
+  const instant = asUtc - (offset.startsWith("-") ? -minutes : minutes) * 60_000;
+  if (placeZone !== null) return { local: wallClock(instant, placeZone), zone: null };
+  if (minutes !== 0) return { local: written, zone: null };
+  const local = wallClock(instant, readerZone);
+  return { local, zone: offsetName(local, instant) };
+}
+
+function statusOf(reservation: Item, about: Item | undefined): ReservationStatus {
+  const status = term(textOf(reservation, "reservationStatus") ?? "").toLowerCase();
+  const event = term(textOf(about, "eventStatus") ?? "").toLowerCase();
+  if (/cancel/.test(status) || /cancel/.test(event)) return "cancelled";
+  if (/postponed$/.test(event)) return "postponed";
+  if (/^(?:reservation)?confirmed$/.test(status)) return "confirmed";
+  return /(?:hold|pending)$/.test(status) ? "pending" : null;
+}
+
+function airport(flight: Item, name: string): ReservationAirport {
+  const place = itemOf(flight, name);
+  const text = textOf(flight, name);
+  const stated = textOf(place, "iataCode")?.toUpperCase() ?? "";
+  const bare = place === undefined && text !== null && /^[A-Z]{3}$/.test(text) ? text : null;
+  const code = /^[A-Z]{3}$/.test(stated) ? stated : bare;
+  return { code, name: text === code ? null : text };
+}
+
+function flightOf(flight: Item, readerZone: string): ReservationFlight | null {
+  const airline = itemOf(flight, "airline") ?? itemOf(flight, "provider");
+  const iata = textOf(airline, "iataCode")?.toUpperCase() ?? "";
+  const code = /^[A-Z0-9]{2}$/.test(iata) ? iata : null;
+  const stated = textOf(flight, "flightNumber");
+  if (stated === null) return null;
+  // `1`, `QF1` and `QF 001` are the same flight of QF.
+  const parts = /^([A-Z][A-Z0-9]|\d[A-Z])?0*(\d{1,4}[A-Z]?)$/.exec(
+    stated.toUpperCase().replaceAll(" ", ""),
+  );
+  const prefix = parts?.[1] ?? code;
+  const from = airport(flight, "departureAirport");
+  const to = airport(flight, "arrivalAirport");
+  const departs = reservationTime(
+    textOf(flight, "departureTime"),
+    airportTimeZone(from.code),
+    readerZone,
+  );
+  // A flight without its time and without its route says nothing the mail does not.
+  if (departs === null && (from.code ?? from.name ?? to.code ?? to.name) === null) return null;
+  return {
+    number: parts ? [prefix, parts[2]].filter(Boolean).join(" ") : stated,
+    airline: textOf(airline, "name") ?? (airline ? null : textOf(flight, "airline")),
+    from,
+    to,
+    departs,
+    arrives: reservationTime(textOf(flight, "arrivalTime"), airportTimeZone(to.code), readerZone),
+  };
+}
+
+function addressOf(place: Item | undefined): string | null {
+  const address = itemOf(place, "address");
+  if (!address) return textOf(place, "address");
+  const parts = ["streetAddress", "addressLocality", "addressRegion", "postalCode"]
+    .map((name) => textOf(address, name))
+    .filter((part) => part !== null);
+  return parts.length > 0 ? clean([...new Set(parts)].join(", ")) : textOf(address, "name");
+}
+
+/** Two airports that cannot be one: by code, or by name when a code is missing. */
+const differ = (one: ReservationAirport, other: ReservationAirport) =>
+  one.code !== null && other.code !== null
+    ? one.code !== other.code
+    : one.name !== null && other.name !== null && one.name !== other.name;
+/** The same flight stated again; a flight number may name several legs of one day. */
+const sameFlight = (one: ReservationFlight, other: ReservationFlight) =>
+  one.number === other.number &&
+  one.departs?.local === other.departs?.local &&
+  !differ(one.from, other.from) &&
+  !differ(one.to, other.to);
+
+/** Whether the HTML can state a reservation at all: most mail does not. */
+export const mayStateReservations = (html: string) => /(?:Flight|Event)Reservation/.test(html);
+
+/**
+ * The reservations the HTML states, in its order: the flights of one booking reference
+ * together, and each event with the references of its tickets. A mail may repeat a flight
+ * for every passenger and state its data in both syntaxes; each is kept once. `readerZone`
+ * is the zone a time is given in when the mail states a moment in UTC and fumi does not
+ * know the place's zone.
+ */
+export function extractReservations(html: string, readerZone: string): Reservation[] {
+  if (!mayStateReservations(html)) return [];
+  const budget = { left: RESERVATION_LIMITS.nodes };
+  const items = findItems(readItems(html, budget), (type) =>
+    /^(?:Flight|Event)Reservation$/.test(type),
+  );
+  if (budget.left <= 0) return [];
+  const bookings: Reservation[] = [];
+  let left = false;
+  /** The block `matches` accepts whose status does not contradict this one, or a new one. */
+  const booking = (made: Reservation, matches: (known: Reservation) => boolean) => {
+    const known = bookings.find(
+      (other) =>
+        (other.status === made.status || other.status === null || made.status === null) &&
+        matches(other),
+    );
+    if (known) {
+      known.status ??= made.status;
+      return known;
+    }
+    if (bookings.length < RESERVATION_LIMITS.bookings) bookings.push(made);
+    else left = true;
+    return made;
+  };
+  for (const item of items) {
+    const reference = textOf(item, "reservationNumber") ?? textOf(item, "reservationId");
+    const references = reference === null ? [] : [reference];
+    for (const about of item.properties.get("reservationFor")?.filter(isItem) ?? []) {
+      const status = statusOf(item, about);
+      if (item.types.includes("FlightReservation")) {
+        const flight = flightOf(about, readerZone);
+        if (!flight) continue;
+        const block = booking(
+          { kind: "flight", references, status, more: false, flights: [] },
+          (known) => known.kind === "flight" && known.references[0] === references[0],
+        );
+        if (block.kind !== "flight") continue;
+        if (block.flights.some((known) => sameFlight(known, flight))) continue;
+        if (block.flights.length < RESERVATION_LIMITS.flights) block.flights.push(flight);
+        else block.more = true;
+        continue;
+      }
+      const name = textOf(about, "name");
+      if (name === null) continue;
+      const starts = reservationTime(textOf(about, "startDate"), null, readerZone);
+      const block = booking(
+        {
+          kind: "event",
+          references: [],
+          status,
+          more: false,
+          name,
+          starts,
+          ends: reservationTime(textOf(about, "endDate"), null, readerZone),
+          venue: textOf(about, "location"),
+          address: addressOf(itemOf(about, "location")),
+        },
+        (known) =>
+          known.kind === "event" && known.name === name && known.starts?.local === starts?.local,
+      );
+      if (reference === null || block.references.includes(reference)) continue;
+      if (block.references.length < RESERVATION_LIMITS.references) block.references.push(reference);
+      else block.more = true;
+    }
+  }
+  const last = bookings.at(-1);
+  if (left && last) last.more = true;
+  return bookings;
+}
