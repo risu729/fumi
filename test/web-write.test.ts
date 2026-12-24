@@ -473,7 +473,7 @@ describe("sending at a set time", () => {
     expect(await page(answer.operation, { ...owner, id: "user:other" })).toEqual({
       status: "not_found",
     });
-    expect(await write().revise(`sent_${answer.operation}`)).toEqual({
+    expect(await write().revise(`sent_${answer.operation}`, true)).toEqual({
       status: "draft",
       id: draft.id,
     });
@@ -515,7 +515,7 @@ describe("sending at a set time", () => {
       mail: { notSent: { state: "held", why: "Its time passed before fumi could send it." } },
     });
     const id = `sent_${held.operation_id}`;
-    const answer = await write().revise(id);
+    const answer = await write().revise(id, true);
     if (answer.status !== "draft") throw new Error(answer.status);
     const { written } = await ready({ kind: "draft", id: answer.id });
     expect(written).toMatchObject({ to: mail.to, cc: mail.cc, text: "Its text" });
@@ -533,11 +533,74 @@ describe("sending at a set time", () => {
     expect(await env.MAIL_ARCHIVE.head(key)).not.toBeNull();
     await dispatchScheduledSends(environment, () => Date.now() + 31 * 24 * HOUR);
     expect(await env.MAIL_ARCHIVE.head(key)).toBeNull();
-    expect((await waitingRows())[0]).toMatchObject({ to: null, subject: null, preview: "" });
-    expect(await write().revise(`sent_${answer.operation}`)).toEqual({
-      status: "draft",
-      id: draft.id,
+    // Nothing is left to do with it but its draft, which stays in Drafts.
+    expect(await waitingRows()).toEqual([]);
+    expect(await page(answer.operation)).toEqual({ status: "content_unavailable" });
+    expect((await ready({ kind: "draft", id: draft.id })).written.text).toBe("Text");
+  });
+});
+
+describe("a send that is not what its page showed any more", () => {
+  const scheduled = async (key: string) => {
+    const draft = await saved({ to: ["jane@two.example"], text: "Text" });
+    const answer = await write().send(key, draft, inAnHour());
+    if (answer.status !== "scheduled") throw new Error(answer.status);
+    return { draft, operation: answer.operation, id: `sent_${answer.operation}` };
+  };
+
+  it("has gone since, or was taken back elsewhere", async () => {
+    const gone = await scheduled("gone");
+    await dispatchScheduledSends(environment, () => Date.now() + HOUR + 60_000);
+    expect(send).toHaveBeenCalledOnce();
+    // Also when it did not arrive: the owner asked to take it back, not to send it again.
+    await reached(gone.operation, "jane@two.example", "bounced");
+    expect(await write().revise(gone.id, true)).toEqual({ status: "gone" });
+    const cancelled = await scheduled("cancelled");
+    expect(await write().takeBack(cancelled.operation)).toBe("taken");
+    expect(await write().revise(cancelled.id, true)).toEqual({ status: "gone" });
+  });
+
+  it("is over once its draft was sent", async () => {
+    const held = await scheduled("held");
+    await dispatchScheduledSends(environment, () => Date.now() + 2 * HOUR);
+    expect(await waitingRows()).toHaveLength(1);
+    const again = await write().send("by-hand", held.draft);
+    if (again.status !== "waiting") throw new Error(JSON.stringify(again));
+    // From the moment it waits, not only once it has gone.
+    expect(await waitingRows()).toHaveLength(1);
+    expect((await waitingRows())[0]).toMatchObject({ id: `sent_${again.operation}`, held: null });
+    await dispatchUndoable(environment, again.operation, async () => {});
+    expect(send).toHaveBeenCalledOnce();
+    expect(await waitingRows()).toEqual([]);
+    const newer = `sent_${again.operation}`;
+    expect(await page(held.operation)).toMatchObject({
+      mail: { notSent: { state: "held" }, newer },
     });
+    expect(await write().revise(held.id, true)).toEqual({ status: "newer", id: newer });
+  });
+
+  it("does not hide the mail that waits behind what was held", async () => {
+    const held = await scheduled("held");
+    await dispatchScheduledSends(environment, () => Date.now() + 2 * HOUR);
+    const columns =
+      "principal_id,idempotency_key,request_hash,input_key,input_hash,send_at,next_attempt_at,undo,state,failure_code,created_at,updated_at";
+    await env.MAIL_CATALOG.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<60)
+      INSERT INTO outbound_schedules(operation_id,${columns})
+      SELECT operation_id||'-'||i,${columns.replace("idempotency_key", "idempotency_key||'-'||i")}
+      FROM outbound_schedules,n WHERE operation_id=?`,
+    )
+      .bind(held.operation)
+      .run();
+    const later = await scheduled("later");
+    const answer = await write().waiting();
+    if (!("rows" in answer)) throw new Error(answer.status);
+    expect(answer.more).toBe(true);
+    expect(answer.rows).toHaveLength(51);
+    expect(answer.rows.at(-1)).toMatchObject({ id: later.id, held: null });
+    // What was held can be taken off the list.
+    expect(await write().takeBack(held.operation)).toBe("taken");
+    expect(await page(held.operation)).toEqual({ status: "not_found" });
   });
 });
 
@@ -563,15 +626,12 @@ describe("a sent mail", () => {
     await received("one");
     await env.MAIL_ARCHIVE.put("synthetic/one/logo", "Logo");
     const { operation_id: operation } = await answerTo("one");
-    expect(await write().revise(`sent_${operation}`)).toEqual({
-      status: "refused",
-      code: "nothing_to_send_again",
-    });
+    expect(await write().revise(`sent_${operation}`, false)).toEqual({ status: "gone" });
     await reached(operation, "bob@two.example", "bounced");
-    const answer = await write().revise(`sent_${operation}`);
+    const answer = await write().revise(`sent_${operation}`, false);
     if (answer.status !== "draft") throw new Error(answer.status);
     // Asked for again, it is that draft and not a second one.
-    expect(await write().revise(`sent_${operation}`)).toEqual(answer);
+    expect(await write().revise(`sent_${operation}`, false)).toEqual(answer);
     const { written, failed } = await ready({ kind: "draft", id: answer.id });
     expect(failed).toEqual(["bob@two.example"]);
     expect(written).toMatchObject({
@@ -595,6 +655,23 @@ describe("a sent mail", () => {
       to: ["bob@two.example"],
       headers: { "In-Reply-To": "<one@two.example>" },
     });
+    // It was sent again: it is not offered for bob a second time, also without its draft.
+    const newer = `sent_${again.operation}`;
+    expect(await page(operation)).toMatchObject({ mail: { newer } });
+    await write().discard(answer.id);
+    expect(await write().revise(`sent_${operation}`, false)).toEqual({
+      status: "newer",
+      id: newer,
+    });
+    // One whose failure is heard of later gets a draft that has them.
+    await reached(operation, "jane@two.example", "bounced");
+    const later = await write().revise(`sent_${operation}`, false);
+    if (later.status !== "draft") throw new Error(later.status);
+    expect(later.id).not.toBe(answer.id);
+    expect((await ready({ kind: "draft", id: later.id })).written.to).toEqual([
+      "jane@two.example",
+      "bob@two.example",
+    ]);
   });
 
   it("is sent again when the mail it answered is gone, and not without its files", async () => {
@@ -604,12 +681,12 @@ describe("a sent mail", () => {
     await reached(operation, "jane@two.example", "failed");
     await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
     await env.MAIL_ARCHIVE.delete("synthetic/one/logo");
-    expect(await write().revise(`sent_${operation}`)).toEqual({
+    expect(await write().revise(`sent_${operation}`, false)).toEqual({
       status: "refused",
       code: "attachment_unavailable",
     });
     await env.MAIL_ARCHIVE.put("synthetic/one/logo", "Logo");
-    const answer = await write().revise(`sent_${operation}`);
+    const answer = await write().revise(`sent_${operation}`, false);
     if (answer.status !== "draft") throw new Error(answer.status);
     expect((await ready({ kind: "draft", id: answer.id })).written).toMatchObject({
       to: ["jane@two.example"],
@@ -634,6 +711,11 @@ describe("a sent mail", () => {
     expect((await ready({ kind: "replyAll", id })).written.cc).toEqual(["carol@two.example"]);
     const draft = await saved({ ...written, text: "One more thing." });
     expect((await ready({ kind: "reply", id })).draft).toEqual(draft);
+    // The answer to those in To is not Reply to all's.
+    expect(await ready({ kind: "replyAll", id })).toMatchObject({
+      draft: null,
+      written: { cc: ["carol@two.example"] },
+    });
     expect(await write().open({ kind: "forward", id })).toEqual({ status: "not_found" });
   });
 
@@ -646,9 +728,11 @@ describe("a sent mail", () => {
     );
     await dispatchUndoable(environment, answer.operation, async () => {});
     expect(await page(answer.operation)).toMatchObject({
-      mail: { notSent: { state: "refused", why: null }, followUp: false },
+      mail: { notSent: { state: "refused", why: null }, newer: null, followUp: false },
     });
-    expect(await write().revise(`sent_${answer.operation}`)).toEqual({
+    // It was refused whole, which is no fault of the address.
+    expect((await ready({ kind: "draft", id: draft.id })).failed).toEqual([]);
+    expect(await write().revise(`sent_${answer.operation}`, false)).toEqual({
       status: "draft",
       id: draft.id,
     });

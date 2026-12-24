@@ -617,6 +617,9 @@ export interface SentPage {
    * it, for `why`; `refused`: the provider did not take it.
    */
   notSent: { state: "scheduled" | "held" | "refused"; why: string | null } | null;
+  /** `sent_<operation id>` of the last send since of its draft, or of one that was made of it
+   * to send it again. */
+  newer: string | null;
   /** Whether it can be answered with a follow-up. */
   followUp: boolean;
   from: string;
@@ -834,7 +837,12 @@ export type DraftListResult =
   | { status: "not_allowed" | "unavailable" };
 
 /** `gone`: it is on its way or was sent. */
-export type ReviseResult = { status: "draft"; id: string } | { status: "gone" } | WriteRefusal;
+/** `newer`: that draft was sent already, as `id`. `gone`: it is not any more what it was. */
+export type ReviseResult =
+  | { status: "draft"; id: string }
+  | { status: "newer"; id: string }
+  | { status: "gone" }
+  | WriteRefusal;
 
 export interface WaitingRow {
   /** `sent_<operation id>`, the page it has. */
@@ -844,7 +852,7 @@ export interface WaitingRow {
   /** Why it did not go; null while it waits. */
   held: string | null;
   to: { address: string; others: number } | null;
-  /** Null when its message is no longer stored. */
+  /** Null when its message is not stored. */
   subject: string | null;
   preview: string;
 }
@@ -871,11 +879,12 @@ export interface WebWrite {
   takeBack(operation: string): Promise<"taken" | "gone" | "unavailable">;
   outcome(operation: string): Promise<SendOutcome | "unavailable">;
   /** Makes a draft again of a mail that waits, which then does not go, or of one that did not
-   * arrive: then for the recipients it did not reach. `id`: its `sent_<id>`. */
-  revise(id: string): Promise<ReviseResult>;
+   * arrive: then for the recipients it did not reach. `id`: its `sent_<id>`; `waits`: its page
+   * showed it as one that waits or was held. */
+  revise(id: string, waits: boolean): Promise<ReviseResult>;
   /** Drafts not sent, the last changed first. */
   drafts(): Promise<DraftListResult>;
-  /** Mail that was held, then mail that waits for its time, the next first. */
+  /** Mail that was held and not sent since, then mail that waits for its time, the next first. */
   waiting(): Promise<WaitingListResult>;
 }
 export type MailListKind = "all" | "mail" | "sms";

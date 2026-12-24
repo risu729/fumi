@@ -75,29 +75,36 @@ export function receivedTime(
   };
 }
 
+/** The date of the zone so many days from now, whatever hours a day has there. */
+function dayAt(now: number, timeZone: string, days: number) {
+  const today = parts(now, timeZone);
+  const date = new Date(
+    Date.UTC(Number(today.year), MONTHS.indexOf(today.month), Number(today.day) + days),
+  );
+  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
 /** When a mail goes: "Today 18:00", "Tomorrow 08:00", "28 Dec 08:00". */
 export function comingTime(iso: string, now: number, timeZone: string): string {
-  const name = (value: number) => {
-    const { day, month } = parts(value, timeZone);
-    return `${day} ${month}`;
-  };
-  const time = Date.parse(iso);
-  const day = name(time);
-  const word = day === name(now) ? "Today" : day === name(now + 86_400_000) ? "Tomorrow" : day;
-  return `${word} ${clockTime(time, timeZone)}`;
+  const { day, month, year, clock } = parts(Date.parse(iso), timeZone);
+  const date = `${day} ${month} ${year}`;
+  const word =
+    date === dayAt(now, timeZone, 0)
+      ? "Today"
+      : date === dayAt(now, timeZone, 1)
+        ? "Tomorrow"
+        : `${day} ${month}`;
+  return `${word} ${clock}`;
 }
 
 /** The day a mail arrived, as a list's heading: "Today", "Yesterday", "21 Dec", "3 Nov 2025". */
 export function dayOf(iso: string | null, now: number, timeZone: string): string | null {
   const time = iso === null ? Number.NaN : Date.parse(iso);
   if (Number.isNaN(time)) return null;
-  const name = (value: number) => {
-    const { year, month, day } = parts(value, timeZone);
-    return `${day} ${month} ${year}`;
-  };
-  const day = name(time);
-  if (day === name(now)) return "Today";
-  if (day === name(now - 86_400_000)) return "Yesterday";
+  const at = parts(time, timeZone);
+  const day = `${at.day} ${at.month} ${at.year}`;
+  if (day === dayAt(now, timeZone, 0)) return "Today";
+  if (day === dayAt(now, timeZone, -1)) return "Yesterday";
   const { year } = parts(now, timeZone);
   return day.endsWith(` ${year}`) ? day.slice(0, -year.length - 1) : day;
 }

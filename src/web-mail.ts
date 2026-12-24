@@ -26,7 +26,7 @@ import { htmlToText } from "./html-text.ts";
 import { readMailConversation, readSentConversation, sentSummaries } from "./mail-conversation.ts";
 import { previewText } from "./mail-preview.ts";
 import { type NormalizedMail, OutboundError, sentMessageId, sentRecord } from "./outbound.ts";
-import { waitingSends } from "./outbound-schedule.ts";
+import { newerSend, waitingSend } from "./outbound-schedule.ts";
 import { whyHeld } from "./send-push.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type { Reservation } from "./reservation.ts";
@@ -1006,9 +1006,9 @@ async function readSent(
   const operation = id.slice(5);
   const context = { ...env, EMAIL: undefined as never };
   // One that waits or was held is nobody's to see but who can take it back.
-  const [waits] = hasScope(principal, "mail:send")
-    ? await waitingSends(context, principal, { limit: 1, operation })
-    : [];
+  const waits = hasScope(principal, "mail:send")
+    ? await waitingSend(context, principal, operation)
+    : null;
   if (waits)
     return waits.mail === null
       ? { status: "content_unavailable" }
@@ -1020,6 +1020,7 @@ async function readSent(
               waits.state === "scheduled"
                 ? { state: "scheduled", why: null }
                 : { state: "held", why: whyHeld(waits.failure_code) },
+            newer: waits.newer && `sent_${waits.newer}`,
           },
           now: now(),
           timeZone,
@@ -1041,6 +1042,10 @@ async function readSent(
   // One that never started. A refused one is not in the list, but its push opens it here.
   if (state === "prepared") return { status: "not_found" };
   const page = sentPage(id, mail.operation.created_at, input);
+  const newer = hasScope(principal, "mail:send")
+    ? await newerSend(context, principal, operation)
+    : null;
+  page.newer = newer && `sent_${newer}`;
   if (state === "rejected")
     return {
       status: "ready",
@@ -1085,6 +1090,7 @@ function sentPage(id: string, at: number, input: NormalizedMail): SentPage {
     id,
     sentAt: new Date(at).toISOString(),
     notSent: null,
+    newer: null,
     followUp: false,
     from: input.from_address,
     to: input.to,

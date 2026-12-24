@@ -25,7 +25,7 @@ import { useCorrespondents } from "./people.ts";
 import { outboxChanged } from "./outbox-news.ts";
 import { refusalOf } from "./refusal.ts";
 import { SendLater } from "./send-later.tsx";
-import { followSend, saySchedule } from "./sending.ts";
+import { followSend, saySchedule, unsureWords } from "./sending.ts";
 import { ICON_BUTTON } from "./shell.tsx";
 import { useShortcuts } from "./shortcuts.ts";
 import { size } from "./size.ts";
@@ -242,7 +242,6 @@ function writtenOf(fields: Fields, opened: Written): Written {
 }
 
 const NOBODY: never[] = [];
-const UNSURE = "It is not known whether it was sent. Sent shows it.";
 const pause = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
@@ -365,7 +364,8 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       // Another mail was opened from the list, say. Nothing is saved behind its back later.
       // A file that is still on its way is not waited for: the draft may be opened again first.
       over.current = true;
-      if (unsure.current) say({ text: UNSURE, undo: null }, keeper.id());
+      if (unsure.current)
+        say({ text: unsureWords(attempt.current?.at ?? null), undo: null }, keeper.id());
       const without = uploads.current > 0;
       if (!without && !keeper.unsaved()) return;
       const last = async () => {
@@ -403,7 +403,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       () => ({ status: "unavailable" }) as const,
     );
     if (answer.status === "unavailable") {
-      if (left.current) say({ text: UNSURE, undo: null }, asked.draft.id);
+      if (left.current) say({ text: unsureWords(asked.at), undo: null }, asked.draft.id);
       unsure.current = !left.current;
       setPhase("unsure");
       return;
@@ -441,7 +441,10 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     if (answer.status !== "failed") {
       await keeper.stop();
       leave();
-      say({ text: answer.status === "sent" ? "Sent" : UNSURE, undo: null }, asked.draft.id);
+      say(
+        { text: answer.status === "sent" ? "Sent" : unsureWords(asked.at), undo: null },
+        asked.draft.id,
+      );
       return;
     }
     notSent("It was not sent. Try again.");
@@ -512,7 +515,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     if (phase === "sending" || busy.current || left.current) return;
     if (phase === "unsure") {
       leave();
-      say({ text: UNSURE, undo: null }, keeper.id());
+      say({ text: unsureWords(attempt.current?.at ?? null), undo: null }, keeper.id());
       return;
     }
     const began = keeping.status !== "none";
@@ -723,7 +726,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       >
         {phase === "unsure" ? (
           <Problem>
-            fumi could not be reached, so it is not known whether the mail was sent. Trying again
+            fumi could not be reached, so it is not known whether it took the mail. Trying again
             does not send it twice.
           </Problem>
         ) : conflict ? (

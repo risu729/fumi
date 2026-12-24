@@ -42,12 +42,12 @@ export function Sheet(props: {
   useEffect(() => {
     const element = dialog.current;
     if (!element || element.open) return;
-    if (button) {
-      const { left, top } = button.getBoundingClientRect();
-      element.style.setProperty("--over-x", `${left}px`);
-      element.style.setProperty("--over-y", `${window.innerHeight - top + 8}px`);
-    }
     element.showModal();
+    if (!button) return;
+    const { left, top } = button.getBoundingClientRect();
+    const most = document.documentElement.clientWidth - element.offsetWidth - 8;
+    element.style.setProperty("--over-x", `${Math.max(8, Math.min(left, most))}px`);
+    element.style.setProperty("--over-y", `${window.innerHeight - top + 8}px`);
   }, [button]);
   // What is written gets its draft into the address while this is open: the same page.
   const href = useLocation({ select: (at) => (button ? at.pathname : at.href) });

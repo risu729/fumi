@@ -43,7 +43,7 @@ export function ScheduledList({ loaded }: { loaded: ScheduledData | null }) {
             ))}
           </ul>
           {loaded.more ? (
-            <p className="px-4 py-4 text-sm text-muted">Later ones are not listed here.</p>
+            <p className="px-4 py-4 text-sm text-muted">There are more than are listed here.</p>
           ) : null}
         </>
       )}

@@ -4898,6 +4898,26 @@ async function writeMail(size, colorScheme) {
   await page.keyboard.press("Escape");
   await times.waitFor({ state: "detached" });
   await field("Message").waitFor();
+  // Nothing of it, nor of the buttons over what is written, is cut off in a small window.
+  const { viewport } = sizes[size];
+  const narrow = panes ? 1024 : 320;
+  await page.setViewportSize({ ...viewport, width: narrow });
+  const cut = (locator) =>
+    locator.evaluateAll((elements) =>
+      elements.some((element) => {
+        const { left, right } = element.getBoundingClientRect();
+        return left < 0 || right > window.innerWidth;
+      }),
+    );
+  await button("Send later").click();
+  await times.waitFor();
+  await shot(`send-later-${narrow}`);
+  assert.equal(await cut(times), false);
+  await page.keyboard.press("Escape");
+  await times.waitFor({ state: "detached" });
+  await shot(`again-${narrow}`);
+  assert.equal(await cut(page.getByRole("button").filter({ visible: true })), false);
+  await page.setViewportSize(viewport);
   await button("Send later").click();
   await times.getByRole("button", { name: /^Tomorrow morning/ }).click();
   await page
@@ -4945,6 +4965,20 @@ async function writeMail(size, colorScheme) {
   await waits.first().click();
   await page.getByText(/^Not sent\. It was to go .+ Its time passed before/).waitFor();
   await shot("held");
+  if (panes) {
+    // Escape goes back to its row, as from a mail.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.closest("li[data-waiting]"));
+    await waits.first().click();
+  }
+  const heldRows = panes ? await waits.count() : null;
+  await button("Remove").click();
+  await said("Removed from Scheduled");
+  if (heldRows !== null)
+    await page.waitForFunction(
+      (left) => document.querySelectorAll("li[data-waiting]").length === left,
+      heldRows - 1,
+    );
 
   // A follow-up on the one that was sent.
   await page.goto(`${access.origin}/sent`);

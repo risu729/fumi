@@ -4,7 +4,7 @@ import { listPane } from "./wide.ts";
 
 const rowOf = (id: string) =>
   document.querySelector<HTMLElement>(
-    `li:is([data-mail="${CSS.escape(id)}"], [data-sent="${CSS.escape(id)}"])`,
+    `li:is(${["mail", "sent", "waiting"].map((kind) => `[data-${kind}="${CSS.escape(id)}"]`).join()})`,
   );
 
 /** The mail of the row that has the focus. */

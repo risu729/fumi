@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import Clock from "lucide-react/icons/clock";
 import Paperclip from "lucide-react/icons/paperclip";
 import ReplyAll from "lucide-react/icons/reply-all";
@@ -19,7 +19,7 @@ import { Delivery } from "../sent-parts.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
 import { PENDING, SentFailed, SentWaiting } from "../waiting.tsx";
-import { reviseSend } from "../writing.ts";
+import { reviseSend, takeSendBack } from "../writing.ts";
 
 export const Route = createFileRoute("/_panes/sent_/$id")({
   // `write`: a follow-up is written under it, on a wide window.
@@ -125,6 +125,9 @@ function Opened(props: {
 /** The states of a recipient whom a mail did not reach. */
 const MISSED = new Set(["bounced", "rejected", "suppressed", "failed"]);
 
+const ACTION =
+  "h-11 flex-1 rounded-xl border border-line bg-surface px-3.5 font-semibold whitespace-nowrap hover:opacity-80 disabled:opacity-50 lg:h-10 lg:flex-none";
+
 /** What became of a mail that has not gone, or did not arrive, and the way to change it. */
 function NotSent({ mail, now, ...page }: { mail: SentPage; now: number; timeZone: string }) {
   const at = receivedTime(mail.sentAt, now, useOwnZone(page.timeZone))?.full;
@@ -144,9 +147,9 @@ function NotSent({ mail, now, ...page }: { mail: SentPage; now: number; timeZone
   const revise = async () => {
     if (busy) return;
     setBusy(true);
-    const answer = await reviseSend({ data: { id: mail.id } }).catch(
-      () => ({ status: "unavailable" }) as const,
-    );
+    const answer = await reviseSend({
+      data: { id: mail.id, waits: waits || notSent?.state === "held" },
+    }).catch(() => ({ status: "unavailable" }) as const);
     if (answer.status === "draft") {
       if (waits) say({ text: "Taken back. It does not go until you send it.", undo: null });
       outboxChanged();
@@ -155,13 +158,36 @@ function NotSent({ mail, now, ...page }: { mail: SentPage; now: number; timeZone
       return;
     }
     setBusy(false);
-    if (answer.status !== "gone") {
+    if (answer.status !== "gone" && answer.status !== "newer") {
       say({ text: refusalOf(answer).text, undo: null });
       return;
     }
-    say({ text: "It was already on its way.", undo: null });
+    say({
+      text:
+        answer.status === "newer"
+          ? "It was sent again already."
+          : waits
+            ? "It is too late: it has gone, or was taken back elsewhere."
+            : "It has changed since. This is how it is now.",
+      undo: null,
+    });
     outboxChanged();
     await router.invalidate();
+  };
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    const answer = await takeSendBack({ data: { operation: mail.id.slice(5) } }).catch(
+      () => "unavailable" as const,
+    );
+    outboxChanged();
+    if (answer === "taken") {
+      say({ text: "Removed from Scheduled", undo: null });
+      await navigate({ to: "/scheduled", replace: true });
+      return;
+    }
+    setBusy(false);
+    say({ text: "It could not be removed. Try again.", undo: null });
   };
   const Icon = waits ? Clock : TriangleAlert;
   return (
@@ -173,20 +199,35 @@ function NotSent({ mail, now, ...page }: { mail: SentPage; now: number; timeZone
           strokeWidth={1.8}
           className={`mt-0.5 shrink-0 ${waits ? "text-muted" : "text-warn"}`}
         />
-        <span className="min-w-0 wrap-anywhere">{words}</span>
+        <span className="min-w-0 wrap-anywhere">
+          {words}
+          {mail.newer ? (
+            <>
+              {" There is a newer send of it: "}
+              <Link to="/sent/$id" params={{ id: mail.newer }} className="font-semibold underline">
+                open that mail
+              </Link>
+              .
+            </>
+          ) : null}
+        </span>
       </p>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void revise()}
-        className="mt-2.5 h-11 w-full rounded-xl border border-line bg-surface px-3.5 font-semibold hover:opacity-80 disabled:opacity-50 lg:h-10 lg:w-auto"
-      >
-        {!notSent
-          ? "Fix the address and send again"
-          : waits
-            ? "Take it back and edit"
-            : "Edit and send again"}
-      </button>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        {notSent && mail.newer ? null : (
+          <button type="button" disabled={busy} onClick={() => void revise()} className={ACTION}>
+            {!notSent
+              ? "Fix the address and send again"
+              : waits
+                ? "Take it back and edit"
+                : "Edit and send again"}
+          </button>
+        )}
+        {notSent?.state === "held" && !mail.newer ? (
+          <button type="button" disabled={busy} onClick={() => void remove()} className={ACTION}>
+            Remove
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

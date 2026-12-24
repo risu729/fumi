@@ -33,5 +33,10 @@ describe("the times a mail can go at", () => {
     expect(coming("2026-12-24T14:45:00Z")).toBe("Today 23:45");
     expect(coming("2026-12-24T23:00:00Z")).toBe("Tomorrow 08:00");
     expect(coming("2026-12-27T23:00:00Z")).toBe("28 Dec 08:00");
+    // The night before a day of 23 hours.
+    const berlin = (iso: string) =>
+      comingTime(iso, Date.parse("2026-03-28T22:30:00Z"), "Europe/Berlin");
+    expect(berlin("2026-03-29T06:00:00Z")).toBe("Tomorrow 08:00");
+    expect(berlin("2026-03-30T06:00:00Z")).toBe("30 Mar 08:00");
   });
 });

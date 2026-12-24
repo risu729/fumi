@@ -928,22 +928,33 @@ downloaded there yet.
   (`revise` in `src/web-write.ts`) for those recipients alone, with the text as
   it went, what it quoted or forwarded in it, and the same files; a file taken
   from another mail is copied for it. It still answers what the mail answered.
-  Pressed again, it is the same draft.
-- **It has not gone.** The same address shows a mail that waits, was held or was
-  refused by the provider, under `mail:send`. It says when the mail goes, or why
-  it did not. "Take it back and edit" cancels the first and opens its draft;
-  "Edit and send again" opens the draft of the others. One that an agent
-  scheduled without a draft becomes one, kept before the send is cancelled.
+  Pressed again, it is the same draft, or the mail that was sent from it. When
+  more recipients fail later, they get a draft of their own.
+- **It has not gone.** The same address shows a mail that the provider refused
+  and, under `mail:send`, one that waits or was held. It says when the mail
+  goes, or why it did not. "Take it back and edit" cancels the first and opens
+  its draft; "Edit and send again" opens the draft of the others. One that an
+  agent scheduled without a draft becomes one, kept before the send is
+  cancelled. A page that was left open until the mail had gone takes nothing
+  back and says so.
+- **It was sent since.** A send whose draft went later, or waits to go, names
+  that newer send and is not offered again.
 
 ### Scheduled
 
 `/scheduled` is the second list of Sent, behind a tab under its name: at most 50
-sends of this principal that were held, with "Not sent", then the ones that wait
-for their time, the next first (`waiting` in `src/web-write.ts`), an agent's
-over MCP among them. A row opens the page above. The time is on the clock of the
-device in hand, as it was chosen; the other lists use the zone that Cloudflare
-derives for the request. The message of a held send is kept for 30 days, so that
-it can be read and sent again.
+sends of this principal that were held, with "Not sent", the last first, then at
+most 50 that wait for their time, the next first (`waiting` in
+`src/web-write.ts`), an agent's over MCP among them. A held one leaves the list
+when it is sent again or removed on its page, or when its message is gone. A row
+opens the page above. The time is on the clock of the device in hand, as it was
+chosen; the other lists use the zone that Cloudflare derives for the request.
+The message of a held send is kept for 30 days, so that it can be read and sent
+again.
+
+A change to the draft of a mail that waits cancels the send, also when an agent
+makes it ([scheduled sends](agent-mail.md#scheduled-sends)): the mail is a draft
+again, in Drafts, and no push says so.
 
 ### Drafts
 
@@ -1020,7 +1031,7 @@ owner began and the other way round. It needs `mail:read`, `mail:draft` and
   seconds, and [Scheduled](#scheduled) takes it back after that.
 - **An address that failed.** When the last mail to a recipient in the draft did
   not arrive, a line says so until the address is changed. It does not stop the
-  mail.
+  mail. A mail that the provider refused whole does not count.
 - **The list beside it** (Sent, Scheduled or Drafts) is read again when a mail
   is sent, taken back, scheduled, deleted or closed.
 - **An answer that is lost** may mean that the send is stored. The fields then

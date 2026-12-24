@@ -44,8 +44,8 @@ export const getSendOutcome = createServerFn({ method: "GET" })
 
 /** Makes a draft again of a mail that waits or did not arrive. */
 export const reviseSend = createServerFn({ method: "POST" })
-  .validator((input: { id: string }) => input)
-  .handler(({ data }) => requestContext().write.revise(data.id));
+  .validator((input: { id: string; waits: boolean }) => input)
+  .handler(({ data }) => requestContext().write.revise(data.id, data.waits));
 
 export const getWaiting = createServerFn({ method: "GET" }).handler(() =>
   requestContext().write.waiting(),

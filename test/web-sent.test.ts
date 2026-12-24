@@ -247,6 +247,9 @@ describe("web sent page", () => {
       mail: {
         id,
         sentAt: "2026-12-11T06:00:00.000Z",
+        notSent: null,
+        newer: null,
+        followUp: false,
         from: "owner@example.invalid",
         to: ["first@example.invalid", "second@example.invalid"],
         cc: ["copy@example.invalid"],
@@ -286,18 +289,23 @@ describe("web sent page", () => {
     expect(await mail().readSent("sent_../x")).toEqual({ status: "not_found" });
   });
 
-  it("opens only sends handed to the provider, as the list shows them", async () => {
+  it("opens only sends handed to the provider, and says of one that it was refused", async () => {
     const id = await sent(sender, "states", "2026-12-11T06:00:00.000Z");
     for (const [state, status] of [
       ["prepared", "not_found"],
-      ["rejected", "not_found"],
+      ["rejected", "ready"],
       ["submitting", "ready"],
       ["unknown", "ready"],
     ] as const) {
       // oxlint-disable-next-line no-await-in-loop -- One state after another.
       await setState(id, state);
       // oxlint-disable-next-line no-await-in-loop -- One state after another.
-      expect([state, (await mail().readSent(id)).status]).toEqual([state, status]);
+      const page = await mail().readSent(id);
+      expect([state, page.status]).toEqual([state, status]);
+      if (page.status === "ready")
+        expect(page.mail.notSent).toEqual(
+          state === "rejected" ? { state: "refused", why: null } : null,
+        );
     }
   });
 

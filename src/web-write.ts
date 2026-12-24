@@ -14,6 +14,7 @@ import {
   SENT_ID,
 } from "./mail-read.ts";
 import type { MailLiveEnvironment } from "./mail-live.ts";
+import { sha256Hex } from "./model-request.ts";
 import { controlFree, forwardSubject, replySubject, truncateBytes } from "./outbound-compose.ts";
 import {
   cancelScheduledSend,
@@ -21,6 +22,9 @@ import {
   scheduleSend,
   sendWithUndo,
   UNDO_SECONDS,
+  againDraft,
+  newerSend,
+  waitingSend,
   waitingSends,
 } from "./outbound-schedule.ts";
 import {
@@ -65,7 +69,7 @@ export type WebWriteEnvironment = MailReadEnvironment &
 export const WEB_WRITE_LIMITS = {
   /** Drafts one list shows. */
   drafts: 50,
-  /** Mails held or waiting for their time that one list shows. */
+  /** Mails held, and as many waiting for their time, that one list shows. */
   waiting: 50,
   /** Addresses offered to send from. */
   senders: 20,
@@ -164,6 +168,20 @@ const NOT_SENT = `NOT EXISTS (SELECT 1 FROM outbound_operations o WHERE o.princi
   AND NOT EXISTS (SELECT 1 FROM outbound_schedules q WHERE q.principal_id=d.principal_id
     AND q.draft_id=d.draft_id AND q.draft_revision=d.revision AND q.state='scheduled')`;
 
+/** The answer that was begun, when it is Reply to all's: nobody is missing from it. */
+async function openedForAll(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  begun: string,
+  everyone: string[],
+): Promise<WriteOpening | null> {
+  const opening = await openDraft(env, principal, begun);
+  if (opening.status !== "ready") return opening;
+  const { to, cc, bcc } = opening.written;
+  const there = new Set([...to, ...cc, ...bcc].map((one) => one.toLowerCase()));
+  return everyone.every((one) => there.has(one.toLowerCase())) ? opening : null;
+}
+
 /** A follow-up on a mail that fumi sent: to whom that went, from the address it came from. */
 async function followUp(
   env: WebWriteEnvironment,
@@ -172,12 +190,16 @@ async function followUp(
   id: string,
 ): Promise<WriteOpening> {
   const begun = await draftAbout(env, principal, "reply_message_id", id);
-  if (begun) return openDraft(env, principal, begun);
+  if (begun && kind === "reply") return openDraft(env, principal, begun);
   const [{ operation, input }, own, about] = await Promise.all([
     sentRecord(env, principal, id.slice(5)),
     senders(env, principal),
     aboutMail(env, principal, id),
   ]);
+  if (begun) {
+    const opening = await openedForAll(env, principal, begun, [...input.to, ...input.cc]);
+    if (opening) return opening;
+  }
   if (sentMessageId(operation) === null) throw new OutboundError("reply_headers_unavailable");
   return {
     status: "ready",
@@ -204,18 +226,22 @@ async function unreached(
 ): Promise<string[]> {
   const everyone = [...to, ...cc, ...bcc];
   if (!everyone.length) return [];
-  // SQLite takes `state` from the row that has the maximum.
+  // From the few that failed (outbound_recipients_failed), not from all that was ever sent. A
+  // mail that was refused whole says nothing about an address.
   const { results } = await env.MAIL_CATALOG.prepare(
-    `SELECT lower(r.address) AS address,r.state,MAX(o.created_at) FROM outbound_recipients r
+    `SELECT DISTINCT lower(r.address) AS address FROM outbound_recipients r
       JOIN outbound_operations o ON o.operation_id=r.operation_id
-      WHERE o.principal_id=? AND lower(r.address) IN (SELECT value FROM json_each(?))
-      GROUP BY lower(r.address)`,
+      WHERE r.state IN ('bounced','rejected','suppressed','failed')
+        AND lower(r.address) IN (SELECT value FROM json_each(?))
+        AND o.principal_id=? AND o.state<>'rejected'
+        AND NOT EXISTS (SELECT 1 FROM outbound_operations l
+          JOIN outbound_recipients n ON n.operation_id=l.operation_id
+          WHERE l.principal_id=o.principal_id AND l.created_at>o.created_at
+            AND l.state<>'rejected' AND lower(n.address)=lower(r.address))`,
   )
-    .bind(principal.id, JSON.stringify(everyone.map((one) => one.toLowerCase())))
-    .all<{ address: string; state: string }>();
-  const failed = new Set(
-    results.filter(({ state }) => FAILED.has(state)).map(({ address: one }) => one),
-  );
+    .bind(JSON.stringify(everyone.map((one) => one.toLowerCase())), principal.id)
+    .all<{ address: string }>();
+  const failed = new Set(results.map(({ address: one }) => one));
   return everyone.filter((one) => failed.has(one.toLowerCase()));
 }
 /** A recipient whom a mail did not reach (docs/web-client.md, "Sent"). */
@@ -273,13 +299,9 @@ async function openMail(
     if (kind === "replyAll")
       written.cc = usable([...mail.to, ...mail.cc], written.to).filter((one) => !mine(one));
     if (begun) {
-      // It is Reply to all's when nobody is missing from it.
-      const opening = await openDraft(env, principal, begun);
-      if (opening.status !== "ready") return opening;
-      const { to: named, cc: copied, bcc } = opening.written;
-      const there = new Set([...named, ...copied, ...bcc].map((one) => one.toLowerCase()));
-      if ([...written.to, ...written.cc].every((one) => there.has(one.toLowerCase())))
-        return opening;
+      const everyone = [...written.to, ...written.cc];
+      const opening = await openedForAll(env, principal, begun, everyone);
+      if (opening) return opening;
     }
   }
   return { status: "ready", draft: null, written, senders: own, about, failed: [] };
@@ -499,16 +521,31 @@ async function draftThere(env: WebWriteEnvironment, principal: MailPrincipal, id
 }
 
 /** A composed message as a draft of its own, its text with what it quotes or forwards as it
- * went or was to go. One for each send, so that asked for again it is the same. */
+ * went or was to go. One for each send and those it is for, so that asked for again it is the
+ * same, or what was sent of it; and another one once it failed for more of them. */
 async function draftAgain(
   env: WebWriteEnvironment,
   principal: MailPrincipal,
   operation: string,
   mail: NormalizedMail,
-): Promise<string> {
-  const id = `draft_again_${operation}`;
-  const there = await draftThere(env, principal, id);
-  if (there) return there;
+): Promise<{ status: "draft" | "newer"; id: string; made: boolean }> {
+  const everyone = [...mail.to, ...mail.cc, ...mail.bcc].map((one) => one.toLowerCase()).sort();
+  const id =
+    againDraft(operation) +
+    (await sha256Hex(new TextEncoder().encode(JSON.stringify(everyone)))).slice(0, 16);
+  const sent = await env.MAIL_CATALOG.prepare(
+    `SELECT operation_id FROM (
+      SELECT operation_id,created_at FROM outbound_operations
+        WHERE principal_id=?1 AND draft_id=?2 AND state<>'rejected'
+      UNION ALL SELECT operation_id,created_at FROM outbound_schedules
+        WHERE principal_id=?1 AND draft_id=?2 AND state='scheduled'
+    ) ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(principal.id, id)
+    .first<string>("operation_id");
+  if (sent) return { status: "newer", id: `sent_${sent}`, made: false };
+  const there = { status: "draft", id, made: false } as const;
+  if (await draftThere(env, principal, id)) return there;
   const { text: body, html, attachments } = mail.payload;
   const input: DraftInput = {
     from_address: mail.from_address,
@@ -526,15 +563,14 @@ async function draftAgain(
   try {
     if (mail.reply_message_id !== undefined) {
       const answer = { reply_message_id: mail.reply_message_id, quote: false };
-      await createDraftAs(env, principal, { ...input, ...answer }, id);
-      return id;
+      const made = await createDraftAs(env, principal, { ...input, ...answer }, id);
+      return { ...there, made: !!made };
     }
   } catch (error) {
     // What it answered is gone: it still says what it says.
     if (!(error instanceof OutboundError) || !PARENT_GONE.has(error.code)) throw error;
   }
-  await createDraftAs(env, principal, input, id);
-  return id;
+  return { ...there, made: !!(await createDraftAs(env, principal, input, id)) };
 }
 const PARENT_GONE = new Set(["reply_not_found", "reply_headers_unavailable", "send_not_found"]);
 
@@ -542,31 +578,38 @@ async function revise(
   env: WebWriteEnvironment,
   principal: MailPrincipal,
   id: string,
+  shownWaiting: boolean,
 ): Promise<ReviseResult> {
   if (!SENT_ID.test(id)) throw new OutboundError("send_not_found");
   const operation = id.slice(5);
-  const [waits] = await waitingSends(env, principal, { limit: 1, operation });
+  const waits = await waitingSend(env, principal, operation);
+  // It has gone since, or was taken back elsewhere: whom it did not reach was not asked about.
+  if (!waits && shownWaiting) return { status: "gone" };
   if (waits) {
+    if (waits.newer) return { status: "newer", id: `sent_${waits.newer}` };
     const there = await draftThere(env, principal, waits.draft_id);
     if (!there && waits.mail === null) throw new OutboundError("send_content_unavailable");
     // Kept before it is taken back, whose message goes with it.
-    const draft = there ?? (await draftAgain(env, principal, operation, waits.mail!));
+    const draft = there
+      ? ({ status: "draft", id: there, made: false } as const)
+      : await draftAgain(env, principal, operation, waits.mail!);
     try {
       await cancelScheduledSend(env, principal, operation);
     } catch (error) {
       if (!(error instanceof OutboundError) || error.code !== "too_late_to_cancel") throw error;
-      if (!there) await deleteDraft(env, principal, draft);
+      if (draft.made) await deleteDraft(env, principal, draft.id);
       return { status: "gone" };
     }
-    return { status: "draft", id: draft };
+    return { status: draft.status, id: draft.id };
   }
   const { operation: record, input } = await sentRecord(env, principal, operation);
   if (record.state === "rejected") {
+    const newer = await newerSend(env, principal, operation);
+    if (newer) return { status: "newer", id: `sent_${newer}` };
     const there = await draftThere(env, principal, record.draft_id);
-    return {
-      status: "draft",
-      id: there ?? (await draftAgain(env, principal, operation, input)),
-    };
+    if (there) return { status: "draft", id: there };
+    const { status, id: draft } = await draftAgain(env, principal, operation, input);
+    return { status, id: draft };
   }
   const { results } = await env.MAIL_CATALOG.prepare(
     "SELECT address,state FROM outbound_recipients WHERE operation_id=?",
@@ -581,11 +624,10 @@ async function revise(
   let [to, cc, bcc] = [only(input.to), only(input.cc), only(input.bcc)];
   if (!to.length) [to, cc] = [cc, []];
   if (!to.length && bcc.length === 1) [to, bcc] = [bcc, []];
-  if (!to.length && !bcc.length) throw new OutboundError("nothing_to_send_again");
-  return {
-    status: "draft",
-    id: await draftAgain(env, principal, operation, { ...input, to, cc, bcc }),
-  };
+  // It has reached them since its page was shown.
+  if (!to.length && !bcc.length) return { status: "gone" };
+  const again = await draftAgain(env, principal, operation, { ...input, to, cc, bcc });
+  return { status: again.status, id: again.id };
 }
 
 /** The first of these recipients, and how many more there are. */
@@ -721,13 +763,13 @@ export function webWrite(
       });
       return answer.status === "known" ? answer.outcome : "unavailable";
     },
-    revise: (id) => guarded("revise", () => revise(env, principal, id)),
+    revise: (id, waits) => guarded("revise", () => revise(env, principal, id, waits)),
     async waiting() {
       const answer = await guarded("waiting", async () => {
         const limit = WEB_WRITE_LIMITS.waiting;
-        const found = await waitingSends(env, principal, { limit: limit + 1 });
-        const rows = found
-          .slice(0, limit)
+        const { held, waits } = await waitingSends(env, principal, limit + 1);
+        const rows = [held, waits]
+          .flatMap((found) => found.slice(0, limit))
           .map(
             ({
               operation_id: operation,
@@ -744,7 +786,8 @@ export function webWrite(
               preview: mail ? preview(mail.payload) : "",
             }),
           );
-        return { status: "ready", rows, more: found.length > limit, now: now(), timeZone } as const;
+        const more = Math.max(held.length, waits.length) > limit;
+        return { status: "ready", rows, more, now: now(), timeZone } as const;
       });
       return "rows" in answer
         ? answer

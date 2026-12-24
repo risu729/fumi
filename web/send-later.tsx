@@ -52,7 +52,7 @@ function Times({ onPick }: { onPick: (at: Date) => void }) {
         <label htmlFor={id} className="text-[13px] text-muted">
           Another time
         </label>
-        <div className="mt-1.5 flex gap-2">
+        <div className="mt-1.5 flex flex-wrap gap-2">
           <input
             id={id}
             type="datetime-local"
@@ -61,7 +61,7 @@ function Times({ onPick }: { onPick: (at: Date) => void }) {
             max={last}
             value={chosen}
             onChange={(event) => setChosen(event.target.value)}
-            className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-transparent px-3 text-base tabular-nums lg:h-10 lg:text-sm"
+            className="h-11 min-w-52 flex-1 rounded-xl border border-line bg-transparent px-3 text-base tabular-nums lg:h-10 lg:text-sm"
           />
           <button
             type="submit"
