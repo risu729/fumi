@@ -111,7 +111,9 @@ handler itself.
   fixed status (`offered`, `busy`, `inactive`, `not_live`, `no_owner`,
   `input_unavailable`, `late`, or `deferred` when the preparation timed out or
   anything threw), the owner lane result, the offers sent (`sends`), and
-  `firstOfferMs` and `elapsedMs` since receipt; no mail content.
+  `firstOfferMs` and `elapsedMs` since receipt; no mail content. A mail whose
+  processing job another pass has, or could not be recorded, is left to the
+  Workflow without an offer or a line.
 
 Live sources (`source_kind=email_routing`, `notify_events=1`, a present
 original) enter the path at their MIME outcome: a complete current extraction

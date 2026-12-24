@@ -727,6 +727,45 @@ describe("mail processing Workflows in workerd", () => {
     expect(await processingEvents(source)).toBe(1);
   });
 
+  it("moves the routing job once when two runs of a re-extraction overlap", async () => {
+    const source = await putSource();
+    await using first = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await first.waitForStatus("complete");
+    const extractedAt = () =>
+      env.MAIL_CATALOG.prepare("SELECT updated_at FROM mail_extractions WHERE raw_key=?")
+        .bind(source.key)
+        .first<number>("updated_at");
+    await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_jobs (raw_key,source_sha256,extraction_updated_at,revision,state,updated_at)
+      VALUES (?,?,?,1,'ignored',7)`)
+      .bind(source.key, source.sha256, await extractedAt())
+      .run();
+    const instanceId = processingInstanceId(source.key, 1);
+    await env.MAIL_CATALOG.prepare(
+      "UPDATE processing_jobs SET attempt=1,instance_id=?,state='running',completed_at=NULL,keep_routing=1 WHERE raw_key=?",
+    )
+      .bind(instanceId, source.key)
+      .run();
+    const extract = () =>
+      extractArchiveMail(env.MAIL_ARCHIVE, env.MAIL_CATALOG, source.key, instanceId);
+    const head = env.MAIL_ARCHIVE.head.bind(env.MAIL_ARCHIVE);
+    // A step's retry finishes while its first try, past the timeout, still runs.
+    vi.spyOn(env.MAIL_ARCHIVE, "head").mockImplementationOnce(async (key) => {
+      expect(await extract()).toMatchObject({ status: "complete" });
+      // A later write would have a later time.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return head(key);
+    });
+    expect(await extract()).toMatchObject({ status: "complete" });
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT extraction_updated_at FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(source.key)
+        .first("extraction_updated_at"),
+    ).toBe(await extractedAt());
+  });
+
   it("routes nothing when a re-extraction fails before its mark is read", async () => {
     const source = await putSource(true);
     await notifyingSource(source);

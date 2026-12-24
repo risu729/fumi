@@ -105,7 +105,8 @@ email() - store - RPC - ReceiptRunner - mark the job running - extract - preview
   retries only the catalog commit.
 - **Logs.** One `receipt_runner` line for each mail: `status` is the push's
   result (`pushed`, `none`, `owner_handled`, `owner_pending`, ...),
-  `not_extracted`, `not_catalogued`, `not_started` (another pass has the job) or
+  `not_extracted`, `not_catalogued`, `not_started` (another pass
+  has the job, or it could not be recorded) or
   `deferred` (a step failed); `acceptedMs`, `cataloguedMs`, `extractedMs`,
   `readMs` and `pushedMs` are milliseconds since receipt. The email handler logs
   `not_accepted` when it fell back to the Workflow. No line has mail content.
