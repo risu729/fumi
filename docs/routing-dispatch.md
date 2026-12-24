@@ -166,7 +166,13 @@ Before it, such a source was held and never notified.
   retrying with its own classification while no owner lane is handled or still
   in flight, an owner adopted afterwards is not offered the source, and an owner
   lane that ended without handling it neither holds it nor turns it into an
-  owner failure.
+  owner failure. While it waits for a retry, a rule set, a classifier policy or
+  a classifier answer that changed since decides nothing about it: a new
+  `ignore` or `leave` rule, or another category, does not stop or alter it. A
+  webhook body carries nothing read from the extraction, so an extraction
+  written again from the same original bytes does not stop it either. The
+  [cutoff](#notification-cutoff), a new destination generation and an owner that
+  handled the source still end it.
 - **Afterwards.** The owner rows keep their states, and status reconciliation of
   an unknown row goes on. If it later finds that the owner handled the source
   after the failure notification was delivered, both the owner's action and the
@@ -363,9 +369,11 @@ each change is a new rule set whose principal and time are kept.
   caller added, the path stops at the parent.
 - **Taking effect.** After the insert the tool runs the observation step of a
   dispatch pass (`dispatch` in the result): with the same generation and
-  destination it moves dispatch to the new set at once (`active`), or closes
-  acceptance until no outbox row is `sending` (`draining`, finished by the next
-  pass). It never calls the activation route, so an operator's drain stays
+  destination it moves dispatch to the new set at once (`active`), also while a
+  row is `sending`: that row was built for the same destination and keeps its
+  operation ID ([handoff](#handoff-revocation-and-recovery)). Only a new
+  generation closes acceptance until no row is in flight (`draining`). It never
+  calls the activation route, so an operator's drain stays
   (`paused`); a set with `enabled: false` closes acceptance (`disabled`), fenced
   so that a pass holding an older disabled set cannot close a newer enabled one.
   The rules are stored in evaluation order (priority, then ID), and
@@ -374,17 +382,15 @@ each change is a new rule set whose principal and time are kept.
   that is still `held` or `waiting` be notified when it is routed again. Mail
   already decided is not routed again
   ([decided mail under a new revision](#decided-mail-under-a-new-revision)).
-- **Refused while uncertain.** A row that is `uncertain` waits for a manual
-  receipt and would keep dispatch closed behind a new set, so every change is
-  refused with `dispatch_uncertain` while one exists, checked again in the
-  insert itself. `update_routing_settings` with only `enabled: false` stays
-  possible, since turning dispatch off moves nothing. ADR 0020 allowed either
-  this or a switch without the drain; this refusal was chosen because it leaves
-  the drain logic as it is.
+- **Refused while uncertain.** Every change is refused with
+  `dispatch_uncertain` while a row is `uncertain`, checked again in the insert
+  itself. `update_routing_settings` with only `enabled: false` stays possible.
+  The refusal dates from when such a row kept dispatch closed behind a new set.
+  It no longer does, so the refusal protects nothing in dispatch any more; it
+  stays until a separate change removes it.
 - **Not yet.** The destination is not changed by a tool (a generation change
-  keeps the administrator's steps), a rollback does not route again the mail
-  ignored in between, and a `waiting` job whose notification was attempted is
-  still evaluated again (ADR 0020 decision 3).
+  keeps the administrator's steps), and a rollback does not route again the mail
+  ignored in between.
 - **Authorization** is unchanged: `mail:routing` and `mail:routing:write`,
   hidden from and refused for any other principal; the HTTP admin routes still
   need only `mail:routing`. The descriptions ask for the owner's explicit
@@ -1171,19 +1177,21 @@ specialist lanes are `owner:<pluginId>`. They do not contain manifest version,
 config hash, generation or retry number. An accepted operation therefore cannot
 replay when a plugin or endpoint is upgraded. The first bounded payload and its
 request hash are frozen before any network call. Retries reuse them. A changed
-source revision, grant or symbolic decision is held when it conflicts with an
-attempted payload; it cannot silently send stale content or mutate the meaning
-of an idempotency key. A frozen payload that no attempt has claimed has never
-left fumi; it is rebuilt from the current revision, source, grant and decision
-instead of being held. The sending claim compares the stored request hash,
-source identity and grant with the row the worker read, so a row another worker
-rebuilt meanwhile is held, not sent under a hash or source D1 does not keep, and
-the next pass rebuilds or sends it. Likewise, a worker holds instead of sending
-a row it did not check: one another worker inserted first with a different
-request hash, or one that reappeared after this worker deleted it for a rebuild.
-The next pass sends that row if the decision is unchanged and rebuilds it if the
-decision changed and no attempt has claimed it. Current source revisions are
-retained in the source job even when such a conflict is held.
+source revision or grant is held when it conflicts with an attempted payload; it
+cannot silently send stale content or mutate the meaning of an idempotency key.
+A changed decision never conflicts with an attempted notification, which keeps
+[its own](#owner-failures). A frozen payload that no attempt has claimed has
+never left fumi; it is rebuilt from the current revision, source, grant and
+decision instead of being held. The sending claim compares the stored request
+hash, source identity and grant with the row the worker read, so a row another
+worker rebuilt meanwhile is held, not sent under a hash or source D1 does not
+keep, and the next pass rebuilds or sends it. Likewise, a worker holds instead
+of sending a row it did not check: one another worker inserted first with a
+different request hash, or one that reappeared after this worker deleted it for
+a rebuild. The next pass sends that row if the decision is unchanged and
+rebuilds it if the decision changed and no attempt has claimed it. Current
+source revisions are retained in the source job even when such a conflict is
+held.
 
 An immutable owner request contains `schemaVersion: 1`, `kind: "owner"`,
 `operationId`, `source: {eventId, rawSha256, receivedAt}`, `pluginId`, manifest
@@ -1236,12 +1244,17 @@ claim gate to avoid competing consumption.
 
 Observing a new desired revision first closes new claims. Ready/retry operations
 from the old revision are revoked without action, except attempted generic
-webhook rows, which stay bound to their generation as described above. A new
-active generation cannot activate while any previous operation is sending or
-uncertain. Both activation and claim conditions are enforced in D1 statements.
-The source, extraction revision, manifest, live provenance, active config and
-exact source lease are checked again after asynchronous policy work. New
-configuration is reloaded just before the final claim. The destination never
+webhook rows, which stay bound to their generation as described above. A
+revision with the same generation and destination then becomes active in the
+same step, whatever is in flight: an operation that is `sending` or `uncertain`
+keeps its lane, so the source it belongs to is neither offered nor notified past
+it, and its receipt is still reconciled. Until 2026-12-24 it waited for such
+rows, and one owner answer that never came kept dispatch closed for all later
+mail. A new generation cannot activate while any previous operation is sending
+or uncertain. Both activation and claim conditions are enforced in D1
+statements. The source, extraction revision, manifest, live provenance, active
+config and exact source lease are checked again after asynchronous policy work.
+New configuration is reloaded just before the final claim. The destination never
 comes from a payload or classifier result.
 
 Already transmitted actions cannot be recalled. Revocation stops new offers,
@@ -1252,14 +1265,14 @@ blocked rather than guessing that a timeout means nothing happened.
 
 Known no-effect failures use at most five offers with bounded exponential
 backoff. Unknown outcomes receive at most five automatic status queries, then
-remain quarantined with `reconciliation_exhausted`; they still block handoff.
-Permanent or retry-exhausted operations remain visible as dead letters. Source
-jobs preserve fixed failure codes without logging mail, endpoint details,
-credentials or raw adapter error text. Invalid-source jobs yield to later
-sources. Such a job records the source SHA, extraction time and configuration
-revision it was checked against, so a re-extracted source that is still invalid
-waits for the held retry time instead of being selected as changed on every
-pass.
+remain quarantined with `reconciliation_exhausted`; they still block a handoff
+to a new generation. Permanent or retry-exhausted operations remain visible as
+dead letters. Source jobs preserve fixed failure codes without logging mail,
+endpoint details, credentials or raw adapter error text. Invalid-source jobs
+yield to later sources. Such a job records the source SHA, extraction time and
+configuration revision it was checked against, so a re-extracted source that is
+still invalid waits for the held retry time instead of being selected as changed
+on every pass.
 
 Administrative functions are intended only for root wiring behind
 `mail:routing`: `activateRoutingDispatch`, `drainRoutingDispatch`,
@@ -1290,6 +1303,32 @@ repairs, generation drain, upgrades, revocation, source and body integrity,
 input grants, historical suppression, retries, dead letters, status
 reconciliation and admin controls. They establish local runtime behavior, not
 real provider notification delivery or production Kogane acceptance.
+
+### Exploration test
+
+`test/routing-dispatch-exploration.test.ts` checks that a notification is
+neither sent twice nor lost, by running the real dispatch code against the local
+D1 with one disturbance at every step it takes. A step is one D1 round trip, one
+webhook request, one owner call or one classifier call. At each step of a pass
+the test in turn:
+
+- stops the Worker for good, or makes the step fail before or after it took
+  effect;
+- lets something else happen first: another pass, a pass after this one's leases
+  expired, a rule set that ignores, leaves or notifies with another category, a
+  new destination generation, or the extraction written again.
+
+Undisturbed scheduled passes then run until the source is decided, and the test
+checks what the receiver got: one `webhook-id`, one body, one receiver, and one
+accepted delivery. A source may end without one only when the rules in force
+before its first attempt do not notify it, or when it was attempted and then the
+destination changed (`destination_changed`). A resend with the same ID and body
+is allowed, since the receiver deduplicates by `webhook-id`.
+
+It covers one disturbance per run, not combinations, and not what is lost by
+design: a receiver that refuses every attempt (`retry_exhausted`), and Web Push,
+which is claimed before it is sent. A new step in the dispatch code is covered
+without a change to the test, because it counts the steps as they happen.
 
 References:
 [D1 batches](https://developers.cloudflare.com/d1/worker-api/d1-database/),

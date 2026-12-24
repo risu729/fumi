@@ -189,10 +189,11 @@ Tool names are kept where they exist, so the Portal's aliases
   - A new set with the same generation and destination becomes active at once,
     without closing acceptance and without waiting for rows in flight: such a
     row was built for the same destination and credentials, and keeps its
-    operation id. This needs to be proven by tests in the code PR; if it cannot
-    be, the write instead refuses while a row is `sending` or `uncertain` and
-    names those operations, so a write never leaves dispatch closed behind an
-    `uncertain` webhook row.
+    operation id. Implemented on 2026-12-24, with the
+    [exploration test](../routing-dispatch.md#exploration-test) as the proof;
+    until then a write moved only once no row was in flight. Acceptance still
+    closes between two statements of the same observation step, and the next
+    pass finishes a step that stopped there.
   - A generation change (only `update_routing_settings`) keeps today's handoff:
     close, wait for rows in flight, then move.
 - **Policy writes** are in force for the next classification.
@@ -219,10 +220,12 @@ Tool names are kept where they exist, so the Portal's aliases
   original bytes or a new extraction still route a mail again, as before. In
   code, a job of an older revision is stale only while it is `waiting` or
   `held`.
-- Not done yet: a `waiting` job whose notification was already attempted is
-  still evaluated again under a new revision, which can leave its `retry` row
-  unclaimed or hold the job when the category changes. Keeping its notification
-  plan is part of the D1 work.
+- A `waiting` job whose notification was already attempted keeps that
+  notification and its classification under a new revision
+  ([a notification already sent](../routing-dispatch.md#owner-failures)).
+  Implemented on 2026-12-24; until then the rules were evaluated again, which
+  left its `retry` row unclaimed, or held the job when the category changed, and
+  the notification was lost.
 - `notifyReceivedAfter` therefore stays where it is (2026-12-10T06:55:11.954Z)
   and is not moved on each write. Moving it earlier no longer uncovers mail that
   was already ignored as `received_before_cutoff`.
@@ -282,8 +285,8 @@ Tool names are kept where they exist, so the Portal's aliases
 - **Worker rollback.** From the first write after PR 2, a Worker version from
   before PR 2 sees R2 at revision 9 against a higher control revision, reports
   `stale` and dispatches nothing. Roll back no further than PR 2.
-- **A notification already attempted is not re-planned** under new rules once
-  the D1 work keeps its plan (decision 3, not done yet).
+- **A notification already attempted is not re-planned** under new rules
+  (decision 3).
 - **Cost.** D1 holds at most 32 rule rows per write; 1,000 writes are about
   32,000 small rows, so no pruning is planned.
 - **Replaces**, once implemented, the candidate-only rule changes of

@@ -131,7 +131,7 @@ already has a decided outcome is not routed again after a rule change
 ([decided mail under a new revision](../routing-dispatch.md#decided-mail-under-a-new-revision)).
 This replaces "past sources are routed again gradually" in Consequences and
 "then routes past sources again under it" in Context: an update still is a
-revision and still waits until no outbox row is `sending` or `uncertain`, but it
-offers the owner only new mail and jobs still `waiting` or `held`. A job that is
-`ignored`, `complete` or `dead` keeps its outcome, so an owner that starts
-matching more mail is not offered past mail.
+revision and is still pinned only while no outbox row is `sending` or
+`uncertain`, but it offers the owner only new mail and jobs still `waiting` or
+`held`. A job that is `ignored`, `complete` or `dead` keeps its outcome, so an
+owner that starts matching more mail is not offered past mail.
