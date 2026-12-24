@@ -41,6 +41,8 @@ export interface PolicyFields {
   maxCallsPerDay?: number | undefined;
   allowModelIgnore?: boolean | undefined;
   allowSpamIgnore?: boolean | undefined;
+  /** Null removes it. */
+  closeCheckModel?: string | null | undefined;
   linkSelectionEnabled?: boolean | undefined;
   /** The whole list, replacing the current notes; empty removes them all. */
   senderNotes?: SenderNote[] | undefined;
@@ -69,6 +71,7 @@ function publicPolicy(policy: StoredPolicy, policySha256: string, now: number) {
     max_calls_per_day: policy.maxCallsPerDay,
     allow_model_ignore: policy.allowModelIgnore,
     allow_spam_ignore: policy.allowSpamIgnore,
+    close_check_model: policy.closeCheckModel,
     link_selection_enabled: policy.linkSelectionEnabled,
     // An expired note stays listed until it is removed; the classifier reads it for no
     // mail received since (fumi#500).
@@ -148,6 +151,8 @@ function nextPolicy(
     maxCallsPerDay: change.maxCallsPerDay ?? current.maxCallsPerDay,
     allowModelIgnore: change.allowModelIgnore ?? current.allowModelIgnore,
     allowSpamIgnore: change.allowSpamIgnore ?? current.allowSpamIgnore,
+    closeCheckModel:
+      change.closeCheckModel === undefined ? current.closeCheckModel : change.closeCheckModel,
     linkSelectionEnabled: change.linkSelectionEnabled ?? current.linkSelectionEnabled,
     senderNotes: change.senderNotes ?? current.senderNotes,
   };
