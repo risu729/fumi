@@ -4527,13 +4527,25 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     expect({ before: asked, after: counted.trips() - asked }).toEqual({ before: 5, after: 2 });
   });
 
-  it("does not send an offer built under a rule set that was replaced", async () => {
+  it.each([
+    [
+      "its rule set was replaced",
+      async () => storeRuleSet({ ...(await withOwner(artifact(), fields)), revision: 2 }),
+      "ingress_held",
+    ],
+    ["dispatch was paused", () => drainRoutingDispatch(env.MAIL_CATALOG), "ingress_held"],
+    [
+      "another pass took the lease",
+      () =>
+        env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_jobs SET lease_token='another'").run(),
+      // The job is the other pass's to write.
+      null,
+    ],
+  ])("does not send an offer when %s just before its claim", async (_name, inject, failure) => {
     await configure(await withOwner(artifact(), fields));
     const item = await unextracted();
     const owner = service();
-    const race = raceOnce("INSERT OR IGNORE INTO routing_dispatch_outbox", async () =>
-      storeRuleSet({ ...(await withOwner(artifact(), fields)), revision: 2 }),
-    );
+    const race = raceOnce("INSERT OR IGNORE INTO routing_dispatch_outbox", inject);
     const config = await loadDispatchConfiguration(env);
     expect(
       await offerOwnerAtIngress(
@@ -4552,10 +4564,45 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     expect(race.raced()).toBe(true);
     expect(owner.requests).toHaveLength(0);
     expect(await rows()).toMatchObject([{ state: "ready", attempts: 0 }]);
-    expect(await jobRow(item.rawKey)).toMatchObject({
-      state: "waiting",
-      failure_code: "ingress_held",
+    expect(await jobRow(item.rawKey)).toMatchObject({ state: "waiting", failure_code: failure });
+  });
+
+  it("waits for the catalog commit before it reads the source", async () => {
+    await configure(await withOwner(artifact(), fields));
+    const item = await unextracted();
+    const live = (value: number) =>
+      env.MAIL_CATALOG.prepare("UPDATE archive_sources SET notify_events=? WHERE raw_key=?")
+        .bind(value, item.rawKey)
+        .run();
+    await live(0);
+    const owner = service();
+    const config = await loadDispatchConfiguration(env);
+    const committed = Promise.withResolvers<void>();
+    const offered = offerOwnerAtIngress(
+      env,
+      {
+        config: config!,
+        rawKey: item.rawKey,
+        rawSha256: rawSha,
+        metadata,
+        text: ingressText,
+        deadline: clock + 20_000,
+        catalogued: committed.promise,
+      },
+      runtime({ owner: owner.binding }),
+    );
+    // Dispatch is observed meanwhile, and that is all.
+    await vi.waitFor(async () =>
+      expect(
+        await env.MAIL_CATALOG.prepare("SELECT 1 FROM routing_dispatch_control").first(),
+      ).not.toBeNull(),
+    );
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
     });
+    await live(1);
+    committed.resolve();
+    expect(await offered).toMatchObject({ status: "offered", result: "handled" });
   });
 
   it("does not offer unmatched mail or offer while dispatch is paused", async () => {

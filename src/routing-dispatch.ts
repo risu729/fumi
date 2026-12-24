@@ -2969,7 +2969,8 @@ export async function offerOwnerAtIngress(
   // Observing dispatch needs no source, so it does not wait for the catalog commit.
   const [state] = await Promise.all([observe(db, config), input.catalogued]);
   if (state !== "active") return { status: "inactive" };
-  const row = await db
+  // A new session: the one above may have started before the catalog commit it must see.
+  const row = await env.MAIL_CATALOG.withSession("first-primary")
     .prepare(`SELECT s.raw_key,s.raw_sha256,s.received_at,s.receipt_snapshot,s.external_id
     FROM archive_sources s WHERE s.raw_key=? AND ${LIVE_SOURCE_SQL}`)
     .bind(input.rawKey)
