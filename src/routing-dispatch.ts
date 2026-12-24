@@ -28,6 +28,7 @@ import {
 import type {
   OfferReceipt,
   OfferTransport,
+  PluginOfferRequest,
   NotificationAdapter,
   RoutingOfferService,
 } from "./plugin-offer.ts";
@@ -754,8 +755,10 @@ function staleAgainst(config: DispatchConfiguration, row: Control): boolean {
     (a.generation === row.generation && config.destinationSha256 !== row.destination_sha256)
   );
 }
-/** A newer desired revision closes offers before handoff. It cannot activate until
- * all prior in-flight/ambiguous outcomes have durable receipt reconciliation. */
+/** A newer desired revision revokes what no attempt has claimed and becomes active at
+ * once when it keeps the generation, and so the destination: a row still in flight or
+ * unknown keeps its operation and holds only its own source. A new generation closes
+ * offers and cannot activate until all such outcomes have durable receipt reconciliation. */
 async function observe(
   db: Session,
   config: DispatchConfiguration,
@@ -807,8 +810,8 @@ async function observe(
     // activated a different artifact since `current` was read.
     await db
       .prepare(`UPDATE routing_dispatch_control SET revision=?,generation=?,configuration_sha256=?,destination_sha256=?,accepting=?
-      WHERE id=1 AND ${replaceable}
-      AND NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox WHERE state IN ('sending','uncertain'))`)
+      WHERE id=1 AND ${replaceable} AND (generation=? OR NOT EXISTS(SELECT 1 FROM routing_dispatch_outbox
+        WHERE state IN ('sending','uncertain')))`)
       .bind(
         a.revision,
         a.generation,
@@ -816,6 +819,7 @@ async function observe(
         config.destinationSha256,
         a.enabled ? 1 : 0,
         ...fence,
+        a.generation,
       )
       .run();
   }
@@ -843,9 +847,9 @@ async function observe(
 
 /**
  * The observation step of a dispatch pass alone, for a writer of a new rule set (ADR
- * 0020): it moves dispatch to the newest set as a pass would, closing acceptance until no
- * row is in flight, and never clears an operator's drain or pause (the activation route
- * does).
+ * 0020): it moves dispatch to the newest set as a pass would, which waits for rows in
+ * flight only when the generation changes, and never clears an operator's drain or pause
+ * (the activation route does).
  */
 export async function observeRoutingDispatch(
   env: RoutingDispatchEnvironment,
@@ -1893,9 +1897,8 @@ async function routeOne(
     // retrying with its own classification, no owner is offered the source after it,
     // and an owner lane that ended without handling it no longer holds it.
     db
-      .prepare(
-        "SELECT payload_json FROM routing_dispatch_outbox WHERE operation_id=? AND attempts>0",
-      )
+      .prepare(`SELECT payload_json,state,failure_code,generation,source_sha256,extraction_updated_at,manifest_key
+    FROM routing_dispatch_outbox WHERE operation_id=? AND attempts>0`)
       .bind(action),
     db
       .prepare(`SELECT state,lane FROM routing_dispatch_outbox WHERE raw_key=?
@@ -1914,12 +1917,23 @@ async function routeOne(
   ]);
   if (!sentRows || !priorRows || !failedRows || !frozenRows)
     throw new Error("Routing outcomes unavailable");
-  const sentAction = sentRows.results[0] as { payload_json: string } | undefined;
+  const sentAction = sentRows.results[0] as
+    | Pick<
+        Outbox,
+        | "payload_json"
+        | "state"
+        | "failure_code"
+        | "generation"
+        | "source_sha256"
+        | "extraction_updated_at"
+        | "manifest_key"
+      >
+    | undefined;
   const actionSent = !!sentAction;
-  const sentEvidence = sentAction
-    ? (JSON.parse(sentAction.payload_json) as { classification?: { evidenceCode?: string } })
-        .classification?.evidenceCode
+  const sentClassification = sentAction
+    ? (JSON.parse(sentAction.payload_json) as PluginOfferRequest).classification
     : undefined;
+  const sentEvidence = sentClassification?.evidenceCode;
   // An owner failure notification that was sent keeps retrying as one, like the failure
   // notification of ADR 0007, whatever the owner lanes say now.
   const failureSent = sentEvidence === OWNER_FAILURE_RESOLUTION.evidenceCode;
@@ -2129,7 +2143,8 @@ async function routeOne(
   const revokeBeforeCutoff = async () => {
     await db
       .prepare(`UPDATE routing_dispatch_outbox SET state='revoked',failure_code='received_before_cutoff',updated_at=?
-      WHERE operation_id=? AND state IN ('ready','retry')`)
+      WHERE operation_id=? AND (state IN ('ready','retry')
+        OR (state='revoked' AND failure_code='configuration_revoked'))`)
       .bind(now, await routingOperationId(item.rawKey, "action"))
       .run();
   };
@@ -2178,6 +2193,49 @@ async function routeOne(
     );
     return;
   }
+  // A notification that already left fumi and still has a retry keeps its own decision:
+  // rules, a classifier policy or an answer that changed since decide nothing about it.
+  // Otherwise the retry would conflict with the frozen body, or never be claimed, and the
+  // notification would be lost (ADR 0020 decision 3). The cutoff above still applies, and
+  // so does the end of a policy ignore, which revoked the row.
+  let sent: RoutingFallback | null = null;
+  if (
+    sentAction &&
+    sentClassification &&
+    !frozen &&
+    !beforeCutoff &&
+    (sentAction.state === "retry" ||
+      // A new revision revokes the retry of an adapter that is not a webhook, and the
+      // same generation takes it up again. A new generation is another destination.
+      (sentAction.state === "revoked" &&
+        sentAction.failure_code === "configuration_revoked" &&
+        sentAction.generation === config.artifact.generation))
+  ) {
+    sent = {
+      outcome: "notify",
+      category: sentClassification.category,
+      urgent: sentClassification.urgent,
+      evidenceCode: sentClassification.evidenceCode,
+      ...(sentEvidence === SPAM_EVIDENCE ? { spam: true as const } : {}),
+    };
+    if (fixed !== OWNER_FAILURE_RESOLUTION) fixed = null;
+    decision = null;
+    // A webhook body carries nothing read from the extraction, so one written again since
+    // changes nothing in it: like a failure notification, the retry then checks only the
+    // original bytes.
+    if (
+      destination.adapter.kind === "webhook" &&
+      sentAction.source_sha256 === item.rawSha256 &&
+      (sentAction.extraction_updated_at !== item.extractionUpdatedAt ||
+        sentAction.manifest_key !== item.manifestKey)
+    )
+      send = {
+        ...item,
+        basis: "frozen",
+        extractionUpdatedAt: sentAction.extraction_updated_at,
+        manifestKey: sentAction.manifest_key,
+      };
+  }
   // A rule that names authDomain needs it (ADR 0017 item 9): read only now, after the
   // owners and the destination checks, so an unreadable original holds only the rules'
   // decision. An SMS has none.
@@ -2201,7 +2259,7 @@ async function routeOne(
       return;
     }
   }
-  let resolution: RoutingFallback | null = fixed;
+  let resolution: RoutingFallback | null = fixed ?? sent;
   // Kept for the web client's list: with the job when the rule ends the routing, with
   // the notification's lane when it sends one. A decision the classifier resolves, and
   // a fixed failure notification, have no rule.
@@ -2289,7 +2347,7 @@ async function routeOne(
     runtime,
     budget,
     resolution,
-    fixed !== FAILURE_RESOLUTION && fixed !== OWNER_FAILURE_RESOLUTION,
+    fixed !== FAILURE_RESOLUTION && fixed !== OWNER_FAILURE_RESOLUTION && send.basis !== "frozen",
     ruleId,
   );
   if (typeof state !== "string") {

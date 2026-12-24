@@ -824,7 +824,7 @@ describe("durable routing dispatch in workerd", () => {
     await withOwner(config, ["subject"], "2.0.0");
     await configure(config);
     await advance();
-    expect((await repairRoutingDispatch(env, run)).status).toBe("draining");
+    expect((await repairRoutingDispatch(env, run)).status).toBe("complete");
     expect(owner.requests).toHaveLength(1);
     expect((await rows())[0]!.state).toBe("uncertain");
     // An uncertain answer leaves the mail new.
@@ -1828,6 +1828,14 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     clock += 3_600_000;
     await repairRoutingDispatch(env, run);
+    // The rule decides at once, although the notification was attempted.
+    expect(
+      await env.MAIL_CATALOG.prepare(
+        "SELECT failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(item.rawKey)
+        .first("failure_code"),
+    ).toBe("static_rule");
     clock += 3_600_000;
     await repairRoutingDispatch(env, run, item.rawKey);
     expect(sent).toHaveLength(1);
@@ -3612,7 +3620,7 @@ describe("durable routing dispatch in workerd", () => {
     expect(destination.requests[1]?.requestSha256).toBe(destination.requests[0]?.requestSha256);
     expect((await rows())[0]?.state).toBe("handled");
   });
-  it("keeps an attempted notification frozen when its classification changes", async () => {
+  it("retries an attempted notification unchanged when its classification changes", async () => {
     const config = artifact();
     config.routing.configJson = JSON.stringify({
       schemaVersion: 1,
@@ -3636,8 +3644,93 @@ describe("durable routing dispatch in workerd", () => {
     destination.setOffer("handled");
     await advance();
     await repairRoutingDispatch(env, run);
+    expect(destination.requests).toHaveLength(2);
+    expect(destination.requests[1]?.requestSha256).toBe(destination.requests[0]?.requestSha256);
+    expect(destination.requests[1]?.classification?.category).toBe("billing");
+    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["handled", 2]]);
+  });
+  const ignoreAll = JSON.stringify({
+    schemaVersion: 1,
+    adoptions: [],
+    rules: [{ id: "synthetic-noise", priority: 1, match: 'channel != ""', outcome: "ignore" }],
+    fallback: "unresolved",
+  });
+  it("does not take an attempted notification to a new destination that would not notify it", async () => {
+    const config = artifact();
+    await configure(config);
+    await source();
+    const first = service("retryable_error"),
+      second = service();
+    const run = runtime({ "active-a": first.binding, "active-b": second.binding });
+    await repairRoutingDispatch(env, run);
+    expect(first.requests).toHaveLength(1);
+    config.destination = { ...config.destination, id: "active-b", adapter: rpcAdapter("active-b") };
+    config.routing.configJson = ignoreAll;
+    config.revision = 2;
+    config.generation = 2;
+    await configure(config);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect(first.requests).toHaveLength(1);
+    expect(second.requests).toHaveLength(0);
+    expect((await rows())[0]!.state).toBe("revoked");
+  });
+  it("ends an attempted notification for good at a cutoff that is moved past its mail", async () => {
+    const config = artifact();
+    const before = config.notifyReceivedAfter;
+    await configure(config);
+    const item = await source();
+    const destination = service("retryable_error");
+    const run = runtime({ "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    config.notifyReceivedAfter = "2026-11-13T00:00:00.000Z";
+    config.revision = 2;
+    await configure(config);
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect((await rows())[0]).toMatchObject({
+      state: "revoked",
+      failure_code: "received_before_cutoff",
+    });
+    const outcome = () =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT state,failure_code FROM routing_dispatch_jobs WHERE raw_key=?",
+      )
+        .bind(item.rawKey)
+        .first();
+    expect(await outcome()).toEqual({ state: "ignored", failure_code: "received_before_cutoff" });
+    config.notifyReceivedAfter = before;
+    config.routing.configJson = ignoreAll;
+    config.revision = 3;
+    await configure(config);
+    await advance();
+    await repairRoutingDispatch(env, run, item.rawKey);
     expect(destination.requests).toHaveLength(1);
-    expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["retry", 1]]);
+    expect(await outcome()).toEqual({ state: "ignored", failure_code: "static_rule" });
+  });
+  it("does not revive an attempted notification that the policy gate ended", async () => {
+    const config = artifact();
+    await configure(config);
+    const item = await source();
+    const destination = service("retryable_error");
+    const run = runtime({ "active-a": destination.binding });
+    await repairRoutingDispatch(env, run);
+    run.gateNotification = async () => ({ outcome: "ignore", evidenceCode: "acknowledged_case" });
+    await advance();
+    await repairRoutingDispatch(env, run);
+    expect((await rows())[0]).toMatchObject({
+      state: "revoked",
+      failure_code: "acknowledged_case",
+    });
+    run.gateNotification = async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" });
+    config.routing.configJson = ignoreAll;
+    config.revision = 2;
+    await configure(config);
+    await advance();
+    await repairRoutingDispatch(env, run, item.rawKey);
+    expect(destination.requests).toHaveLength(1);
   });
   it.each([
     { category: "https://attacker.example.com/webhook" },

@@ -518,16 +518,16 @@ describe("live rule set changes", () => {
     ]);
   });
 
-  it("reports draining while a notification is being sent, and moves at the next pass", async () => {
+  it("moves at once while a notification is being sent, and leaves that one alone", async () => {
     await seed();
     await outbox("sending");
     expect(
       await call("propose_routing_rule", { expected_rule_set_id: 3, rule: secretRule }),
-    ).toMatchObject({ rule_set_id: 4, dispatch: "draining" });
-    expect(await control()).toMatchObject({ revision: 3, accepting: 0 });
-    await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET state='handled'").run();
-    await repairRoutingDispatch(env, {});
+    ).toMatchObject({ rule_set_id: 4, dispatch: "active" });
     expect(await control()).toMatchObject({ revision: 4, accepting: 1 });
+    expect(
+      await env.MAIL_CATALOG.prepare("SELECT state FROM routing_dispatch_outbox").first("state"),
+    ).toBe("sending");
   });
 
   it("still turns dispatch off while a notification is uncertain", async () => {

@@ -246,9 +246,9 @@ export async function changeRuleSet(
   if (!current) throw new RuleChangeError("configuration_absent");
   if (current.id !== change.expectedRuleSetId)
     throw new RuleChangeError("configuration_conflict", "expected_rule_set_id");
-  // Moving to a new set waits until no row is in flight, and an uncertain row waits for
-  // a manual receipt: a change now would leave dispatch closed behind it. Turning
-  // dispatch off moves nothing, so it stays possible.
+  // Refused since an uncertain row, which waits for a manual receipt, kept dispatch closed
+  // behind a new set. It no longer does (docs/routing-dispatch.md#changing-rules-over-mcp).
+  // Turning dispatch off stays possible.
   const disableOnly =
     change.operation === "settings" &&
     change.enabled === false &&
