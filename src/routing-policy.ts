@@ -12,7 +12,6 @@ import {
   claudeFetch,
   ClaudeRefusedError,
   INTERNAL_ERROR,
-  isClaudeRefusal,
   type ClaudeEnvironment,
 } from "./claude-credential.ts";
 import { htmlToText } from "./html-text.ts";
@@ -22,6 +21,7 @@ import { policyJson, readPolicy } from "./routing-config-store.ts";
 import type { RoutingMetadata } from "./routing.ts";
 import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from "./routing-auth.ts";
 import {
+  CLASSIFICATION_FAILED_EVIDENCE,
   classifierOutcome,
   NOTE_IGNORE_PREFIX,
   SPAM_EVIDENCE,
@@ -248,24 +248,10 @@ const CLASSIFICATION_FAILED: PolicyResolution = {
   outcome: "notify",
   category: null,
   urgent: false,
-  evidenceCode: "classification_failed",
+  evidenceCode: CLASSIFICATION_FAILED_EVIDENCE,
 };
-/** How long after receipt a hold that has no attempts to run out of is waited out. */
+/** How long a hold that spends no attempt is waited out, from the first one. */
 const UNJUDGED_MS = 60 * 60_000;
-/** Holds about this mail or the credential. The rest pass by themselves (a concurrent
- * change, the day's budget) or are the owner's choice (no policy, or a disabled one). */
-const isUnjudged = (code: string) =>
-  isClaudeRefusal(code) ||
-  [
-    "body_not_supported",
-    "body_unavailable",
-    "body_changed",
-    "body_exceeds_bound",
-    "html_exceeds_bound",
-    "html_conversion_failed",
-    "auth_domain_unavailable",
-    "model_not_configured",
-  ].includes(code);
 /** A stored answer by its ADR 0017 name (`classifierOutcome`). */
 function storedResolution(resolution: Omit<PolicyResolution, "outcome"> & { outcome: string }) {
   return {
@@ -417,31 +403,11 @@ export function classifierMessage(
 
 /** Only called after deterministic rules and exclusive owners leave mail unresolved. Mail
  * the classifier cannot judge is notified as `classification_failed`: once its three
- * attempts are spent, or, for a hold without attempts, an hour after receipt. */
+ * attempts are spent, or an hour after the first hold that spends none. */
 export async function resolveRoutingPolicy(
   env: PolicyEnvironment,
   source: PolicySource,
   runtime: { fetch?: typeof fetch; now?: () => number } = {},
-): Promise<PolicyResolution> {
-  const resolution = await classify(env, source, runtime);
-  if (resolution.outcome !== "unknown") return resolution;
-  if (resolution.evidenceCode === ATTEMPTS_EXHAUSTED) return CLASSIFICATION_FAILED;
-  const receivedAt = routingReceivedAt(source.receivedAt ?? null);
-  const now = runtime.now?.() ?? Date.now();
-  return isUnjudged(resolution.evidenceCode) &&
-    receivedAt !== null &&
-    now >= receivedAt + UNJUDGED_MS
-    ? CLASSIFICATION_FAILED
-    : resolution;
-}
-
-/** No attempt is left: every one failed, or stopped without an answer. */
-const ATTEMPTS_EXHAUSTED = "model_attempts_exhausted";
-
-async function classify(
-  env: PolicyEnvironment,
-  source: PolicySource,
-  runtime: { fetch?: typeof fetch; now?: () => number },
 ): Promise<PolicyResolution> {
   const now = runtime.now?.() ?? Date.now();
   let loaded: Awaited<ReturnType<typeof loadRoutingPolicy>>;
@@ -474,8 +440,33 @@ async function classify(
     return (await currentPolicy(env, source, object.etag))
       ? storedResolution(JSON.parse(previous.result_json) as PolicyResolution)
       : held("policy_or_source_changed");
+  await db
+    .prepare(`INSERT INTO ${table}(raw_key,policy_sha256,source_sha256,manifest_key,state,updated_at)
+    VALUES (?,?,?,?,'pending',?) ON CONFLICT(raw_key,policy_sha256) DO UPDATE SET
+      source_sha256=excluded.source_sha256,manifest_key=excluded.manifest_key,state='pending',
+      attempts=0,lease_token=NULL,lease_until=0,next_attempt_at=0,result_json=NULL,
+      failure_code=NULL,held_since=NULL,updated_at=excluded.updated_at
+      WHERE (${table}.source_sha256!=excluded.source_sha256
+        OR ${table}.manifest_key!=excluded.manifest_key)
+      AND ${table}.lease_until<=?`)
+    .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey, now, now)
+    .run();
+  /** A hold that spends no attempt: recorded, and a failure an hour after the first. */
+  const unjudged = async (code: string) => {
+    const row = await db
+      .prepare(`UPDATE ${table} SET state='held',failure_code=?,held_since=COALESCE(held_since,?),updated_at=?
+      WHERE raw_key=? AND policy_sha256=? AND source_sha256=? AND manifest_key=? AND state!='complete'
+      AND lease_until<=? RETURNING held_since`)
+      .bind(code, now, now, source.rawKey, policySha, source.rawSha256, source.manifestKey, now)
+      .first<{ held_since: number }>();
+    return row && now >= row.held_since + UNJUDGED_MS ? failedOrChanged() : held(code);
+  };
+  const failedOrChanged = async () =>
+    (await currentPolicy(env, source, object.etag))
+      ? CLASSIFICATION_FAILED
+      : held("policy_or_source_changed");
   const send = claudeFetch(env, runtime.fetch);
-  if (!send) return held("model_not_configured");
+  if (!send) return unjudged("model_not_configured");
   // Only the notes in force when the mail was received (fumi#500): the same mail always
   // reads the same notes, so a cached answer under this policy stays right.
   const notes = activeSenderNotes(
@@ -491,7 +482,8 @@ async function classify(
       signals = await routingSignals(env, source.rawKey, source.rawSha256, now);
     } catch (error) {
       if (!(error instanceof AuthDomainUnavailableError)) throw error;
-      if (notes.some((note) => note.field === "authDomain")) return held("auth_domain_unavailable");
+      if (notes.some((note) => note.field === "authDomain"))
+        return unjudged("auth_domain_unavailable");
     }
   const authDomain = signals?.authDomain ?? null;
   const matched = matchedSenderNotes(notes, { ...source.metadata, authDomain });
@@ -505,19 +497,8 @@ async function classify(
     ? `\n\nSender notes for this ${source.sms ? "SMS" : "email"}:\n${matched.map((note) => note.text).join("\n")}`
     : "";
   const content = await classifierBody(env, source);
-  if ("code" in content) return held(content.code);
+  if ("code" in content) return unjudged(content.code);
   const token = crypto.randomUUID();
-  await db
-    .prepare(`INSERT INTO ${table}(raw_key,policy_sha256,source_sha256,manifest_key,state,updated_at)
-    VALUES (?,?,?,?,'pending',?) ON CONFLICT(raw_key,policy_sha256) DO UPDATE SET
-      source_sha256=excluded.source_sha256,manifest_key=excluded.manifest_key,state='pending',
-      attempts=0,lease_token=NULL,lease_until=0,next_attempt_at=0,result_json=NULL,
-      failure_code=NULL,updated_at=excluded.updated_at
-      WHERE (${table}.source_sha256!=excluded.source_sha256
-        OR ${table}.manifest_key!=excluded.manifest_key)
-      AND ${table}.lease_until<=?`)
-    .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey, now, now)
-    .run();
   const reservation = await db
     .prepare(`UPDATE ${table} SET state='pending',attempts=attempts+1,
     lease_token=?,lease_until=?,updated_at=? WHERE raw_key=? AND policy_sha256=? AND source_sha256=?
@@ -540,14 +521,12 @@ async function classify(
       AND manifest_key=? AND state!='complete' AND lease_until<=? AND attempts>=3`)
       .bind(source.rawKey, policySha, source.rawSha256, source.manifestKey, now)
       .first();
-    if (!spent) return held("model_attempt_held");
-    return (await currentPolicy(env, source, object.etag))
-      ? held(ATTEMPTS_EXHAUSTED)
-      : held("policy_or_source_changed");
+    return spent ? failedOrChanged() : held("model_attempt_held");
   }
   let resolution: PolicyResolution = held("model_unavailable");
   let spamAnswer = false;
   let budgetReserved = false;
+  let refused = false;
   try {
     if (!(await reserveModelCall(db, now, config.maxCallsPerDay)))
       resolution = held("model_budget_exhausted");
@@ -602,9 +581,12 @@ async function classify(
           };
         else if (decision.reasonCode === "spam")
           // Spam is closed only while the policy's switch is on, and never an SMS: the
-          // phone shows it already (ADR 0021 decision 5). Either way it is flagged below.
+          // phone shows it already (ADR 0021 decision 5), nor mail read only in part. Either way it is flagged below.
           resolution = {
-            outcome: config.allowSpamIgnore === true && !source.sms ? "ignore" : "leave",
+            outcome:
+              config.allowSpamIgnore === true && !source.sms && !content.truncated
+                ? "ignore"
+                : "leave",
             category: null,
             urgent: false,
             evidenceCode: SPAM_EVIDENCE,
@@ -612,9 +594,10 @@ async function classify(
         else if (decision.outcome === "ignore") {
           // The classifier closes mail only for a reason a matched authenticated note
           // allows, and only while the policy's switch is on (item 12); else `leave`.
-          // An answer the model marked urgent is never closed, whatever the note allows.
+          // An answer the model marked urgent is never closed, whatever the note allows, and
+          // neither is mail it read only the beginning of.
           const note =
-            config.allowModelIgnore && !decision.urgent
+            config.allowModelIgnore && !decision.urgent && !content.truncated
               ? allowing.find((item) => item.ignore.includes(decision.reasonCode))
               : undefined;
           resolution = note
@@ -648,6 +631,7 @@ async function classify(
       if (error.code !== INTERNAL_ERROR) {
         await returnModelCall(db, now);
         budgetReserved = false;
+        refused = true;
       }
     } else resolution = held("model_invalid_or_unavailable");
   }
@@ -655,18 +639,23 @@ async function classify(
   // or left (ADR 0021 decisions 4 and 5).
   if (spamAnswer && resolution.outcome !== "unknown") resolution = { ...resolution, spam: true };
   // A concurrent administrator change or MIME revision invalidates the answer.
-  if (!(await currentPolicy(env, source, object.etag)))
+  if (!(await currentPolicy(env, source, object.etag))) {
     resolution = held("policy_or_source_changed");
+    refused = false;
+  }
   const finishedAt = runtime.now?.() ?? Date.now();
   const saved = await db
     .prepare(`UPDATE ${table} SET state=?,result_json=?,failure_code=?,
-    attempts=attempts-?,lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?
-    WHERE raw_key=? AND policy_sha256=? AND lease_token=? AND lease_until>?`)
+    attempts=attempts-?,held_since=CASE WHEN ? THEN COALESCE(held_since,?) ELSE held_since END,
+    lease_token=NULL,lease_until=0,next_attempt_at=?,updated_at=?
+    WHERE raw_key=? AND policy_sha256=? AND lease_token=? AND lease_until>? RETURNING held_since`)
     .bind(
       resolution.outcome === "unknown" ? "held" : "complete",
       JSON.stringify(resolution),
       resolution.outcome === "unknown" ? resolution.evidenceCode : null,
       Number(!budgetReserved),
+      Number(refused),
+      finishedAt,
       finishedAt + 900_000,
       finishedAt,
       source.rawKey,
@@ -674,8 +663,11 @@ async function classify(
       token,
       finishedAt,
     )
-    .run();
-  return saved.meta.changes ? resolution : held("model_lease_changed");
+    .first<{ held_since: number | null }>();
+  if (!saved) return held("model_lease_changed");
+  return refused && saved.held_since !== null && finishedAt >= saved.held_since + UNJUDGED_MS
+    ? CLASSIFICATION_FAILED
+    : resolution;
 }
 
 /**

@@ -438,19 +438,22 @@ describe("bounded private routing policy in workerd", () => {
     ).toBe("body_changed");
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it("notifies mail it cannot read, an hour after receipt", async () => {
+  it("notifies mail it cannot read, an hour after the first hold", async () => {
     await configure();
     const fetcher = vi.fn<typeof fetch>();
     const input = {
       ...(await source("synthetic-unreadable", 1, `<p>${"x".repeat(512 * 1024)}</p>`)),
-      receivedAt: new Date(now).toISOString(),
+      // Received long ago: the wait still starts with the first hold.
+      receivedAt: "2026-11-01T00:00:00.000Z",
     };
     const at = (time: number) =>
       resolveRoutingPolicy(modelEnv(), input, { fetch: fetcher, now: () => time });
-    expect(await at(now + 3_599_999)).toMatchObject({
-      outcome: "unknown",
-      evidenceCode: "html_exceeds_bound",
-    });
+    for (const time of [now, now + 300_000, now + 3_599_999])
+      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+      expect(await at(time)).toMatchObject({
+        outcome: "unknown",
+        evidenceCode: "html_exceeds_bound",
+      });
     expect(await at(now + 3_600_000)).toEqual({
       outcome: "notify",
       category: null,
@@ -464,6 +467,50 @@ describe("bounded private routing policy in workerd", () => {
       evidenceCode: "policy_disabled",
     });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("leaves a third attempt that is still running alone", async () => {
+    await configure({ maxCallsPerDay: 10 });
+    const input = await source();
+    const failing = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => new Response("", { status: 500 }));
+    for (const attempt of [0, 1])
+      // oxlint-disable-next-line no-await-in-loop -- Attempts run in order.
+      await resolveRoutingPolicy(modelEnv(), input, {
+        fetch: failing,
+        now: () => now + attempt * 900_000,
+      });
+    const at = now + 1_800_000;
+    let meanwhile: Awaited<ReturnType<typeof resolveRoutingPolicy>> | undefined;
+    const third = await resolveRoutingPolicy(modelEnv(), input, {
+      fetch: async () => {
+        meanwhile = await resolveRoutingPolicy(modelEnv(), input, {
+          fetch: failing,
+          now: () => at + 1000,
+        });
+        return output();
+      },
+      now: () => at,
+    });
+    expect(meanwhile).toMatchObject({ outcome: "unknown", evidenceCode: "model_attempt_held" });
+    expect(third.evidenceCode).toBe("model_action_required");
+  });
+  it("never closes mail it read only the beginning of", async () => {
+    await configure({ allowSpamIgnore: true });
+    const spam = { ...review, outcome: "ignore", reasonCode: "spam", category: null };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => output(spam));
+    const runtime = { fetch: fetcher, now: () => now };
+    const short = await source("synthetic-short-spam");
+    expect(await resolveRoutingPolicy(modelEnv(), short, runtime)).toMatchObject({
+      outcome: "ignore",
+      evidenceCode: "model_spam",
+    });
+    const long = await source("synthetic-long-spam", 1, undefined, "x".repeat(25_000));
+    const left = { outcome: "leave", evidenceCode: "model_spam", spam: true };
+    expect(await resolveRoutingPolicy(modelEnv(), long, runtime)).toMatchObject(left);
+    // The saved answer reads the same.
+    expect(await resolveRoutingPolicy(modelEnv(), long, runtime)).toMatchObject(left);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it("keeps holding mail once the day's budget is spent, however long ago it came", async () => {
     await configure({ maxCallsPerDay: 1 });

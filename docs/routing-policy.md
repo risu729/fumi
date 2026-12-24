@@ -12,8 +12,7 @@ The [credential](anthropic-federation.md#configuration) is the optional Worker
 secret `ROUTING_ANTHROPIC_API_KEY`, or a binding without a stored key. Absent,
 disabled or invalid configuration holds unresolved mail without calling a
 provider; with an enabled policy and no credential the mail is
-[notified as a failure](#mail-the-classifier-cannot-judge) an hour after
-receipt.
+[notified as a failure](#mail-the-classifier-cannot-judge) an hour later.
 
 The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`,
 `model`, `instructions`, `maxCallsPerDay` (1–1000), `minimumConfidence` (0.5–1),
@@ -108,18 +107,27 @@ ends the wait is an agent's choice:
 - **After three failed attempts** (a provider error, an invalid answer, or a
   call that stopped without one): at the next pass, about 35 minutes after the
   first attempt.
-- **An hour after receipt**, for a hold that spends no attempt: a body or HTML
-  that is missing, altered or cannot be read or converted
-  (`body_not_supported`, `body_unavailable`, `body_changed`,
-  `body_exceeds_bound`, `html_exceeds_bound`, `html_conversion_failed`), an
-  original a sender note needs and that cannot be read
-  (`auth_domain_unavailable`), and a missing or
+- **An hour after the first hold** that spends no attempt (`held_since` in the
+  classification's row, migration 0064), so that one passing error on an old
+  mail is not a failure yet: a body or HTML that is missing, altered or cannot
+  be read or converted (`body_not_supported`, `body_unavailable`,
+  `body_changed`, `body_exceeds_bound`, `html_exceeds_bound`,
+  `html_conversion_failed`), an original a sender note needs and that cannot be
+  read (`auth_domain_unavailable`), and a missing or
   [refused](anthropic-federation.md#failures) credential. While the credential
-  is broken every mail that no rule decides is therefore notified.
+  is broken every mail that no rule decides is therefore notified. A text part
+  so large that extraction keeps it
+  [as a file](mime-extraction.md#large-text-parts) counts as
+  `body_not_supported`.
+
+Mail judged only by its beginning is never closed: an `ignore` answer is `leave`
+for it, so the sweep reads the rest (an agent's choice).
 
 Mail stays held, as before, when the day's budget is spent (it is judged after
 00:00 UTC), when there is no usable policy or the owner disabled it, and while
-the mail or the policy changes during the call.
+the mail or the policy changes during the call. A mail whose original cannot be
+read is also held before the classifier while any rule reads `authDomain`
+([rule inputs](routing-shadow.md#cel-implementation-and-bounds)).
 
 A failure is not stored as the classifier's answer. Before its first attempt to
 notify, an answer that comes after all, such as under a new policy, replaces it;
