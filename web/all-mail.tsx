@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import LoaderCircle from "lucide-react/icons/loader-circle";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FilterChips, type Kind } from "./filters.tsx";
+import type { Kind } from "./filters.tsx";
 import { here, kindOf, type ListSearch, pageOf, position, queryOf } from "./list-address.ts";
 import {
   AHEAD,
@@ -15,8 +15,7 @@ import {
 } from "./live-list.tsx";
 import { byDay, MailList } from "./mail-list.tsx";
 import { getMailList, type ListAnswer, searchMail } from "./mail.ts";
-import { SearchBox } from "./search-box.tsx";
-import { readQuery, smsQueryRest, withTyped, writeQuery } from "./search-query.ts";
+import { SearchTop } from "./search-top.tsx";
 import { Column } from "./shell.tsx";
 import { useStateNews, withNews } from "./state-news.ts";
 import { listPane, useWide } from "./wide.ts";
@@ -81,9 +80,8 @@ function List({ data, search }: { data: AllMailData; search: ListSearch }) {
 }
 
 /**
- * The top of the screen, the same for the list and the search: the search box with the
- * words of the query, and its filters as chips, which write the query's operators
- * (docs/web-client.md, "Filters").
+ * The top of the screen, the same for the list and the search: the search box and the
+ * conditions, which write the query (docs/web-client.md, "Conditions").
  */
 function Top(props: { q: string; kind: Kind | null; now: number | null }) {
   // The query asked for last, while its answer is on its way: a choice shows at once, and
@@ -91,54 +89,16 @@ function Top(props: { q: string; kind: Kind | null; now: number | null }) {
   const asked = useLocation({
     select: ({ pathname, search }) => (pathname === "/mail" ? (search as ListSearch) : null),
   });
-  const q = asked ? queryOf(asked) : props.q;
-  const kind = asked ? kindOf(asked) : props.kind;
-  const { filters, rest } = readQuery(q);
   const navigate = useNavigate();
-  const go = (query: string, only: Kind | null) =>
-    void navigate({ to: "/mail", search: here(query, only) });
   return (
-    <>
-      <header className="sticky top-0 z-[2] bg-surface px-4 pt-1.5 pb-1">
-        <h1 className="sr-only">All mail</h1>
-        {/* Another query starts the box again: an operator typed in it is a chip now. */}
-        <SearchBox
-          key={JSON.stringify([q, kind])}
-          value={rest}
-          hint={HINT}
-          onSearch={(text) => go(withTyped(text, filters), kind)}
-        />
-      </header>
-      {/* The filters of the query, the same chips whatever reads it. */}
-      <FilterChips
-        filters={filters}
-        kind={kind}
-        now={props.now}
-        onChange={(next, only) =>
-          go(writeQuery(only === "sms" ? smsQueryRest(rest) : rest, next), only)
-        }
-      />
-    </>
+    <SearchTop
+      q={asked ? queryOf(asked) : props.q}
+      kind={asked ? kindOf(asked) : props.kind}
+      now={props.now}
+      onSearch={(query, only) => void navigate({ to: "/mail", search: here(query, only) })}
+    />
   );
 }
-
-/** What the box says it takes, under it while it is empty and has the focus. */
-const HINT = (
-  <>
-    <p>
-      Words are looked for in bodies and text attachments, as one phrase of at least 3 characters,
-      in live and imported mail.
-    </p>
-    <p>
-      Narrow with <code>from:</code>, <code>to:</code>, <code>subject:</code>,{" "}
-      <code>after:2026-12-01</code>, <code>before:</code>, <code>has:attachment</code>,{" "}
-      <code>in:inbox</code>, <code>in:sent</code>, <code>is:todo</code> (<code>new</code>,{" "}
-      <code>kept</code>, <code>done</code>, <code>unmarked</code>), <code>outcome:notified</code>{" "}
-      (or <code>-outcome:</code>), <code>is:spam</code> or <code>-is:spam</code>. Use commas for
-      alternatives like <code>is:new,done</code> or <code>outcome:ignored,none</code>.
-    </p>
-  </>
-);
 
 type Found = Awaited<ReturnType<typeof searchMail>>;
 type FoundReady = Extract<Found, { status: "ready" }>;
@@ -334,7 +294,7 @@ function Results(props: { resultsKey: string; search: ListSearch; found: Found |
         {view ? (
           <>
             {kind === null ? (
-              <p className="px-4 pb-1 text-[13px] text-muted">
+              <p className="px-4 pt-1.5 pb-1 text-[13px] text-muted">
                 Mail only. Search does not cover SMS yet.
               </p>
             ) : null}

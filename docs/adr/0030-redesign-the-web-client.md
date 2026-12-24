@@ -65,8 +65,17 @@ Date: 2026-12-24
   arrows lead to the mails around it. What fumi did with it is one line; why,
   the sender's verification, the plain text and the mail's ID are one tap
   further. A reply has what it answers above its text.
-- **Filters**: one chip for each field, which opens a list of single choices and
-  applies the choice at once. The filter sheet goes.
+- **Conditions** are chosen from the search box. At rest the box stands alone,
+  with only the conditions in force under it. It opens every choice at once, as
+  plain words on five lines over the rows, and each tap applies one while the
+  lines stay; what is typed is turned into suggestions of words, a subject, a
+  sender or a condition. This took the place of one chip for each field with a
+  list behind it, the first form of this ADR in place of the filter sheet: seven
+  equal pills over every list, most of them past the edge of a phone's screen,
+  named after fields and not after what they give, and two taps for each choice.
+  The owner on it at 14:58 UTC: "the search screen is awful, where the
+  conditions are chosen. Fix it fundamentally", and on this form as described at
+  15:07 UTC: "go with that for now".
 - **Files** open from the list's paperclip in a viewer that moves between a
   mail's files by a swipe or the arrow keys. **Loading** has screens of its own:
   the shape of the rows, and the mail's subject and sender from its row while

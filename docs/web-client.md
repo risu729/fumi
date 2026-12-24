@@ -22,8 +22,8 @@ manifest, the icons and the service worker.
 
 The redesign of [ADR 0030](adr/0030-redesign-the-web-client.md) is built in
 parts: its look, the two-line rows, To do as the home screen and the
-[panes](#places-and-panes) of a wide window are in. The filters, the mail page
-and the settings screen still have their earlier layout in the new colours.
+[panes](#places-and-panes) of a wide window are in. The settings screen still
+has its earlier layout in the new colours.
 
 Not implemented: sending.
 
@@ -200,20 +200,21 @@ search without a word.
 
 - **The address says what is shown.** `?q=` holds the query, the same text the
   MCP search tools take, and `?type=mail` or `?type=sms` the kind. The box shows
-  the query's words and the chips its filters ([filters](#filters)); every
-  filter is offered whatever is shown.
+  the query's words, and under it stand its [conditions](#conditions); every one
+  is offered whatever is shown.
 - **Who reads it.** With nothing in `q`, or only a state (`is:new`, `is:kept`,
   `is:todo`, `is:done`, `is:unmarked`), a result (`outcome:<result>`,
-  `-outcome:<result>`, including several choices per operator) and
-  the spam flag (`is:spam`), the list reads it itself (`listReads` in
-  `web/search-query.ts`, `listFilterSql` in `src/mail-read.ts`): live mail and
-  SMS, newest first, both ways, kept up to date, with the clauses the search
-  tools use for those operators, so `/mail?q=is:done` lists what `search_emails`
-  with `is:done` finds (copies included). Anything else (words, From, To, Date,
-  Files, `-is:spam`, `subject:`, `in:`) is the [search](#search): live and
-  imported mail, no SMS, a line above the rows says "Mail only". With SMS alone,
-  the search's filters are not offered, and an address that has them says "SMS
-  are found by State and Handling alone." with a link to search mail.
+  `-outcome:<result>`, including several choices per operator) and the spam flag
+  (`is:spam`), the list reads it itself (`listReads` in `web/search-query.ts`,
+  `listFilterSql` in `src/mail-read.ts`): live mail and SMS, newest first, both
+  ways, kept up to date, with the clauses the search tools use for those
+  operators, so `/mail?q=is:done` lists what `search_emails` with `is:done`
+  finds (copies included). Anything else (words, From, To, Date, Files,
+  `-is:spam`, `subject:`, `in:`) is the [search](#search): live and imported
+  mail, no SMS, a line above the rows says "Mail only". With SMS alone, the
+  search's conditions are not offered, words typed in the box are a search of
+  mail, and an address that has them says "SMS are found by State and Handling
+  alone." with a link to search mail.
 - **Results.** They scroll on downwards as the list does (the search's own
   position in `?page=`), and a return from a mail finds the rows and the place
   it left. A pull reads the first results again in their place;
@@ -223,17 +224,15 @@ search without a word.
   `page` of it is dropped), keeping `type`; [To do](#to-do) has those of `/`. A
   page opened before the change that still sends `show` to the list's server
   function is read the same way.
-- **The box's** empty state under it, while it has the focus, says what it
-  takes, every operator included.
-
-These are the rows the MCP tool `search_emails` returns for
-`archive_source: "email_routing"` with `expand_copies: true`, but the list has
-its own query (`listLiveMail` in `src/mail-read.ts`). `searchMail` looks up the
-copy group of every row before it returns it, which read about 6,000 catalog
-rows for one page of 50 (measured on synthetic data in the review of the first
-version, 2026-12-11); this list is read again once a minute and shows no copies,
-so it walks the index of the page order (`archive_sources_search_kind_order`)
-and reads about 400.
+- **The box** opens what can narrow the list, and lists every operator it takes
+  behind "Search operators". These are the rows the MCP tool `search_emails`
+  returns for `archive_source: "email_routing"` with `expand_copies: true`, but
+  the list has its own query (`listLiveMail` in `src/mail-read.ts`).
+  `searchMail` looks up the copy group of every row before it returns it, which
+  read about 6,000 catalog rows for one page of 50 (measured on synthetic data
+  in the review of the first version, 2026-12-11); this list is read again once
+  a minute and shows no copies, so it walks the index of the page order
+  (`archive_sources_search_kind_order`) and reads about 400.
 
 A row, as the server function returns it:
 
@@ -360,7 +359,7 @@ A row, as the server function returns it:
   row is one link; for a screen reader it starts with the sender, the state, the
   files, the full time and the outcome in words.
 - **Top.** The search box, a `GET` form to `/mail`, 44 px tall, with the
-  [filters](#filters)' chips under it.
+  [conditions](#conditions) in force under it.
 - **Failures.** When the Worker cannot read the list, the screen says "Mail
   could not be loaded." with a "Try again" link that loads the page anew, and
   the log has `web_mail_list_failed` with the error's name. The error itself is
@@ -506,16 +505,16 @@ the job is restated only on the next routing pass.
 ### Not notified
 
 `/mail?q=-outcome:notified` lists the mail and SMS nobody was told about. The
-cross on the "Not notified" chip leads back to all mail (keeping the
-[type](#sms), if one is set). The full list shows no such chip: the owner asked
-for "Not notified" not to be shown by default (2026-12-11 16:25 UTC); the
-[Handling chip](#filters) chooses it. It leaves out the mail whose
-result is `notified` (the first row of the table above), read with
-`outcomeResultSql`, the outcome line's own reading, so no row it lists says
-"Notified". Everything else stays: handled by an owner, left, ignored,
-undecided, pending and failed mail, and mail without an outcome. The owner chose
-on 2026-12-18 at 15:30 UTC that it counts mail an owner handled too (before, the
-list left it out), as fumi did not notify the owner of it.
+cross on "Not notified" leads back to all mail (keeping the [type](#sms), if one
+is set). The full list shows no such condition: the owner asked for "Not
+notified" not to be shown by default (2026-12-11 16:25 UTC); the
+[Handling line](#conditions) chooses it. It leaves out the mail whose result is
+`notified` (the first row of the table above), read with `outcomeResultSql`, the
+outcome line's own reading, so no row it lists says "Notified". Everything else
+stays: handled by an owner, left, ignored, undecided, pending and failed mail,
+and mail without an outcome. The owner chose on 2026-12-18 at 15:30 UTC that it
+counts mail an owner handled too (before, the list left it out), as fumi did not
+notify the owner of it.
 
 - **Address.** `q` is kept by "Older mail", "Newest mail" and the once-a-minute
   read. The old `/?show=not-notified` leads here.
@@ -539,79 +538,85 @@ with an Undo for 6 s; a mail or SMS page has Done, Keep and Back to To do in its
 [Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
 2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
 
-### Filters
+### Conditions
 
-Each field of the query is one chip under the search box, the same whatever the
-[one screen](#one-screen) shows (`web/filters.tsx`). The owner asked on
-2026-12-11 at 16:25 UTC for filters on the search screen too ("filters and
-search overlap, so make the filters selectable on the search screen too"), and
-on 2026-12-24 at 11:08 UTC rejected the sheet that held them all, on which 17 of
-20 buttons were marked at once
-([ADR 0030](adr/0030-redesign-the-web-client.md)). A filter is one of the
-search's own operators, so a filter and a typed operator are the same thing, the
-address says what is shown, and the MCP tools take the same query
+What narrows the list is chosen in one place, the search box, the same whatever
+the [one screen](#one-screen) shows (`web/search-top.tsx`, `web/filters.tsx`).
+The owner asked on 2026-12-11 at 16:25 UTC for filters on the search screen too
+("filters and search overlap, so make the filters selectable on the search
+screen too"), rejected the sheet that held them all on 2026-12-24 at 11:08 UTC,
+and the row of seven chips that took its place at 14:58 UTC ("the search screen
+is awful, where the conditions are chosen. Fix it fundamentally"). At 15:07 UTC
+the owner approved the form below ("go with that for now",
+[ADR 0030](adr/0030-redesign-the-web-client.md)). A condition is one of the
+search's own operators, so a condition and a typed operator are the same thing,
+the address says what is shown, and the MCP tools take the same query
 (`web/search-query.ts`):
 
-| Chip      | Choices                                                                          | Operator                                                                               |
-| --------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| State     | Any, To do, Kept, Done                                                           | `is:todo`, `is:kept`, `is:done`                                                        |
-| From      | A name or address                                                                | `from:x`, `from:"x y"`                                                                 |
-| Handling  | Any, Notified, Not notified, Handled by a plugin, Undecided or failed, Spam      | `outcome:notified`, `-outcome:notified`, `outcome:owner`, `outcome:unknown,failed`, `is:spam` |
-| Date      | Any time, Last 7 days, Last 30 days, Pick dates                                  | `after:` and `before:` days                                                            |
-| Has files | On or off, by a tap                                                              | `has:attachment`                                                                       |
-| Type      | Mail and SMS, Mail, SMS                                                          | None: `?type=` beside `q`                                                              |
-| To        | A name or address                                                                | `to:x`                                                                                 |
+| Line     | Choices                                                            | Operator                                                                                      |
+| -------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Who      | From…, To…                                                         | `from:x`, `from:"x y"`, `to:x`                                                                |
+| When     | Last 7 days, Last 30 days, Dates…                                  | `after:` and `before:` days                                                                   |
+| What     | With files; Mail or SMS                                            | `has:attachment`; none for the kind: `?type=` beside `q`                                      |
+| State    | To do, Kept, Done                                                  | `is:todo`, `is:kept`, `is:done`                                                               |
+| Handling | Notified, Not notified, By a plugin, Undecided or failed, Spam     | `outcome:notified`, `-outcome:notified`, `outcome:owner`, `outcome:unknown,failed`, `is:spam` |
 
-- **Chips.** The ones in force come first, dark, with their value and a cross
-  that takes the field off. A tap on the value, or on a chip not in force, opens
-  the field's choices. On a phone the chips are one row that scrolls sideways,
-  and it returns to its start after a change; beside a mail they stand in lines.
-  The pill is 38 px tall with a target of 46 px.
-- **Choices.** They open from the foot of a phone's screen, and under the chip
-  on a wide window. One choice is in force at a time, with a check; a tap on one
-  applies it at once and closes them. Escape, a tap outside and the cross close
-  them without a change. Up and Down move between the choices, and the keyboard
-  returns to the chip. The chip shows the choice while the list is still read,
-  and one more choice made meanwhile is added to it: the chips stay as one list
-  gives way to another, while the search box starts again with each query. Above
-  a phone's keyboard the choices move up with it (`visualViewport`).
+- **At rest** only the search box stands over the rows. Below it are the
+  conditions in force and nothing else, each in words ("From bob", "Last 7
+  days") with a cross that takes it off; three or more have a Clear, which
+  leaves the words. A tap on the words opens the conditions.
+- **Open.** The box, or the button at its end, which raises no phone keyboard,
+  opens the lines between the box and the rows. Every choice is in view as a
+  plain word and nothing is marked until it is in force, when it is a dark pill.
+  A tap applies one at once, another tap takes it off, and one of a line's
+  choices takes the place of another (the kind and "With files" are apart). The
+  lines stay, so the next choice adds to it over the rows it already shows, also
+  while those are still read. The button or Escape closes them, and so do a
+  suggestion taken and a mail opened. Opened down the list, they stay under the
+  box until a choice starts the list again at its top. A target is 44 px tall.
+- **Suggestions.** Words typed and not searched yet take the place of the lines
+  with what they can become: "Text contains x", which Enter takes, "Subject
+  contains x", the conditions of that name ("file" gives "With files"), and at
+  most four senders, as the owner asked on 2026-12-11 at 16:25 UTC ("from, to
+  and the like must show suggestions while typing"). The text of mail is
+  searched from three characters, so fewer (a Japanese word is often two) are
+  looked for in subjects. A condition or a sender taken so replaces the words
+  typed and keeps the ones searched before. A text with an operator in it is
+  offered as it is.
+- **From and To.** Their choice turns the box into a field for a person: "To
+  contains x" for what is typed as it is, and six people at most, with nothing
+  typed the ones with the most mails. Then an address, its domain or a word of
+  its name that starts with what is typed comes first, then one that holds it,
+  each in order of its count of mails. The cross, or Backspace in the empty box,
+  leads back to words.
+- **Keys.** The box is a combobox (`web/suggestions.ts`), not a `<datalist>`,
+  which shows neither the names nor this order on every browser: Up and Down
+  move in the suggestions and Enter takes the marked one. Keys that pick a word
+  of an input method (Japanese) are left to it.
 - **What no choice writes.** A query may hold more than the choices offer, such
-  as `is:new,unmarked`, `outcome:left` or `-is:spam`. Such a filter shows in
-  words on its chip ("New, Unmarked", "Left, Not spam"), can be taken off, and
-  no choice is marked. See
-  [searching by state](mail-state.md#searching-by-state) for how Unmarked and No
-  result differ from New and Undecided.
-- **The box.** It shows the query's words and operators that are not chips, and
-  the chips the filters: the first `from:`, `to:`, `after:`, `before:` (each a
-  `YYYY-MM-DD` day), `has:attachment`, a state operator, `outcome:` or
-  `-outcome:notified`, and `is:spam` or `-is:spam` of
-  the query. An operator given more than once (every copy of it), a day not on
-  the calendar, a value quoted only in part, `subject:` and `in:` stay in the
-  box as typed. A search or a chip writes the box's words followed by
-  the filters' operators, and starts again at the top; a filter typed in the box
-  (`invoice from:bob`) takes the place of the chip's. A value with a space is
-  quoted, and a quote in a value is dropped, as the search could not read it.
-  While the box has focus and nothing typed, a panel under it lists the
-  operators it takes.
+  as `is:new,unmarked`, `outcome:left` or `-is:spam`. It shows in words after
+  the choices of its line ("New, Unmarked", "Left, Not spam") and can be taken
+  off. See [searching by state](mail-state.md#searching-by-state) for how
+  Unmarked and No result differ from New and Undecided. "Search operators" under
+  the lines lists what the box takes as text.
+- **The box** shows the query's words and the operators that are no condition.
+  The conditions are the first `from:`, `to:`, `subject:`, `after:`, `before:`
+  (each a `YYYY-MM-DD` day), `has:attachment`, a state operator, `outcome:` or
+  `-outcome:notified`, and `is:spam` or `-is:spam` of the query. An operator
+  given more than once (every copy of it), a day not on the calendar, a value
+  quoted only in part and `in:` stay in the box as typed. A search or a choice
+  writes the box's words followed by the conditions' operators, and starts again
+  at the top; one typed in the box (`invoice from:bob`) takes the place of the
+  one in force. A value with a space is quoted, and a quote in a value is
+  dropped, as the search could not read it.
 - **Before the script.** The box is a `GET` form, but it holds the words alone,
-  so a search sent before the page's script runs drops the filters, and the
-  chips need the script.
+  so a search sent before the page's script runs drops the conditions, and
+  choosing them needs the script.
 - **Days.** The search reads `after:` and `before:` as UTC days, as the MCP
-  tools do, so the picked dates say "Days start at 00:00 UTC", and "Last 7 days"
+  tools do, so the date fields say "Days start at 00:00 UTC", and "Last 7 days"
   is `after:` the UTC day 7 days ago. "Today" of design E is left out
   until days can start in the owner's time zone: in Tokyo the UTC day starts at
   09:00.
-- **Suggestions.** From and To suggest addresses while they are typed in, as the
-  owner asked on 2026-12-11 at 16:25 UTC ("from, to and the like must show
-  suggestions while typing"): six at most under the field. With nothing typed
-  they are the ones with the most mails; then an address, its domain or a word
-  of its name that starts with what is typed comes first, then one that holds
-  it, each in order of its count of mails. A row shows the name and the address.
-  A tap on it, or the arrow keys and Enter, applies the address; Enter alone, or
-  the last line ("From contains bob"), applies what is typed as it is. Keys that
-  pick a word of an input method (Japanese) are left to it. The field is a
-  combobox (`web/person-field.tsx`, `web/suggestions.ts`), not a `<datalist>`,
-  which shows neither the names nor this order on every browser.
 - **Where suggestions come from.** `mail_correspondents` (migration 0039,
   `src/mail-correspondents.ts`) holds one row per address a mail names in its
   From or To header (the first 20 To addresses), lower-cased, with the display
@@ -621,22 +626,22 @@ address says what is shown, and the MCP tools take the same query
   processing Workflow reads each new mail in a step after its reply links
   (`list-correspondents-v1`); a scheduled pass reads at most 1,000 mails, oldest
   source first, between full passes only new sources, and a new extraction is
-  read again (`mail_correspondent_sources`). From and To each read the 1,000
-  addresses with the most mails once they open
-  (`getCorrespondents`, under `mail:read`), keeps them for five minutes, and
-  filters them in the browser as the field is typed in, so a key asks the Worker
-  nothing. Each read counts every row of its field, about one per mail. A name
-  is the latest-sorting one an address was given. Header values are claims by
-  the sender: a suggestion only says what mail named. An address that holds a
+  read again (`mail_correspondent_sources`). The box reads the 1,000 senders
+  with the most mails once it opens, and the recipients once To is chosen
+  (`getCorrespondents`, under `mail:read`; `web/people.ts`), keeps them for five
+  minutes, and filters them in the browser as it is typed in, so a key asks the
+  Worker nothing. Each read counts every row of its field, about one per mail. A
+  name is the latest-sorting one an address was given. Header values are claims
+  by the sender: a suggestion only says what mail named. An address that holds a
   quote, a tab or a line break is left out, so that a picked one is one token of
   the search. Rows of a mail whose original is no longer present stay until it
   is extracted again.
 - **Type.** Mail and SMS, Mail, or SMS (`/mail?type=mail`, `/mail?type=sms`),
   kept beside `q` and not an operator, as [SMS](#sms) describes. With SMS, the
-  State, Handling and Type chips stay. It keeps repeated state and outcome
+  What, State and Handling lines stay. It keeps repeated state and outcome
   operators and negated outcomes in the box, and drops words and mail-only
-  filters including "Not spam" (`-is:spam` also finds imported and sent mail in
-  the tools).
+  conditions including "Not spam" (`-is:spam` also finds imported and sent mail
+  in the tools).
 - **Later.** "Has: Code" and a "Today" that starts in the owner's time zone. The
   owner chose on 2026-12-18 at 15:30 UTC that "Not notified" is
   `-outcome:notified`, every live mail and SMS fumi did not notify, mail an
@@ -680,7 +685,7 @@ alone, and `/sms/<id>` says "This sign-in may not read SMS."
   kind is read as above. SMS alone to a sign-in without `sms:read` is an empty
   list ("No SMS."), and its words say SMS ("Older SMS", "SMS could not be
   loaded"). "Older mail", "Newest mail", the refresh and "Try again" keep `type`
-  beside `q`; the [filters](#filters) set it.
+  beside `q`; the [conditions](#conditions) set it.
 - **Page.** `/sms/<id>` (`web/routes/_panes.sms.$id.tsx`, server function
   `getSms`, `readSms` of `WebMail`): the sender, the time, "To" and the line,
   how fumi handled it, the code with its copy button, the whole text as text,
@@ -697,11 +702,12 @@ query is not one the list reads itself ([one screen](#one-screen)), finds live
 and imported mail. The owner chose it to be the MCP tools' search, words in
 bodies and the `from:`, `subject:` and other operators alike (2026-12-11 15:02
 UTC). The search box at the top sends its words to it, and the
-[filters](#filters) write its operators. The box is a `GET` form to `/mail`, so
-a search also works before the page's script runs; the script then moves within
-the app. The router reads the other values of an address as JSON where it can;
-`q` is read and written as the text it is (`web/search-params.ts`), so
-`?q=12345678901234567890` and `?q="subject:x y"` stay as typed.
+[conditions](#conditions) write its operators. The box is a `GET` form to
+`/mail`, so a search also works before the page's script runs; the script then
+moves within the app. The router reads the other values of an address as JSON
+where it can; `q` is read and written as the text it is
+(`web/search-params.ts`), so `?q=12345678901234567890` and `?q="subject:x y"`
+stay as typed.
 
 - The text is split into tokens as the MCP search tools split it. A token that
   starts with `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `in:`,
@@ -1827,30 +1833,30 @@ paths at those sizes; nothing in the build generates them.
   Workers runtime with synthetic Access tokens: the JWT and origin checks, the
   nonce policy, escaping of the identity text and of a mail's sender, subject,
   recipient, preview and code, each row's icon, colour and words, the search box
-  at the top, the "Not notified" chip only on the narrowed list, the link of
-  each row to its mail page, To do's order (live codes, kept mail with its note,
-  new mail) and where the list's old addresses lead, the mail page's escaping,
-  time, the outcome line that opens the details, the addresses (Bcc too) and the
-  outcome line on the page and the sender's details not until it is tapped,
-  attachments and their download links, frame for HTML,
-  and marked place, and its answers for no such mail, no scope and a failed
-  read, the mail HTML route (its headers, the cleaned body, `HEAD`, the refused
-  `Sec-Fetch-*` combinations, methods, scope and sign-in, IDs that name no mail
-  or no HTML, encoded spellings, and the text it sends when the cleaner fails),
-  cache headers, the server function's header checks, also under encoded
-  spellings of its path, and no redirect to another host; the image route (the
-  frame naming an image by its key only, the image fetched by the Worker,
-  `HEAD`, refused `Sec-Fetch-*` combinations, method, scope, sign-in, and 404
-  for a tracker's key, an address the mail does not name, another mail, an
-  encoded path and the address in a query); and the attached-image route (the
-  frame naming the part by its index, its headers, `HEAD`, a part declared as
-  another image type served as its own, refused `Sec-Fetch-*` combinations,
-  method, scope, sign-in, and 404 for bytes that are no image, a part without
-  `Content-ID`, an unknown part, a mail that does not exist and an encoded
-  path); and the download route (the page's links, the bytes and headers, a file
-  without a name, `HEAD`, refused `Sec-Fetch-*` combinations, the `303` for a
-  link followed from elsewhere, method, scope, sign-in, and 404 for a body text
-  part, an unknown part, `00`, a mail that does not exist and an encoded path).
+  at the top, the "Not notified" condition only on the narrowed list, the link
+  of each row to its mail page, To do's order (live codes, kept mail with its
+  note, new mail) and where the list's old addresses lead, the mail page's
+  escaping, time, the outcome line that opens the details, the addresses (Bcc
+  too) and the outcome line on the page and the sender's details not until it is
+  tapped, attachments and their download links, frame for HTML, and marked
+  place, and its answers for no such mail, no scope and a failed read, the mail
+  HTML route (its headers, the cleaned body, `HEAD`, the refused `Sec-Fetch-*`
+  combinations, methods, scope and sign-in, IDs that name no mail or no HTML,
+  encoded spellings, and the text it sends when the cleaner fails), cache
+  headers, the server function's header checks, also under encoded spellings of
+  its path, and no redirect to another host; the image route (the frame naming
+  an image by its key only, the image fetched by the Worker, `HEAD`, refused
+  `Sec-Fetch-*` combinations, method, scope, sign-in, and 404 for a tracker's
+  key, an address the mail does not name, another mail, an encoded path and the
+  address in a query); and the attached-image route (the frame naming the part
+  by its index, its headers, `HEAD`, a part declared as another image type
+  served as its own, refused `Sec-Fetch-*` combinations, method, scope, sign-in,
+  and 404 for bytes that are no image, a part without `Content-ID`, an unknown
+  part, a mail that does not exist and an encoded path); and the download route
+  (the page's links, the bytes and headers, a file without a name, `HEAD`,
+  refused `Sec-Fetch-*` combinations, the `303` for a link followed from
+  elsewhere, method, scope, sign-in, and 404 for a body text part, an unknown
+  part, `00`, a mail that does not exist and an encoded path).
 - `test/mail-download.test.ts` checks the saved file's name (separators,
   controls, direction marks, lone surrogates, joiners, leading dots, empty
   names, the length in bytes, the extension, and the longest name the extractor
@@ -1934,7 +1940,7 @@ paths at those sizes; nothing in the build generates them.
   the clipboard and says so, that the search box is a 44 px target, the "Not
   notified" list (the old `?show=` address leading to it, its first rows, its
   older rows read by scrolling, still narrowed, and back to all mail by its
-  chip), older rows read by scrolling to the end of all 57, a mail opened far
+  cross), older rows read by scrolling to the end of all 57, a mail opened far
   down and the return by the back arrow and by the browser's Back to the same
   rows at the same place (on a laptop, the list staying in its place beside one
   mail and the next, the open one's row marked), a list opened at an older
@@ -1943,63 +1949,65 @@ paths at those sizes; nothing in the build generates them.
   top when the window comes back to the front and leaves again, that the rows
   stay when that read fails, and "Could not update" when a pull fails and its
   end at the next pull. On search it checks the list's search box leading to it
-  on `/mail`, the operators panel of an empty box, a search typed in the box
+  on `/mail`, that nothing but the box stands over the list at rest, every
+  choice in view once opened and the rows under them, a search typed in the box
   (its address, two rows of live and imported mail, the marked words, the
   "Imported" icon, the marked place), Japanese words, a search of headers alone,
-  a search that is too short, the order of the filter chips, where a chip's
-  choices open, From and To set from their suggestions (typed by name, picked
-  with the arrow keys or a tap) or as typed, Escape and a tap outside changing
-  nothing, "Last 7 days" and picked dates (the query they write, the box keeping
-  the words), a cross taking its filter off, filters in the address shown as
-  chips with a quoted value, operators no choice writes shown in words, each
-  State and most Handling choices, the arrow keys among them and the keyboard
-  staying on the chip, "Has files", SMS keeping State, Handling and Type alone,
-  and results rendered from the address alone opening their mail. A sign-in
-  link: To do's Sign in (its address, new tab and `rel`), the page's region with
-  the verified sender and a neutral link's warning, 44 px targets, and once
-  expired no line on To do and the page's struck hosts with nothing to open or
-  copy. On the mail page it checks that a click on a row's icon opens it, that
-  the sender's address, the To address and the outcome line show on the page,
-  the details a tap on the outcome line opens over it (the rule's label,
-  classifier, notification, an owner fumi sent nothing and one that declined
-  with the note on matched owners, and the result, then the envelope, the server
-  and Cloudflare's verdict, no policy hash) and closes, opening again without a
-  second read, the body, the copy button, the mail's ID from More, the marked
-  place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
-  height, its link opening outside the frame, its logo loaded through fumi from
-  a stand-in image host, its attached stamp image (`cid:`) drawn from the mail,
-  its tracking image gone and never asked for, the title and the page variable
-  its script would have changed, its plain text from More and back, its Cc
-  address on the page, its attachments, and a tap on one saving it under its
-  Japanese name with its bytes while the page stays), a reload, an ID that names
-  no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
-  attribute the browser parses in the frame is on the allow-list, its only links
-  are the allowed ones, its images come only from `data:`, fumi's image route or
-  its attached raster part (not its SVG part), nothing in it runs, the Worker
-  asked for exactly its eleven public remote images and none of its tracking
-  ones, and its only reported problems are the policy's refusals of its style
-  sheet's remote image. On the settings screen it checks that a device stored
-  meanwhile shows when the screen is opened again, that the test button then
-  reaches the push service's stand-in, and that an action updates the count.
-  Last, an SMS stored meanwhile shows among the mail, opens its page and
-  returns, and Type keeps SMS alone (its cross showing mail again) and Mail
-  alone. Then a kept mail is the one row of `/mail?q=is:todo`, marked "kept" for
-  a screen reader; its page's "Status" region shows the note, Done records `web`
-  (and beside the list opens the mail still to do) and offers Keep, Back to To
-  do takes the decision back, and Keep keeps it again with no note
-  ([mail state](mail-state.md#the-web-client)). Working through To do on its
-  own, at both sizes: Keep on the first row on screen and its Undo, and a code
-  that expires, leave the other rows where they are; Undo of Keep on a done mail
-  writes back its note; from an opened mail the arrows go to the ones around it,
-  Done opens the next one, a second tap leaves that one as it is, Undo returns,
-  and Back is the list without what is done; on the laptop the page itself never
-  scrolls, a mail prints without the list, the opened mail takes the keyboard,
-  the list keeps its place over Back, Settings and Back finds the same list, and
-  a list that cannot be read says so and is read again. Nothing in `mise run ci`
-  covers the checks of this paragraph. The task fails on a script error, a
-  policy violation, a failed request or sideways scrolling. It is not part of
-  `mise run ci`: it needs a Chromium (`playwright install chromium`, or
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  two characters looked for in subjects, a search that is too short, the
+  suggestions while typing (words, subject, senders by name and address, a
+  condition of that name) taken with the arrow keys or a tap, To set from its
+  people or as typed and left again, Escape changing nothing, "Last 7 days" and
+  picked dates (the query they write, the box keeping the words), one choice
+  added to another while the list is still read, a cross and Clear, conditions
+  in the address with a quoted value, operators no choice writes shown in words,
+  each State and most Handling choices, the keyboard staying on a choice, the
+  conditions opened far down the list, SMS keeping What, State and Handling
+  alone and words typed there searching mail, and results rendered from the
+  address alone opening their mail. A sign-in link: To do's Sign in (its
+  address, new tab and `rel`), the page's region with the verified sender and a
+  neutral link's warning, 44 px targets, and once expired no line on To do and
+  the page's struck hosts with nothing to open or copy. On the mail page it
+  checks that a click on a row's icon opens it, that the sender's address, the
+  To address and the outcome line show on the page, the details a tap on the
+  outcome line opens over it (the rule's label, classifier, notification, an
+  owner fumi sent nothing and one that declined with the note on matched owners,
+  and the result, then the envelope, the server and Cloudflare's verdict, no
+  policy hash) and closes, opening again without a second read, the body, the
+  copy button, the mail's ID from More, the marked place, the back arrow, a mail
+  in HTML only (its frame, fitted to the mail's height, its link opening outside
+  the frame, its logo loaded through fumi from a stand-in image host, its
+  attached stamp image (`cid:`) drawn from the mail, its tracking image gone and
+  never asked for, the title and the page variable its script would have
+  changed, its plain text from More and back, its Cc address on the page, its
+  attachments, and a tap on one saving it under its Japanese name with its bytes
+  while the page stays), a reload, an ID that names no mail, and a hostile mail
+  (`test/hostile-mail.mjs`): every element and attribute the browser parses in
+  the frame is on the allow-list, its only links are the allowed ones, its
+  images come only from `data:`, fumi's image route or its attached raster part
+  (not its SVG part), nothing in it runs, the Worker asked for exactly its
+  eleven public remote images and none of its tracking ones, and its only
+  reported problems are the policy's refusals of its style sheet's remote image.
+  On the settings screen it checks that a device stored meanwhile shows when the
+  screen is opened again, that the test button then reaches the push service's
+  stand-in, and that an action updates the count. Last, an SMS stored meanwhile
+  shows among the mail, opens its page and returns, and Type keeps SMS alone
+  (its cross showing mail again) and Mail alone. Then a kept mail is the one row
+  of `/mail?q=is:todo`, marked "kept" for a screen reader; its page's "Status"
+  region shows the note, Done records `web` (and beside the list opens the mail
+  still to do) and offers Keep, Back to To do takes the decision back, and Keep
+  keeps it again with no note ([mail state](mail-state.md#the-web-client)).
+  Working through To do on its own, at both sizes: Keep on the first row on
+  screen and its Undo, and a code that expires, leave the other rows where they
+  are; Undo of Keep on a done mail writes back its note; from an opened mail the
+  arrows go to the ones around it, Done opens the next one, a second tap leaves
+  that one as it is, Undo returns, and Back is the list without what is done; on
+  the laptop the page itself never scrolls, a mail prints without the list, the
+  opened mail takes the keyboard, the list keeps its place over Back, Settings
+  and Back finds the same list, and a list that cannot be read says so and is
+  read again. Nothing in `mise run ci` covers the checks of this paragraph. The
+  task fails on a script error, a policy violation, a failed request or sideways
+  scrolling. It is not part of `mise run ci`: it needs a Chromium
+  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the
 phone, and browsers other than Chromium.

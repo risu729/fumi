@@ -1,6 +1,6 @@
 /**
  * The senders and To addresses that the web client suggests while a From or To filter is
- * typed ([web client: filters](../docs/web-client.md#filters)): one `mail_correspondents`
+ * typed ([web client: conditions](../docs/web-client.md#conditions)): one `mail_correspondents`
  * row per address a mail names in its From or To header, read from its extraction's
  * header metadata, and the counts the suggestions are ordered by.
  *
