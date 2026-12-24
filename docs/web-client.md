@@ -128,13 +128,27 @@ read it here."
   beside it, read in the browser after the mail, and a send has Sent. The Worker
   does not know the window's width: its HTML of a mail leaves room for the list
   on a wide window and has none.
+- **The list is not read** when that read fails: "The list could not be loaded."
+  with Try again, read again also when the window comes back to the front or
+  online. Back from Settings, the list beside the mail is the one that was
+  there.
+- **The keyboard** goes on in the mail that was opened: its pane takes the
+  focus, so Tab and the keys that scroll do not go through every row of the list
+  first.
 - **Back.** The list being there, a wide window has no back arrow. The browser's
   Back goes to the mail opened before, then to the list with nothing opened. On
   a phone the arrow goes back in the app's history when there is one, else to
   `/` (or `/sent`).
 - **What scrolls** is the list's pane on a wide window and the page on a phone
   (`web/wide.ts`): the reading of further rows, the kept place and the pull
-  below follow it.
+  below follow it. A list beside a mail stays where it was scrolled to, also
+  after Back. A read of the same address puts nothing back to an earlier place
+  (`web/router.tsx`).
+- **Rows hold their place** (`placeAt` in `web/live-list.tsx`): when rows come
+  or go above the screen, the first row on it that stays in its part of the list
+  stays where it is. A mail that goes from New up to Kept does not take the
+  screen along. So does a list whose first lines, the codes, expire.
+- **Print.** Only the mail is printed, not the list beside it.
 
 ## To do
 
@@ -163,7 +177,8 @@ set, no mail is new.
 
 An address the list had while it was `/` leads to All mail with the same `q`,
 `type`, `before` and `page`; `/?show=not-notified` to
-`/mail?q=-outcome:notified`; `/?show=todo` is To do.
+`/mail?q=-outcome:notified`; `/?show=todo` is To do, or `/mail?q=is:todo` when
+it also has a `type`.
 
 ## Mail list
 
@@ -680,8 +695,8 @@ query is not one the list reads itself ([one screen](#one-screen)), finds live
 and imported mail. The owner chose it to be the MCP tools' search, words in
 bodies and the `from:`, `subject:` and other operators alike (2026-12-11 15:02
 UTC). The search box at the top sends its words to it, and the
-[filters](#filters) write its operators. The box is a `GET` form to `/`, so a
-search also works before the page's script runs; the script then moves within
+[filters](#filters) write its operators. The box is a `GET` form to `/mail`, so
+a search also works before the page's script runs; the script then moves within
 the app. The router reads the other values of an address as JSON where it can;
 `q` is read and written as the text it is (`web/search-params.ts`), so
 `?q=12345678901234567890` and `?q="subject:x y"` stay as typed.
@@ -801,8 +816,8 @@ word, the first ten of a field until its "and N more" is tapped, then "Envelope
 to", the address fumi received a live mail at, when no To, Cc or Bcc address is
 it (a mailing list, a Bcc or an empty To; never for mail Gmail forwarded, which
 arrived at fumi's own address; the owner could not see where a mail with an
-empty To had arrived, 2026-12-12 17:30 UTC)), the [outcome](#outcome) line as
-the list shows it (imported mail has none), the verification code with its copy
+empty To had arrived, 2026-12-12 17:30 UTC)), the [outcome](#outcome) line
+(imported mail has none), the verification code with its copy
 button ("Expires in 9 min" beside it when the mail stated the lifetime; once
 expired the code struck through and "Code expired", or "Code likely expired",
 without the button, for 12 hours), the body (its [HTML](#mail-html) in a frame,
@@ -975,8 +990,10 @@ mail has no code or outcome.
   as `_`) and as UTF-8 `filename*` (RFC 6266). When the stored object is
   missing, the link opens the 404 answer in place of the page; the browser's
   back button returns.
-- **Back.** An arrow at the top, named "Back to the mail list", goes to `/`. The
-  "Mail" place of the navigation stays marked while a mail is open.
+- **Back.** On a phone an arrow at the top, named "Back to the mail list"
+  ([places and panes](#places-and-panes)); a wide window has the list beside the
+  mail instead. The place whose list the mail was opened from stays marked, "All
+  mail" for a mail opened by its address alone.
 - **Failures.** Without `mail:read`: "This sign-in may not read mail." An ID
   that names no mail, is no mail ID, or is shared by two stored mails
   (`message_conflict`, which the MCP tools refuse too): "There is no such mail."
@@ -1910,16 +1927,22 @@ paths at those sizes; nothing in the build generates them.
   On the settings screen it checks that a device stored meanwhile shows when the
   screen is opened again, that the test button then reaches the push service's
   stand-in, and that an action updates the count. Last, an SMS stored meanwhile
-  shows among the mail with its code, opens its page and returns, and the
-  sheet's Type keeps SMS alone (no other filter offered, its chip showing mail
-  again) and Mail alone. Then a kept mail is the one row of `/mail?q=is:todo`,
-  marked "kept" for a screen reader; its page's "Status" region shows the note,
-  Done records `web` and offers Keep, Back to To do takes the decision back, and
-  Keep keeps it again with no note ([mail state](mail-state.md#the-web-client)).
-  Nothing in `mise run ci` covers the checks of this paragraph. The task fails
-  on a script error, a policy violation, a failed request or sideways scrolling.
-  It is not part of `mise run ci`: it needs a Chromium
-  (`playwright install chromium`, or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
+  shows among the mail, opens its page and returns, and the sheet's Type keeps
+  SMS alone (no other filter offered, its chip showing mail again) and Mail
+  alone. Then a kept mail is the one row of `/mail?q=is:todo`, marked "kept" for
+  a screen reader; its page's "Status" region shows the note, Done records `web`
+  and offers Keep, Back to To do takes the decision back, and Keep keeps it
+  again with no note ([mail state](mail-state.md#the-web-client)). Working
+  through To do on its own, at both sizes: Keep on the first row on screen and
+  its Undo, and a code that expires, leave the other rows where they are; Undo
+  of Keep on a done mail writes back its note; on the laptop the page itself
+  never scrolls, a mail prints on its own two pages, the opened mail takes the
+  keyboard, the list keeps its place over Back, Settings and Back finds the same
+  list, and a list that cannot be read says so and is read again. Nothing in
+  `mise run ci` covers the checks of this paragraph. The task fails on a script
+  error, a policy violation, a failed request or sideways scrolling. It is not
+  part of `mise run ci`: it needs a Chromium (`playwright install chromium`, or
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
 Not checked by any of these: a real Access sign-in, installing the app on the
 phone, and browsers other than Chromium.

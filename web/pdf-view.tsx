@@ -2,6 +2,7 @@
 // (owner, 2026-12-11 15:16 UTC). PDF.js is loaded only in the browser, and only when a
 // mail has a PDF (web/pdf.ts).
 import { useEffect, useRef, useState } from "react";
+import { openPane } from "./wide.ts";
 import type { drawPage as DrawPage, PDFDocumentProxy, pageSize as PageSize } from "./pdf.ts";
 
 interface Loaded {
@@ -83,7 +84,8 @@ export function PdfPage({
     const element = canvas.current;
     const box = element?.parentElement;
     if (!element || !box) return;
-    const root = element.closest("[data-pdf-scroll]");
+    // The margins below reach beyond the element that scrolls only when it is the root.
+    const root = element.closest("[data-pdf-scroll]") ?? openPane();
     let drawing: ReturnType<Loaded["drawPage"]> | null = null;
     let stopped = false;
     // The page's own proportions, so the list does not jump while pages are drawn.

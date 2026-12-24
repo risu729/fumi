@@ -582,6 +582,14 @@ try {
   const home = await signedIn("/");
   const homeHtml = await home.text();
   assert.equal(home.status, 200, homeHtml);
+  assert.equal(home.headers.get("cache-control"), "no-store");
+  assert.ok(homeHtml.includes(">To do</h1>"), homeHtml);
+  const homeNonce = /script-src 'nonce-([A-Za-z0-9+/=]{24})' 'strict-dynamic'/.exec(
+    home.headers.get("content-security-policy"),
+  )?.[1];
+  assert.ok(homeNonce);
+  const homeScripts = homeHtml.match(/<script\b[^>]*>/gi);
+  assert.ok(homeScripts.every((script) => script.includes(`nonce="${homeNonce}"`)));
   const page = await signedIn("/mail");
   const html = await page.text();
   assert.equal(page.status, 200, html);

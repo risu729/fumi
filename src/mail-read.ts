@@ -1447,9 +1447,12 @@ export const listStateSql = (alias: string, live: string) =>
     (SELECT state FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key),
     CASE WHEN COALESCE(${alias}.received_at,'')>=(SELECT start_at FROM mail_state_start WHERE id=1)
       THEN 'new' END) END`;
-/** The note of a kept item `alias`, what is still owed on it: the list shows it. */
+/**
+ * The note of item `alias`. The list shows a kept one's, what is still owed on it; an Undo
+ * writes back the one its item had.
+ */
 export const listNoteSql = (alias: string) =>
-  `(SELECT note FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key AND ms.state='kept')`;
+  `(SELECT note FROM mail_states ms WHERE ms.raw_key=${alias}.raw_key)`;
 const WEB_COLUMNS = `pv.preview AS list_preview,pv.code_value AS list_code_value,
        pv.code_display AS list_code_display,pv.code_expires_at AS list_code_expires_at,
        pv.code_lifetime_stated AS list_code_lifetime_stated,${ROUTING_COLUMNS},${SIGN_IN_LINK_COLUMNS},

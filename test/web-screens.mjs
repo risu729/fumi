@@ -3148,9 +3148,211 @@ async function openBeforeItsParts() {
   await context.close();
 }
 
+/**
+ * Working through To do from the middle of the list: what is decided leaves, and the rest
+ * stays where it is. On a wide window, the list and the mail beside it are panes of their
+ * own for the wheel, the keyboard and Back.
+ */
+async function workThroughToDo(size) {
+  const context = await browser.newContext({ ...sizes[size], colorScheme: "light" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
+  const panes = size === "laptop";
+  const pane = page.locator("[data-list-pane]");
+  const reader = page.locator("[data-open-pane]");
+  const cdp = await context.newCDPSession(page);
+  const scrollList = (top) =>
+    page.evaluate(
+      ([beside, to]) =>
+        (beside ? document.querySelector("[data-list-pane]") : window).scrollTo(0, to),
+      [panes, top],
+    );
+  const topOf = async (row) => (await row.boundingBox()).y;
+  const settled = async (row, was, what) => {
+    const id = await row.getAttribute("data-mail");
+    await page
+      .waitForFunction(
+        ([mail, top]) => {
+          const now = document.querySelector(`li[data-mail="${mail}"]`)?.getBoundingClientRect();
+          return now && Math.abs(now.top - top) < 2;
+        },
+        [id, was],
+        { timeout: 3_000 },
+      )
+      .catch(() => {});
+    const by = (await topOf(row)) - was;
+    assert.ok(Math.abs(by) < 2, `${size}: ${what} by ${by} px`);
+  };
+  const fresh = page.getByRole("region", { name: "New" });
+  const kept = page.getByRole("region", { name: "Kept" });
+  const rowOf = (index) => page.locator(`li[data-mail="mail_synthetic-${index}"]`);
+  const swipe = async (row, by) => {
+    const { x, y, width, height } = await row.boundingBox();
+    const touch = (type, moved) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x: x + width / 2 + moved, y: y + height / 2 }],
+      });
+    await touch("touchStart", 0);
+    // oxlint-disable-next-line no-await-in-loop -- One finger, step by step.
+    for (let step = 1; step <= 8; step += 1) await touch("touchMove", (by * step) / 8);
+    await touch("touchEnd", by);
+  };
+  const codeKey = "ingest/2026-12-11/synthetic-0/raw.eml";
+  await catalog
+    .prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+    .bind(new Date(start - 48 * 3_600_000).toISOString())
+    .run();
+  await page.goto(`${access.origin}/`);
+  await fresh.getByRole("listitem").first().waitFor();
+  await page.waitForLoadState("networkidle");
+
+  // Keep on the first row on screen: it goes up to Kept, and the rows after it stay.
+  await scrollList(900);
+  const first = 14;
+  await page.evaluate(
+    ([beside, id]) => {
+      const row = document.querySelector(`li[data-mail="${id}"]`).getBoundingClientRect();
+      const under = document.querySelector("header").getBoundingClientRect().bottom;
+      (beside ? document.querySelector("[data-list-pane]") : window).scrollBy(0, row.top - under);
+    },
+    [panes, `mail_synthetic-${first}`],
+  );
+  const next = rowOf(first + 1);
+  const nextAt = await topOf(next);
+  if (panes) {
+    await rowOf(first).click();
+    await page
+      .getByRole("region", { name: "Status" })
+      .getByRole("button", { name: "Keep" })
+      .click();
+  } else await swipe(rowOf(first), 200);
+  await kept.locator(rowOf(first)).waitFor();
+  await settled(next, nextAt, "Keep moved the list");
+
+  if (!panes) {
+    // Undo takes it back, under the row that came down in its place, which stays.
+    const above = rowOf(first - 1);
+    const aboveAt = await topOf(above);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await fresh.locator(rowOf(first)).waitFor();
+    await kept.waitFor({ state: "detached" });
+    await settled(above, aboveAt, "Undo moved the list");
+    // A code that expires leaves by itself, and the rows below it stay.
+    await catalog
+      .prepare("UPDATE mail_previews SET code_expires_at=? WHERE raw_key=?")
+      .bind(Date.now() + 6_000, codeKey)
+      .run();
+    await page.reload();
+    const codes = page.getByRole("region", { name: "Codes and links" });
+    await codes.waitFor();
+    await page.waitForLoadState("networkidle");
+    await scrollList(900);
+    const held = await topOf(next);
+    await codes.waitFor({ state: "detached" });
+    await settled(next, held, "an expired code moved the list");
+    await catalog
+      .prepare("UPDATE mail_previews SET code_expires_at=NULL WHERE raw_key=?")
+      .bind(codeKey)
+      .run();
+    // Undo of Keep on a done mail writes back the note it was done with.
+    await catalog
+      .prepare(
+        `INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+         VALUES('ingest/2026-12-11/synthetic-2/raw.eml','mail','done',?,?,'synthetic-agent','service:synthetic','Paid.')`,
+      )
+      .bind(new Date(start - 94 * 60_000).toISOString(), Date.now() - 60_000)
+      .run();
+    await page.goto(`${access.origin}/mail`);
+    await rowOf(2)
+      .getByRole("link", { name: /, done, / })
+      .waitFor();
+    await page.waitForLoadState("networkidle");
+    // Only what is still owed is written on a row.
+    assert.equal(await rowOf(2).getByText("Paid.").count(), 0);
+    await swipe(rowOf(2), 200);
+    await rowOf(2)
+      .getByRole("link", { name: /, kept, / })
+      .waitFor();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await rowOf(2)
+      .getByRole("link", { name: /, done, / })
+      .waitFor();
+    await page.getByRole("button", { name: "Undo" }).waitFor({ state: "detached" });
+    const noted = async () =>
+      (
+        await catalog
+          .prepare(
+            "SELECT state,note FROM mail_states WHERE raw_key='ingest/2026-12-11/synthetic-2/raw.eml'",
+          )
+          .first()
+      ).note;
+    // oxlint-disable-next-line no-await-in-loop -- The row shows it before it is written.
+    for (let tries = 0; (await noted()) !== "Paid."; tries += 1) {
+      assert.ok(tries < 50, "the note is back");
+      // oxlint-disable-next-line no-await-in-loop -- Waits for the write.
+      await page.waitForTimeout(50);
+    }
+  } else {
+    // A mail taller than the window scrolls in its pane: the page itself never does.
+    await scrollList(0);
+    await rowOf(1).click();
+    await page.locator("iframe[data-ready]").waitFor();
+    assert.ok(await reader.evaluate((element) => element.scrollHeight > element.clientHeight));
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight),
+      "the page scrolls beside its panes",
+    );
+    // Printed, it is the mail alone, without pages of the list beside it.
+    const printed = (await page.pdf()).toString("latin1").match(/\/Type\s*\/Page\b/g).length;
+    assert.equal(printed, 2, "pages of the printed mail");
+    // The keyboard goes on in the mail that was opened, not after every row of the list.
+    await page.keyboard.press("PageDown");
+    await page.waitForFunction(() => document.querySelector("[data-open-pane]").scrollTop > 0);
+    await page.keyboard.press("Tab");
+    assert.ok(await reader.evaluate((element) => element.contains(document.activeElement)));
+    // The list is where it was scrolled to, also after Back to the mail before.
+    await scrollList(600);
+    await rowOf(16).click();
+    await page.getByRole("heading", { name: "Synthetic subject 16" }).waitFor();
+    await scrollList(1200);
+    const seen = rowOf(26);
+    const seenAt = await topOf(seen);
+    await page.goBack();
+    await page.locator("iframe[data-ready]").waitFor();
+    await page.waitForTimeout(300);
+    await settled(seen, seenAt, "Back moved the list");
+    // Settings and Back: the same list stands beside the mail.
+    const places = page.getByRole("navigation", { name: "Places" });
+    await places.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+    await page.goBack();
+    await fresh.getByRole("listitem").first().waitFor();
+    assert.equal(await places.locator("a[aria-current]").textContent(), "To do");
+    // A list that could not be read beside a mail says so and is read again on a tap.
+    await page.route("**/api/web/fn/**", (route) => route.abort());
+    await page.goto(`${access.origin}/m/mail_synthetic-1`);
+    await page.getByText("The list could not be loaded.").waitFor();
+    await page.unroute("**/api/web/fn/**");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await pane.locator('a[aria-current="page"]').waitFor();
+  }
+  assert.deepEqual(problems, [], size);
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_states"),
+    catalog.prepare("DELETE FROM mail_state_changes"),
+    catalog.prepare("DELETE FROM mail_state_start"),
+  ]);
+  await context.close();
+}
+
 try {
   await mkdir(screens, { recursive: true });
   await openBeforeItsParts();
+  await workThroughToDo("phone");
+  await workThroughToDo("laptop");
   for (const size of Object.keys(sizes))
     for (const colorScheme of ["light", "dark"])
       // oxlint-disable-next-line no-await-in-loop -- One browser context at a time.

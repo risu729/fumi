@@ -1,5 +1,5 @@
-import { Outlet, createFileRoute, useMatches } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { Outlet, createFileRoute, useLocation, useMatches } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AllMail, type AllMailData } from "../all-mail.tsx";
 import { type ListSearch, sentPosition } from "../list-address.ts";
 import { LoadFailed } from "../load-failed.tsx";
@@ -7,7 +7,7 @@ import { getMailList, getSentList, type ListAnswer } from "../mail.ts";
 import { type SentData, SentList } from "../sent-list.tsx";
 import { Shell } from "../shell.tsx";
 import { ToDo } from "../todo.tsx";
-import { useWide } from "../wide.ts";
+import { openPane, useWide } from "../wide.ts";
 
 /**
  * The lists and what they open (ADR 0030). A phone shows one or the other; a wide window
@@ -56,22 +56,35 @@ function useListHere(): { address: boolean; list: List | null } {
 const keyOf = (list: List) =>
   list.place === "/" ? "/" : `${list.place}?${JSON.stringify(list.search)}`;
 
+/**
+ * The list last on screen, for a mail that is opened again from elsewhere (back from
+ * Settings). Only an effect writes it, and effects run in the browser alone, so the
+ * Worker's copy of this module never holds one.
+ */
+let remembered: List | null = null;
+
 function Panes() {
   const wide = useWide();
   const { address, list } = useListHere();
   const open = useMatches({ select: (matches) => matches.at(-1) });
   // The list a mail was opened from stays beside it.
-  const [last, setLast] = useState(list);
+  const [last, setLast] = useState(list ?? remembered);
   if (list && (list.loaded !== last?.loaded || keyOf(list) !== keyOf(last))) setLast(list);
+  useEffect(() => {
+    remembered = last;
+  }, [last]);
   const shown = address ? list : last;
   // A mail opened by its address alone (a notification, a link) has no list yet: all mail,
   // or the sent mail for one that was sent.
   const own = open?.routeId === "/_panes/sent_/$id" ? "/sent" : "/mail";
   const missing = wide && !address && last === null;
+  const [unread, setUnread] = useState(false);
+  const readRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!missing) return undefined;
     let gone = false;
     const read = async () => {
+      setUnread(false);
       try {
         const found: List =
           own === "/sent"
@@ -83,12 +96,21 @@ function Panes() {
               };
         if (!gone) setLast((current) => current ?? found);
       } catch {
-        // The mail is what was asked for; the places beside it still lead to the lists.
+        if (!gone) setUnread(true);
       }
     };
+    readRef.current = () => void read();
+    // Back in front or online again, it is worth another try.
+    const visible = () => {
+      if (document.visibilityState === "visible") void read();
+    };
     void read();
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("online", visible);
     return () => {
       gone = true;
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("online", visible);
     };
   }, [missing, own]);
 
@@ -105,7 +127,18 @@ function Panes() {
               <SentList loaded={shown.loaded} later={sentPosition(shown.search) !== null} />
             )}
           </ListPane>
-        ) : address ? null : (
+        ) : address ? null : unread ? (
+          <div className={`hidden px-4 py-6 text-sm text-muted lg:block ${PANE}`}>
+            <p>The list could not be loaded.</p>
+            <button
+              type="button"
+              onClick={() => readRef.current()}
+              className="min-h-11 font-semibold text-text"
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
           <div aria-hidden="true" className={`hidden lg:block ${PANE}`}>
             <Waiting />
           </div>
@@ -122,32 +155,60 @@ function Panes() {
           </>
         ) : (
           // Another mail is another pane, which starts at its top.
-          <div
-            key={open?.id}
-            data-scroll-restoration-id="open"
-            className="min-w-0 flex-1 lg:h-dvh lg:overflow-y-auto"
-          >
+          <OpenPane key={open?.id}>
             <Outlet />
-          </div>
+          </OpenPane>
         )}
       </div>
     </Shell>
   );
 }
 
-const PANE = "min-w-0 lg:h-dvh lg:w-90 lg:shrink-0 lg:border-r lg:border-line xl:w-106";
+// Both panes are `relative`: what they hold in a place of its own (`sr-only` text) is then
+// cut and scrolled with them, and does not make the page itself scroll.
+const PANE = "relative min-w-0 lg:h-dvh lg:w-90 lg:shrink-0 lg:border-r lg:border-line xl:w-106";
+
+/** What was opened from the list. */
+function OpenPane({ children }: { children: ReactNode }) {
+  const pane = useRef<HTMLDivElement>(null);
+  // Beside the list, the mail comes after every row of it for the keyboard: Tab and the
+  // keys that scroll go on in the mail that was just opened instead.
+  useEffect(() => {
+    if (openPane()) pane.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div
+      ref={pane}
+      tabIndex={-1}
+      data-open-pane
+      data-scroll-restoration-id="open"
+      className="relative min-w-0 flex-1 outline-none lg:h-dvh lg:overflow-y-auto"
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Counts the moves between addresses, in the browser alone: a list's address is its key. */
+let moves = 0;
 
 /** The list's own column on a wide window; on a phone the page scrolls it. */
 function ListPane(props: { name: string; beside: boolean; children: ReactNode }) {
+  // The router puts a list back to its place when it is drawn anew. One that stays while
+  // the address changes beside it is where the owner scrolled it, so the router must not
+  // find it by the name it had at another address.
+  const href = useLocation({ select: (location) => location.href });
+  const [name, setName] = useState({ href, moved: "" });
+  if (name.href !== href) setName({ href, moved: `-${++moves}` });
   return (
     <div
       // The screen itself, or what stands beside the open mail. One element for both, so
       // that the list stays as it is when a mail is opened.
       {...(props.beside ? { role: "region", "aria-label": "List" } : { role: "main" })}
       data-list-pane
-      // The router brings each list back to its own place.
-      data-scroll-restoration-id={`list-${encodeURIComponent(props.name)}`}
-      className={`${PANE} lg:overflow-y-auto`}
+      data-scroll-restoration-id={`list-${encodeURIComponent(props.name)}${name.moved}`}
+      // The rows' places are held by web/live-list.tsx, as on the page itself (web/app.css).
+      className={`${PANE} [overflow-anchor:none] lg:overflow-y-auto ${props.beside ? "print:hidden" : ""}`}
     >
       {props.children}
     </div>

@@ -108,31 +108,43 @@ let remembered: { key: string; shown: Shown; anchor: Anchor | null } | null = nu
 /** How far beyond the screen, in pixels, a row is read before it comes into view. */
 export const AHEAD = 800;
 
-export interface Anchor {
-  id: string;
-  top: number;
-}
+/** Where each row on screen stood: its part of the list and how far from the top it was. */
+export type Anchor = { id: string; section: string | undefined; top: number }[];
+const sectionOf = (row: HTMLElement) =>
+  row.closest<HTMLElement>("[data-section]")?.dataset["section"];
 const rowsOnScreen = () => [...document.querySelectorAll<HTMLElement>("li[data-mail]")];
-/** The first row below the list's sticky header, and how far from the top it is. */
+/** The rows between the list's sticky header and the foot of the window. */
 function firstOnScreen(): Anchor | null {
   if (typeof document === "undefined") return null;
   const below = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+  const seen: Anchor = [];
   for (const row of rowsOnScreen()) {
     const box = row.getBoundingClientRect();
-    if (box.bottom > below) return { id: row.dataset["mail"] ?? "", top: box.top };
+    if (box.top >= window.innerHeight) break;
+    if (box.bottom > below)
+      seen.push({ id: row.dataset["mail"] ?? "", section: sectionOf(row), top: box.top });
   }
-  return null;
+  return seen.length === 0 ? null : seen;
 }
 /**
- * The row to hold in place while new mail arrives. At the very top there is none: new
+ * The rows to hold in place while new mail arrives. At the very top there is none: new
  * mail put above is meant to be seen.
  */
 export const heldOnScreen = () =>
   typeof window === "undefined" || listScroll() <= 0 ? null : firstOnScreen();
-/** Scrolls so that the anchor's row is as far from the top as it was. */
+/**
+ * Scrolls so that the first of the anchor's rows is as far from the top as it was. A row
+ * that left for another part of the list (To do's New to its Kept) holds nothing: the
+ * screen would follow it there.
+ */
 export function placeAt(anchor: Anchor) {
-  const row = rowsOnScreen().find((element) => element.dataset["mail"] === anchor.id);
-  const by = row ? row.getBoundingClientRect().top - anchor.top : 0;
+  const rows = new Map(rowsOnScreen().map((row) => [row.dataset["mail"], row]));
+  const stayed = anchor.find(({ id, section }) => {
+    const row = rows.get(id);
+    return row !== undefined && sectionOf(row) === section;
+  });
+  const row = stayed && rows.get(stayed.id);
+  const by = row ? row.getBoundingClientRect().top - stayed.top : 0;
   if (by !== 0) (listPane() ?? window).scrollBy(0, by);
 }
 /**
@@ -202,11 +214,9 @@ export function LiveList(props: {
   const hold = (current: typeof view, anchor: Anchor | null) => held(placed, current, anchor);
   // Rows added below the screen leave it where it is, with no scroll at all: a scroll
   // set by script can stop a phone's momentum.
-  const change = (next: (current: Shown) => Shown, above = true) =>
+  const change = (next: (current: Shown) => Shown, anchor: () => Anchor | null) =>
     setView((current) =>
-      current.shown
-        ? { shown: next(current.shown), anchor: hold(current, above ? firstOnScreen() : null) }
-        : current,
+      current.shown ? { shown: next(current.shown), anchor: hold(current, anchor()) } : current,
     );
   // The loader's answer once more (the read after a return): the screen takes what
   // changed.
@@ -291,13 +301,14 @@ export function LiveList(props: {
     try {
       const next = await props.read(page, direction === "newer");
       if (next?.status !== "ready") throw new Error(String(next?.status));
-      change((current) => {
+      const add = (current: Shown) => {
         const known = new Set(current.rows.map((row) => row.id));
         const rows = next.rows.filter((row) => !known.has(row.id));
         return direction === "older"
           ? { ...current, rows: [...current.rows, ...rows], older: next.older }
           : { ...current, rows: [...rows, ...current.rows], newer: next.newer };
-      }, direction === "newer");
+      };
+      change(add, direction === "newer" ? firstOnScreen : () => null);
       measure.current = true;
     } catch {
       setFailed(direction);
@@ -352,7 +363,8 @@ export function LiveList(props: {
   const update = async (changed = false) => {
     if (!latest.current) return;
     if (latest.current.newer !== null) {
-      await load("newer");
+      // Away from the newest mail only a pull reads on; a change says nothing of these rows.
+      if (!changed) await load("newer");
       return;
     }
     if (updatingRef.current) {
@@ -402,7 +414,7 @@ export function LiveList(props: {
         rows: withNews(current.rows, news),
         kept: current.kept && withNews(current.kept, news),
       }),
-      false,
+      heldOnScreen,
     );
     void updateRef.current(true);
   });

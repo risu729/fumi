@@ -310,6 +310,9 @@ describe("mail handling", () => {
     );
     expect(routingResult(handling!.job!)).toBe("Left for routine review");
     expect(classifierAnswer(handling!.classifications[0]!)).toBe("Leave for routine review");
+    expect(reasonText("model_policy_exclusion")).toBe(
+      "The classifier found this outside the alert policy.",
+    );
     expect(classifierAnswer(handling!.classifications[1]!)).toBe("No decision yet");
     // Answers stored before ADR 0017 read by their new names.
     expect(handling?.rule).toBeNull();

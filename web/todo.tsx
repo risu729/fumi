@@ -8,9 +8,10 @@ import { getToDo, type ListAnswer } from "./mail.ts";
 import { Bar, ICON_BUTTON } from "./shell.tsx";
 
 const newRows = (shown: Shown) => {
-  // The two lists are read side by side: mail kept meanwhile is in one of them alone.
+  // The two lists are read side by side: mail kept meanwhile is in one of them alone. Mail
+  // decided below the first page, which is not read again, leaves by its state.
   const kept = new Set(shown.kept?.map((row) => row.id));
-  return shown.rows.filter((row) => !kept.has(row.id));
+  return shown.rows.filter((row) => row.state === "new" && !kept.has(row.id));
 };
 
 function sections(shown: Shown): Section[] {

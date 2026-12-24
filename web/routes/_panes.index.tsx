@@ -6,7 +6,7 @@ import { getToDo } from "../mail.ts";
 /**
  * Old addresses of the list, which was `/` until To do took its place (ADR 0030):
  * `?q=`, `?type=` and `?before=` go to All mail as they are. `?show=todo` is this screen,
- * `?show=not-notified` the query `-outcome:notified` (owner, 2026-12-18 15:30 UTC).
+ * or the query `is:todo` for one kind of mail alone, and `?show=not-notified` the query `-outcome:notified` (owner, 2026-12-18 15:30 UTC).
  */
 const MOVED = ["q", "type", "before", "page"] as const;
 
@@ -21,6 +21,9 @@ export const Route = createFileRoute("/_panes/")({
         search: here("-outcome:notified", kindOf(asked)),
         replace: true,
       });
+    // The old filter could be narrowed to one kind, which this screen cannot.
+    if (text("show") === "todo" && kindOf(asked) !== null)
+      throw redirect({ to: "/mail", search: here("is:todo", kindOf(asked)), replace: true });
     if (MOVED.some((key) => text(key) !== ""))
       throw redirect({
         to: "/mail",

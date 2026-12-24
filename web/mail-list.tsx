@@ -428,8 +428,8 @@ export function MailList(props: {
       } else if (!taking)
         setSaid({
           text: to === "done" ? "Done" : to === "kept" ? "Kept" : "Back in To do",
-          // A kept mail comes back with the note of what is owed on it.
-          undo: () => void swipe(mail, to, from, { note: from === "kept" ? mail.note : null }),
+          // With the note it had, such as what is owed on a kept mail.
+          undo: () => void swipe(mail, to, from, { note: mail.state === from ? mail.note : null }),
         });
       await router.invalidate();
     } catch {
@@ -478,6 +478,7 @@ export function MailList(props: {
         section.rows.length === 0 ? null : (
           <section
             key={section.key}
+            data-section={section.key}
             {...(section.heading ? { "aria-label": section.heading } : {})}
           >
             {section.heading ? (

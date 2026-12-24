@@ -5,11 +5,13 @@ import Check from "lucide-react/icons/check";
 import Copy from "lucide-react/icons/copy";
 import ExternalLink from "lucide-react/icons/external-link";
 import ShieldCheck from "lucide-react/icons/shield-check";
+import { useLayoutEffect, useRef } from "react";
 import type { MailListRow } from "../src/web-context.ts";
 import { ago, phase, span, useNow } from "./expiry.ts";
 import { useCopy } from "./mail-parts.tsx";
 import { SenderLogo } from "./sender-logo.tsx";
 import { hostEnd, https } from "./sign-in-link.tsx";
+import { listPane, listScroll } from "./wide.ts";
 
 const ACTION =
   "flex h-11 min-w-24 shrink-0 items-center justify-center gap-2 rounded-xl bg-text px-4 text-[15px] font-semibold text-on hover:opacity-90";
@@ -24,9 +26,19 @@ export function LiveCodes({ rows, now: initial }: { rows: MailListRow[]; now: nu
   const live = rows
     .filter((row) => works(row.code) || (works(row.signInLink) && https(row.signInLink!.url)))
     .toSorted((a, b) => ((a.receivedAt ?? "") < (b.receivedAt ?? "") ? 1 : -1));
+  // A line that leaves by itself would move the rows below it under the owner's finger, so
+  // a list that is scrolled moves back by its height.
+  const lines = useRef<HTMLElement>(null);
+  const height = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const was = height.current;
+    height.current = lines.current?.offsetHeight ?? 0;
+    if (was !== null && was !== height.current && listScroll() > 0)
+      (listPane() ?? window).scrollBy(0, height.current - was);
+  });
   if (live.length === 0) return null;
   return (
-    <section aria-label="Codes and links">
+    <section ref={lines} aria-label="Codes and links">
       <ul>
         {live.map((row) => (
           <li

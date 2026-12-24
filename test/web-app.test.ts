@@ -406,6 +406,17 @@ describe("web client", () => {
       expect(html.match(/<a\b/g)).toHaveLength(1);
       expect(html).not.toContain("<button");
     }
+    // The mail's page tells left from ignored.
+    const pages = await Promise.all(
+      ["outcome-2", "outcome-3"].map((id) => send(`/m/mail_synthetic-${id}`, { as: "reader" })),
+    );
+    for (const [index, word, icon] of [
+      [0, "Ignored", "eye-off"],
+      [1, "Left", "bell-off"],
+    ] as const)
+      expect(pages[index]!.text).toMatch(
+        new RegExp(`title="${word}"[^>]*><svg\\b[^>]*\\bclass="lucide [^"]*lucide-${icon}`),
+      );
     // The recipient is on the mail's page, not on the row.
     expect(await spoken(row("plain"))).not.toContain("service@example.invalid");
     // The request carries no time zone here, so times are UTC. The day is the heading's.
@@ -528,10 +539,10 @@ describe("web client", () => {
     const order = [
       at('<section aria-label="Codes and links">'),
       at('aria-label="Copy code 236213&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;"'),
-      at('<section aria-label="Kept">'),
+      at('<section data-section="kept" aria-label="Kept">'),
       at('<li data-mail="mail_synthetic-kept"'),
       at("Reply by Friday &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;</span>"),
-      at('<section aria-label="New">'),
+      at('<section data-section="new" aria-label="New">'),
       at('<li data-mail="mail_synthetic-code"'),
       at('<li data-mail="mail_synthetic-new"'),
       at("See done mail"),
@@ -556,6 +567,9 @@ describe("web client", () => {
       expect(response.headers.get("location")).toBe(to);
     }
     // `?show=todo` was To do, and an unknown value is no filter.
+    expect(
+      (await send("/?show=todo&type=mail", { as: "reader" })).response.headers.get("location"),
+    ).toBe("/mail?q=is%3Atodo&type=mail");
     expect((await send("/?show=todo", { as: "reader" })).response.status).toBe(200);
     await env.MAIL_CATALOG.exec("DELETE FROM mail_states; DELETE FROM mail_state_start;");
     await clearMail(env.MAIL_CATALOG);
@@ -617,6 +631,9 @@ describe("web client", () => {
     });
     expect(old.response.status).toBe(307);
     expect(old.response.headers.get("location")).toBe(`/mail?q=${encodeURIComponent(words)}`);
+    expect(
+      (await send("/search?q=is:done&type=sms", { as: "reader" })).response.headers.get("location"),
+    ).toBe("/mail?type=sms&q=is%3Adone");
     expect((await send("/search", { as: "reader" })).response.headers.get("location")).toBe(
       "/mail",
     );

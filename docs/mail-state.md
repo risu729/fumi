@@ -306,10 +306,10 @@ The [web client](web-client.md) reads and changes the same state:
   touch swipes: a mouse, a pen and the keyboard use the page's buttons. The row
   shows the new state at once and the list reads again; a refused change puts
   the row back and says why at the foot of the screen, where a change that was
-  made offers Undo for 6 s; an Undo of a `kept` row's Done writes its note
-  again. Beside an open mail, the mail and its row show each other's changes.
-  The list and the search carry `stateChange` (`{ start }`, null without
-  `mail:state`) for this.
+  made offers Undo for 6 s; an Undo writes the note the row had again, of what
+  is owed on a `kept` one or what an agent wrote on a `done` one. Beside an open
+  mail, the mail and its row show each other's changes. The list and the search
+  carry `stateChange` (`{ start }`, null without `mail:state`) for this.
 - **Page.** A mail or SMS page with a state shows a "Status" region under its
   header: the value ("To do" for `new`), who decided it and when, the `kept`
   note, and the earlier changes behind "History". With `mail:state` (and

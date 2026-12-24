@@ -26,5 +26,9 @@ export const listPane = () =>
     ? null
     : document.querySelector<HTMLElement>("[data-list-pane]");
 
+/** The pane an opened mail scrolls in, on a wide window; null where the page itself does. */
+export const openPane = () =>
+  matchMedia(WIDE).matches ? document.querySelector<HTMLElement>("[data-open-pane]") : null;
+
 /** How far the list is scrolled down. */
 export const listScroll = () => listPane()?.scrollTop ?? window.scrollY;
