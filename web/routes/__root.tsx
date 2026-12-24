@@ -8,12 +8,7 @@ export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      // A keyboard that comes up makes the page shorter, so what stands at the foot of the
-      // screen, such as the choices of a filter, stays above it.
-      {
-        name: "viewport",
-        content: "width=device-width, initial-scale=1, interactive-widget=resizes-content",
-      },
+      { name: "viewport", content: "width=device-width, initial-scale=1" },
       { name: "color-scheme", content: "light dark" },
       { title: "fumi" },
     ],

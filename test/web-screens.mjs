@@ -675,7 +675,7 @@ for (const [id, rawKey, text] of [
       .bind(rawKey, text, createHash("sha256").update(text).digest("hex")),
   ]);
 
-// The addresses the filter sheet suggests, as the scheduled fill reads them from the
+// The addresses From and To suggest, as the scheduled fill reads them from the
 // mails' headers (src/mail-correspondents.ts).
 await catalog
   .prepare(
@@ -2164,6 +2164,30 @@ async function visit(size, colorScheme) {
     assert.equal(panelBox.y + panelBox.height, sizes[size].viewport.height, name);
   }
   await shot("filter-from");
+  if (!panes) {
+    // A phone's keyboard covers the foot of the page: the choices stand above it.
+    const covered = 300;
+    await page.evaluate((keyboard) => {
+      const height = window.innerHeight - keyboard;
+      Object.defineProperty(visualViewport, "height", { configurable: true, value: height });
+      visualViewport.dispatchEvent(new Event("resize"));
+    }, covered);
+    await page.waitForFunction(
+      ({ element, foot }) => element.getBoundingClientRect().bottom === foot,
+      { element: await panel.elementHandle(), foot: sizes[size].viewport.height - covered },
+    );
+    await page.evaluate(() => {
+      delete visualViewport.height;
+      visualViewport.dispatchEvent(new Event("resize"));
+    });
+  }
+  // Text marked with the mouse out of the field and past the dialog is no tap outside.
+  const fieldBox = await fromField.boundingBox();
+  await page.mouse.move(fieldBox.x + 40, fieldBox.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(4, 4);
+  await page.mouse.up();
+  assert.equal(await fromField.inputValue(), "clo", name);
   // Escape and a tap outside leave the query as it is.
   await fromField.press("Escape");
   await panel.waitFor({ state: "detached" });
@@ -2172,7 +2196,16 @@ async function visit(size, colorScheme) {
   await panel.waitFor({ state: "detached" });
   assert.equal(query(), "invoice", name);
   // What is typed applies as it is on Enter; the arrow keys and Enter, and a tap, take a
-  // suggestion.
+  // suggestion; the last line takes what is typed, also with a suggestion marked.
+  await openFilter("From");
+  await fromField.fill("clo");
+  await suggested.first().waitFor();
+  await fromField.press("ArrowDown");
+  await panel.getByRole("button", { name: "From contains clo" }).click();
+  await option(chips, "Edit From: clo").waitFor();
+  assert.equal(query(), "invoice from:clo", name);
+  await off("From: clo").click();
+  await option(chips, "From").waitFor();
   await openFilter("From");
   await fromField.fill("clo");
   await Promise.all([called(), fromField.press("Enter")]);
@@ -2222,6 +2255,16 @@ async function visit(size, colorScheme) {
   );
   await panel.getByRole("button", { name: /^Pick dates/ }).click();
   await panel.getByLabel("On or after").fill("2025-01-01");
+  // A range that holds no day is not taken.
+  await panel.getByLabel("Before", { exact: true }).fill("2025-01-01");
+  await panel.getByRole("button", { name: "Show" }).click();
+  assert.equal(
+    await panel
+      .getByLabel("Before", { exact: true })
+      .evaluate((input) => input.validity.rangeUnderflow),
+    true,
+    name,
+  );
   await panel.getByLabel("Before", { exact: true }).fill("2025-02-01");
   await shot("filter-dates");
   await panel.getByRole("button", { name: "Show" }).click();
@@ -2314,6 +2357,32 @@ async function visit(size, colorScheme) {
   assert.equal(query(), "has:attachment", name);
   await page.getByText("【約定のお知らせ】国内株式").waitFor();
   assert.equal(await box.inputValue(), "", name);
+  // A choice shows at once, and the next one is added to it while the list is still read.
+  let answer;
+  const held = new Promise((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/web/fn/**", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await choose("State", "Kept");
+  await off("State: Kept").waitFor();
+  await off("Has files").click();
+  await option(chips, "Has files").waitFor();
+  // Choices opened meanwhile, and what is typed, stay when the list comes.
+  panel = await openFilter("To");
+  await panel.getByRole("combobox", { name: "To" }).fill("own");
+  answer();
+  await page.unroute("**/api/web/fn/**", { behavior: "wait" });
+  await page.waitForLoadState("networkidle");
+  assert.equal(query(), "is:kept", name);
+  assert.equal(await panel.getByRole("combobox", { name: "To" }).inputValue(), "own", name);
+  await page.keyboard.press("Escape");
+  await off("State: Kept").click();
+  await option(chips, "State").waitFor();
+  assert.equal(new URL(page.url()).search, "", name);
+  await page.getByText("[Example] Please verify your device").waitFor();
   // SMS alone keep State and Handling, and drop mail's own filters.
   await choose("Handling", "Not notified");
   await off("Handling: Not notified").waitFor();
@@ -2990,7 +3059,7 @@ async function visit(size, colorScheme) {
   await off("Type: Mail").waitFor();
   assert.equal(new URL(page.url()).search, "?type=mail", name);
   await mailRows.first().waitFor();
-  assert.equal(await smsRow.count(), 0, name);
+  await smsRow.waitFor({ state: "detached" });
   await catalog.prepare("DELETE FROM sms_messages").run();
   // A kept mail is marked on its row and is the "To do" list (no start time is set, so no
   // other mail is new); its page says what is owed, and Done records the owner's decision.

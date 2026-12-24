@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import LoaderCircle from "lucide-react/icons/loader-circle";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FilterChips, type Kind } from "./filters.tsx";
@@ -17,12 +17,9 @@ import { byDay, MailList } from "./mail-list.tsx";
 import { getMailList, type ListAnswer, searchMail } from "./mail.ts";
 import { SearchBox } from "./search-box.tsx";
 import { readQuery, smsQueryRest, withTyped, writeQuery } from "./search-query.ts";
+import { Column } from "./shell.tsx";
 import { useStateNews, withNews } from "./state-news.ts";
 import { listPane, useWide } from "./wide.ts";
-
-const top = (now: number | null, q: string, kind: Kind | null) => (
-  <Top q={q} kind={kind} now={now} />
-);
 
 /** What the screen's loader read (web/routes/_panes.mail.tsx). */
 export type AllMailData =
@@ -40,7 +37,21 @@ export type AllMailData =
 export function AllMail({ data, search }: { data: AllMailData; search: ListSearch }) {
   const q = queryOf(search);
   const kind = kindOf(search);
-  // One list for each query, kind and starting position; another one starts afresh.
+  const read = data.reader === "list" ? data.list : data.reader === "search" ? data.found : null;
+  return (
+    <Column>
+      {/* It stays while the list under it gives way to another, with what is being typed or
+          chosen in it. */}
+      <Top q={q} kind={kind} now={read?.status === "ready" ? read.now : null} />
+      <List data={data} search={search} />
+    </Column>
+  );
+}
+
+/** One list for each query, kind and starting position; another one starts afresh. */
+function List({ data, search }: { data: AllMailData; search: ListSearch }) {
+  const q = queryOf(search);
+  const kind = kindOf(search);
   if (data.reader === "list") {
     const key = JSON.stringify(["list", q, kind, position(search)]);
     const show = here(q, kind);
@@ -53,7 +64,6 @@ export function AllMail({ data, search }: { data: AllMailData; search: ListSearc
         q={q}
         kind={kind}
         read={(page, newer) => getMailList({ data: { page, query: q, kind, newer } })}
-        header={top}
         sections={(shown) => byDay(shown.rows, shown.now, shown.timeZone)}
         empty={q !== "" ? "Nothing found." : kind === "sms" ? "No SMS." : "No mail."}
       />
@@ -76,7 +86,13 @@ export function AllMail({ data, search }: { data: AllMailData; search: ListSearc
  * (docs/web-client.md, "Filters").
  */
 function Top(props: { q: string; kind: Kind | null; now: number | null }) {
-  const { q, kind } = props;
+  // The query asked for last, while its answer is on its way: a choice shows at once, and
+  // the next one is added to it. Beside an open mail the address says nothing of the list.
+  const asked = useLocation({
+    select: ({ pathname, search }) => (pathname === "/mail" ? (search as ListSearch) : null),
+  });
+  const q = asked ? queryOf(asked) : props.q;
+  const kind = asked ? kindOf(asked) : props.kind;
   const { filters, rest } = readQuery(q);
   const navigate = useNavigate();
   const go = (query: string, only: Kind | null) =>
@@ -96,11 +112,9 @@ function Top(props: { q: string; kind: Kind | null; now: number | null }) {
         filters={filters}
         kind={kind}
         now={props.now}
-        onChange={(next, only) => {
-          const query = writeQuery(only === "sms" ? smsQueryRest(rest) : rest, next);
-          // The choice already in force must not reset a page reached by a cursor.
-          if (only !== kind || query !== writeQuery(rest, filters)) go(query, only);
-        }}
+        onChange={(next, only) =>
+          go(writeQuery(only === "sms" ? smsQueryRest(rest) : rest, next), only)
+        }
       />
     </>
   );
@@ -311,8 +325,7 @@ function Results(props: { resultsKey: string; search: ListSearch; found: Found |
 
   const status = found === null ? "sms" : view ? "ready" : found.status;
   return (
-    <div className="mx-auto min-h-dvh max-w-3xl pb-4">
-      <Top q={q} kind={kind} now={view?.now ?? null} />
+    <>
       {view && stale ? <Stale time={view.now} timeZone={view.timeZone} /> : null}
       {view ? <Pull onPull={update} /> : null}
       <div aria-busy={updating}>
@@ -392,6 +405,6 @@ function Results(props: { resultsKey: string; search: ListSearch; found: Found |
           </p>
         )}
       </div>
-    </div>
+    </>
   );
 }

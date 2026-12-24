@@ -1,6 +1,7 @@
 import Check from "lucide-react/icons/check";
 import ChevronDown from "lucide-react/icons/chevron-down";
 import X from "lucide-react/icons/x";
+import { useLocation } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { NOT_NOTIFIED, type SearchOutcome, type SearchState, TODO } from "../src/search-values.ts";
 import { PersonField } from "./person-field.tsx";
@@ -97,12 +98,14 @@ function handlingWords(filters: Filters): string | null {
 
 /** `2026-12-04` as `Dec 4`, with the year unless it is known to be this one. */
 function shortDate(day: string, now: number | null) {
-  const [year, month, date] = day.split("-").map(Number);
-  return new Date(Date.UTC(year!, month! - 1, date!)).toLocaleDateString("en-US", {
+  const date = new Date(day);
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
-    ...(now !== null && year === new Date(now).getUTCFullYear() ? {} : { year: "numeric" }),
+    ...(now !== null && date.getUTCFullYear() === new Date(now).getUTCFullYear()
+      ? {}
+      : { year: "numeric" }),
   });
 }
 /**
@@ -166,9 +169,6 @@ function without(field: Field, filters: Filters): Filters {
   }
 }
 
-/** The field changed last, and what the chips said then; set by a tap alone. */
-let changed: { field: Field; from: string } | null = null;
-
 /** The pill is 38 px tall; `::after` makes a finger's target of 46 px. */
 const TARGET = "relative after:absolute after:inset-x-0 after:-inset-y-1";
 
@@ -185,27 +185,31 @@ export function FilterChips(props: {
 }) {
   const { filters, kind } = props;
   // The time it was opened at is what its "last days" count from.
-  const [open, setOpen] = useState<{ field: Field; now: number; chip: DOMRect } | null>(null);
+  const [open, setOpen] = useState<{ field: Field; now: number; chip: HTMLElement } | null>(null);
   const list = useRef<HTMLUListElement>(null);
-  const change = (field: Field, next: Filters, only: Kind | null = kind) => {
-    changed = { field, from: said };
-    props.onChange(only === "sms" ? smsFilters(next) : next, only);
+  /** The chip changed last, until it is drawn in its new place. */
+  const changed = useRef<Field | null>(null);
+  const change = (field: Field, picked: Filters, only: Kind | null = kind) => {
+    const next = only === "sms" ? smsFilters(picked) : picked;
+    // The choice already in force: nothing to read again.
+    if (JSON.stringify([next, only]) === JSON.stringify([filters, kind])) return;
+    changed.current = field;
+    props.onChange(next, only);
   };
   const chips = (Object.keys(NAMES) as Field[])
     .filter((field) => kind !== "sms" || SMS_FIELDS.has(field))
     .map((field) => ({ field, value: valueOf(field, filters, kind, props.now) }))
     .toSorted((one, other) => Number(one.value === null) - Number(other.value === null));
   const said = JSON.stringify(chips);
-  // The keyboard stays on the chip that was changed: another query draws the chips anew.
+  // The keyboard stays on a chip that moved, or whose cross went away.
   useEffect(() => {
-    if (!changed || changed.from === said) return;
-    const { field } = changed;
-    changed = null;
-    if (document.activeElement !== document.body) return;
+    const field = changed.current;
+    changed.current = null;
+    if (!field || !said || document.activeElement !== document.body) return;
     list.current
       ?.querySelector<HTMLElement>(`[data-field="${field}"] button`)
       ?.focus({ preventScroll: true });
-  }, [said]);
+  }, [said, list, changed]);
   const chip = ({ field, value }: (typeof chips)[number]) => {
     const name = NAMES[field];
     const title = value === null || value === name ? name : `${name}: ${value}`;
@@ -230,7 +234,7 @@ export function FilterChips(props: {
                     setOpen({
                       field,
                       now: Date.now(),
-                      chip: event.currentTarget.parentElement!.getBoundingClientRect(),
+                      chip: event.currentTarget.parentElement!,
                     }),
                 })}
             className={`flex h-full max-w-56 min-w-11 items-center gap-1.5 rounded-full pl-3.5 ${value === null ? "pr-3 hover:bg-hover" : ""} ${TARGET}`}
@@ -286,25 +290,62 @@ export function FilterChips(props: {
  */
 function Panel(
   props: ChoicesProps & {
-    chip: DOMRect;
+    chip: HTMLElement;
     onClosed: () => void;
   },
 ) {
   const name = NAMES[props.field];
   const dialog = useRef<HTMLDialogElement>(null);
   const wide = useWide();
+  const [chip, setChip] = useState(() => props.chip.getBoundingClientRect());
+  // What a phone's keyboard covers at the foot of the screen, and what is left above it:
+  // the page keeps its height under a keyboard, so the choices move up themselves.
+  const [screen, setScreen] = useState<{ covered: number; height: number } | null>(null);
   useEffect(() => {
     const element = dialog.current;
     if (!element || element.open) return;
+    // The dialog takes the focus itself, so a touch screen shows no keyboard over it.
+    element.setAttribute("autofocus", "");
     element.showModal();
-    // The choice in force; on a wide window the field, as no keyboard comes up over it.
+    // The choice in force, or the field for a keyboard that is there already.
     const first =
       element.querySelector<HTMLElement>('[aria-pressed="true"]') ??
       (matchMedia("(pointer: fine)").matches ? element.querySelector("input") : null);
     first?.focus();
   }, []);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const measure = () => {
+      if (props.chip.isConnected) setChip(props.chip.getBoundingClientRect());
+      // A page zoomed by the fingers covers nothing.
+      setScreen(
+        viewport && viewport.scale === 1
+          ? {
+              covered: Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop),
+              height: viewport.height,
+            }
+          : null,
+      );
+    };
+    window.addEventListener("resize", measure);
+    viewport?.addEventListener("resize", measure);
+    viewport?.addEventListener("scroll", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      viewport?.removeEventListener("resize", measure);
+      viewport?.removeEventListener("scroll", measure);
+    };
+  }, [props.chip]);
+  // Back leads to another query under it, while a mail beside the list closes.
+  const href = useLocation({ select: (location) => location.href });
+  const [opened] = useState(href);
+  useEffect(() => {
+    if (href !== opened) dialog.current?.close();
+  }, [href, opened]);
   const close = () => dialog.current?.close();
-  const top = props.chip.bottom + 6;
+  // A press that starts in the dialog and ends outside it, as text is marked, is no tap.
+  const outside = useRef(false);
+  const top = chip.bottom + 6;
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- A click on the backdrop; Escape closes it for the keyboard.
     <dialog
@@ -312,19 +353,24 @@ function Panel(
       aria-label={name}
       onClose={props.onClosed}
       // The backdrop is the dialog's own; what the dialog holds covers it whole.
+      onPointerDown={(event) => {
+        outside.current = event.target === event.currentTarget;
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) close();
+        if (outside.current && event.target === event.currentTarget) close();
       }}
       style={
         wide
           ? {
               top,
-              left: Math.min(props.chip.left, window.innerWidth - 336),
+              left: Math.min(chip.left, window.innerWidth - 336),
               maxHeight: `calc(100dvh - ${top + 16}px)`,
             }
-          : undefined
+          : screen
+            ? { marginBottom: screen.covered, maxHeight: screen.height * 0.9 }
+            : undefined
       }
-      className="mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl bg-surface p-0 text-text shadow-xl backdrop:bg-black/40 md:max-w-lg lg:right-auto lg:bottom-auto lg:m-0 lg:w-80 lg:rounded-xl lg:border lg:border-line lg:backdrop:bg-transparent"
+      className="mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl bg-surface p-0 text-text shadow-xl outline-none backdrop:bg-black/40 md:max-w-lg lg:right-auto lg:bottom-auto lg:m-0 lg:w-80 lg:rounded-xl lg:border lg:border-line lg:backdrop:bg-transparent"
     >
       <div className="sticky top-0 z-10 flex items-center bg-surface pt-2 pr-2 pl-5 lg:hidden">
         <h2 className="flex-1 text-lg font-semibold">{name}</h2>
@@ -447,6 +493,9 @@ function Options<Value>(props: {
 const DATE_FIELD =
   "h-11 w-full rounded-xl border border-transparent bg-hover px-3 text-base text-text outline-none focus:border-text";
 
+/** Before any mail; it refuses a year typed with two digits. */
+const FIRST_DAY = "1970-01-01";
+
 /** The last days, or from one day to another. */
 function Dates(props: { now: number; filters: Filters; onChange: (filters: Filters) => void }) {
   const { filters, now, onChange } = props;
@@ -465,6 +514,7 @@ function Dates(props: { now: number; filters: Filters; onChange: (filters: Filte
   const inForce =
     filters.before === null ? ranges.find(({ value }) => value === filters.after) : undefined;
   const [picking, setPicking] = useState(inForce === undefined);
+  const [after, setAfter] = useState(filters.after ?? "");
   return (
     <>
       <Options
@@ -489,22 +539,28 @@ function Dates(props: { now: number; filters: Filters; onChange: (filters: Filte
           }}
         >
           <div className="flex gap-3">
-            {(
-              [
-                ["after", "On or after"],
-                ["before", "Before"],
-              ] as const
-            ).map(([name, words]) => (
-              <label key={name} className="min-w-0 flex-1 text-[13px] text-muted">
-                {words}
-                <input
-                  type="date"
-                  name={name}
-                  defaultValue={filters[name] ?? ""}
-                  className={DATE_FIELD}
-                />
-              </label>
-            ))}
+            <label className="min-w-0 flex-1 text-[13px] text-muted">
+              On or after
+              <input
+                type="date"
+                name="after"
+                min={FIRST_DAY}
+                value={after}
+                onChange={(event) => setAfter(event.target.value)}
+                className={DATE_FIELD}
+              />
+            </label>
+            <label className="min-w-0 flex-1 text-[13px] text-muted">
+              Before
+              <input
+                type="date"
+                name="before"
+                // The browser says so when no day would be left between the two.
+                min={after === "" ? FIRST_DAY : daysBefore(Date.parse(after), -1)}
+                defaultValue={filters.before ?? ""}
+                className={DATE_FIELD}
+              />
+            </label>
           </div>
           <p className="pt-1.5 text-[13px] text-muted">Days start at 00:00 UTC.</p>
           <button

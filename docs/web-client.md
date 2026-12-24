@@ -202,10 +202,10 @@ search without a word.
   MCP search tools take, and `?type=mail` or `?type=sms` the kind. The box shows
   the query's words and the chips its filters ([filters](#filters)); every
   filter is offered whatever is shown.
-- **Who reads it.** With nothing in `q`, or only Status (`is:new`, `is:kept`,
-  `is:todo`, `is:done`, `is:unmarked`), Outcome (`outcome:<result>`,
+- **Who reads it.** With nothing in `q`, or only a state (`is:new`, `is:kept`,
+  `is:todo`, `is:done`, `is:unmarked`), a result (`outcome:<result>`,
   `-outcome:<result>`, including several choices per operator) and
-  Spam (`is:spam`), the list reads it itself (`listReads` in
+  the spam flag (`is:spam`), the list reads it itself (`listReads` in
   `web/search-query.ts`, `listFilterSql` in `src/mail-read.ts`): live mail and
   SMS, newest first, both ways, kept up to date, with the clauses the search
   tools use for those operators, so `/mail?q=is:done` lists what `search_emails`
@@ -568,7 +568,10 @@ address says what is shown, and the MCP tools take the same query
   on a wide window. One choice is in force at a time, with a check; a tap on one
   applies it at once and closes them. Escape, a tap outside and the cross close
   them without a change. Up and Down move between the choices, and the keyboard
-  returns to the chip.
+  returns to the chip. The chip shows the choice while the list is still read,
+  and one more choice made meanwhile is added to it: the search box and the
+  chips stay as one list gives way to another. Above a phone's keyboard the
+  choices move up with it (`visualViewport`).
 - **What no choice writes.** A query may hold more than the choices offer, such
   as `is:new,unmarked`, `outcome:left` or `-is:spam`. Such a filter shows in
   words on its chip ("New, Unmarked", "Left, Not spam"), can be taken off, and

@@ -55,6 +55,10 @@ export function PersonField(props: {
   const people = useCorrespondents(props.field);
   const shown = people ? suggestionsFor(people, typed) : [];
   const words = typed.trim();
+  const move = (to: number) => {
+    setActive(to);
+    document.getElementById(`${id}-${to}`)?.scrollIntoView({ block: "nearest" });
+  };
   return (
     <form
       onSubmit={(event) => {
@@ -83,14 +87,14 @@ export function PersonField(props: {
             if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
             event.preventDefault();
             const last = shown.length - 1;
-            setActive((current) =>
+            move(
               event.key === "ArrowDown"
-                ? current >= last
+                ? active >= last
                   ? 0
-                  : current + 1
-                : current <= 0
+                  : active + 1
+                : active <= 0
                   ? last
-                  : current - 1,
+                  : active - 1,
             );
           }}
           placeholder="Name or address"
@@ -133,7 +137,8 @@ export function PersonField(props: {
       </div>
       {words === "" ? null : (
         <button
-          type="submit"
+          type="button"
+          onClick={() => props.onPick(words)}
           className="flex min-h-14 w-full items-center px-5 text-left text-[15px] hover:bg-hover lg:min-h-12 lg:px-3.5"
         >
           <span className="truncate">

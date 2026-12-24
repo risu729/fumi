@@ -69,12 +69,12 @@ const isDay = (value: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   !Number.isNaN(Date.parse(value)) &&
   new Date(value).toISOString().slice(0, 10) === value;
-/** A value the sheet can show and write back: quoted whole, or with no quotes. */
+/** A value a chip can show and write back: quoted whole, or with no quotes. */
 const isPlain = (value: string) => !value.includes('"') || /^"[^"]*"$/.test(value);
 
 /**
  * The filters a query holds, and the rest of it. The first token of each operator is its
- * filter. An operator given more than once, or a value the sheet cannot show (a day
+ * filter. An operator given more than once, or a value a chip cannot show (a day
  * not on the calendar, a value quoted in part), stays in the rest as typed, every copy
  * of it: a chip never holds one of several.
  */

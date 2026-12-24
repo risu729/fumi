@@ -181,10 +181,8 @@ export function LiveList(props: {
   kind: Kind | null;
   /** Reads a page of it: `page` null is the newest. */
   read: (page: string | null, newer: boolean) => Promise<Loaded>;
-  /** The top of the screen; `now` is the server's time of the last read. */
-  header: (now: number | null, q: string, kind: Kind | null) => ReactNode;
   sections: (shown: Shown) => Section[];
-  /** Between the header and the rows. */
+  /** Before the rows. */
   above?: (shown: Shown) => ReactNode;
   /** After the last row, once the list has ended. */
   end?: ReactNode;
@@ -502,8 +500,7 @@ export function LiveList(props: {
   };
 
   return (
-    <div className="mx-auto min-h-dvh max-w-3xl pb-4">
-      {props.header(shown?.now ?? null, q, kind)}
+    <>
       {shown && stale ? <Stale time={shown.now} timeZone={shown.timeZone} /> : null}
       {/* Pulled down at the top, the list reads the newest mail again; the page's own
             gesture takes the place of the browser's reload (web/app.css). Without rows
@@ -578,7 +575,7 @@ export function LiveList(props: {
           </p>
         )}
       </div>
-    </div>
+    </>
   );
 }
 
