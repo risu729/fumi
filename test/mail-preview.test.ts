@@ -80,7 +80,7 @@ describe("mail previews", () => {
     expect(await buildMailPreview(env, rawKey, 1)).toEqual({ status: "built" });
     expect(await row(rawKey)).toEqual({
       manifest_key: "synthetic/manifest/text",
-      extractor_version: 3,
+      extractor_version: 4,
       preview: "Hi, Your verification code is 482913. It expires in 10 minutes.",
       code_value: "482913",
       code_display: "482913",
@@ -262,7 +262,7 @@ describe("mail previews", () => {
       full: true,
     });
     expect(await row(recent)).toMatchObject({
-      extractor_version: 3,
+      extractor_version: 4,
       code_value: digits,
       code_display: digits,
       code_expires_at: Date.parse("2026-12-05T00:10:00.000Z"),

@@ -136,6 +136,14 @@ describe("extractVerificationCode", () => {
         "Enter this code to join.\n\nThe confirmation code is below\n\nQRS-TUV\n",
       ),
     ).toEqual({ value: "QRS-TUV", display: "QRS-TUV" });
+    // A digit in the first half.
+    const confirm = (token: string) =>
+      code(
+        `Example confirmation code: ${token}`,
+        `Here's your confirmation code. You can copy it into the open browser window.\n\n${token}\n\nConfirm and Sign In`,
+      );
+    for (const token of ["7QR-S2T", "Q4R-ST9", "482-QRS"])
+      expect(confirm(token)).toEqual({ value: token, display: token });
     expect(
       code("One-Time Access Code", "Your one-time access code:\n\nt7YbVQ\nThis email"),
     ).toEqual({
@@ -166,6 +174,30 @@ describe("extractVerificationCode", () => {
     expect(
       code("ご予約確認", "ご予約ありがとうございます。\n確認番号：48213976\nチェックイン 15:00"),
     ).toBeNull();
+  });
+
+  it("takes a group with letters only after a label or on its own line", () => {
+    expect(
+      code("Your verification code", "The verification code for part 7QR-S2T was sent by SMS."),
+    ).toBeNull();
+    expect(
+      code("Your verification code", "The verification code for part QRS-1234 was sent by SMS."),
+    ).toBeNull();
+  });
+
+  it("prefers any other candidate to a digit-first group on its own line", () => {
+    for (const [subject, body] of [
+      ["Sign in to Example", "Use 482913 as your verification code.\n\nDevice:\nPS5-PRO\n"],
+      [
+        "Sign in to Example",
+        "Your verification code for Example is 482913.\n\nStart your\n365-DAY\ntrial",
+      ],
+      [
+        "Your verification code",
+        "Use this verification code to sign in.\n\n482913\n\nDevice\n\nPS5-PRO\n",
+      ],
+    ] as const)
+      expect(code(subject, body)?.value).toBe("482913");
   });
 
   it("reads HTML-only mail through its text", () => {

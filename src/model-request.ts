@@ -50,6 +50,8 @@ export async function abortable<T>(pending: Promise<T>, signal: AbortSignal): Pr
 
 /** The object exists but its size, stream or deadline made it unreadable. */
 export class BoundedObjectReadError extends Error {}
+/** The object is over the limit, which reading it again cannot change. */
+export class ObjectTooLargeError extends BoundedObjectReadError {}
 
 /** Lookup and complete stream share one deadline; late R2 results are discarded. */
 export async function boundedObjectText(bucket: R2Bucket, key: string, limit: number) {
@@ -69,7 +71,7 @@ export async function boundedObjectText(bucket: R2Bucket, key: string, limit: nu
     if (!object) return null;
     if (object.size > limit) {
       void object.body.cancel().catch(() => undefined);
-      throw new BoundedObjectReadError("Policy input exceeds bound");
+      throw new ObjectTooLargeError("Policy input exceeds bound");
     }
     try {
       return { object, input: await boundedText(object.body, limit, controller.signal) };

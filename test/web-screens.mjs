@@ -84,6 +84,13 @@ const imagesFetched = [];
 const imageHosts = new Set(["img.sample-sec.example.com", "evil.example"]);
 const logo = solidPng(120, 28, [255, 255, 255]);
 const stamp = solidPng(48, 48, [200, 30, 30]);
+// An image whose sender answers only when `answerSlowImage` is called.
+const slowImage = "https://img.sample-sec.example.com/slow.png";
+const slowPicture = solidPng(600, 400, [90, 60, 160]);
+let answerSlowImage = () => {};
+const slowImageAnswer = new Promise((resolve) => {
+  answerSlowImage = resolve;
+});
 // A photo sent as a file of no declared type, named as a PNG.
 const photo = solidPng(800, 600, [40, 120, 90]);
 /**
@@ -166,6 +173,10 @@ const outboundService = {
       return access.outboundService.handler(request);
     }
     imagesFetched.push(request.url);
+    if (request.url === slowImage)
+      return slowImageAnswer.then(
+        () => new Response(slowPicture, { headers: { "Content-Type": "image/png" } }),
+      );
     return new Response(logo, { headers: { "Content-Type": "image/png" } });
   },
 };
@@ -1437,6 +1448,8 @@ async function visit(size, colorScheme) {
   );
   assert.ok(imagesFetched.includes("https://img.sample-sec.example.com/logo.png"), name);
   assert.ok(!imagesFetched.some((url) => url.includes("tracker")), name);
+  // The frame is fitted again at the animation frame after the images arrived.
+  await page.waitForTimeout(300);
   const fitted = await page.locator("iframe").evaluate((frame) => ({
     frame: frame.getBoundingClientRect().height,
     mail: frame.contentDocument.documentElement.getBoundingClientRect().height,
@@ -2997,8 +3010,147 @@ async function visit(size, colorScheme) {
   await context.close();
 }
 
+/**
+ * Opens a mail from the list while one of its images and its conversation are still on
+ * their way: the mail shows without either (owner, 2026-12-24 11:30 UTC), and each is
+ * added when it arrives.
+ */
+async function openBeforeItsParts() {
+  const context = await browser.newContext({ ...sizes.phone, colorScheme: "dark" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
+  const askedKey = await insertMail("synthetic-early-asked", start - 406 * 86_400_000, [
+    "Example Support",
+    "support@example.invalid",
+    "Which size do you need?",
+    "",
+    undefined,
+    { text: "Small or large?", headers: { messageId: "<early-asked@example.invalid>" } },
+  ]);
+  const mailKey = await insertMail("synthetic-early", start + 60_000, [
+    "Example Support",
+    "support@example.invalid",
+    "Your order with a slow picture",
+    "",
+    undefined,
+    {
+      // A body as tall as the frame, as newsletters write it: the image does not change
+      // the body's own size, and it names none of its own.
+      html: `<!DOCTYPE html><html style="height:100%"><body style="height:100%"><p>The order is on its way.</p><img src="${slowImage}" alt=""></body></html>`,
+      headers: {
+        messageId: "<early@example.invalid>",
+        inReplyTo: "<early-asked@example.invalid>",
+      },
+    },
+  ]);
+  await catalog.batch([
+    catalog
+      .prepare(
+        "INSERT INTO mail_reply_links (raw_key,message_id) VALUES (?,'<early-asked@example.invalid>')",
+      )
+      .bind(mailKey),
+    catalog
+      .prepare(
+        "INSERT INTO mail_reply_link_sources (raw_key,manifest_key,version,updated_at) VALUES (?,'synthetic/manifest/synthetic-early',1,0)",
+      )
+      .bind(mailKey),
+  ]);
+  await catalog
+    .prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
+    .bind(new Date(start).toISOString())
+    .run();
+  await page.goto(`${access.origin}/`);
+  const row = page.getByText("Your order with a slow picture");
+  await row.waitFor();
+  // The conversation is the only answer of a mail's page that names the mail it answers.
+  // Held as an answer: Playwright's own routing would change the request's headers.
+  const cdp = await context.newCDPSession(page);
+  const held = [];
+  cdp.on("Fetch.requestPaused", async ({ requestId }) => {
+    const { body, base64Encoded } = await cdp.send("Fetch.getResponseBody", { requestId });
+    const text = Buffer.from(body, base64Encoded ? "base64" : "utf8").toString("utf8");
+    if (text.includes("Which size do you need?")) held.push(requestId);
+    else await cdp.send("Fetch.continueRequest", { requestId });
+  });
+  await cdp.send("Fetch.enable", {
+    patterns: [{ urlPattern: "*/api/web/fn/*", requestStage: "Response" }],
+  });
+  await row.click();
+  await page.locator("iframe[data-ready]").waitFor();
+  await page.frameLocator("iframe").getByText("The order is on its way.").waitFor();
+  const image = page.frameLocator("iframe").locator("img");
+  assert.equal(await image.evaluate((element) => element.complete), false);
+  const conversation = page.getByRole("region", { name: "This conversation" });
+  assert.equal(await conversation.count(), 0);
+  answerSlowImage();
+  // The frame grows until the whole image shows.
+  await page.waitForFunction(() => {
+    const frame = document.querySelector("iframe");
+    const picture = frame.contentDocument.querySelector("img");
+    return (
+      picture.naturalWidth === 600 &&
+      picture.getBoundingClientRect().bottom <= frame.getBoundingClientRect().height + 1
+    );
+  });
+  assert.equal(await conversation.count(), 0);
+  const release = async () => {
+    // oxlint-disable-next-line no-await-in-loop -- Waits for the answer to be held.
+    while (held.length === 0) await page.waitForTimeout(20);
+    await cdp.send("Fetch.continueRequest", { requestId: held.shift() });
+  };
+  await release();
+  await conversation.getByText("Which size do you need?").waitFor();
+  // Done reads the page again: the conversation stays while its new answer is held.
+  const status = page.getByRole("region", { name: "Status" });
+  await status.getByRole("button", { name: "Done" }).click();
+  await status.getByText("by web").waitFor();
+  assert.equal(await conversation.count(), 1);
+  assert.ok(await conversation.isVisible());
+  await release();
+  await cdp.send("Fetch.disable");
+  // Opened by its address, the server sends the page before the conversation and adds it
+  // to the same answer. For a browser: the server waits for everything for a robot, which
+  // it takes headless Chromium for.
+  const direct = await browser.newContext({
+    ...sizes.phone,
+    colorScheme: "dark",
+    userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/143.0.0.0",
+  });
+  const opened = await direct.newPage();
+  opened.setDefaultTimeout(15_000);
+  opened.on("pageerror", (error) => problems.push(`direct: ${error.message}`));
+  opened.on("console", (message) => {
+    if (message.type() === "error" && !/^Blocked script execution/.test(message.text()))
+      problems.push(`direct console: ${message.text()}`);
+  });
+  await opened.goto(`${access.origin}/m/mail_synthetic-early`);
+  await opened.locator("iframe[data-ready]").waitFor();
+  await opened
+    .getByRole("region", { name: "This conversation" })
+    .getByText("Which size do you need?")
+    .waitFor();
+  await direct.close();
+  assert.deepEqual(problems, []);
+  await catalog.batch([
+    catalog.prepare("DELETE FROM mail_states"),
+    catalog.prepare("DELETE FROM mail_state_changes"),
+    catalog.prepare("DELETE FROM mail_state_start"),
+  ]);
+  await catalog.batch(
+    [askedKey, mailKey].flatMap((key) =>
+      ["mail_reply_links", "mail_reply_link_sources", "mail_extractions", "archive_sources"].map(
+        (table) => catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(key),
+      ),
+    ),
+  );
+  await context.close();
+}
+
 try {
   await mkdir(screens, { recursive: true });
+  await openBeforeItsParts();
   for (const size of Object.keys(sizes))
     for (const colorScheme of ["light", "dark"])
       // oxlint-disable-next-line no-await-in-loop -- One browser context at a time.

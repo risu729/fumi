@@ -1190,27 +1190,36 @@ part of the page's own HTML.
 - **Frame.**
   `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`: no
   scripts, no forms, no navigation of the page; links open in a new window. The
-  frame shares fumi's origin so the page can fit its height to the mail (on load
-  and whenever the mail's body changes size), up to 20,000 px, past which the
-  frame scrolls. The height is set by script, because the page's policy refuses
-  inline `style` attributes in its HTML. The frame is inset by 20 px on every
-  side, as the text is, so the mail is no wider than the text and its lines
-  start under the subject (owner, 2026-12-12 03:29 UTC:
-  "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して", HTML
+  frame shares fumi's origin so the page can fit its height to the mail, up to
+  20,000 px, past which the frame scrolls. The page recolours, fits and shows
+  the mail as soon as the browser has read its HTML, without waiting for its
+  images (owner, 2026-12-24 11:30 UTC). It looks for that at every animation
+  frame, since no event reports it to the page. It fits the mail again at the
+  frame's load event and whenever the body or an image changes size, so an image
+  without a size of its own moves the text below it when it arrives. The frame's
+  load event, which the page waited for before, comes only after the images near
+  the window: on 2026-12-24, with six openings each of production mail with
+  images in a phone-sized window, the median time from the tap to the mail was
+  1.34 s with that wait and 0.91 s without it. The height is set by script,
+  because the page's policy refuses inline `style` attributes in its HTML. The
+  frame is inset by 20 px on every side, as the text is, so the mail is no wider
+  than the text and its lines start under the subject (owner, 2026-12-12 03:29
+  UTC: "htmlだとwidthがfullになるのでちゃんとテキストと同じように制限して", HTML
   spans the full width; limit it as the text is). The mail never scrolls
   sideways in its frame (owner, 2026-12-12 04:43 UTC: "html, width
   100%というか、 横スクロールしなくてもいいようにして", fit the width so that no
-  sideways scrolling is needed; `web/mail-fit.ts`). When the mail has loaded, an
-  element it keeps on one line (`white-space: pre` or `nowrap`) that is wider
-  than the frame is let wrap, and text with a run of 30 or more characters
-  without a space in an element wider than 320 px (a 440-character token widened
-  one mail to 4,100 px) gets `overflow-wrap: anywhere`, which breaks a word only
-  where it would not fit a line; both are set inline with `!important`, where
-  the mail's style sheet cannot undo them. A mail still wider than the frame,
-  such as a 600 px newsletter table on a phone, is scaled down to the frame's
-  width with CSS `zoom` on its root, as mail apps do. Mail that names a fixed
-  width for its layout is laid out at that width and scaled down, as Gmail shows
-  it, rather than squeezed into a phone's width (owner, 2026-12-12 09:57 UTC:
+  sideways scrolling is needed; `web/mail-fit.ts`). Before each of the first fit
+  and the one at the load event, an element it keeps on one line
+  (`white-space: pre` or `nowrap`) that is wider than the frame is let wrap, and
+  text with a run of 30 or more characters without a space in an element wider
+  than 320 px (a 440-character token widened one mail to 4,100 px) gets
+  `overflow-wrap: anywhere`, which breaks a word only where it would not fit a
+  line; both are set inline with `!important`, where the mail's style sheet
+  cannot undo them. A mail still wider than the frame, such as a 600 px
+  newsletter table on a phone, is scaled down to the frame's width with CSS
+  `zoom` on its root, as mail apps do. Mail that names a fixed width for its
+  layout is laid out at that width and scaled down, as Gmail shows it, rather
+  than squeezed into a phone's width (owner, 2026-12-12 09:57 UTC:
   "Gmailみたいに直して", make it look like Gmail, with screenshots of a 600 px
   mail that fumi had squeezed to the phone's width): the widest `width` up to
   800 px that a shown table, cell, `div` or `center` names in its attribute or
@@ -1571,7 +1580,11 @@ found by its own ID, as for `read_email_thread`; a reply naming it is still
 found by its links. A mail with no Message-ID, or whose extraction is not done,
 walks from the IDs it names and its Gmail thread only. The conversation is read
 beside the mail on the Worker; a failed request for it leaves the page with the
-mail alone. MCP `read_email` returns the same members
+mail alone. The mail page does not wait for it: the mail shows first and the
+section is added below when it arrives (owner, 2026-12-24 11:30 UTC). When the
+page is read again, as after Done, the section shown stays until the new answer
+arrives. The page of a send still waits for both. MCP `read_email` returns the
+same members
 ([agent mail: conversation](agent-mail.md#conversation)).
 
 ## Notifications

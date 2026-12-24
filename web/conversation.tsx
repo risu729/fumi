@@ -2,6 +2,7 @@
 import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
 import Send from "lucide-react/icons/send";
+import { use, useDeferredValue } from "react";
 import type { ConversationResult, ConversationRow } from "../src/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 import { receivedTime } from "./time.ts";
@@ -115,5 +116,22 @@ export function Conversation(props: { conversation: ConversationResult; subject:
         </p>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * The conversation of a page that did not wait for it, inside a `Suspense` boundary. When
+ * the page is read again (Done, or a step back to it), the one shown stays until the new
+ * one arrives.
+ */
+export function LaterConversation(props: {
+  conversation: Promise<ConversationResult>;
+  subject: string | null;
+}) {
+  return (
+    <Conversation
+      conversation={use(useDeferredValue(props.conversation))}
+      subject={props.subject}
+    />
   );
 }

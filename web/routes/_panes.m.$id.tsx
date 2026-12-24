@@ -7,13 +7,13 @@ import FileIcon from "lucide-react/icons/file";
 import FileText from "lucide-react/icons/file-text";
 import ImageIcon from "lucide-react/icons/image";
 import X from "lucide-react/icons/x";
-import { useEffect, useId, useRef, useState } from "react";
+import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { PaneFailed } from "../load-failed.tsx";
 import { MailStatePanel } from "../mail-state.tsx";
 import { Code, Copyable, Glyph, Outcome } from "../mail-parts.tsx";
-import { Conversation } from "../conversation.tsx";
+import { LaterConversation } from "../conversation.tsx";
 import { darkenMail } from "../mail-dark.ts";
-import { cutSideways, fitWidth, wrapLongLines } from "../mail-fit.ts";
+import { cutSideways, fitWidth, unfit, wrapLongLines } from "../mail-fit.ts";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { SignInLinks } from "../sign-in-link.tsx";
 import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
@@ -31,16 +31,14 @@ export const Route = createFileRoute("/_panes/m/$id")({
   // (docs/web-client.md#notifications) and drops the request from its address.
   validateSearch: (search: Record<string, unknown>): { copy?: "code" } =>
     search["copy"] === "code" ? { copy: "code" } : {},
-  // The conversation is read beside the mail; a failure to read it shows only the mail.
+  // The conversation is read beside the mail, which does not wait for it: its promise is
+  // handed to the page (owner, 2026-12-24 11:30 UTC).
   loader: async ({ params }) => {
-    const [mail, conversation] = await Promise.all([
-      getMail({ data: { id: params.id } }),
-      // A failed request for it is a conversation that cannot be shown, not a failed page.
-      getConversation({ data: { id: params.id } }).catch(
-        () => ({ status: "unavailable" }) as const,
-      ),
-    ]);
-    return { ...mail, conversation };
+    // A failed request for it is a conversation that cannot be shown, not a failed page.
+    const conversation = getConversation({ data: { id: params.id } }).catch(
+      () => ({ status: "unavailable" }) as const,
+    );
+    return { ...(await getMail({ data: { id: params.id } })), conversation };
   },
   // The window's name is the mail's subject, written as text like the rest.
   head: ({ loaderData }) => ({
@@ -103,7 +101,11 @@ function MailPage() {
             timeZone={loaded.timeZone}
             copyNow={copyNow}
           />
-          <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
+          {/* A boundary of its own per mail: with one kept from the mail before, the
+              navigation would wait for the conversation. */}
+          <Suspense key={`conversation:${loaded.mail.id}`} fallback={null}>
+            <LaterConversation conversation={loaded.conversation} subject={loaded.mail.subject} />
+          </Suspense>
         </>
       ) : (
         <main className="px-5 py-6 text-sm text-muted">
@@ -640,20 +642,28 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
     // The scheme the frame's document was last drawn in.
     let drawnDark: boolean | undefined;
     let drawn: Document | null = null;
-    const loaded = () => {
+    // The mail's own document once the browser has read all of its HTML; until then the
+    // frame holds its first empty page, or the document a reload replaces.
+    const parsed = (): Document | null => {
       const document = element.contentDocument;
-      // The load event can follow the initial check for a completed document.
-      if (document && drawn === document) return;
+      return document &&
+        document !== drawn &&
+        document.readyState !== "loading" &&
+        new URL(document.URL).pathname.endsWith("/html")
+        ? document
+        : null;
+    };
+    const prepare = (document: Document) => {
       drawn = document;
       drawnDark = scheme.matches;
       try {
-        if (document && drawnDark) darkenMail(document);
+        if (drawnDark) darkenMail(document);
       } catch (error) {
         // The mail stays as written; it is still shown and fitted.
         console.error(error);
       }
       try {
-        if (document) wrapLongLines(document, element.clientWidth);
+        wrapLongLines(document, element.clientWidth);
       } catch (error) {
         console.error(error);
       }
@@ -661,18 +671,51 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
       // replaces the document, so keep only the new frame's own nodes.
       element.setAttribute("data-ready", "");
       fit();
-      const parts = document && quotedHtml(document);
+      const parts = quotedHtml(document);
       setQuote(parts ? { parts, fit } : null);
       observer?.disconnect();
-      // Images and fonts settle after the load event.
-      const body = element.contentDocument?.body;
-      if (body) {
-        observer = new ResizeObserver(() => {
-          if (refit !== undefined) cancelAnimationFrame(refit);
-          refit = requestAnimationFrame(fit);
-        });
-        observer.observe(body);
+      observer = new ResizeObserver(() => {
+        if (refit !== undefined) cancelAnimationFrame(refit);
+        refit = requestAnimationFrame(fit);
+      });
+      // Images and fonts settle after this. Each image is observed too: one that arrives
+      // in a body of a fixed height (`height: 100%`) leaves the body's own size as it was.
+      if (document.body) observer.observe(document.body);
+      for (const image of document.images) observer.observe(image);
+    };
+    // The mail is shown as soon as its HTML is read, not at the frame's load event, which
+    // waits for its images (owner, 2026-12-24 11:30 UTC). No event tells the page of that
+    // moment, so it looks at every animation frame.
+    let watching: number | undefined;
+    const watch = () => {
+      if (watching !== undefined) cancelAnimationFrame(watching);
+      watching = undefined;
+      const document = parsed();
+      if (document) prepare(document);
+      // A page of the browser's own, such as a failed load: there is no mail to wait for.
+      else if (element.contentDocument) watching = requestAnimationFrame(watch);
+    };
+    // The load event ends the watch: by then the images near the window have arrived, so
+    // the lines a wide one made too long are let wrap as well. It is also what a page in
+    // the background gets, whose animation frames do not run.
+    const loaded = () => {
+      // The document that a reload is about to replace: keep watching for the new one.
+      if (drawn && drawn === element.contentDocument && !element.hasAttribute("data-ready")) return;
+      if (watching !== undefined) cancelAnimationFrame(watching);
+      watching = undefined;
+      const document = parsed();
+      if (document) prepare(document);
+      else if (drawn && drawn === element.contentDocument) {
+        try {
+          unfit(drawn);
+          wrapLongLines(drawn, element.clientWidth);
+        } catch (error) {
+          console.error(error);
+        }
+        fit();
       }
+      // Whatever the frame holds, it does not stay hidden.
+      else element.setAttribute("data-ready", "");
     };
     element.addEventListener("load", loaded);
     // A change of the system's scheme draws the mail again as written, then recoloured.
@@ -685,21 +728,19 @@ function MailFrame({ id, showImages }: { id: string; showImages: boolean }) {
         if (drawnDark === undefined || scheme.matches === drawnDark) return;
         element.removeAttribute("data-ready");
         element.contentWindow?.location.reload();
+        watch();
       }, 300);
     };
     scheme.addEventListener("change", redraw);
     // The server's HTML can have loaded the frame before this page's script ran.
-    if (
-      element.contentDocument?.readyState === "complete" &&
-      new URL(element.contentDocument.URL).pathname.endsWith("/html")
-    )
-      loaded();
+    watch();
     return () => {
       element.removeEventListener("load", loaded);
       scheme.removeEventListener("change", redraw);
       clearTimeout(pending);
       observer?.disconnect();
       if (refit !== undefined) cancelAnimationFrame(refit);
+      if (watching !== undefined) cancelAnimationFrame(watching);
     };
   }, []);
   return (

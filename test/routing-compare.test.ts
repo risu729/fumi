@@ -22,17 +22,11 @@ async function sha256(value: string) {
     .join("");
 }
 
-async function liveMail(
-  id: string,
-  options: { kind?: string; text?: string | null; html?: string } = {},
-) {
+async function liveMail(id: string, options: { kind?: string; text?: string | null } = {}) {
   const raw = `ingest/2026-12-18/${id}/raw.eml`;
   const text = options.text === undefined ? TEXT : options.text;
   const bodyKey = text === null ? null : `derived/${id}/text/${await sha256(text)}`;
   if (bodyKey && text !== null) await env.MAIL_ARCHIVE.put(bodyKey, text);
-  const { html } = options;
-  const htmlKey = html === undefined ? null : `derived/${id}/body-html/${await sha256(html)}`;
-  if (htmlKey && html !== undefined) await env.MAIL_ARCHIVE.put(htmlKey, html);
   const kind = options.kind ?? "email_routing";
   await env.MAIL_CATALOG.batch([
     env.MAIL_CATALOG.prepare(
@@ -48,7 +42,7 @@ async function liveMail(
       Number(kind === "email_routing"),
     ),
     env.MAIL_CATALOG.prepare(
-      `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,body_json_key,body_text_key,body_html_key,manifest_key,updated_at) VALUES(?,'mime-v1',?,1,?,'complete',?,'[]','synthetic/body-json',?,?,'synthetic/manifest',0)`,
+      `INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,metadata_json,attachments_json,body_json_key,body_text_key,manifest_key,updated_at) VALUES(?,'mime-v1',?,1,?,'complete',?,'[]','synthetic/body-json',?,'synthetic/manifest',0)`,
     ).bind(
       raw,
       "a".repeat(64),
@@ -59,7 +53,6 @@ async function liveMail(
         to: [{ address: "owner@example.net", name: "" }],
       }),
       bodyKey,
-      htmlKey,
     ),
   ]);
 }
@@ -270,11 +263,6 @@ describe("outcome trial on stored live mail", () => {
     });
     expect(sent[0]?.output_config.format.schema.properties["reasonCode"]?.enum).toContain("spam");
     expect(await counts()).toEqual(before);
-
-    await liveMail("compare-html", { text: "Open this page.", html: "<p>A synthetic gift</p>" });
-    const html = await compare({ ...live, mailIds: ["mail_compare-html"], body: "html" });
-    expect(await html.json()).toMatchObject({ mails: [{ body: "html" }] });
-    expect(sent.at(-1)?.messages[0]?.content).toContain("A synthetic gift");
   });
 
   it("refuses a reason of another decision", async () => {
@@ -293,39 +281,6 @@ describe("outcome trial on stored live mail", () => {
     expect(JSON.stringify(request)).toContain("fumiChecks.bodyTruncated means");
     expect(JSON.stringify(request)).toContain('bodyTruncated\\":true');
     expect(JSON.stringify(request)).not.toContain("x".repeat(24 * 1024 + 1));
-  });
-
-  it("reads the HTML part before the text part when asked to", async () => {
-    await liveMail("both", { text: "Open this page.", html: "<p>A synthetic gift</p>" });
-    await liveMail("image", { text: "Only the text part.", html: '<img src="x.png">' });
-    const sent = claude(() => ({ decision: "leave_for_sweep", reason: "offer" }));
-    const read = async (override: Record<string, unknown>) => {
-      const response = await compare(body(override));
-      expect(response.status).toBe(200);
-      const { mails } = (await response.json()) as { mails: { body?: string }[] };
-      const { untrustedMail } = JSON.parse(sent.at(-1)?.messages[0]?.content ?? "") as {
-        untrustedMail: { body: string };
-      };
-      return [mails[0]?.body, untrustedMail.body.trim()];
-    };
-    expect(await read({ mailIds: ["mail_both"] })).toEqual([undefined, "Open this page."]);
-    expect(await read({ mailIds: ["mail_both"], body: "html" })).toEqual([
-      "html",
-      "A synthetic gift",
-    ]);
-    // HTML without any text, or that cannot be read: the text part.
-    expect(await read({ mailIds: ["mail_image"], body: "html" })).toEqual([
-      "text",
-      "Only the text part.",
-    ]);
-    const htmlKey = `derived/both/body-html/${await sha256("<p>A synthetic gift</p>")}`;
-    const fallback = ["text", "Open this page."];
-    await env.MAIL_ARCHIVE.put(htmlKey, "<p>Altered</p>");
-    expect(await read({ mailIds: ["mail_both"], body: "html" })).toEqual(fallback);
-    await env.MAIL_ARCHIVE.put(htmlKey, "x".repeat(512 * 1024 + 1));
-    expect(await read({ mailIds: ["mail_both"], body: "html" })).toEqual(fallback);
-    await env.MAIL_ARCHIVE.delete(htmlKey);
-    expect(await read({ mailIds: ["mail_both"], body: "html" })).toEqual(fallback);
   });
 
   it("asks no model about mail the classifier could not read or that is not live", async () => {
@@ -351,7 +306,6 @@ describe("outcome trial on stored live mail", () => {
       { instructions: "" },
       { unknown: true },
       { policy: "live" },
-      { body: "text" },
       { mailIds: Array.from({ length: 11 }, (_, index) => `mail_${index}`) },
     ])
       // oxlint-disable-next-line no-await-in-loop -- Each refusal is checked on its own.

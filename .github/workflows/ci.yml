@@ -20,9 +20,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
-    name: CI Check
+    name: Lint and build
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -35,7 +35,7 @@ jobs:
         with:
           version: 2026.12.15
       - name: Check repository
-        run: mise run ci
+        run: mise run ci:checks
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Validate the checked Worker with the shared deploy action
@@ -46,6 +46,74 @@ jobs:
           build-mode: production
           production-strategy: deploy
           provision: 'false'
+  test:
+    name: Test (${{ matrix.shard }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      # Report the failures of every shard, not only of the first that fails.
+      fail-fast: false
+      matrix:
+        shard:
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          # A pull request's merge commit and its first parent, the base.
+          fetch-depth: 2
+          persist-credentials: false
+      # Only a pull request into main whose every change is documentation, which
+      # no test reads, goes without tests. One into another branch could move to
+      # main later, with that branch's code and without a new run. When the
+      # comparison fails, the tests run.
+      - name: Look for changes that need tests
+        id: changes
+        run: |-
+          needed=true
+          if [[ "${GITHUB_BASE_REF}" == 'main' ]] &&
+            git diff --quiet HEAD^1 HEAD -- ':!docs' ':!*.md'; then
+            needed=false
+            echo 'Only documentation changed; no tests run.' \
+              >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          echo "needed=${needed}" >> "${GITHUB_OUTPUT}"
+      - name: Install tools
+        if: ${{ steps.changes.outputs.needed == 'true' }}
+        uses: jdx/mise-action@v5.6.2
+        with:
+          version: 2026.12.15
+      - name: Test this shard
+        if: ${{ steps.changes.outputs.needed == 'true' }}
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: mise run test -- --shard="${SHARD}"
+  verdict:
+    # The required status check. It runs whatever happened before it, because
+    # GitHub counts a skipped required check as passed.
+    name: CI Check
+    needs:
+      - checks
+      - test
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the checks and every test shard to succeed
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.test.result }}
+        run: |-
+          echo "Lint and build: ${CHECKS}; tests: ${TESTS}"
+          [[ "${CHECKS}" == 'success' && "${TESTS}" == 'success' ]]
   security:
     name: Security
     # The CodeQL gate before a production deployment.
@@ -62,7 +130,7 @@ jobs:
     # Every main push or manual run whose checks pass deploys that commit, after
     # applying pending catalog migrations (ADR 0002).
     needs:
-      - checks
+      - verdict
       - security
     if: >-
       ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
