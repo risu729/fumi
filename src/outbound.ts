@@ -988,14 +988,16 @@ async function updateDraftImpl(
   };
 }
 
-/** Removes a draft; a send of it that still waits is cancelled first. */
+/** Removes a draft, and stops a send of it that still waits: like an edit (migration 0067),
+ * this holds one that was sent by hand, so that its sender is told. */
 async function deleteDraftImpl(ctx: OutboundContext, principal: MailPrincipal, draftId: string) {
   scope(principal, "mail:draft");
   const session = db(ctx);
   const [, deleted] = await session.batch([
     session
       .prepare(
-        `UPDATE outbound_schedules SET state='cancelled',failure_code='draft_deleted',updated_at=?
+        `UPDATE outbound_schedules
+        SET state=iif(undo=1,'needs_review','cancelled'),failure_code='draft_deleted',updated_at=?
         WHERE principal_id=? AND draft_id=? AND state='scheduled'`,
       )
       .bind(Date.now(), principal.id, draftId),

@@ -962,6 +962,14 @@ describe("scheduled submission in workerd", () => {
       state: "cancelled",
       failure_code: "draft_deleted",
     });
+    // One sent by hand is held: its sender believes that it went.
+    const second = await createDraft(ctx, owner, mail);
+    const sent = await sendWithUndo(ctx, owner, "undo", { id: second.draft_id, revision: 1 });
+    await deleteDraft(ctx, owner, second.draft_id);
+    expect(await getSendStatus(ctx, owner, sent.operation_id)).toMatchObject({
+      state: "needs_review",
+      failure_code: "draft_deleted",
+    });
     await dispatchScheduledSends(ctx, () => due);
     expect(send).not.toHaveBeenCalled();
   });

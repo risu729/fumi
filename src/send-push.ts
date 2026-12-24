@@ -22,6 +22,7 @@ const HELD: Record<string, string> = {
   permission_changed: "The permission to send changed.",
   reply_changed: "Its conversation changed meanwhile.",
   draft_changed: "Its draft changed meanwhile.",
+  draft_deleted: "Its draft was deleted meanwhile.",
   content_unavailable: "What it sends could not be read.",
 };
 

@@ -916,11 +916,10 @@ For example, after reviewing revision 3, a `send_draft` call could use
   storage error or was not ready to submit within 13 seconds of its start, the
   five-minute pass submits it, under the same 15 minutes. As with any send, one
   that stops after its claim ends as `unknown`. `list_scheduled_sends` shows it
-  while it waits. An edit of the draft holds it (`needs_review`,
-  `draft_changed`) rather than cancels it, and its sender gets
-  [a push](web-client.md#notifications): they believe that it went. Deleting a
-  draft, which only the web client does, cancels what still waits to be sent
-  from it, with `failure_code` `draft_deleted`.
+  while it waits. An edit of the draft (`draft_changed`) or its deletion
+  (`draft_deleted`), which only the web client does, holds it in `needs_review`
+  and its sender gets [a push](web-client.md#notifications): they believe that
+  it went. Any other pending send of the draft is cancelled by both.
 
 ## Sending and recovery
 
