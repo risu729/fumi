@@ -26,8 +26,9 @@ recorded decline. Amended on 2026-12-12 by
 [ADR 0017](0017-track-what-is-still-owed-on-each-mail.md): routing rules read
 Cloudflare's DMARC result, by position, as the `authDomain` input. Amended on
 2026-12-12 by the owner: fumi's own DKIM check is gone, and
-`authenticatedDomain` and sign-in links read Cloudflare's verdict too (see the
-last amendment).
+`authenticatedDomain` and sign-in links read Cloudflare's verdict too. Amended
+on 2026-12-24 by the owner: exclusion words are read in their phrases, and a
+mail that reports a sign-in has no link (see the last amendment).
 
 Date: 2026-12-11
 
@@ -377,3 +378,38 @@ domain now get a domain, as do 95 whose signature leaves `To` unsigned or has
 request the field, see these. The Worker no longer looks up DKIM keys (no DNS
 over HTTPS on the dispatch path, no 5-second timeout), and a sign-in link row is
 no longer written "pending" when a lookup fails.
+
+## Amendment 2026-12-24: exclusion words read in their phrases (owner)
+
+The owner asked at 12:02 UTC ("review the exclusion words against real mail and
+fix them, without false detections") after a Slack mail's "Confirm and Sign In"
+link was refused for its "confirm" and for "copy it into the open browser
+window". How to do so was the agent's choice:
+
+- No exclusion word was dropped or made looser in general. Two whole sentences
+  seen in genuine mail are taken out first, like the ignore notice: "Sign in
+  with the secure link below", and Slack's "Here's your confirmation code. You
+  can copy it into the open browser window or click the link below to confirm
+  this email address." The ignore notice may also say "there's nothing to worry
+  about".
+- "Confirm and sign in" is a sign-in phrase only beside that sentence, under a
+  subject "<name> confirmation code". "Confirm login" stays refused: the same
+  wording approves another device's sign-in.
+- "Sign in to <name>" also counts under "Your <name> sign-in code" and "Your
+  <name> login link".
+- A text part's "Sign in (<URL>)" reads as the label "Sign in".
+- New refusal: a mail whose subject reports a sign-in or an attempt at one ("New
+  sign-in to Example", `ログインのお知らせ`) has no sign-in link, not even one
+  shown with a warning on the mail page, unless the subject also names a link or
+  a code.
+
+Rejected: taking out the shorter phrases "secure link", "verification code" and
+"paste this link into your browser" wherever they stand. Two independent reviews
+showed that these words were often the only ones that refused an approval of
+another device's sign-in, a closed account or an email change. A genuine mail
+with such a phrase still has its link on the mail page, with the word as a
+warning.
+
+Links that confirm a request (Magic), or whose mail describes a device (Socket),
+stay refused. The comparison over real
+mail is in [sign-in links](../sign-in-links.md#evaluation).

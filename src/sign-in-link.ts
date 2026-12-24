@@ -49,6 +49,30 @@ const SUBJECT =
 /** The whole label, after `labelForm`, is a sign-in phrase. */
 const SIGN_IN_LABEL =
   /^(?:sign ?-?in|log ?-?in|sign in now|log in now|use this link|ログイン|サインイン|ログインする|サインインする|ログインはこちら|こちらからログイン)$/u;
+/**
+ * "Confirm and sign in", a sign-in phrase only for a link that stands in for typing the
+ * mail's code (Slack): the subject is "<name> confirmation code" and the text beside the
+ * link offers both ways (`CODE_OR_LINK`). Opening it signs in the browser that opens it.
+ * "Confirm login" is never one: it also approves another device's sign-in.
+ */
+const CONFIRM_AND_SIGN_IN = /^confirm (?:and|&) (?:sign|log) ?-?in$/u;
+const CONFIRM_SUBJECT = /^(\S+(?: \S+){0,3}) confirmation code(?:: \S+)?$/u;
+/**
+ * A subject that reports a sign-in or an attempt at one ("New sign-in to Example",
+ * 「ログインのお知らせ」). "Log in to Example" in such a mail opens the site or answers
+ * the report; it is not the link of a sign-in the reader started, so the mail has none.
+ */
+const SIGN_IN_NOTICES = [
+  /\bnew (?:sign|log) ?-?in\b(?! request)/u,
+  /\b(?:sign|log) ?-?in (?:attempts?|activity|notifications?|alerts?|detected|from (?:an? )?(?:new|different|unknown|unrecogni[sz]ed))\b/u,
+  /\b(?:successful|unusual|unrecogni[sz]ed|suspicious|failed) (?:sign|log) ?-?in\b/u,
+  /\bwas (?:just )?used to (?:sign|log) ?-?in\b|\bdid you just (?:sign|log) ?-?in\b/u,
+  /(?:ログイン|サインイン)(?:の|に関する|完了の)?(?:お知らせ|通知|アラート)/u,
+  /(?:ログイン|サインイン)(?:しました|されました|を検知|を検出|が(?:あり|行われ|検出))/u,
+  /新しい(?:デバイス|機器|環境|端末)(?:で|から)の.{0,40}(?:ログイン|サインイン)(?!.{0,10}認証)/u,
+];
+/** A subject that names a link or a code brings one, whatever else it reports. */
+const LINK_OR_CODE = /\b(?:links?|urls?|codes?)\b|リンク|コード/u;
 /** "Sign in to <name>", where the name must appear in the subject. */
 const SIGN_IN_TO = /^(?:sign ?-?in|log ?-?in) to (\S+(?: \S+){0,3})$/u;
 /** A label that only points at the link, allowed beside a sign-in phrase (an anchor's
@@ -245,7 +269,7 @@ const IGNORE_NOTICES = [
   new RegExp(
     String.raw`\bif\s+you\s+(?:didn${APOSTROPHE}?t|did\s+not)\s+(?:request|ask\s+for|make|initiate|try\s+to\s+(?:sign|log)\s*in(?:\s+to\s+([\p{L}\p{N}]+(?:[.-][\p{L}\p{N}]+){0,5}))?)` +
       String.raw`(?:\s+(?:this|it|that))?(?:\s+(?:email|e-mail|mail|message|link|request|code|sign-in|login))?` +
-      String.raw`[,;]?\s+(?:then\s+)?(?:you\s+can\s+|please\s+)?(?:safely\s+)?(?:just\s+)?(?:ignore|disregard|delete)` +
+      String.raw`[,;]?\s+(?:there${APOSTROPHE}?s\s+nothing\s+to\s+worry\s+about\s*[.,;\u2013\u2014-]\s*)?(?:then\s+)?(?:you\s+can\s+|please\s+)?(?:safely\s+)?(?:just\s+)?(?:ignore|disregard|delete)` +
       String.raw`\s+(?:it|this|this\s+(?:email|e-mail|mail|message|link))` +
       String.raw`(?:\s+and\s+no\s+(?:further\s+)?action\s+is\s+(?:needed|required))?(?=$|[\s.!])`,
     "giu",
@@ -267,6 +291,26 @@ function withoutIgnoreNotices(value: string): string {
       typeof name === "string" && excluded(name) ? whole : " ",
     );
   return rest;
+}
+
+/** "Sign in with the secure link below" right before the link (Anthropic): "secure" names
+ * no action here. Only as a sentence of its own, so with its capital, not after a comma,
+ * and with nothing after it: "To close your account, sign in with the secure link below"
+ * and "... below to change your email" still refuse. */
+const SECURE_LINK_BELOW = /(?<!,\s{0,8})\bSign\s+in\s+with\s+the\s+secure\s+link\s+below[.:]?\s*$/u;
+/** Slack's sentence for a mail with both a code and a link: its "browser" is the one that
+ * asked for the code, and its "confirm" is the link's own label. */
+const CODE_OR_LINK =
+  /\bhere\S{0,8}s\s+your\s+confirmation\s+code\.\s+you\s+can\s+copy\s+it\s+into\s+the\s+open\s+browser\s+window\s+or\s+click\s+the\s+link\s+below\s+to\s+confirm\s+this\s+email\s+address\./giu;
+/** The heading above that sentence. */
+const CONFIRM_HEADING = /\bconfirm\s+your\s+email\s+address\.?\s*$/iu;
+
+/** `value` without Slack's sentence and the heading right above it. */
+function withoutCodeOrLink(value: string): string {
+  const parts = value.split(CODE_OR_LINK);
+  return parts
+    .map((part, index) => (index < parts.length - 1 ? part.replace(CONFIRM_HEADING, " ") : part))
+    .join(" ");
 }
 
 /** Cyrillic, Greek and Armenian letters that look like Latin ones, read as those. */
@@ -418,10 +462,33 @@ const NAME_VERBS = new Set(
   ).split(" "),
 );
 
+/** A text URL's line without the empty pair of brackets left after its label: "Sign in
+ * ( )" reads "Sign in". Brackets before or without a label stay: HTML-to-text converters
+ * write an image's URL so ("[<URL>] Sign in"). */
+function withoutUrlBrackets(line: string): string {
+  const pair = /\(\s*\)|\[\s*\]|<\s*>/u.exec(line);
+  if (!pair || line.slice(0, pair.index).trim() === "") return line;
+  return `${line.slice(0, pair.index)} ${line.slice(pair.index + pair[0].length)}`;
+}
+
+/** Whether the subject is "Your <name> sign-in code" or "Your <name> login link", alone or
+ * before a colon, for a label "Sign in to <name>" or "Log in to your <name>". Not "Your
+ * <name> login code was used", and not a bare "account", which every service has. */
+function namedBeforeSignIn(name: string, subject: string): boolean {
+  const service = name.startsWith("your ") ? name.slice(5) : name;
+  const lead = `your ${service} `;
+  return (
+    service !== "account" &&
+    subject.startsWith(lead) &&
+    /^(?:sign|log) ?-?in (?:link|code)(?:$|:)/u.test(subject.slice(lead.length))
+  );
+}
+
 /** A label form of `pattern` whose `<name>` the subject names right after "to " or
  * "for " ("Sign in to Acme requested", "Your sign-in link for Acme"), ending at a word
- * boundary. A name with a verb, "to" or "and" in it is not a service name ("Log in to
- * pay", "Log in to Acme to pay"). */
+ * boundary, or right before its sign-in link or code (`namedBeforeSignIn`). A name with a
+ * verb, "to" or "and" in it is not a service name ("Log in to pay", "Log in to Acme to
+ * pay"). */
 function named(form: string, pattern: RegExp, subject: string): boolean {
   const name = pattern.exec(form)?.[1];
   if (name === undefined || name.length > NAME_LENGTH) return false;
@@ -434,7 +501,7 @@ function named(form: string, pattern: RegExp, subject: string): boolean {
       if (!edge.test(subject[at - 1] ?? "") && !edge.test(subject[at + needle.length] ?? ""))
         return true;
   }
-  return false;
+  return namedBeforeSignIn(name, subject);
 }
 
 /**
@@ -465,13 +532,26 @@ function readOccurrence(
   const labelled = labels();
   if (labelled === null) return { url: null, label: "other", labelWord: "unreadable", word };
   const images = labelled.images.map((name) => percentDecodeRepeatedly(name));
+  const service = CONFIRM_SUBJECT.exec(subject)?.[1];
+  const standsInForCode =
+    service !== undefined &&
+    !excluded(service) &&
+    labelled.context.some((value) => withoutCodeOrLink(value) !== value);
+  const isConfirm = (form: string) => standsInForCode && CONFIRM_AND_SIGN_IN.test(form);
+  const confirms = labelled.own.some((value) => isConfirm(labelForm(value)));
   let labelWord: string | null = null;
-  for (const value of [...labelled.own, ...images]) labelWord ??= excludedWord(value);
-  for (const value of labelled.context) word ??= excludedWord(withoutIgnoreNotices(value));
+  for (const value of labelled.own)
+    if (!isConfirm(labelForm(value))) labelWord ??= excludedWord(value);
+  for (const name of images) labelWord ??= excludedWord(name);
+  for (const value of labelled.context) {
+    const read = withoutIgnoreNotices(value).replace(SECURE_LINK_BELOW, " ");
+    word ??= excludedWord(confirms ? withoutCodeOrLink(read) : read);
+  }
   // A label is a sign-in phrase, and every other label is one too or neutral: "View
   // details" beside "Sign in" is not offered.
   const own = labelled.own.map(labelForm);
-  const isSignIn = (form: string) => SIGN_IN_LABEL.test(form) || named(form, SIGN_IN_TO, subject);
+  const isSignIn = (form: string) =>
+    SIGN_IN_LABEL.test(form) || isConfirm(form) || named(form, SIGN_IN_TO, subject);
   const isNeutral = (form: string) => NEUTRAL_LABEL.test(form) || named(form, CONTINUE_TO, subject);
   // An anchor with no label (an image without alt) is not neutral: what it says is unknown.
   const label =
@@ -572,7 +652,11 @@ export function extractSignInLinks(
 /** Whether a subject passes rule 1, the subject gate: a mail that fails it has no link. */
 export function signInSubject(subject: string): boolean {
   if (subject.length > SIGN_IN_LINK_LIMITS.subjectCharacters) return false;
-  return SUBJECT.test(subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " "));
+  const form = subject.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
+  return (
+    SUBJECT.test(form) &&
+    (LINK_OR_CODE.test(form) || !SIGN_IN_NOTICES.some((notice) => notice.test(form)))
+  );
 }
 
 /** `extractSignInLinks`, with the looser candidates the mail page shows. */
@@ -663,7 +747,7 @@ export function readSignInLinks(
         // notice wrapped over two lines is read whole.
         return (
           labelled && {
-            own: [labelled.own],
+            own: [withoutUrlBrackets(labelled.own)],
             images: [],
             context: [labelled.before.toReversed().join("\n"), labelled.after.join("\n")],
           }
@@ -691,7 +775,7 @@ export function readSignInLinks(
   // could be shown: it reads the whole mail.
   let crossDevice: string | null = null;
   for (const value of [subject, body.html === null ? "" : htmlText(body.html), body.text ?? ""])
-    crossDevice ??= excludedWord(value, SIGN_IN_CROSS_DEVICE_STEMS);
+    crossDevice ??= excludedWord(withoutCodeOrLink(value), SIGN_IN_CROSS_DEVICE_STEMS);
   const links = crossDevice === null ? offered : [];
   // The offered links first, then sign-in labels without and with warning words, then
   // neutral labels: the list's link is always on the mail page too.
