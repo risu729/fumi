@@ -1,4 +1,5 @@
 import type { MailPrincipal } from "./principal.ts";
+import type { Reservation } from "./reservation.ts";
 
 /** What a browser's `PushSubscription.toJSON()` gives; checked again on the Worker. */
 export interface PushSubscriptionInput {
@@ -468,6 +469,12 @@ export interface MailPage {
     stated: boolean;
     expired: boolean;
   } | null;
+  /**
+   * The flights and events the mail states about itself as schema.org data, shown above
+   * the body (docs/reservations.md). Empty unless fumi received the mail itself, its
+   * sender passed authentication and routing did not hold its images as spam's.
+   */
+  reservations: Reservation[];
   outcome: MailOutcome | null;
   /** As the list row's. */
   logo: string | null;

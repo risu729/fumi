@@ -13,6 +13,7 @@ import {
   readMailHtml,
   readMailInline,
   readMailPage,
+  readMailReservations,
   readMailSender,
   readMailRows,
   outcomeResultSql,
@@ -1208,6 +1209,7 @@ describe("web mail list", () => {
           expired: true,
         },
         signIn: null,
+        reservations: [],
         state: null,
         logo: null,
         outcome: {
@@ -1750,6 +1752,9 @@ describe("web mail list", () => {
     await expect(readMailSender(failing, limited, "mail_synthetic")).rejects.toEqual(
       new MailReadError("forbidden"),
     );
+    await expect(readMailReservations(failing, limited, "mail_synthetic", "UTC")).rejects.toEqual(
+      new MailReadError("forbidden"),
+    );
     // With the scope the catalog is read, and its failure is a state of the screen.
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(await webMail(failing, reader, "UTC").list(null)).toEqual({ status: "unavailable" });
@@ -1772,6 +1777,8 @@ describe("web mail list", () => {
       labels,
       [JSON.stringify({ event: "web_mail_list_failed", error: "Error" })],
       labels,
+      // The mail would have opened without its reservations; without its row it does not.
+      [JSON.stringify({ event: "mail_reservations_read_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_read_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_search_failed", error: "Error" })],
       [JSON.stringify({ event: "web_mail_details_failed", error: "Error" })],
@@ -1789,6 +1796,93 @@ describe("web mail list", () => {
       ],
     });
     logged.mockRestore();
+  });
+});
+
+describe("reservations on the mail page", () => {
+  const verdict = (dmarc: string) =>
+    [
+      "Received: from mta.tickets.example (192.0.2.7) by cloudflare-email.net (cloudflare) id synthetic",
+      "Received-SPF: pass",
+      `Authentication-Results: mx.cloudflare.net; dkim=pass header.d=tickets.example; dmarc=${dmarc} header.from=tickets.example policy.dmarc=reject`,
+      "X-CF-SpamH-Score: 1",
+      "From: Tickets <orders@tickets.example>",
+      "",
+      "Body",
+    ].join("\r\n");
+  const html = `<script type="application/ld+json">${JSON.stringify({
+    "@type": "EventReservation",
+    reservationNumber: "TK-1",
+    reservationFor: { "@type": "Event", name: "Synthetic concert", startDate: "2027-03-05T10:00Z" },
+  })}</script><p>Your ticket</p>`;
+  const page = async (
+    id: string,
+    { dmarc = "pass", ...source }: { dmarc?: string } & Parameters<typeof insertMail>[2] = {},
+    outcome?: Parameters<typeof insertOutcome>[2],
+  ) => {
+    await env.MAIL_ARCHIVE.put(`synthetic/${id}/html`, html);
+    const key = await insertMail(env.MAIL_CATALOG, id, {
+      bodyHtmlKey: `synthetic/${id}/html`,
+      ...source,
+    });
+    await env.MAIL_ARCHIVE.put(key, verdict(dmarc));
+    if (outcome) {
+      await insertOutcome(env.MAIL_CATALOG, key, outcome);
+      await env.MAIL_CATALOG.prepare("UPDATE archive_sources SET notify_events=1 WHERE raw_key=?")
+        .bind(key)
+        .run();
+    }
+    const result = await mail().read(`mail_${id}`);
+    if (result.status !== "ready") throw new Error(result.status);
+    return result.mail.reservations;
+  };
+
+  it("gives them for live mail whose sender is authenticated, in the reader's zone", async () => {
+    expect(await page("synthetic-event")).toEqual([
+      {
+        kind: "event",
+        references: ["TK-1"],
+        more: false,
+        status: null,
+        name: "Synthetic concert",
+        starts: { local: "2027-03-05T19:00", zone: "GMT+9" },
+        ends: null,
+        venue: null,
+        address: null,
+      },
+    ]);
+  });
+
+  it("gives none for a sender not authenticated, imported mail and spam", async () => {
+    expect(await page("synthetic-event-fail", { dmarc: "fail" })).toEqual([]);
+    expect(await page("synthetic-event-import", { sourceKind: "gmail" })).toEqual([]);
+    const left = { state: "complete", outcome: "leave" } as const;
+    expect(await page("synthetic-event-left", {}, { ...left, spam: 0 })).toHaveLength(1);
+    expect(await page("synthetic-event-spam", {}, { ...left, spam: 1 })).toEqual([]);
+  });
+
+  it("opens the mail without them when they cannot be read", async () => {
+    await page("synthetic-event-broken");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = {
+      ...env,
+      MAIL_ARCHIVE: {
+        get: async (key: string, options?: R2GetOptions) => {
+          if (key.endsWith("/raw.eml")) throw new TypeError("synthetic");
+          return env.MAIL_ARCHIVE.get(key, options ?? {});
+        },
+        head: (key: string) => env.MAIL_ARCHIVE.head(key),
+      },
+    } as unknown as typeof env;
+    const result = await webMail(failing, reader, "UTC", () => now).read(
+      "mail_synthetic-event-broken",
+    );
+    expect(result).toMatchObject({ status: "ready", mail: { reservations: [] } });
+    expect(errors.mock.calls.map(([line]) => JSON.parse(String(line)) as unknown)).toContainEqual({
+      event: "mail_reservations_read_failed",
+      error: "TypeError",
+    });
+    errors.mockRestore();
   });
 });
 
