@@ -1,11 +1,16 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDraft, updateDraft } from "../src/outbound.ts";
-import { dispatchUndoable } from "../src/outbound-schedule.ts";
+import { createDraft, getDraft, sendMail, updateDraft } from "../src/outbound.ts";
+import {
+  dispatchScheduledSends,
+  dispatchUndoable,
+  scheduleSend,
+} from "../src/outbound-schedule.ts";
 import type { MailPrincipal } from "../src/principal.ts";
 import type { WriteOpening, WriteSource, Written } from "../src/web-context.ts";
 import { newDraft } from "../web/draft-keeper.ts";
+import { webMail } from "../src/web-mail.ts";
 import { webWrite, type WebWriteEnvironment } from "../src/web-write.ts";
 
 const owner: MailPrincipal = {
@@ -418,5 +423,234 @@ describe("sending what is written", () => {
       payload: { text: "Agent again" },
     });
     expect(await write().save({ id, revision: 2 }, written)).toEqual({ status: "conflict" });
+  });
+});
+
+const HOUR = 3_600_000;
+const inAnHour = () => new Date(Date.now() + HOUR).toISOString();
+/** The page of a send, and the drafts and what waits by their IDs. */
+const page = async (operation: string, principal = owner) =>
+  webMail(environment, principal, "UTC").readSent(`sent_${operation}`);
+const waitingRows = async () => {
+  const list = await write().waiting();
+  if (list.status !== "ready") throw new Error(list.status);
+  return list.rows;
+};
+const reached = (operation: string, address: string, state: string) =>
+  env.MAIL_CATALOG.prepare(
+    "UPDATE outbound_recipients SET state=? WHERE operation_id=? AND address=?",
+  )
+    .bind(state, operation, address)
+    .run();
+
+describe("sending at a set time", () => {
+  it("waits in its own list and on its page, and is a draft again when it is taken back", async () => {
+    const draft = await saved({ to: ["jane@two.example"], subject: "Hello", text: "Some  text" });
+    const at = inAnHour();
+    const answer = await write().send("later", draft, at);
+    if (answer.status !== "scheduled") throw new Error(answer.status);
+    expect(waiting).toEqual([]);
+    // The same attempt once more is the same send.
+    expect(await write().send("later", draft, at)).toEqual(answer);
+    expect(await waitingRows()).toEqual([
+      {
+        id: `sent_${answer.operation}`,
+        at,
+        held: null,
+        to: { address: "jane@two.example", others: 0 },
+        subject: "Hello",
+        preview: "Some text",
+      },
+    ]);
+    expect(await page(answer.operation)).toMatchObject({
+      status: "ready",
+      mail: { sentAt: at, notSent: { state: "scheduled", why: null }, followUp: false },
+    });
+    // It names whom the owner writes to, and is not another sign-in's.
+    expect(await page(answer.operation, { ...owner, scopes: ["mail:read"] })).toEqual({
+      status: "not_found",
+    });
+    expect(await page(answer.operation, { ...owner, id: "user:other" })).toEqual({
+      status: "not_found",
+    });
+    expect(await write().revise(`sent_${answer.operation}`)).toEqual({
+      status: "draft",
+      id: draft.id,
+    });
+    expect(await waitingRows()).toEqual([]);
+    expect(await page(answer.operation)).toEqual({ status: "not_found" });
+  });
+
+  it("refuses a time that is over", async () => {
+    const draft = await saved({ to: ["jane@two.example"], text: "Text" });
+    expect(await write().send("over", draft, "2026-01-01T00:00:00.000Z")).toEqual({
+      status: "refused",
+      code: "invalid_send_at",
+    });
+  });
+
+  it("lists first what was held, whose text is kept to send it again", async () => {
+    const mail = {
+      from_address: "owner@example.invalid",
+      to: ["jane@two.example"],
+      cc: ["bob@two.example"],
+      subject: "An agent's",
+      payload: { text: "Its text" },
+    };
+    // An agent's, without a draft.
+    const held = await scheduleSend(environment, owner, "held", inAnHour(), {
+      mail: {},
+      resolve: async () => mail,
+    });
+    await dispatchScheduledSends(environment, () => Date.now() + 2 * HOUR);
+    await dispatchScheduledSends(environment, () => Date.now() + 3 * HOUR);
+    const draft = await saved({ to: ["jane@two.example"], text: "Text" });
+    await write().send("later", draft, inAnHour());
+    const rows = await waitingRows();
+    expect(rows.map(({ held: why, subject }) => [why, subject])).toEqual([
+      ["Its time passed before fumi could send it.", "An agent's"],
+      [null, ""],
+    ]);
+    expect(await page(held.operation_id)).toMatchObject({
+      mail: { notSent: { state: "held", why: "Its time passed before fumi could send it." } },
+    });
+    const id = `sent_${held.operation_id}`;
+    const answer = await write().revise(id);
+    if (answer.status !== "draft") throw new Error(answer.status);
+    const { written } = await ready({ kind: "draft", id: answer.id });
+    expect(written).toMatchObject({ to: mail.to, cc: mail.cc, text: "Its text" });
+    expect(await waitingRows()).toHaveLength(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("removes the text of what was held after thirty days", async () => {
+    const draft = await saved({ to: ["jane@two.example"], text: "Text" });
+    const answer = await write().send("later", draft, inAnHour());
+    if (answer.status !== "scheduled") throw new Error(answer.status);
+    const key = `outbound/sent/${answer.operation}/input.json`;
+    await dispatchScheduledSends(environment, () => Date.now() + 2 * HOUR);
+    await dispatchScheduledSends(environment, () => Date.now() + 29 * 24 * HOUR);
+    expect(await env.MAIL_ARCHIVE.head(key)).not.toBeNull();
+    await dispatchScheduledSends(environment, () => Date.now() + 31 * 24 * HOUR);
+    expect(await env.MAIL_ARCHIVE.head(key)).toBeNull();
+    expect((await waitingRows())[0]).toMatchObject({ to: null, subject: null, preview: "" });
+    expect(await write().revise(`sent_${answer.operation}`)).toEqual({
+      status: "draft",
+      id: draft.id,
+    });
+  });
+});
+
+describe("a sent mail", () => {
+  const answerTo = async (id: string, extra = {}) =>
+    sendMail(
+      environment,
+      owner,
+      {
+        from_address: "owner@example.invalid",
+        to: ["jane@two.example", "bob@two.example"],
+        cc: ["carol@two.example"],
+        subject: "Re: A question",
+        payload: { text: "The answer." },
+        reply_message_id: `ingest/2026-12-11/${id}/raw.eml`,
+        include_attachments: true,
+        ...extra,
+      },
+      `answer-${id}`,
+    );
+
+  it("goes again, as it went, to those alone whom it did not reach", async () => {
+    await received("one");
+    await env.MAIL_ARCHIVE.put("synthetic/one/logo", "Logo");
+    const { operation_id: operation } = await answerTo("one");
+    expect(await write().revise(`sent_${operation}`)).toEqual({
+      status: "refused",
+      code: "nothing_to_send_again",
+    });
+    await reached(operation, "bob@two.example", "bounced");
+    const answer = await write().revise(`sent_${operation}`);
+    if (answer.status !== "draft") throw new Error(answer.status);
+    // Asked for again, it is that draft and not a second one.
+    expect(await write().revise(`sent_${operation}`)).toEqual(answer);
+    const { written, failed } = await ready({ kind: "draft", id: answer.id });
+    expect(failed).toEqual(["bob@two.example"]);
+    expect(written).toMatchObject({
+      to: ["bob@two.example"],
+      cc: [],
+      subject: "Re: A question",
+      about: { how: "reply", id: "mail_one" },
+      quote: false,
+      originals: false,
+    });
+    // What it quoted is in its text by now, and the files of the mail are its own.
+    expect(written.text).toMatch(/^The answer\.[^]*> What was asked\./);
+    expect(written.files.map(({ name }) => name)).toEqual(["plan.txt", "logo.png"]);
+    const draft = await getDraft(environment, owner, answer.id);
+    send.mockClear();
+    const again = await write().send("again", { id: answer.id, revision: draft.revision });
+    if (again.status !== "waiting") throw new Error(again.status);
+    await dispatchUndoable(environment, again.operation, async () => {});
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      to: ["bob@two.example"],
+      headers: { "In-Reply-To": "<one@two.example>" },
+    });
+  });
+
+  it("is sent again when the mail it answered is gone, and not without its files", async () => {
+    await received("one");
+    await env.MAIL_ARCHIVE.put("synthetic/one/logo", "Logo");
+    const { operation_id: operation } = await answerTo("one");
+    await reached(operation, "jane@two.example", "failed");
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
+    await env.MAIL_ARCHIVE.delete("synthetic/one/logo");
+    expect(await write().revise(`sent_${operation}`)).toEqual({
+      status: "refused",
+      code: "attachment_unavailable",
+    });
+    await env.MAIL_ARCHIVE.put("synthetic/one/logo", "Logo");
+    const answer = await write().revise(`sent_${operation}`);
+    if (answer.status !== "draft") throw new Error(answer.status);
+    expect((await ready({ kind: "draft", id: answer.id })).written).toMatchObject({
+      to: ["jane@two.example"],
+      about: null,
+    });
+  });
+
+  it("is followed up on, to whom it went", async () => {
+    await received("one");
+    const { operation_id: operation } = await answerTo("one");
+    const id = `sent_${operation}`;
+    expect(await page(operation)).toMatchObject({ mail: { followUp: true, notSent: null } });
+    const { written, about } = await ready({ kind: "reply", id });
+    expect(written).toMatchObject({
+      from: "owner@example.invalid",
+      to: ["jane@two.example", "bob@two.example"],
+      cc: [],
+      subject: "Re: A question",
+      about: { how: "reply", id },
+    });
+    expect(about?.who).toBe("jane@two.example");
+    expect((await ready({ kind: "replyAll", id })).written.cc).toEqual(["carol@two.example"]);
+    const draft = await saved({ ...written, text: "One more thing." });
+    expect((await ready({ kind: "reply", id })).draft).toEqual(draft);
+    expect(await write().open({ kind: "forward", id })).toEqual({ status: "not_found" });
+  });
+
+  it("shows one that the provider refused, whose draft goes on", async () => {
+    const draft = await saved({ to: ["jane@two.example"], text: "Text" });
+    const answer = await write().send("refused", draft);
+    if (answer.status !== "waiting") throw new Error(answer.status);
+    send.mockRejectedValueOnce(
+      Object.assign(new Error("synthetic"), { code: "E_SENDER_NOT_VERIFIED" }),
+    );
+    await dispatchUndoable(environment, answer.operation, async () => {});
+    expect(await page(answer.operation)).toMatchObject({
+      mail: { notSent: { state: "refused", why: null }, followUp: false },
+    });
+    expect(await write().revise(`sent_${answer.operation}`)).toEqual({
+      status: "draft",
+      id: draft.id,
+    });
   });
 });

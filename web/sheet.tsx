@@ -14,6 +14,8 @@ import {
 const PLACES = {
   // Under the button that opened it, at the top right of the mail.
   menu: "lg:mt-14 lg:mr-4 lg:mb-auto lg:ml-auto lg:w-80 lg:rounded-xl lg:border lg:border-line",
+  // Over the button that opened it, at the foot of what is written.
+  over: "lg:mt-auto lg:mr-auto lg:mb-(--over-y) lg:ml-(--over-x) lg:w-92 lg:rounded-xl lg:border lg:border-line",
   // Down the right side of the window, beside the mail.
   side: "lg:my-0 lg:mr-0 lg:ml-auto lg:h-dvh lg:max-h-none lg:w-96 lg:rounded-none lg:border-l lg:border-line",
 } as const;
@@ -30,15 +32,25 @@ export const useCloseSheet = () => use(Close);
 export function Sheet(props: {
   title: string;
   place: keyof typeof PLACES;
+  /** The button that it stands over, for that place. */
+  button?: HTMLElement;
   onClosed: () => void;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const { button } = props;
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
-  }, []);
-  const href = useLocation({ select: (location) => location.href });
+    if (!element || element.open) return;
+    if (button) {
+      const { left, top } = button.getBoundingClientRect();
+      element.style.setProperty("--over-x", `${left}px`);
+      element.style.setProperty("--over-y", `${window.innerHeight - top + 8}px`);
+    }
+    element.showModal();
+  }, [button]);
+  // What is written gets its draft into the address while this is open: the same page.
+  const href = useLocation({ select: (at) => (button ? at.pathname : at.href) });
   const [opened] = useState(href);
   useEffect(() => {
     if (href !== opened) dialog.current?.close();
@@ -66,7 +78,7 @@ export function Sheet(props: {
       className={`mx-auto mt-auto mb-0 max-h-[90dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl bg-surface p-0 text-text shadow-xl outline-none backdrop:bg-black/40 md:max-w-lg lg:backdrop:bg-transparent ${PLACES[props.place]}`}
     >
       <div
-        className={`sticky top-0 z-10 flex items-center bg-surface pt-2 pr-2 pl-5 ${props.place === "menu" ? "lg:hidden" : ""}`}
+        className={`sticky top-0 z-10 flex items-center bg-surface pt-2 pr-2 pl-5 ${props.place === "side" ? "" : "lg:hidden"}`}
       >
         <h2 className="flex-1 text-lg font-semibold">{props.title}</h2>
         <button

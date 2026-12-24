@@ -87,6 +87,7 @@ interface Operation {
   state: "prepared" | "submitting" | "accepted" | "rejected" | "unknown";
   provider_message_id: string | null;
   failure_code: string | null;
+  draft_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -545,8 +546,25 @@ function parentAttachments(input: NormalizedMail, parent: ParentMail): Attachmen
   return attachments;
 }
 
-/** A follow-up uses only the accepted send's RFC Message-ID and verified input.
+/** The RFC Message-ID that a follow-up of this send answers, or null when it has none.
  * Cloudflare may return an opaque tracking ID. Never guess a domain or add brackets. */
+export function sentMessageId(
+  operation: Pick<Operation, "state" | "provider_message_id">,
+): string | null {
+  const messageId = operation.provider_message_id;
+  // Accept one bracketed pair of dot-atoms. replyHeaders also checks the byte limit.
+  if (operation.state !== "accepted" || !messageId?.startsWith("<") || !messageId.endsWith(">"))
+    return null;
+  const parts = messageId.slice(1, -1).split("@");
+  return parts.length === 2 &&
+    parts.every((part) =>
+      part.split(".").every((atom) => /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+$/.test(atom)),
+    )
+    ? messageId
+    : null;
+}
+
+/** A follow-up uses only the accepted send's RFC Message-ID and verified input. */
 async function sentParent(
   ctx: OutboundContext,
   principal: MailPrincipal,
@@ -555,18 +573,7 @@ async function sentParent(
 ) {
   const operation = await operationFor(ctx, principal, id.slice(5));
   if (operation.state === "prepared" || operation.state === "rejected") fail("send_not_found");
-  const messageId = operation.provider_message_id;
-  // Accept one bracketed pair of dot-atoms. replyHeaders also checks the byte limit.
-  if (operation.state !== "accepted" || !messageId?.startsWith("<") || !messageId.endsWith(">"))
-    fail("reply_headers_unavailable");
-  const parts = messageId.slice(1, -1).split("@");
-  if (
-    parts.length !== 2 ||
-    parts.some((part) =>
-      part.split(".").some((atom) => !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+$/.test(atom)),
-    )
-  )
-    fail("reply_headers_unavailable");
+  const messageId = sentMessageId(operation) ?? fail("reply_headers_unavailable");
   const input = await sentInput(ctx, operation);
   const headers = replyHeaders({
     messageId,
@@ -1181,6 +1188,43 @@ async function getSentMailImpl(
     input: publicMail(input),
     created_at: operation.created_at,
   };
+}
+
+/** One send of this principal as it is recorded, with the message as it was composed. */
+async function sentRecordImpl(ctx: OutboundContext, principal: MailPrincipal, operationId: string) {
+  scope(principal, "mail:read");
+  const operation = await operationFor(ctx, principal, operationId);
+  return { operation, input: await sentInput(ctx, operation) };
+}
+
+/** The files of a composed message, for a draft that sends them again. The ones it took from
+ * another mail are not this principal's to name, so they are stored anew, checked. */
+async function ownFilesImpl(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  files: AttachmentReference[],
+): Promise<{ attachment_id: string; sha256: string }[]> {
+  scope(principal, "mail:draft");
+  scope(principal, "mail:read");
+  const own = [];
+  for (const file of files) {
+    let id = file.attachment_id;
+    if (id.startsWith("part_")) {
+      // oxlint-disable-next-line no-await-in-loop -- One file's bytes in memory at a time.
+      const object = await ctx.MAIL_ARCHIVE.get(file.object_key);
+      if (!object || object.size !== file.size) fail("attachment_unavailable");
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      const bytes = new Uint8Array(await object.arrayBuffer());
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      if ((await digest(bytes)) !== file.sha256) fail("attachment_unavailable");
+      const { sha256, filename, content_type: type } = file;
+      // oxlint-disable-next-line no-await-in-loop -- See above.
+      const stored = await stageAttachment(ctx, principal, bytes, sha256, filename, type);
+      id = stored.attachment_id;
+    }
+    own.push({ attachment_id: id, sha256: file.sha256 });
+  }
+  return own;
 }
 
 /** The composed message archived as the operation's input.json, verified by its digest. */
@@ -1917,6 +1961,8 @@ export const deleteDraft = withOutboundErrors(deleteDraftImpl);
 export const listDrafts = withOutboundErrors(listDraftsImpl);
 export const getSendStatus = withOutboundErrors(getSendStatusImpl);
 export const getSentMail = withOutboundErrors(getSentMailImpl);
+export const sentRecord = withOutboundErrors(sentRecordImpl);
+export const ownFiles = withOutboundErrors(ownFilesImpl);
 export const getSentText = withOutboundErrors(getSentTextImpl);
 export const listSentMail = withOutboundErrors(listSentMailImpl);
 export const sendMail = withOutboundErrors(sendMailImpl);

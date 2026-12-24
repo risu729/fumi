@@ -422,7 +422,7 @@ async function readAny(
 
 /**
  * The web client's page for a message, for the owner to open in a signed-in browser.
- * A send that was not submitted or was rejected has no page (`readSent` in src/web-mail.ts).
+ * A send that was not submitted or was rejected gets none: it is no sent mail.
  */
 function webUrl(base: string, id: string, state?: unknown): string | null {
   if (id.startsWith("sent_") && state !== undefined && state !== "accepted" && state !== "unknown")

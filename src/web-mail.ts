@@ -25,7 +25,9 @@ import {
 import { htmlToText } from "./html-text.ts";
 import { readMailConversation, readSentConversation, sentSummaries } from "./mail-conversation.ts";
 import { previewText } from "./mail-preview.ts";
-import { getSentMail, OutboundError } from "./outbound.ts";
+import { type NormalizedMail, OutboundError, sentMessageId, sentRecord } from "./outbound.ts";
+import { waitingSends } from "./outbound-schedule.ts";
+import { whyHeld } from "./send-push.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import type { Reservation } from "./reservation.ts";
 import { newestFirst } from "./list-order.ts";
@@ -63,6 +65,7 @@ import type {
   SentDelivery,
   SentListResult,
   SentListRow,
+  SentPage,
   SentPageResult,
   SmsPageResult,
   WebMail,
@@ -1001,10 +1004,30 @@ async function readSent(
   if (!hasScope(principal, "mail:read")) return { status: "not_allowed" };
   if (!SENT_ID.test(id)) return { status: "not_found" };
   const operation = id.slice(5);
-  let mail: Awaited<ReturnType<typeof getSentMail>>;
+  const context = { ...env, EMAIL: undefined as never };
+  // One that waits or was held is nobody's to see but who can take it back.
+  const [waits] = hasScope(principal, "mail:send")
+    ? await waitingSends(context, principal, { limit: 1, operation })
+    : [];
+  if (waits)
+    return waits.mail === null
+      ? { status: "content_unavailable" }
+      : {
+          status: "ready",
+          mail: {
+            ...sentPage(id, waits.send_at, waits.mail),
+            notSent:
+              waits.state === "scheduled"
+                ? { state: "scheduled", why: null }
+                : { state: "held", why: whyHeld(waits.failure_code) },
+          },
+          now: now(),
+          timeZone,
+        };
+  let mail: Awaited<ReturnType<typeof sentRecord>>;
   try {
     // Only this principal's own operations; its input.json is checked by its digest.
-    mail = await getSentMail({ ...env, EMAIL: undefined as never }, principal, operation);
+    mail = await sentRecord(context, principal, operation);
   } catch (error) {
     if (error instanceof OutboundError && error.code === "send_not_found")
       return { status: "not_found" };
@@ -1013,13 +1036,18 @@ async function readSent(
       return { status: "content_unavailable" };
     throw error;
   }
-  // As the list: only what was handed to the provider. A rejected submission, or one that
-  // never started, sent nothing.
-  if (mail.state !== "accepted" && mail.state !== "unknown") return { status: "not_found" };
-  const input = mail.input;
-  const source =
-    input.payload.text ??
-    (input.payload.html === undefined ? undefined : htmlToText(input.payload.html));
+  const { input } = mail;
+  const { state } = mail.operation;
+  // One that never started. A refused one is not in the list, but its push opens it here.
+  if (state === "prepared") return { status: "not_found" };
+  const page = sentPage(id, mail.operation.created_at, input);
+  if (state === "rejected")
+    return {
+      status: "ready",
+      mail: { ...page, notSent: { state: "refused", why: null } },
+      now: now(),
+      timeZone,
+    };
   const recipients = hasScope(principal, "mail:send")
     ? (
         await env.MAIL_CATALOG.prepare(
@@ -1034,32 +1062,44 @@ async function readSent(
   return {
     status: "ready",
     mail: {
-      id,
-      sentAt: new Date(mail.created_at).toISOString(),
-      from: input.from_address,
-      to: input.to,
-      cc: input.cc,
-      bcc: input.bcc,
-      subject: input.subject,
-      body:
-        source === undefined
-          ? null
-          : { text: source, from: input.payload.text === undefined ? "html" : "text" },
-      attachments: input.payload.attachments.map((attachment) => ({
-        name: attachment.filename,
-        type: attachment.content_type,
-        size: attachment.size,
-      })),
+      ...page,
+      followUp: sentMessageId(mail.operation) !== null,
       recipients,
       delivery: recipients
         ? delivery(
-            mail.state,
+            state,
             recipients.map((recipient) => recipient.state),
           )
         : null,
     },
     now: now(),
     timeZone,
+  };
+}
+
+/** What the page of a send shows of its message, as it was composed. */
+function sentPage(id: string, at: number, input: NormalizedMail): SentPage {
+  const { text: plain, html, attachments } = input.payload;
+  const source = plain ?? (html === undefined ? undefined : htmlToText(html));
+  return {
+    id,
+    sentAt: new Date(at).toISOString(),
+    notSent: null,
+    followUp: false,
+    from: input.from_address,
+    to: input.to,
+    cc: input.cc,
+    bcc: input.bcc,
+    subject: input.subject,
+    body:
+      source === undefined ? null : { text: source, from: plain === undefined ? "html" : "text" },
+    attachments: attachments.map((attachment) => ({
+      name: attachment.filename,
+      type: attachment.content_type,
+      size: attachment.size,
+    })),
+    recipients: null,
+    delivery: null,
   };
 }
 

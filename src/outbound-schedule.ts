@@ -18,8 +18,10 @@ import {
   rejectExpiredClaim,
   scheduledMessage,
   sentEnvelope,
+  sentInput,
   validateSendKey,
   withOutboundErrors,
+  type NormalizedMail,
   type OutboundContext,
   type ScheduledStatus,
 } from "./outbound.ts";
@@ -29,6 +31,8 @@ import { scheduledReply } from "./scheduled-reply.ts";
 const HORIZON = 30 * 24 * 60 * 60 * 1000;
 const GRACE = 15 * 60 * 1000;
 const MINUTE = 60_000;
+/** How long the message of a held send is kept, for its owner to look at and send again. */
+const HELD_KEPT = 30 * 24 * 60 * 60 * 1000;
 /** How long a send by hand waits before it goes, so that it can be taken back. */
 export const UNDO_SECONDS = 10;
 /** A Worker runs on for 30 seconds after its answer, and a submission can take 15 of them and
@@ -252,6 +256,51 @@ async function list(
   };
 }
 
+/** A send that waits or was held, with the message as it was approved: null when it is gone. */
+export interface WaitingSend {
+  operation_id: string;
+  state: "scheduled" | "needs_review";
+  send_at: number;
+  draft_id: string | null;
+  failure_code: string | null;
+  mail: NormalizedMail | null;
+}
+
+/** The sends that were held, then the ones that wait, the next first; `operation` for that
+ * one alone. */
+async function listWaiting(
+  ctx: OutboundContext,
+  principal: MailPrincipal,
+  options: { limit: number; operation?: string },
+): Promise<WaitingSend[]> {
+  // It holds what the owner wrote and what a mail said.
+  authorize(principal, false, true);
+  const { results } = await ctx.MAIL_CATALOG.withSession("first-primary")
+    .prepare(
+      `SELECT operation_id,state,send_at,draft_id,failure_code,input_key,input_hash
+      FROM outbound_schedules WHERE principal_id=? AND state IN ('scheduled','needs_review')
+        AND (? IS NULL OR operation_id=?)
+      ORDER BY state,send_at,rowid LIMIT ?`,
+    )
+    .bind(principal.id, options.operation ?? null, options.operation ?? null, options.limit)
+    .all<Omit<WaitingSend, "mail"> & { input_key: string | null; input_hash: string }>();
+  return Promise.all(
+    results.map(async ({ input_key: key, input_hash: hash, ...row }) => ({
+      ...row,
+      mail: key === null ? null : await messageOf(ctx, { input_key: key, input_hash: hash }),
+    })),
+  );
+}
+async function messageOf(ctx: OutboundContext, row: { input_key: string; input_hash: string }) {
+  try {
+    return await sentInput(ctx, row);
+  } catch (error) {
+    // Taken back or cleaned up since the row was read.
+    if (error instanceof OutboundError && error.code === "send_content_unavailable") return null;
+    throw error;
+  }
+}
+
 async function cancel(ctx: OutboundContext, principal: MailPrincipal, id: string) {
   authorize(principal);
   const db = ctx.MAIL_CATALOG.withSession("first-primary");
@@ -273,6 +322,7 @@ async function cancel(ctx: OutboundContext, principal: MailPrincipal, id: string
 export const scheduleSend = withOutboundErrors(schedule);
 export const sendWithUndo = withOutboundErrors(sendUndoable);
 export const listScheduledSends = withOutboundErrors(list);
+export const waitingSends = withOutboundErrors(listWaiting);
 export const cancelScheduledSend = withOutboundErrors(cancel);
 
 interface Pending extends ScheduledStatus {
@@ -482,8 +532,9 @@ export async function dispatchScheduledSends(ctx: Environment, clock: Clock = Da
   }
   const abandoned = await db
     .prepare(`SELECT operation_id,input_key FROM outbound_schedules
-    WHERE input_key IS NOT NULL AND state IN ('cancelled','needs_review') ORDER BY updated_at LIMIT ?`)
-    .bind(PAGE)
+    WHERE input_key IS NOT NULL AND state IN ('cancelled','needs_review')
+      AND (state='cancelled' OR updated_at<?) ORDER BY updated_at LIMIT ?`)
+    .bind(start - HELD_KEPT, PAGE)
     .all<{ operation_id: string; input_key: string }>();
   if (abandoned.results.length) {
     await ctx.MAIL_ARCHIVE.delete(abandoned.results.map((row) => row.input_key));

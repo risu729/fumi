@@ -26,6 +26,9 @@ const HELD: Record<string, string> = {
   content_unavailable: "What it sends could not be read.",
 };
 
+/** The same in words, for its owner. */
+export const whyHeld = (code: string | null) => HELD[code ?? ""] ?? "It needs another look.";
+
 interface Failure {
   operation_id: string;
   principal_id: string;
@@ -57,24 +60,23 @@ const FAILURES = `
 function notification(failure: Failure): PushNotification {
   // A newer failure of the same send takes the place of the older one.
   const tag = `send:${failure.operation_id}`;
+  // Its page, where it can be sent again (docs/web-client.md, "Sent").
+  const path = `/sent/${encodeURIComponent(`sent_${failure.operation_id}`)}`;
   if (failure.state === null)
     return {
       title: failure.undo ? "Mail not sent" : "Scheduled mail not sent",
-      body: HELD[failure.failure_code ?? ""] ?? "It needs another look.",
-      path: "/sent",
+      body: whyHeld(failure.failure_code),
+      path,
       tag,
     };
   const others = failure.failed - 1;
   const to = `${clip(failure.address ?? "", MAIL_PUSH.titleCharacters)}${others ? ` and ${others} more` : ""}`;
   const subject = clip(subjectText(failure.subject) || "(no subject)", MAIL_PUSH.subjectCharacters);
   return {
-    // Refused as it was handed over: it never left, and Sent does not have it.
+    // Refused as it was handed over: it never left.
     title: failure.state === "rejected" ? "Mail not sent" : "Mail not delivered",
     body: `${to} · ${subject}`,
-    path:
-      failure.state === "rejected"
-        ? "/sent"
-        : `/sent/${encodeURIComponent(`sent_${failure.operation_id}`)}`,
+    path,
     tag,
   };
 }

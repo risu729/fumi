@@ -10,7 +10,7 @@ import type { getDrafts } from "./writing.ts";
 
 export type DraftsData = Awaited<ReturnType<typeof getDrafts>>;
 
-/** The top of Sent: what went out, and what is written but not sent. */
+/** The top of Sent: what went out, what waits for its time, and what is not sent yet. */
 export function SentBar() {
   const tab =
     "flex h-11 items-center border-b-2 border-transparent px-3 text-[15px] text-muted hover:text-text aria-[current]:border-text aria-[current]:font-semibold aria-[current]:text-text";
@@ -22,6 +22,9 @@ export function SentBar() {
       <nav aria-label="Sent" className="flex border-b border-line px-1">
         <Link to="/sent" activeOptions={{ exact: true, includeSearch: false }} className={tab}>
           Sent
+        </Link>
+        <Link to="/scheduled" className={tab}>
+          Scheduled
         </Link>
         <Link to="/drafts" className={tab}>
           Drafts

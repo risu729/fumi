@@ -1,4 +1,17 @@
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 function formatter(timeZone: string) {
   const options = {
@@ -60,6 +73,18 @@ export function receivedTime(
           : day,
     full: `${day} ${at.year}, ${at.clock}`,
   };
+}
+
+/** When a mail goes: "Today 18:00", "Tomorrow 08:00", "28 Dec 08:00". */
+export function comingTime(iso: string, now: number, timeZone: string): string {
+  const name = (value: number) => {
+    const { day, month } = parts(value, timeZone);
+    return `${day} ${month}`;
+  };
+  const time = Date.parse(iso);
+  const day = name(time);
+  const word = day === name(now) ? "Today" : day === name(now + 86_400_000) ? "Tomorrow" : day;
+  return `${word} ${clockTime(time, timeZone)}`;
 }
 
 /** The day a mail arrived, as a list's heading: "Today", "Yesterday", "21 Dec", "3 Nov 2025". */

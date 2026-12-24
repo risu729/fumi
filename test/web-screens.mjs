@@ -4747,7 +4747,8 @@ async function chooseAndPress(size, colorScheme) {
 
 /**
  * Writing: an answer under the mail on a laptop and on a screen of its own on a phone, kept as
- * a draft while it is typed, taken back after Send, sent, and a draft of the list deleted.
+ * a draft while it is typed, taken back after Send, sent, and a draft of the list deleted. Then
+ * one that did not arrive sent again, at a set time, held, and followed up on.
  */
 async function writeMail(size, colorScheme) {
   const context = await browser.newContext({ ...sizes[size], colorScheme });
@@ -4867,7 +4868,92 @@ async function writeMail(size, colorScheme) {
   await said("Sending");
   await page.locator("output").getByText("Sent", { exact: true }).waitFor({ timeout: 25_000 });
   await page.goto(`${access.origin}/sent`);
-  await page.locator("li[data-sent]").filter({ hasText: "A new synthetic mail" }).waitFor();
+  const sentRow = page.locator("li[data-sent]").filter({ hasText: "A new synthetic mail" });
+  await sentRow.waitFor();
+
+  // It did not arrive: sent again, it has its text, its file and the address to put right.
+  await catalog.batch([
+    catalog.prepare("UPDATE outbound_recipients SET state='bounced'"),
+    // Miniflare gives no RFC Message-ID, which a follow-up answers.
+    catalog.prepare("UPDATE outbound_operations SET provider_message_id='<written@fumi.invalid>'"),
+  ]);
+  await sentRow.click();
+  await button("Fix the address and send again").waitFor();
+  await page.getByText("It did not reach sender@example.invalid.", { exact: true }).waitFor();
+  await shot("not-delivered");
+  await button("Fix the address and send again").click();
+  await page.getByText(/^The last mail to sender@example\.invalid did not arrive\./).waitFor();
+  assert.equal(await field("To").inputValue(), "sender@example.invalid");
+  assert.equal(await field("Message").inputValue(), panes ? "Its later text." : "Its text.");
+  await page.getByText("notes.txt").waitFor();
+  await shot("again");
+  await field("To").fill("right@example.invalid, ");
+  await page.getByText(/^The last mail to/).waitFor({ state: "detached" });
+
+  // It goes tomorrow instead, is found under Scheduled and taken back there.
+  await button("Send later").click();
+  const times = page.getByRole("dialog", { name: "Send later" });
+  await times.getByRole("button", { name: /^Tomorrow morning/ }).waitFor();
+  await shot("send-later");
+  await page.keyboard.press("Escape");
+  await times.waitFor({ state: "detached" });
+  await field("Message").waitFor();
+  await button("Send later").click();
+  await times.getByRole("button", { name: /^Tomorrow morning/ }).click();
+  await page
+    .locator("output")
+    .getByText(/^Goes \w{3} \d+ \w{3}, 08:00$/)
+    .waitFor();
+  await field("Message").waitFor({ state: "detached" });
+  await page.goto(`${access.origin}/sent`);
+  await page.getByRole("link", { name: "Scheduled", exact: true }).click();
+  const waits = page.locator("li[data-waiting]");
+  await waits.first().waitFor();
+  assert.equal(await waits.count(), 1);
+  await shot("scheduled");
+  await waits.first().click();
+  await page.getByText(/^Goes \d+ \w{3} \d{4}, 08:00$/).waitFor();
+  await shot("scheduled-mail");
+  await button("Take it back and edit").click();
+  await field("Message").waitFor();
+  await said("Taken back. It does not go until you send it.");
+  // On a laptop the list beside it no longer has it.
+  if (panes) await waits.first().waitFor({ state: "detached" });
+  await button("Send later").click();
+  await times.getByLabel("Another time").fill("2000-01-01T08:00");
+  assert.equal(await times.getByRole("button", { name: "Send then" }).isDisabled(), true);
+  const inTwoDays = new Date(Date.now() + 2 * 86_400_000);
+  inTwoDays.setUTCHours(9, 30, 0, 0);
+  await times.getByLabel("Another time").fill(inTwoDays.toISOString().slice(0, 16));
+  await times.getByRole("button", { name: "Send then" }).click();
+  await page
+    .locator("output")
+    .getByText(/, 09:30$/)
+    .waitFor();
+  await button("Undo").click();
+  await field("Message").waitFor();
+  await button("Close and keep the draft").click();
+
+  // One that could not go says why, first in the list.
+  await catalog
+    .prepare(
+      "UPDATE outbound_schedules SET state='needs_review',failure_code='too_late' WHERE state='cancelled'",
+    )
+    .run();
+  await page.goto(`${access.origin}/scheduled`);
+  await waits.first().getByText("Not sent", { exact: true }).waitFor();
+  await waits.first().click();
+  await page.getByText(/^Not sent\. It was to go .+ Its time passed before/).waitFor();
+  await shot("held");
+
+  // A follow-up on the one that was sent.
+  await page.goto(`${access.origin}/sent`);
+  await sentRow.click();
+  await button("Reply").click();
+  await field("Message").waitFor();
+  assert.equal(new URL(page.url()).pathname.startsWith("/sent/"), panes);
+  assert.equal(await field("To").inputValue(), "sender@example.invalid");
+  await shot("follow-up");
   await catalog.batch(
     ["outbound_drafts", "outbound_schedules", "outbound_recipients", "outbound_operations"].map(
       (table) => catalog.prepare(`DELETE FROM ${table}`),

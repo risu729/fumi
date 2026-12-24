@@ -1,6 +1,7 @@
 // Writing a mail (ADR 0030, docs/web-client.md "Writing"): a new one, an answer, a forward or
 // a kept draft, as a screen of its own or under the mail it answers.
 import { useRouter } from "@tanstack/react-router";
+import Clock from "lucide-react/icons/clock";
 import LoaderCircle from "lucide-react/icons/loader-circle";
 import Paperclip from "lucide-react/icons/paperclip";
 import Quote from "lucide-react/icons/quote";
@@ -21,7 +22,10 @@ import { AddressField, Field, FIELD_TEXT } from "./address-field.tsx";
 import { draftKeeper, type Keeping, newDraft } from "./draft-keeper.ts";
 import { say } from "./notice.tsx";
 import { useCorrespondents } from "./people.ts";
-import { followSend } from "./sending.ts";
+import { outboxChanged } from "./outbox-news.ts";
+import { refusalOf } from "./refusal.ts";
+import { SendLater } from "./send-later.tsx";
+import { followSend, saySchedule } from "./sending.ts";
 import { ICON_BUTTON } from "./shell.tsx";
 import { useShortcuts } from "./shortcuts.ts";
 import { size } from "./size.ts";
@@ -197,43 +201,6 @@ interface Coming {
   problem: string | null;
 }
 
-/** What fumi's refusal means, and the field it is about. */
-function refusalOf(why: WriteRefusal): { text: string; field?: "from" } {
-  if (why.status !== "refused")
-    return {
-      text: {
-        not_allowed: "This sign-in may not send mail.",
-        unavailable: "fumi could not be reached.",
-        conflict: "This draft was changed or sent elsewhere.",
-      }[why.status],
-    };
-  switch (why.code) {
-    case "sender_forbidden":
-    case "from_address_required":
-    case "invalid_address":
-      return { text: "fumi cannot send from this address.", field: "from" };
-    case "invalid_recipients":
-      return { text: "One mail goes to 50 addresses at most." };
-    case "invalid_body":
-      return { text: "The text is empty or too long to send." };
-    case "invalid_attachments":
-      return { text: "One mail holds 32 files at most." };
-    case "forward_too_large":
-      return { text: "The mail is too long to forward." };
-    case "attachment_limit":
-    case "original_attachments_too_large":
-    case "message_too_large":
-      return { text: "The files are too large for one mail, which holds 16 MB of them." };
-    case "original_unavailable":
-    case "reply_not_found":
-    case "message_not_found":
-    case "reply_headers_unavailable":
-      return { text: "The mail it belongs to can no longer be read." };
-    default:
-      return { text: `fumi did not take it (${why.code}).` };
-  }
-}
-
 /** What stands in the fields. */
 interface Fields {
   from: string;
@@ -283,7 +250,7 @@ const pause = (ms: number) =>
 
 function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   const { opening, under, onLeave, onDraft } = props;
-  const { written, about, senders } = opening;
+  const { written, about, senders, failed } = opening;
   const router = useRouter();
   const id = useId();
   const [fields, setFields] = useState<Fields>(() => ({
@@ -323,7 +290,9 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     }),
   );
   // The attempt to send: asked again, it is the same mail and not a second one.
-  const attempt = useRef<{ key: string; draft: DraftRevision } | null>(null);
+  const attempt = useRef<{ key: string; draft: DraftRevision; at: string | null } | null>(null);
+  /** The button that Send later was opened with. */
+  const [later, setLater] = useState<HTMLElement | null>(null);
   const [wantPeople, setWantPeople] = useState(false);
   const people = useCorrespondents(wantPeople ? "from" : null) ?? NOBODY;
   const toField = useRef<HTMLTextAreaElement>(null);
@@ -342,6 +311,7 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   const unsure = useRef(false);
   const leave = () => {
     over.current = true;
+    outboxChanged();
     if (left.current) return;
     left.current = true;
     onLeave();
@@ -359,11 +329,13 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   );
 
   useEffect(() => {
-    // A new mail starts with whom it goes to; an answer has that already.
-    const first = written.to.length === 0 ? toField.current : textField.current;
+    // A new mail starts with whom it goes to, as one that did not arrive there; an answer
+    // has that already.
+    const asks = written.to.length === 0 || written.to.some((one) => failed.includes(one));
+    const first = asks ? toField.current : textField.current;
     first?.focus({ preventScroll: !under });
     if (first === textField.current) first?.setSelectionRange(0, 0);
-  }, [written, under]);
+  }, [written, failed, under]);
 
   const saved = draft?.id;
   const opened = opening.draft?.id;
@@ -437,6 +409,17 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       return;
     }
     attempt.current = null;
+    if (answer.status === "scheduled") {
+      await keeper.stop();
+      leave();
+      saySchedule({
+        operation: answer.operation,
+        draft: asked.draft.id,
+        at: new Date(asked.at!),
+        reopen: () => toDraft(asked.draft.id),
+      });
+      return;
+    }
     if (answer.status === "waiting") {
       await keeper.stop();
       leave();
@@ -464,17 +447,18 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
     notSent("It was not sent. Try again.");
   };
 
-  const send = async () => {
+  /** Now, or at that time. */
+  const send = async (at: Date | null = null) => {
     if (phase === "sending") return;
     if (phase === "unsure") {
       await handOver();
       return;
     }
     const now = latest.current;
-    for (const at of ["to", "cc", "bcc"] as const) {
-      const [wrong] = typedAddresses(now[at]).wrong;
+    for (const name of ["to", "cc", "bcc"] as const) {
+      const [wrong] = typedAddresses(now[name]).wrong;
       if (wrong !== undefined) {
-        setProblem({ text: `"${wrong}" is not a mail address.`, at });
+        setProblem({ text: `"${wrong}" is not a mail address.`, at: name });
         return;
       }
     }
@@ -511,7 +495,11 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       setPhase("writing");
       return;
     }
-    attempt.current = { key: crypto.randomUUID(), draft: kept };
+    attempt.current = {
+      key: crypto.randomUUID(),
+      draft: kept,
+      at: at === null ? null : at.toISOString(),
+    };
     await handOver();
   };
 
@@ -634,6 +622,8 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
   const solid =
     "flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-text px-4.5 text-[15px] font-semibold text-on hover:opacity-90 disabled:opacity-50 lg:h-10 lg:px-3.5 lg:text-sm";
   const at = (field: "from" | "to" | "cc" | "bcc") => (problem?.at === field ? problem.text : null);
+  const mail = writtenOf(fields, written);
+  const [notThere] = [...mail.to, ...mail.cc, ...mail.bcc].filter((one) => failed.includes(one));
   const fromProblem = at("from") ?? (refused?.field === "from" ? refused.text : null);
   return (
     <Frame
@@ -651,6 +641,17 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
       kept={<Kept keeping={keeping} />}
       tools={
         <>
+          <button
+            type="button"
+            disabled={locked}
+            onClick={(event) => setLater(event.currentTarget)}
+            aria-haspopup="dialog"
+            aria-label="Send later"
+            title="Send later"
+            className={`${ICON_BUTTON} disabled:opacity-50`}
+          >
+            <Clock aria-hidden="true" size={20} strokeWidth={1.8} />
+          </button>
           <button
             type="button"
             disabled={locked}
@@ -757,6 +758,8 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
           <Problem>{problem.text}</Problem>
         ) : refused && !refused.field ? (
           <Problem>{`Not kept: ${refused.text}`}</Problem>
+        ) : notThere ? (
+          <Problem>{`The last mail to ${notThere} did not arrive. Check the address.`}</Problem>
         ) : null}
         <AddressField
           name="From"
@@ -891,6 +894,13 @@ function Composer(props: Common & { opening: Ready; onReload: Reload }) {
           </Line>
         ) : null}
       </fieldset>
+      {later ? (
+        <SendLater
+          button={later}
+          onPick={(time) => void send(time)}
+          onClosed={() => setLater(null)}
+        />
+      ) : null}
     </Frame>
   );
 }
