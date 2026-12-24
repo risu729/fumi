@@ -1,16 +1,31 @@
 import { env } from "cloudflare:workers";
-import { applyD1Migrations } from "cloudflare:test";
+import { applyD1Migrations, createScheduledController } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import type { MailPushEnvironment } from "../src/mail-push.ts";
-import { pushFailedSends } from "../src/send-push.ts";
+import { pushFailedSends, SEND_PUSH } from "../src/send-push.ts";
 import { openPush, pushDevice, vapidPair } from "./push-device.ts";
 
 // Synthetic sends and subscriptions only.
 const OWNER = "user:synthetic-owner";
-const grants = (scopes: string[]) => JSON.stringify({ [OWNER]: { scopes, fromAddresses: [] } });
+const grants = (scopes: string[]) =>
+  JSON.stringify({
+    [OWNER]: { scopes, fromAddresses: [] },
+    "user:synthetic-other": { scopes: ["mail:read", "mail:send"], fromAddresses: [] },
+  });
 let configured: MailPushEnvironment;
 let phone: Awaited<ReturnType<typeof pushDevice>>;
+
+async function subscribe(principal: string, path: string) {
+  const device = await pushDevice(path);
+  const { endpoint, keys } = device.subscription;
+  await env.MAIL_CATALOG.prepare(
+    "INSERT INTO web_push_subscriptions(endpoint,principal_id,p256dh,auth,created_at) VALUES(?,?,?,?,0)",
+  )
+    .bind(endpoint, principal, keys.p256dh, keys.auth)
+    .run();
+  return device;
+}
 
 beforeAll(async () => {
   await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
@@ -34,17 +49,9 @@ beforeEach(async () => {
       "mail_events",
     ].map((table) => env.MAIL_CATALOG.prepare(`DELETE FROM ${table}`)),
   );
-  phone = await pushDevice("synthetic-phone");
-  await env.MAIL_CATALOG.prepare(
-    "INSERT INTO web_push_subscriptions(endpoint,principal_id,p256dh,auth,created_at) VALUES(?,?,?,?,0)",
-  )
-    .bind(
-      phone.subscription.endpoint,
-      OWNER,
-      phone.subscription.keys.p256dh,
-      phone.subscription.keys.auth,
-    )
-    .run();
+  phone = await subscribe(OWNER, "synthetic-phone");
+  // Another principal's browser hears nothing of the owner's mail in any test.
+  await subscribe("user:synthetic-other", "synthetic-other");
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -111,12 +118,20 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     ]);
   });
 
-  it("pushes again when another recipient of the same mail fails", async () => {
+  it("pushes again when another recipient of the same mail fails, not at once", async () => {
     const sent = pushService();
     await send("send_a", { "a@example.invalid": "failed", "b@example.invalid": "pending" });
-    await pushFailedSends(configured);
+    const start = Date.now();
+    await pushFailedSends(configured, () => start);
     await deliver("send_a", "b@example.invalid", "suppressed");
-    expect(await pushFailedSends(configured)).toEqual({ failed: 1, pushed: 1, accepted: 1 });
+    expect(await pushFailedSends(configured, () => start + SEND_PUSH.againMs - 1)).toMatchObject({
+      failed: 0,
+    });
+    expect(await pushFailedSends(configured, () => start + SEND_PUSH.againMs)).toEqual({
+      failed: 1,
+      pushed: 1,
+      accepted: 1,
+    });
     expect((await Promise.all(sent)).at(-1)).toMatchObject({
       body: "a@example.invalid and 1 more · Synthetic subject",
       tag: "send:send_a",
@@ -161,6 +176,55 @@ describe("a push for mail that could not be delivered (ADR 0030)", () => {
     const passes = await Promise.all([pushFailedSends(configured), pushFailedSends(configured)]);
     expect(passes.reduce((sum, pass) => sum + pass.pushed, 0)).toBe(1);
     expect(sent).toHaveLength(1);
+  });
+
+  it("leaves the push to the next pass when the devices cannot be read", async () => {
+    const sent = pushService();
+    await send("send_a", { "a@example.invalid": "bounced" });
+    const prepare = vi.spyOn(env.MAIL_CATALOG, "prepare").mockImplementation(() => {
+      throw new Error("synthetic D1 outage");
+    });
+    await expect(pushFailedSends(configured)).rejects.toThrow("synthetic D1 outage");
+    prepare.mockRestore();
+    expect(await pushFailedSends(configured)).toEqual({ failed: 1, pushed: 1, accepted: 1 });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("starts no push after a minute, and the next pass takes the rest", async () => {
+    pushService();
+    await Promise.all(["a", "b"].map((id) => send(id, { "a@example.invalid": "bounced" })));
+    let time = Date.now();
+    const slow = () => (time += SEND_PUSH.passMs / 2);
+    expect(await pushFailedSends(configured, slow)).toMatchObject({ failed: 2, pushed: 1 });
+    expect(await pushFailedSends(configured)).toMatchObject({ failed: 1, pushed: 1 });
+  });
+
+  it("does not push what had failed before the migration", async () => {
+    const sent = pushService();
+    await send("send_old", { "a@example.invalid": "bounced", "b@example.invalid": "failed" });
+    await held("send_held", "too_late");
+    const backfill = env.TEST_MIGRATIONS.find((migration) => migration.name.startsWith("0066"))!;
+    await env.MAIL_CATALOG.batch(
+      backfill.queries
+        .filter((query) => query.includes("INSERT"))
+        .map((query) => env.MAIL_CATALOG.prepare(query)),
+    );
+    expect(await pushFailedSends(configured)).toMatchObject({ failed: 0 });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("runs in the scheduled handler, also without a delivery event", async () => {
+    const sent = pushService();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await held("send_late", "too_late");
+    // Other stages have no configuration here and mark the run failed.
+    await worker
+      .scheduled(createScheduledController(), { ...env, ...configured })
+      .catch(() => undefined);
+    expect(await Promise.all(sent)).toEqual([
+      expect.objectContaining({ title: "Scheduled mail not sent", tag: "send:send_late" }),
+    ]);
   });
 
   it("tells nobody whose grant no longer reads mail", async () => {

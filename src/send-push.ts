@@ -9,6 +9,11 @@ export const SEND_PUSH = {
   page: 20,
   /** How long the push service keeps it: a failure still matters the next morning. */
   ttlSeconds: 24 * 60 * 60,
+  /** More failed recipients of the same send push again at most this often: a mail to many
+   * can fail one recipient at a time. */
+  againMs: 5 * 60 * 1000,
+  /** No push starts later than this into a pass, which other work waits for. */
+  passMs: 60 * 1000,
 } as const;
 
 /** Why a scheduled send was held (src/outbound-schedule.ts). */
@@ -32,14 +37,14 @@ interface Failure {
   failure_code: string | null;
 }
 
-// The list of states is the one of the partial index in migration 0066.
+// Both lists of states are those of the partial indexes in migration 0066.
 const FAILURES = `
   SELECT o.operation_id,o.principal_id,o.state,f.failed,f.address,o.subject,o.failure_code
   FROM (SELECT operation_id,COUNT(*) AS failed,MIN(address) AS address FROM outbound_recipients
     WHERE state IN ('bounced','rejected','suppressed','failed') GROUP BY operation_id) f
   JOIN outbound_operations o ON o.operation_id=f.operation_id
   LEFT JOIN send_failure_pushes p ON p.operation_id=f.operation_id
-  WHERE f.failed>coalesce(p.failed,0)
+  WHERE f.failed>coalesce(p.failed,0) AND coalesce(p.created_at,0)<=?
   UNION ALL
   SELECT q.operation_id,q.principal_id,NULL,1,NULL,NULL,q.failure_code FROM outbound_schedules q
   WHERE q.state='needs_review'
@@ -78,9 +83,14 @@ function notification(failure: Failure): PushNotification {
  */
 export async function pushFailedSends(env: MailPushEnvironment, now: () => number = Date.now) {
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  const { results } = await db.prepare(FAILURES).bind(SEND_PUSH.page).all<Failure>();
+  const start = now();
+  const { results } = await db
+    .prepare(FAILURES)
+    .bind(start - SEND_PUSH.againMs, SEND_PUSH.page)
+    .all<Failure>();
   const totals = { failed: results.length, pushed: 0, accepted: 0 };
   for (const failure of results) {
+    if (now() - start >= SEND_PUSH.passMs) break;
     // oxlint-disable-next-line no-await-in-loop -- A few sends at most, each claimed on its own.
     const sent = await pushFailure(env, db, failure, now());
     if (!sent) continue;
@@ -97,6 +107,11 @@ async function pushFailure(
   failure: Failure,
   now: number,
 ) {
+  const principal = resolveGrant(env.MAIL_GRANTS, failure.principal_id);
+  // The text names a recipient and the subject, so it takes the scope that reads them.
+  const reader = principal && hasScope(principal, "mail:read") ? principal : null;
+  // Read before the claim: a read that fails leaves the push to the next pass.
+  const devices = reader ? await pushDevices(env, reader) : [];
   // Claimed before sending: two passes at once, or one that stops halfway, push once.
   const claimed = await db
     .prepare(`INSERT INTO send_failure_pushes(operation_id,failed,created_at) VALUES(?,?,?)
@@ -106,18 +121,9 @@ async function pushFailure(
     .bind(failure.operation_id, failure.failed, now)
     .run();
   if (!claimed.meta.changes) return null;
-  const principal = resolveGrant(env.MAIL_GRANTS, failure.principal_id);
-  // The text names a recipient and the subject, so it takes the scope that reads them.
-  const sent =
-    principal && hasScope(principal, "mail:read")
-      ? await pushToDevices(
-          env,
-          principal,
-          await pushDevices(env, principal),
-          notification(failure),
-          SEND_PUSH.ttlSeconds,
-        )
-      : { devices: 0, accepted: 0 };
+  const sent = reader
+    ? await pushToDevices(env, reader, devices, notification(failure), SEND_PUSH.ttlSeconds)
+    : { devices: 0, accepted: 0 };
   await db
     .prepare(
       "UPDATE send_failure_pushes SET devices=?,accepted=? WHERE operation_id=? AND failed=?",
