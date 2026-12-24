@@ -2151,6 +2151,110 @@ describe("durable routing dispatch in workerd", () => {
         .first("updated_at"),
     ).toBe(clock);
   });
+  describe("retries beside sources that stay held", () => {
+    const held = [2, 3, 4, 5, 6, 7];
+    const action = async () => (await rows()).find((row) => row.lane === "action");
+    /** Six sources no rule or classifier decides, then one whose notification is refused. */
+    async function setUp(kind: "mail" | "failed mail" | "SMS" = "mail") {
+      const config = artifact();
+      config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+      config.destination.offerFields = [];
+      config.routing.configJson = JSON.stringify({
+        schemaVersion: 1,
+        adoptions: [],
+        rules: [
+          {
+            id: "synthetic-one",
+            priority: 1,
+            match: 'subject == "one" || channel == "sms"',
+            outcome: "review",
+          },
+        ],
+        fallback: "unresolved",
+      });
+      await configure(config);
+      const receiver = { status: 503 };
+      const run = webhookRuntime(
+        { synthetic: signingSecret },
+        async () => new Response(null, { status: receiver.status }),
+      );
+      run.resolveFallback = async () => ({
+        outcome: "unknown",
+        category: null,
+        urgent: false,
+        evidenceCode: "synthetic_unknown",
+      });
+      const scheduled = () => repairRoutingDispatch(env, run, undefined, true);
+      // No scan is due until a case starts one.
+      await scheduled();
+      for (const n of held) {
+        // oxlint-disable-next-line no-await-in-loop -- Sources share the catalog.
+        const item = await source(n);
+        // oxlint-disable-next-line no-await-in-loop -- As above.
+        await repairRoutingDispatch(env, run, item.rawKey);
+      }
+      clock += 1000;
+      if (kind === "SMS") {
+        await sms("synthetic");
+        await scheduled();
+      } else {
+        const live = await source(1, { subject: "one" });
+        if (kind === "failed mail") await processing(live.rawKey, "failed", "blocked");
+        await repairRoutingDispatch(env, run, live.rawKey);
+      }
+      expect(await action()).toMatchObject({ state: "retry", attempts: 1 });
+      // The held sources are due before the notification.
+      await env.MAIL_CATALOG.prepare(
+        "UPDATE routing_dispatch_jobs SET next_attempt_at=? WHERE state='held'",
+      )
+        .bind(clock - 1000)
+        .run();
+      receiver.status = 202;
+      return { config, scheduled };
+    }
+    const heldNow = () =>
+      env.MAIL_CATALOG.prepare(
+        "SELECT count(*) AS n FROM routing_dispatch_jobs WHERE state='held' AND updated_at=?",
+      )
+        .bind(clock)
+        .first("n");
+    it.each([
+      ["mail", "between full passes"],
+      ["mail", "on a full pass"],
+      ["mail", "on a new revision"],
+      ["failed mail", "between full passes"],
+      ["SMS", "between full passes"],
+    ] as const)("serves a due notification of %s first, %s", async (kind, when) => {
+      const { config, scheduled } = await setUp(kind);
+      if (when === "on a full pass")
+        await env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
+      if (when === "on a new revision") {
+        config.revision = 2;
+        await configure(config);
+      }
+      clock += 300_000;
+      expect((await scheduled()).processed).toBe(3);
+      expect(await action()).toMatchObject({ state: "accepted", attempts: 2 });
+      expect(await heldNow()).toBe(2);
+    });
+    it("does not serve a notification first while its retry is not due", async () => {
+      const { scheduled } = await setUp();
+      await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET next_attempt_at=?")
+        .bind(clock + 3_600_000)
+        .run();
+      // An owner lane that is due, which the attempted notification has left behind.
+      await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,
+        revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,
+        payload_json,request_sha256,grant_fields_json,state,attempts,next_attempt_at,created_at,updated_at)
+        SELECT 'synthetic-owner-lane',raw_key,'owner:synthetic-owner',revision,generation,source_sha256,
+        extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,
+        grant_fields_json,'retry',1,0,created_at,updated_at FROM routing_dispatch_outbox`).run();
+      clock += 300_000;
+      expect((await scheduled()).processed).toBe(3);
+      expect(await heldNow()).toBe(3);
+      expect(await action()).toMatchObject({ state: "retry", attempts: 1 });
+    });
+  });
   it("an unrelated OTP owner's not_applicable result falls through to ordinary routing", async () => {
     await configure(await withOwner(artifact()));
     await source();
@@ -4491,6 +4595,38 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     expect(JSON.parse(sent[0]!)).toMatchObject({
       classification: { category: null, evidenceCode: "extraction_failed" },
     });
+  });
+
+  it("retries a refused MIME failure notification while an ingress owner's answer is lost", async () => {
+    const config = await withOwner(artifact(), fields);
+    config.destination.adapter = webhookAdapter("https://notification.example.com/notify");
+    config.destination.offerFields = [];
+    await configure(config);
+    const item = await unextracted(1, atClock());
+    const owner = service("uncertain");
+    const sent: string[] = [];
+    const run: RoutingDispatchRuntime = {
+      ...webhookRuntime({ synthetic: signingSecret }, async (request) => {
+        sent.push(await request.text());
+        return new Response(null, { status: sent.length === 1 ? 503 : 200 });
+      }),
+    };
+    run.transport = { ...run.transport!, rpcServices: { owner: owner.binding } };
+    sleeping(run);
+    await offer(item.rawKey, run);
+    await processing(item.rawKey, "failed");
+    for (let pass = 0; pass < 12 && sent.length < 2; pass++) {
+      clock += 300_000;
+      // oxlint-disable-next-line no-await-in-loop -- Passes run one after another.
+      await repairRoutingDispatch(env, run, undefined, true);
+    }
+    expect(owner.requests).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    expect(JSON.parse(sent[0]!)).toMatchObject({
+      classification: { evidenceCode: "extraction_failed" },
+    });
+    expect(await jobRow(item.rawKey)).toMatchObject({ state: "complete" });
   });
 
   it("starts no offer after the deadline", async () => {

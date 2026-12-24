@@ -190,6 +190,10 @@ const DISPATCH_SOURCE_SQL = `e.extractor_version='mime-v1' AND e.status='complet
  * `complete` or `dead`) keeps its outcome; a new revision does not route it again
  * (owner, 2026-12-12 04:02 UTC). */
 const STALE_JOB_SQL = `j.raw_key IS NULL OR j.source_sha256!=e.raw_sha256 OR j.extraction_updated_at!=e.updated_at OR (j.revision<? AND j.state IN ('waiting','held'))`;
+/** 1 for a source whose notification has a retry due: routing the source makes that
+ * attempt. An owner's retry does not count, since a source may be past its owners. Takes
+ * the current time; reads only the due `retry` rows, from their state index. */
+const RETRY_DUE_SQL = `COALESCE(j.raw_key,'') IN (SELECT raw_key FROM routing_dispatch_outbox WHERE state='retry' AND next_attempt_at<=? AND lane='action')`;
 const COMPLETE_EXTRACTION_SQL = `EXISTS(SELECT 1 FROM mail_extractions x WHERE x.raw_key=s.raw_key
       AND x.extractor_version='mime-v1' AND x.status='complete' AND x.raw_sha256=s.raw_sha256)`;
 /** Live mail whose MIME processing ended in failure (ADR 0007): its `mime-v1` job is
@@ -1934,9 +1938,11 @@ async function routeOne(
     ? (JSON.parse(sentAction.payload_json) as PluginOfferRequest).classification
     : undefined;
   const sentEvidence = sentClassification?.evidenceCode;
-  // An owner failure notification that was sent keeps retrying as one, like the failure
-  // notification of ADR 0007, whatever the owner lanes say now.
-  const failureSent = sentEvidence === OWNER_FAILURE_RESOLUTION.evidenceCode;
+  // A failure notification that was sent, of an owner or of MIME processing (ADR 0007),
+  // keeps retrying as one, whatever the owner lanes say now: the owner whose answer never
+  // came does not hold it.
+  const failureSent =
+    sentEvidence === OWNER_FAILURE_RESOLUTION.evidenceCode || !!frozenRows.results[0];
   const prior = priorRows.results[0] as { state: string; lane: string } | undefined;
   // An owner that failed is notified once, Kogane included (owner, 2026-12-11 04:38 UTC,
   // ADR 0014); before that, its rejection, exhaustion and unknown results held the source.
@@ -2447,19 +2453,20 @@ export async function repairRoutingDispatch(
   const fingerprint = String(config.artifact.revision);
   const window = sweep ? await openScan(db, "routing_dispatch", fingerprint, now) : FULL_SCAN;
   type Row = { raw_key: string; raw_sha256: string; updated_at: number };
+  type DueRow = Row & { due_at: number; retry_due: number };
   /** Failed sources without a current job and (with `due`) their due retries. Failed
    * jobs are few: the selection reads only `failed` rows of the processing_jobs state
    * index. */
   const failedRows = async (due: boolean) =>
     (
       await db
-        .prepare(`SELECT s.raw_key,s.raw_sha256,-p.updated_at AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at FROM processing_jobs p
+        .prepare(`SELECT s.raw_key,s.raw_sha256,-p.updated_at AS updated_at,COALESCE(j.next_attempt_at,0) AS due_at,${RETRY_DUE_SQL} AS retry_due FROM processing_jobs p
       CROSS JOIN archive_sources s ON s.raw_key=p.raw_key LEFT JOIN routing_dispatch_jobs j ON j.raw_key=s.raw_key
       WHERE ${FAILED_SOURCE_SQL} AND COALESCE(j.lease_until,0)<=?
       AND (${STALE_FAILED_JOB_SQL}${due ? " OR (j.state IN ('waiting','held') AND j.next_attempt_at<=?)" : ""})
-      ORDER BY COALESCE(j.next_attempt_at,0),s.raw_key LIMIT ?`)
-        .bind(Date.now(), config.artifact.revision, ...(due ? [now] : []), LIMIT)
-        .all<Row & { due_at: number }>()
+      ORDER BY retry_due DESC,COALESCE(j.next_attempt_at,0),s.raw_key LIMIT ?`)
+        .bind(now, Date.now(), config.artifact.revision, ...(due ? [now] : []), LIMIT)
+        .all<DueRow>()
     ).results;
   /** SMS without a current job, or whose owners declined or failed at ingest and are due
    * for ordinary routing or an owner-failure notification: those of the last day (the `received_at` index), or all of them.
@@ -2486,12 +2493,12 @@ export async function repairRoutingDispatch(
   const dueSmsRows = async () =>
     (
       await db
-        .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,j.next_attempt_at AS due_at FROM routing_dispatch_jobs j
+        .prepare(`SELECT m.raw_key,m.raw_sha256,0 AS updated_at,j.next_attempt_at AS due_at,${RETRY_DUE_SQL} AS retry_due FROM routing_dispatch_jobs j
       CROSS JOIN sms_messages m ON m.raw_key=j.raw_key
       WHERE j.state IN ('waiting','held') AND j.next_attempt_at<=? AND j.lease_until<=?
-      ORDER BY j.next_attempt_at,m.raw_key LIMIT ?`)
-        .bind(now, Date.now(), LIMIT)
-        .all<Row & { due_at: number }>()
+      ORDER BY retry_due DESC,j.next_attempt_at,m.raw_key LIMIT ?`)
+        .bind(now, now, Date.now(), LIMIT)
+        .all<DueRow>()
     ).results;
   let rows: Row[];
   let uncovered = 0;
@@ -2553,32 +2560,36 @@ export async function repairRoutingDispatch(
     const full = window.full
       ? (
           await db
-            .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
+            .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,${RETRY_DUE_SQL} AS retry_due FROM mail_extractions e JOIN archive_sources s ON s.raw_key=e.raw_key
       LEFT JOIN routing_dispatch_jobs j ON j.raw_key=e.raw_key
       WHERE ${DISPATCH_SOURCE_SQL} AND COALESCE(j.lease_until,0)<=? AND (${STALE_JOB_SQL})
-      ORDER BY COALESCE(j.next_attempt_at,0),e.raw_key LIMIT ?`)
-            .bind(Date.now(), config.artifact.revision, LIMIT)
+      ORDER BY retry_due DESC,COALESCE(j.next_attempt_at,0),e.raw_key LIMIT ?`)
+            .bind(now, Date.now(), config.artifact.revision, LIMIT)
             .all<Row>()
         ).results
       : [];
     const picked = new Set([...failed, ...full].map((row) => row.raw_key));
     const due = (
       await db
-        .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,j.next_attempt_at AS due_at FROM routing_dispatch_jobs j CROSS JOIN mail_extractions e ON e.raw_key=j.raw_key
+        .prepare(`SELECT e.raw_key,e.raw_sha256,e.updated_at,j.next_attempt_at AS due_at,${RETRY_DUE_SQL} AS retry_due FROM routing_dispatch_jobs j CROSS JOIN mail_extractions e ON e.raw_key=j.raw_key
       CROSS JOIN archive_sources s ON s.raw_key=e.raw_key
       WHERE j.state IN ('waiting','held') AND j.next_attempt_at<=? AND j.lease_until<=? AND ${DISPATCH_SOURCE_SQL}
       ${window.full ? `AND NOT (${STALE_JOB_SQL})` : ""}
-      ORDER BY j.next_attempt_at,e.raw_key LIMIT ?`)
+      ORDER BY retry_due DESC,j.next_attempt_at,e.raw_key LIMIT ?`)
         // A full pass already reads the stale jobs (an older revision's held jobs are both
         // stale and due): leaving them out here keeps them from filling the retries.
-        .bind(now, Date.now(), ...(window.full ? [config.artifact.revision] : []), LIMIT)
-        .all<Row & { due_at: number }>()
+        .bind(now, now, Date.now(), ...(window.full ? [config.artifact.revision] : []), LIMIT)
+        .all<DueRow>()
     ).results;
-    // Due failures and due SMS share the retries with due extractions, oldest first.
+    // Due failures and due SMS share the retries with due extractions: first a mail whose
+    // notification has a retry due, then the oldest.
     const retries = [...due, ...(await failedRows(true)), ...(await dueSmsRows())]
       .filter((row) => !picked.has(row.raw_key))
-      .sort((a, b) => (a.due_at ?? 0) - (b.due_at ?? 0) || (a.raw_key < b.raw_key ? -1 : 1));
-    // On a full pass one slot stays with the oldest due retry, so a backlog of sources
+      .sort(
+        (a, b) =>
+          b.retry_due - a.retry_due || a.due_at - b.due_at || (a.raw_key < b.raw_key ? -1 : 1),
+      );
+    // On a full pass one slot stays with the first due retry, so a backlog of sources
     // without a current job (after an outage, or a new revision that re-routes many held
     // jobs) cannot hold a live mail's retry for hours, and held retries take at most the
     // slots the full pass leaves plus that one. Between full passes failures and new SMS
