@@ -18,8 +18,10 @@ import {
   rejectExpiredClaim,
   scheduledMessage,
   sentEnvelope,
+  sentInput,
   validateSendKey,
   withOutboundErrors,
+  type NormalizedMail,
   type OutboundContext,
   type ScheduledStatus,
 } from "./outbound.ts";
@@ -29,6 +31,8 @@ import { scheduledReply } from "./scheduled-reply.ts";
 const HORIZON = 30 * 24 * 60 * 60 * 1000;
 const GRACE = 15 * 60 * 1000;
 const MINUTE = 60_000;
+/** How long the message of a held send is kept, for its owner to look at and send again. */
+const HELD_KEPT = 30 * 24 * 60 * 60 * 1000;
 /** How long a send by hand waits before it goes, so that it can be taken back. */
 export const UNDO_SECONDS = 10;
 /** A Worker runs on for 30 seconds after its answer, and a submission can take 15 of them and
@@ -252,6 +256,115 @@ async function list(
   };
 }
 
+/** A send that waits or was held, with the message as it was approved: null when it is gone. */
+export interface WaitingSend {
+  operation_id: string;
+  state: "scheduled" | "needs_review";
+  send_at: number;
+  draft_id: string | null;
+  failure_code: string | null;
+  /** The operation that sent its draft since. */
+  newer: string | null;
+  mail: NormalizedMail | null;
+}
+
+/** The ID of a draft that was made of a send to send it again (src/web-write.ts): this, then
+ * hexadecimal digits. */
+export const againDraft = (operation: string) => `draft_again_${operation}_`;
+
+/** A schedule `q` of a draft that waits, said so that SQLite finds it by its draft: these are
+ * the terms of the partial index outbound_schedules_draft. */
+export const DRAFT_WAITS_SQL = `q.state='scheduled' AND q.state IN ('scheduled','dispatched') AND q.draft_id IS NOT NULL`;
+
+/** The last send since of what the row `s` of `outbound_schedules` or `outbound_operations`
+ * was to send: of its draft, or of one that was made of it. A refused one is none,
+ * nor is one that never started. */
+const NEWER_SQL = `(SELECT operation_id FROM (
+    SELECT o.operation_id,o.created_at FROM outbound_operations o
+      WHERE o.principal_id=s.principal_id AND o.draft_id=s.draft_id
+        AND o.state NOT IN ('rejected','prepared') AND +o.created_at>s.created_at
+    UNION ALL SELECT o.operation_id,o.created_at FROM outbound_operations o
+      WHERE o.principal_id=s.principal_id AND o.state NOT IN ('rejected','prepared')
+        AND o.draft_id>='draft_again_'||s.operation_id||'_' AND o.draft_id<'draft_again_'||s.operation_id||'_g'
+    UNION ALL SELECT q.operation_id,q.created_at FROM outbound_schedules q
+      WHERE q.principal_id=s.principal_id AND q.draft_id=s.draft_id
+        AND ${DRAFT_WAITS_SQL} AND q.created_at>s.created_at
+    UNION ALL SELECT q.operation_id,q.created_at FROM outbound_schedules q
+      WHERE q.principal_id=s.principal_id AND ${DRAFT_WAITS_SQL}
+        AND q.draft_id>='draft_again_'||s.operation_id||'_' AND q.draft_id<'draft_again_'||s.operation_id||'_g'
+  ) ORDER BY created_at DESC LIMIT 1)`;
+const waitingSql = (newer: string) => `SELECT s.operation_id,s.state,s.send_at,s.draft_id,
+    s.failure_code,s.input_key,s.input_hash,${newer} AS newer FROM outbound_schedules s`;
+type WaitingRecord = Omit<WaitingSend, "mail"> & { input_key: string | null; input_hash: string };
+
+async function withMail(ctx: OutboundContext, rows: WaitingRecord[]): Promise<WaitingSend[]> {
+  return Promise.all(
+    rows.map(async ({ input_key: key, input_hash: hash, ...row }) => ({
+      ...row,
+      mail: key === null ? null : await messageOf(ctx, { input_key: key, input_hash: hash }),
+    })),
+  );
+}
+
+/** At most `limit` of each: the sends that were held and are still to be seen to, the last
+ * first, and the ones that wait, the next first. */
+async function listWaiting(ctx: OutboundContext, principal: MailPrincipal, limit: number) {
+  // It holds what the owner wrote and what a mail said.
+  authorize(principal, false, true);
+  const db = ctx.MAIL_CATALOG.withSession("first-primary");
+  const [held, waits] = await db.batch<WaitingRecord>([
+    db
+      .prepare(
+        `${waitingSql("NULL")} WHERE s.principal_id=? AND s.state='needs_review'
+        AND s.input_key IS NOT NULL AND ${NEWER_SQL} IS NULL ORDER BY s.send_at DESC,s.rowid LIMIT ?`,
+      )
+      .bind(principal.id, limit),
+    db
+      .prepare(
+        `${waitingSql(NEWER_SQL)} WHERE s.principal_id=? AND s.state='scheduled'
+        ORDER BY s.send_at,s.rowid LIMIT ?`,
+      )
+      .bind(principal.id, limit),
+  ]);
+  return {
+    held: await withMail(ctx, held!.results),
+    waits: await withMail(ctx, waits!.results),
+  };
+}
+
+/** One send that waits or was held; null when it is neither. */
+async function oneWaiting(ctx: OutboundContext, principal: MailPrincipal, operation: string) {
+  authorize(principal, false, true);
+  const { results } = await ctx.MAIL_CATALOG.withSession("first-primary")
+    .prepare(
+      `${waitingSql(NEWER_SQL)} WHERE s.operation_id=? AND s.principal_id=?
+        AND s.state IN ('scheduled','needs_review')`,
+    )
+    .bind(operation, principal.id)
+    .all<WaitingRecord>();
+  return (await withMail(ctx, results))[0] ?? null;
+}
+
+/** The last send since of what this one was to send, or of a draft made of it. */
+async function sentSince(ctx: OutboundContext, principal: MailPrincipal, operation: string) {
+  return ctx.MAIL_CATALOG.withSession("first-primary")
+    .prepare(
+      `SELECT ${NEWER_SQL} AS newer FROM outbound_operations s
+        WHERE s.operation_id=? AND s.principal_id=?`,
+    )
+    .bind(operation, principal.id)
+    .first<string>("newer");
+}
+async function messageOf(ctx: OutboundContext, row: { input_key: string; input_hash: string }) {
+  try {
+    return await sentInput(ctx, row);
+  } catch (error) {
+    // Taken back or cleaned up since the row was read.
+    if (error instanceof OutboundError && error.code === "send_content_unavailable") return null;
+    throw error;
+  }
+}
+
 async function cancel(ctx: OutboundContext, principal: MailPrincipal, id: string) {
   authorize(principal);
   const db = ctx.MAIL_CATALOG.withSession("first-primary");
@@ -273,6 +386,9 @@ async function cancel(ctx: OutboundContext, principal: MailPrincipal, id: string
 export const scheduleSend = withOutboundErrors(schedule);
 export const sendWithUndo = withOutboundErrors(sendUndoable);
 export const listScheduledSends = withOutboundErrors(list);
+export const waitingSends = withOutboundErrors(listWaiting);
+export const waitingSend = withOutboundErrors(oneWaiting);
+export const newerSend = withOutboundErrors(sentSince);
 export const cancelScheduledSend = withOutboundErrors(cancel);
 
 interface Pending extends ScheduledStatus {
@@ -482,8 +598,9 @@ export async function dispatchScheduledSends(ctx: Environment, clock: Clock = Da
   }
   const abandoned = await db
     .prepare(`SELECT operation_id,input_key FROM outbound_schedules
-    WHERE input_key IS NOT NULL AND state IN ('cancelled','needs_review') ORDER BY updated_at LIMIT ?`)
-    .bind(PAGE)
+    WHERE input_key IS NOT NULL AND state IN ('cancelled','needs_review')
+      AND (state='cancelled' OR updated_at<?) ORDER BY updated_at LIMIT ?`)
+    .bind(start - HELD_KEPT, PAGE)
     .all<{ operation_id: string; input_key: string }>();
   if (abandoned.results.length) {
     await ctx.MAIL_ARCHIVE.delete(abandoned.results.map((row) => row.input_key));

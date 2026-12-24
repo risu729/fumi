@@ -19,16 +19,14 @@ images attached to it), or its text, and its [files](#files-of-a-mail) in a
 viewer that shows images and PDFs and downloads every file, the settings screen
 at `/settings` (the signed-in identity, its scopes and
 [notifications](#notifications)), [writing](#writing) at `/write` and under a
-mail, with the [drafts](#drafts) at `/drafts`, the web app manifest, the icons
-and the service worker.
+mail, with the [drafts](#drafts) at `/drafts` and mail that waits for
+[its time](#scheduled) at `/scheduled`, the web app manifest, the icons and the
+service worker.
 
 The redesign of [ADR 0030](adr/0030-redesign-the-web-client.md) is built in
 parts: its look, the two-line rows, To do as the home screen and the
 [panes](#places-and-panes) of a wide window are in. The settings screen still
 has its earlier layout in the new colours.
-
-Not implemented: sending at a set time, following up on a sent mail, and sending
-one again that did not arrive.
 
 ## Requests
 
@@ -915,17 +913,52 @@ From, To, Cc, Bcc, subject, the text (or the HTML of an HTML-only send read as
 text, said so), and attachment names and sizes. A send's body is at most 256
 KiB. The full text is available, with [quoted replies](#quoted-replies) folded.
 Under `mail:send` it lists each recipient's delivery state. Another principal's
-operation, an operation never handed to the provider
-(`prepared` or `rejected`, which the list leaves out too), or an ID that names
-no send, is "no such sent mail"; an `input.json` that is missing or fails its
-digest says the content is not available. Copy sent mail ID copies just the
+operation, one that never started (`prepared`) or was taken back, or an ID that
+names no send, is "no such sent mail"; an `input.json` that is missing or fails
+its digest says the content is not available. Copy sent mail ID copies just the
 `sent_` ID to use as `reply_message_id` for an
 [MCP follow-up](agent-mail.md#following-up-on-sent-mail). Attachments cannot be
 downloaded there yet.
 
+- **Reply** writes that follow-up here ([writing](#writing)): to whom the mail
+  went, with Reply to all behind More when it had a Cc. It is offered when the
+  provider gave the send a Message-ID that can be answered.
+- **It did not arrive.** When a recipient failed, a line names whom it did not
+  reach, over "Fix the address and send again". That makes a draft
+  (`revise` in `src/web-write.ts`) for those recipients alone, with the text as
+  it went, what it quoted or forwarded in it, and the same files; a file taken
+  from another mail is copied for it. It still answers what the mail answered.
+  Pressed again, it is the same draft, or the mail that was sent from it. When
+  more recipients fail later, a draft of their own is for them alone.
+- **It has not gone.** The same address shows a mail that the provider refused
+  and, under `mail:send`, one that waits or was held. It says when the mail
+  goes, or why it did not. "Take it back and edit" cancels the first and opens
+  its draft; "Edit and send again" opens the draft of the others. One that an
+  agent scheduled without a draft becomes one, kept before the send is
+  cancelled. A page that was left open until the mail had gone takes nothing
+  back and says so.
+- **It was sent since.** A send whose draft went later, or waits to go, names
+  that newer send and is not offered again.
+
+### Scheduled
+
+`/scheduled` is the second list of Sent, behind a tab under its name: at most 50
+sends of this principal that were held, with "Not sent", the last first, then at
+most 50 that wait for their time, the next first (`waiting` in
+`src/web-write.ts`), an agent's over MCP among them. A held one leaves the list
+when it is sent again or removed on its page, or when its message is gone. A row
+opens the page above. The time is on the clock of the device in hand, as it was
+chosen; the other lists use the zone that Cloudflare derives for the request.
+The message of a held send is kept for 30 days, so that it can be read and sent
+again.
+
+A change to the draft of a mail that waits cancels the send, also when an agent
+makes it ([scheduled sends](agent-mail.md#scheduled-sends)): the mail is a draft
+again, in Drafts, and no push says so.
+
 ### Drafts
 
-`/drafts` is the second list of Sent, behind a tab under its name: the drafts of
+`/drafts` is the third list of Sent, behind a tab under its name: the drafts of
 this principal that were not sent, an agent's over MCP among them, the last
 changed first and at most 50 (`drafts` in `src/web-write.ts`). A row says whom
 it goes to, its subject and the start of its text, when it was changed, and
@@ -946,7 +979,8 @@ owner began and the other way round. It needs `mail:read`, `mail:draft` and
   of To do and of Sent. Reply is in the bar of a mail, Reply to all and Forward
   behind its More. A phone writes on a screen of its own (`/write`, with
   `?reply=`, `?all=`, `?forward=` or `?draft=`); a wide window answers under the
-  mail (`/m/<id>?write=reply`), which stays readable above it.
+  mail (`/m/<id>?write=reply`, `/sent/<id>?write=reply`), which stays readable
+  above it (`web/answering.tsx`).
 - **What is filled in.** An answer goes to the Reply-To addresses, else to From;
   Reply to all adds To and Cc without the owner's own addresses; an answer to
   the owner's own mail goes to whom that went. It is sent from the address the
@@ -988,6 +1022,18 @@ owner began and the other way round. It needs `mail:read`, `mail:draft` and
   "Sending" stays with an Undo that opens the draft again, on a line of its own
   that Done or Keep does not take, and then says whether it was sent
   (`web/sending.ts`). One that was not sent also sends a [push](#notifications).
+- **Send later**, the clock beside Send, offers the next mornings at 08:00 and
+  another time within 30 days, on the clock of the device in hand
+  (`web/send-times.ts`). The mail goes within five minutes of that time, under
+  the rules of [scheduled sends](agent-mail.md#scheduled-sends): an answer is
+  held when another one has come meanwhile, and cannot wait when fumi does not
+  have all of its conversation. "Goes Fri 25 Dec, 08:00" has an Undo for ten
+  seconds, and [Scheduled](#scheduled) takes it back after that.
+- **An address that failed.** When the last mail to a recipient in the draft did
+  not arrive, a line says so until the address is changed. It does not stop the
+  mail. A mail that the provider refused whole does not count.
+- **The list beside it** (Sent, Scheduled or Drafts) is read again when a mail
+  is sent, taken back, scheduled, deleted or closed.
 - **An answer that is lost** may mean that the send is stored. The fields then
   stay as they are, and Try again repeats the same idempotency key and revision,
   which sends nothing twice.
@@ -1984,9 +2030,9 @@ such as the owner's push-only rule for verification codes and sign-in links
   to nobody. Mail the provider refused as it was handed over pushes "Mail not
   sent", and so does a send by hand that fumi held while it could still be taken
   back; any other scheduled send that it held pushes "Scheduled mail not sent".
-  Both give the reason. Those have no page of their own yet and open Sent. A
-  complaint pushes nothing (the mail arrived), and neither does a submission
-  whose outcome is unknown: it may have been sent, and Sent says so.
+  Both give the reason, and a tap opens its [page](#sent), where it can be sent
+  again. A complaint pushes nothing (the mail arrived), and neither does a
+  submission whose outcome is unknown: it may have been sent, and Sent says so.
   `src/send-push.ts` looks for failures after each batch of delivery events and
   every five minutes. D1 `send_failure_pushes` (migration 0066) holds how many
   failed recipients were pushed, written before the request leaves: a send
@@ -2005,7 +2051,7 @@ the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `drafts-list.tsx` ([writing](#writing)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `send-later.tsx`, `answering.tsx`, `drafts-list.tsx`, `scheduled-list.tsx` ([writing](#writing)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
@@ -2149,10 +2195,12 @@ paths at those sizes; nothing in the build generates them.
   phase.
 - `test/web-write.test.ts` checks whom an answer goes to and from which address,
   the answer that was begun, a save whose answer was lost against a real
-  conflict, the files, a send that waits, is taken back or goes out, and the
-  list of drafts. `test/writing.test.ts` checks the addresses typed in a field
+  conflict, the files, a send that waits, is taken back or goes out, the list of
+  drafts, a mail that waits for its time or was held, one sent again to those it
+  did not reach, and a follow-up. `test/send-times.test.ts` checks the times
+  that are offered. `test/writing.test.ts` checks the addresses typed in a field
   and when a draft is saved. `test/web-screens.mjs` writes, takes back,
-  forwards, deletes and sends at both sizes.
+  forwards, deletes, sends, sends later and again, and follows up at both sizes.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals
   do not see each other's, that `mail:read` is needed, and a sent test
   notification: the VAPID signature verifies with the public key, the body opens

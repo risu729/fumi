@@ -895,13 +895,15 @@ For example, after reviewing revision 3, a `send_draft` call could use
   bodies or attachment names.
 - `get_send_status` accepts the same operation ID throughout. More than 15
   minutes late, a permission change, changed observed conversation, or
-  unavailable content holds the operation in `needs_review`. See
-  `failure_code` for the reason. A held operation never resumes. Review
-  again and use a new key for a newly approved send. Submission events start
-  at claim. If the claim itself crosses the deadline, a local rejection
-  closes the claim without contacting the provider and the schedule reports
-  `needs_review`. Once submitted, both a retry and `get_send_status` return
-  the normal submission and per-recipient evidence.
+  unavailable content holds the operation in `needs_review`. See `failure_code`
+  for the reason. A held operation never resumes. Review again and use a new key
+  for a newly approved send. Submission events start at claim. If the claim
+  itself crosses the deadline, a local rejection closes the claim without
+  contacting the provider and the schedule reports `needs_review`. The message
+  of a held operation is kept for 30 days, for its owner to read and send again
+  in the [web client](web-client.md#scheduled); that of a cancelled one is
+  removed. Once submitted, both a retry and `get_send_status` return the normal
+  submission and per-recipient evidence.
 - Repeat the exact input and key to recover status, even after the due time.
   Equal UTC instants count as the same time. Changing the time, draft
   revision or authored fields, or switching between scheduled and immediate,

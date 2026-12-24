@@ -644,7 +644,7 @@ and verification codes arrive by Web Push.
   - [x] keyboard shortcuts and choosing several mails;
   - [x] a push when a sent mail could not be delivered;
   - [x] writing, the drafts, and taking a send back;
-  - [ ] sending at a set time, following up on a sent mail and sending again one
+  - [x] sending at a set time, following up on a sent mail and sending again one
         that did not arrive;
   - [ ] the settings screen with the control of D below.
 - [x] C, send: compose in plain text, reply, forward, drafts, address

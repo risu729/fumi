@@ -610,7 +610,18 @@ export type SentListResult =
 /** One mail sent through fumi, as its page shows it: the message as composed. */
 export interface SentPage {
   id: string;
+  /** Of one that waits, when it goes; of one that was held, when it was to go. */
   sentAt: string;
+  /**
+   * Null once it was handed to the provider. `scheduled` waits for its time; `held` missed
+   * it, for `why`; `refused`: the provider did not take it.
+   */
+  notSent: { state: "scheduled" | "held" | "refused"; why: string | null } | null;
+  /** `sent_<operation id>` of the last send since of its draft, or of one that was made of it
+   * to send it again. */
+  newer: string | null;
+  /** Whether it can be answered with a follow-up. */
+  followUp: boolean;
   from: string;
   to: string[];
   cc: string[];
@@ -628,7 +639,7 @@ export interface SentPage {
 }
 
 /**
- * `not_found`: no send of this principal handed to the provider has this ID;
+ * `not_found`: no send of this principal has this ID, or it was taken back;
  * `content_unavailable`: its stored message is missing or altered.
  */
 /** One SMS on its page (docs/web-client.md, "SMS"). Its text is the sender's. */
@@ -784,6 +795,8 @@ export type WriteOpening =
       senders: string[];
       /** Who wrote the mail that it answers or forwards, and the files of that mail. */
       about: { who: string | null; files: { name: string; size: number }[] } | null;
+      /** Its recipients whom the last mail to them did not reach. */
+      failed: string[];
     }
   /** `not_allowed`: the sign-in lacks `mail:read`, `mail:draft` or `mail:send`.
    * `not_found`: no such draft or mail, or one that cannot be answered. */
@@ -796,11 +809,13 @@ export type WriteRefusal =
   | { status: "conflict" | "not_allowed" | "unavailable" };
 export type SaveDraftResult = { status: "saved"; draft: DraftRevision } | WriteRefusal;
 /**
- * `waiting`: it goes in `seconds`, unless it is taken back by then. The others answer a
- * repeated ask, with the outcome of the first one.
+ * `waiting`: it goes in `seconds`, unless it is taken back by then. `scheduled`: it goes at
+ * the time that was asked for. The others answer a repeated ask, with the outcome of the
+ * first one.
  */
 export type SendDraftResult =
   | { status: "waiting"; operation: string; seconds: number }
+  | { status: "scheduled"; operation: string }
   | { status: Exclude<SendOutcome, "waiting"> }
   | WriteRefusal;
 /** Where a send by hand stands: `failed` was refused or held and nothing was sent;
@@ -821,6 +836,31 @@ export type DraftListResult =
   | { status: "ready"; rows: DraftRow[]; more: boolean; now: number; timeZone: string }
   | { status: "not_allowed" | "unavailable" };
 
+/** `gone`: it is on its way or was sent. */
+/** `newer`: that draft was sent already, as `id`. `gone`: it is not any more what it was. */
+export type ReviseResult =
+  | { status: "draft"; id: string }
+  | { status: "newer"; id: string }
+  | { status: "gone" }
+  | WriteRefusal;
+
+export interface WaitingRow {
+  /** `sent_<operation id>`, the page it has. */
+  id: string;
+  /** When it goes, or was to go (ISO 8601). */
+  at: string;
+  /** Why it did not go; null while it waits. */
+  held: string | null;
+  to: { address: string; others: number } | null;
+  /** Null when its message is not stored. */
+  subject: string | null;
+  preview: string;
+}
+/** `more`: there are others than the ones listed. */
+export type WaitingListResult =
+  | { status: "ready"; rows: WaitingRow[]; more: boolean; now: number; timeZone: string }
+  | { status: "not_allowed" | "unavailable" };
+
 /** Writing and sending mail for the signed-in principal (src/web-write.ts). */
 export interface WebWrite {
   open(source: WriteSource): Promise<WriteOpening>;
@@ -832,14 +872,20 @@ export interface WebWrite {
   discard(id: string): Promise<boolean>;
   /** Stores a file to send. */
   attach(file: File): Promise<{ status: "stored"; file: WrittenFile } | WriteRefusal>;
-  /** Sends exactly this revision once its seconds have passed. `key` names the attempt:
-   * the same one, asked again, sends nothing twice. */
-  send(key: string, draft: DraftRevision): Promise<SendDraftResult>;
+  /** Sends exactly this revision once its seconds have passed, or at the time `at` (ISO
+   * 8601). `key` names the attempt: the same one, asked again, sends nothing twice. */
+  send(key: string, draft: DraftRevision, at?: string | null): Promise<SendDraftResult>;
   /** Takes a send back: `taken`, or `gone` when it was already on its way. */
   takeBack(operation: string): Promise<"taken" | "gone" | "unavailable">;
   outcome(operation: string): Promise<SendOutcome | "unavailable">;
+  /** Makes a draft again of a mail that waits, which then does not go, or of one that did not
+   * arrive: then for the recipients it did not reach. `id`: its `sent_<id>`; `waits`: its page
+   * showed it as one that waits or was held. */
+  revise(id: string, waits: boolean): Promise<ReviseResult>;
   /** Drafts not sent, the last changed first. */
   drafts(): Promise<DraftListResult>;
+  /** Mail that was held and not sent since, then mail that waits for its time, the next first. */
+  waiting(): Promise<WaitingListResult>;
 }
 export type MailListKind = "all" | "mail" | "sms";
 

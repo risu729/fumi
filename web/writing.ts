@@ -28,10 +28,11 @@ export const attachFile = createServerFn({ method: "POST" })
   })
   .handler(({ data }) => requestContext().write.attach(data));
 
-/** Sends a draft in a few seconds. The same `key` asked again sends nothing twice. */
+/** Sends a draft in a few seconds, or at the time `at`. The same `key` asked again sends
+ * nothing twice. */
 export const sendWritten = createServerFn({ method: "POST" })
-  .validator((input: { key: string; draft: DraftRevision }) => input)
-  .handler(({ data }) => requestContext().write.send(data.key, data.draft));
+  .validator((input: { key: string; draft: DraftRevision; at: string | null }) => input)
+  .handler(({ data }) => requestContext().write.send(data.key, data.draft, data.at));
 
 export const takeSendBack = createServerFn({ method: "POST" })
   .validator((input: { operation: string }) => input)
@@ -40,6 +41,15 @@ export const takeSendBack = createServerFn({ method: "POST" })
 export const getSendOutcome = createServerFn({ method: "GET" })
   .validator((input: { operation: string }) => input)
   .handler(({ data }) => requestContext().write.outcome(data.operation));
+
+/** Makes a draft again of a mail that waits or did not arrive. */
+export const reviseSend = createServerFn({ method: "POST" })
+  .validator((input: { id: string; waits: boolean }) => input)
+  .handler(({ data }) => requestContext().write.revise(data.id, data.waits));
+
+export const getWaiting = createServerFn({ method: "GET" }).handler(() =>
+  requestContext().write.waiting(),
+);
 
 export const getDrafts = createServerFn({ method: "GET" }).handler(() =>
   requestContext().write.drafts(),

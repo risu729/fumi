@@ -13,6 +13,8 @@ import { LoadFailed } from "../load-failed.tsx";
 import { getMailList, getSentList, type ListAnswer } from "../mail.ts";
 import { Notice } from "../notice.tsx";
 import { markReadingOrder } from "../reading-order.ts";
+import { useOutboxChanges } from "../outbox-news.ts";
+import { type ScheduledData, ScheduledList } from "../scheduled-list.tsx";
 import { type SentData, SentList } from "../sent-list.tsx";
 import { Shell } from "../shell.tsx";
 import { ShortcutList } from "../shortcut-list.tsx";
@@ -21,6 +23,7 @@ import { useStateNews } from "../state-news.ts";
 import { ToDo } from "../todo.tsx";
 import { WaitingRows } from "../waiting.tsx";
 import { listPane, openPane, useWide } from "../wide.ts";
+import { getDrafts, getWaiting } from "../writing.ts";
 
 /**
  * The lists and what they open (ADR 0030). A phone shows one or the other; a wide window
@@ -38,6 +41,7 @@ type List =
   | { place: "/"; loaded: ListAnswer | null }
   | { place: "/mail"; loaded: AllMailData | null; search: ListSearch }
   | { place: "/sent"; loaded: SentData | null; search: ListSearch }
+  | { place: "/scheduled"; loaded: ScheduledData | null }
   | { place: "/drafts"; loaded: DraftsData | null };
 
 /** The list this address is, null at the address of a mail or when it could not be read. */
@@ -65,6 +69,11 @@ function useListHere(): { address: boolean; list: List | null } {
           ? { place: "/sent", loaded: match.loaderData ?? null, search: match.search }
           : null,
       };
+    if (match.routeId === "/_panes/scheduled")
+      return {
+        address: true,
+        list: loaded ? { place: "/scheduled", loaded: match.loaderData ?? null } : null,
+      };
     if (match.routeId === "/_panes/drafts")
       return {
         address: true,
@@ -83,6 +92,26 @@ const keyOf = (list: List) =>
  * Worker's copy of this module never holds one.
  */
 let remembered: List | null = null;
+
+/** The place that has this list: what waits and what is not sent yet are parts of Sent. A
+ * place at its own address says itself that it is open. */
+const placeOf = (address: boolean, place: List["place"] | undefined) =>
+  place === "/scheduled" || place === "/drafts" ? "/sent" : address ? undefined : place;
+
+/** A list of Sent once more; null for any other, and when it cannot be read now. */
+async function readOutbox(list: List): Promise<List | null> {
+  if (list.place === "/drafts") {
+    const loaded = await getDrafts();
+    return loaded.status === "ready" ? { ...list, loaded } : null;
+  }
+  if (list.place === "/scheduled") {
+    const loaded = await getWaiting();
+    return loaded.status === "ready" ? { ...list, loaded } : null;
+  }
+  if (list.place !== "/sent") return null;
+  const loaded = await getSentList({ data: { page: sentPosition(list.search) } });
+  return loaded.status === "ready" ? { ...list, loaded } : null;
+}
 
 function Panes() {
   const wide = useWide();
@@ -137,6 +166,25 @@ function Panes() {
     };
   }, [missing, own]);
 
+  // What was just sent or kept is in the list beside it, whose route is not open.
+  const outbox = useOutboxChanges();
+  const seen = useRef(outbox);
+  useEffect(() => {
+    if (seen.current === outbox) return undefined;
+    seen.current = outbox;
+    if (address || !last) return undefined;
+    let gone = false;
+    const read = async () => {
+      // One that cannot be read now stays as it is.
+      const found = await readOutbox(last).catch(() => null);
+      if (!gone && found) setLast((current) => (current === last ? found : current));
+    };
+    void read();
+    return () => {
+      gone = true;
+    };
+  }, [outbox, address, last]);
+
   // On a phone the list is not there to hear of what is done on the mail opened from it.
   useStateNews(markReadingOrder);
   const navigate = useNavigate();
@@ -150,14 +198,7 @@ function Panes() {
 
   return (
     <Shell
-      // Drafts are a part of Sent.
-      place={
-        list?.place === "/drafts" || (!address && last?.place === "/drafts")
-          ? "/sent"
-          : address
-            ? undefined
-            : (last?.place ?? own)
-      }
+      place={placeOf(address, address ? list?.place : (last?.place ?? own))}
       reading={!address}
     >
       <div className="lg:flex">
@@ -165,6 +206,8 @@ function Panes() {
           <ListPane key={shown.place} name={keyOf(shown)} beside={!address}>
             {shown.place === "/" ? (
               <ToDo loaded={shown.loaded} />
+            ) : shown.place === "/scheduled" ? (
+              <ScheduledList loaded={shown.loaded} />
             ) : shown.place === "/drafts" ? (
               <DraftsList loaded={shown.loaded} />
             ) : shown.place === "/mail" ? (

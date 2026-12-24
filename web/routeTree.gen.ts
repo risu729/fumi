@@ -15,6 +15,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as PanesIndexRouteImport } from './routes/_panes.index'
 import { Route as PanesDraftsRouteImport } from './routes/_panes.drafts'
 import { Route as PanesMailRouteImport } from './routes/_panes.mail'
+import { Route as PanesScheduledRouteImport } from './routes/_panes.scheduled'
 import { Route as PanesSentRouteImport } from './routes/_panes.sent'
 import { Route as PanesWriteRouteImport } from './routes/_panes.write'
 import { Route as PanesMIdRouteImport } from './routes/_panes.m.$id'
@@ -50,6 +51,11 @@ const PanesMailRoute = PanesMailRouteImport.update({
   path: '/mail',
   getParentRoute: () => PanesRoute,
 } as any)
+const PanesScheduledRoute = PanesScheduledRouteImport.update({
+  id: '/scheduled',
+  path: '/scheduled',
+  getParentRoute: () => PanesRoute,
+} as any)
 const PanesSentRoute = PanesSentRouteImport.update({
   id: '/sent',
   path: '/sent',
@@ -82,6 +88,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/drafts': typeof PanesDraftsRoute
   '/mail': typeof PanesMailRoute
+  '/scheduled': typeof PanesScheduledRoute
   '/sent': typeof PanesSentRoute
   '/write': typeof PanesWriteRoute
   '/m/$id': typeof PanesMIdRoute
@@ -93,6 +100,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/drafts': typeof PanesDraftsRoute
   '/mail': typeof PanesMailRoute
+  '/scheduled': typeof PanesScheduledRoute
   '/sent': typeof PanesSentRoute
   '/write': typeof PanesWriteRoute
   '/': typeof PanesIndexRoute
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/_panes/drafts': typeof PanesDraftsRoute
   '/_panes/mail': typeof PanesMailRoute
+  '/_panes/scheduled': typeof PanesScheduledRoute
   '/_panes/sent': typeof PanesSentRoute
   '/_panes/write': typeof PanesWriteRoute
   '/_panes/': typeof PanesIndexRoute
@@ -122,6 +131,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/drafts'
     | '/mail'
+    | '/scheduled'
     | '/sent'
     | '/write'
     | '/m/$id'
@@ -133,6 +143,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/drafts'
     | '/mail'
+    | '/scheduled'
     | '/sent'
     | '/write'
     | '/'
@@ -146,6 +157,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/_panes/drafts'
     | '/_panes/mail'
+    | '/_panes/scheduled'
     | '/_panes/sent'
     | '/_panes/write'
     | '/_panes/'
@@ -204,6 +216,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PanesMailRouteImport
       parentRoute: typeof PanesRoute
     }
+    '/_panes/scheduled': {
+      id: '/_panes/scheduled'
+      path: '/scheduled'
+      fullPath: '/scheduled'
+      preLoaderRoute: typeof PanesScheduledRouteImport
+      parentRoute: typeof PanesRoute
+    }
     '/_panes/sent': {
       id: '/_panes/sent'
       path: '/sent'
@@ -245,6 +264,7 @@ declare module '@tanstack/react-router' {
 interface PanesRouteChildren {
   PanesDraftsRoute: typeof PanesDraftsRoute
   PanesMailRoute: typeof PanesMailRoute
+  PanesScheduledRoute: typeof PanesScheduledRoute
   PanesSentRoute: typeof PanesSentRoute
   PanesWriteRoute: typeof PanesWriteRoute
   PanesIndexRoute: typeof PanesIndexRoute
@@ -256,6 +276,7 @@ interface PanesRouteChildren {
 const PanesRouteChildren: PanesRouteChildren = {
   PanesDraftsRoute: PanesDraftsRoute,
   PanesMailRoute: PanesMailRoute,
+  PanesScheduledRoute: PanesScheduledRoute,
   PanesSentRoute: PanesSentRoute,
   PanesWriteRoute: PanesWriteRoute,
   PanesIndexRoute: PanesIndexRoute,
