@@ -458,11 +458,17 @@ and
 
 ## Offline comparison of abstention and closure
 
-On 2026-12-21 at 14:39 UTC the owner approved a synthetic offline comparison
-for [issue 494](https://github.com/risu729/fumi/issues/494) and
-[issue 493](https://github.com/risu729/fumi/issues/493). Approval covers this
-investigation only. The deployed policy, providers, permissions and stored
-outcomes are unchanged.
+**Not adopted (owner, 2026-12-24 14:15 UTC).** Two proposals were tried and
+closed: a model choosing between notifying, leaving and closing directly
+([issue 493](https://github.com/risu729/fumi/issues/493)), and an explicit "not
+enough information" answer in place of the confidence threshold
+([issue 494](https://github.com/risu729/fumi/issues/494)). The classifier keeps
+its reason codes, `minimumConfidence` and sender notes. Of what was tried, only
+the [second model before closing](#second-model-before-closing) is in
+production. This section records what was measured.
+
+On 2026-12-21 at 14:39 UTC the owner approved a synthetic offline comparison of
+both. It changed no deployed policy, provider, permission or stored outcome.
 
 Run `mise run test -- test/routing-evaluation.test.ts`. The
 [tests](../test/routing-evaluation.test.ts) pass 17 scripted responses through
@@ -520,10 +526,10 @@ establish safety for arbitrary mail.
 
 ### Trial on stored live mail
 
-The owner chose on 2026-12-24 at 04:05 UTC to try this proposal without
-changing what production does. The trial replays stored live mail instead of
-running beside new mail, so it can be compared with what later happened to each
-mail. Adopting any of it needs another decision by the owner.
+The owner chose on 2026-12-24 at 04:05 UTC to try the proposals without changing
+what production does. The trial replayed stored live mail instead of running
+beside new mail, so that it could be compared with what later happened to each
+mail. The route stays for trying another model or instructions.
 
 `POST /api/admin/routing-compare` (`src/routing-compare.ts`), behind Access with
 the `mail:routing` scope, takes up to 10 live mails and 3 models with the
@@ -625,37 +631,13 @@ instructions, so the later mails are not a blind holdout. Copies and threads
 were not grouped, and unfamiliar senders were not reported separately.
 
 **The replay does not support adoption.** The measured saving is small, the
-extra alerts are a regression, and one wrong closure in 34 fails the gate below.
-A stronger model confirming closures is the part that helped. The owner chose to
-add [that step](#second-model-before-closing) to production, and nothing else of
-the trial.
+extra alerts are a regression, and one of 34 closures of later mail was wrong. A
+stronger model confirming closures is the part that helped, and the owner added
+[that step](#second-model-before-closing) to production.
 
-### Before any live trial
-
-An ordinary `leave` can enable [remote images](../src/remote-image-gate.ts) and
-[link downloads](../src/mail-link-downloads.ts) even when an older job's spam
-flag is null. Abstention needs an explicit check there, including on retries.
-Preserve the reason for the sweep and verify
-[To do](mail-state.md#searching-by-state) visibility for eligible new or kept
-mail without changing earlier decisions. The tests check current list
-eligibility. Displaying the new reason through the sweep and after rollback
-still needs verification. The old
-[scheduled shadow pass](routing-shadow.md#the-shadow-removed) is gone.
-
-The owner's decision of 2026-12-24 covers only the
-[replay above](#trial-on-stored-live-mail). Any adoption still needs all of the
-following and a separate decision. Use an owner-labeled chronological holdout,
-keep copies and threads together and report unfamiliar senders separately. Keep
-CEL, owner handling and critical notifications intact. Audit every proposed
-closure, including replies, security, payments, deadlines, bookings and
-misleading promotions. Require zero false closures, missed critical alerts,
-hidden actionable abstentions or duplicate effects in the evaluation. Report
-missed actions, unnecessary alerts, sweep work, abstention volume, actual
-latency and cost. Test failed and late second calls against a real remaining
-budget before any rollout.
-
-Keep historical reasons, sender-note codes, policy hashes and confidence
-settings readable under the old contract. A new decision can share a name
-with a legacy note code. Retain originals and make any future closure
-attributable and reversible. Rollback must restore the current contract for
-future decisions without replaying notifications or rewriting history.
+A new proposal of this kind would need what this trial lacked: labels from the
+owner on mail nobody tuned on, with copies and threads kept together. An
+abstention would also need its own check in
+[remote images](../src/remote-image-gate.ts) and
+[link downloads](../src/mail-link-downloads.ts), which an ordinary `leave` can
+enable.
