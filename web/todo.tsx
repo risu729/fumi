@@ -22,6 +22,7 @@ function sections(shown: Shown): Section[] {
       key: "kept",
       heading: "Kept",
       count: `${kept.length}${shown.moreKept ? "+" : ""}`,
+      state: "kept",
       rows: kept,
       end: shown.moreKept ? <More q="is:kept" words="See all kept mail" /> : null,
     },
@@ -29,6 +30,7 @@ function sections(shown: Shown): Section[] {
       key: "new",
       heading: "New",
       count: `${fresh.length}${shown.older === null ? "" : "+"}`,
+      state: "new",
       rows: fresh,
     },
   ];

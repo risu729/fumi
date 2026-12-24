@@ -116,9 +116,9 @@ export const ruleWords = (id: string) => id.replaceAll("-", " ");
 export const TONES: Record<MailOutcome["result"], string> = {
   notified: "text-text",
   owner: "text-text",
-  left: "text-muted",
-  ignored: "text-muted",
-  pending: "text-muted",
+  left: "text-faint",
+  ignored: "text-faint",
+  pending: "text-faint",
   unknown: "text-warn",
   failed: "text-warn",
 };
@@ -185,12 +185,12 @@ export function Outcome({ outcome }: { outcome: MailOutcome }) {
         className={done ? "mr-0.5 text-text" : "mr-0.5"}
       />
       {/* The decision marked it as spam (ADR 0021 decision 4). */}
-      {outcome.spam ? <span className="font-medium text-warn"> Spam</span> : null}
+      {outcome.spam ? <span className="font-semibold text-warn"> Spam</span> : null}
       {outcome.owner ? (
-        <span className="font-medium text-text">{`${outcome.spam ? " ·" : ""} ${outcome.owner}`}</span>
+        <span className="font-semibold text-text">{`${outcome.spam ? " ·" : ""} ${outcome.owner}`}</span>
       ) : null}
       {outcome.category === null ? null : (
-        <span className="font-medium text-text">{`${outcome.spam ? " ·" : ""} ${words(outcome.category)}`}</span>
+        <span className="font-semibold text-text">{`${outcome.spam ? " ·" : ""} ${words(outcome.category)}`}</span>
       )}
       {decided === null ? null : (
         <>

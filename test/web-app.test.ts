@@ -389,9 +389,9 @@ describe("web client", () => {
       ["outcome-0", "Handled by · synthetic-owner", "text-text", "user-check"],
       ["outcome-1", "Undecided · body not supported", "text-warn", "circle-pause"],
       // Left alone or ignored: nobody was told. A rule whose ID was not kept.
-      ["outcome-2", "Not notified · Rule", "text-muted", "bell-off"],
-      ["outcome-3", "Not notified · policy exclusion", "text-muted", "bell-off"],
-      ["outcome-4", "Pending · notification pending", "text-muted", "clock"],
+      ["outcome-2", "Not notified · Rule", "text-faint", "bell-off"],
+      ["outcome-3", "Not notified · policy exclusion", "text-faint", "bell-off"],
+      ["outcome-4", "Pending · notification pending", "text-faint", "clock"],
       ["outcome-5", "Failed", "text-warn", "triangle-alert"],
       ["outcome-6", "Spam", "text-warn", "shield-alert"],
       ["outcome-7", "Spam · synthetic spam", "text-warn", "shield-alert"],
@@ -550,6 +550,20 @@ describe("web client", () => {
       at("See done mail"),
     ];
     expect(order).toEqual(order.toSorted((a, b) => a - b));
+    // Each line of a row has a level of its own: the sender, the subject and the note or the
+    // preview never look alike (ADR 0030).
+    const levels = (html: string, id: string) => {
+      const row = new RegExp(`<li data-mail="mail_synthetic-${id}".*?</li>`, "s").exec(html)![0];
+      return [
+        /text-\[15px\] leading-5 ([^"]*)">/.exec(row)![1]!.trim(),
+        /truncate"><span class="([^"]*)">/.exec(row)![1],
+        row.includes("text-owed"),
+        ["Kept", "Done"].filter((mark) => row.includes(`title="${mark}"`)),
+      ];
+    };
+    // The heading of To do names the state, so its rows do not mark it.
+    expect(levels(text, "kept")).toEqual(["font-semibold", "text-muted", true, []]);
+    expect(levels(text, "new")).toEqual(["font-semibold", "text-text", false, []]);
     // Done mail is not here, its code neither.
     expect(text).not.toContain("mail_synthetic-done");
     expect(text).not.toContain("111111");
@@ -557,6 +571,8 @@ describe("web client", () => {
     const all = await send("/mail", { as: "reader" });
     expect(all.text).toContain("mail_synthetic-done");
     expect(all.text).not.toContain("No note is shown for done mail</span>");
+    expect(levels(all.text, "kept")).toEqual(["font-semibold", "text-muted", true, ["Kept"]]);
+    expect(levels(all.text, "done")).toEqual(["text-muted", "text-muted", false, ["Done"]]);
     // The list was at this address before: what an old link asks for is on All mail.
     for (const [from, to] of [
       ["/?q=is%3Adone", "/mail?q=is%3Adone"],

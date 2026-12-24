@@ -349,11 +349,16 @@ A row, as the server function returns it:
   time; then the subject running into the preview, the number of files with a
   paperclip, and the [outcome](#outcome)'s icon. A third line shows a kept
   mail's note, and a result of the [search](#search) shows up to two lines of
-  where the words were found in place of the preview. New mail is bold, done
-  mail muted. The rows of a day stand under its name ("Today", "Yesterday", "22
-  Dec"), with the time of day alone. The whole row is one link; for a screen
-  reader it starts with the sender, the state, the files, the full time and the
-  outcome in words.
+  where the words were found in place of the preview. Each part has a level of
+  its own ([ADR 0030](adr/0030-redesign-the-web-client.md)): the sender is bold
+  on new and kept mail; the subject is in full ink on new mail and muted on any
+  other; the preview, the time and "Not notified" are faint; a kept mail's note
+  is in the colour of what is owed and takes the preview's place. Done mail is
+  muted throughout. Under To do's headings "Kept" and "New" a row does not mark
+  that state again. The rows of a day stand under its name ("Today",
+  "Yesterday", "22 Dec"), with the time of day alone. The whole row is one link;
+  for a screen reader it starts with the sender, the state, the files, the full
+  time and the outcome in words.
 - **Top.** The search box, a `GET` form to `/mail`, 44 px tall, with the
   [filters](#filters)' chips under it.
 - **Failures.** When the Worker cannot read the list, the screen says "Mail
@@ -782,7 +787,11 @@ says the page is no longer available):
   `mail_<id>`, with the "Imported" icon, one row per copy group, opening the
   [mail page](#mail-page).
 
-Under `mail:send` a send's row also shows its delivery, from its recipients'
+A row has the two lines and levels of a mail's: the recipient and the time, then
+the subject running into the preview.
+
+Under `mail:send` a send's row also shows its delivery at its end, a failed or
+unknown one in the colour of a problem, from its recipients'
 states first, since a delivery event shows the provider took the mail: "Not
 delivered" when any is `bounced`, `rejected`, `suppressed` or `failed`,
 "Delivered" (an icon alone) when every one is `delivered` or `complained` (a
@@ -1743,10 +1752,12 @@ left a tap on a code's notification showing nothing on the owner's phone
 
 The text is English. Colours follow the system's light or dark setting
 (`prefers-color-scheme`); there is no switch. They are named in `web/app.css`:
-ink, muted ink, hairlines and one hover ground, and `warn` for problems
-alone ([ADR 0030](adr/0030-redesign-the-web-client.md)). Text is
-in IBM Plex Sans and codes in IBM Plex Mono, two Latin files the build takes
-from their packages and fumi serves; Japanese is in the device's own font.
+ink in three levels (`text`, `muted`, `faint`, each at least 4.5 to 1 on its
+grounds), hairlines and one hover ground, `owed` for what is still owed on a
+kept mail, and `warn` for problems alone
+([ADR 0030](adr/0030-redesign-the-web-client.md)). Text is in IBM Plex Sans and
+codes in IBM Plex Mono, two Latin files the build takes from their packages and
+fumi serves; Japanese is in the device's own font.
 
 ### Icons
 

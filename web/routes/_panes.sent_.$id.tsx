@@ -95,8 +95,8 @@ function SentMailPage() {
 function Addresses(props: { label: string; addresses: string[] }) {
   if (props.addresses.length === 0) return null;
   return (
-    <p className="text-sm wrap-anywhere">
-      <span className="text-muted">{props.label} </span>
+    <p className="text-[13px] wrap-anywhere text-muted">
+      <span className="text-faint">{props.label} </span>
       {props.addresses.join(", ")}
     </p>
   );
@@ -125,7 +125,7 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
       <div className="border-b border-line px-5 py-4">
         <h1 className="text-xl font-semibold wrap-anywhere">{mail.subject || "(no subject)"}</h1>
         <p className="mt-3 flex items-baseline justify-between gap-3">
-          <span className="min-w-0 text-[15px] font-semibold wrap-anywhere">{mail.from}</span>
+          <span className="min-w-0 text-base font-semibold wrap-anywhere">{mail.from}</span>
           {sent ? (
             <time dateTime={mail.sentAt} className="shrink-0 text-[13px] text-muted tabular-nums">
               {sent.full}

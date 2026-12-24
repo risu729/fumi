@@ -164,7 +164,7 @@ function Mail({
           >
             <SenderLogo logo={mail.logo} />
             <span className="ml-0.5">
-              <span className="text-[15px] font-semibold">{sender}</span>
+              <span className="text-base font-semibold">{sender}</span>
               <span className="sr-only">, about this mail</span>
             </span>
             <ChevronDown
@@ -177,7 +177,7 @@ function Mail({
           {received && mail.receivedAt ? (
             <time
               dateTime={mail.receivedAt}
-              className="shrink-0 text-[13px] text-muted tabular-nums"
+              className="shrink-0 text-[13px] text-faint tabular-nums"
             >
               {received.full}
             </time>
@@ -185,7 +185,7 @@ function Mail({
         </p>
         <Addresses mail={mail} />
         {mail.outcome ? (
-          <p className="mt-1.5 flex min-w-0 text-[14px]">
+          <p className="mt-1.5 flex min-w-0 text-sm text-muted">
             <Outcome outcome={mail.outcome} />
           </p>
         ) : null}
@@ -276,8 +276,8 @@ function Addresses({ mail }: { mail: Loaded["mail"] }) {
     <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
       {shown.map(([word, addresses]) => (
         <div key={word} className="contents">
-          <dt className="text-muted">{word}</dt>
-          <dd className="min-w-0 wrap-anywhere">
+          <dt className="text-faint">{word}</dt>
+          <dd className="min-w-0 wrap-anywhere text-muted">
             <AddressList addresses={addresses} />
           </dd>
         </div>

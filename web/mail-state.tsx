@@ -68,7 +68,7 @@ export function MailStatePanel(props: {
     }
   };
   const button =
-    "flex min-h-11 items-center gap-1.5 rounded-full border border-line px-3 text-[13px] font-medium hover:bg-hover disabled:opacity-50";
+    "flex min-h-11 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold disabled:opacity-50";
   const choices = (["done", "kept", "new"] as const).filter(
     (to) => to !== state.value && (to !== "new" || state.canReopen),
   );
@@ -87,7 +87,9 @@ export function MailStatePanel(props: {
           </time>
         ) : null}
       </p>
-      {state.note ? <p className="mt-1 wrap-anywhere whitespace-pre-wrap">{state.note}</p> : null}
+      {state.note ? (
+        <p className="mt-1 wrap-anywhere whitespace-pre-wrap text-owed">{state.note}</p>
+      ) : null}
       {state.canChange ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {choices.map((to) => {
@@ -98,7 +100,8 @@ export function MailStatePanel(props: {
                 type="button"
                 disabled={busy}
                 onClick={() => void change(to)}
-                className={button}
+                // The one that settles the mail stands out.
+                className={`${button} ${to === "done" ? "bg-text text-on hover:opacity-90" : "border border-line hover:bg-hover"}`}
               >
                 <ChoiceIcon aria-hidden="true" size={15} strokeWidth={1.8} />
                 {to === "new" ? "Back to To do" : to === "kept" ? "Keep" : "Done"}

@@ -77,7 +77,7 @@ function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
   const text = (
     <>
       <span className="flex items-baseline justify-between gap-3">
-        <span className="truncate text-[15px] font-semibold">
+        <span className="truncate text-[15px] leading-5 font-semibold">
           {mail.to ? (
             `To ${mail.to.address}${mail.to.others > 0 ? ` and ${mail.to.others} more` : ""}`
           ) : (
@@ -88,22 +88,28 @@ function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
           <time
             dateTime={mail.sentAt}
             title={sent.full}
-            className="shrink-0 text-[13px] text-muted tabular-nums"
+            className="shrink-0 text-xs text-faint tabular-nums"
           >
             {sent.short}
           </time>
         ) : null}
       </span>
-      <span className="block truncate">{mail.subject || "(no subject)"}</span>
-      {mail.preview ? (
-        <span className="block truncate text-sm text-muted">{mail.preview}</span>
-      ) : null}
+      <span className="flex items-center gap-2 text-sm leading-5">
+        <span className="min-w-0 flex-1 truncate text-faint">
+          <span className="text-text">{mail.subject || "(no subject)"}</span>
+          {mail.preview ? `\u2002${mail.preview}` : null}
+        </span>
+        {mail.imported ? (
+          <Glyph icon={Archive} word="Imported" className="shrink-0 text-faint" />
+        ) : null}
+        {mail.delivery ? <Delivery delivery={mail.delivery} /> : null}
+      </span>
     </>
   );
   return (
     <li
       data-sent={mail.id}
-      className="relative border-b border-line px-4 py-2.5 hover:bg-hover has-[a[aria-current]]:bg-hover"
+      className="relative border-b border-line px-4 py-[7px] hover:bg-hover has-[a[aria-current]]:bg-hover"
     >
       {mail.imported ? (
         <Link to="/m/$id" params={{ id: mail.id }} className={link}>
@@ -114,12 +120,6 @@ function Row(props: { mail: SentListRow; now: number; timeZone: string }) {
           {text}
         </Link>
       )}
-      {mail.imported || mail.delivery ? (
-        <p className="mt-1 flex gap-3 text-[13px] text-muted">
-          {mail.imported ? <Glyph icon={Archive} word="Imported" alone /> : null}
-          {mail.delivery ? <Delivery delivery={mail.delivery} /> : null}
-        </p>
-      ) : null}
     </li>
   );
 }
