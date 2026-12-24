@@ -16,8 +16,8 @@ decision.
    pages, with the JWT's expiry.
 2. **Something the list shows is written.** The writer then calls
    `notifyMailLive`, or `notifyMailLiveLater` where an API answer should not
-   wait for it. The writers are the ones of a mail's receipt with
-   [exclusive owners](adr/0012-offer-exclusive-owners-at-ingress.md), the
+   wait for it. The writers are the
+   [head start](processing-workflows.md#head-start) of a new mail, the
    [processing Workflow's](processing-workflows.md) steps, the state functions
    of the web client and of MCP, the routing administration, and SMS ingest.
 3. **The object sends `changed`** to every connection: always that one word,

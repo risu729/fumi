@@ -205,6 +205,30 @@ function sourceDigest(object: R2Object, rawKey: string): string {
   return digest;
 }
 
+/**
+ * What this attempt may do: nothing (`null`) unless it is the job's running attempt; and
+ * whether it has already extracted the catalogued original completely, by the head start
+ * at receipt (ADR 0029) or by a try whose answer was lost. That extraction stands as it
+ * is: written again, its `updated_at` would change and routing would take the mail for one
+ * to route again.
+ */
+async function attemptState(
+  db: D1DatabaseSession,
+  rawKey: string,
+  instanceId: string,
+): Promise<{ extracted: number | null } | null> {
+  return db
+    .prepare(`SELECT (SELECT e.attachment_count FROM mail_extractions e
+        JOIN archive_sources s ON s.raw_key = e.raw_key
+        WHERE e.raw_key = j.raw_key AND e.extractor_version = 'mime-v1'
+          AND e.status = 'complete' AND e.instance_id = j.instance_id
+          AND e.raw_sha256 = s.raw_sha256 AND s.raw_state = 'present') AS extracted
+      FROM processing_jobs j WHERE j.raw_key = ? AND j.pipeline_version = 'mime-v1'
+        AND j.instance_id = ? AND j.state = 'running'`)
+    .bind(rawKey, instanceId)
+    .first<{ extracted: number | null }>();
+}
+
 async function active(db: D1DatabaseSession, rawKey: string, instanceId: string): Promise<boolean> {
   return (
     (await db
@@ -454,8 +478,9 @@ async function extract(
   instanceId: string,
   snapshot: SourceSnapshot,
 ): Promise<ExtractionResult> {
-  if (!(await active(db, rawKey, instanceId)))
-    return { status: "blocked", attachmentCount: 0, code: "attempt_inactive" };
+  const attempt = await attemptState(db, rawKey, instanceId);
+  if (!attempt) return { status: "blocked", attachmentCount: 0, code: "attempt_inactive" };
+  if (attempt.extracted !== null) return { status: "complete", attachmentCount: attempt.extracted };
   const source = await bucket.get(rawKey);
   if (!source) throw new ExtractionBlocked("source_missing");
   let digest: string;
@@ -602,11 +627,11 @@ async function extract(
       AND lease_until <= ?
       AND extraction_updated_at = (SELECT updated_at FROM mail_extractions
         WHERE raw_key = ? AND extractor_version = 'mime-v1' AND status = 'complete'
-          AND raw_sha256 = ?)
+          AND raw_sha256 = ? AND instance_id != ?)
       AND EXISTS (SELECT 1 FROM processing_jobs WHERE raw_key = ?
         AND pipeline_version = 'mime-v1' AND instance_id = ? AND state = 'running'
         AND keep_routing = 1)`)
-    .bind(now, rawKey, digest, now, rawKey, digest, rawKey, instanceId);
+    .bind(now, rawKey, digest, now, rawKey, digest, instanceId, rawKey, instanceId);
   const write = db
     .prepare(`INSERT INTO mail_extractions (
       raw_key, extractor_version, raw_sha256, raw_size, instance_id, status,
@@ -622,7 +647,11 @@ async function extract(
       attachment_count = excluded.attachment_count, body_json_key = excluded.body_json_key,
       body_text_key = excluded.body_text_key, body_html_key = excluded.body_html_key,
       manifest_key = excluded.manifest_key, updated_at = excluded.updated_at
-    WHERE mail_extractions.raw_sha256 IS NULL OR mail_extractions.raw_sha256 = excluded.raw_sha256`)
+    WHERE mail_extractions.raw_sha256 IS NULL OR (
+      mail_extractions.raw_sha256 = excluded.raw_sha256
+      -- Another run of this attempt finished first: its extraction stands (attemptState).
+      AND NOT (mail_extractions.status = 'complete'
+        AND mail_extractions.instance_id = excluded.instance_id))`)
     .bind(
       rawKey,
       digest,
@@ -643,6 +672,13 @@ async function extract(
   if (!result?.meta.changes) {
     if (!(await active(db, rawKey, instanceId)))
       return { status: "blocked", attachmentCount: 0, code: "attempt_inactive" };
+    const first = await db
+      .prepare(`SELECT attachment_count FROM mail_extractions WHERE raw_key = ?
+        AND extractor_version = 'mime-v1' AND status = 'complete' AND instance_id = ?
+        AND raw_sha256 = ?`)
+      .bind(rawKey, instanceId, digest)
+      .first<number>("attachment_count");
+    if (first !== null) return { status: "complete", attachmentCount: first };
     throw new ExtractionBlocked("source_changed");
   }
   return { status: "complete", attachmentCount: attachments.length };
@@ -654,6 +690,8 @@ export async function extractArchiveMail(
   database: D1Database,
   rawKey: string,
   expectedInstanceId: string,
+  /** `recordBlocked: false` returns a blocked extraction without recording it. */
+  options: { recordBlocked?: boolean } = {},
 ): Promise<ExtractionResult> {
   const candidate = archiveCandidate(rawKey);
   if (!candidate || rawKey !== `${candidate.prefix}/raw.eml`)
@@ -665,6 +703,8 @@ export async function extractArchiveMail(
     return await extract(bucket, db, rawKey, expectedInstanceId, snapshot);
   } catch (error) {
     if (db && error instanceof ExtractionBlocked) {
+      if (options.recordBlocked === false)
+        return { status: "blocked", attachmentCount: 0, code: error.code };
       try {
         return await persistBlocked(db, rawKey, expectedInstanceId, error.code, snapshot);
       } catch {

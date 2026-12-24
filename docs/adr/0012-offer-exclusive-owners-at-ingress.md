@@ -15,6 +15,10 @@ Amended on 2026-12-11 by
 exhausts its retries, rejects, stays unknown or is not settled 15 minutes after
 receipt is notified as an owner failure instead of holding the mail (owner,
 04:38 UTC).
+Amended on 2026-12-24 by [ADR 0029](0029-start-live-mail-near-the-catalog.md):
+the offer is made by a Durable Object near the catalog, to which the email
+handler hands the stored mail, and no longer in the email event's background
+work.
 
 Date: 2026-12-11
 

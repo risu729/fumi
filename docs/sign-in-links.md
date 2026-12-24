@@ -223,7 +223,8 @@ UTC chose to show it for links without a stated lifetime too).
 
 Migration 0038 adds `mail_sign_in_links`, one row per live mail with a link the
 mail page can show. The Workflow step `sign-in-link-v1`
-(`src/mail-sign-in-link.ts`) builds it at the same time as `extract-preview-v1`:
+(`src/mail-sign-in-link.ts`) builds it at the same time as `extract-preview-v1`,
+unless the [head start](processing-workflows.md#head-start) already has:
 
 1. Only mail whose subject passes rule 1 is read, and only until its longest
    possible display has passed. Both body parts are read whole, up to 512 Ki

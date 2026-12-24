@@ -72,7 +72,8 @@ the code or evidence shows a better option.
 - [0026: Tell open lists about changes over a WebSocket](adr/0026-notify-open-lists-over-a-websocket.md)
 - [0027: Call Claude without a stored key](adr/0027-call-claude-without-a-stored-key.md)
 - [0028: Hand out attachment bytes through a single-use GET target](adr/0028-attachment-download-target.md)
-- [0029: Redesign the web client around what is still to do](adr/0030-redesign-the-web-client.md)
+- [0029: Start live mail near the catalog, before its Workflow](adr/0029-start-live-mail-near-the-catalog.md)
+- [0030: Redesign the web client around what is still to do](adr/0030-redesign-the-web-client.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR

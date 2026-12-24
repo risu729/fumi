@@ -26,6 +26,12 @@ assert.deepEqual(config.exports.MailProcessing, {
   defaultRetention: { successRetention: "3 days", errorRetention: "3 days" },
 });
 assert.deepEqual(config.exports.MailLive, { type: "durable-object", storage: "sqlite" });
+assert.deepEqual(config.exports.ReceiptRunner, { type: "durable-object", storage: "sqlite" });
+assert.deepEqual(config.env.RECEIPT_RUNNER, {
+  type: "durable-object",
+  worker: "fumi",
+  exportName: "ReceiptRunner",
+});
 assert.deepEqual(config.env.MAIL_LIVE, {
   type: "durable-object",
   worker: "fumi",

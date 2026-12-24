@@ -28,9 +28,9 @@ import { repairManagedMailCorpus } from "./managed-mail-corpus.ts";
 import { ensureTakeoutWorkflow } from "./gmail-takeout-import.ts";
 import { ensurePstWorkflow } from "./pst-import.ts";
 import { repairMailIdentity } from "./mail-identity.ts";
-import { INGRESS_OWNER_LIMITS, offerPreparedOwner, prepareOwnerOffer } from "./owner-ingress.ts";
+import { INGRESS_OWNER_LIMITS } from "./owner-ingress.ts";
+import { handOffReceipt, type StoredMail } from "./receipt-runner.ts";
 import { classifyForwardError, type ForwardErrorReason } from "./forward-failure.ts";
-import { notifyMailLive } from "./mail-live.ts";
 import {
   isGmailRelay,
   recordRelay,
@@ -40,6 +40,7 @@ import {
 
 export { MailLive } from "./mail-live.ts";
 export { MailProcessing } from "./mail-processing.ts";
+export { ReceiptRunner } from "./receipt-runner.ts";
 export { TakeoutImport } from "./gmail-takeout-workflow.ts";
 export { PstImport } from "./pst-import-workflow.ts";
 import type { ArchiveReceipt } from "./receipt-schema.ts";
@@ -126,7 +127,7 @@ async function captureOutcome(
   }
 }
 
-/** The archive outcome, with the captured bytes for the owner offer at ingress. */
+/** The archive outcome, with the captured bytes for the head start (ADR 0029). */
 async function archiveRaw(
   message: ForwardableEmailMessage,
   bucket: R2Bucket,
@@ -140,67 +141,30 @@ async function archiveRaw(
 }
 
 /**
- * Background work for a stored message: an exclusive owner offer straight from the
- * original bytes (ADR 0012), alongside the MIME Workflow. A message that an owner rule
- * matches is catalogued before its Workflow is requested, so the two catalog commits do
- * not race; that preparation is bounded, and the Workflow is requested once it ends or
- * times out. No failure here changes the email event's result.
+ * Background work for a stored message. A mail with `mail` goes to an object near the
+ * catalog, which starts it at once and requests its Workflow (ADR 0029). Any other mail, and
+ * one that no object is known to have taken, is left to the Workflow alone: an object that
+ * did take it goes on beside the Workflow. No failure here changes the email event's result.
  */
 async function afterStore(
   env: Env,
   rawKey: string,
   ingestId: string,
-  receivedAt: string,
-  owner: { bytes: Uint8Array; rawSha256: string } | null,
+  mail: StoredMail | null,
 ): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // A preparation that outlives its bound commits nothing more: the Workflow's own catalog
-  // commit must not race with it.
-  const deadline = Date.now() + INGRESS_OWNER_LIMITS.prepareMs;
-  const prepared = owner
-    ? await Promise.race([
-        prepareOwnerOffer(env, rawKey, owner.bytes, deadline).catch(() => null),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), INGRESS_OWNER_LIMITS.prepareMs);
-        }),
-      ])
-    : null;
-  if (timer !== undefined) clearTimeout(timer);
-  const processing = requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey).catch(() => {
-    console.error(JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }));
-  });
-  if (owner && prepared?.status === "ready") {
-    // The mail is catalogued, so an open list can show its row.
-    const noticed = notifyMailLive(env);
-    const received = Date.parse(receivedAt);
+  if (mail) {
     try {
-      const offered = await offerPreparedOwner(env, prepared, {
-        rawKey,
-        rawSha256: owner.rawSha256,
-        receivedAt,
-      });
-      // Latency evidence: fixed states and milliseconds since receipt, no mail content.
-      const { firstSentAt, ...outcome } =
-        offered.status === "offered" ? offered : { ...offered, firstSentAt: 0 };
-      console.log(
-        JSON.stringify({
-          event: "owner_ingress",
-          ingestId,
-          ...outcome,
-          ...(firstSentAt ? { firstOfferMs: firstSentAt - received } : {}),
-          elapsedMs: Date.now() - received,
-        }),
-      );
+      await handOffReceipt(env, mail);
+      return;
     } catch {
-      console.error(JSON.stringify({ event: "owner_ingress", status: "deferred", ingestId }));
+      console.error(JSON.stringify({ event: "receipt_runner", status: "not_accepted", ingestId }));
     }
-    await noticed;
-    // The owner's answer is the outcome the list shows.
-    await notifyMailLive(env);
-  } else if (owner && prepared === null) {
-    console.error(JSON.stringify({ event: "owner_ingress", status: "deferred", ingestId }));
   }
-  await processing;
+  try {
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, rawKey);
+  } catch {
+    console.error(JSON.stringify({ event: "processing_dispatch", status: "deferred", ingestId }));
+  }
 }
 
 async function storeRaw(
@@ -653,21 +617,19 @@ export default {
       );
     }
     if (archive.status === "stored" || receiptStatus === "stored") {
-      // Delivery has already been attempted. A D1/Workflow outage or an owner offer
-      // never changes its result; R2 sweeps recover work lost beyond the background
-      // lifetime. Only a message whose original and receipt are both stored can be
-      // catalogued as live mail for an owner offer, and a large one is not kept in memory
-      // for it.
-      const owner =
+      // Delivery has already been attempted. A D1/Workflow outage or the head start never
+      // changes its result; R2 sweeps recover work lost beyond the background lifetime.
+      // Only a message whose original and receipt are both stored can be catalogued as
+      // live mail, and a large one is not kept in memory for a head start.
+      const rawKey = `${prefix}/raw.eml`;
+      const mail =
         archive.status === "stored" &&
         receiptStatus === "stored" &&
         captured &&
         captured.byteLength <= INGRESS_OWNER_LIMITS.rawBytes
-          ? { bytes: captured, rawSha256: archive.sha256 }
+          ? { rawKey, ingestId, receivedAt, rawSha256: archive.sha256, bytes: captured }
           : null;
-      ctx.waitUntil(
-        afterStore(env, `${prefix}/raw.eml`, ingestId, receivedAt, owner).catch(() => undefined),
-      );
+      ctx.waitUntil(afterStore(env, rawKey, ingestId, mail));
     }
     // The email event still waits for the forward: its result decides a retry below.
     if (unawaited) forwarding = await unawaited;
