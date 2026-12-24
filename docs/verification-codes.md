@@ -41,16 +41,16 @@ text.
    joining a meeting (`meeting ID`, `join the meeting`, `ミーティングID`,
    `会議に参加`), whose passcode is not a sign-in code.
 3. Candidates are digit groups (`123 456`, `1234-5678`), 4 to 10 digits, either
-   with an optional short letter prefix (`L-236213`), letter groups such as
-   `ABC-D1E`, and 5 to 10 letters and digits with at least one of each
-   (`VXN4Y67L`, `t7YbVQ`). Times (`12:30`), amounts (`¥3000`, `1,234`), counts
-   (`3200件`), longer digit runs (`03 1234 5678`), toll-free numbers
-   (`0120123456`) and user names such as `abc123` are never candidates. A number
-   labelled as something else is skipped: card approval, member, account,
-   booking, order, ticket, case and inquiry numbers, `#123`, card endings
-   (`末尾`, `ending`), postal codes (`〒`, `postal code`) and numbers after
-   `tel` or `電話`. A year or a date counts only right after a code label
-   (`認証コード：1987`).
+   with an optional short letter prefix (`L-236213`), two groups of three
+   capital letters or digits (`ABC-D1E`, `7AB-C2D`), and 5 to 10 letters and
+   digits with at least one of each (`VXN4Y67L`, `t7YbVQ`). Times (`12:30`),
+   amounts (`¥3000`, `1,234`), counts (`3200件`), longer digit runs
+   (`03 1234 5678`), toll-free numbers (`0120123456`) and user names such as
+   `abc123` are never candidates. A number labelled as something else is
+   skipped: card approval, member, account, booking, order, ticket, case and
+   inquiry numbers, `#123`, card endings (`末尾`, `ending`), postal codes (`〒`,
+   `postal code`) and numbers after `tel` or `電話`. A year or a date counts
+   only right after a code label (`認証コード：1987`).
 4. Ranks, strongest first: in the subject (or an SMS's first line), right after
    the code word or linked to it by a verb (`482913 is your code`,
    `認証コードは482913です`); right after a label in the body
@@ -59,7 +59,9 @@ text.
    A bare `code` and the booking-like words of step 1 rank one lower. Subject
    and body compete on rank, and different values at the best rank give `null`.
    When the best candidates all come from booking-like words, another value from
-   a code word ranked at most one lower also gives `null`.
+   a code word ranked at most one lower also gives `null`. A group with a digit
+   in its first half (`7AB-C2D`) alone on its line looks like a product name
+   (`PS5-PRO`), so it counts only when there is no other candidate.
 5. `value` drops digit-group separators and a letter prefix: `L-236213` copies
    `236213` (one bank's mail says to type the digits only; for other senders'
    prefixes, such as `M-` or four lower-case letters, this is unverified).
@@ -81,7 +83,8 @@ code conflicts or is ambiguous, the client shows no code. The usual expiry
 and copy rules apply.
 
 `VERIFICATION_CODE_VERSION` changes with the patterns, including
-[expiry](#expiry) in version 2 and the Japanese password field in version 3.
+[expiry](#expiry) in version 2, the Japanese password field in version 3 and
+groups with a digit in the first half (`7AB-C2D`) in version 4.
 
 ## Expiry
 
@@ -135,7 +138,7 @@ West, NTT docomo and one more sender.
 {
   "raw_key": "ingest/2026-12-11/<uuid>/raw.eml",
   "manifest_key": "<the MIME extraction it was built from>",
-  "extractor_version": 3,
+  "extractor_version": 4,
   "preview": "Your verification code is 482913. It expires in 10 minutes.",
   "code_value": "482913",
   "code_display": "482913",
