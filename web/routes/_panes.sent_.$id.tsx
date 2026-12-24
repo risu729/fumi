@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { SentPage } from "../../src/web-context.ts";
-import { PaneFailed } from "../load-failed.tsx";
 import { CopyId, Reading } from "../mail-bar.tsx";
 import { Glyph } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
@@ -10,6 +9,7 @@ import { ReplyText } from "../reply-text.tsx";
 import { Delivery } from "../sent-parts.tsx";
 import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
+import { PENDING, SentFailed, SentWaiting } from "../waiting.tsx";
 
 export const Route = createFileRoute("/_panes/sent_/$id")({
   // The conversation is read beside the send; a failure to read it shows only the send.
@@ -31,12 +31,15 @@ export const Route = createFileRoute("/_panes/sent_/$id")({
         : [],
   }),
   component: SentMailPage,
-  errorComponent: PaneFailed,
+  pendingComponent: SentWaiting,
+  ...PENDING,
+  errorComponent: SentFailed,
 });
 
 function SentMailPage() {
   const loaded = Route.useLoaderData();
   const { id } = Route.useParams();
+  if (loaded.status === "unavailable") return <SentFailed />;
   if (loaded.status !== "ready")
     return (
       <Reading id={id} state={null} list="/sent">
@@ -45,9 +48,7 @@ function SentMailPage() {
             ? "This sign-in may not read mail."
             : loaded.status === "not_found"
               ? "There is no such sent mail."
-              : loaded.status === "content_unavailable"
-                ? "The content of this sent mail is not available."
-                : "The mail could not be loaded. Reload to try again."}
+              : "The content of this sent mail is not available."}
         </main>
       </Reading>
     );

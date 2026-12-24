@@ -1058,7 +1058,8 @@ describe("web client", () => {
     ]);
     logged.mockRestore();
     expect(failed.response.status).toBe(200);
-    expect(failed.text).toContain("The mail could not be loaded. Reload to try again.");
+    expect(failed.text).toContain("This mail could not be loaded.");
+    expect(failed.text).toContain("Try again");
     expect(failed.text).not.toContain("Synthetic D1 failure");
     await clearMail(env.MAIL_CATALOG);
   });

@@ -19,6 +19,7 @@ import { MailList, type Section } from "./mail-list.tsx";
 import type { ListAnswer } from "./mail.ts";
 import { useStateNews, withNews } from "./state-news.ts";
 import { clockTime } from "./time.ts";
+import { WaitingRows } from "./waiting.tsx";
 import { listPane, listScroll, useWide } from "./wide.ts";
 
 /**
@@ -485,12 +486,20 @@ export function LiveList(props: {
     event.preventDefault();
     void load(direction);
   };
-  // While a read runs, a turning icon in place of the words, which stay for a screen
-  // reader.
+  // While a read runs, gray rows or a turning icon in place of the words, which stay for a
+  // screen reader.
   const end = (direction: "older" | "newer") => {
     const words = `${direction === "older" ? "Older" : "Newer"} ${noun}`;
     if (failed === direction) return `${words} could not be loaded. Try again`;
     if (busy !== direction) return words;
+    // Older rows come where these stand; newer ones come above the screen.
+    if (direction === "older")
+      return (
+        <>
+          <WaitingRows rows={3} />
+          <span className="sr-only">{words}</span>
+        </>
+      );
     return (
       <span className="flex justify-center text-muted">
         <LoaderCircle aria-hidden="true" size={20} strokeWidth={1.8} className="animate-spin" />
@@ -539,7 +548,7 @@ export function LiveList(props: {
                   search={{ ...show, before: shown.older }}
                   activeOptions={{ exact: true }}
                   onClick={more("older")}
-                  className="block px-4 py-4 text-center font-semibold"
+                  className={`block text-center font-semibold ${busy === "older" ? "" : "px-4 py-4"}`}
                 >
                   {end("older")}
                 </Link>

@@ -18,6 +18,7 @@ import { MailFiles } from "./files.tsx";
 import { say } from "./notice.tsx";
 import { TONES, reasonOf, resultOf } from "./mail-parts.tsx";
 import { clockTime, dayOf, receivedTime } from "./time.ts";
+import { setOpenings } from "./opening.ts";
 import { setReadingOrder } from "./reading-order.ts";
 import { SenderLogo } from "./sender-logo.tsx";
 
@@ -420,10 +421,21 @@ export function MailList(props: {
     const change = swiped.get(mail.id);
     return change && shows(mail, change) ? change.to : mail.state;
   };
-  // A mail's page goes on to the rows around it (web/reading-order.ts).
+  // A mail's page goes on to the rows around it (web/reading-order.ts), and has a row's words
+  // until it is read (web/opening.ts).
   useEffect(() => {
     setReadingOrder(
       all.map((mail) => ({ id: mail.id, sms: mail.sms !== null, state: stateOf(mail) })),
+    );
+    setOpenings(
+      all.map((mail) => ({
+        id: mail.id,
+        who: mail.from ?? "Unknown sender",
+        subject: mail.sms ? null : mail.subject,
+        logo: mail.logo,
+        at: mail.receivedAt,
+      })),
+      props.timeZone,
     );
   });
   const change = props.stateChange ?? null;

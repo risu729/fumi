@@ -10,6 +10,7 @@ import { type SentData, SentList } from "../sent-list.tsx";
 import { Shell } from "../shell.tsx";
 import { useStateNews } from "../state-news.ts";
 import { ToDo } from "../todo.tsx";
+import { WaitingRows } from "../waiting.tsx";
 import { listPane, openPane, useWide } from "../wide.ts";
 
 /**
@@ -23,33 +24,35 @@ export const Route = createFileRoute("/_panes")({
   errorComponent: LoadFailed,
 });
 
-/** A list as its route last read it. */
+/** A list as its route last read it; `loaded` is null while it is read for the first time. */
 type List =
-  | { place: "/"; loaded: ListAnswer }
-  | { place: "/mail"; loaded: AllMailData; search: ListSearch }
-  | { place: "/sent"; loaded: SentData; search: ListSearch };
+  | { place: "/"; loaded: ListAnswer | null }
+  | { place: "/mail"; loaded: AllMailData | null; search: ListSearch }
+  | { place: "/sent"; loaded: SentData | null; search: ListSearch };
 
-/** The list this address is, null at the address of a mail. */
+/** The list this address is, null at the address of a mail or when it could not be read. */
 function useListHere(): { address: boolean; list: List | null } {
   const matches = useMatches();
   for (const match of matches) {
+    // Without an answer the route shows that it failed, or the list its shape.
+    const loaded = match.loaderData || match.status === "pending";
     if (match.routeId === "/_panes/")
       return {
         address: true,
-        list: match.loaderData ? { place: "/", loaded: match.loaderData } : null,
+        list: loaded ? { place: "/", loaded: match.loaderData ?? null } : null,
       };
     if (match.routeId === "/_panes/mail")
       return {
         address: true,
-        list: match.loaderData
-          ? { place: "/mail", loaded: match.loaderData, search: match.search }
+        list: loaded
+          ? { place: "/mail", loaded: match.loaderData ?? null, search: match.search }
           : null,
       };
     if (match.routeId === "/_panes/sent")
       return {
         address: true,
-        list: match.loaderData
-          ? { place: "/sent", loaded: match.loaderData, search: match.search }
+        list: loaded
+          ? { place: "/sent", loaded: match.loaderData ?? null, search: match.search }
           : null,
       };
   }
@@ -71,12 +74,14 @@ function Panes() {
   const { address, list } = useListHere();
   const open = useMatches({ select: (matches) => matches.at(-1) });
   // The list a mail was opened from stays beside it.
-  const [last, setLast] = useState(list ?? remembered);
-  if (list && (list.loaded !== last?.loaded || keyOf(list) !== keyOf(last))) setLast(list);
+  const [last, setLast] = useState(list?.loaded ? list : remembered);
+  if (list?.loaded && (list.loaded !== last?.loaded || keyOf(list) !== keyOf(last))) setLast(list);
   useEffect(() => {
     remembered = last;
   }, [last]);
-  const shown = address ? list : last;
+  // A list the owner comes back to is there at once, as it was, while it is read again.
+  const shown =
+    !address || (list && !list.loaded && last && keyOf(list) === keyOf(last)) ? last : list;
   // A mail opened by its address alone (a notification, a link) has no list yet: all mail,
   // or the sent mail for one that was sent.
   const own = open?.routeId === "/_panes/sent_/$id" ? "/sent" : "/mail";
@@ -145,14 +150,16 @@ function Panes() {
             </button>
           </div>
         ) : (
-          <div aria-hidden="true" className={`hidden lg:block ${PANE}`}>
-            <Waiting />
+          <div className={`hidden overflow-hidden lg:block ${PANE}`}>
+            <WaitingRows rows={24} />
           </div>
         )}
         {address ? (
           <>
-            {/* Nothing, or in place of a list that could not be read, that it could not. */}
-            <Outlet />
+            {/* Nothing, or in place of a list that could not be read, that it could not. A new
+                one for each list and each read of it: the old one would keep what waits from
+                view, or its failure in view. */}
+            <Outlet key={`${open?.id}:${open?.status}`} />
             {list ? (
               <p className="hidden flex-1 items-center justify-center text-sm text-muted lg:flex">
                 Choose a mail to read it here.
@@ -237,17 +244,4 @@ function Rewind({ name }: { name: string }) {
     listPane()?.scrollTo(0, 0);
   }, [name, last]);
   return null;
-}
-
-/** The shape of a list whose rows are still being read. */
-function Waiting() {
-  return Array.from({ length: 12 }, (_, index) => (
-    <div
-      key={index}
-      className="flex h-[55px] flex-col justify-center gap-2 border-b border-line px-4"
-    >
-      <span className="h-3 w-32 animate-pulse rounded bg-hover motion-reduce:animate-none" />
-      <span className="h-3 w-64 animate-pulse rounded bg-hover motion-reduce:animate-none" />
-    </div>
-  ));
 }

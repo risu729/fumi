@@ -4,22 +4,43 @@ import { useEffect } from "react";
 import type { SentListRow } from "../src/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 import type { getSentList } from "./mail.ts";
+import { setOpenings } from "./opening.ts";
 import { setReadingOrder } from "./reading-order.ts";
 import { Delivery } from "./sent-parts.tsx";
 import { Bar } from "./shell.tsx";
 import { receivedTime } from "./time.ts";
+import { WaitingList } from "./waiting.tsx";
 
 export type SentData = Awaited<ReturnType<typeof getSentList>>;
 
-/** Mail that was sent, newest first; `later`: a page that starts below the newest. */
-export function SentList({ loaded, later }: { loaded: SentData; later: boolean }) {
+/**
+ * Mail that was sent, newest first; `later`: a page that starts below the newest. `loaded` is
+ * null while it is read.
+ */
+export function SentList({ loaded, later }: { loaded: SentData | null; later: boolean }) {
   // The arrows of an opened mail follow no list that is not beside it.
   useEffect(() => setReadingOrder([]), []);
+  useEffect(() => {
+    if (loaded?.status !== "ready") return;
+    setOpenings(
+      loaded.rows.map((mail) => ({
+        id: mail.id,
+        // The row says who it went to, its page first who sent it.
+        who: null,
+        subject: mail.subject,
+        logo: null,
+        at: mail.sentAt,
+      })),
+      loaded.timeZone,
+    );
+  }, [loaded]);
   return (
     <div className="mx-auto max-w-3xl">
       <Bar title="Sent" />
       <div>
-        {loaded.status === "ready" ? (
+        {loaded === null ? (
+          <WaitingList words="Loading sent mail" />
+        ) : loaded.status === "ready" ? (
           <>
             {later ? (
               <p className="border-b border-line px-4 text-sm">

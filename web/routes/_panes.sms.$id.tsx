@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type { SmsPage } from "../../src/web-context.ts";
-import { PaneFailed } from "../load-failed.tsx";
 import { CopyId, Reading } from "../mail-bar.tsx";
 import { StateBox } from "../mail-state.tsx";
 import { Code, HandlingLine } from "../mail-parts.tsx";
 import { getSms } from "../mail.ts";
 import { receivedTime } from "../time.ts";
+import { MailFailed, MailWaiting, PENDING } from "../waiting.tsx";
 
 export const Route = createFileRoute("/_panes/sms/$id")({
   loader: ({ params }) => getSms({ data: { id: params.id } }),
@@ -15,21 +15,22 @@ export const Route = createFileRoute("/_panes/sms/$id")({
       loaderData?.status === "ready" ? [{ title: `SMS from ${loaderData.sms.sender} · fumi` }] : [],
   }),
   component: SmsScreen,
-  errorComponent: PaneFailed,
+  pendingComponent: MailWaiting,
+  ...PENDING,
+  errorComponent: MailFailed,
 });
 
 function SmsScreen() {
   const loaded = Route.useLoaderData();
   const { id } = Route.useParams();
+  if (loaded.status === "unavailable") return <MailFailed />;
   if (loaded.status !== "ready")
     return (
       <Reading id={id} state={null}>
         <main className="px-4 py-6 text-sm text-muted lg:px-5">
           {loaded.status === "not_allowed"
             ? "This sign-in may not read SMS."
-            : loaded.status === "not_found"
-              ? "There is no such SMS."
-              : "The SMS could not be loaded. Reload to try again."}
+            : "There is no such SMS."}
         </main>
       </Reading>
     );

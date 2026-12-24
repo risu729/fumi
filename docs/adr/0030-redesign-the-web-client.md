@@ -79,7 +79,8 @@ Date: 2026-12-24
 - **Files** open from the list's paperclip in a viewer that moves between a
   mail's files by a swipe or the arrow keys. **Loading** has screens of its own:
   the shape of the rows, and the mail's subject and sender from its row while
-  the body is read.
+  the body is read (owner, 11:37 UTC: "design the screens shown while something
+  loads as well, as some of it takes long").
 - **Writing** from the web client: compose, reply, forward, drafts and scheduled
   sends. A send can be taken back for a few seconds, and mail that could not be
   delivered sends a push, also when it was sent over MCP.
