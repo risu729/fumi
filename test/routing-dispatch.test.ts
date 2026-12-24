@@ -393,6 +393,47 @@ function raceOnce(prefix: string, inject: () => Promise<unknown>, after = false)
   });
   return { catalog, raced: () => raced };
 }
+/** The catalog, counting each D1 round trip a session makes: a batch, or a statement run
+ * alone. */
+function countTrips() {
+  let trips = 0;
+  const alone = new Set<PropertyKey>(["run", "first", "all", "raw"]);
+  const statement = (inner: D1PreparedStatement): D1PreparedStatement => {
+    for (const name of alone) {
+      const call = (Reflect.get(inner, name) as (...a: unknown[]) => unknown).bind(inner);
+      Object.assign(inner, {
+        [name]: (...a: unknown[]) => {
+          trips++;
+          return call(...a);
+        },
+      });
+    }
+    const bind = inner.bind.bind(inner);
+    return Object.assign(inner, { bind: (...values: unknown[]) => statement(bind(...values)) });
+  };
+  const session = (inner: D1DatabaseSession) =>
+    new Proxy(inner, {
+      get(target, property) {
+        if (property === "batch")
+          return (statements: D1PreparedStatement[]) => {
+            trips++;
+            return target.batch(statements);
+          };
+        if (property === "prepare") return (sql: string) => statement(target.prepare(sql));
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  const catalog = new Proxy(env.MAIL_CATALOG, {
+    get(target, property) {
+      if (property === "withSession")
+        return (constraint?: D1SessionConstraint) => session(target.withSession(constraint));
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { catalog, trips: () => trips };
+}
 async function insertRow(row: Record<string, unknown>) {
   const columns = Object.keys(row);
   await env.MAIL_CATALOG.prepare(
@@ -4453,6 +4494,115 @@ describe("exclusive owner offers at ingress (ADR 0012)", () => {
     expect(await offer(live.rawKey, run, {})).toMatchObject({ result: "handled" });
     expect(owner.requests).toHaveLength(1);
     expect(await rows()).toHaveLength(1);
+  });
+
+  it("reaches the owner and records its answer in few round trips", async () => {
+    await configure(await withOwner(artifact(), fields));
+    const item = await unextracted();
+    const counted = countTrips();
+    let asked = 0;
+    const owner = service();
+    const answer = owner.binding.offer.bind(owner.binding);
+    owner.binding.offer = (request) => {
+      asked = counted.trips();
+      return answer(request);
+    };
+    const config = await loadDispatchConfiguration(env);
+    expect(
+      await offerOwnerAtIngress(
+        { ...env, MAIL_CATALOG: counted.catalog },
+        {
+          config: config!,
+          rawKey: item.rawKey,
+          rawSha256: rawSha,
+          metadata,
+          text: ingressText,
+          deadline: clock + 20_000,
+        },
+        runtime({ owner: owner.binding }),
+      ),
+    ).toMatchObject({ status: "offered", result: "handled", sends: 1 });
+    // The dispatch state takes two, beside the catalog commit at receipt. Then the source,
+    // the lease, and the offer with its claim; after the answer, the receipt and the job.
+    expect({ before: asked, after: counted.trips() - asked }).toEqual({ before: 5, after: 2 });
+  });
+
+  it.each([
+    [
+      "its rule set was replaced",
+      async () => storeRuleSet({ ...(await withOwner(artifact(), fields)), revision: 2 }),
+      "ingress_held",
+    ],
+    ["dispatch was paused", () => drainRoutingDispatch(env.MAIL_CATALOG), "ingress_held"],
+    [
+      "another pass took the lease",
+      () =>
+        env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_jobs SET lease_token='another'").run(),
+      // The job is the other pass's to write.
+      null,
+    ],
+  ])("does not send an offer when %s just before its claim", async (_name, inject, failure) => {
+    await configure(await withOwner(artifact(), fields));
+    const item = await unextracted();
+    const owner = service();
+    const race = raceOnce("INSERT OR IGNORE INTO routing_dispatch_outbox", inject);
+    const config = await loadDispatchConfiguration(env);
+    expect(
+      await offerOwnerAtIngress(
+        { ...env, MAIL_CATALOG: race.catalog },
+        {
+          config: config!,
+          rawKey: item.rawKey,
+          rawSha256: rawSha,
+          metadata,
+          text: ingressText,
+          deadline: clock + 20_000,
+        },
+        runtime({ owner: owner.binding }),
+      ),
+    ).toEqual({ status: "offered", result: "held", sends: 0, firstSentAt: 0 });
+    expect(race.raced()).toBe(true);
+    expect(owner.requests).toHaveLength(0);
+    expect(await rows()).toMatchObject([{ state: "ready", attempts: 0 }]);
+    expect(await jobRow(item.rawKey)).toMatchObject({ state: "waiting", failure_code: failure });
+  });
+
+  it("waits for the catalog commit before it reads the source", async () => {
+    await configure(await withOwner(artifact(), fields));
+    const item = await unextracted();
+    const live = (value: number) =>
+      env.MAIL_CATALOG.prepare("UPDATE archive_sources SET notify_events=? WHERE raw_key=?")
+        .bind(value, item.rawKey)
+        .run();
+    await live(0);
+    const owner = service();
+    const config = await loadDispatchConfiguration(env);
+    const committed = Promise.withResolvers<void>();
+    const offered = offerOwnerAtIngress(
+      env,
+      {
+        config: config!,
+        rawKey: item.rawKey,
+        rawSha256: rawSha,
+        metadata,
+        text: ingressText,
+        deadline: clock + 20_000,
+        catalogued: committed.promise,
+      },
+      runtime({ owner: owner.binding }),
+    );
+    // Dispatch is observed meanwhile, and that is all.
+    await vi.waitFor(async () =>
+      expect(
+        await env.MAIL_CATALOG.prepare("SELECT 1 FROM routing_dispatch_control").first(),
+      ).not.toBeNull(),
+    );
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+    await live(1);
+    committed.resolve();
+    expect(await offered).toMatchObject({ status: "offered", result: "handled" });
   });
 
   it("does not offer unmatched mail or offer while dispatch is paused", async () => {

@@ -216,17 +216,31 @@ async function attemptState(
   db: D1DatabaseSession,
   rawKey: string,
   instanceId: string,
-): Promise<{ extracted: number | null } | null> {
-  return db
-    .prepare(`SELECT (SELECT e.attachment_count FROM mail_extractions e
+): Promise<{ extracted: number | null; previous: ExtractionRecord | null } | null> {
+  // With the earlier extraction, in one round trip: a mail the owner waits for waits for
+  // each.
+  const [attempt, previous] = await db.batch<Record<string, unknown>>([
+    db
+      .prepare(`SELECT (SELECT e.attachment_count FROM mail_extractions e
         JOIN archive_sources s ON s.raw_key = e.raw_key
         WHERE e.raw_key = j.raw_key AND e.extractor_version = 'mime-v1'
           AND e.status = 'complete' AND e.instance_id = j.instance_id
           AND e.raw_sha256 = s.raw_sha256 AND s.raw_state = 'present') AS extracted
       FROM processing_jobs j WHERE j.raw_key = ? AND j.pipeline_version = 'mime-v1'
         AND j.instance_id = ? AND j.state = 'running'`)
-    .bind(rawKey, instanceId)
-    .first<{ extracted: number | null }>();
+      .bind(rawKey, instanceId),
+    db
+      .prepare(
+        "SELECT raw_sha256, status FROM mail_extractions WHERE raw_key = ? AND extractor_version = 'mime-v1'",
+      )
+      .bind(rawKey),
+  ]);
+  const running = attempt?.results[0] as { extracted: number | null } | undefined;
+  if (!running) return null;
+  return {
+    extracted: running.extracted,
+    previous: (previous?.results[0] as ExtractionRecord | undefined) ?? null,
+  };
 }
 
 async function active(db: D1DatabaseSession, rawKey: string, instanceId: string): Promise<boolean> {
@@ -494,12 +508,7 @@ async function extract(
   if ((await sha256(bytes)) !== digest) throw new ExtractionBlocked("source_changed");
   snapshot.digest = digest;
   snapshot.size = source.size;
-  const previous = await db
-    .prepare(
-      "SELECT raw_sha256, status FROM mail_extractions WHERE raw_key = ? AND extractor_version = 'mime-v1'",
-    )
-    .bind(rawKey)
-    .first<ExtractionRecord>();
+  const { previous } = attempt;
   if (previous?.raw_sha256 && previous.raw_sha256 !== digest)
     throw new ExtractionBlocked("source_changed");
   const { mail, textParts } = await parse(bytes);
@@ -556,32 +565,18 @@ async function extract(
   // Check the stored records, including keys and digests, before any R2 write so a
   // permanent block leaves no unreferenced derivative behind.
   const attachmentsJson = boundedJson(attachments);
-  const textRef = text
-    ? await saveObject(
-        bucket,
-        await reference(prefix, "body-text", text),
-        text,
-        "text/plain; charset=utf-8",
-      )
-    : null;
-  // HTML is stored as opaque downloadable bytes; no rendering or remote fetching.
-  const htmlRef = html
-    ? await saveObject(
-        bucket,
-        await reference(prefix, "body-html", html),
-        html,
-        "application/octet-stream",
-      )
-    : null;
+  // The body objects together: their bytes are in memory already.
   const bodyJson = encoder.encode(
     JSON.stringify({ text: mail.text ?? null, html: mail.html ?? null }),
   );
-  const bodyRef = await saveObject(
-    bucket,
-    await reference(prefix, "body-json", bodyJson),
-    bodyJson,
-    "application/json",
-  );
+  const save = async (kind: string, content: Uint8Array, contentType: string) =>
+    saveObject(bucket, await reference(prefix, kind, content), content, contentType);
+  const [textRef, htmlRef, bodyRef] = await Promise.all([
+    text ? save("body-text", text, "text/plain; charset=utf-8") : null,
+    // HTML is stored as opaque downloadable bytes; no rendering or remote fetching.
+    html ? save("body-html", html, "application/octet-stream") : null,
+    save("body-json", bodyJson, "application/json"),
+  ]);
   for (const attachment of attachments) {
     const content = attachmentBytes[attachment.index];
     if (!content) throw new ExtractionBlocked("invalid_mime");

@@ -89,7 +89,10 @@ handler itself.
   same bytes.
 - **Lanes.** Owners are offered in priority order under the source's job lease
   (45 seconds, one offer per lease), with the attempt expiry stamped before the
-  D1 claim; a durable `not_applicable` moves on to the next owner. A
+  D1 claim; a durable `not_applicable` moves on to the next owner. The mail
+  waits for each D1 round trip, so an offer takes few: the lease with what is
+  read under it, the outbox row with its claim, and after the answer the receipt
+  and the job with the lease's release. A
   `retryable_error` is retried when due. No round starts later than 20 seconds
   after receipt. The job row then records the owner lane's state (`complete`, or
   `waiting` with `owner_declined`, `owner_failed`, `owner_pending`,
@@ -334,9 +337,9 @@ of their own table rather than one column, unlike the ADR's sketch.
   from the rows, with rules ordered by `priority` then `rule_id` and owners by
   `priority` then `plugin_id` (the order the router evaluates them in), and
   checks it with the same loader, so the configuration SHA-256 is a hash of the
-  rows. Before a claim, the pass checks in one statement that the control row
-  still has that hash and that no newer set exists; a newer set cannot take
-  effect without closing acceptance first, which the claim itself checks.
+  rows. The claim itself checks that the control row still has that hash and
+  accepts, and that no newer set exists. A notification that passes a gate is
+  checked the same way before the gate is asked again.
   `list_routing_rules` shows any stored set by id
   ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)).
 - A Worker version from before migration 0044's readers, deployed again, would
