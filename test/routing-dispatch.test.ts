@@ -2242,6 +2242,13 @@ describe("durable routing dispatch in workerd", () => {
       await env.MAIL_CATALOG.prepare("UPDATE routing_dispatch_outbox SET next_attempt_at=?")
         .bind(clock + 3_600_000)
         .run();
+      // An owner lane that is due, which the attempted notification has left behind.
+      await env.MAIL_CATALOG.prepare(`INSERT INTO routing_dispatch_outbox(operation_id,raw_key,lane,
+        revision,generation,source_sha256,extraction_updated_at,manifest_key,target_id,adapter_json,
+        payload_json,request_sha256,grant_fields_json,state,attempts,next_attempt_at,created_at,updated_at)
+        SELECT 'synthetic-owner-lane',raw_key,'owner:synthetic-owner',revision,generation,source_sha256,
+        extraction_updated_at,manifest_key,target_id,adapter_json,payload_json,request_sha256,
+        grant_fields_json,'retry',1,0,created_at,updated_at FROM routing_dispatch_outbox`).run();
       clock += 300_000;
       expect((await scheduled()).processed).toBe(3);
       expect(await heldNow()).toBe(3);

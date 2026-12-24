@@ -33,26 +33,27 @@ jobs that are due, oldest first. A job whose notification has a retry due goes
 before them, on a full pass too: a source that stays undecided for good, such as
 one held as `body_exceeds_bound`, is due on every pass, and by age alone a
 notification's retry would wait for more passes the more such sources there are.
-Each such turn uses one of the notification's five attempts, so the others still
-get theirs. On a full pass one of its three slots stays with the first due
-retry, so a backlog of past sources cannot hold a live mail's retry: on
-2026-12-12 a backlog of about 1,000 past sources took every slot for 29 hours,
-and a mail held as `model_uncertain` on 12-11 was notified only after it. A
-guaranteed-no-effect owner answer (`retryable_error`, or `not_found` from a
-status query) is retried after 1, 2 and 4 seconds, inside an OTP owner's
-sixty-second window. The fifth and last offer of the budget is due 60 seconds
-later, past the window, and goes out from the next Cron pass after that. An
-owner whose code request has expired by then declines durably and ordinary
-routing goes ahead, instead of the budget running out inside the window. An
-owner that still answers `retryable_error` to the fifth offer exhausts the
-budget, its lane ends `dead`, and the source is notified as an
-[owner failure](#owner-failures). Other lanes keep their backoff. The hook waits
-in place for a retry that is due within four seconds, and for up to four seconds
-when another pass holds the source's lease, at most four times. Neither helper
-starts a promise of its own; the only background work is the email handler's
-offer at ingress, below, which runs in the email event's `ctx.waitUntil`. There,
-a preparation that outlives its 5-second bound is no longer awaited but can
-still run until its next deadline check, and commits nothing after it.
+Unless the pass has used up its three sends, such a turn uses one of the
+notification's five attempts, so the others still get theirs. On a full pass one
+of its three slots stays with the first due retry, so a backlog of past sources
+cannot hold a live mail's retry: on 2026-12-12 a backlog of about 1,000 past
+sources took every slot for 29 hours, and a mail held as `model_uncertain` on
+12-11 was notified only after it. A guaranteed-no-effect owner answer
+(`retryable_error`, or `not_found` from a status query) is retried after 1, 2
+and 4 seconds, inside an OTP owner's sixty-second window. The fifth and last
+offer of the budget is due 60 seconds later, past the window, and goes out from
+the next Cron pass after that. An owner whose code request has expired by then
+declines durably and ordinary routing goes ahead, instead of the budget running
+out inside the window. An owner that still answers `retryable_error` to the
+fifth offer exhausts the budget, its lane ends `dead`, and the source is
+notified as an [owner failure](#owner-failures). Other lanes keep their backoff.
+The hook waits in place for a retry that is due within four seconds, and for up
+to four seconds when another pass holds the source's lease, at most four times.
+Neither helper starts a promise of its own; the only background work is the
+email handler's offer at ingress, below, which runs in the email event's
+`ctx.waitUntil`. There, a preparation that outlives its 5-second bound is no
+longer awaited but can still run until its next deadline check, and commits
+nothing after it.
 
 ### Owner offers at ingress
 
