@@ -117,6 +117,9 @@ interface Gate {
   /** With `owner_pending`: a push-only rule matched, so the push is worth waiting for even
    * when the deciding rule would stop it, since an owner that fails lets it through. */
   pushOnly?: boolean;
+  /** The authenticated From domain (`""` for none) when the rules read it, so the
+   * notification does not read it again. */
+  authDomain?: string | undefined;
 }
 
 /** Whether the newest rule set has a rule with `push` (one indexed read). */
@@ -149,22 +152,20 @@ async function routingGate(
   pushInputs: { hasCode: boolean; hasSignInLink: boolean },
 ): Promise<Gate> {
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  const { results: lanes } = await db
-    .prepare(
-      "SELECT lane,state FROM routing_dispatch_outbox WHERE raw_key=? AND lane LIKE 'owner:%'",
-    )
-    .bind(rawKey)
-    .all<{ lane: string; state: string }>();
+  // Read together: each D1 call is a round trip the owner waits for.
+  const [{ results: lanes }, config] = await Promise.all([
+    db
+      .prepare(
+        "SELECT lane,state FROM routing_dispatch_outbox WHERE raw_key=? AND lane LIKE 'owner:%'",
+      )
+      .bind(rawKey)
+      .all<{ lane: string; state: string }>(),
+    // No configuration can be read: no rule says to push.
+    load().catch(() => null),
+  ]);
   // Any owner that handled it, at ingress or in routing, under any configuration.
   if (lanes.some((lane) => SETTLED_LANE.has(lane.state)))
     return { status: "owner_handled", rulePush: false };
-  let config;
-  try {
-    config = await load();
-  } catch {
-    // No configuration can be read: no rule says to push.
-    return { status: "push", rulePush: false };
-  }
   if (!config) return { status: "push", rulePush: false };
   let live;
   try {
@@ -177,6 +178,17 @@ async function routingGate(
     return { status: "push", rulePush: false };
   }
   if (!live) return { status: "push", rulePush: false };
+  const gate = decideGate(config, lanes, live, pushInputs);
+  return config.router.readsSignals ? { ...gate, authDomain: live.metadata.authDomain } : gate;
+}
+
+/** routingGate's answer from what it read. */
+function decideGate(
+  config: GateConfiguration,
+  lanes: readonly { lane: string; state: string }[],
+  live: NonNullable<Awaited<ReturnType<typeof liveRoutingMetadata>>>,
+  pushInputs: { hasCode: boolean; hasSignInLink: boolean },
+): Gate {
   const decision = config.router.evaluate(
     { ...live.metadata, ...pushInputs },
     "live",
@@ -231,13 +243,14 @@ export async function pushMail(
 ): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
   const now = options.now ?? Date.now();
   const db = env.MAIL_CATALOG.withSession("first-primary");
-  const loaded = await loadPush(db, rawKey, now);
-  if (!loaded) return { status: "none" };
-  const { pushCode, pushLink } = loaded;
   // Only a rule with push pushes (ADR 0017 item 15, as amended): unless the newest rule
   // set has one, the configuration is not read and compiled for it.
-  const stored = options.rulePushStored ?? (() => rulePushStored(db));
-  if (!(await stored())) return { status: "none" };
+  const [loaded, stored] = await Promise.all([
+    loadPush(db, rawKey, now),
+    (options.rulePushStored ?? (() => rulePushStored(db)))(),
+  ]);
+  if (!loaded || !stored) return { status: "none" };
+  const { pushCode, pushLink } = loaded;
 
   const gate = await routingGate(
     env,
@@ -261,6 +274,7 @@ export async function pushMail(
     loaded,
     now,
     pushCode ? "code" : pushLink ? "sign_in_link" : "rule",
+    gate.authDomain,
   );
 }
 
@@ -316,7 +330,11 @@ async function authenticatedSender(
   db: D1DatabaseSession,
   rawKey: string,
   from: string,
+  /** The domain the gate read, when it did. */
+  known: string | undefined,
 ): Promise<boolean> {
+  const domain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
+  if (known !== undefined) return known !== "" && known === domain;
   let live;
   try {
     live = await liveRoutingMetadata(db, rawKey, env);
@@ -324,7 +342,6 @@ async function authenticatedSender(
     if (error instanceof AuthDomainUnavailableError) return false;
     throw error;
   }
-  const domain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
   return !!live?.metadata.authDomain && live.metadata.authDomain === domain;
 }
 
@@ -336,6 +353,7 @@ async function deliver(
   { row, pushCode, pushLink }: Loaded,
   now: number,
   reason: PushReason,
+  authDomain: string | undefined,
 ): Promise<{ status: MailPushStatus; devices?: number; accepted?: number }> {
   const expiresAt = pushCode
     ? Date.parse(pushCode.expires_at)
@@ -363,15 +381,22 @@ async function deliver(
   // otherwise take a genuine code's notification away. Read before the claim, as it can
   // fail.
   const tag =
-    from && (pushCode || pushLink) && (await authenticatedSender(env, db, rawKey, from))
+    from && (pushCode || pushLink) && (await authenticatedSender(env, db, rawKey, from, authDomain))
       ? `from:${clip(from.toLowerCase(), MAIL_PUSH.tagCharacters)}`
       : null;
   // Claimed before sending: a retry after a failure in between does not push twice.
-  const claimed = await db
-    .prepare(`INSERT INTO mail_pushes(raw_key,reason,message_key,created_at) VALUES(?,?,?,?)
-      ON CONFLICT DO NOTHING`)
-    .bind(rawKey, reason, messageKey, now)
-    .run();
+  // The owner's devices, read with the claim: every principal with a subscription whose
+  // grant still reads mail (a revoked grant gets nothing).
+  const [claimed, { results: principals }] = await Promise.all([
+    db
+      .prepare(`INSERT INTO mail_pushes(raw_key,reason,message_key,created_at) VALUES(?,?,?,?)
+        ON CONFLICT DO NOTHING`)
+      .bind(rawKey, reason, messageKey, now)
+      .run(),
+    db
+      .prepare("SELECT DISTINCT principal_id FROM web_push_subscriptions ORDER BY principal_id")
+      .all<{ principal_id: string }>(),
+  ]);
   if (claimed.meta.changes === 0) return { status: "already_pushed" };
 
   const page = `/m/${encodeURIComponent(inboundMessageId(row.external_id))}`;
@@ -392,11 +417,6 @@ async function deliver(
     pushCode || pushLink ? MAIL_PUSH.ttlMaxSeconds : MAIL_PUSH.subjectTtlSeconds,
     Math.max(MAIL_PUSH.ttlMinSeconds, Math.floor((expiresAt - now) / 1000)),
   );
-  // The owner's devices: every principal with a subscription whose grant still reads
-  // mail (a revoked grant gets nothing).
-  const { results: principals } = await db
-    .prepare("SELECT DISTINCT principal_id FROM web_push_subscriptions ORDER BY principal_id")
-    .all<{ principal_id: string }>();
   let devices = 0;
   let accepted = 0;
   for (const { principal_id } of principals) {
