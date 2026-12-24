@@ -70,7 +70,7 @@ export interface RoutingDispatchSource {
   metadataJson: string;
   bodyJsonKey: string;
   bodyTextKey: string | null;
-  /** The stored HTML part, read only when there is no text part. */
+  /** The stored HTML part. An owner's grant reads it only when there is no text part. */
   bodyHtmlKey: string | null;
   manifestKey: string;
   /** For mail, the SMTP envelope from the receipt. For an SMS, the sender as the phone

@@ -3,6 +3,7 @@ import {
   abortable,
   BoundedObjectReadError,
   boundedObjectText,
+  ObjectTooLargeError,
   returnModelCall,
   requestStructuredOutput,
   reserveModelCall,
@@ -240,7 +241,7 @@ interface PolicyEnvironment extends ClaudeEnvironment {
 /** Largest text, plain or derived from HTML, sent to the model: of a longer one, its
  * beginning (owner, 2026-12-24 07:53 UTC). */
 const BODY_LIMIT = 24 * 1024;
-/** Largest stored HTML part read for mail without a text part. */
+/** Largest stored HTML part that is converted. */
 const HTML_LIMIT = 512 * 1024;
 /** No decision yet (`unknown`): retried as before. */
 const held = (code: string): PolicyResolution => ({
@@ -312,8 +313,6 @@ export interface ClassifierBody {
   body: string;
   /** Present only when `body` is the beginning of a longer text. */
   truncated?: true;
-  /** Present only when `body` was converted from the HTML part. */
-  fromHtml?: true;
 }
 /** The text itself, or its first `BODY_LIMIT` bytes without a character cut in half. */
 function clipped(text: string): ClassifierBody {
@@ -339,43 +338,45 @@ async function plainBody(env: BodyReader, key: string): Promise<ClassifierBody |
     return { code: "body_exceeds_bound" };
   }
 }
-/** The text a reader of the HTML part sees, or the code of why it cannot be read. */
+/** The text of the HTML part, or the code of why it cannot be read: `unusable` when
+ * reading it again cannot help. */
 async function convertedBody(
   env: BodyReader,
   key: string,
-): Promise<ClassifierBody | { code: string }> {
+): Promise<ClassifierBody | { code: string; unusable?: boolean }> {
   let html: string;
   try {
     const item = await boundedObjectText(env.MAIL_ARCHIVE, key, HTML_LIMIT);
     if (!item) return { code: "body_unavailable" };
     if ((await sha256(item.input.bytes)) !== key.split("/").at(-1)) return { code: "body_changed" };
     html = item.input.text;
-  } catch {
-    return { code: "html_exceeds_bound" };
+  } catch (cause) {
+    return { code: "html_exceeds_bound", unusable: cause instanceof ObjectTooLargeError };
   }
   try {
-    return { ...clipped(htmlToText(html)), fromHtml: true };
+    return clipped(htmlToText(html));
   } catch {
-    return { code: "html_conversion_failed" };
+    return { code: "html_conversion_failed", unusable: true };
   }
 }
 
-/** The text the classifier reads, plain or converted from HTML, or the code of why it
- * cannot be classified. Also read by the administrator's comparison
- * (`routing-compare.ts`), which can try the HTML part before a text part: then the text
- * part is read only when the HTML gives no text or cannot be read. */
+/** The text the classifier reads, or the code of why it cannot be classified: the HTML
+ * part converted to text, which is what the owner is shown, since a text part can be only
+ * a pointer to the page. The text part is read when there is no HTML, or it is too large,
+ * cannot be converted or gives no text. HTML that could not be read this time holds the
+ * mail instead, so that one failed read does not decide it on the pointer. Also read by the
+ * administrator's comparison (`routing-compare.ts`). */
 export async function classifierBody(
   env: BodyReader,
   source: Pick<PolicySource, "sms" | "bodyTextKey" | "bodyHtmlKey">,
-  htmlFirst = false,
 ): Promise<ClassifierBody | { code: string }> {
   if (source.sms) return clipped(source.sms.text);
-  if (htmlFirst && source.bodyHtmlKey && source.bodyTextKey) {
+  if (source.bodyHtmlKey) {
     const converted = await convertedBody(env, source.bodyHtmlKey);
-    if ("body" in converted && converted.body.trim()) return converted;
+    const usable = "body" in converted ? converted.body.trim() !== "" : !converted.unusable;
+    if (usable || !source.bodyTextKey) return converted;
   }
   if (source.bodyTextKey) return plainBody(env, source.bodyTextKey);
-  if (source.bodyHtmlKey) return convertedBody(env, source.bodyHtmlKey);
   return { code: "body_not_supported" };
 }
 
