@@ -14,6 +14,7 @@ import type {
 } from "../src/web-context.ts";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { changeMailState, problemOf } from "./mail-state.tsx";
+import { MailFiles } from "./files.tsx";
 import { say } from "./notice.tsx";
 import { TONES, reasonOf, resultOf } from "./mail-parts.tsx";
 import { clockTime, dayOf, receivedTime } from "./time.ts";
@@ -21,7 +22,7 @@ import { setReadingOrder } from "./reading-order.ts";
 import { SenderLogo } from "./sender-logo.tsx";
 
 /** A row of the list, or of search results with what the search found in it. */
-type Row = MailListRow & Partial<Pick<MailSearchRow, "excerpt" | "imported">>;
+type Row = MailListRow & Partial<Pick<MailSearchRow, "excerpt" | "imported" | "fileNames">>;
 
 type State = "new" | "kept" | "done";
 
@@ -112,6 +113,8 @@ function Row(props: {
   day: boolean;
   /** Its heading names this state. */
   named: State | null;
+  /** Names its files on a line of their own. */
+  fileNames: boolean;
 }) {
   const { mail, state } = props;
   const received = receivedTime(mail.receivedAt, props.now, props.timeZone);
@@ -212,8 +215,35 @@ function Row(props: {
           <Marked text={mail.excerpt.replace(/\s+/g, " ")} words={props.words} />
         </span>
       ) : null}
+      {props.fileNames && mail.fileNames?.length ? (
+        <span className="block truncate text-[13px] leading-[19px] text-muted">
+          {mail.fileNames.join(", ")}
+        </span>
+      ) : null}
       {note ? <span className="block truncate text-sm leading-5 text-owed">{note}</span> : null}
     </Link>
+  );
+}
+
+/**
+ * The row's paperclip as a button over it, which opens the files without the mail. Mail
+ * treated as spam or not decided on has none: its paperclip opens the mail like the rest of
+ * the row, which says so first.
+ */
+function FilesButton({ mail, onOpen }: { mail: Row; onOpen: () => void }) {
+  const { outcome } = mail;
+  if (mail.files === 0 || outcome?.spam) return null;
+  if (outcome && (outcome.result === "unknown" || outcome.result === "pending")) return null;
+  return (
+    <button
+      type="button"
+      aria-label={`Show ${count(mail.files)} of ${mail.subject || "(no subject)"}`}
+      title={count(mail.files)}
+      onClick={onOpen}
+      // Around the icon and the number in the second line; an icon after them, how the mail
+      // was handled, stays the row's.
+      className={`absolute top-[10px] h-11 w-12 rounded-xl hover:bg-text/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-text ${outcome || mail.imported ? "right-[30px]" : "right-2"}`}
+    />
   );
 }
 
@@ -357,6 +387,8 @@ export function MailList(props: {
   now: number;
   timeZone: string;
   words?: string | null;
+  /** The rows name their files: what is looked for is a file. */
+  fileNames?: boolean;
   empty: ReactNode;
   stateChange: ListStateChange;
 }) {
@@ -368,6 +400,7 @@ export function MailList(props: {
   const [swiped, setSwiped] = useState<
     ReadonlyMap<string, { base: State; from: State; to: State }>
   >(() => new Map());
+  const [filesOf, setFilesOf] = useState<Row | null>(null);
   const setProblem = (text: string) => say({ text, undo: null });
   const shows = (mail: Row, change: { base: State; from: State }) =>
     mail.state === change.base || mail.state === change.from;
@@ -475,7 +508,9 @@ export function MailList(props: {
           timeZone={props.timeZone}
           day={day === true}
           named={named ?? null}
+          fileNames={props.fileNames === true}
         />
+        <FilesButton mail={mail} onOpen={() => setFilesOf(mail)} />
       </SwipeRow>
     );
   };
@@ -502,6 +537,16 @@ export function MailList(props: {
           </section>
         ),
       )}
+      {filesOf ? (
+        <MailFiles
+          mail={{
+            id: filesOf.id,
+            from: filesOf.from ?? "Unknown sender",
+            title: filesOf.subject || "(no subject)",
+          }}
+          onClosed={() => setFilesOf(null)}
+        />
+      ) : null}
     </>
   );
 }

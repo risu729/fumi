@@ -1485,13 +1485,13 @@ type WebRow = RoutingRow & {
  * The attachments a reader sees as files: the extraction's parts but the body's own
  * text parts and the images the HTML shows from a `Content-ID` without a file name.
  */
-function fileCount(row: WebRow) {
-  if (!row.attachments_json) return 0;
+function filesOf(row: WebRow) {
+  if (!row.attachments_json) return [];
   return shownParts(row, JSON.parse(row.attachments_json) as Attachment[]).filter(
     (entry) =>
       entry.representation !== "mime-body-text-part" &&
       !(entry.filename === null && entry.contentId && entry.mimeType.startsWith("image/")),
-  ).length;
+  );
 }
 /** The routing dispatch's record of a mail or an SMS, or null while it has no job. */
 export function routingRecord(
@@ -1512,10 +1512,14 @@ export function routingRecord(
         owner: row.owner,
       };
 }
+/** Names of a mail's files a search row carries; the row shows one line of them. */
+const ROW_FILE_NAMES = 5;
 function webFields(row: WebRow) {
+  const files = filesOf(row);
   return {
     preview: row.list_preview,
-    files: fileCount(row),
+    files: files.length,
+    file_names: files.slice(0, ROW_FILE_NAMES).map((entry) => entry.filename),
     // Both or neither (a check of `mail_previews`). The web client applies the expiry
     // (docs/verification-codes.md#expiry, `codeView`).
     code:

@@ -754,6 +754,8 @@ async function search(
               ...listRow(mail, now(), labels),
               excerpt,
               imported: mail.provenance.source_kind !== "email_routing",
+              // As they are saved; a file without a name adds nothing to look for.
+              fileNames: mail.file_names.flatMap((name) => cleanFileName(name) ?? []),
             },
           ]
         : [];

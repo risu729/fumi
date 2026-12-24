@@ -2256,6 +2256,7 @@ describe("web mail search", () => {
         logo: null,
         excerpt: "Copy of INVOICE 4821 for your records.",
         imported: true,
+        fileNames: [],
       },
       {
         id: "mail_synthetic-live",
@@ -2280,6 +2281,7 @@ describe("web mail search", () => {
         logo: null,
         excerpt: "Invoice 4821, details.",
         imported: false,
+        fileNames: ["notes.txt"],
       },
     ]);
     // Operators narrow the words.

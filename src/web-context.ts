@@ -526,10 +526,12 @@ export type MailPageResult =
  * One mail a search found, live or imported, with the list's fields. `excerpt`: the
  * body or text attachment around the words searched for, the sender's text; null for a
  * search of headers alone. `imported`: the mail came from an import, not live intake.
+ * `fileNames`: the names of its first five files.
  */
 export interface MailSearchRow extends MailListRow {
   excerpt: string | null;
   imported: boolean;
+  fileNames: string[];
 }
 
 /**

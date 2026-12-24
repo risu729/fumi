@@ -15,10 +15,11 @@ Implemented: the build, [To do](#to-do), the home screen at `/`,
 `/sent/<id>`, [SMS](#sms) among the lists' rows with a page for each at
 `/sms/<id>`, the [mail page](#mail-page) at `/m/<id>` with the mail's HTML in a
 frame that runs no scripts (its remote images loaded through fumi, and the
-images attached to it), or its text, and its attachments as tiles that show
-images and PDFs and download every file, the settings screen at `/settings` (the
-signed-in identity, its scopes and [notifications](#notifications)), the web app
-manifest, the icons and the service worker.
+images attached to it), or its text, and its [files](#files-of-a-mail) in a
+viewer that shows images and PDFs and downloads every file, the settings screen
+at `/settings` (the signed-in identity, its scopes and
+[notifications](#notifications)), the web app manifest, the icons and the
+service worker.
 
 The redesign of [ADR 0030](adr/0030-redesign-the-web-client.md) is built in
 parts: its look, the two-line rows, To do as the home screen and the
@@ -297,7 +298,7 @@ A row, as the server function returns it:
   parts, not a nameless image with a `Content-ID`, which the HTML shows, and not
   the S/MIME signature part fumi checked
   ([S/MIME signatures](smime.md#showing-it)). This is close to, not the same as,
-  the mail page's rule (see Attachments under [Mail page](#mail-page)), which
+  the mail page's rule (see Files under [Mail page](#mail-page)), which
   reads the HTML: the list does not read each row's HTML. Every text is the
   sender's: the page writes it as text, never as markup.
 - **Code.** `code` is the verification code of the same `mail_previews` row, or
@@ -939,41 +940,32 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   does not list it as an attachment and does not read it: `body.omitted` counts
   such parts, and the page says "The text of this mail is too large to show
   here." (or "Part of the text …" when other text is shown).
-- **Attachments.** Tiles below the body, two in a row on a phone and three on a
-  wider window (the S/MIME signature part fumi checked is not one,
-  [S/MIME signatures](smime.md#showing-it)), so the mail shows what it carries
-  when it is opened (owner, 2026-12-11 15:07 and 15:17 UTC: "show previews of
-  attachments", "make them visible when the mail body is opened... I want them
-  to enlarge when tapped"). The images the frame shows from the mail's own parts
-  are not listed again (owner, 2026-12-11 17:05 UTC: "images the body refers to
-  need not be shown as attachments"): for a mail with a part the frame can show
-  by `cid:`, the page's loader cleans the HTML as the frame's route does and
-  leaves out each part the cleaned document loads from
+- **Files.** The strip over the mail's text and the viewer it opens
+  ([files of a mail](#files-of-a-mail)) hold what the mail carries (the S/MIME
+  signature part fumi checked is not listed,
+  [S/MIME signatures](smime.md#showing-it)). The images the frame shows from the
+  mail's own parts are not listed again (owner, 2026-12-11 17:05 UTC: "images
+  the body refers to need not be shown as attachments"): for a mail with a part
+  the frame can show by `cid:`, the page's loader cleans the HTML as the frame's
+  route does and leaves out each part the cleaned document loads from
   `/api/web/mail/<id>/inline/<index>` (`partsShownInFrame` in
   `src/mail-html.ts`). A link to a part, an image in a comment or in a dropped
   element or attribute, and an image part fumi does not serve by its recorded
-  type and size stay tiles. Shown as plain text, such images are not shown at
-  all. A tile's upper part is the image itself for a part fumi can show as one,
-  the first page of a PDF (see PDFs), else a file icon with the name's extension
-  (`XLSX`); below are the name (or "(no name)", at most two lines), the size in
-  decimal units (`48 kB`, and `· 2 pages` for a PDF) and a download button. A
-  part can be shown as an image when it is declared as PNG, JPEG (also
-  `image/jpg`, `image/pjpeg`), GIF or WebP, or as `application/octet-stream`
-  with a name ending in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, is not a
-  body text part, is recorded at most 16 MiB (`MAIL_PAGE_LIMITS.inlineBytes`)
-  and belongs to the current extraction. Its picture comes from
-  `/api/web/mail/<id>/inline/<index>`, the route of the images attached to the
-  mail (see Attached images), which serves it only when its first bytes are such
-  an image: otherwise the route answers 404 and the tile shows the file icon.
-  The picture is shown whole and never larger than it is. A tap on it opens it
-  over the whole window, on black, as large as it fits, with its name, a
-  download button and a close button; Escape and Android's back gesture close it
-  (a modal `<dialog>`). Each download links to
+  type and size stay in the strip. Shown as plain text, such images are not
+  shown at all. A part can be shown as an image when it is declared as PNG, JPEG
+  (also `image/jpg`, `image/pjpeg`), GIF or WebP, or as
+  `application/octet-stream` with a name ending in `.png`, `.jpg`, `.jpeg`,
+  `.gif` or `.webp`, is not a body text part, is recorded at most 16 MiB
+  (`MAIL_PAGE_LIMITS.inlineBytes`) and belongs to the current extraction. Its
+  picture comes from `/api/web/mail/<id>/inline/<index>`, the route of the
+  images attached to the mail (see Attached images), which serves it only when
+  its first bytes are such an image: otherwise the route answers 404 and the
+  file shows its type. Each download links to
   `/api/web/mail/<id>/attachment/<index>`, the part's index in the extraction;
   without a current extraction, or for an entry recorded without an index, a
-  tile has no download button. On a tile with a file icon, a tap on the icon
-  downloads too. The links have no `download` attribute: the Worker's headers
-  make the browser save the file and the page stays (`src/mail-download.ts`).
+  file has no download button. The links have no `download` attribute: the
+  Worker's headers make the browser save the file and the page stays
+  (`src/mail-download.ts`).
 - **PDFs.** Drawn in the page by [PDF.js](https://mozilla.github.io/pdf.js/)
   (`pdfjs-dist`), as the owner chose on 2026-12-11 at 15:16 UTC over opening the
   browser's own PDF viewer (which would show the sender's PDF as a document at
@@ -985,25 +977,26 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   such a mail (`web/pdf.ts`, `web/pdf-view.tsx`); the Worker does not hold it.
   The page's script reads the bytes from `/api/web/mail/<id>/pdf/<index>` and
   PDF.js parses them in its worker (`/assets/pdf.worker.min-<hash>.mjs`) and
-  draws each page on a canvas: the tile shows page 1 inside its box, and a tap
-  opens the pages one below the other over the window, as wide as it allows up
-  to 900 px, each drawn when it comes within 400 px of the viewer's visible area
-  and emptied again when it is more than 2,000 px away, at most 100
-  (`PDF_PAGES`; a longer PDF says how many are shown). A page's canvas holds at
-  most 2048 × 2048 pixels (`MAX_CANVAS_PIXELS` in `web/pdf.ts`): a larger page
-  is drawn less sharp, not past the browser's canvas limit. A PDF PDF.js cannot
-  read (not a PDF, or one with a password) is shown as a file. PDF.js runs no
-  script of the PDF and keeps no links: fumi never loads PDF.js's scripting
-  module (`pdf.sandbox.mjs`), its script engine (`quickjs-eval.wasm`) is not
-  copied, and nothing but the canvas reaches the page; `test/web-screens.mjs`
-  opens a PDF that asks to run script, launch a program and follow a
-  `javascript:` link over the whole page, and a tap on it does nothing. Its data
-  files are copied by `vite.config.ts` from the package into
-  `/assets/pdfjs-<version>/` (CMaps, which Japanese PDFs that name a predefined
-  CMap need, the standard fonts, the JPEG 2000, JBIG2 and colour decoders as
-  `.wasm`, and a colour profile, with their licences), about 2.4 MB in 196
-  files, read only when a PDF needs one. Leaving the mail ends the reads and
-  frees the documents. The route answers only `GET` (405 otherwise) with
+  draws each page on a canvas: the strip says how many pages it has (read for
+  that only up to 5 MB, `COUNTED_BYTES` in `web/files.tsx`), and the viewer
+  shows the pages one below the other, as wide as the window allows up to 900
+  px, each drawn when it comes within 400 px of the viewer's visible area and
+  emptied again when it is more than 2,000 px away, at most 100 (`PDF_PAGES`; a
+  longer PDF says how many are shown). A page's canvas holds at most 2048 × 2048
+  pixels (`MAX_CANVAS_PIXELS` in `web/pdf.ts`): a larger page is drawn less
+  sharp, not past the browser's canvas limit. A PDF PDF.js cannot read (not a
+  PDF, or one with a password) is shown as a file. PDF.js runs no script of the
+  PDF and keeps no links: fumi never loads PDF.js's scripting module
+  (`pdf.sandbox.mjs`), its script engine (`quickjs-eval.wasm`) is not copied,
+  and nothing but the canvas reaches the page; `test/web-screens.mjs` opens a
+  PDF that asks to run script, launch a program and follow a `javascript:` link
+  over the whole page, and a tap on it does nothing. Its data files are copied
+  by `vite.config.ts` from the package into `/assets/pdfjs-<version>/` (CMaps,
+  which Japanese PDFs that name a predefined CMap need, the standard fonts, the
+  JPEG 2000, JBIG2 and colour decoders as `.wasm`, and a colour profile, with
+  their licences), about 2.4 MB in 196 files, read only when a PDF needs one. A
+  PDF is read once for the strip and the viewer, and freed, its read ended, when
+  neither shows it any more. The route answers only `GET` (405 otherwise) with
   `Sec-Fetch-Site: same-origin`, `Sec-Fetch-Dest: empty` and
   `X-Requested-With: XMLHttpRequest`, a script's request that a link, frame,
   image, embed or other site cannot send (403), under `mail:read` (403), for
@@ -1054,6 +1047,41 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   (`message_conflict`, which the MCP tools refuse too): "There is no such mail."
   When the Worker cannot read it: "The mail could not be loaded. Reload to try
   again.", and the log has `web_mail_read_failed` with the error's name only.
+
+### Files of a mail
+
+The owner asked to see files on opening the mail and to enlarge them by a tap
+(2026-12-11 15:07 and 15:17 UTC), and on 2026-12-24 at 11:37 UTC to see them
+"straight from the list, not only whether there are any", with a swipe and the
+keyboard between several of them
+([ADR 0030](adr/0030-redesign-the-web-client.md), `web/files.tsx`).
+
+- **The strip** stands over the mail's text: files side by side, each with the
+  picture itself for an image or its type (`PDF`, `XLSX`, `FILE` without an
+  extension), its name on one line, its size in decimal units (`48 kB`, and
+  `2 pages · 48 kB` for a PDF) and a download button. It moves sideways when
+  they do not fit.
+- **From a list.** The paperclip and count of a row are a button of 48 × 44 px
+  that opens the viewer without the mail; the server function `getMailFiles`
+  reads what the mail's page lists. The foot of the viewer names the mail and
+  leads to it. Mail marked as spam, undecided or pending has no such button: a
+  tap opens the mail, which says so first. While "With files" is in force, a row
+  names its first five files on a line of their own (`fileNames` of a search
+  row).
+- **The viewer** covers the window and is dark in either theme. A swipe, the
+  left and right arrow keys, the round arrows of a wide window and the types at
+  the foot move between the files; "2 of 3" says where it is, and nothing
+  happens past either end (the page's `overscroll-behavior-x` is `none` while it
+  is open, or a phone's browser would go back a page). An image is as large as
+  it fits and never larger than it is; a PDF scrolls through its pages, with up,
+  down and space as well, as the shown file has the focus. Any other type says
+  "This type has no preview." and a file whose bytes are not what it says, or a
+  PDF with a password, "This file cannot be shown.", both with a download
+  button. Two fingers enlarge, as on any page of fumi. Escape, the cross and
+  Android's back gesture close it (a modal `<dialog>`).
+- **While it is read** a PDF says how much has come ("Loading 12 of 48 kB") over
+  a bar. The images beside the shown file are read ahead; a PDF is read once it
+  is looked at.
 
 ### Details
 
@@ -1531,7 +1559,7 @@ part of the page's own HTML.
   the frame's policy refuses it. A part of the mail tells nobody that it was
   opened, so the tracking rules only keep a hidden one from loading remote
   images of its style (see Images). The same route serves the pictures of the
-  attachment tiles (see Attachments), so it serves any part that can be shown as
+  files of a mail (see Files), so it serves any part that can be shown as
   an image, with or without a `Content-ID`; a mail's style sheet can name such a
   part relative to the frame (`url(inline/3)`), which shows the mail's own part
   and tells nobody. The route answers like the image route (`GET`/`HEAD`,
@@ -1986,9 +2014,10 @@ paths at those sizes; nothing in the build generates them.
   never asked for, the title and the page variable its script would have
   changed, its plain text from More and back, its Cc address on the page, its
   attachments, and a tap on one saving it under its Japanese name with its bytes
-  while the page stays), a reload, an ID that names no mail, and a hostile mail
-  (`test/hostile-mail.mjs`): every element and attribute the browser parses in
-  the frame is on the allow-list, its only links are the allowed ones, its
+  while the page stays; its files moved through by the keys, the buttons and a
+  finger, also from the list), a reload, an ID that names no mail, and a hostile
+  mail (`test/hostile-mail.mjs`): every element and attribute the browser parses
+  in the frame is on the allow-list, its only links are the allowed ones, its
   images come only from `data:`, fumi's image route or its attached raster part
   (not its SVG part), nothing in it runs, the Worker asked for exactly its
   eleven public remote images and none of its tracking ones, and its only
