@@ -443,6 +443,8 @@ export interface MailPage {
    */
   deliveredTo: string | null;
   subject: string | null;
+  /** Its headers name a mail it answers: the page keeps a place for the earlier messages. */
+  answers: boolean;
   code: MailListRow["code"];
   /**
    * The sign-in links the page shows, at most three, with their warnings: `words`

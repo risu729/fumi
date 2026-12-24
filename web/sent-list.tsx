@@ -1,8 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import Archive from "lucide-react/icons/archive";
+import { useEffect } from "react";
 import type { SentListRow } from "../src/web-context.ts";
 import { Glyph } from "./mail-parts.tsx";
 import type { getSentList } from "./mail.ts";
+import { setReadingOrder } from "./reading-order.ts";
 import { Delivery } from "./sent-parts.tsx";
 import { Bar } from "./shell.tsx";
 import { receivedTime } from "./time.ts";
@@ -11,6 +13,8 @@ export type SentData = Awaited<ReturnType<typeof getSentList>>;
 
 /** Mail that was sent, newest first; `later`: a page that starts below the newest. */
 export function SentList({ loaded, later }: { loaded: SentData; later: boolean }) {
+  // The arrows of an opened mail follow no list that is not beside it.
+  useEffect(() => setReadingOrder([]), []);
   return (
     <div className="mx-auto max-w-3xl">
       <Bar title="Sent" />

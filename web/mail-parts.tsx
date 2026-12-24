@@ -2,23 +2,17 @@
 import Bell from "lucide-react/icons/bell";
 import BellOff from "lucide-react/icons/bell-off";
 import Check from "lucide-react/icons/check";
+import ChevronRight from "lucide-react/icons/chevron-right";
 import CirclePause from "lucide-react/icons/circle-pause";
 import EyeOff from "lucide-react/icons/eye-off";
 import Clock from "lucide-react/icons/clock";
 import Copy from "lucide-react/icons/copy";
-import Funnel from "lucide-react/icons/funnel";
 import Mail from "lucide-react/icons/mail";
-import Sparkles from "lucide-react/icons/sparkles";
+import ShieldAlert from "lucide-react/icons/shield-alert";
+import ShieldCheck from "lucide-react/icons/shield-check";
 import TriangleAlert from "lucide-react/icons/triangle-alert";
 import UserCheck from "lucide-react/icons/user-check";
-import {
-  type ComponentType,
-  type MouseEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentType, type MouseEvent, useEffect, useRef, useState } from "react";
 import type { MailListRow, MailOutcome } from "../src/web-context.ts";
 import { phase, span, useNow } from "./expiry.ts";
 
@@ -149,66 +143,79 @@ export function reasonOf(outcome: MailOutcome): string | null {
 }
 
 /**
- * What fumi did with the mail, read aloud as "Notified security · rule Payment failed"
- * (the rule's label, else its ID in words),
- * "Not notified model policy exclusion", "Ignored Spam · model spam" or "Handled by
- * synthetic-owner". On screen the
- * result, "rule" and "model" are icons: a bell, a funnel and sparkles.
+ * What fumi did with the mail and who decided it, in one line: "Notified by rule "Payment
+ * failed"" (the rule's label, else its ID in words), "Left by the classifier · policy
+ * exclusion" or "Handled by synthetic-owner". On a mail's page a tap opens the rest
+ * (`onOpen`); imported mail has no outcome, and the line leads to its sender alone.
  */
-export function Outcome({ outcome }: { outcome: MailOutcome }) {
-  const result = resultOf(outcome.result);
-  const done = outcome.result === "notified" || outcome.result === "owner";
-  // As on its row: nobody has decided, or it failed.
-  const problem = outcome.result === "unknown" || outcome.result === "failed";
-  const decided: ReactNode =
-    outcome.by === "rule" ? (
-      <>
-        <Glyph icon={Funnel} word="rule" alone={outcome.rule === null} />
-        {/* Its readable name, else its ID in words (the owner, 2026-12-11 16:15 UTC). */}
-        {outcome.rule ? ` ${outcome.label ?? ruleWords(outcome.rule)}` : ""}
-      </>
-    ) : outcome.by === "model" ? (
-      <>
-        <Glyph icon={Sparkles} word="model" alone={outcome.reason === null} />
-        {outcome.reason ? ` ${words(outcome.reason)}` : ""}
-      </>
-    ) : outcome.reason ? (
-      words(outcome.reason)
-    ) : null;
-  return (
-    <span className="min-w-0 shrink truncate">
-      <Glyph
-        icon={result.icon}
-        word={result.word}
-        alone={
-          outcome.owner === null && outcome.category === null && decided === null && !outcome.spam
-        }
-        // A little room before the icon of who decided, so the two read as two.
-        className={`mr-0.5 ${done ? "text-text" : problem ? "text-warn" : ""}`}
-      />
-      {/* The decision marked it as spam (ADR 0021 decision 4). */}
-      {outcome.spam ? <span className="font-semibold text-warn"> Spam</span> : null}
-      {outcome.owner ? (
-        <span className="font-semibold text-text">{`${outcome.spam ? " ·" : ""} ${outcome.owner}`}</span>
-      ) : null}
-      {outcome.category === null ? null : (
-        <span className="font-semibold text-text">{`${outcome.spam ? " ·" : ""} ${words(outcome.category)}`}</span>
-      )}
-      {decided === null ? null : (
-        <>
-          {outcome.category === null && !outcome.spam ? " " : " · "}
-          {decided}
-        </>
-      )}
-    </span>
+export function HandlingLine(props: {
+  outcome: MailOutcome | null;
+  onOpen?: (() => void) | undefined;
+}) {
+  const { outcome, onOpen } = props;
+  const line = "mt-2.5 flex w-full min-w-0 items-center gap-2 text-left text-sm text-muted";
+  const result = outcome && resultOf(outcome.result);
+  const Icon = outcome?.spam ? ShieldAlert : (result?.icon ?? ShieldCheck);
+  const tone = outcome?.spam ? "text-warn" : outcome ? TONES[outcome.result] : undefined;
+  const word = outcome?.spam ? "Spam" : result?.word;
+  const text = (
+    <>
+      <Icon aria-hidden="true" size={16} strokeWidth={1.8} className={`shrink-0 ${tone ?? ""}`} />
+      <span className="min-w-0 flex-1 truncate">
+        {outcome ? (
+          <>
+            <span className="font-semibold text-text">
+              {outcome.owner ? `${word} ${outcome.owner}` : word}
+            </span>
+            {outcome.owner ? null : ` ${deciderOf(outcome)}`}
+          </>
+        ) : (
+          "Sender and delivery"
+        )}
+      </span>
+    </>
+  );
+  return onOpen ? (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      onClick={onOpen}
+      className={`${line} min-h-11 rounded-xl border border-line px-3 hover:bg-hover`}
+    >
+      {text}
+      <ChevronRight aria-hidden="true" size={17} strokeWidth={1.8} className="shrink-0" />
+    </button>
+  ) : (
+    <p className={line}>{text}</p>
   );
 }
 
+/** Who decided, why and in which category: "by rule "Payment failed" · billing". */
+function deciderOf(outcome: MailOutcome) {
+  const by =
+    outcome.by === "model"
+      ? "by the classifier"
+      : outcome.by !== "rule"
+        ? null
+        : outcome.rule
+          ? `by rule \u201C${outcome.label ?? ruleWords(outcome.rule)}\u201D`
+          : "by a rule";
+  // The reason `spam` of mail marked as spam is not said twice.
+  const reason =
+    outcome.by !== "rule" && outcome.reason && !(outcome.spam && outcome.reason === "spam")
+      ? words(outcome.reason)
+      : null;
+  const said = [by, reason, outcome.category ? words(outcome.category) : null]
+    .filter((part) => part !== null)
+    .join(" · ");
+  return by || said === "" ? said : `· ${said}`;
+}
+
 /**
- * The verification code the mail asks to type, and a button that copies it. The button
- * is the copy icon alone; its name says what it copies, which is not always what the
- * mail wrote: `236213` for `L-236213`. Beside it the page says what a click did, for a
- * moment. The code is the sender's text like the rest of the mail.
+ * The verification code the mail asks to type, and a button that copies it. The button's
+ * name says what it copies, which is not always what the mail wrote: `236213` for
+ * `L-236213`; for a moment it says what a click did. The code is the sender's text like the
+ * rest of the mail.
  *
  * Shown until it expires, then for 12 hours as expired without Copy, then not at all
  * (docs/verification-codes.md#expiry; owner, 2026-12-12 05:34 UTC). When the text states
@@ -229,23 +236,65 @@ export function Code({
   const now = useNow(initial);
   const state = phase(code, now);
   if (state === "gone") return null;
-  const name = `Copy code ${code.value}`;
   const expired = state === "expired";
   const status = code.stated ? "Code expired" : "Code likely expired";
-  const until = code.stated ? `Expires in ${span(Date.parse(code.expiresAt) - now)}` : null;
-  const tone = code.stated ? "text-warn" : "text-muted";
   return expired ? (
-    <p className="mt-0.5 flex min-h-11 min-w-0 items-center gap-2">
+    <p className="mt-2.5 flex min-h-12 min-w-0 items-center gap-2 rounded-2xl bg-hover px-4">
       <span className="min-w-0 truncate font-code text-[17px] text-muted line-through">
         {code.display}
       </span>
-      <span className={`shrink-0 text-sm font-medium ${tone}`}>{status}</span>
+      <span
+        className={`shrink-0 text-sm font-semibold ${code.stated ? "text-warn" : "text-muted"}`}
+      >
+        {status}
+      </span>
     </p>
   ) : (
-    <Copyable value={code.value} name={name} className="mt-0.5" copyNow={copyNow}>
-      <span className="min-w-0 truncate font-code text-xl">{code.display}</span>
-      {until ? <span className="order-last shrink-0 text-sm text-muted">{until}</span> : null}
-    </Copyable>
+    <LiveCode code={code} now={now} copyNow={copyNow} />
+  );
+}
+
+function LiveCode(props: {
+  code: NonNullable<MailListRow["code"]>;
+  now: number;
+  copyNow: (() => void) | undefined;
+}) {
+  const { code } = props;
+  const { result, copy } = useCopy(code.value);
+  useCopyNow(copy, props.copyNow);
+  return (
+    <div className="mt-2.5 flex min-w-0 items-center gap-3 rounded-2xl bg-hover py-3 pr-3 pl-4">
+      <div className="min-w-0 flex-1">
+        {/* All of it, on two lines if it must: it may be typed on another device. */}
+        <p
+          className={`font-code leading-8 wrap-anywhere ${code.display.length > 9 ? "text-[21px]" : "text-[27px]"}`}
+        >
+          {code.display}
+        </p>
+        {code.stated ? (
+          <p className="text-[13px] text-muted">
+            {`Expires in ${span(Date.parse(code.expiresAt) - props.now)}`}
+          </p>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        aria-label={`Copy code ${code.value}`}
+        onClick={() => void copy()}
+        className="flex h-12 min-w-28 shrink-0 items-center justify-center gap-2 rounded-xl bg-text px-4 text-[15px] font-semibold text-on hover:opacity-90"
+      >
+        {result?.copied ? (
+          <Check aria-hidden="true" size={17} strokeWidth={2} />
+        ) : (
+          <Copy aria-hidden="true" size={17} strokeWidth={2} />
+        )}
+        {result === null ? "Copy" : result.copied ? "Copied" : "Not copied"}
+      </button>
+      {/* Outside the button, whose name stays the action: a status is read out. */}
+      <output className="sr-only">
+        {result === null ? "" : result.copied ? `Copied ${code.value}` : "Not copied"}
+      </output>
+    </div>
   );
 }
 
@@ -293,52 +342,6 @@ function useCopyNow(copy: () => Promise<void>, done: (() => void) | undefined) {
     window.addEventListener("focus", run, { once: true });
     return () => window.removeEventListener("focus", run);
   }, [copy]);
-}
-
-/**
- * `children` (how `value` is shown), a 44 px button named `name` that copies `value`, and
- * beside it, for a moment, what a click did: `copied`, by default "Copied <value>".
- */
-export function Copyable({
-  value,
-  name,
-  copied = `Copied ${value}`,
-  className,
-  copyNow,
-  children,
-}: {
-  value: string;
-  name: string;
-  copied?: string;
-  className?: string;
-  /** Copies `value` once as the page opens, then calls this (a notification's tap). */
-  copyNow?: (() => void) | undefined;
-  children: ReactNode;
-}) {
-  const { result, copy } = useCopy(value);
-  useCopyNow(copy, copyNow);
-  return (
-    <p className={["flex items-center gap-1", className].filter(Boolean).join(" ")}>
-      {children}
-      <button
-        type="button"
-        aria-label={name}
-        title={name}
-        onClick={() => void copy()}
-        className="relative flex size-11 shrink-0 items-center justify-center rounded-full text-text hover:bg-hover"
-      >
-        {result?.copied ? (
-          <Check aria-hidden="true" size={17} strokeWidth={1.8} />
-        ) : (
-          <Copy aria-hidden="true" size={17} strokeWidth={1.8} />
-        )}
-      </button>
-      {/* Outside the button, whose name stays the action: a status is read out. */}
-      <output className="shrink-0 text-sm text-muted">
-        {result === null ? "" : result.copied ? copied : "Not copied"}
-      </output>
-    </p>
-  );
 }
 
 /** The To addresses of a mail: the first one and how many more there are. */

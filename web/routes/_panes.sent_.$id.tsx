@@ -1,9 +1,9 @@
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
-import ArrowLeft from "lucide-react/icons/arrow-left";
+import { createFileRoute } from "@tanstack/react-router";
 import Paperclip from "lucide-react/icons/paperclip";
 import type { SentPage } from "../../src/web-context.ts";
 import { PaneFailed } from "../load-failed.tsx";
-import { Copyable, Glyph } from "../mail-parts.tsx";
+import { CopyId, Reading } from "../mail-bar.tsx";
+import { Glyph } from "../mail-parts.tsx";
 import { Conversation } from "../conversation.tsx";
 import { getConversation, getSentMail } from "../mail.ts";
 import { ReplyText } from "../reply-text.tsx";
@@ -36,48 +36,11 @@ export const Route = createFileRoute("/_panes/sent_/$id")({
 
 function SentMailPage() {
   const loaded = Route.useLoaderData();
-  const router = useRouter();
-  return (
-    <div className="mx-auto max-w-3xl lg:mx-0">
-      {/* On a wide window the list is beside it, and there is nothing to go back to. */}
-      <header className="border-b border-line px-3 py-1.5 lg:hidden">
-        <Link
-          to="/sent"
-          aria-label="Back to sent mail"
-          title="Back to sent mail"
-          // Back in the app's history where there is one, so the list comes back as it
-          // was; else to the newest sent mail.
-          onClick={(event) => {
-            // A click that opens a new tab or window keeps the link's own address.
-            if (
-              !router.history.canGoBack() ||
-              event.button !== 0 ||
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey
-            )
-              return;
-            event.preventDefault();
-            router.history.back();
-          }}
-          className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
-        >
-          <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
-        </Link>
-      </header>
-      {loaded.status === "ready" ? (
-        <>
-          <Mail
-            key={loaded.mail.id}
-            mail={loaded.mail}
-            now={loaded.now}
-            timeZone={loaded.timeZone}
-          />
-          <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
-        </>
-      ) : (
-        <main className="px-5 py-6 text-sm text-muted">
+  const { id } = Route.useParams();
+  if (loaded.status !== "ready")
+    return (
+      <Reading id={id} state={null} list="/sent">
+        <main className="px-4 py-6 text-sm text-muted lg:px-5">
           {loaded.status === "not_allowed"
             ? "This sign-in may not read mail."
             : loaded.status === "not_found"
@@ -86,8 +49,18 @@ function SentMailPage() {
                 ? "The content of this sent mail is not available."
                 : "The mail could not be loaded. Reload to try again."}
         </main>
-      )}
-    </div>
+      </Reading>
+    );
+  return (
+    <Reading
+      id={loaded.mail.id}
+      state={null}
+      list="/sent"
+      more={<CopyId id={loaded.mail.id} name="sent mail ID" />}
+    >
+      <Mail key={loaded.mail.id} mail={loaded.mail} now={loaded.now} timeZone={loaded.timeZone} />
+      <Conversation conversation={loaded.conversation} subject={loaded.mail.subject} />
+    </Reading>
   );
 }
 
@@ -122,9 +95,11 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
   const sent = receivedTime(mail.sentAt, now, timeZone);
   return (
     <main>
-      <div className="border-b border-line px-5 py-4">
-        <h1 className="text-xl font-semibold wrap-anywhere">{mail.subject || "(no subject)"}</h1>
-        <p className="mt-3 flex items-baseline justify-between gap-3">
+      <div className="px-4 pt-1 pb-1 lg:px-5 lg:pt-5">
+        <h1 className="text-[21px] leading-7 font-semibold wrap-anywhere">
+          {mail.subject || "(no subject)"}
+        </h1>
+        <p className="mt-2 flex items-baseline justify-between gap-3">
           <span className="min-w-0 text-base font-semibold wrap-anywhere">{mail.from}</span>
           {sent ? (
             <time dateTime={mail.sentAt} className="shrink-0 text-[13px] text-faint tabular-nums">
@@ -142,9 +117,11 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
         ) : null}
       </div>
       {mail.body === null ? (
-        <p className="px-5 py-6 text-sm text-muted">The body of this mail is not available.</p>
+        <p className="px-4 py-6 lg:px-5 text-sm text-muted">
+          The body of this mail is not available.
+        </p>
       ) : (
-        <div className="px-5 py-5">
+        <div className="px-4 py-5 lg:px-5">
           {mail.body.text.trim() === "" ? (
             <p className="text-sm text-muted">This mail has no text.</p>
           ) : (
@@ -156,7 +133,7 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
         </div>
       )}
       {mail.attachments.length > 0 ? (
-        <ul className="border-t border-line px-5 py-3 text-sm">
+        <ul className="border-t border-line px-4 py-3 lg:px-5 text-sm">
           {mail.attachments.map((file, index) => (
             // The list never changes while the page is shown; names can repeat.
             // oxlint-disable-next-line react/no-array-index-key
@@ -169,8 +146,8 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
         </ul>
       ) : null}
       {mail.recipients && mail.recipients.length > 0 ? (
-        <section className="border-t border-line px-5 py-3 text-sm">
-          <h2 className="mb-1 text-[13px] font-medium text-muted">Delivery</h2>
+        <section className="border-t border-line px-4 py-3 lg:px-5 text-sm">
+          <h2 className="mb-1 text-[13px] font-semibold text-muted">Delivery</h2>
           <ul>
             {mail.recipients.map((recipient) => (
               <li key={recipient.address} className="flex justify-between gap-3 py-0.5">
@@ -183,14 +160,6 @@ function Mail({ mail, now, timeZone }: { mail: SentPage; now: number; timeZone: 
           </ul>
         </section>
       ) : null}
-      <footer className="border-t border-line px-5 py-2 text-[13px] text-muted">
-        <Copyable value={mail.id} name="Copy sent mail ID" copied="Copied sent mail ID">
-          <span className="min-w-0 wrap-anywhere">
-            <span className="sr-only">Sent mail ID </span>
-            <code className="font-mono">{mail.id}</code>
-          </span>
-        </Copyable>
-      </footer>
     </main>
   );
 }

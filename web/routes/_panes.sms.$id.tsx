@@ -1,9 +1,9 @@
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
-import ArrowLeft from "lucide-react/icons/arrow-left";
+import { createFileRoute } from "@tanstack/react-router";
 import type { SmsPage } from "../../src/web-context.ts";
 import { PaneFailed } from "../load-failed.tsx";
-import { MailStatePanel } from "../mail-state.tsx";
-import { Code, Copyable, Outcome } from "../mail-parts.tsx";
+import { CopyId, Reading } from "../mail-bar.tsx";
+import { StateBox } from "../mail-state.tsx";
+import { Code, HandlingLine } from "../mail-parts.tsx";
 import { getSms } from "../mail.ts";
 import { receivedTime } from "../time.ts";
 
@@ -20,48 +20,28 @@ export const Route = createFileRoute("/_panes/sms/$id")({
 
 function SmsScreen() {
   const loaded = Route.useLoaderData();
-  const router = useRouter();
-  return (
-    <div className="mx-auto max-w-3xl lg:mx-0">
-      {/* On a wide window the list is beside it, and there is nothing to go back to. */}
-      <header className="border-b border-line px-3 py-1.5 lg:hidden">
-        <Link
-          to="/"
-          aria-label="Back to the mail list"
-          title="Back to the mail list"
-          // Back in the app's history where there is one, so the list comes back as it
-          // was, at its place; else to the newest mail.
-          onClick={(event) => {
-            // A click that opens a new tab or window keeps the link's own address.
-            if (
-              !router.history.canGoBack() ||
-              event.button !== 0 ||
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey
-            )
-              return;
-            event.preventDefault();
-            router.history.back();
-          }}
-          className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-hover"
-        >
-          <ArrowLeft aria-hidden="true" size={20} strokeWidth={1.8} />
-        </Link>
-      </header>
-      {loaded.status === "ready" ? (
-        <Sms sms={loaded.sms} now={loaded.now} timeZone={loaded.timeZone} />
-      ) : (
-        <main className="px-5 py-6 text-sm text-muted">
+  const { id } = Route.useParams();
+  if (loaded.status !== "ready")
+    return (
+      <Reading id={id} state={null}>
+        <main className="px-4 py-6 text-sm text-muted lg:px-5">
           {loaded.status === "not_allowed"
             ? "This sign-in may not read SMS."
             : loaded.status === "not_found"
               ? "There is no such SMS."
               : "The SMS could not be loaded. Reload to try again."}
         </main>
-      )}
-    </div>
+      </Reading>
+    );
+  return (
+    <Reading
+      id={loaded.sms.id}
+      state={loaded.sms.state}
+      // The ID that fumi's MCP tools take (`read_sms`), as a mail's page has its own.
+      more={<CopyId id={loaded.sms.id} name="SMS ID" />}
+    >
+      <Sms sms={loaded.sms} now={loaded.now} timeZone={loaded.timeZone} />
+    </Reading>
   );
 }
 
@@ -74,9 +54,9 @@ function Sms({ sms, now, timeZone }: { sms: SmsPage; now: number; timeZone: stri
   const received = receivedTime(sms.receivedAt, now, timeZone);
   return (
     <main>
-      <div className="border-b border-line px-5 py-4">
+      <div className="px-4 pt-1 pb-1 lg:px-5 lg:pt-5">
         <div className="flex items-baseline justify-between gap-3">
-          <h1 className="min-w-0 text-xl font-semibold wrap-anywhere">
+          <h1 className="min-w-0 text-[21px] leading-7 font-semibold wrap-anywhere">
             <span className="sr-only">SMS from </span>
             {sms.sender}
           </h1>
@@ -95,23 +75,11 @@ function Sms({ sms, now, timeZone }: { sms: SmsPage; now: number; timeZone: stri
             {sms.line}
           </p>
         ) : null}
-        {sms.outcome ? (
-          <p className="mt-2 flex min-w-0 text-sm text-muted">
-            <Outcome outcome={sms.outcome} />
-          </p>
-        ) : null}
-        {sms.state ? (
-          <MailStatePanel
-            key={sms.id}
-            id={sms.id}
-            state={sms.state}
-            now={now}
-            timeZone={timeZone}
-          />
-        ) : null}
+        {sms.outcome ? <HandlingLine outcome={sms.outcome} /> : null}
+        {sms.state ? <StateBox state={sms.state} now={now} timeZone={timeZone} /> : null}
         {sms.code ? <Code code={sms.code} now={now} /> : null}
       </div>
-      <div className="px-5 py-5">
+      <div className="px-4 py-5 lg:px-5">
         {sms.text.trim() === "" ? (
           <p className="text-sm text-muted">This SMS has no text.</p>
         ) : (
@@ -120,15 +88,6 @@ function Sms({ sms, now, timeZone }: { sms: SmsPage; now: number; timeZone: stri
           </p>
         )}
       </div>
-      {/* The ID that fumi's MCP tools take (`read_sms`), as the mail page shows its own. */}
-      <footer className="border-t border-line px-5 py-2 text-[13px] text-muted">
-        <Copyable value={sms.id} name="Copy SMS ID" copied="Copied SMS ID">
-          <span className="min-w-0 wrap-anywhere">
-            <span className="sr-only">SMS ID </span>
-            <code className="font-mono">{sms.id}</code>
-          </span>
-        </Copyable>
-      </footer>
     </main>
   );
 }

@@ -96,8 +96,9 @@ const metadataSchema = v.fallback(
     to: v.fallback(v.array(address), []),
     cc: v.fallback(v.array(address), []),
     bcc: v.fallback(v.array(address), []),
+    inReplyTo: text,
   }),
-  { subject: null, from: null, to: [], cc: [], bcc: [] },
+  { subject: null, from: null, to: [], cc: [], bcc: [], inReplyTo: null },
 );
 type Addresses = v.InferOutput<typeof metadataSchema>["to"];
 const addresses = (entries: Addresses) =>
@@ -567,6 +568,7 @@ async function read(
       bcc: addresses(metadata.bcc),
       deliveredTo: deliveredTo(mail, metadata),
       subject: metadata.subject,
+      answers: Boolean(metadata.inReplyTo?.trim()),
       code: webCode(mail.code, mail.received_at, now()),
       signIn: mail.sign_in && {
         candidates: mail.sign_in.candidates.map(({ url, host, label, words, offered }) => ({

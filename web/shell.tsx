@@ -48,14 +48,23 @@ export function Bar({ title, children }: { title: string; children?: ReactNode }
 /**
  * The frame of every screen: the places of the app along the bottom on a phone and down
  * the left side on a wider window, and the screen beside them. `place` is the place an
- * opened mail belongs to, whose link is then no link to this page.
+ * opened mail belongs to, whose link is then no link to this page. `reading`: a mail is
+ * open, whose own buttons take the place of the bar on a phone.
  */
-export function Shell({ place, children }: { place?: string | undefined; children: ReactNode }) {
+export function Shell({
+  place,
+  reading = false,
+  children,
+}: {
+  place?: string | undefined;
+  reading?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div className="md:flex">
       <nav
         aria-label="Places"
-        className="fixed inset-x-0 bottom-0 z-10 flex h-[60px] border-t border-line bg-surface px-2 md:sticky md:top-0 md:h-dvh md:w-52 md:shrink-0 md:flex-col md:gap-0.5 md:border-t-0 md:border-r md:px-3 md:py-3"
+        className={`fixed inset-x-0 bottom-0 z-10 h-[60px] border-t border-line bg-surface px-2 md:sticky md:top-0 md:h-dvh md:w-52 md:shrink-0 md:flex-col md:gap-0.5 md:border-t-0 md:border-r md:px-3 md:py-3 print:hidden ${reading ? "hidden" : "flex"} md:flex`}
       >
         <p className="hidden h-11 shrink-0 items-center gap-3 px-3 text-lg font-semibold md:mb-1 md:flex">
           <img src="/icon.svg" alt="" width={24} height={24} />
@@ -76,7 +85,7 @@ export function Shell({ place, children }: { place?: string | undefined; childre
           </Link>
         ))}
       </nav>
-      <div className="min-w-0 flex-1 pb-[60px] md:pb-0">{children}</div>
+      <div className={`min-w-0 flex-1 md:pb-0 ${reading ? "" : "pb-[60px]"}`}>{children}</div>
     </div>
   );
 }

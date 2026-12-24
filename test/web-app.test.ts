@@ -306,7 +306,8 @@ describe("web client", () => {
     expect(page.text).toContain('<span class="text-faint">To </span>+817000000000');
     expect(page.text).toContain("Your verification code is 482913. &quot;&gt;&lt;img");
     expect(page.text).toContain('aria-label="Copy code 482913"');
-    expect(page.text).toContain(`<code class="font-mono">${sms!.id}</code>`);
+    // Its ID stands behind More, which only a script opens.
+    expect(page.text).toContain('aria-label="More"');
     expect(page.text).not.toContain("<img/src=x");
     expect(page.text).not.toContain("<script>alert");
     expect((await send(`/sms/sms_${crypto.randomUUID()}`, { as: "texts" })).text).toContain(
@@ -439,7 +440,7 @@ describe("web client", () => {
       [1, "Left", "bell-off"],
     ] as const)
       expect(pages[index]!.text).toMatch(
-        new RegExp(`title="${word}"[^>]*><svg\\b[^>]*\\bclass="lucide [^"]*lucide-${icon}`),
+        new RegExp(`class="lucide [^"]*lucide-${icon} [^>]*>.*?</svg>.*?>${word}</span>`, "s"),
       );
     // The recipient is on the mail's page, not on the row.
     expect(await spoken(row("plain"))).not.toContain("service@example.invalid");
@@ -938,7 +939,7 @@ describe("web client", () => {
     for (const shown of [
       // Character references stay as the page wrote them.
       "Subject &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;",
-      "Sender &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;, about this mail11 Dec 2026, 06:30",
+      "Sender &quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;11 Dec 2026, 06:30",
       "L-236213",
       "First line.\n  An indented line &quot;&gt;&lt;img",
       "https://example.invalid/a?b=1&amp;c=2",
@@ -946,19 +947,16 @@ describe("web client", () => {
     ])
       expect(said).toContain(shown);
     // The addresses and the outcome line as the list shows it are on the page (the owner,
-    // 2026-12-12 03:15 UTC); how fumi handled it in detail is folded behind the sender.
+    // 2026-12-12 03:15 UTC); how fumi handled it in detail is behind that line.
     expect(said).toContain(
       `Fromfrom${"&quot;&gt;&lt;img/src=x/onerror=alert(1)&gt;&lt;script&gt;alert(2)&lt;/script&gt;"}@example.invalid`,
     );
     expect(said).toContain("Cccopy@example.invalidBccblind@example.invalid");
-    expect(said).toContain("Left");
-    expect(said).toContain("policy exclusion");
+    expect(said).toContain("Left by the classifier · policy exclusion");
     expect(said).not.toContain("Envelope from");
-    expect(text).toContain('<button type="button" aria-expanded="false" title="About this mail"');
-    expect(text).toMatch(
-      /<button type="button" aria-label="Copy code 236213"[^>]*class="relative /,
-    );
-    expect(text).toContain('aria-label="Back to the mail list"');
+    expect(text).toMatch(/<button type="button" aria-haspopup="dialog"[^>]*>.*?Left<\/span>/s);
+    expect(text).toContain('<button type="button" aria-label="Copy code 236213"');
+    expect(text).toContain('aria-label="Back to the list"');
     // The place of the app a mail belongs to stays marked, and only it.
     expect(
       await Promise.all(
@@ -984,12 +982,12 @@ describe("web client", () => {
       },
     });
     const many = await spoken((await send("/m/mail_synthetic-many", { as: "reader" })).text);
-    expect(many).toContain("nameless@example.invalid, about this mail");
+    expect(many).toContain("nameless@example.invalid");
     expect(many).not.toContain("From");
     expect(many).toContain("to9@example.invalid and 2 more");
     expect(many).not.toContain("to10@example.invalid");
 
-    // A mail with HTML shows it in a frame that runs no scripts, with a switch to text.
+    // A mail with HTML shows it in a frame that runs no scripts; its text is behind More.
     await env.MAIL_ARCHIVE.put(
       "synthetic/web-app/html",
       "<p>Your order <b>shipped</b>.</p><img src=https://example.invalid/pixel.png>",
@@ -1002,12 +1000,10 @@ describe("web client", () => {
     expect(frames[0]).toContain(
       'sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"',
     );
-    expect(html.text).toMatch(/<button type="button" aria-pressed="false"[^>]*>.*Text only/s);
     // The page's HTML has the mail's HTML in no form; the frame loads it on its own.
     expect(html.text).not.toContain("pixel.png");
     expect(html.text).not.toContain("<b>shipped");
     expect(text).not.toMatch(/<iframe\b/);
-    expect(text).not.toContain("Text only");
     expect(text).not.toContain("too large to show");
 
     // A text part too large for the body: a note instead of "no text" and an attachment.

@@ -688,6 +688,12 @@ await catalog
   )
   .run();
 
+/** Picks one line of More on an opened mail. */
+async function pick(page, line) {
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: line }).click();
+}
+
 async function visit(size, colorScheme) {
   const name = `${size}-${colorScheme}`;
   const context = await browser.newContext({ ...sizes[size], colorScheme, deviceScaleFactor: 2 });
@@ -1136,7 +1142,7 @@ async function visit(size, colorScheme) {
   };
   await deep.click();
   await page.getByRole("heading", { name: "Synthetic subject 54" }).waitFor();
-  const backLink = page.getByRole("link", { name: "Back to the mail list" });
+  const backLink = page.getByRole("link", { name: "Back to the list" });
   if (panes) {
     await inPlace();
     // The open mail's row is marked, and another one opens in its place.
@@ -1208,10 +1214,11 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).pathname, "/m/mail_synthetic-0", name);
   // The page says who sent it and to whom, how fumi handled it as the list does, and its
   // text as the mail wrote it (the owner, 2026-12-12 03:15 UTC); the rest of what is known
-  // about the mail is folded behind the sender (2026-12-11 17:13 UTC).
-  const about = page.getByRole("button", { name: /^Example Code Host ?, about this mail$/ });
+  // about the mail is behind that line (2026-12-11 17:13 UTC).
+  const about = page.getByRole("button", {
+    name: "Notified by rule \u201CDevice sign-in\u201D · security",
+  });
   await about.waitFor();
-  assert.equal(await about.getAttribute("aria-expanded"), "false", name);
   const facts = async (part) =>
     (await part.locator("dt, dd").allTextContents()).map((text) =>
       text.replace(/\d{1,2} \w{3} \d{4}, \d\d:\d\d$/, "<time>"),
@@ -1222,13 +1229,8 @@ async function visit(size, colorScheme) {
     ["From", "sender@example.invalid", "To", "codehost@example.invalid"],
     name,
   );
-  assert.equal(
-    await page.locator("main h1 ~ p:has(span[title='Notified'])").textContent(),
-    "Notified security · rule Device sign-in",
-    name,
-  );
   assert.equal(await page.getByText("Envelope from").count(), 0, name);
-  // A tap on the sender opens the rest in place: how fumi handled it (the rule as
+  // A tap on it opens the rest beside the mail: how fumi handled it (the rule as
   // configured, the classifier, the notification's lane and the job), then the envelope,
   // the server that handed the mail to Cloudflare and Cloudflare's verdict.
   const target = await about.boundingBox();
@@ -1236,9 +1238,8 @@ async function visit(size, colorScheme) {
   // A read that fails says so in place, and a tap on "Try again" reads again.
   await page.route("**/api/web/fn/**", (route) => route.abort());
   await about.click();
-  const info = page.getByRole("region", { name: "About this mail" });
+  const info = page.getByRole("dialog", { name: "Sender and handling" });
   await info.getByText("The details could not be loaded.").waitFor();
-  assert.equal(await about.getAttribute("aria-expanded"), "true", name);
   await page.unroute("**/api/web/fn/**");
   // The refused read is the only problem so far.
   assert.ok(
@@ -1251,6 +1252,10 @@ async function visit(size, colorScheme) {
   );
   problems.length = 0;
   await info.getByRole("button", { name: "Try again" }).click();
+  await info.getByText("codehost.example is verified as the sending domain").waitFor();
+  // How it arrived is folded below what fumi did.
+  assert.equal(await info.getByText("Envelope from").isVisible(), false, name);
+  await info.getByText("Authentication and delivery").click();
   await info.getByText("Envelope from").waitFor();
   const infoFacts = await facts(info);
   // Then the sender's BIMI logo and what it rests on (docs/bimi.md).
@@ -1314,7 +1319,7 @@ async function visit(size, colorScheme) {
     summaryTarget.width >= 44 && summaryTarget.height >= 44,
     `${name} ${JSON.stringify(summaryTarget)}`,
   );
-  const expression = info.locator("details code");
+  const expression = info.locator("dl details code");
   assert.equal(await expression.isVisible(), false, name);
   await shot("mail-info");
   await condition.click();
@@ -1322,19 +1327,21 @@ async function visit(size, colorScheme) {
   assert.equal(await sideways(), false, name);
   await condition.press("Enter");
   assert.equal(await expression.isVisible(), false, name);
-  // A second tap folds it; opened again, it shows what was read without reading again.
-  await about.click();
+  // Escape closes it and gives the focus back; opened again, it shows what was read
+  // without reading again.
+  await page.keyboard.press("Escape");
   await info.waitFor({ state: "detached" });
+  assert.ok(await about.evaluate((element) => element === document.activeElement), name);
   const reads = [];
   const count = (request) => {
     if (request.url().includes("/api/web/fn/")) reads.push(request.url());
   };
   page.on("request", count);
   await about.click();
-  await info.getByText("Envelope from").waitFor();
+  await info.getByText("How fumi handled it").waitFor();
   page.off("request", count);
   assert.deepEqual(reads, [], name);
-  await about.click();
+  await info.getByRole("button", { name: "Close" }).click();
   await info.waitFor({ state: "detached" });
   await page.getByText("Device: Chromium on Linux").waitFor();
   assert.equal(await page.getByText("the mail is written in HTML").count(), 0, name);
@@ -1373,18 +1380,16 @@ async function visit(size, colorScheme) {
   await page.getByRole("button", { name: "Copy code 482913" }).waitFor();
   assert.equal(await page.getByText("Copied 482913").count(), 0, name);
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "", name);
-  // The mail's ID, as fumi's MCP tools take it, copies from the foot of the page.
+  // The mail's ID, as fumi's MCP tools take it, copies from More, which then closes.
   const mailId = new URL(page.url()).pathname.slice("/m/".length);
   assert.match(mailId, /^mail_synthetic-/, name);
-  const idLine = page.locator("main footer");
-  assert.equal(await idLine.locator("code").textContent(), mailId, name);
-  await idLine.getByRole("button", { name: "Copy mail ID" }).click();
+  await pick(page, "Copy mail ID");
   // The status names what was copied, not the ID again, which would push the line wider
   // than a phone.
-  await idLine.getByRole("status").getByText("Copied mail ID").waitFor();
+  await page.getByRole("status").getByText("Copied mail ID", { exact: true }).waitFor();
   assert.equal(await sideways(), false, name);
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), mailId, name);
-  await idLine.getByText("Copied mail ID").waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("dialog").count(), 0, name);
   // The place of the app stays marked while a mail is open.
   assert.deepEqual(
     await page
@@ -1465,7 +1470,8 @@ async function visit(size, colorScheme) {
       right: subject.right - frame.right,
     };
   });
-  assert.deepEqual(inset, { left: 20, right: 20 }, name);
+  const gutter = panes ? 20 : 16;
+  assert.deepEqual(inset, { left: gutter, right: gutter }, name);
   // The frame follows the app's scheme: in the dark one, light grounds and borders become
   // dark (a yellow highlight too) and text that would be hard to read light, also beside
   // a small icon, while the brand's dark header and the text on a gradient stay; in the light one, the mail is as
@@ -1660,18 +1666,13 @@ async function visit(size, colorScheme) {
   assert.equal(page.url(), before, name);
   await scrollTo("mail", false);
   await shot("mail-page-html");
-  // "Text only" shows the mail's text instead of its HTML, and back.
-  await page.getByRole("button", { name: "Text only" }).click();
+  // More shows the mail's text instead of its HTML, and back.
+  await pick(page, "Show as plain text");
   await page.getByText("Shown as text; the mail is written in HTML.").waitFor();
   await page.getByText("数量 100 株").waitFor();
   assert.equal(await page.locator("iframe").count(), 0, name);
-  assert.equal(
-    await page.getByRole("button", { name: "Text only" }).getAttribute("aria-pressed"),
-    "true",
-    name,
-  );
   await shot("mail-page-text");
-  await page.getByRole("button", { name: "Text only" }).click();
+  await pick(page, "Show as the sender wrote it");
   await mailFrame.getByRole("cell", { name: "約定単価" }).waitFor();
   // A mail's address works by itself, rendered on the Worker, and an ID that names no
   // mail says so.
@@ -2219,7 +2220,10 @@ async function visit(size, colorScheme) {
   await off("From: cloud@example.invalid").waitFor();
   assert.equal(query(), "invoice from:cloud@example.invalid", name);
   assert.equal(await box.inputValue(), "invoice", name);
-  assert.equal(await page.getByRole("link", { name: /^Example Cloud, / }).count(), 1, name);
+  // The chips change before the rows of the new search arrive.
+  const clouds = page.getByRole("link", { name: /^Example Cloud, / });
+  await clouds.nth(1).waitFor({ state: "detached" });
+  assert.equal(await clouds.count(), 1, name);
   panel = await openFilter("To");
   await panel.getByRole("combobox", { name: "To" }).fill("own");
   await panel.getByRole("option", { name: "owner@example.invalid" }).click();
@@ -2552,7 +2556,7 @@ async function visit(size, colorScheme) {
   await shot("sent-page");
   // Follow up through MCP with just the sent ID, never addresses or the body.
   await page.evaluate(() => navigator.clipboard.writeText(""));
-  await page.getByRole("button", { name: "Copy sent mail ID" }).click();
+  await pick(page, "Copy sent mail ID");
   await page.getByRole("status").getByText("Copied sent mail ID").waitFor();
   assert.equal(
     await page.evaluate(() => navigator.clipboard.readText()),
@@ -2560,27 +2564,24 @@ async function visit(size, colorScheme) {
     name,
   );
   assert.equal(await sideways(), false, name);
-  // A link to another sent message reuses this route. Its feedback must be fresh
-  // even on a slow run where the previous confirmation has already timed out.
-  const previousStatus = await page.locator("main footer output").elementHandle();
+  // A link to another sent message reuses this route: what was said of the one before
+  // goes with it.
   await conversation.getByRole("link", { name: /next@example.invalid/ }).click();
   await page.getByRole("heading", { name: "A second synthetic note" }).waitFor();
-  assert.equal(await previousStatus.evaluate((output) => output.isConnected), false, name);
-  await previousStatus.dispose();
   assert.equal(await page.getByText("Copied sent mail ID").count(), 0, name);
   assert.equal(
     await page.evaluate(() => navigator.clipboard.readText()),
     "sent_send_synthetic-screens",
     name,
   );
-  await page.getByRole("button", { name: "Copy sent mail ID" }).click();
+  await pick(page, "Copy sent mail ID");
   await page.getByRole("status").getByText("Copied sent mail ID").waitFor();
   assert.equal(
     await page.evaluate(() => navigator.clipboard.readText()),
     "sent_send_synthetic-follow-up",
     name,
   );
-  const backToSent = page.getByRole("link", { name: "Back to sent mail" });
+  const backToSent = page.getByRole("link", { name: "Back to the list" });
   if (panes) await page.goBack();
   else await backToSent.click();
   await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
@@ -2596,8 +2597,10 @@ async function visit(size, colorScheme) {
   // The reply's page shows the send it answers, and opens it.
   await page.goto(`${access.origin}/m/mail_synthetic-sent-reply`);
   await page.getByRole("heading", { name: "Re: Synthetic quarterly report" }).waitFor();
-  await conversation.getByText("To first@example.invalid and 1 more").waitFor();
-  const rowHeights = await conversation
+  // Above the text, as what it answers.
+  const answered = page.getByRole("region", { name: "Earlier messages" });
+  await answered.getByText("To first@example.invalid and 1 more").waitFor();
+  const rowHeights = await answered
     .locator("a")
     .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
   for (const height of rowHeights) assert.ok(height >= 44, `${name} conversation row ${height}`);
@@ -2631,8 +2634,8 @@ async function visit(size, colorScheme) {
   await page.emulateMedia({ media: "screen", colorScheme });
   await report.waitFor({ state: "hidden" });
 
-  // Text only keeps the original lines and their safe links, including on paper.
-  await page.getByRole("button", { name: "Text only" }).click();
+  // The text keeps the original lines and their safe links, including on paper.
+  await pick(page, "Show as plain text");
   await frame.waitFor({ state: "detached" });
   await showQuote.waitFor();
   const earlierLink = page.locator(`main p a[href="${quotedUrl}"]`);
@@ -2647,7 +2650,7 @@ async function visit(size, colorScheme) {
   await earlierLink.waitFor();
   await page.emulateMedia({ media: "screen", colorScheme });
   await earlierLink.waitFor({ state: "hidden" });
-  await conversation.getByText("To first@example.invalid and 1 more").click();
+  await answered.getByText("To first@example.invalid and 1 more").click();
   await page.getByRole("heading", { name: "Synthetic quarterly report" }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/sent/sent_send_synthetic-screens", name);
   assert.deepEqual(problems, [], name);
@@ -3026,10 +3029,9 @@ async function visit(size, colorScheme) {
     await copyDigits(row);
     assert.equal(new URL(page.url()).pathname, "/", name);
     await row.getByRole("link").click();
-    const copyId = page.getByRole("button", { name: `Copy ${kind} ID` });
-    await copyId.waitFor();
+    await page.getByRole("button", { name: "More" }).waitFor();
     await copyDigits(page.locator("main"));
-    await copyId.click();
+    await pick(page, `Copy ${kind} ID`);
     await page.getByRole("status").getByText(`Copied ${kind} ID`).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), id, name);
     assert.equal(await sideways(), false, name);
@@ -3108,20 +3110,25 @@ async function visit(size, colorScheme) {
   await status.getByText("The owner must reply.").waitFor();
   await status.getByText("by synthetic-agent").waitFor();
   // Kept: Done and Back to To do, each one tap.
-  assert.equal(await status.getByRole("button", { name: "Keep" }).count(), 0, name);
+  const actions = page.getByRole("group", { name: "Actions" });
+  assert.equal(await actions.getByRole("button", { name: "Keep" }).count(), 0, name);
   await shot("mail-state");
-  await Promise.all([called(), status.getByRole("button", { name: "Done" }).click()]);
+  await Promise.all([called(), actions.getByRole("button", { name: "Done" }).click()]);
+  // Done goes on to the mail of the list beside it that still asks for something; opened by
+  // its address on a phone, there is no list to go on in. The row says so too.
+  if (panes) {
+    await page.waitForURL((url) => url.pathname === "/m/mail_synthetic-0");
+    await keptRow.getByRole("link", { name: /, done, / }).click();
+  }
   await status.getByText("by web").waitFor();
-  // The row beside the open mail says so too.
-  if (panes) await keptRow.getByRole("link", { name: /, done, / }).waitFor();
-  await status.getByRole("button", { name: "Keep" }).waitFor();
-  assert.equal(await status.getByRole("button", { name: "Done" }).count(), 0, name);
+  await actions.getByRole("button", { name: "Keep" }).waitFor();
+  assert.equal(await actions.getByRole("button", { name: "Done" }).count(), 0, name);
   // Back to To do takes the decision back; Keep then keeps it with no note.
-  await Promise.all([called(), status.getByRole("button", { name: "Back to To do" }).click()]);
-  await status.getByRole("button", { name: "Done" }).waitFor();
-  await Promise.all([called(), status.getByRole("button", { name: "Keep" }).click()]);
-  await status.getByRole("button", { name: "Back to To do" }).waitFor();
-  assert.equal(await status.getByRole("button", { name: "Keep" }).count(), 0, name);
+  await Promise.all([called(), actions.getByRole("button", { name: "Back to To do" }).click()]);
+  await actions.getByRole("button", { name: "Done" }).waitFor();
+  await Promise.all([called(), actions.getByRole("button", { name: "Keep" }).click()]);
+  await actions.getByRole("button", { name: "Back to To do" }).waitFor();
+  assert.equal(await actions.getByRole("button", { name: "Keep" }).count(), 0, name);
   if (sizes[size].hasTouch) {
     // All mail with a start time: mail since it is new, the kept mail is marked.
     // A finger swipes the kept row left to Done, left again back to To do (it came after
@@ -3195,6 +3202,23 @@ async function openBeforeItsParts() {
     undefined,
     { text: "Small or large?", headers: { messageId: "<early-asked@example.invalid>" } },
   ]);
+  // Two older ones and a later one of the same conversation.
+  const others = [];
+  for (const [index, at, subject, answered] of [
+    [0, start - 408 * 86_400_000, "The first question", "early-asked"],
+    [1, start - 407 * 86_400_000, "The second question", "early-asked"],
+    [2, start + 60_500, "It has arrived", "early"],
+  ])
+    others.push([
+      // oxlint-disable-next-line no-await-in-loop -- A fixed handful of rows, in order.
+      await insertMail(`synthetic-early-other-${index}`, at, [
+        "Example Support",
+        "support@example.invalid",
+        subject,
+        "",
+      ]),
+      answered,
+    ]);
   const mailKey = await insertMail("synthetic-early", start + 60_000, [
     "Example Support",
     "support@example.invalid",
@@ -3211,18 +3235,19 @@ async function openBeforeItsParts() {
       },
     },
   ]);
-  await catalog.batch([
-    catalog
-      .prepare(
-        "INSERT INTO mail_reply_links (raw_key,message_id) VALUES (?,'<early-asked@example.invalid>')",
-      )
-      .bind(mailKey),
-    catalog
-      .prepare(
-        "INSERT INTO mail_reply_link_sources (raw_key,manifest_key,version,updated_at) VALUES (?,'synthetic/manifest/synthetic-early',1,0)",
-      )
-      .bind(mailKey),
-  ]);
+  await catalog.batch(
+    [[mailKey, "early-asked"], ...others].flatMap(([key, answered]) => [
+      catalog
+        .prepare("INSERT INTO mail_reply_links (raw_key,message_id) VALUES (?,?)")
+        .bind(key, `<${answered}@example.invalid>`),
+      catalog
+        .prepare(
+          `INSERT INTO mail_reply_link_sources (raw_key,manifest_key,version,updated_at)
+           SELECT raw_key,manifest_key,1,0 FROM mail_extractions WHERE raw_key=?`,
+        )
+        .bind(key),
+    ]),
+  );
   await catalog
     .prepare("INSERT INTO mail_state_start(id,start_at) VALUES(1,?)")
     .bind(new Date(start).toISOString())
@@ -3248,7 +3273,7 @@ async function openBeforeItsParts() {
   await page.frameLocator("iframe").getByText("The order is on its way.").waitFor();
   const image = page.frameLocator("iframe").locator("img");
   assert.equal(await image.evaluate((element) => element.complete), false);
-  const conversation = page.getByRole("region", { name: "This conversation" });
+  const conversation = page.getByRole("region", { name: "Earlier messages" });
   assert.equal(await conversation.count(), 0);
   answerSlowImage();
   // The frame grows until the whole image shows.
@@ -3268,10 +3293,20 @@ async function openBeforeItsParts() {
   };
   await release();
   await conversation.getByText("Which size do you need?").waitFor();
-  // Done reads the page again: the conversation stays while its new answer is held.
-  const status = page.getByRole("region", { name: "Status" });
-  await status.getByRole("button", { name: "Done" }).click();
-  await status.getByText("by web").waitFor();
+  // The last two before it stand above its text until the rest is asked for, and what
+  // came after it below.
+  assert.equal(await conversation.getByRole("listitem").count(), 2);
+  await conversation.getByRole("button", { name: "Show 1 earlier" }).click();
+  await conversation.getByText("The first question").waitFor();
+  assert.equal(await conversation.getByRole("listitem").count(), 3);
+  const later = page.getByRole("region", { name: "Later messages" });
+  await later.getByText("It has arrived").waitFor();
+  const placeOf = async (part) => (await part.boundingBox()).y;
+  const bodyAt = await placeOf(page.locator("iframe"));
+  assert.ok((await placeOf(conversation)) < bodyAt && bodyAt < (await placeOf(later)));
+  // Keep reads the page again: the conversation stays while its new answer is held.
+  await page.getByRole("group", { name: "Actions" }).getByRole("button", { name: "Keep" }).click();
+  await page.getByRole("region", { name: "Status" }).getByText("by web").waitFor();
   assert.equal(await conversation.count(), 1);
   assert.ok(await conversation.isVisible());
   await release();
@@ -3294,7 +3329,7 @@ async function openBeforeItsParts() {
   await opened.goto(`${access.origin}/m/mail_synthetic-early`);
   await opened.locator("iframe[data-ready]").waitFor();
   await opened
-    .getByRole("region", { name: "This conversation" })
+    .getByRole("region", { name: "Earlier messages" })
     .getByText("Which size do you need?")
     .waitFor();
   await direct.close();
@@ -3305,7 +3340,7 @@ async function openBeforeItsParts() {
     catalog.prepare("DELETE FROM mail_state_start"),
   ]);
   await catalog.batch(
-    [askedKey, mailKey].flatMap((key) =>
+    [askedKey, mailKey, ...others.map(([key]) => key)].flatMap((key) =>
       ["mail_reply_links", "mail_reply_link_sources", "mail_extractions", "archive_sources"].map(
         (table) => catalog.prepare(`DELETE FROM ${table} WHERE raw_key=?`).bind(key),
       ),
@@ -3391,7 +3426,7 @@ async function workThroughToDo(size) {
   if (panes) {
     await rowOf(first).click();
     await page
-      .getByRole("region", { name: "Status" })
+      .getByRole("group", { name: "Actions" })
       .getByRole("button", { name: "Keep" })
       .click();
   } else await swipe(rowOf(first), 200);
@@ -3473,7 +3508,15 @@ async function workThroughToDo(size) {
     );
     // Printed, it is the mail alone, without pages of the list beside it.
     const printed = (await page.pdf()).toString("latin1").match(/\/Type\s*\/Page\b/g).length;
-    assert.equal(printed, 2, "pages of the printed mail");
+    // One page or two, as the mail's few lines above its text come out.
+    assert.ok(printed === 1 || printed === 2, `pages of the printed mail: ${printed}`);
+    // All of the mail is on the paper, whatever its shape, and nothing to press.
+    await page.emulateMedia({ media: "print" });
+    assert.equal(await pane.isVisible(), false);
+    assert.equal(await page.getByRole("group", { name: "Actions" }).count(), 0);
+    await page.getByRole("region", { name: "Attachments" }).waitFor();
+    assert.ok(await reader.evaluate((element) => element.scrollHeight === element.clientHeight));
+    await page.emulateMedia({ media: "screen" });
     // The keyboard goes on in the mail that was opened, not after every row of the list.
     await page.keyboard.press("PageDown");
     await page.waitForFunction(() => document.querySelector("[data-open-pane]").scrollTop > 0);
@@ -3515,6 +3558,209 @@ async function workThroughToDo(size) {
     await page.unroute("**/api/web/fn/**");
     await page.getByRole("button", { name: "Try again" }).click();
     await pane.locator('a[aria-current="page"]').waitFor();
+  }
+  // From an opened mail to the ones around it, and with Done to the next one.
+  await page.goto(`${access.origin}/`);
+  await rowOf(18).click();
+  const subject = (index) =>
+    page.getByRole("heading", { name: `Synthetic subject ${index}`, exact: true }).waitFor();
+  await subject(18);
+  // The bar of the mail stands where a phone has the app's places.
+  assert.equal(await page.getByRole("navigation", { name: "Places" }).count(), panes ? 1 : 0);
+  const step = (name) => page.getByRole("link", { name, exact: true }).click();
+  await step("Next mail");
+  await subject(19);
+  await step("Previous mail");
+  await subject(18);
+  await step("Previous mail");
+  await subject(17);
+  await step("Next mail");
+  await subject(18);
+  const actions = page.getByRole("group", { name: "Actions" });
+  const stateOf = async (index) =>
+    (
+      await catalog
+        .prepare("SELECT state FROM mail_states WHERE raw_key=?")
+        .bind(`ingest/2026-12-11/synthetic-${index}/raw.eml`)
+        .first()
+    )?.state ?? "new";
+  // A second tap of the same hand decides nothing on the mail that came.
+  await actions.getByRole("button", { name: "Done" }).click();
+  await subject(19);
+  await actions.getByRole("button", { name: "Done" }).click();
+  await page.waitForTimeout(500);
+  await subject(19);
+  assert.deepEqual([await stateOf(18), await stateOf(19)], ["done", "new"], size);
+  // Undo takes it back and shows it again.
+  await page.getByRole("button", { name: "Undo" }).click();
+  await subject(18);
+  await actions.getByRole("button", { name: "Done" }).waitFor();
+  assert.equal(await stateOf(18), "new", size);
+  await page.waitForTimeout(800);
+  await actions.getByRole("button", { name: "Done" }).click();
+  await subject(19);
+  // However many were read, Back is the list, where the mail is gone.
+  const back = () => page.getByRole("link", { name: "Back to the list" }).click();
+  if (panes) await pane.locator('li[data-mail="mail_synthetic-19"] a[aria-current]').waitFor();
+  else await back();
+  await rowOf(19).waitFor();
+  await rowOf(18).waitFor({ state: "detached" });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+
+  // Undo from the list takes it back without leaving the list. Where the next mail is read
+  // slowly, a tap as it comes was meant for the one before; and an owner who went on while
+  // Done was still being written stays where they are.
+  const address = () => new URL(page.url()).pathname;
+  if (!panes) {
+    await page.getByRole("button", { name: "Undo" }).click();
+    await rowOf(18).waitFor();
+    assert.equal(address(), "/");
+    assert.equal(await stateOf(18), "new");
+    await rowOf(18).click();
+    await subject(18);
+    await actions.getByRole("button", { name: "Done" }).click();
+    await subject(19);
+    await back();
+    await rowOf(18).waitFor({ state: "detached" });
+  }
+  const slow = { GET: 0, POST: 0 };
+  await page.route("**/api/web/fn/**", async (route) => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, slow[route.request().method()]);
+    });
+    // The page may be gone by then.
+    await route.continue().catch(() => {});
+  });
+  await rowOf(20).click();
+  await subject(20);
+  // Longer than the bar is deaf, so that it counts from the mail's coming, not from the tap.
+  slow.GET = 1_200;
+  await actions.getByRole("button", { name: "Done" }).click();
+  await subject(21);
+  await actions.getByRole("button", { name: "Done" }).click();
+  await page.waitForTimeout(900);
+  await subject(21);
+  assert.equal(await stateOf(21), "new");
+  Object.assign(slow, { GET: 0, POST: 1_000 });
+  await actions.getByRole("button", { name: "Done" }).click();
+  if (panes) await rowOf(12).click();
+  else await back();
+  await page.getByRole("status").getByText("Done", { exact: true }).waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(address(), panes ? "/m/mail_synthetic-12" : "/");
+  assert.deepEqual(
+    [await stateOf(20), await stateOf(21), await stateOf(22)],
+    ["done", "done", "new"],
+  );
+  slow.POST = 0;
+  await page.unroute("**/api/web/fn/**", { behavior: "wait" });
+
+  // Undo on the page writes back the note a mail was done with; refused by a newer
+  // decision, it says so and shows that one.
+  const noteOf = async () =>
+    await catalog
+      .prepare(
+        "SELECT state,note FROM mail_states WHERE raw_key='ingest/2026-12-11/synthetic-3/raw.eml'",
+      )
+      .first();
+  await catalog
+    .prepare(
+      `INSERT INTO mail_states(raw_key,kind,state,received_at,changed_at,actor,principal,note)
+       VALUES('ingest/2026-12-11/synthetic-3/raw.eml','mail','done',?,?,'synthetic-agent','service:synthetic','Paid.')`,
+    )
+    .bind(new Date(start - 141 * 60_000).toISOString(), Date.now() - 60_000)
+    .run();
+  await page.goto(`${access.origin}/m/mail_synthetic-3`);
+  const status = page.getByRole("region", { name: "Status" });
+  await status.getByText("Paid.", { exact: true }).waitFor();
+  const keep = actions.getByRole("button", { name: "Keep" });
+  await keep.click();
+  await status.getByText("by web", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await status.getByText("Paid.", { exact: true }).waitFor();
+  assert.deepEqual(await noteOf(), { state: "done", note: "Paid." }, size);
+  await keep.click();
+  await actions.getByRole("button", { name: "Back to To do" }).waitFor();
+  await catalog
+    .prepare(
+      "UPDATE mail_states SET state='done',note='Refunded.' WHERE raw_key='ingest/2026-12-11/synthetic-3/raw.eml'",
+    )
+    .run();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByText("Someone changed it meanwhile; this is the latest.").waitFor();
+  await status.getByText("Refunded.", { exact: true }).waitFor();
+
+  if (!panes) {
+    // Nothing covers the bar, and it fits, also on the narrowest phone and on a tablet.
+    await catalog
+      .prepare(
+        "UPDATE mail_states SET state='kept' WHERE raw_key='ingest/2026-12-11/synthetic-3/raw.eml'",
+      )
+      .run();
+    for (const width of [320, 360, 768, 1000]) {
+      // oxlint-disable-next-line no-await-in-loop -- One width after the other.
+      await page.setViewportSize({ width, height: 900 });
+      // oxlint-disable-next-line no-await-in-loop
+      await page.reload();
+      const sent = actions.getByRole("button", { name: "Done" });
+      // oxlint-disable-next-line no-await-in-loop
+      await sent.waitFor();
+      // oxlint-disable-next-line no-await-in-loop
+      await pick(page, "Copy mail ID");
+      const note = page.getByRole("status").filter({ hasText: "Copied mail ID" });
+      // oxlint-disable-next-line no-await-in-loop
+      await note.waitFor();
+      // oxlint-disable-next-line no-await-in-loop
+      const [button, notice] = [await sent.boundingBox(), await note.boundingBox()];
+      assert.ok(notice.y + notice.height < button.y, `the notice covers Done at ${width} px`);
+      assert.ok(
+        // oxlint-disable-next-line no-await-in-loop
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        `the bar is wider than ${width} px`,
+      );
+    }
+    await page.setViewportSize(sizes[size].viewport);
+    // With no next mail to go on to, "Back to To do" takes the place of Done: a double tap
+    // does not take Done back.
+    await page.reload();
+    await actions.getByRole("button", { name: "Done" }).waitFor();
+    // The page is read again slowly, so that the time counts from the new buttons.
+    await page.route("**/api/web/fn/**", async (route) => {
+      if (route.request().method() === "GET")
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1_200);
+        });
+      await route.continue().catch(() => {});
+    });
+    await actions.getByRole("button", { name: "Done" }).click();
+    const reopen = actions.getByRole("button", { name: "Back to To do" });
+    await reopen.click();
+    await page.waitForTimeout(900);
+    assert.equal((await noteOf()).state, "done");
+    await reopen.click();
+    await actions.getByRole("button", { name: "Done" }).waitFor();
+    await page.unroute("**/api/web/fn/**", { behavior: "wait" });
+  } else {
+    // A tap in the empty part of the side sheet leaves it open; one beside it closes it.
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "Sender and handling" }).click();
+    const sheet = page.getByRole("dialog", { name: "Sender and handling" });
+    await sheet.getByText("How fumi handled it").waitFor();
+    const { x: left, height } = await sheet.boundingBox();
+    await page.mouse.click(left + 60, height - 20);
+    assert.equal(await sheet.count(), 1);
+    await page.mouse.click(left - 60, height - 20);
+    await sheet.waitFor({ state: "detached" });
+    // Beside the sent mail, no arrows of the list before it.
+    await page.goto(`${access.origin}/`);
+    await rowOf(12).click();
+    await page.getByRole("link", { name: "Next mail" }).waitFor();
+    await page.getByRole("link", { name: "Sent", exact: true }).click();
+    await page.getByRole("heading", { name: "Sent", exact: true }).waitFor();
+    await page.goBack();
+    await subject(12);
+    await page.getByRole("heading", { name: "Sent", exact: true }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Next mail" }).count(), 0);
   }
   assert.deepEqual(problems, [], size);
   await catalog.batch([

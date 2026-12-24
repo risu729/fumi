@@ -60,6 +60,11 @@ Date: 2026-12-24
   publishes none, no initials either. The owner asked at 11:37 UTC for no
   stand-in and at 11:49 UTC for the logos without a certificate too ("true, it
   does not tell whether it is official, but it makes mail easier to find").
+- **An opened mail** has Done and Keep under the thumb on a phone and over the
+  mail on a laptop, and Done opens the next mail that still asks for something;
+  arrows lead to the mails around it. What fumi did with it is one line; why,
+  the sender's verification, the plain text and the mail's ID are one tap
+  further. A reply has what it answers above its text.
 - **Filters**: one chip for each field, which opens a list of single choices and
   applies the choice at once. The filter sheet goes.
 - **Files** open from the list's paperclip in a viewer that moves between a

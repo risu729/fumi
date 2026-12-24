@@ -422,23 +422,20 @@ the reasons in words left the row for its density
 | "Pending" | `clock` |
 | "Failed" | `triangle-alert`, amber |
 
-On the mail page why is the owner plugin, else the category, else the deciding
-rule's label or its ID in words ("synthetic shop receipts"; "Rule" when the ID
-was not kept), else the classifier's reason ("Classifier" without one) or the
-job's code in words. The owner asked on 2026-12-11 at 16:05 UTC for no policy
-IDs and the details behind a tap; a rule's readable label (owner, 2026-12-11
-16:15 UTC) takes the place of its ID when it has one.
-
-Some words of that line are icons (`Glyph` in `web/mail-parts.tsx`). The owner
-asked for that on seeing the line in words (2026-12-11 09:54 UTC:
-"use icons and so on properly and make the design easy to read: icons in place
-of some of the words, not a screen built of icons"). Each icon
-keeps its word for a screen reader, and as a tooltip, which a phone does not
-show. So a word with nothing after it stays on screen beside its icon: "Failed",
-"Notified" without a category, "rule" without an ID and "model" without a
-reason. The category, a rule's label or ID, a reason and an address stay text.
-"Left" is `bell-off` and "Ignored" `eye-off` there, "rule" is `funnel` and
-"model" `sparkles`.
+On the mail page the line says the result and who decided it: "Notified by rule
+"Payment failed" · billing" with the rule's label or its ID in words ("by a
+rule" when the ID was not kept) and the category, "Left by the classifier ·
+policy exclusion", "Handled by kogane", or the job's code in words. The owner
+asked on 2026-12-11 at 16:05 UTC for no policy IDs and the details behind a tap;
+a rule's readable label (owner, 2026-12-11 16:15 UTC) takes the place of its ID
+when it has one. Its one icon is the result's, as on a row ("Left" is
+`bell-off`, "Ignored" `eye-off`). The owner had asked for icons in place of some
+of the words (2026-12-11 09:54 UTC: "use icons and so on properly and make the
+design easy to read: icons in place of some of the words, not a screen built of
+icons"); since [ADR 0030](adr/0030-redesign-the-web-client.md) who decided is in
+words again, as the line is a sentence. An icon that stands for a word (`Glyph`
+in `web/mail-parts.tsx`) keeps it for a screen reader, and as a tooltip, which a
+phone does not show.
 
 It is read with the row from the [routing dispatch](routing-dispatch.md)'s own
 records (`listLiveMail`): the mail's row in `routing_dispatch_jobs`, the
@@ -465,8 +462,8 @@ details:
 Whatever the result, the answer's `spam` is true when the decision marked the
 mail as spam (`routing_dispatch_jobs.spam`,
 [ADR 0021](adr/0021-flag-and-close-spam.md) decision 4: a spam rule or the
-classifier's spam answer), and the line then reads "Spam" after the result, as
-in "Ignored Spam · model spam".
+classifier's spam answer), and the line then reads "Spam" in place of the
+result, in the colour of a problem, as in "Spam by the classifier".
 
 The lanes are read before the job's state: a receipt settles a lane at once, and
 the job is restated only on the next routing pass.
@@ -537,10 +534,10 @@ list left it out), as fumi did not notify the owner of it.
 `/mail?q=is:todo` (State: To do) lists the live mail and SMS still to do as one
 list. A `new` or `kept` row's sender is bold, a `kept` or `done` row has a mark,
 and a finger swipes a row left to Done (or back to To do) and right to Keep,
-with an Undo for 6 s; a mail or SMS page has a "Status" region with Done, Keep
-and Back to To do. [Mail state](mail-state.md#the-web-client) describes them, as
-the owner asked on 2026-12-11 at 16:44 UTC for a state that replaces Gmail's
-INBOX.
+with an Undo for 6 s; a mail or SMS page has Done, Keep and Back to To do in its
+[bar](#the-bar-of-an-opened-mail), and a "Status" region.
+[Mail state](mail-state.md#the-web-client) describes them, as the owner asked on
+2026-12-11 at 16:44 UTC for a state that replaces Gmail's INBOX.
 
 ### Filters
 
@@ -818,22 +815,57 @@ downloaded there yet. Sending and replying from the browser are part C.
 
 `/m/<id>` shows one mail (`readMailPage` in `src/mail-read.ts`,
 `web/routes/_panes.m.$id.tsx`): its subject, the sender's name (its address when
-it has none), which opens the [details](#details), the full time, the header's
-addresses (the sender's address when its name is shown above and is not the
-address itself, then the To, Cc and Bcc addresses, one row per field with its
-word, the first ten of a field until its "and N more" is tapped, then "Envelope
-to", the address fumi received a live mail at, when no To, Cc or Bcc address is
-it (a mailing list, a Bcc or an empty To; never for mail Gmail forwarded, which
-arrived at fumi's own address; the owner could not see where a mail with an
-empty To had arrived, 2026-12-12 17:30 UTC)), the [outcome](#outcome) line
-(imported mail has none), the verification code with its copy
-button ("Expires in 9 min" beside it when the mail stated the lifetime; once
-expired the code struck through and "Code expired", or "Code likely expired",
-without the button, for 12 hours), the body (its [HTML](#mail-html) in a frame,
-or its text), the attachments' names and sizes, each a link that downloads it,
-and at its foot the mail's ID with a copy button. The window's title is the
-subject. The page reads any mail ID the MCP tools read, imported mail too; that
-mail has no code or outcome.
+it has none), the full time, the header's addresses (the sender's address when
+its name is shown above and is not the address itself, then the To, Cc and Bcc
+addresses, one row per field with its word, the first ten of a field until its
+"and N more" is tapped, then "Envelope to", the address fumi received a live
+mail at, when no To, Cc or Bcc address is it (a mailing list, a Bcc or an empty
+To; never for mail Gmail forwarded, which arrived at fumi's own address; the
+owner could not see where a mail with an empty To had arrived, 2026-12-12 17:30
+UTC)), the [outcome](#outcome) in one line that opens the [details](#details)
+("Notified by rule "Payment failed"", "Left by the classifier · policy
+exclusion", "Spam …"; "Sender and delivery" for imported mail, which has none),
+the [state](mail-state.md#the-web-client) with its note, the verification code
+in a box with a Copy button ("Expires in 9 min" under it when the mail stated
+the lifetime; once expired the code struck through and "Code expired", or "Code
+likely expired", without the button, for 12 hours), the messages before it when
+it is a reply ([conversation](#conversation)), the body (its [HTML](#mail-html)
+in a frame, or its text), the attachments' names and sizes, each a link that
+downloads it. The window's title is the subject. The page reads any mail ID the
+MCP tools read, imported mail too; that mail has no code or outcome.
+
+### The bar of an opened mail
+
+A mail, an SMS and a sent mail open in one frame (`Reading` in
+`web/mail-bar.tsx`, [ADR 0030](adr/0030-redesign-the-web-client.md)):
+
+- **What to do with it.** Done, Keep and Back to To do, those that would change
+  its state ([mail state](mail-state.md#the-web-client)): at the foot of a
+  phone's screen, under the thumb, where the app's places are otherwise, and
+  over the mail on a wide window.
+- **Done goes on** to the next mail or SMS of the list still marked new or kept,
+  or, after the last one, to the nearest before it. With none, or on a phone for
+  a mail opened by its address alone, which has no list, the page stays; it also
+  stays where the owner went while the change was being written. "Done" with an
+  Undo shows for 6 s over the foot of the screen. Undo writes the state and the
+  note it had again, and returns to the mail from the one that Done opened; from
+  anywhere else, the list too, the owner stays there. A second tap within 0.8 s
+  of the next mail coming on screen does nothing: it was meant for the mail
+  before.
+- **Arrows** at the top right go to the mail before and after it in the list it
+  was opened from, as that list was on screen (`web/reading-order.ts`; To do's
+  sections one after the other). They and Done replace the page's address, so
+  Back is the list, however many mails were read. Beside the list of sent mail
+  there are none.
+- **More** holds what is needed seldom: Sender and handling (the
+  [details](#details)), All mail from the sender (the list with that From
+  filter), Show as plain text or as the sender wrote it, and Copy mail ID; an
+  SMS and a sent mail have their ID there. It opens from the foot of a phone's
+  screen and under its button on a wide window (`Sheet` in `web/sheet.tsx`), and
+  closes on Escape, a tap outside, a choice and a move to another page.
+- **Printed**, a mail has none of these.
+
+### What the page shows
 
 - **Sign-in links** (`SignInLinks` in `web/sign-in-link.tsx`), below the code,
   outside the folded details, since opening a link is an action like copying the
@@ -846,38 +878,36 @@ mail has no code or outcome.
   sign-in; a warning word near it; characters that change the text's direction).
   The warning words are fumi's own word list, as
   [sign-in links](sign-in-links.md) names them. Once expired, for 12 hours: a
-  red frame and "Expired" (or a plain frame and "Likely expired (no expiry
-  stated)"), each host struck through, no Open or Copy. URLs are opened only
-  when they start with `https://`.
+  frame in the colour of a problem and "Expired" (or a plain frame and "Likely
+  expired (no expiry stated)"), each host struck through, no Open or Copy. URLs
+  are opened only when they start with `https://`.
 - **Reservations** (`web/reservations.tsx`), below the sign-in links: the
   flights and events the mail states about itself, with their times and a copy
   button for each booking reference, only for a live mail whose sender is
   authenticated and that is not spam ([reservations](reservations.md)).
-- **Mail ID.** The ID the MCP tools take (`mail_<uuid>`), in a monospace line at
-  the foot of the page, with a 44 px copy button like the code's, beside which
-  "Copied mail ID" shows for a moment (not the ID again, which would make the
-  line wider than a phone), so the owner can name the mail to Claude or a bot
-  (owner, 2026-12-11 16:06 UTC:
-  "show the mail's ID, with a copy button, so that I can tell Claude or a bot
-  about it or report it").
-- **Text.** Mail without an HTML part, and any mail after "Text only" (a button
-  with a page icon, shown for mail with an HTML part), shows its text: the
-  extraction's text part, or, for mail with only an HTML part, that part read as
-  text by `htmlToText` (the reader of the list's preview), with the note "Shown
-  as text; the mail is written in HTML." The text is the sender's and is written
-  as text, never as markup. Its web addresses are links that open in a new tab
-  (`target="_blank"`, `rel="noopener noreferrer"`), as the frame's are (owner,
-  2026-12-12 10:22 UTC: "make the links in Text only into links"): `http` and
-  `https` only, none to fumi's own host (a link followed from fumi's page counts
-  as same-origin there, as for the frame), an address ending at a character a
-  URL does not hold (a space, a double quote, `<`, a Japanese word, so a host
-  written in Japanese is not linked), at final punctuation and at a `)` or `]`
-  it did not open, and none longer than 2,048 characters (`web/text-links.ts`).
-  At most 256 KiB of the text part and 512 KiB of the HTML part are read
-  (`MAIL_PAGE_LIMITS`), from the start of the stored object, and a longer mail
-  says "The mail is longer than what is shown here." Mail without a current
-  extraction, or whose stored part is missing, says "The body of this mail is
-  not available."
+- **Mail ID.** The ID the MCP tools take (`mail_<uuid>`) is a line of
+  [the More menu](#the-bar-of-an-opened-mail) that copies it, so the owner can
+  name the mail to Claude or a bot (owner, 2026-12-11 16:06 UTC: "show the
+  mail's ID, with a copy button, so that I can tell Claude or a bot about it or
+  report it").
+- **Text.** Mail without an HTML part, and any mail after "Show as plain text"
+  (in [the More menu](#the-bar-of-an-opened-mail), for mail with an HTML part),
+  shows its text: the extraction's text part, or, for mail with only an HTML
+  part, that part read as text by `htmlToText` (the reader of the list's
+  preview), with the note "Shown as text; the mail is written in HTML." The text
+  is the sender's and is written as text, never as markup. Its web addresses are
+  links that open in a new tab (`target="_blank"`, `rel="noopener noreferrer"`),
+  as the frame's are (owner, 2026-12-12 10:22 UTC: "make the links in Text only
+  into links"): `http` and `https` only, none to fumi's own host (a link
+  followed from fumi's page counts as same-origin there, as for the frame), an
+  address ending at a character a URL does not hold (a space, a double quote,
+  `<`, a Japanese word, so a host written in Japanese is not linked), at final
+  punctuation and at a `)` or `]` it did not open, and none longer than 2,048
+  characters (`web/text-links.ts`). At most 256 KiB of the text part and 512 KiB
+  of the HTML part are read (`MAIL_PAGE_LIMITS`), from the start of the stored
+  object, and a longer mail says "The mail is longer than what is shown here."
+  Mail without a current extraction, or whose stored part is missing, says "The
+  body of this mail is not available."
 - **Charsets.** The page and the frame read only UTF-8. The MIME extraction
   (`postal-mime`, in the Worker) decodes headers and body parts from their
   declared charset when fumi processes the mail (on arrival, import or repair):
@@ -900,19 +930,19 @@ mail has no code or outcome.
 - **Attachments.** Tiles below the body, two in a row on a phone and three on a
   wider window (the S/MIME signature part fumi checked is not one,
   [S/MIME signatures](smime.md#showing-it)), so the mail shows what it carries
-  when it is opened (owner, 2026-12-11 15:07 and 15:17 UTC:
-  "show previews of attachments", "make them visible when the mail body is
-  opened... I want them to enlarge when tapped"). The images the frame shows
-  from the mail's own parts are not listed again (owner, 2026-12-11 17:05 UTC:
-  "images the body refers to need not be shown as attachments"): for a mail with
-  a part the frame can show by `cid:`, the page's loader cleans the HTML as the
-  frame's route does and leaves out each part the cleaned document loads from
+  when it is opened (owner, 2026-12-11 15:07 and 15:17 UTC: "show previews of
+  attachments", "make them visible when the mail body is opened... I want them
+  to enlarge when tapped"). The images the frame shows from the mail's own parts
+  are not listed again (owner, 2026-12-11 17:05 UTC: "images the body refers to
+  need not be shown as attachments"): for a mail with a part the frame can show
+  by `cid:`, the page's loader cleans the HTML as the frame's route does and
+  leaves out each part the cleaned document loads from
   `/api/web/mail/<id>/inline/<index>` (`partsShownInFrame` in
   `src/mail-html.ts`). A link to a part, an image in a comment or in a dropped
   element or attribute, and an image part fumi does not serve by its recorded
-  type and size stay tiles. Under "Text only" such images are not shown at all.
-  A tile's upper part is the image itself for a part fumi can show as one, the
-  first page of a PDF (see PDFs), else a file icon with the name's extension
+  type and size stay tiles. Shown as plain text, such images are not shown at
+  all. A tile's upper part is the image itself for a part fumi can show as one,
+  the first page of a PDF (see PDFs), else a file icon with the name's extension
   (`XLSX`); below are the name (or "(no name)", at most two lines), the size in
   decimal units (`48 kB`, and `· 2 pages` for a PDF) and a download button. A
   part can be shown as an image when it is declared as PNG, JPEG (also
@@ -971,13 +1001,12 @@ mail has no code or outcome.
   `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`
   and `Cache-Control: no-store`, so no browser shows it as a document.
 - **Hit targets.** Every link and button of the mail page is at least 44 × 44
-  CSS px (the back arrow, "Text only", the code's and the ID's copy buttons, the
-  download buttons, a sign-in link's Open and Copy), and the screens test checks
-  it at phone and laptop size. The owner found the download control too small
-  and many hit targets wrong (2026-12-11 15:07 UTC: "the download button is too
-  small, do something about it. Many other hit targets are off too"): the
-  attachment rows were 28 px tall, "Text only" 36 px and the back arrow and copy
-  button 40 px.
+  CSS px (the bar's buttons, the outcome line, the code's Copy, the download
+  buttons, a sign-in link's Open and Copy), and the screens test checks it at
+  phone and laptop size. The owner found the download control too small and many
+  hit targets wrong (2026-12-11 15:07 UTC: "the download button is too small, do
+  something about it. Many other hit targets are off too"): the attachment rows
+  were 28 px tall, and the back arrow and copy button 40 px.
 - **Downloads.** The route answers `GET` and `HEAD` (405 otherwise) only to a
   navigation from fumi's own pages: `Sec-Fetch-Site: same-origin`,
   `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest` `document` (a followed link)
@@ -1004,7 +1033,7 @@ mail has no code or outcome.
   as `_`) and as UTF-8 `filename*` (RFC 6266). When the stored object is
   missing, the link opens the 404 answer in place of the page; the browser's
   back button returns.
-- **Back.** On a phone an arrow at the top, named "Back to the mail list"
+- **Back.** On a phone an arrow at the top, named "Back to the list"
   ([places and panes](#places-and-panes)); a wide window has the list beside the
   mail instead. The place whose list the mail was opened from stays marked, "All
   mail" for a mail opened by its address alone.
@@ -1016,28 +1045,32 @@ mail has no code or outcome.
 
 ### Details
 
-What the page does not show of a mail is folded behind its sender's name: the
-name is a button (at least 44 px each way, with a chevron that turns when open)
-that opens the details in place below it, and a second tap folds them. The owner
-first asked for such details behind a tap rather than on the page, a tap on the
-sender showing the signatures, the envelope sender and the real sending server,
-and for no policy IDs (2026-12-11 16:05 UTC:
-"the policy need not be an ID. Also, details like these could show when an icon
-is tapped", "tapping the sender should show the signatures and so on, and also
-the envelope from and the actual sending source"), then for all of
-the mail's metadata, the outcome line and the owners' results too, folded and
-opened by a tap, free to move (2026-12-11 17:13 UTC:
-"the details such as DKIM shown at the top are in the way, so make the metadata,
-owners included, the sender, the policy exclusion and so on expand when tapped.
-You may move them"), and then for the basic header fields and the outcome line
-at the list's level of detail back on the page, unfolded (2026-12-12 03:15 UTC:
-"make the basic information such as from, to, cc and bcc, and the policy and so
-on at about the level of detail the list shows, visible without expanding"). The
-details (`MailInfo` in `web/mail-details.tsx`, a region "About this mail") list
-"How fumi handled it" and "How it arrived", read only when first opened, by the
-server function `getMailDetails` (`mailDetails` in `src/web-mail.ts`), not with
-the page: the page itself reads no routing evidence and no original. The answer
-is `{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
+What the page does not show of a mail opens over it, "Sender and handling", by a
+tap on the outcome line or from [the More menu](#the-bar-of-an-opened-mail):
+from the foot of a phone's screen, and down the right side of a wide window. The
+owner first asked for such details behind a tap rather than on the page, a tap
+on the sender showing the signatures, the envelope sender and the real sending
+server, and for no policy IDs (2026-12-11 16:05 UTC: "the policy need not be an
+ID. Also, details like these could show when an icon is tapped", "tapping the
+sender should show the signatures and so on, and also the envelope from and the
+actual sending source"), then for all of the mail's metadata, the outcome line
+and the owners' results too, folded and opened by a tap, free to move
+(2026-12-11 17:13 UTC: "the details such as DKIM shown at the top are in the
+way, so make the metadata, owners included, the sender, the policy exclusion and
+so on expand when tapped. You may move them"), and then for the basic header
+fields and the outcome line at the list's level of detail back on the page,
+unfolded (2026-12-12 03:15 UTC: "make the basic information such as from, to, cc
+and bcc, and the policy and so on at about the level of detail the list shows,
+visible without expanding"). Until the redesign of 2026-12-24
+([ADR 0030](adr/0030-redesign-the-web-client.md)) they unfolded in place under
+the sender's name. The details (`MailInfo` in `web/mail-details.tsx`) say in one
+sentence whether the sending domain is verified (DMARC's result in Cloudflare's
+record; nothing for mail Gmail forwarded or without a record), then "How fumi
+handled it", and folded below it "Authentication and delivery". They are read
+only when first opened, by the server function `getMailDetails` (`mailDetails`
+in `src/web-mail.ts`), not with the page: the page itself reads no routing
+evidence and no original. The answer is
+`{ status: "ready", sender, handling, now, timeZone }`, or `not_allowed` (no
 `mail:read`), `not_found` or `unavailable` (the log has
 `web_mail_details_failed` with the error's name only); a failed read says "The
 details could not be loaded." with a "Try again" button, and is tried again on
@@ -1046,15 +1079,15 @@ from a row's icon and sender until 2026-12-24 are gone
 ([ADR 0030](adr/0030-redesign-the-web-client.md)): a tap on a row opens the
 mail.
 
-- **"How it arrived"** (`readMailSender` in `src/mail-read.ts`): one line each,
-  with its icon and word: "Reply-To" when the mail
-  has one, "Envelope from" (the SMTP `MAIL FROM` Cloudflare was given, from the
-  receipt's `envelope.from`; "none, as a bounce has" for an empty one or `<>`),
-  "Envelope to" (the SMTP `RCPT TO` from the receipt's `envelope.to`: the
-  address fumi received the mail at, whatever its To says; for mail Gmail
-  forwarded, fumi's own address), "Sent by" (the server that handed the mail to
-  Cloudflare: its address, then its reverse DNS name when the field has one, and
-  the name it called itself in HELO when that differs; see
+- **"Authentication and delivery"** (`readMailSender` in `src/mail-read.ts`):
+  one line each, with its icon and word: "Reply-To" when the mail has one,
+  "Envelope from" (the SMTP `MAIL FROM` Cloudflare was given, from the receipt's
+  `envelope.from`; "none, as a bounce has" for an empty one or `<>`), "Envelope
+  to" (the SMTP `RCPT TO` from the receipt's `envelope.to`: the address fumi
+  received the mail at, whatever its To says; for mail Gmail forwarded, fumi's
+  own address), "Sent by" (the server that handed the mail to Cloudflare: its
+  address, then its reverse DNS name when the field has one, and the name it
+  called itself in HELO when that differs; see
   [Authentication](#authentication)), then one line per DKIM, SPF, DMARC and ARC
   result: its result word with an icon (a check for `pass`, a mark of alarm for
   `fail`, `softfail` and `permerror`), its domain, and the DMARC policy. A last
@@ -1464,12 +1497,12 @@ part of the page's own HTML.
   that does not notify. For a held mail the cleaner gives remote images no path
   (`none` in CSS), the frame's policy is `img-src data:` plus the mail's own
   `inline/` path, and the image route answers 403 `images_held`. The mail page
-  (`remoteImagesHeld`) shows a "Show images" button beside "Text only"; it loads
-  the frame again from `/api/web/mail/<id>/html?images=shown`, whose image paths
-  end in `?shown`, the only image requests the route serves for that mail. The
-  choice lasts for that viewing: opening the mail again, or another mail, starts
-  held. Images attached to the mail (`cid:`) still show, since they reach no
-  sender.
+  (`remoteImagesHeld`) says "Images are held back." above the mail with a "Show
+  images" button; it loads the frame again from
+  `/api/web/mail/<id>/html?images=shown`, whose image paths end in `?shown`, the
+  only image requests the route serves for that mail. The choice lasts for that
+  viewing: opening the mail again, or another mail, starts held. Images attached
+  to the mail (`cid:`) still show, since they reach no sender.
 
 - **Attached images.** As decided in ADR 0013, with the path changed to name the
   part by its index (see the note in ADR 0013's status). A `cid:` address in an
@@ -1570,10 +1603,17 @@ Implemented so far, the links (migration `0037_mail_reply_links.sql`,
 Header values are claims by the sender: a link never grants access or proves who
 wrote a mail. `mail_reply_links` has no principal: a reader shows linked mail
 only under `mail:read`, and fumi-sent mail only of the reader's own
-`principal_id` and sent states. The mail page and the page of a send show "This
-conversation" under the mail when anything else is linked
-(`src/mail-conversation.ts`, `web/conversation.tsx`, server function
-`getConversation`). Members, oldest first, the open one marked:
+`principal_id` and sent states. When anything else is linked, the pages of a
+mail and of a send show the conversation:
+
+- a mail that answers another (it has an In-Reply-To, `answers`) has "Earlier
+  messages" above its text, the last two until "Show n earlier" is tapped, with
+  the place of one kept while they are read, and "Later messages" under it;
+- any other mail, and a send, has "This conversation" under it, all of it with
+  the open one marked.
+
+It is read by `src/mail-conversation.ts` for `web/conversation.tsx` (server
+function `getConversation`). Members, oldest first:
 
 - From the anchor's own Message-ID and the IDs it names (In-Reply-To, then the
   References root and newest, as the links keep them), each round looks up by
@@ -1610,7 +1650,7 @@ found by its links. A mail with no Message-ID, or whose extraction is not done,
 walks from the IDs it names and its Gmail thread only. The conversation is read
 beside the mail on the Worker; a failed request for it leaves the page with the
 mail alone. The mail page does not wait for it: the mail shows first and the
-section is added below when it arrives (owner, 2026-12-24 11:30 UTC). When the
+conversation is added when it arrives (owner, 2026-12-24 11:30 UTC). When the
 page is read again, as after Done, the section shown stays until the new answer
 arrives. The page of a send still waits for both. MCP `read_email` returns the
 same members
@@ -1701,14 +1741,14 @@ such as the owner's push-only rule for verification codes and sign-in links
   so a notification cannot copy by itself (owner's ask, 2026-12-18 14:44 UTC). A
   code's notification has a "Copy code" button; it and a tap both open
   `/m/mail_<id>?copy=code`. That page copies the code once as it opens, unless
-  it has expired, and says "Copied 482913" beside it as a click does. Chrome
-  writes the clipboard without a click but only for a focused page, so when the
-  page is not focused yet it copies on the window's first `focus`. After the
-  attempt (copied, or "Not copied" when the browser refused) it replaces its
-  address with the one without `copy` (the mail is not read again), so a reload
-  or a step back copies nothing. When no attempt ran (the code expired, or the
-  window never got focus) the address keeps `copy=code`, and a reload copies a
-  code that is still valid.
+  it has expired, and its Copy button says "Copied" for a moment as after a
+  click. Chrome writes the clipboard without a click but only for a focused
+  page, so when the page is not focused yet it copies on the window's first
+  `focus`. After the attempt (copied, or "Not copied" when the browser refused)
+  it replaces its address with the one without `copy` (the mail is not read
+  again), so a reload or a step back copies nothing. When no attempt ran (the
+  code expired, or the window never got focus) the address keeps `copy=code`,
+  and a reload copies a code that is still valid.
 - **Same sender.** The `tag` makes a newer code or link from the same
   authenticated sender replace the older notification and alert again
   (`renotify`), so spent codes do not stack up
@@ -1731,7 +1771,7 @@ the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
 | `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
@@ -1790,9 +1830,9 @@ paths at those sizes; nothing in the build generates them.
   at the top, the "Not notified" chip only on the narrowed list, the link of
   each row to its mail page, To do's order (live codes, kept mail with its note,
   new mail) and where the list's old addresses lead, the mail page's escaping,
-  time, its sender's folded details button, the addresses (Bcc too) and the
+  time, the outcome line that opens the details, the addresses (Bcc too) and the
   outcome line on the page and the sender's details not until it is tapped,
-  attachments and their download links, frame for HTML and "Text only" button,
+  attachments and their download links, frame for HTML,
   and marked place, and its answers for no such mail, no scope and a failed
   read, the mail HTML route (its headers, the cleaned body, `HEAD`, the refused
   `Sec-Fetch-*` combinations, methods, scope and sign-in, IDs that name no mail
@@ -1920,41 +1960,44 @@ paths at those sizes; nothing in the build generates them.
   expired no line on To do and the page's struck hosts with nothing to open or
   copy. On the mail page it checks that a click on a row's icon opens it, that
   the sender's address, the To address and the outcome line show on the page,
-  the details a tap on the sender opens in place (the rule's label, classifier,
-  notification, an owner fumi sent nothing and one that declined with the note
-  on matched owners, and the result, then the envelope, the server and
-  Cloudflare's verdict, no policy hash) and folds again without a second read,
-  the body, the copy button, the marked place, the back arrow, a mail in HTML
-  only (its frame, fitted to the mail's height, its link opening outside the
-  frame, its logo loaded through fumi from a stand-in image host, its attached
-  stamp image (`cid:`) drawn from the mail, its tracking image gone and never
-  asked for, the title and the page variable its script would have changed,
-  "Text only" and back, its Cc address on the page, its attachments, and a tap
-  on one saving it under its Japanese name with its bytes while the page stays),
-  a reload, an ID that names no mail, and a hostile mail
-  (`test/hostile-mail.mjs`): every element and attribute the browser parses in
-  the frame is on the allow-list, its only links are the allowed ones, its
-  images come only from `data:`, fumi's image route or its attached raster part
-  (not its SVG part), nothing in it runs, the Worker asked for exactly its
-  eleven public remote images and none of its tracking ones, and its only
-  reported problems are the policy's refusals of its style sheet's remote image.
-  On the settings screen it checks that a device stored meanwhile shows when the
-  screen is opened again, that the test button then reaches the push service's
-  stand-in, and that an action updates the count. Last, an SMS stored meanwhile
-  shows among the mail, opens its page and returns, and Type keeps SMS alone
-  (its cross showing mail again) and Mail alone. Then a kept mail is the one row
-  of `/mail?q=is:todo`, marked "kept" for a screen reader; its page's "Status"
-  region shows the note, Done records `web` and offers Keep, Back to To do takes
-  the decision back, and Keep keeps it again with no note
+  the details a tap on the outcome line opens over it (the rule's label,
+  classifier, notification, an owner fumi sent nothing and one that declined
+  with the note on matched owners, and the result, then the envelope, the server
+  and Cloudflare's verdict, no policy hash) and closes, opening again without a
+  second read, the body, the copy button, the mail's ID from More, the marked
+  place, the back arrow, a mail in HTML only (its frame, fitted to the mail's
+  height, its link opening outside the frame, its logo loaded through fumi from
+  a stand-in image host, its attached stamp image (`cid:`) drawn from the mail,
+  its tracking image gone and never asked for, the title and the page variable
+  its script would have changed, its plain text from More and back, its Cc
+  address on the page, its attachments, and a tap on one saving it under its
+  Japanese name with its bytes while the page stays), a reload, an ID that names
+  no mail, and a hostile mail (`test/hostile-mail.mjs`): every element and
+  attribute the browser parses in the frame is on the allow-list, its only links
+  are the allowed ones, its images come only from `data:`, fumi's image route or
+  its attached raster part (not its SVG part), nothing in it runs, the Worker
+  asked for exactly its eleven public remote images and none of its tracking
+  ones, and its only reported problems are the policy's refusals of its style
+  sheet's remote image. On the settings screen it checks that a device stored
+  meanwhile shows when the screen is opened again, that the test button then
+  reaches the push service's stand-in, and that an action updates the count.
+  Last, an SMS stored meanwhile shows among the mail, opens its page and
+  returns, and Type keeps SMS alone (its cross showing mail again) and Mail
+  alone. Then a kept mail is the one row of `/mail?q=is:todo`, marked "kept" for
+  a screen reader; its page's "Status" region shows the note, Done records `web`
+  (and beside the list opens the mail still to do) and offers Keep, Back to To
+  do takes the decision back, and Keep keeps it again with no note
   ([mail state](mail-state.md#the-web-client)). Working through To do on its
   own, at both sizes: Keep on the first row on screen and its Undo, and a code
   that expires, leave the other rows where they are; Undo of Keep on a done mail
-  writes back its note; on the laptop the page itself never scrolls, a mail
-  prints on its own two pages, the opened mail takes the keyboard, the list
-  keeps its place over Back, Settings and Back finds the same list, and a list
-  that cannot be read says so and is read again. Nothing in `mise run ci` covers
-  the checks of this paragraph. The task fails on a script error, a policy
-  violation, a failed request or sideways scrolling. It is not part of
+  writes back its note; from an opened mail the arrows go to the ones around it,
+  Done opens the next one, a second tap leaves that one as it is, Undo returns,
+  and Back is the list without what is done; on the laptop the page itself never
+  scrolls, a mail prints without the list, the opened mail takes the keyboard,
+  the list keeps its place over Back, Settings and Back finds the same list, and
+  a list that cannot be read says so and is read again. Nothing in `mise run ci`
+  covers the checks of this paragraph. The task fails on a script error, a
+  policy violation, a failed request or sideways scrolling. It is not part of
   `mise run ci`: it needs a Chromium (`playwright install chromium`, or
   `PLAYWRIGHT_CHROMIUM_EXECUTABLE`).
 
