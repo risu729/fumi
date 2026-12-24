@@ -83,9 +83,9 @@ Conditions that keep the two from disturbing each other:
 
 ## Consequences
 
-- Expected from receipt to push: 3 to 5 seconds instead of about 9. This is an
-  estimate until it is
-  [measured in production](../processing-workflows.md#head-start). The list, the
+- Expected from receipt to push: 3 to 5 seconds instead of about 9. The first
+  code mail in production took 4.7
+  ([times](../processing-workflows.md#head-start)). The list, the
   preview and the mail page are ready earlier by the same amount.
 - An owner is offered from the object, beside the extraction. Every mail the
   object takes is catalogued there, not only one that an owner rule matches.

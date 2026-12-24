@@ -656,11 +656,12 @@ and verification codes arrive by Web Push.
       fill and the backfill, the code with its copy button on To do and the mail
       page, and the push of code and sign-in-link mail
       ([push](verification-codes.md#push)).
-- [ ] Push a code 3 to 5 seconds after receipt instead of about 9
+- [x] Push a code 3 to 5 seconds after receipt instead of about 9
       ([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md), owner
-      2026-12-24 11:32 UTC): start live mail in a Durable Object near the
-      catalog. Done when the [head start](processing-workflows.md#head-start) is
-      live and its times on real code mail are recorded there.
+      2026-12-24 11:32 UTC): live mail starts in a Durable Object near the
+      catalog. Live since 2026-12-24 12:18 UTC; the first code mail's push was
+      sent 4.7 seconds after receipt
+      ([times](processing-workflows.md#head-start)).
 - [ ] Mail state and routing outcomes
       ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md), owner
       2026-12-12 03:38 UTC): (a) `new` / `kept` / `done` per live mail and SMS
