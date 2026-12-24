@@ -6,6 +6,7 @@ import TriangleAlert from "lucide-react/icons/triangle-alert";
 import { useState } from "react";
 import { Reading } from "./mail-bar.tsx";
 import { openingOf } from "./opening.ts";
+import { useWaitingScreen } from "./places.ts";
 import { SenderLogo } from "./sender-logo.tsx";
 import { receivedTime } from "./time.ts";
 
@@ -58,6 +59,7 @@ export function WaitingRows({ rows }: { rows: number }) {
 
 /** A list that is still being read: rows down to the end of the screen, and no further. */
 export function WaitingList({ words }: { words: string }) {
+  useWaitingScreen();
   return (
     <div className="relative h-[calc(100dvh-7rem)] overflow-hidden md:h-[calc(100dvh-4.5rem)]">
       <output className="sr-only">{words}</output>
@@ -68,6 +70,7 @@ export function WaitingList({ words }: { words: string }) {
 
 /** A search on its way, which can take seconds: Cancel goes back to what was there before. */
 export function Searching() {
+  useWaitingScreen();
   const router = useRouter();
   const navigate = useNavigate();
   return (
@@ -191,7 +194,13 @@ function Opened(props: { list?: "/sent"; failed?: boolean }) {
   );
 }
 
-export const MailWaiting = () => <Opened />;
-export const SentWaiting = () => <Opened list="/sent" />;
+export function MailWaiting() {
+  useWaitingScreen();
+  return <Opened />;
+}
+export function SentWaiting() {
+  useWaitingScreen();
+  return <Opened list="/sent" />;
+}
 export const MailFailed = () => <Opened failed />;
 export const SentFailed = () => <Opened list="/sent" failed />;

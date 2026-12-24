@@ -217,7 +217,10 @@ function Mail({
           <MailFrame
             id={mail.id}
             showImages={mail.remoteImagesHeld && !imagesHeld}
-            onRetry={() => setTries(tries + 1)}
+            // Then the page as a whole: a sign-in that ended is renewed by nothing less.
+            onRetry={() =>
+              tries > 0 && navigator.onLine ? window.location.reload() : setTries(tries + 1)
+            }
             key={`${mail.id}:${imagesHeld}:${tries}`}
           />
         ) : (
@@ -387,6 +390,12 @@ function holdPictures(document: Document) {
   }
 }
 
+/**
+ * How tall each mail's frame was, so that one the owner returns to is as tall at once, and
+ * its page can go back to its place. Only effects write it, in the browser alone.
+ */
+const heights = new Map<string, number>();
+
 /** The tallest the frame grows; a mail whose CSS sizes it by the frame stops here. */
 const FRAME_MAX = 20_000;
 
@@ -401,9 +410,10 @@ function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void
   const src = `/api/web/mail/${id}/html${showImages ? "?images=shown" : ""}`;
   const frame = useRef<HTMLIFrameElement>(null);
   const frameId = useId();
-  // Its lines are gray until the mail is there; only once this script runs, which is what
-  // takes them away.
-  const running = useRunning();
+  // Gray lines cover it until the mail is there. Not over the frame of the Worker's HTML,
+  // which has been in view since before this script ran.
+  const [covered] = useState(useRunning());
+  const [height] = useState(() => heights.get(id));
   const [state, setState] = useState<"waiting" | "shown" | "failed">("waiting");
   const [quote, setQuote] = useState<{ parts: HTMLElement[]; fit(): void } | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -443,7 +453,9 @@ function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void
       }
       // Set on the element, not as a `style` attribute: the page's policy refuses inline
       // styles in its HTML, but not a script's.
-      element.style.height = `${Math.min(FRAME_MAX, Math.max(content, 80))}px`;
+      const tall = Math.min(FRAME_MAX, Math.max(content, 80));
+      element.style.height = `${tall}px`;
+      heights.set(id, tall);
     };
     const scheme = matchMedia("(prefers-color-scheme: dark)");
     // The scheme the frame's document was last drawn in.
@@ -561,14 +573,14 @@ function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void
       if (refit !== undefined) cancelAnimationFrame(refit);
       if (watching !== undefined) cancelAnimationFrame(watching);
     };
-  }, []);
+  }, [id]);
   if (state === "failed")
     return <NotLoaded words="The text of this mail could not be loaded." onRetry={onRetry} />;
   return (
     // Inset as the text is, so the mail's lines start under the subject and keep clear of
     // a phone's edges (owner, 2026-12-12 03:29 UTC). The frame's ground matches the page's.
     <div className="relative px-4 py-5 lg:px-5">
-      {running && state === "waiting" ? (
+      {covered && state === "waiting" ? (
         <div className="absolute inset-0 z-[1] bg-surface">
           <output className="sr-only">Loading the text</output>
           <WaitingText />
@@ -578,6 +590,7 @@ function MailFrame(props: { id: string; showImages: boolean; onRetry: () => void
         ref={frame}
         id={frameId}
         src={src}
+        style={height === undefined ? undefined : { height }}
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         title="The mail as its sender wrote it"

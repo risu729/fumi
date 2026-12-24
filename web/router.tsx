@@ -1,5 +1,6 @@
 import { createRouter } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
+import { placesKey, putsBack } from "./places.ts";
 import { requestContext } from "./request-context.ts";
 import { routeTree } from "./routeTree.gen";
 import { parseSearch, stringifySearch } from "./search-params.ts";
@@ -12,20 +13,10 @@ const responseNonce = createIsomorphicFn()
 
 export function getRouter() {
   const nonce = responseNonce();
-  // The history entry whose places were put back last.
-  let placed: string | null = null;
   return createRouter({
     routeTree,
-    // Once for each entry the browser goes to. The router would also put back the places of
-    // before a page was read again (Done, Keep), which undoes how the lists hold their rows
-    // (web/live-list.tsx). On the Worker each response has a router of its own.
-    scrollRestoration: ({ location }) => {
-      if (typeof window === "undefined") return true;
-      const { __TSR_key: entry = location.href } = location.state;
-      if (entry === placed) return false;
-      placed = entry;
-      return true;
-    },
+    scrollRestoration: ({ location }) => typeof window === "undefined" || putsBack(location),
+    getScrollRestorationKey: placesKey,
     parseSearch,
     stringifySearch,
     ...(nonce ? { ssr: { nonce } } : {}),

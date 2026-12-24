@@ -1196,15 +1196,40 @@ async function visit(size, colorScheme) {
   await shot("loading-mail");
   const headingAt = async () => (await orderHeading.boundingBox()).y;
   const waitedAt = await headingAt();
+  await page.getByRole("link", { name: "Next mail" }).focus();
   await freeReads();
   const read = page.getByRole("button", { name: "More" }).filter({ visible: true }).first();
   await read.waitFor();
   assert.equal(await headingAt(), waitedAt, `${name} the subject moved`);
+  // The bar that had the focus is gone: on a wide window the keys go on in the mail.
+  if (panes) await page.waitForFunction(() => document.activeElement.matches("[data-open-pane]"));
   // Its text comes on its own.
   await page.getByText("Loading the text").waitFor({ state: "attached" });
   await freeHtml();
   await gray.waitFor({ state: "detached" });
   await page.frameLocator("iframe").getByText("サンプル工業").first().waitFor();
+  // Another screen given up while it is read: the mail is where it was scrolled to.
+  await scrollTo("mail", true);
+  const mailTop = () =>
+    page.evaluate(
+      (beside) => (beside ? document.querySelector("[data-open-pane]").scrollTop : window.scrollY),
+      panes,
+    );
+  const leftAt = await mailTop();
+  assert.ok(leftAt > 0, name);
+  freeReads = await gate(calls);
+  await read.click();
+  await page.getByRole("button", { name: /^All mail from/ }).click();
+  const cancel = page.getByRole("button", { name: "Cancel" });
+  await cancel.click();
+  await orderHeading.waitFor();
+  await page.waitForFunction(
+    ([beside, top]) =>
+      (beside ? document.querySelector("[data-open-pane]").scrollTop : window.scrollY) === top,
+    [panes, leftAt],
+  );
+  await freeReads();
+  await page.waitForLoadState("networkidle");
   // Back finds the rows at once, however slowly they are read again.
   freeReads = await gate(calls);
   await page.goBack();
@@ -1212,16 +1237,41 @@ async function visit(size, colorScheme) {
   assert.equal(await gray.count(), 0, name);
   await freeReads();
   // A search says that it runs, and Cancel leads back to the list as it was.
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(
+    (beside) => (beside ? document.querySelector("[data-list-pane]") : window).scrollTo(0, 700),
+    panes,
+  );
   freeReads = await gate(calls);
-  await page.getByRole("combobox", { name: "Search mail" }).fill("invoice");
+  const searchFor = page.getByRole("combobox", { name: "Search mail" });
+  await searchFor.fill("invoice");
   await page.keyboard.press("Enter");
   await page.getByText("Searching mail").waitFor();
   assert.equal(await page.locator("li[data-mail]").count(), 0, name);
   assert.equal(new URL(page.url()).search, "?q=invoice", name);
+  // From the top, whatever the list was scrolled to: the search box covers none of it.
+  assert.equal(await listTop(), 0, name);
+  assert.ok(
+    await cancel.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }),
+    name,
+  );
   await shot("loading-search");
-  await page.getByRole("button", { name: "Cancel" }).click();
+  // Another search in its place: Cancel leads back past both.
+  await searchFor.fill("invoice november");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => location.search.endsWith("november"));
+  await cancel.click();
   await order.waitFor();
   assert.equal(new URL(page.url()).search, "", name);
+
+  await page.waitForFunction(
+    (beside) =>
+      (beside ? document.querySelector("[data-list-pane]").scrollTop : window.scrollY) === 700,
+    panes,
+  );
   assert.equal(await gray.count(), 0, name);
   await freeReads();
   // Older rows come where gray ones stood.
@@ -1242,11 +1292,25 @@ async function visit(size, colorScheme) {
   await page.getByText("Loading mail").waitFor({ state: "detached" });
   await page.getByRole("main").getByText("Nothing to do").waitFor();
   assert.equal(await gray.count(), 0, name);
+  // Asked for again after it failed, only that it is being read.
+  const failure = page.getByText("The page could not be loaded.");
+  await page.getByRole("link", { name: "All mail", exact: true }).click();
+  await order.waitFor();
+  await page.waitForLoadState("networkidle");
   assert.deepEqual(
     problems.filter((problem) => !problem.includes("ERR_ABORTED")),
     [],
     name,
   );
+  await page.route(calls, (route) => route.abort());
+  await page.getByRole("link", { name: "Sent" }).click();
+  await failure.waitFor();
+  await page.unroute(calls);
+  freeReads = await gate(calls);
+  await page.getByRole("link", { name: "Sent" }).click();
+  await page.getByText("Loading sent mail").waitFor({ state: "attached" });
+  assert.equal(await failure.count(), 0, name);
+  await freeReads();
   // A mail that cannot be read keeps its row's words and says so; so does its HTML alone.
   await page.goto(`${access.origin}/mail`);
   await order.waitFor();
@@ -1270,6 +1334,25 @@ async function visit(size, colorScheme) {
   await page.frameLocator("iframe").getByText("サンプル工業").first().waitFor();
   await lost.waitFor({ state: "detached" });
   await page.waitForLoadState("networkidle");
+  // Only the reads that were made to fail or that a new page cut off.
+  const madeToFail =
+    /^failed: \S+\/api\/web\/|ERR_FAILED|^console: TypeError: Failed to fetch|\b503\b/;
+  assert.deepEqual(
+    problems.filter((problem) => !madeToFail.test(problem)),
+    [],
+    name,
+  );
+  // The Worker's page has the mail in view from the start: nothing covers it again.
+  await page.addInitScript(() => {
+    window.covered = false;
+    new MutationObserver(() => {
+      window.covered ||= document.body?.textContent.includes("Loading the text") ?? false;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await page.locator("iframe[data-ready]").waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.equal(await page.evaluate(() => window.covered), false, name);
   problems.length = 0;
   // "Not notified" (-outcome:notified) narrows the list to mail nobody was told about,
   // which the list reads itself, and its cross undoes it. The address of the list from

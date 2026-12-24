@@ -16,6 +16,7 @@ import { hush, say } from "./notice.tsx";
 import { type Stop, useAround } from "./reading-order.ts";
 import { Sheet, useCloseSheet } from "./sheet.tsx";
 import { ICON_BUTTON } from "./shell.tsx";
+import { openPane } from "./wide.ts";
 
 type State = WebMailState["value"];
 const DEEDS = {
@@ -108,6 +109,13 @@ export function Reading(props: {
     comingNext = null;
     came = { id, at: performance.now() };
   }, [id, waiting]);
+
+  // The bar of the mail on its way went with what had the focus in it: the keyboard goes on in
+  // the mail, as when it was opened (web/routes/_panes.tsx).
+  useEffect(() => {
+    if (!waiting && document.activeElement === document.body)
+      openPane()?.focus({ preventScroll: true });
+  }, [waiting]);
 
   // In place of this one, so that Back leads to the list whatever was read from it.
   const open = (stop: Stop) =>

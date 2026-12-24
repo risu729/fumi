@@ -165,7 +165,10 @@ none of this: the Worker sends it with its rows or its mail in it.
   rows down to the end of the screen. A list the owner comes back to shows the
   rows it had instead, while it is read again.
 - **A search** says "Searching mail" over the gray rows, with Cancel, which goes
-  back to what was on screen before it and gives the search up.
+  back to what was on screen before it and gives the search up. A condition
+  chosen meanwhile starts another search in its place.
+- **Going back** from any of these before it has its answer finds the screen it
+  left at its place (`web/places.ts`).
 - **Older rows** come where three gray ones stand at the end of the list.
 - **A mail, SMS or send** opens with what its row said, in the places its page
   has for them: the subject, the sender with its logo, and the time
@@ -178,7 +181,7 @@ none of this: the Worker sends it with its rows or its mail in it.
   "The text of this mail could not be loaded." with Try again, which loads the
   address anew, so that a sign-in that ended goes through Access again. When
   only the frame failed (offline, or any answer that is not the mail), it is the
-  frame alone that is read again.
+  frame alone that is read again, and the page after a second failure.
 
 A file has its own ([files of a mail](#files-of-a-mail)).
 

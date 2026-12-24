@@ -157,8 +157,9 @@ function Panes() {
         {address ? (
           <>
             {/* Nothing, or in place of a list that could not be read, that it could not. A new
-                one for each list: the old one would keep what waits for this one from view. */}
-            <Outlet key={open?.id} />
+                one for each list and each read of it: the old one would keep what waits from
+                view, or its failure in view. */}
+            <Outlet key={`${open?.id}:${open?.status}`} />
             {list ? (
               <p className="hidden flex-1 items-center justify-center text-sm text-muted lg:flex">
                 Choose a mail to read it here.

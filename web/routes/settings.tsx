@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LoadFailed } from "../load-failed.tsx";
 import { Notifications } from "../notifications.tsx";
+import { useWaitingScreen } from "../places.ts";
 import { getPushState } from "../push.ts";
 import { getSession } from "../session.ts";
 import { Bar, Shell } from "../shell.tsx";
@@ -18,6 +19,7 @@ export const Route = createFileRoute("/settings")({
 });
 
 function SettingsWaiting() {
+  useWaitingScreen();
   return (
     <Shell>
       <div className="mx-auto max-w-3xl lg:mx-0">

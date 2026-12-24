@@ -1,4 +1,4 @@
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Kind } from "./filters.tsx";
 import { listReads, readQuery } from "./search-query.ts";
@@ -96,13 +96,20 @@ function Top(props: { q: string; kind: Kind | null; now: number | null }) {
   const asked = useLocation({
     select: ({ pathname, search }) => (pathname === "/mail" ? (search as ListSearch) : null),
   });
+  const router = useRouter();
   const navigate = useNavigate();
   return (
     <SearchTop
       q={asked ? queryOf(asked) : props.q}
       kind={asked ? kindOf(asked) : props.kind}
       now={props.now}
-      onSearch={(query, only) => void navigate({ to: "/mail", search: here(query, only) })}
+      onSearch={(query, only) => {
+        // In place of a search that has not answered yet: the owner never saw it, so neither
+        // Cancel nor Back leads to it.
+        const { location, resolvedLocation } = router.state;
+        const unseen = resolvedLocation !== undefined && location.href !== resolvedLocation.href;
+        void navigate({ to: "/mail", search: here(query, only), replace: unseen });
+      }}
     />
   );
 }
