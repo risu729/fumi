@@ -19,9 +19,10 @@ export interface VerificationCode {
 /**
  * Bump when the patterns change, so stored results can be rebuilt. The lifetime
  * patterns of src/code-expiry.ts count too: 2 added the code's expiry,
- * 3 added Japanese transaction password fields.
+ * 3 added Japanese transaction password fields, 4 groups with a digit in the first half
+ * (`7AB-C2D`).
  */
-export const VERIFICATION_CODE_VERSION = 3;
+export const VERIFICATION_CODE_VERSION = 4;
 /** Body characters examined, after the subject. */
 export const VERIFICATION_CODE_BODY_CHARACTERS = 3500;
 /** Subject characters examined. */
@@ -82,14 +83,17 @@ const MEETING =
 // Toll-free and navigation-dial numbers written without separators.
 const SERVICE_NUMBER = /^(?:0120|0570)\d{6}$/;
 // Candidates: digit groups (`123 456`, `1234-5678`), 4 to 10 digits, each with an
-// optional short letter prefix (`L-236213`), letter groups such as `ABC-D1E`, and 5 to 10 letters
-// and digits with at least one of each. Neighbouring letters, digits, URL and address
-// characters, dates, times, amounts and longer digit runs (`03 1234 5678`) exclude it.
+// optional short letter prefix (`L-236213`), two groups of three capital letters or digits
+// (`ABC-D1E`, `7AB-C2D`), and 5 to 10 letters and digits with at least one of each.
+// Neighbouring letters, digits, URL and address characters, dates, times, amounts and
+// longer digit runs (`03 1234 5678`) exclude it.
 const CANDIDATE =
-  /(?<![A-Za-z0-9@#&=/._+-]|\d[ -])((?:[A-Za-z]{1,4}-)?\d{3,5}[ -]\d{3,5}|(?:[A-Za-z]{1,4}-)?\d{4,10}|[A-Z]{3}-[A-Z0-9]{3}|(?=[A-Za-z0-9]{5,10}(?![A-Za-z0-9]))(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{5,10})(?![A-Za-z0-9@/_-]|\.\w|[ -]\d|[年月日時分秒円%件回名人個枚点]|,\d)/g;
+  /(?<![A-Za-z0-9@#&=/._+-]|\d[ -])((?:[A-Za-z]{1,4}-)?\d{3,5}[ -]\d{3,5}|(?:[A-Za-z]{1,4}-)?\d{4,10}|[A-Z0-9]{3}-[A-Z0-9]{3}|(?=[A-Za-z0-9]{5,10}(?![A-Za-z0-9]))(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{5,10})(?![A-Za-z0-9@/_-]|\.\w|[ -]\d|[年月日時分秒円%件回名人個枚点]|,\d)/g;
 // What may stand between a code word and a code right after it: `：`, `は`, `is`,
 // brackets and spaces.
 const LABEL_GAP = /^[\s:：は是=\-–—『「【[(（"'`*]*(?:is|was|:)?[\s:：『「【[(（"'`*]*$/i;
+// `7AB-C2D`: a digit in the first half and a letter anywhere.
+const DIGIT_FIRST_GROUP = /^(?=.{0,2}\d)(?=.*[A-Z])[A-Z0-9]{3}-[A-Z0-9]{3}$/;
 const YEAR = /^(?:19|20)\d\d$/;
 const DATE = /^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/;
 
@@ -98,6 +102,9 @@ interface Candidate extends VerificationCode {
   rank: number;
   /** Found next to a word that also names booking numbers, such as `確認番号`. */
   weak: boolean;
+  /** A group with a digit in its first half, alone on its line without a label. Product
+   * names look the same (`PS5-PRO`), so it counts only when nothing else is a candidate. */
+  fallback: boolean;
 }
 
 function plausible(token: string, before: string): boolean {
@@ -160,14 +167,18 @@ function candidates(text: string, inSubject: boolean): Candidate[] {
         else if (!inSubject && !gap.includes("\n") && gap.length <= SENTENCE_BEFORE) rank = 4;
       }
       if (!rank) continue;
-      // Letter-only groups and mixed case need a label or a line of their own.
-      if ((/^[A-Z]{3}-/.test(token) || (/[a-z]/.test(token) && /[A-Z]/.test(token))) && rank > 3)
+      // Groups with a letter and mixed case need a label or a line of their own.
+      if (
+        (/^(?=.*[A-Z])[A-Z0-9]{3}-/.test(token) || (/[a-z]/.test(token) && /[A-Z]/.test(token))) &&
+        rank > 3
+      )
         continue;
+      const fallback = rank === 3 && DIGIT_FIRST_GROUP.test(token);
       rank += penalty;
       if (rank > 4) continue;
       // A year or a date counts only right after its label.
       if ((YEAR.test(token) || DATE.test(token)) && rank > 2) continue;
-      found.push({ value: value(token), display: token, rank, weak });
+      found.push({ value: value(token), display: token, rank, weak, fallback });
     }
   }
   return found;
@@ -271,7 +282,9 @@ export function extractVerificationCode(
   const newline = text.indexOf("\n");
   const first = title || (newline < 0 ? text : text.slice(0, newline));
   // Subject and body compete on rank; different values at the best rank give no code.
-  const code = best([...candidates(first, true), ...candidates(text, false)]);
+  const found = [...candidates(first, true), ...candidates(text, false)];
+  const firm = found.filter((candidate) => !candidate.fallback);
+  const code = best(firm.length ? firm : found);
   // A conflicting or ambiguous explicit code rules out the password field too.
   if (password && code !== undefined && code?.value !== password.value) return null;
   return code ?? password ?? null;
