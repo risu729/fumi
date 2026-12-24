@@ -408,6 +408,67 @@ sender-signal cache of rules (`routing_auth_domains`) can gain or refresh a row.
 Its calls are billed to the classifier's credential and are not counted in
 `maxCallsPerDay`, so the operator bounds the run.
 
+#### Result, 2026-12-24
+
+The replay covered the 586 live mails received from 2026-12-13 to 2026-12-24
+that production's classifier had judged. The instructions were tuned over four
+versions on the 293 mails received before 2026-12-19, then fixed before any
+answer for the 293 later mails was requested. `claude-haiku-5-5` judged every
+mail with the final version; `claude-opus-5-6` then judged only the 68 mails
+Haiku proposed to close. Every request was answered in the contract.
+
+| Final version | Production | Haiku | Haiku, closures confirmed by Opus |
+| --- | --- | --- | --- |
+| Tuning mails: notify / leave / close | 63 / 212 / 18 | 60 / 199 / 34 | 60 / 201 / 32 |
+| Later mails: notify / leave / close | 54 / 197 / 42 | 64 / 195 / 34 | 64 / 197 / 32 |
+
+- **Closures.** An agent read every proposed closure. On the later mails, Haiku
+  closed one that offered a benefit the sender note tells it to keep, and
+  repeated that answer in two of three more calls. Production had closed the
+  same mail. Opus left it open each time, and none of the 64 closures it
+  confirmed was found to be wrong. It also left open three harmless ones.
+- **Little work is saved.** The 64 closures include only 18 mails that
+  production left for the sweep, out of 409, and one that it notified. Haiku
+  left 14 closed spam mails open. The sweep used six of the 18 to ask the owner
+  whether to unsubscribe, which closing them would have prevented.
+- **Notifications.** On the later mails Haiku raised 14 alerts that production
+  did not, mostly confirmations of what the owner had just done, and left 4
+  that production raised. One of those 4 asked for an answer within three days.
+  No sign-in, password or payment alert was among them.
+- **No useful abstention.** The final version never answered
+  `insufficient_information`, so ambiguity never selected a second opinion.
+- **Unstable answers.** Haiku closed 5 of 15 copies of one scam and left 10
+  open. Between the last two versions, which differ in a few sentences, 13 of
+  the 293 tuning decisions changed.
+- **Latency and cost.** Median and 95th percentile: Haiku 2.1 and 4.1 seconds on
+  the later mails, Opus 1.2 and 2.8 seconds. One pass of Haiku over 586 mails
+  cost about $0.28 and the 68 Opus calls about $0.95 at list prices.
+
+Opus also judged the 14 mails production had closed as spam and Haiku had left
+open. It kept two open: an unsolicited seminar invitation, and a genuine message
+from a service the owner uses, sent from that service's own domain. The second
+is a false closure in production.
+
+These patterns made earlier versions close mail wrongly:
+
+- a notice that a message waits on a recruiting page, sent through a recruiting
+  service's domain, was called spam;
+- a support reply asking for details about the owner's own inquiry was called
+  spam, as was the password for an attachment sent in another mail;
+- a notice about the state of a trial the owner was running was called
+  promotion.
+
+The reference is weak: labels came from the notes the sweep left, which often
+cover several mails, and from an agent's reading, not from the owner. That
+agent had seen the subjects and notes of all 586 mails before writing the
+instructions, so the later mails are not a blind holdout. Copies and threads
+were not grouped, and unfamiliar senders were not reported separately.
+
+**The replay does not support adoption.** The measured saving is small, the
+extra alerts are a regression, and one wrong closure in 34 fails the gate below.
+A stronger model confirming closures is the part that helped; production has no
+such step, and adding one is a separate decision for the owner.
+
 ### Before any live trial
 
 An ordinary `leave` can enable [remote images](../src/remote-image-gate.ts) and
