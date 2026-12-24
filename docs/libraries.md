@@ -9,7 +9,7 @@ installed.
 ## Installed foundation
 
 Bun 1.4.4, Node 26.13.0, mise tasks/lockfile, hk 2.11.1 with
-[hk-config v3.1.0](https://github.com/risu729/hk-config/tree/v3.1.0), TypeScript
+[repo-checks v3.1.0](https://github.com/risu729/repo-checks/tree/v3.1.0), TypeScript
 7.0.2, [@risu729/tsconfigs 3.0.1](https://github.com/risu729/tsconfigs), Oxlint
 1.91.0, Oxfmt 0.75.0, shared
 [Renovate configuration](https://github.com/risu729/renovate-config/tree/3.23.0).
