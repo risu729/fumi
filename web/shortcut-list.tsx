@@ -13,6 +13,7 @@ const KEYS = [
   { keys: ["J", "K"], does: "Older and newer mail" },
   { keys: ["E"], does: "Done" },
   { keys: ["S"], does: "Keep" },
+  { keys: ["R"], does: "Reply" },
   { keys: ["F"], does: "Open files" },
   { keys: ["X"], does: "Select" },
   { keys: ["C"], does: "Copy the code" },

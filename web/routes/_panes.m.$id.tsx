@@ -1,7 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import FileText from "lucide-react/icons/file-text";
+import Forward from "lucide-react/icons/forward";
 import ImageOff from "lucide-react/icons/image-off";
+import ReplyAll from "lucide-react/icons/reply-all";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import User from "lucide-react/icons/user";
 import {
@@ -14,6 +16,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ConversationResult } from "../../src/web-context.ts";
+import { Writing } from "../composer.tsx";
 import { FileStrip } from "../files.tsx";
 import { CopyId, MoreItem, Reading } from "../mail-bar.tsx";
 import { StateBox } from "../mail-state.tsx";
@@ -34,13 +37,25 @@ import { Sheet } from "../sheet.tsx";
 import { onShortcut } from "../shortcuts.ts";
 import { textLinks } from "../text-links.ts";
 import { SenderLogo } from "../sender-logo.tsx";
+import { openPane, useWide, WIDE } from "../wide.ts";
 import { MailFailed, MailWaiting, NotLoaded, PENDING, WaitingText } from "../waiting.tsx";
+
+/** What can be written of a mail, as web/routes/_panes.write.tsx names it. */
+const ANSWERS = ["reply", "all", "forward"] as const;
+type Answer = (typeof ANSWERS)[number];
+const KIND = { reply: "reply", all: "replyAll", forward: "forward" } as const;
 
 export const Route = createFileRoute("/_panes/m/$id")({
   // `copy=code`: a notification's tap opened the page, which copies the code once
   // (docs/web-client.md#notifications) and drops the request from its address.
-  validateSearch: (search: Record<string, unknown>): { copy?: "code" } =>
-    search["copy"] === "code" ? { copy: "code" } : {},
+  // `write`: an answer or a forward is written under the mail, on a wide window.
+  validateSearch: (search: Record<string, unknown>): { copy?: "code"; write?: Answer } => {
+    const write = ANSWERS.find((one) => one === search["write"]);
+    return {
+      ...(search["copy"] === "code" ? { copy: "code" } : {}),
+      ...(write ? { write } : {}),
+    };
+  },
   // The conversation is read beside the mail, which does not wait for it: its promise is
   // handed to the page (owner, 2026-12-24 11:30 UTC).
   loader: async ({ params }) => {
@@ -94,6 +109,7 @@ function MailPage() {
       now={loaded.now}
       timeZone={loaded.timeZone}
       copyNow={copyNow}
+      answer={search.write ?? null}
     />
   );
 }
@@ -107,6 +123,7 @@ function Mail({
   now,
   timeZone,
   copyNow,
+  answer,
 }: {
   mail: Loaded["mail"];
   conversation: Promise<ConversationResult>;
@@ -114,8 +131,30 @@ function Mail({
   timeZone: string;
   /** Copies the code as the page opens (a notification's tap). */
   copyNow?: (() => void) | undefined;
+  /** What is written under it. */
+  answer: Answer | null;
 }) {
   const navigate = useNavigate();
+  const wide = useWide();
+  // It stays under the mail while it is written, also in a window made narrow meanwhile.
+  const [under, setUnder] = useState<Answer | null>(null);
+  if (under !== answer && (wide || under !== null || answer === null)) setUnder(answer);
+  // A phone writes on a screen of its own.
+  const elsewhere = answer !== null && under === null;
+  useEffect(() => {
+    if (elsewhere && !matchMedia(WIDE).matches)
+      void navigate({ to: "/write", search: { [answer]: mail.id }, replace: true });
+  }, [elsewhere, answer, mail.id, navigate]);
+  const write = (how: Answer) =>
+    void (matchMedia(WIDE).matches
+      ? navigate({
+          to: "/m/$id",
+          params: { id: mail.id },
+          search: { write: how },
+          replace: true,
+          resetScroll: false,
+        })
+      : navigate({ to: "/write", search: { [how]: mail.id } }));
   const received = receivedTime(mail.receivedAt, now, timeZone);
   // The HTML as its sender wrote it, or the text of the mail for a page that reads badly.
   const [asText, setAsText] = useState(false);
@@ -132,6 +171,12 @@ function Mail({
   const address = mail.from?.address ?? null;
   const more = (
     <>
+      <MoreItem icon={ReplyAll} onPick={() => write("all")}>
+        Reply to all
+      </MoreItem>
+      <MoreItem icon={Forward} onPick={() => write("forward")}>
+        Forward
+      </MoreItem>
       <MoreItem icon={ShieldCheck} onPick={details.show}>
         Sender and handling
       </MoreItem>
@@ -166,7 +211,13 @@ function Mail({
     </Suspense>
   );
   return (
-    <Reading id={mail.id} state={mail.state} more={more}>
+    <Reading
+      id={mail.id}
+      state={mail.state}
+      more={more}
+      onReply={() => write("reply")}
+      answering={under !== null}
+    >
       <main>
         <div className="px-4 pt-1 pb-1 lg:px-5 lg:pt-5">
           <h1 className="text-[21px] leading-7 font-semibold wrap-anywhere">
@@ -234,6 +285,26 @@ function Mail({
           </Sheet>
         ) : null}
       </main>
+      {under ? (
+        <Writing
+          key={under}
+          under
+          source={{ kind: KIND[under], id: mail.id }}
+          onLeave={() => {
+            // What had the focus goes with it: the keyboard goes on in the mail. Not what the
+            // owner types elsewhere meanwhile.
+            const at = document.activeElement;
+            if (!at || at === document.body || at.closest("[data-writing]"))
+              openPane()?.focus({ preventScroll: true });
+            void navigate({
+              to: "/m/$id",
+              params: { id: mail.id },
+              replace: true,
+              resetScroll: false,
+            });
+          }}
+        />
+      ) : null}
     </Reading>
   );
 }

@@ -325,11 +325,12 @@ export async function loadParent(
   };
 }
 
+type Titled = Pick<ParentMail, "subject">;
 /**
  * Like Gmail's prefilled subject: an empty subject, or the parent's own subject,
  * gets the prefix. A subject the caller changed is sent as written.
  */
-function prefixed(subject: string, parent: ParentMail, prefix: string, existing: RegExp) {
+function prefixed(subject: string, parent: Titled, prefix: string, existing: RegExp) {
   if (subject.trim() && subject.trim() !== parent.subject) return subject;
   const base = truncateBytes(parent.subject, 998);
   if (existing.test(base)) return base;
@@ -337,11 +338,11 @@ function prefixed(subject: string, parent: ParentMail, prefix: string, existing:
   return encoder.encode(result).byteLength > 998 ? base : result;
 }
 
-export function replySubject(subject: string, parent: ParentMail): string {
+export function replySubject(subject: string, parent: Titled): string {
   return prefixed(subject, parent, "Re:", /^re\s*:/i);
 }
 
-export function forwardSubject(subject: string, parent: ParentMail): string {
+export function forwardSubject(subject: string, parent: Titled): string {
   return prefixed(subject, parent, "Fwd:", /^fwd?\s*:/i);
 }
 

@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AllMail, type AllMailData } from "../all-mail.tsx";
+import { type DraftsData, DraftsList } from "../drafts-list.tsx";
 import { type ListSearch, sentPosition } from "../list-address.ts";
 import { LoadFailed } from "../load-failed.tsx";
 import { getMailList, getSentList, type ListAnswer } from "../mail.ts";
@@ -36,7 +37,8 @@ export const Route = createFileRoute("/_panes")({
 type List =
   | { place: "/"; loaded: ListAnswer | null }
   | { place: "/mail"; loaded: AllMailData | null; search: ListSearch }
-  | { place: "/sent"; loaded: SentData | null; search: ListSearch };
+  | { place: "/sent"; loaded: SentData | null; search: ListSearch }
+  | { place: "/drafts"; loaded: DraftsData | null };
 
 /** The list this address is, null at the address of a mail or when it could not be read. */
 function useListHere(): { address: boolean; list: List | null } {
@@ -63,12 +65,17 @@ function useListHere(): { address: boolean; list: List | null } {
           ? { place: "/sent", loaded: match.loaderData ?? null, search: match.search }
           : null,
       };
+    if (match.routeId === "/_panes/drafts")
+      return {
+        address: true,
+        list: loaded ? { place: "/drafts", loaded: match.loaderData ?? null } : null,
+      };
   }
   return { address: false, list: null };
 }
 
 const keyOf = (list: List) =>
-  list.place === "/" ? "/" : `${list.place}?${JSON.stringify(list.search)}`;
+  !("search" in list) ? list.place : `${list.place}?${JSON.stringify(list.search)}`;
 
 /**
  * The list last on screen, for a mail that is opened again from elsewhere (back from
@@ -142,12 +149,24 @@ function Panes() {
   });
 
   return (
-    <Shell place={address ? undefined : (last?.place ?? own)} reading={!address}>
+    <Shell
+      // Drafts are a part of Sent.
+      place={
+        list?.place === "/drafts" || (!address && last?.place === "/drafts")
+          ? "/sent"
+          : address
+            ? undefined
+            : (last?.place ?? own)
+      }
+      reading={!address}
+    >
       <div className="lg:flex">
         {shown && (address || wide) ? (
           <ListPane key={shown.place} name={keyOf(shown)} beside={!address}>
             {shown.place === "/" ? (
               <ToDo loaded={shown.loaded} />
+            ) : shown.place === "/drafts" ? (
+              <DraftsList loaded={shown.loaded} />
             ) : shown.place === "/mail" ? (
               <AllMail data={shown.loaded} search={shown.search} />
             ) : (

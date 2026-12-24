@@ -13,8 +13,10 @@ import { Route as PanesRouteImport } from './routes/_panes'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as PanesIndexRouteImport } from './routes/_panes.index'
+import { Route as PanesDraftsRouteImport } from './routes/_panes.drafts'
 import { Route as PanesMailRouteImport } from './routes/_panes.mail'
 import { Route as PanesSentRouteImport } from './routes/_panes.sent'
+import { Route as PanesWriteRouteImport } from './routes/_panes.write'
 import { Route as PanesMIdRouteImport } from './routes/_panes.m.$id'
 import { Route as PanesSentIdRouteImport } from './routes/_panes.sent_.$id'
 import { Route as PanesSmsIdRouteImport } from './routes/_panes.sms.$id'
@@ -38,6 +40,11 @@ const PanesIndexRoute = PanesIndexRouteImport.update({
   path: '/',
   getParentRoute: () => PanesRoute,
 } as any)
+const PanesDraftsRoute = PanesDraftsRouteImport.update({
+  id: '/drafts',
+  path: '/drafts',
+  getParentRoute: () => PanesRoute,
+} as any)
 const PanesMailRoute = PanesMailRouteImport.update({
   id: '/mail',
   path: '/mail',
@@ -46,6 +53,11 @@ const PanesMailRoute = PanesMailRouteImport.update({
 const PanesSentRoute = PanesSentRouteImport.update({
   id: '/sent',
   path: '/sent',
+  getParentRoute: () => PanesRoute,
+} as any)
+const PanesWriteRoute = PanesWriteRouteImport.update({
+  id: '/write',
+  path: '/write',
   getParentRoute: () => PanesRoute,
 } as any)
 const PanesMIdRoute = PanesMIdRouteImport.update({
@@ -68,8 +80,10 @@ export interface FileRoutesByFullPath {
   '/': typeof PanesIndexRoute
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
+  '/drafts': typeof PanesDraftsRoute
   '/mail': typeof PanesMailRoute
   '/sent': typeof PanesSentRoute
+  '/write': typeof PanesWriteRoute
   '/m/$id': typeof PanesMIdRoute
   '/sent/$id': typeof PanesSentIdRoute
   '/sms/$id': typeof PanesSmsIdRoute
@@ -77,8 +91,10 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
+  '/drafts': typeof PanesDraftsRoute
   '/mail': typeof PanesMailRoute
   '/sent': typeof PanesSentRoute
+  '/write': typeof PanesWriteRoute
   '/': typeof PanesIndexRoute
   '/m/$id': typeof PanesMIdRoute
   '/sent/$id': typeof PanesSentIdRoute
@@ -89,8 +105,10 @@ export interface FileRoutesById {
   '/_panes': typeof PanesRouteWithChildren
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
+  '/_panes/drafts': typeof PanesDraftsRoute
   '/_panes/mail': typeof PanesMailRoute
   '/_panes/sent': typeof PanesSentRoute
+  '/_panes/write': typeof PanesWriteRoute
   '/_panes/': typeof PanesIndexRoute
   '/_panes/m/$id': typeof PanesMIdRoute
   '/_panes/sent_/$id': typeof PanesSentIdRoute
@@ -102,8 +120,10 @@ export interface FileRouteTypes {
     | '/'
     | '/search'
     | '/settings'
+    | '/drafts'
     | '/mail'
     | '/sent'
+    | '/write'
     | '/m/$id'
     | '/sent/$id'
     | '/sms/$id'
@@ -111,8 +131,10 @@ export interface FileRouteTypes {
   to:
     | '/search'
     | '/settings'
+    | '/drafts'
     | '/mail'
     | '/sent'
+    | '/write'
     | '/'
     | '/m/$id'
     | '/sent/$id'
@@ -122,8 +144,10 @@ export interface FileRouteTypes {
     | '/_panes'
     | '/search'
     | '/settings'
+    | '/_panes/drafts'
     | '/_panes/mail'
     | '/_panes/sent'
+    | '/_panes/write'
     | '/_panes/'
     | '/_panes/m/$id'
     | '/_panes/sent_/$id'
@@ -166,6 +190,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PanesIndexRouteImport
       parentRoute: typeof PanesRoute
     }
+    '/_panes/drafts': {
+      id: '/_panes/drafts'
+      path: '/drafts'
+      fullPath: '/drafts'
+      preLoaderRoute: typeof PanesDraftsRouteImport
+      parentRoute: typeof PanesRoute
+    }
     '/_panes/mail': {
       id: '/_panes/mail'
       path: '/mail'
@@ -178,6 +209,13 @@ declare module '@tanstack/react-router' {
       path: '/sent'
       fullPath: '/sent'
       preLoaderRoute: typeof PanesSentRouteImport
+      parentRoute: typeof PanesRoute
+    }
+    '/_panes/write': {
+      id: '/_panes/write'
+      path: '/write'
+      fullPath: '/write'
+      preLoaderRoute: typeof PanesWriteRouteImport
       parentRoute: typeof PanesRoute
     }
     '/_panes/m/$id': {
@@ -205,8 +243,10 @@ declare module '@tanstack/react-router' {
 }
 
 interface PanesRouteChildren {
+  PanesDraftsRoute: typeof PanesDraftsRoute
   PanesMailRoute: typeof PanesMailRoute
   PanesSentRoute: typeof PanesSentRoute
+  PanesWriteRoute: typeof PanesWriteRoute
   PanesIndexRoute: typeof PanesIndexRoute
   PanesMIdRoute: typeof PanesMIdRoute
   PanesSentIdRoute: typeof PanesSentIdRoute
@@ -214,8 +254,10 @@ interface PanesRouteChildren {
 }
 
 const PanesRouteChildren: PanesRouteChildren = {
+  PanesDraftsRoute: PanesDraftsRoute,
   PanesMailRoute: PanesMailRoute,
   PanesSentRoute: PanesSentRoute,
+  PanesWriteRoute: PanesWriteRoute,
   PanesIndexRoute: PanesIndexRoute,
   PanesMIdRoute: PanesMIdRoute,
   PanesSentIdRoute: PanesSentIdRoute,

@@ -18,15 +18,17 @@ frame that runs no scripts (its remote images loaded through fumi, and the
 images attached to it), or its text, and its [files](#files-of-a-mail) in a
 viewer that shows images and PDFs and downloads every file, the settings screen
 at `/settings` (the signed-in identity, its scopes and
-[notifications](#notifications)), the web app manifest, the icons and the
-service worker.
+[notifications](#notifications)), [writing](#writing) at `/write` and under a
+mail, with the [drafts](#drafts) at `/drafts`, the web app manifest, the icons
+and the service worker.
 
 The redesign of [ADR 0030](adr/0030-redesign-the-web-client.md) is built in
 parts: its look, the two-line rows, To do as the home screen and the
 [panes](#places-and-panes) of a wide window are in. The settings screen still
 has its earlier layout in the new colours.
 
-Not implemented: sending.
+Not implemented: sending at a set time, following up on a sent mail, and sending
+one again that did not arrive.
 
 ## Requests
 
@@ -97,14 +99,14 @@ Worker
 
 ## Server code and the principal
 
-The Worker passes `{ principal, nonce, mail, push }` (`src/web-context.ts`) to
-Start for each request. Server functions read it with `requestContext()`
-(`web/request-context.ts`); the principal never comes from the request's own
-content. `mail` and `push` are sets of functions already bound to that
-principal, not the Worker's bindings: the UI code cannot name another principal,
-and the browser's program needs no Workers types. `web/start.ts` lists Start's
-own same-origin check for server functions, the header check above, and adds
-`X-Requested-With` to the browser's calls.
+The Worker passes `{ principal, nonce, mail, write, push }`
+(`src/web-context.ts`) to Start for each request. Server functions read it with
+`requestContext()` (`web/request-context.ts`); the principal never comes from
+the request's own content. `mail`, `write` and `push` are sets of functions
+already bound to that principal, not the Worker's bindings: the UI code cannot
+name another principal, and the browser's program needs no Workers types.
+`web/start.ts` lists Start's own same-origin check for server functions, the
+header check above, and adds `X-Requested-With` to the browser's calls.
 
 ## Places and panes
 
@@ -160,11 +162,12 @@ tablet can have a keyboard too.
 | --- | --- |
 | J, K | The older or the newer mail: the row below or above the one that has the focus, or the mail after or before the open one. With neither, the first row on screen |
 | E, S | Done, Keep: on the chosen rows, else on the row that has the focus, else on the open mail, which goes on to the next one as its button does |
+| R | Answers the open mail ([writing](#writing)) |
 | F | The files of that row or of the open mail, in the [viewer](#files-of-a-mail) |
 | X | Chooses that row, or the open mail beside its list ([choosing several](#choosing-several)); with neither, it starts choosing |
 | C | Copies the code of that row or of the open mail; with neither, the newest code at the top of To do |
 | `/` | Goes to the search box, on All mail if the list on screen has none |
-| Escape | Stops choosing; from an opened mail back to its row in the list, which on a narrow window comes back in its place |
+| Escape | Stops choosing; closes what is written and keeps its draft; from an opened mail back to its row in the list, which on a narrow window comes back in its place |
 
 - **The focus decides.** A row that has the focus comes first, then the open
   mail. A mail that is opened takes the focus, so the keys are for it until
@@ -918,7 +921,76 @@ no send, is "no such sent mail"; an `input.json` that is missing or fails its
 digest says the content is not available. Copy sent mail ID copies just the
 `sent_` ID to use as `reply_message_id` for an
 [MCP follow-up](agent-mail.md#following-up-on-sent-mail). Attachments cannot be
-downloaded there yet. Sending and replying from the browser are part C.
+downloaded there yet.
+
+### Drafts
+
+`/drafts` is the second list of Sent, behind a tab under its name: the drafts of
+this principal that were not sent, an agent's over MCP among them, the last
+changed first and at most 50 (`drafts` in `src/web-write.ts`). A row says whom
+it goes to, its subject and the start of its text, when it was changed, and
+whether it answers or forwards a mail. A draft is left out while a send of it
+waits and once it was sent; written on after that, it is a draft again. A row
+opens `/write?draft=<id>`.
+
+## Writing
+
+`web/composer.tsx` writes a new mail, an answer, a forward or a kept draft
+([ADR 0030](adr/0030-redesign-the-web-client.md)). It is the drafts and sends of
+the MCP tools (`src/web-write.ts` over
+[`src/outbound.ts`](../src/outbound.ts)), so an agent goes on with what the
+owner began and the other way round. It needs `mail:read`, `mail:draft` and
+`mail:send`.
+
+- **Where.** "Write" stands over the places, on a phone as a pencil at the top
+  of To do and of Sent. Reply is in the bar of a mail, Reply to all and Forward
+  behind its More. A phone writes on a screen of its own (`/write`, with
+  `?reply=`, `?all=`, `?forward=` or `?draft=`); a wide window answers under the
+  mail (`/m/<id>?write=reply`), which stays readable above it.
+- **What is filled in.** An answer goes to the Reply-To addresses, else to From;
+  Reply to all adds To and Cc without the owner's own addresses; an answer to
+  the owner's own mail goes to whom that went. It is sent from the address the
+  mail came to when the principal's grant allows it, else from the one last
+  used. These only fill the fields: what a mail says decides nothing without the
+  owner. A mail without a Message-ID cannot be answered, and says so before
+  anything is typed.
+- **An answer that was begun** is what Reply opens again, whoever began it.
+  Reply to all does so when that one goes to everybody it would.
+- **Addresses** are separated by a comma, a semicolon or a new line; one typed
+  or pasted as `Name <address>` counts. While one is typed, the people whom mail
+  names ([search suggestions](#conditions)) are offered; Enter or Tab takes the
+  first one only while what is typed is no whole address. An entry that is no
+  address stays in its field, is not in the draft, and is named when Send is
+  pressed. An address in two fields counts for the first.
+- **The mail itself** follows the text: quoted under an answer, which can be
+  turned off, and always in a forward, whose files can be left out. Neither is
+  drawn in the text field. The files named are all that would go, also an image
+  that the mail's HTML shows. The text is plain; an agent's draft in HTML shows
+  as text and keeps its HTML until that text is changed. Where answers go
+  (Reply-To), files of the mail and a subject that an agent's draft carries are
+  shown too, as they would be sent.
+- **Files** are stored as they are added, 10 MB each at most and 16 MB for one
+  mail.
+- **The draft** is saved 1.5 s after the last change, one save at a time
+  (`web/draft-keeper.ts`), and at once when the screen is closed, another mail
+  is opened or the app goes to the background. "Draft kept" says that it holds
+  everything. A save that did not reach fumi is tried again every 10 s; closing
+  meanwhile, or while a file is still being stored, says so once instead. After
+  another mail was opened over it, it is tried twice, without a file that is
+  still being stored, and a notice says what was not kept. When the draft was
+  changed or sent elsewhere, the owner opens the latest or keeps this one as a
+  new draft. The browser chooses a new draft's ID, so that a first save whose
+  answer was lost makes one draft. Deleting a draft has an Undo, which makes it
+  a new draft.
+- **Send** (Control or Command and Enter) keeps the draft, then sends exactly
+  that revision after ten seconds
+  ([scheduled sends](agent-mail.md#scheduled-sends)). The screen closes at once;
+  "Sending" stays with an Undo that opens the draft again, on a line of its own
+  that Done or Keep does not take, and then says whether it was sent
+  (`web/sending.ts`). One that was not sent also sends a [push](#notifications).
+- **An answer that is lost** may mean that the send is stored. The fields then
+  stay as they are, and Try again repeats the same idempotency key and revision,
+  which sends nothing twice.
 
 ## Mail page
 
@@ -968,12 +1040,14 @@ A mail, an SMS and a sent mail open in one frame (`Reading` in
   page's address, so Back is the list, however many mails were read. Beside the
   list of sent mail there are none. On a wide window the row of the mail they
   open is scrolled into view in its list.
-- **More** holds what is needed seldom: Sender and handling (the
-  [details](#details)), All mail from the sender (the list with that From
-  filter), Show as plain text or as the sender wrote it, and Copy mail ID; an
-  SMS and a sent mail have their ID there. It opens from the foot of a phone's
-  screen and under its button on a wide window (`Sheet` in `web/sheet.tsx`), and
-  closes on Escape, a tap outside, a choice and a move to another page.
+- **Reply** stands beside them ([writing](#writing)).
+- **More** holds what is needed seldom: Reply to all and Forward, Sender and
+  handling (the [details](#details)), All mail from the sender (the list with
+  that From filter), Show as plain text or as the sender wrote it, and Copy mail
+  ID; an SMS and a sent mail have their ID there. It opens from the foot of a
+  phone's screen and under its button on a wide window (`Sheet` in
+  `web/sheet.tsx`), and closes on Escape, a tap outside, a choice and a move to
+  another page.
 - **Printed**, a mail has none of these.
 
 ### What the page shows
@@ -1931,9 +2005,9 @@ the cloud; the owner did it on the phone on 2026-12-11 at 07:57 UTC
 
 | Path | What |
 | --- | --- |
-| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
+| `web/` | Browser and server-rendered UI code: `router.tsx`, `routes/`, `start.ts`, `app.css`, `mail-parts.tsx` (what a row and the mail page share), `mail-details.tsx` (the [details](#details) a tap opens), `mail-handling.tsx` (their [handling](#handling) lines), `mail-bar.tsx`, `sheet.tsx`, `notice.tsx`, `reading-order.ts` (the [frame of an opened mail](#the-bar-of-an-opened-mail)), `sent-parts.tsx` (a send's delivery), `conversation.tsx` (the [conversation](#conversation) under a mail), `composer.tsx`, `address-field.tsx`, `draft-keeper.ts`, `sending.ts`, `drafts-list.tsx` ([writing](#writing)), `size.ts`. `routeTree.gen.ts` is written by the build and committed. |
 | `public/` | Files served as they are: `manifest.webmanifest`, `sw.js`, the icons. |
-| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
+| `src/web-app.ts`, `src/web-context.ts`, `src/web-mail.ts`, `src/web-write.ts`, `src/mail-conversation.ts`, `src/mail-handling.ts`, `src/web-push.ts` | The Worker's side. |
 
 `public/sw.js` handles `push` (shows a notification from a JSON body with
 `title`, `body`, `path` and the optional `tag` and `copy`, with the
@@ -2073,6 +2147,12 @@ paths at those sizes; nothing in the build generates them.
   unknown ID), the scope and a failed read. `test/sent-body-search.test.ts`
   checks that `sent: false` leaves sent mail out and refuses a token of the sent
   phase.
+- `test/web-write.test.ts` checks whom an answer goes to and from which address,
+  the answer that was begun, a save whose answer was lost against a real
+  conflict, the files, a send that waits, is taken back or goes out, and the
+  list of drafts. `test/writing.test.ts` checks the addresses typed in a field
+  and when a draft is saved. `test/web-screens.mjs` writes, takes back,
+  forwards, deletes and sends at both sizes.
 - `test/web-push.test.ts` checks which subscriptions are stored, that principals
   do not see each other's, that `mail:read` is needed, and a sent test
   notification: the VAPID signature verifies with the public key, the body opens

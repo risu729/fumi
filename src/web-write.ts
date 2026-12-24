@@ -1,0 +1,556 @@
+// Writing mail in the web client (ADR 0030, docs/web-client.md "Writing"): drafts and sends
+// are those of the MCP tools (src/outbound.ts), for the request's principal. Nothing a mail
+// says decides who gets an answer without the owner: its addresses only fill the fields.
+import { waitUntil } from "cloudflare:workers";
+import * as v from "valibot";
+import { htmlToText } from "./html-text.ts";
+import { mailAddress } from "./mail-address.ts";
+import {
+  inboundMessageId,
+  MailReadError,
+  type MailReadEnvironment,
+  readMailSender,
+  resolveMailRawKey,
+  SENT_ID,
+} from "./mail-read.ts";
+import type { MailLiveEnvironment } from "./mail-live.ts";
+import { controlFree, forwardSubject, replySubject, truncateBytes } from "./outbound-compose.ts";
+import {
+  cancelScheduledSend,
+  dispatchUndoable,
+  sendWithUndo,
+  UNDO_SECONDS,
+} from "./outbound-schedule.ts";
+import {
+  createDraftAs,
+  deleteDraft,
+  draftedInput,
+  type DraftInput,
+  getDraft,
+  getSendStatus,
+  getSentMail,
+  OutboundError,
+  replyHeaders,
+  type OutboundContext,
+  updateDraft,
+  uploadFile,
+} from "./outbound.ts";
+import { hasScope, type MailPrincipal } from "./principal.ts";
+import type {
+  DraftRevision,
+  DraftRow,
+  SendDraftResult,
+  SendOutcome,
+  WebWrite,
+  WriteOpening,
+  WriteRefusal,
+  WriteSource,
+  Written,
+  WrittenFile,
+} from "./web-context.ts";
+
+export type WebWriteEnvironment = MailReadEnvironment &
+  MailLiveEnvironment &
+  OutboundContext & { MAIL_GRANTS: string };
+
+export const WEB_WRITE_LIMITS = {
+  /** Drafts one list shows. */
+  drafts: 50,
+  /** Addresses offered to send from. */
+  senders: 20,
+  /** Characters of a draft's text its row shows. */
+  previewCharacters: 160,
+} as const;
+
+const text = v.fallback(v.nullable(v.string()), null);
+const address = v.fallback(
+  v.nullable(v.object({ name: v.optional(text, null), address: text })),
+  null,
+);
+const people = v.fallback(v.array(address), []);
+/** The header fields of a mail that fill the fields of its answer. */
+const headersSchema = v.fallback(
+  v.object({ subject: text, from: address, to: people, cc: people, replyTo: people }),
+  { subject: null, from: null, to: [], cc: [], replyTo: [] },
+);
+/** The addresses fumi can send to, each once. */
+function usable(entries: v.InferOutput<typeof people>, but: string[] = []): string[] {
+  const seen = new Set(but.map((one) => one.toLowerCase()));
+  return entries.flatMap((entry) => {
+    const found = entry?.address ? mailAddress(entry.address.trim()) : null;
+    if (found === null || seen.has(found.toLowerCase())) return [];
+    seen.add(found.toLowerCase());
+    return [found];
+  });
+}
+
+const DRAFT_ID = /^draft_[A-Za-z0-9_-]{1,150}$/;
+/** An ID that the browser chose (web/draft-keeper.ts). */
+const NEW_DRAFT_ID = /^draft_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const OPERATION_ID = /^send_[A-Za-z0-9_-]{1,150}$/;
+
+const mayWrite = (principal: MailPrincipal) =>
+  (["mail:read", "mail:draft", "mail:send"] as const).every((scope) => hasScope(principal, scope));
+
+/** This address as the principal's grant has it, when it may send from it (src/outbound.ts
+ * checks that again, letter for letter, at every save and send); else null. */
+function ownOf(principal: MailPrincipal, one: string): string | null {
+  const value = one.toLowerCase();
+  const domain = value.slice(value.lastIndexOf("@") + 1);
+  return (
+    principal.fromAddresses.find((own) => own.toLowerCase() === value) ??
+    ((principal.fromDomains ?? []).some((own) => own.toLowerCase() === domain) ? one : null)
+  );
+}
+
+/** The addresses this principal last sent from, then the ones its grant names. */
+async function senders(env: WebWriteEnvironment, principal: MailPrincipal): Promise<string[]> {
+  const { results } = await env.MAIL_CATALOG.prepare(
+    `SELECT from_address FROM outbound_operations WHERE principal_id=? AND state<>'rejected'
+      GROUP BY from_address ORDER BY MAX(created_at) DESC LIMIT ?`,
+  )
+    .bind(principal.id, WEB_WRITE_LIMITS.senders)
+    .all<{ from_address: string }>();
+  const found = [...results.map((row) => row.from_address), ...principal.fromAddresses];
+  return [...new Set(found)]
+    .filter((one) => ownOf(principal, one) !== null)
+    .slice(0, WEB_WRITE_LIMITS.senders);
+}
+
+const EMPTY: Written = {
+  from: "",
+  to: [],
+  cc: [],
+  bcc: [],
+  subject: "",
+  text: "",
+  html: null,
+  files: [],
+  about: null,
+  quote: true,
+  originals: false,
+  replyTo: null,
+};
+
+/** The draft last kept that answers or forwards this mail and has not been sent. */
+async function draftAbout(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  field: "reply_message_id" | "forward_message_id",
+  rawKey: string,
+): Promise<string | null> {
+  return env.MAIL_CATALOG.prepare(
+    `SELECT d.draft_id FROM outbound_drafts d WHERE d.principal_id=?
+      AND json_extract(d.input_json,'$.${field}')=? AND ${NOT_SENT} ORDER BY d.updated_at DESC LIMIT 1`,
+  )
+    .bind(principal.id, rawKey)
+    .first<string>("draft_id");
+}
+
+/** A draft whose current revision has not been handed over, and does not wait to be. */
+const NOT_SENT = `NOT EXISTS (SELECT 1 FROM outbound_operations o WHERE o.principal_id=d.principal_id
+    AND o.draft_id=d.draft_id AND o.draft_revision=d.revision AND o.state<>'rejected')
+  AND NOT EXISTS (SELECT 1 FROM outbound_schedules q WHERE q.principal_id=d.principal_id
+    AND q.draft_id=d.draft_id AND q.draft_revision=d.revision AND q.state='scheduled')`;
+
+async function openMail(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  kind: "reply" | "replyAll" | "forward",
+  id: string,
+): Promise<WriteOpening> {
+  const rawKey = await resolveMailRawKey(env, principal, id);
+  const how = kind === "forward" ? "forward" : "reply";
+  // One that was begun is gone on with, whoever began it; Reply to all looks at it below.
+  const begun = await draftAbout(env, principal, `${how}_message_id` as const, rawKey);
+  if (begun && kind !== "replyAll") return openDraft(env, principal, begun);
+  const [sender, own, about] = await Promise.all([
+    readMailSender(env, principal, id),
+    senders(env, principal),
+    aboutMail(env, principal, rawKey),
+  ]);
+  // Said before it is written, not as it is saved: nothing can answer a mail without an ID.
+  if (how === "reply") replyHeaders(sender.metadata ?? {});
+  const mail = v.parse(headersSchema, sender.metadata);
+  const mine = (one: string) => ownOf(principal, one) !== null;
+  const from = usable([mail.from])[0];
+  const to = usable(mail.to);
+  const cc = usable(mail.cc);
+  // It goes out from the address that the mail came to: the envelope's, which is the
+  // forwarding address for mail that Gmail passed on, else one its header names.
+  const came = sender.relayed || !sender.envelope_to ? null : mailAddress(sender.envelope_to);
+  const written: Written = {
+    ...EMPTY,
+    from:
+      [from, came, ...to, ...cc]
+        .map((one) => (one ? ownOf(principal, one) : null))
+        .find((one) => one !== null) ??
+      own[0] ??
+      "",
+    about: { how, id },
+  };
+  const parent = { subject: mail.subject ?? "" };
+  if (how === "forward") {
+    written.subject = forwardSubject("", parent);
+    written.originals = true;
+  } else {
+    written.subject = replySubject("", parent);
+    const answers = usable(mail.replyTo);
+    // An answer to one's own mail goes to whom that went.
+    written.to = from && mine(from) ? to : answers.length ? answers : from ? [from] : [];
+    if (kind === "replyAll")
+      written.cc = usable([...mail.to, ...mail.cc], written.to).filter((one) => !mine(one));
+    if (begun) {
+      // It is Reply to all's when nobody is missing from it.
+      const opening = await openDraft(env, principal, begun);
+      if (opening.status !== "ready") return opening;
+      const { to: named, cc: copied, bcc } = opening.written;
+      const there = new Set([...named, ...copied, ...bcc].map((one) => one.toLowerCase()));
+      if ([...written.to, ...written.cc].every((one) => there.has(one.toLowerCase())))
+        return opening;
+    }
+  }
+  return { status: "ready", draft: null, written, senders: own, about };
+}
+
+/** Who wrote a mail, or whom it went to when fumi sent it, and every file that would go with
+ * it: also those its page leaves out, as an image its HTML shows. */
+async function aboutMail(env: WebWriteEnvironment, principal: MailPrincipal, key: string) {
+  if (SENT_ID.test(key)) {
+    const { input } = await getSentMail(env, principal, key.slice(5));
+    return {
+      who: input.to[0] ?? null,
+      files: input.payload.attachments.map(({ filename, size }) => ({ name: filename, size })),
+    };
+  }
+  const row = await env.MAIL_CATALOG.prepare(
+    "SELECT metadata_json,attachments_json FROM mail_extractions WHERE raw_key=? AND status='complete'",
+  )
+    .bind(key)
+    .first<{ metadata_json: string; attachments_json: string }>();
+  if (!row) return { who: null, files: [] };
+  const { from } = v.parse(headersSchema, JSON.parse(row.metadata_json));
+  return {
+    who: from?.name || from?.address || null,
+    files: v.parse(partsSchema, JSON.parse(row.attachments_json)).map(({ filename, size }) => ({
+      name: filename || "Unnamed file",
+      size,
+    })),
+  };
+}
+const partsSchema = v.array(v.object({ filename: text, size: v.number() }));
+
+async function openDraft(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  id: string,
+): Promise<WriteOpening> {
+  const [{ draft_id, revision, input }, own] = await Promise.all([
+    getDraft(env, principal, id),
+    senders(env, principal),
+  ]);
+  const key = input.reply_message_id ?? input.forward_message_id;
+  const source =
+    key === undefined || SENT_ID.test(key)
+      ? null
+      : await env.MAIL_CATALOG.prepare("SELECT external_id FROM archive_sources WHERE raw_key=?")
+          .bind(key)
+          .first<string>("external_id");
+  const mail = key === undefined ? null : source === null ? key : inboundMessageId(source);
+  const how = input.forward_message_id === undefined ? "reply" : "forward";
+  const { text: body, html, attachments = [] } = input.payload;
+  return {
+    status: "ready",
+    draft: { id: draft_id, revision },
+    written: {
+      from: input.from_address ?? "",
+      to: input.to,
+      cc: input.cc ?? [],
+      bcc: input.bcc ?? [],
+      subject: input.subject,
+      // What most recipients see, when an agent wrote both.
+      text: html ? htmlToText(html) : (body ?? ""),
+      html: html ?? null,
+      files: await filesOf(env, principal, attachments),
+      about: mail === null ? null : { how, id: mail },
+      quote: input.quote !== false,
+      originals: input.include_attachments ?? how === "forward",
+      replyTo: input.reply_to ?? null,
+    },
+    senders: own,
+    // The mail may be gone since; the draft is still worth showing.
+    about:
+      key === undefined || mail === null
+        ? null
+        : await aboutMail(env, principal, key).catch(nothingAbout),
+  };
+}
+const nothingAbout = () => ({ who: null, files: [] });
+
+async function filesOf(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  attachments: { attachment_id: string; sha256: string }[],
+): Promise<WrittenFile[]> {
+  if (!attachments.length) return [];
+  const { results } = await env.MAIL_CATALOG.prepare(
+    `SELECT attachment_id,filename,size FROM outbound_attachments
+      WHERE principal_id=? AND attachment_id IN (SELECT value FROM json_each(?))`,
+  )
+    .bind(principal.id, JSON.stringify(attachments.map((one) => one.attachment_id)))
+    .all<{ attachment_id: string; filename: string; size: number }>();
+  const known = new Map(results.map((row) => [row.attachment_id, row]));
+  return attachments.map(({ attachment_id: id, sha256 }) => ({
+    id,
+    sha256,
+    name: known.get(id)?.filename ?? id,
+    size: known.get(id)?.size ?? 0,
+  }));
+}
+
+/** What is written, as the draft of the tools holds it. */
+async function drafted(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  written: Written,
+): Promise<DraftInput> {
+  const { about } = written;
+  const parent =
+    about === null
+      ? null
+      : SENT_ID.test(about.id)
+        ? about.id
+        : await resolveMailRawKey(env, principal, about.id);
+  return {
+    from_address: written.from,
+    to: written.to,
+    cc: written.cc,
+    bcc: written.bcc,
+    subject: written.subject,
+    payload: {
+      text: written.text,
+      ...(written.html === null ? {} : { html: written.html }),
+      attachments: written.files.map(({ id, sha256 }) => ({ attachment_id: id, sha256 })),
+    },
+    ...(written.replyTo === null ? {} : { reply_to: written.replyTo }),
+    ...(about === null || parent === null
+      ? {}
+      : {
+          include_attachments: written.originals,
+          ...(about.how === "reply"
+            ? { reply_message_id: parent, quote: written.quote }
+            : { forward_message_id: parent }),
+        }),
+  };
+}
+
+async function save(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  draft: DraftRevision,
+  written: Written,
+  lost: Written[],
+) {
+  const input = await drafted(env, principal, written);
+  if (draft.revision === 0) {
+    if (!NEW_DRAFT_ID.test(draft.id)) throw new OutboundError("draft_not_found");
+    const saved = await createDraftAs(env, principal, input, draft.id);
+    if (saved) return { status: "saved", draft: { id: draft.id, revision: 1 } } as const;
+  }
+  try {
+    // One that was there already: the answer to its first save was lost.
+    const revision = draft.revision || 1;
+    const saved = await updateDraft(env, principal, draft.id, revision, input);
+    return { status: "saved", draft: { id: draft.id, revision: saved.revision } } as const;
+  } catch (error) {
+    if (!(error instanceof OutboundError) || error.code !== "draft_conflict") throw error;
+    // The answer to an earlier save may have been lost: then that is what is there.
+    const there = await getDraft(env, principal, draft.id);
+    const stored = JSON.stringify(there.input);
+    const holds = async (one: DraftInput) =>
+      JSON.stringify(await draftedInput(env, principal, one)) === stored;
+    if (await holds(input))
+      return { status: "saved", draft: { id: draft.id, revision: there.revision } } as const;
+    for (const one of lost.slice(-LOST_SAVES))
+      // oxlint-disable-next-line no-await-in-loop -- Three at most, and rarely any.
+      if (await holds(await drafted(env, principal, one))) {
+        // oxlint-disable-next-line no-await-in-loop -- See above.
+        const saved = await updateDraft(env, principal, draft.id, there.revision, input);
+        return { status: "saved", draft: { id: draft.id, revision: saved.revision } } as const;
+      }
+    throw error;
+  }
+}
+/** As many as web/draft-keeper.ts remembers. */
+const LOST_SAVES = 3;
+
+async function send(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  key: string,
+  draft: DraftRevision,
+  dispatch: (operation: string) => void,
+): Promise<SendDraftResult> {
+  const { operation_id: operation, state } = await sendWithUndo(env, principal, key, draft);
+  if (state === "scheduled") {
+    dispatch(operation);
+    return { status: "waiting", operation, seconds: UNDO_SECONDS };
+  }
+  // Asked again with the key of one that is over.
+  const outcome = OUTCOMES[state] ?? "unknown";
+  return { status: outcome === "waiting" ? "unknown" : outcome };
+}
+
+const OUTCOMES: Record<string, SendOutcome> = {
+  scheduled: "waiting",
+  accepted: "sent",
+  unknown: "unknown",
+  cancelled: "failed",
+  needs_review: "failed",
+  rejected: "failed",
+};
+
+interface StoredDraft {
+  draft_id: string;
+  updated_at: number;
+  input_json: string;
+}
+function draftRow(row: StoredDraft): DraftRow {
+  const input = JSON.parse(row.input_json) as DraftInput;
+  const everyone = [...input.to, ...(input.cc ?? []), ...(input.bcc ?? [])];
+  const body = input.payload.text || (input.payload.html ? htmlToText(input.payload.html) : "");
+  return {
+    id: row.draft_id,
+    updatedAt: new Date(row.updated_at).toISOString(),
+    to: everyone.length ? { address: everyone[0]!, others: everyone.length - 1 } : null,
+    subject: input.subject,
+    preview: [...body.replace(/\s+/g, " ").trim()]
+      .slice(0, WEB_WRITE_LIMITS.previewCharacters)
+      .join(""),
+    how: input.reply_message_id ? "reply" : input.forward_message_id ? "forward" : null,
+  };
+}
+
+export function webWrite(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  timeZone: string,
+  now: () => number = Date.now,
+  /** Sends it once its seconds are over, after the answer. */
+  dispatch: (operation: string) => void = (operation) =>
+    waitUntil(dispatchUndoable(env, operation)),
+): WebWrite {
+  /** An error's message can quote the catalog's rows or SQL: the screen gets a state, and
+   * the log the error's name. */
+  const failed = (what: string, error: unknown) =>
+    console.error(
+      JSON.stringify({
+        event: `web_write_${what}_failed`,
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+  const guarded = async <T>(what: string, work: () => Promise<T>): Promise<T | WriteRefusal> => {
+    if (!mayWrite(principal)) return { status: "not_allowed" };
+    try {
+      return await work();
+    } catch (error) {
+      if (
+        error instanceof OutboundError &&
+        ["draft_conflict", "draft_not_found"].includes(error.code)
+      )
+        return { status: "conflict" };
+      // The one code of src/outbound.ts for whatever failed below it: nothing is known then.
+      const unknown = error instanceof OutboundError && error.code === "storage_unavailable";
+      if (!unknown && (error instanceof OutboundError || error instanceof MailReadError))
+        return { status: "refused", code: error.code };
+      failed(what, error);
+      return { status: "unavailable" };
+    }
+  };
+  return {
+    async open(source: WriteSource) {
+      const opening = await guarded("open", async (): Promise<WriteOpening> => {
+        if (source.kind === "new") {
+          const own = await senders(env, principal);
+          return {
+            status: "ready",
+            draft: null,
+            written: { ...EMPTY, from: own[0] ?? "" },
+            senders: own,
+            about: null,
+          };
+        }
+        if (source.kind !== "draft") return openMail(env, principal, source.kind, source.id);
+        if (!DRAFT_ID.test(source.id)) return { status: "not_found" };
+        return openDraft(env, principal, source.id);
+      });
+      if (opening.status === "refused" || opening.status === "conflict")
+        return { status: "not_found" };
+      return opening as WriteOpening;
+    },
+    save: (draft, written, lost = []) =>
+      guarded("save", () => save(env, principal, draft, written, lost)),
+    async discard(id) {
+      const answer = await guarded("discard", async () => {
+        await deleteDraft(env, principal, id);
+        return { status: "discarded" } as const;
+      });
+      return answer.status === "discarded" || answer.status === "conflict";
+    },
+    attach: (file) =>
+      guarded("attach", async () => {
+        const type = file.type.split(";")[0]!;
+        const stored = await uploadFile(env, principal, {
+          filename:
+            truncateBytes(controlFree(file.name, "_").replace(/[/\\]/g, "_"), 200) || "file",
+          contentType: /^[\w!#$&^.+-]{1,49}\/[\w!#$&^.+-]{1,50}$/.test(type)
+            ? type
+            : "application/octet-stream",
+          bytes: new Uint8Array(await file.arrayBuffer()),
+        });
+        const { attachment_id: id, sha256, filename: name, size } = stored;
+        return { status: "stored", file: { id, sha256, name, size } } as const;
+      }),
+    send: (key, draft) => guarded("send", () => send(env, principal, key, draft, dispatch)),
+    async takeBack(operation) {
+      const answer = await guarded("take_back", async () => {
+        await cancelScheduledSend(env, principal, operation);
+        return { status: "taken" } as const;
+      });
+      return answer.status === "taken"
+        ? "taken"
+        : answer.status === "refused"
+          ? "gone"
+          : "unavailable";
+    },
+    async outcome(operation) {
+      const answer = await guarded("outcome", async () => {
+        if (!OPERATION_ID.test(operation)) throw new OutboundError("send_not_found");
+        const { state } = await getSendStatus(env, principal, operation);
+        return { status: "known", outcome: OUTCOMES[state] ?? "unknown" } as const;
+      });
+      return answer.status === "known" ? answer.outcome : "unavailable";
+    },
+    async drafts() {
+      if (!hasScope(principal, "mail:draft")) return { status: "not_allowed" };
+      try {
+        const { results } = await env.MAIL_CATALOG.prepare(
+          `SELECT d.draft_id,d.updated_at,d.input_json FROM outbound_drafts d
+            WHERE d.principal_id=? AND ${NOT_SENT} ORDER BY d.updated_at DESC,d.draft_id LIMIT ?`,
+        )
+          .bind(principal.id, WEB_WRITE_LIMITS.drafts + 1)
+          .all<StoredDraft>();
+        return {
+          status: "ready",
+          rows: results.slice(0, WEB_WRITE_LIMITS.drafts).map(draftRow),
+          more: results.length > WEB_WRITE_LIMITS.drafts,
+          now: now(),
+          timeZone,
+        };
+      } catch (error) {
+        failed("drafts", error);
+        return { status: "unavailable" };
+      }
+    },
+  };
+}
