@@ -2,6 +2,7 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import LoaderCircle from "lucide-react/icons/loader-circle";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Kind } from "./filters.tsx";
+import { readQuery } from "./search-query.ts";
 import { here, kindOf, type ListSearch, pageOf, position, queryOf } from "./list-address.ts";
 import {
   AHEAD,
@@ -301,6 +302,7 @@ function Results(props: { resultsKey: string; search: ListSearch; found: Found |
             <MailList
               sections={[{ key: "results", heading: null, rows: view.rows }]}
               words={view.words}
+              fileNames={readQuery(q).filters.attachment}
               now={view.now}
               timeZone={view.timeZone}
               stateChange={view.stateChange}

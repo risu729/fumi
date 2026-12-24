@@ -293,6 +293,12 @@ const written = [
     "cloud@example.invalid",
     "Your invoice for November is available",
     "Your invoice is ready to view in the billing console. No action is needed if automatic payment is on.",
+    undefined,
+    {
+      attachments: [
+        { filename: "invoice-november.zip", mimeType: "application/zip", size: 21_000 },
+      ],
+    },
   ],
   [
     "",
@@ -1085,6 +1091,77 @@ async function visit(size, colorScheme) {
   assert.equal(await page.locator("li[data-mail]").count(), 50, name);
   assert.equal(await page.getByText("The page could not be loaded.").count(), 0, name);
   problems.length = 0;
+  // A row's paperclip opens its files without the mail, whose name and way in stand at the
+  // foot. Mail that is not decided on opens as mail instead.
+  await page.goto(`${access.origin}/mail`);
+  const clip = page.getByRole("button", {
+    name: "Show 3 attachments of 【約定のお知らせ】国内株式",
+  });
+  const clipBox = await clip.boundingBox();
+  assert.ok(clipBox.width >= 48 && clipBox.height >= 44, name);
+  const undecided = page.locator('li[data-mail="mail_synthetic-4"]');
+  assert.match(await undecided.textContent(), /1 attachment/, name);
+  assert.equal(await undecided.getByRole("button").count(), 0, name);
+  let release;
+  const waiting = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/(pdf\/0|inline\/3)$/, async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  await clip.click();
+  const over = page.locator("dialog[open]");
+  await over.getByText("1 of 3").waitFor();
+  // How much of the file has come, while it is read.
+  await over.getByText("Loading 0 of 48 kB").waitFor();
+  await shot("list-files-loading");
+  // A picture still read beside the shown file leaves the viewer as wide as the window.
+  await page.keyboard.press("ArrowRight");
+  await over.getByText("2 of 3").waitFor();
+  await over.locator("img").waitFor({ state: "attached" });
+  assert.equal(await over.evaluate((it) => it.scrollWidth - it.clientWidth), 0, name);
+  await page.keyboard.press("ArrowLeft");
+  release();
+  await over.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/mail", name);
+  await page.waitForLoadState("networkidle");
+  await shot("list-files");
+  await page.keyboard.press("Escape");
+  await over.waitFor({ state: "detached" });
+  await clip.click();
+  await over.getByRole("link", { name: /Open mail/ }).click();
+  await page.getByRole("heading", { name: "【約定のお知らせ】国内株式" }).waitFor();
+  await over.waitFor({ state: "detached" });
+  await page.getByText("2 pages · 48 kB").waitFor();
+  await page.waitForLoadState("networkidle");
+  // A PDF that could not be read, beside the strip of the same mail or not, is read again
+  // when it is opened again.
+  await page.route("**/pdf/0", (route) => route.fulfill({ status: 503, body: "" }));
+  await page.reload();
+  await page.locator("section[aria-label=Attachments] li").first().waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.unroute("**/pdf/0");
+  await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).click();
+  await over.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
+  assert.ok(problems.length > 0, name);
+  for (const problem of problems) assert.match(problem, /503/, `${name} ${problem}`);
+  problems.length = 0;
+  await page.waitForLoadState("networkidle");
+  await page.keyboard.press("Escape");
+  // Files that cannot be read say so, and are asked for again.
+  await page.goto(`${access.origin}/mail`);
+  await clip.waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.route("**/api/web/fn/**", (route) => route.fulfill({ status: 200, body: "null" }));
+  await clip.click();
+  await over.getByText("The files could not be loaded.").waitFor();
+  await page.unroute("**/api/web/fn/**");
+  await over.getByRole("button", { name: "Try again" }).click();
+  await over.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
+  await page.waitForLoadState("networkidle");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(problems, [], name);
   // "Not notified" (-outcome:notified) narrows the list to mail nobody was told about,
   // which the list reads itself, and its cross undoes it. The address of the list from
   // before it and the search became one screen leads there.
@@ -1549,35 +1626,33 @@ async function visit(size, colorScheme) {
     ],
     name,
   );
-  // The attachments are tiles: each image whole, as fumi serves it, and a file icon with
-  // its extension for the rest.
-  const tiles = page.locator("section[aria-label=Attachments] li");
-  await scrollTo("mail", true);
-  await tiles.locator("img").first().waitFor();
-  // The PDF's first page, drawn by PDF.js in the page.
-  await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).waitFor();
-  await tiles.getByText("48 kB · 2 pages").waitFor();
+  // The files lie over the text: the picture itself for an image, a type for the rest, and
+  // how many pages a PDF has, which PDF.js reads in the page.
+  const files = page.locator("section[aria-label=Attachments] li");
+  await files.getByText("2 pages · 48 kB").waitFor();
+  assert.ok(
+    (await files.first().boundingBox()).y < (await page.locator("iframe").boundingBox()).y,
+    name,
+  );
   await page.waitForFunction(() =>
     [...document.querySelectorAll("section[aria-label=Attachments] img")].every(
       (image) => image.complete,
     ),
   );
+  const longName =
+    "an-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx";
   assert.deepEqual(
-    await tiles.evaluateAll((files) =>
-      files.map((file) => [
+    await files.evaluateAll((all) =>
+      all.map((file) => [
         file.textContent,
         file.querySelector("img")?.naturalWidth ?? null,
         file.querySelector("a[aria-label^=Download]")?.getAttribute("aria-label") ?? null,
       ]),
     ),
     [
-      ["取引報告書_20261211.pdf48 kB · 2 pages", null, "Download 取引報告書_20261211.pdf"],
+      ["PDF取引報告書_20261211.pdf2 pages · 48 kB", null, "Download 取引報告書_20261211.pdf"],
       // The stamp the HTML shows (`cid:`) is not listed again.
-      [
-        "XLSXan-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx3.4 MB",
-        null,
-        "Download an-attachment-name-without-any-space-that-is-far-too-long-for-one-line-of-a-phone.xlsx",
-      ],
+      [`XLSX${longName}3.4 MB`, null, `Download ${longName}`],
       ["receipt-photo.png2.8 kB", 800, "Download receipt-photo.png"],
     ],
     name,
@@ -1610,16 +1685,15 @@ async function visit(size, colorScheme) {
       })
     );
   };
-  await page.waitForFunction(drawnBlue, "section[aria-label=Attachments] canvas");
   // A tap on the PDF opens its pages over the window, each drawn as wide as the window
   // allows; its Japanese line needs a CMap, one of PDF.js's data files from fumi.
   await page.getByRole("button", { name: "Show 取引報告書_20261211.pdf" }).click();
   const pdfViewer = page.getByRole("dialog", { name: "取引報告書_20261211.pdf" });
   await pdfViewer.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
-  assert.equal(await pdfViewer.getByRole("listitem").count(), 2, name);
+  assert.equal(await pdfViewer.locator("ol li").count(), 2, name);
   // A page is drawn when it comes near the screen: the first at once, the second on the
   // way down.
-  await page.waitForFunction(drawnBlue, "dialog[open] li:first-child canvas");
+  await page.waitForFunction(drawnBlue, "dialog[open] ol li:first-child canvas");
   await shot("attachment-pdf");
   await pdfViewer.getByRole("listitem", { name: "Page 2 of 2" }).scrollIntoViewIfNeeded();
   await page.waitForFunction(drawnBlue, "dialog[open] canvas");
@@ -1634,23 +1708,94 @@ async function visit(size, colorScheme) {
     ),
     name,
   );
-  await page.keyboard.press("Escape");
-  await pdfViewer.waitFor({ state: "hidden" });
-  // A tap on an image opens it over the window, as large as it fits; Escape closes it.
-  await page.getByRole("button", { name: "Show receipt-photo.png" }).click();
-  const viewer = page.getByRole("dialog", { name: "receipt-photo.png" });
+  // The keys move between the files, and stop at either end; the file has the focus, so
+  // up, down and space scroll it.
+  const viewer = page.locator("dialog[open]");
+  const showing = (at, file) =>
+    page.waitForFunction(
+      ([place, label]) => {
+        const dialog = document.querySelector("dialog[open]");
+        const track = dialog?.querySelector("ul");
+        return (
+          dialog?.getAttribute("aria-label") === label &&
+          dialog.textContent.includes(`${place + 1} of 3`) &&
+          Math.abs(track.scrollLeft - place * track.clientWidth) < 2
+        );
+      },
+      [at, file],
+    );
+  const { viewport } = sizes[size];
+  const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-label"));
+  await showing(0, "取引報告書_20261211.pdf");
+  assert.equal(await focused(), "取引報告書_20261211.pdf", name);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowRight");
+  await showing(1, longName);
+  assert.equal(await focused(), longName, name);
+  await viewer.getByText("This type has no preview.").waitFor();
+  assert.match(
+    await viewer.getByRole("link", { name: "Download 3.4 MB" }).getAttribute("href"),
+    /\/attachment\/2$/,
+    name,
+  );
+  await shot("attachment-no-preview");
+  // A phone turned, or a window resized, keeps the file that is shown.
+  for (const turned of [{ width: 915, height: 412 }, { width: 700, height: 900 }, viewport]) {
+    /* oxlint-disable no-await-in-loop -- One size after another. */
+    await page.setViewportSize(turned);
+    await page.waitForTimeout(300);
+    await showing(1, longName);
+    /* oxlint-enable no-await-in-loop */
+  }
+  await page.keyboard.press("ArrowRight");
+  await showing(2, "receipt-photo.png");
+  await page.keyboard.press("ArrowRight");
+  // An image is as large as it fits.
   await viewer.getByRole("img", { name: "receipt-photo.png" }).waitFor();
   const shownBox = await viewer.getByRole("img").boundingBox();
-  const viewport = sizes[size].viewport;
   assert.ok(
     shownBox.width >= Math.min(800, viewport.width - 16) - 1 ||
-      shownBox.height >= viewport.height - 100,
+      shownBox.height >= viewport.height - 180,
     `${name} ${JSON.stringify(shownBox)}`,
   );
   await shot("attachment-viewer");
+  // The types at the foot lead to any of them, and the buttons of a wide window step.
+  await viewer.getByRole("button", { name: "File 1: 取引報告書_20261211.pdf" }).click();
+  await showing(0, "取引報告書_20261211.pdf");
+  if (panes) {
+    await viewer.getByRole("button", { name: "Next file" }).click();
+    await showing(1, longName);
+    await viewer.getByRole("button", { name: "Previous file" }).click();
+    await showing(0, "取引報告書_20261211.pdf");
+  } else if (sizes[size].hasTouch) {
+    // A finger swipes to the next file and back, and past the first one nothing happens.
+    const cdp = await context.newCDPSession(page);
+    const swipe = async (by) => {
+      const from = viewport.width / 2 - by / 2;
+      const touch = (type, left) =>
+        cdp.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: type === "touchEnd" ? [] : [{ x: left, y: 400 }],
+        });
+      await touch("touchStart", from);
+      for (let step = 1; step <= 8; step += 1)
+        // oxlint-disable-next-line no-await-in-loop -- One finger, step by step.
+        await touch("touchMove", from + (by * step) / 8);
+      await touch("touchEnd", from + by);
+    };
+    await swipe(-260);
+    await showing(1, longName);
+    await swipe(260);
+    await showing(0, "取引報告書_20261211.pdf");
+    await swipe(260);
+    await showing(0, "取引報告書_20261211.pdf");
+    await cdp.detach();
+  }
   await page.keyboard.press("Escape");
   await viewer.waitFor({ state: "hidden" });
+  assert.equal(await focused(), "Show 取引報告書_20261211.pdf", name);
   await page.getByRole("button", { name: "Show receipt-photo.png" }).click();
+  await showing(2, "receipt-photo.png");
   await viewer.getByRole("button", { name: "Close" }).click();
   await viewer.waitFor({ state: "hidden" });
   // A tap on an attachment saves it under its own name, with its bytes.
@@ -1836,16 +1981,16 @@ async function visit(size, colorScheme) {
     ].map(evil),
     name,
   );
-  // An attachment declared as an image whose bytes are none is shown as a file: the
+  // A part declared as an image whose bytes are none is shown as a file: the
   // route refuses it (404), and the browser reports that.
-  const hostileTiles = page.locator("section[aria-label=Attachments] li");
+  const hostileFiles = page.locator("section[aria-label=Attachments] li");
   // The stamp its HTML shows is not listed; the SVG part, which the frame does not show,
   // is a file.
-  await hostileTiles.nth(0).getByText("(no name)", { exact: true }).waitFor();
-  await hostileTiles.nth(2).getByText("JPG", { exact: true }).waitFor();
+  await hostileFiles.nth(0).getByText("(no name)", { exact: true }).waitFor();
+  await hostileFiles.nth(2).getByText("JPG", { exact: true }).waitFor();
   assert.equal(await page.locator("section[aria-label=Attachments] img").count(), 0, name);
-  await hostileTiles.nth(1).getByText("PDF", { exact: true }).waitFor();
-  await hostileTiles.nth(4).getByText("PDF", { exact: true }).waitFor();
+  await hostileFiles.nth(1).getByText("PDF", { exact: true }).waitFor();
+  await hostileFiles.nth(4).getByText("PDF", { exact: true }).waitFor();
   const refused = [
     `404 ${access.origin}/api/web/mail/mail_${hostileId}/inline/3`,
     "console: Failed to load resource: the server responded with a status of 404 (Not Found)",
@@ -1856,23 +2001,39 @@ async function visit(size, colorScheme) {
   problems.length = 0;
   // The hostile PDF is drawn, and nothing it asks for happens: no script, no dialog, no
   // window, no navigation, also when its page is tapped where its link lies.
-  await page.waitForFunction(
-    (tile) =>
-      document.querySelectorAll("section[aria-label=Attachments] li")[tile]?.querySelector("canvas")
-        ?.width > 0,
-    3,
-  );
+  await hostileFiles.nth(3).getByText("2 pages").waitFor();
   await page.getByRole("button", { name: "Show hostile.pdf" }).click();
   const hostileViewer = page.getByRole("dialog", { name: "hostile.pdf" });
   await hostileViewer.getByRole("listitem", { name: "Page 1 of 2" }).waitFor();
-  await page.waitForFunction(drawnBlue, "dialog[open] li:first-child canvas");
+  await page.waitForFunction(drawnBlue, "dialog[open] ol li:first-child canvas");
   const at = page.url();
   await hostileViewer.locator("canvas").first().click();
   await page.waitForLoadState("networkidle");
   assert.equal(page.url(), at, name);
   assert.equal(await page.evaluate(() => window.pwnedBy ?? null), null, name);
+  // A PDF that needs a password, and bytes that are no PDF, are files to download.
+  for (const [key, label] of [
+    ["ArrowRight", "locked.pdf"],
+    ["ArrowLeft", "hostile.pdf"],
+    ["ArrowLeft", "not-really.jpg"],
+    ["ArrowLeft", "broken.pdf"],
+  ]) {
+    /* oxlint-disable no-await-in-loop -- One file after another. */
+    await page.keyboard.press(key);
+    const one = page.getByRole("dialog", { name: label });
+    await one.waitFor();
+    if (label !== "hostile.pdf")
+      await one
+        .getByRole("document", { name: label })
+        .getByText("This file cannot be shown.")
+        .waitFor();
+    /* oxlint-enable no-await-in-loop */
+  }
+  await page.waitForLoadState("networkidle");
+  for (const problem of problems) assert.ok(refused.includes(problem), `${name} ${problem}`);
+  problems.length = 0;
   await page.keyboard.press("Escape");
-  await hostileViewer.waitFor({ state: "hidden" });
+  await page.locator("dialog[open]").waitFor({ state: "detached" });
   assert.deepEqual(problems, [], name);
   await catalog.batch([
     catalog.prepare("DELETE FROM mail_extractions WHERE raw_key=?").bind(hostileKey),
@@ -2342,6 +2503,19 @@ async function visit(size, colorScheme) {
   await choose("What", "With files");
   await page.waitForURL(/receipt/);
   assert.equal(query(), "receipt from:billing has:attachment", name);
+  // The rows name the files when files are what is looked for, and only then.
+  const named = page.getByText(/^取引報告書_20261211\.pdf, an-attachment-name/);
+  await page.goto(`${access.origin}/mail?q=${encodeURIComponent("subject:約定")}`);
+  await page.locator('li[data-mail="mail_synthetic-1"]').waitFor();
+  assert.equal(await named.count(), 0, name);
+  await page.goto(`${access.origin}/mail?q=${encodeURIComponent("subject:約定 has:attachment")}`);
+  await named.waitFor();
+  await shot("files-named");
+  await page.goto(
+    `${access.origin}/mail?q=${encodeURIComponent("receipt from:billing has:attachment")}`,
+  );
+  await takeOff("With files").waitFor();
+  await page.waitForLoadState("networkidle");
   await box.fill("");
   await choose("What", "With files");
   await page.waitForURL((url) => !url.search.includes("receipt"));

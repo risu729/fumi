@@ -25,15 +25,29 @@ export type { PDFDocumentProxy };
  * parsed in PDF.js's worker. PDF.js runs no script of the PDF: fumi never loads its
  * scripting module (`pdf.sandbox.mjs`), whose script engine the build leaves out
  * (vite.config.ts), and only canvases reach the page. Aborting `signal` ends the read
- * and frees the document and its worker.
+ * and frees the document and its worker. `onRead` hears how many bytes have come so far.
  */
-export async function openPdf(path: string, signal: AbortSignal): Promise<PDFDocumentProxy> {
+export async function openPdf(
+  path: string,
+  signal: AbortSignal,
+  onRead: (bytes: number) => void,
+): Promise<PDFDocumentProxy> {
   const response = await fetch(path, {
     headers: { "X-Requested-With": "XMLHttpRequest" },
     signal,
   });
-  if (!response.ok) throw new Error(`pdf_${response.status}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!response.ok || !response.body) throw new Error(`pdf_${response.status}`);
+  let read = 0;
+  const counted = response.body.pipeThrough(
+    new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      transform(chunk, controller) {
+        read += chunk.byteLength;
+        onRead(read);
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+  const bytes = new Uint8Array(await new Response(counted).arrayBuffer());
   signal.throwIfAborted();
   const task = getDocument({
     data: bytes,

@@ -159,7 +159,7 @@ shows nothing.
   arrival or after), and "Subject, From, To and Date are not covered by the
   signature." Any other failure is its one line: a signature that failed shows
   none of its words.
-- **Attachments.** The signature part leaves the mail page's attachment tiles,
+- **Attachments.** The signature part leaves the mail page's files,
   the list's `files` count and paperclip, and `read_email`'s `attachments`,
   matched by `signature_sha256` and the PKCS #7 type, for results that read the
   mail as a `multipart/signed` (all but `bad_structure`, `not_signed` and

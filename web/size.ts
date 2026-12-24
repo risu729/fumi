@@ -10,3 +10,13 @@ export function size(bytes: number): string {
   }
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
+
+const BYTES: Record<string, number> = { B: 1, kB: 1000, MB: 1e6, GB: 1e9 };
+
+/** `12 of 48 kB`: how much of a file has been read, in the unit of the whole. */
+export function sizeSoFar(read: number, whole: number): string {
+  const text = size(whole);
+  const [number = "", unit = ""] = text.split(" ");
+  const value = Math.min(read, whole) / (BYTES[unit] ?? 1);
+  return `${number.includes(".") ? value.toFixed(1) : Math.round(value)} of ${text}`;
+}

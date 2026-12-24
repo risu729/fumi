@@ -1,15 +1,13 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
-import Download from "lucide-react/icons/download";
-import FileIcon from "lucide-react/icons/file";
 import FileText from "lucide-react/icons/file-text";
 import ImageOff from "lucide-react/icons/image-off";
 import ShieldCheck from "lucide-react/icons/shield-check";
 import User from "lucide-react/icons/user";
-import X from "lucide-react/icons/x";
 import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
 import type { ConversationResult } from "../../src/web-context.ts";
 import { PaneFailed } from "../load-failed.tsx";
+import { FileStrip } from "../files.tsx";
 import { CopyId, MoreItem, Reading } from "../mail-bar.tsx";
 import { StateBox } from "../mail-state.tsx";
 import { Code, HandlingLine } from "../mail-parts.tsx";
@@ -19,9 +17,7 @@ import { cutSideways, fitWidth, unfit, wrapLongLines } from "../mail-fit.ts";
 import { MailInfo, useMailDetails } from "../mail-details.tsx";
 import { Reservations } from "../reservations.tsx";
 import { SignInLinks } from "../sign-in-link.tsx";
-import { closePdfs, PDF_PAGES, PdfPage, usePdf } from "../pdf-view.tsx";
 import { getConversation, getMail } from "../mail.ts";
-import { size } from "../size.ts";
 import { receivedTime } from "../time.ts";
 import { requestContext } from "../request-context.ts";
 import { NO_FILTERS, writeQuery } from "../search-query.ts";
@@ -201,6 +197,10 @@ function Mail({
           {mail.answers
             ? part("earlier", <div className="mt-3 h-[58px] rounded-xl border border-line" />)
             : null}
+          {mail.attachments.length > 0 ? (
+            // A new mail starts with its own files and frees the PDFs of the one before.
+            <FileStrip key={mail.id} files={mail.attachments} />
+          ) : null}
         </div>
         {mail.html && !asText ? (
           <MailFrame
@@ -211,10 +211,6 @@ function Mail({
         ) : (
           <Body key={mail.id} body={mail.body} />
         )}
-        {mail.attachments.length > 0 ? (
-          // A new mail starts with its own tiles and frees the PDFs of the one before.
-          <Attachments key={mail.id} files={mail.attachments} />
-        ) : null}
         {part(mail.answers ? "later" : undefined, null)}
         {details.open ? (
           <Sheet title="Sender and handling" place="side" onClosed={details.close}>
@@ -276,226 +272,6 @@ function AddressList({ addresses }: { addresses: string[] }) {
         {`and ${more} more`}
       </button>
     </>
-  );
-}
-
-type Attachment = Loaded["mail"]["attachments"][number];
-
-/** An attachment the viewer shows, as the tile found it can be shown. */
-type Shown = { file: Attachment; as: "image" | "pdf" };
-
-/**
- * The attachments as tiles, two in a row on a phone and three on a wider window: what the
- * file holds when fumi can show it (an image, whole, or a PDF's first page), which a tap
- * opens over the window, else a file icon with its extension, then its name and size and
- * a download button of 44 px. The owner asked to see attachments on opening the mail and
- * to enlarge them by a tap (2026-12-11 15:07 and 15:17 UTC).
- */
-function Attachments({ files }: { files: Attachment[] }) {
-  const [shown, setShown] = useState<Shown | null>(null);
-  // The PDFs read for this mail go with its page.
-  useEffect(() => closePdfs, []);
-  return (
-    <section aria-label="Attachments" className="border-t border-line px-3 py-3 md:px-5">
-      <ul className="grid grid-cols-2 gap-2 md:grid-cols-3">
-        {files.map((file, index) => (
-          <li
-            // The list never changes while the page is shown; names can repeat.
-            // oxlint-disable-next-line react/no-array-index-key
-            key={index}
-            className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line"
-          >
-            <AttachmentTile file={file} open={(as) => setShown({ file, as })} />
-          </li>
-        ))}
-      </ul>
-      <Viewer shown={shown} close={() => setShown(null)} />
-    </section>
-  );
-}
-
-/** `PDF` for `report.pdf`: what an icon says of a file it cannot show. */
-const extension = (name: string | null) =>
-  /\.([A-Za-z0-9]{1,8})$/.exec(name ?? "")?.[1]?.toUpperCase() ?? null;
-
-const FACE = "flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-hover";
-
-function AttachmentTile(props: { file: Attachment; open: (as: Shown["as"]) => void }) {
-  const { file } = props;
-  const name = file.name ?? "(no name)";
-  // A part declared as an image whose bytes are none: the route answers 404.
-  const [broken, setBroken] = useState(false);
-  const picture = useRef<HTMLImageElement>(null);
-  useEffect(() => {
-    // The server's HTML can have failed to load it before this page's script ran.
-    const image = picture.current;
-    if (image?.complete && image.naturalWidth === 0) setBroken(true);
-  }, []);
-  const image = file.image !== null && !broken ? file.image : null;
-  // A part declared as a PDF that PDF.js cannot read is a file like any other.
-  const pdf = usePdf(image === null ? file.pdf : null);
-  const icon = (
-    <span className="flex flex-col items-center gap-1 text-muted">
-      <FileIcon aria-hidden="true" size={36} strokeWidth={1.4} />
-      <span className="text-xs font-medium tracking-wide">{extension(file.name)}</span>
-    </span>
-  );
-  return (
-    <>
-      {image ? (
-        <button
-          type="button"
-          aria-label={`Show ${name}`}
-          onClick={() => props.open("image")}
-          className={`${FACE} hover:opacity-90`}
-        >
-          <img
-            ref={picture}
-            src={image}
-            alt=""
-            loading="lazy"
-            onError={() => setBroken(true)}
-            // Whole, and no larger than it is: a 48 px stamp stays small.
-            className="max-h-full max-w-full object-contain"
-          />
-        </button>
-      ) : file.pdf !== null && pdf.status === "ready" ? (
-        <button
-          type="button"
-          aria-label={`Show ${name}`}
-          onClick={() => props.open("pdf")}
-          className={`${FACE} p-2 hover:opacity-90`}
-        >
-          <PdfPage loaded={pdf.loaded} number={1} fit />
-        </button>
-      ) : file.download ? (
-        // The same file as the download button, for a tap anywhere on the tile; the
-        // button is the one a keyboard or screen reader reaches.
-        <a
-          href={file.download}
-          tabIndex={-1}
-          aria-hidden="true"
-          className={`${FACE} hover:opacity-90`}
-        >
-          {icon}
-        </a>
-      ) : (
-        <div className={FACE}>{icon}</div>
-      )}
-      <div className="flex min-h-14 items-center gap-1 border-t border-line py-1 pl-3">
-        <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-[13px] leading-snug wrap-anywhere">{name}</span>
-          <span className="block text-xs text-muted tabular-nums">
-            {size(file.size)}
-            {pdf.status === "ready" ? ` · ${pdf.pages} ${pdf.pages === 1 ? "page" : "pages"}` : ""}
-          </span>
-        </span>
-        {file.download ? (
-          // The Worker's `Content-Disposition` names the file and makes the browser save
-          // it: the page stays.
-          <a
-            href={file.download}
-            aria-label={`Download ${name}`}
-            title="Download"
-            className="mr-1 flex size-11 shrink-0 items-center justify-center rounded-full text-text hover:bg-hover"
-          >
-            <Download aria-hidden="true" size={22} strokeWidth={1.8} />
-          </a>
-        ) : null}
-      </div>
-    </>
-  );
-}
-
-/**
- * An attachment over the whole window with its name, a download button and a close
- * button: an image as large as it fits, or a PDF's pages one below the other, as wide as
- * the window allows (at most 900 px), to scroll through. Escape, and the back gesture on
- * Android, close it.
- */
-function Viewer({ shown, close }: { shown: Shown | null; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (shown && !element.open) element.showModal();
-    if (!shown && element.open) element.close();
-  }, [shown]);
-  const name = shown?.file.name ?? "(no name)";
-  const download = shown?.file.download;
-  return (
-    <dialog
-      ref={dialog}
-      onClose={close}
-      aria-label={name}
-      className="m-0 size-full max-h-none max-w-none bg-black p-0 text-white backdrop:bg-black"
-    >
-      {shown ? (
-        <div className="flex h-full flex-col">
-          <div className="flex items-center gap-2 p-2">
-            <button
-              type="button"
-              aria-label="Close"
-              title="Close"
-              onClick={() => dialog.current?.close()}
-              className="flex size-12 shrink-0 items-center justify-center rounded-full hover:bg-white/15"
-            >
-              <X aria-hidden="true" size={22} strokeWidth={1.8} />
-            </button>
-            <p className="min-w-0 flex-1 truncate text-sm">{name}</p>
-            {download ? (
-              <a
-                href={download}
-                aria-label={`Download ${name}`}
-                title="Download"
-                className="flex size-12 shrink-0 items-center justify-center rounded-full hover:bg-white/15"
-              >
-                <Download aria-hidden="true" size={22} strokeWidth={1.8} />
-              </a>
-            ) : null}
-          </div>
-          {shown.as === "image" && shown.file.image ? (
-            <div className="flex min-h-0 flex-1 items-center justify-center p-2 pt-0">
-              <img
-                src={shown.file.image}
-                alt={name}
-                className="max-h-full max-w-full object-contain"
-              />
-            </div>
-          ) : shown.as === "pdf" && shown.file.pdf ? (
-            <PdfPages path={shown.file.pdf} name={name} />
-          ) : null}
-        </div>
-      ) : null}
-    </dialog>
-  );
-}
-
-/** Every page of a PDF, up to `PDF_PAGES`, each drawn when it comes near the screen. */
-function PdfPages({ path, name }: { path: string; name: string }) {
-  const pdf = usePdf(path);
-  if (pdf.status !== "ready") return null;
-  const pages = Math.min(pdf.pages, PDF_PAGES);
-  return (
-    <div
-      role="document"
-      aria-label={name}
-      data-pdf-scroll
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4"
-    >
-      <ol className="mx-auto flex max-w-[900px] flex-col gap-3">
-        {Array.from({ length: pages }, (_, index) => (
-          <li key={index} aria-label={`Page ${index + 1} of ${pdf.pages}`}>
-            <PdfPage loaded={pdf.loaded} number={index + 1} />
-          </li>
-        ))}
-      </ol>
-      {pdf.pages > pages ? (
-        <p className="mt-4 text-center text-sm text-white/70">
-          {`The first ${pages} of ${pdf.pages} pages are shown. Download the file to read the rest.`}
-        </p>
-      ) : null}
-    </div>
   );
 }
 

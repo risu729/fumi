@@ -1,5 +1,5 @@
-// PDF attachments on the mail page: the first page on the tile, every page in the viewer
-// (owner, 2026-12-11 15:16 UTC). PDF.js is loaded only in the browser, and only when a
+// PDF attachments: how many pages one has, and every page in the viewer (owner, 2026-12-11
+// 15:16 UTC). PDF.js is loaded only in the browser, and only when a
 // mail has a PDF (web/pdf.ts).
 import { useEffect, useRef, useState } from "react";
 import { openPane } from "./wide.ts";
@@ -11,53 +11,79 @@ interface Loaded {
   pageSize: typeof PageSize;
 }
 
-/** The PDFs of the open mail, read once each for its tile and its viewer. */
-const open = new Map<string, { loaded: Promise<Loaded>; stop: AbortController }>();
+/** A PDF being shown somewhere: read once for the strip of its mail and the viewer. */
+interface Entry {
+  loaded: Promise<Loaded>;
+  stop: AbortController;
+  users: number;
+  /** Bytes read so far. */
+  read: number;
+  hear: Set<(read: number) => void>;
+}
+const open = new Map<string, Entry>();
 
-function load(path: string): Promise<Loaded> {
+function hold(path: string): Entry {
   let entry = open.get(path);
   if (!entry) {
     const stop = new AbortController();
+    const hear: Entry["hear"] = new Set();
     const loaded = import("./pdf.ts").then(async ({ openPdf, drawPage, pageSize }) => ({
-      document: await openPdf(path, stop.signal),
+      document: await openPdf(path, stop.signal, (read) => {
+        made.read = read;
+        for (const say of hear) say(read);
+      }),
       drawPage,
       pageSize,
     }));
-    entry = { loaded, stop };
+    const made: Entry = { loaded, stop, users: 0, read: 0, hear };
+    entry = made;
     open.set(path, entry);
+    // One that could not be read is read again the next time it is asked for.
+    loaded.catch(() => {
+      if (open.get(path) === made) open.delete(path);
+    });
   }
-  return entry.loaded;
+  entry.users += 1;
+  return entry;
 }
 
-/** Ends the reads and frees the PDFs of a mail whose page is left. */
-export function closePdfs(): void {
+/** Ends the read and frees the PDF once nothing shows it any more. */
+function release(path: string, entry: Entry) {
+  entry.users -= 1;
+  if (entry.users > 0) return;
   // web/pdf.ts frees a document when its read is aborted.
-  for (const { stop } of open.values()) stop.abort();
-  open.clear();
+  entry.stop.abort();
+  if (open.get(path) === entry) open.delete(path);
 }
 
 export type PdfState =
-  | { status: "loading" }
+  | { status: "loading"; read: number }
   | { status: "ready"; loaded: Loaded; pages: number }
   | { status: "failed" };
 
 /** The PDF at `path` (`/api/web/mail/<id>/pdf/<index>`), once PDF.js has read it. */
 export function usePdf(path: string | null): PdfState {
-  const [state, setState] = useState<PdfState>({ status: "loading" });
+  const [state, setState] = useState<PdfState>({ status: "loading", read: 0 });
   useEffect(() => {
     if (path === null || import.meta.env.SSR) return;
     let live = true;
-    load(path)
+    const entry = hold(path);
+    const hear = (read: number) => setState({ status: "loading", read });
+    if (entry.read > 0) hear(entry.read);
+    entry.hear.add(hear);
+    entry.loaded
       .then((loaded) => {
         if (live) setState({ status: "ready", loaded, pages: loaded.document.numPages });
         return undefined;
       })
-      // Not a PDF, one with a password, or not readable: the tile shows a file.
+      // Not a PDF, one with a password, or not readable: it is shown as a file.
       .catch(() => {
         if (live) setState({ status: "failed" });
       });
     return () => {
       live = false;
+      entry.hear.delete(hear);
+      release(path, entry);
     };
   }, [path]);
   return state;
@@ -67,18 +93,9 @@ export function usePdf(path: string | null): PdfState {
  * Page `number` of a PDF on a canvas. It is drawn, at the width its box gives it, when it
  * comes within 400 px of what its scroll box (`data-pdf-scroll`) or the window shows, and
  * emptied again when it is 2,000 px away, so a long PDF holds only the pages near the
- * screen. `fit` keeps it inside its box (a tile); otherwise it is as wide as its box (the
- * viewer) and keeps its height while empty.
+ * screen. It is as wide as its box and keeps its height while empty.
  */
-export function PdfPage({
-  loaded,
-  number,
-  fit,
-}: {
-  loaded: Loaded;
-  number: number;
-  fit?: boolean;
-}) {
+export function PdfPage({ loaded, number }: { loaded: Loaded; number: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const element = canvas.current;
@@ -99,11 +116,7 @@ export function PdfPage({
     const near = new IntersectionObserver(
       (entries) => {
         if (drawing || !entries.some((entry) => entry.isIntersecting)) return;
-        // The tile's button pads the page inside its box.
-        const style = getComputedStyle(box);
-        const width =
-          box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        drawing = loaded.drawPage(loaded.document, number, element, width);
+        drawing = loaded.drawPage(loaded.document, number, element, box.clientWidth);
         // A page PDF.js cannot draw, or a drawing cancelled, stays blank.
         drawing.done.catch(() => {});
       },
@@ -133,12 +146,8 @@ export function PdfPage({
     <canvas
       ref={canvas}
       aria-hidden="true"
-      className={
-        fit
-          ? "h-auto max-h-full w-auto max-w-full bg-white"
-          : // A4's proportions until the page's own are read.
-            "block aspect-[1/1.414] h-auto w-full bg-white"
-      }
+      // A4's proportions until the page's own are read.
+      className="block aspect-[1/1.414] h-auto w-full bg-white"
     />
   );
 }

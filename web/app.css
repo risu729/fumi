@@ -71,6 +71,12 @@ html:has([data-pull]) {
   overscroll-behavior-y: contain;
 }
 
+/* Swiping between files (web/files.tsx): past the first one is not the browser's way back,
+   which the page's own setting decides where nothing scrolls. */
+html:has([data-files][open]) {
+  overscroll-behavior-x: none;
+}
+
 /* The mail's frame shows even if the page's script never recolours it (web/routes/_panes.m.$id.tsx). */
 @keyframes reveal {
   to {
