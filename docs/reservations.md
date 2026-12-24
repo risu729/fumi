@@ -4,9 +4,9 @@ Some mail repeats what it says as data: a booking confirmation carries the
 flight number, the times and the booking reference in the vocabulary of
 [schema.org](https://schema.org/FlightReservation). fumi reads flights and
 events from it and shows them above the mail's body, so the owner finds them
-without reading the mail (owner, 2026-12-24 12:01 UTC: "そうね、入れて", "yes,
-put it in", to the proposal to show a flight's number, times and booking
-reference, read from the mail, only for authenticated senders).
+without reading the mail (owner, 2026-12-24 12:01 UTC: "yes, put it in", to the
+proposal to show a flight's number, times and booking reference, read from the
+mail, only for authenticated senders).
 
 Status: implemented on the web client's mail page. The MCP tools do not return
 reservations.
