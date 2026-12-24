@@ -381,11 +381,10 @@ no longer written "pending" when a lookup fails.
 
 ## Amendment 2026-12-24: exclusion words read in their phrases (owner)
 
-The owner asked at 12:02 UTC ("除外語実際のメールから見直して直して 誤検知しない
-ようにして", "review the exclusion words against real mail and fix them, without
-false detections"), after a Slack mail's "Confirm and Sign In" link was refused
-for its "confirm" and for "copy it into the open browser window". How to do so
-was the agent's choice:
+The owner asked at 12:02 UTC ("review the exclusion words against real mail and
+fix them, without false detections") after a Slack mail's "Confirm and Sign In"
+link was refused for its "confirm" and for "copy it into the open browser
+window". How to do so was the agent's choice:
 
 - No exclusion word was dropped or made looser in general. Two whole sentences
   seen in genuine mail are taken out first, like the ignore notice: "Sign in
