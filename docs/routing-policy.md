@@ -135,6 +135,16 @@ A Worker older than migration 0065 closes mail on the first answer alone, reads
 the policy with another hash, and drops the second model from any policy it
 writes.
 
+**Live since 2026-12-24 09:53 UTC** (policy 9). Just before, `claude-opus-5-6`
+answered the classifier's question under policy 8 for the 60 mails production
+had closed from 2026-12-13 to 2026-12-24. It agreed on 58 (median 1.1 seconds,
+slowest 2.4). It left open one of the two wrong closures, a genuine message
+closed as spam, in all 6 calls, and one harmless notice. It agreed, in all 6
+calls, to the other wrong closure, which the replay's instructions had made it
+leave open. That mail's text/plain part only says to open a web page, and the
+offer is in the HTML part, which the classifier does not read when there is a
+text part. **The second model cannot catch what neither model is shown.**
+
 That it asks the same question instead of having a prompt of its own, and the
 details in the list, are an agent's choices.
 
@@ -525,8 +535,10 @@ Haiku proposed to close. Every request was answered in the contract.
 - **Closures.** An agent read every proposed closure. On the later mails, Haiku
   closed one that offered a benefit the sender note tells it to keep, and
   repeated that answer in two of three more calls. Production had closed the
-  same mail. Opus left it open each time, and none of the 64 closures it
-  confirmed was found to be wrong. It also left open three harmless ones.
+  same mail. The offer was only in the HTML part, which no model was shown
+  ([cause](#second-model-before-closing)). Opus left it open each time, and none
+  of the 64 closures it confirmed was found to be wrong. It also left open three
+  harmless ones.
 - **Little work is saved.** The 64 closures include only 18 mails that
   production left for the sweep, out of 409, and one that it notified. Haiku
   left 14 closed spam mails open. The sweep used six of the 18 to ask the owner
