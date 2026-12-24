@@ -29,11 +29,11 @@ accepted; see its
 1. **Subject.** The subject (NFKC) has `sign in`, `sign-in`, `signin`, `log in`,
    `log-in`, `login`, `ログイン`, `サインイン`, `magic link`, `secure link`,
    `verification`, `認証`, `code` or `コード`. Otherwise the mail has no sign-in
-   links. Neither has a mail whose subject reports a sign-in that already
-   happened (`SIGN_IN_NOTICES`): "New sign-in to Example" (but not "new sign-in
-   request"), "login attempt", "sign-in activity", "alert" or "detected",
-   "successful login", "was used to sign in", "Did you just sign in",
-   `ログイン通知`, `ログインのお知らせ`, `ログインがありました`,
+   links. Neither has a mail whose subject reports a sign-in or an attempt at
+   one (`SIGN_IN_NOTICES`): "New sign-in to Example" (but not "new sign-in
+   request" or "requested"), "login attempt", "sign-in activity", "alert" or
+   "detected", "successful login", "was used to sign in", "Did you just sign
+   in", `ログイン通知`, `ログインのお知らせ`, `ログインがありました`,
    `新しい機器でのサインイン`, ... "Log in to Example" in such a mail only opens
    the site. A subject that also names a link, a URL or a code ("Login attempt:
    your code is 123456") is read as usual.
@@ -69,19 +69,19 @@ accepted; see its
    words of at most 41 characters that the subject has right after `to` or
    `for `, ending at a word boundary ("Sign in to Acme requested", "Your sign-in
    link for Acme"), or that a subject starting with `your` has right before
-   `sign-in link`, `login link`, `sign-in code` or `login code` ("Your Acme
-   sign-in code", and "Log in to your customer portal" under "Your customer
-   portal login link"; not a bare "your account"). `confirm and sign in` and
-   `confirm and log in` count only when the link stands in for typing the mail's
-   code: the subject is `<name> confirmation code`, with or without the code,
-   and Slack's sentence is beside the link (rule 6). "Confirm login" never
-   counts. A name with `to`, `and` or a verb such as `pay`, `link`, `transfer`
-   or `withdraw` is not a service name ("Log in to pay", "Log in to Acme to
-   pay"). Every other label is a sign-in phrase too or neutral (`click here`,
-   `here`, `continue`, `open`, `link`, `こちら`, `ここをクリック`, a URL,
-   `continue to <name>` with the name as above, ...). A link labelled only
-   "Click here", or an image without `alt`, is not offered, whatever its path
-   says.
+   `sign-in link`, `login link`, `sign-in code` or `login code`, ending there or
+   at a colon ("Your Acme sign-in code", and "Log in to your customer portal"
+   under "Your customer portal login link"; not a bare "your account").
+   `confirm and sign in` and `confirm and log in` count only when the link
+   stands in for typing the mail's code: the subject is
+   `<name> confirmation code`, with or without the code, and Slack's sentence is
+   beside the link (rule 6). "Confirm login" never counts. A name with `to`,
+   `and` or a verb such as `pay`, `link`, `transfer` or `withdraw` is not a
+   service name ("Log in to pay", "Log in to Acme to pay"). Every other label is
+   a sign-in phrase too or neutral (`click here`, `here`, `continue`, `open`,
+   `link`, `こちら`, `ここをクリック`, a URL, `continue to <name>` with the name
+   as above, ...). A link labelled only "Click here", or an image without `alt`,
+   is not offered, whatever its path says.
 6. **No exclusion.** No exclusion stem appears in the whole path and query
    (tokens included, percent-decoded up to four times), in any label or image
    file name inside the link, or in the text around it: for an HTML hyperlink
@@ -127,7 +127,8 @@ accepted; see its
      didn't request this, [Sign in]" still refuse the link.
    - Two sentences of genuine sign-in mail are taken out next, each only as a
      whole (owner, 2026-12-24 12:02 UTC). "Sign in with the secure link below"
-     (Anthropic), unless "to", "and" or "or" follows. And, around a `confirm and
+     (Anthropic) right before the link, with its capital and not after a comma.
+     And, around a `confirm and
      sign in` link only, Slack's "Here's your confirmation code. You can copy it
      into the open browser window or click the link below to confirm this email
      address." with the heading "Confirm your email address" above it. In any

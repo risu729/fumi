@@ -851,6 +851,13 @@ describe("exclusion words reviewed against real mail (owner, 2026-12-24 12:02 UT
     expect(urls(codeSubject, codeMail("Confirm and Sign In", sentence))).toEqual([]);
   });
 
+  it("takes Slack's sentence out for a link that confirms and signs in only", () => {
+    expect(read(codeSubject, codeMail("Sign in"))).toMatchObject({
+      links: [],
+      candidates: [{ url, offered: false, words: ["confirm"] }],
+    });
+  });
+
   it("offers a sign-in link beside the words that point at it as a secure link", () => {
     for (const lines of [
       "Sign in with the secure link below",
@@ -861,6 +868,11 @@ describe("exclusion words reviewed against real mail (owner, 2026-12-24 12:02 UT
   it.each([
     `<p>Sign in with the secure link below to change your email address.</p>${signIn}`,
     `<p>Sign in with the secure link below and update your bank details.</p>${signIn}`,
+    `<p>To close your account, sign in with the secure link below.</p>${signIn}`,
+    `<p>To close your account, Sign in with the secure link below.</p>${signIn}`,
+    `<p>Your address will change once you sign in with the secure link below.</p>${signIn}`,
+    `<p>Sign in with the secure link below, then update your bank details.</p>${signIn}`,
+    `<p>Sign in with the secure link below for your withdrawal.</p>${signIn}`,
     `<p>Use the secure link below to close your account.</p>${signIn}`,
     `<p>Use the link below to secure your account.</p>${signIn}`,
     `<p>Confirm your email address.</p>${signIn}`,
@@ -892,6 +904,8 @@ describe("exclusion words reviewed against real mail (owner, 2026-12-24 12:02 UT
     ["Not your Example login code?", "Log in to Example"],
     ["Your Example sign-in code", "Sign in to Examples"],
     ["Your pay login link", "Log in to pay"],
+    ["Your Example login code was used", "Log in to Example"],
+    ["Your Example login link has expired", "Log in to Example"],
   ])("does not read the name under the subject %j in the label %j", (subject, label) => {
     expect(urls(subject, `<a href="URL">${label}</a>`)).toEqual([]);
   });
@@ -931,6 +945,8 @@ describe("exclusion words reviewed against real mail (owner, 2026-12-24 12:02 UT
     "Your new Example login",
     "New login verification code",
     "New sign-in request for Example",
+    "New login requested for Example",
+    "新しい環境からのログイン認証",
     "Login attempt: your code is 123456",
     "ログイン用認証コードのお知らせ",
     "ログイン用URLのお知らせ",

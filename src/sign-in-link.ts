@@ -58,18 +58,18 @@ const SIGN_IN_LABEL =
 const CONFIRM_AND_SIGN_IN = /^confirm (?:and|&) (?:sign|log) ?-?in$/u;
 const CONFIRM_SUBJECT = /^(\S+(?: \S+){0,3}) confirmation code(?:: \S+)?$/u;
 /**
- * A subject that reports a sign-in that already happened ("New sign-in to Example",
+ * A subject that reports a sign-in or an attempt at one ("New sign-in to Example",
  * 「ログインのお知らせ」). "Log in to Example" in such a mail opens the site or answers
  * the report; it is not the link of a sign-in the reader started, so the mail has none.
  */
 const SIGN_IN_NOTICES = [
-  /\bnew (?:sign|log) ?-?in\b(?! requests?\b)/u,
+  /\bnew (?:sign|log) ?-?in\b(?! request)/u,
   /\b(?:sign|log) ?-?in (?:attempts?|activity|notifications?|alerts?|detected|from (?:an? )?(?:new|different|unknown|unrecogni[sz]ed))\b/u,
   /\b(?:successful|unusual|unrecogni[sz]ed|suspicious|failed) (?:sign|log) ?-?in\b/u,
   /\bwas (?:just )?used to (?:sign|log) ?-?in\b|\bdid you just (?:sign|log) ?-?in\b/u,
   /(?:ログイン|サインイン)(?:の|に関する|完了の)?(?:お知らせ|通知|アラート)/u,
   /(?:ログイン|サインイン)(?:しました|されました|を検知|を検出|が(?:あり|行われ|検出))/u,
-  /新しい(?:デバイス|機器|環境|端末)(?:で|から)の/u,
+  /新しい(?:デバイス|機器|環境|端末)(?:で|から)の.{0,40}(?:ログイン|サインイン)(?!.{0,10}認証)/u,
 ];
 /** A subject that names a link or a code brings one, whatever else it reports. */
 const LINK_OR_CODE = /\b(?:links?|urls?|codes?)\b|リンク|コード/u;
@@ -293,10 +293,11 @@ function withoutIgnoreNotices(value: string): string {
   return rest;
 }
 
-/** "Sign in with the secure link below" (Anthropic): "secure" names no action here. Any
- * other "secure" ("the secure link below to change your email") still refuses. */
-const SECURE_LINK_BELOW =
-  /\bsign\s+in\s+with\s+the\s+secure\s+link\s+below\b(?!\s+(?:to|and|or)\b)/giu;
+/** "Sign in with the secure link below" right before the link (Anthropic): "secure" names
+ * no action here. Only as a sentence of its own, so with its capital, not after a comma,
+ * and with nothing after it: "To close your account, sign in with the secure link below"
+ * and "... below to change your email" still refuse. */
+const SECURE_LINK_BELOW = /(?<!,\s{0,8})\bSign\s+in\s+with\s+the\s+secure\s+link\s+below[.:]?\s*$/u;
 /** Slack's sentence for a mail with both a code and a link: its "browser" is the one that
  * asked for the code, and its "confirm" is the link's own label. */
 const CODE_OR_LINK =
@@ -470,16 +471,16 @@ function withoutUrlBrackets(line: string): string {
   return `${line.slice(0, pair.index)} ${line.slice(pair.index + pair[0].length)}`;
 }
 
-/** Whether the subject is "Your <name> sign-in code" or "Your <name> login link", for a
- * label "Sign in to <name>" or "Log in to your <name>". Not a bare "account", which every
- * service has. */
+/** Whether the subject is "Your <name> sign-in code" or "Your <name> login link", alone or
+ * before a colon, for a label "Sign in to <name>" or "Log in to your <name>". Not "Your
+ * <name> login code was used", and not a bare "account", which every service has. */
 function namedBeforeSignIn(name: string, subject: string): boolean {
   const service = name.startsWith("your ") ? name.slice(5) : name;
   const lead = `your ${service} `;
   return (
     service !== "account" &&
     subject.startsWith(lead) &&
-    /^(?:sign|log) ?-?in (?:link|code)\b/u.test(subject.slice(lead.length))
+    /^(?:sign|log) ?-?in (?:link|code)(?:$|:)/u.test(subject.slice(lead.length))
   );
 }
 
@@ -537,13 +538,14 @@ function readOccurrence(
     !excluded(service) &&
     labelled.context.some((value) => withoutCodeOrLink(value) !== value);
   const isConfirm = (form: string) => standsInForCode && CONFIRM_AND_SIGN_IN.test(form);
+  const confirms = labelled.own.some((value) => isConfirm(labelForm(value)));
   let labelWord: string | null = null;
   for (const value of labelled.own)
     if (!isConfirm(labelForm(value))) labelWord ??= excludedWord(value);
   for (const name of images) labelWord ??= excludedWord(name);
   for (const value of labelled.context) {
     const read = withoutIgnoreNotices(value).replace(SECURE_LINK_BELOW, " ");
-    word ??= excludedWord(standsInForCode ? withoutCodeOrLink(read) : read);
+    word ??= excludedWord(confirms ? withoutCodeOrLink(read) : read);
   }
   // A label is a sign-in phrase, and every other label is one too or neutral: "View
   // details" beside "Sign in" is not offered.

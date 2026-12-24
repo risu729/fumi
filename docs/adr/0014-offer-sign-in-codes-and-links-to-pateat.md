@@ -28,7 +28,7 @@ Cloudflare's DMARC result, by position, as the `authDomain` input. Amended on
 2026-12-12 by the owner: fumi's own DKIM check is gone, and
 `authenticatedDomain` and sign-in links read Cloudflare's verdict too. Amended
 on 2026-12-24 by the owner: exclusion words are read in their phrases, and a
-mail that reports a finished sign-in has no link (see the last amendment).
+mail that reports a sign-in has no link (see the last amendment).
 
 Date: 2026-12-11
 
@@ -398,9 +398,11 @@ was the agent's choice:
   wording approves another device's sign-in.
 - "Sign in to <name>" also counts under "Your <name> sign-in code" and "Your
   <name> login link".
-- New refusal: a mail whose subject reports a finished sign-in ("New sign-in to
-  Example", `ログインのお知らせ`) has no sign-in link, not even one shown with a
-  warning on the mail page, unless the subject also names a link or a code.
+- A text part's "Sign in (<URL>)" reads as the label "Sign in".
+- New refusal: a mail whose subject reports a sign-in or an attempt at one ("New
+  sign-in to Example", `ログインのお知らせ`) has no sign-in link, not even one
+  shown with a warning on the mail page, unless the subject also names a link or
+  a code.
 
 Rejected: taking out the shorter phrases "secure link", "verification code" and
 "paste this link into your browser" wherever they stand. Two independent reviews
