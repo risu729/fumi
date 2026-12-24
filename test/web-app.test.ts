@@ -569,7 +569,7 @@ describe("web client", () => {
     // `?show=todo` was To do, and an unknown value is no filter.
     expect(
       (await send("/?show=todo&type=mail", { as: "reader" })).response.headers.get("location"),
-    ).toBe("/mail?q=is%3Atodo&type=mail");
+    ).toBe("/mail?type=mail&q=is%3Atodo");
     expect((await send("/?show=todo", { as: "reader" })).response.status).toBe(200);
     await env.MAIL_CATALOG.exec("DELETE FROM mail_states; DELETE FROM mail_state_start;");
     await clearMail(env.MAIL_CATALOG);
