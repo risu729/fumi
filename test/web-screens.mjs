@@ -2276,9 +2276,13 @@ async function visit(size, colorScheme) {
   );
   await choose("Date", "Any time", "Edit Date: Jan 1, 2025 – Feb 1, 2025");
   await option(chips, "Date").waitFor();
-  // An operator typed in the box takes the place of its chip.
+  // An operator typed in the box takes the place of its chip and leaves the box, which
+  // gives up the focus, so that a phone's keyboard goes.
   await box.fill("invoice from:billing");
   await Promise.all([called(), box.press("Enter")]);
+  await off("From: billing").waitFor();
+  assert.equal(await box.inputValue(), "invoice", name);
+  assert.equal(await box.evaluate((input) => input === document.activeElement), false, name);
   await off("From: billing").click();
   await option(chips, "From").waitFor();
   assert.equal(query(), "invoice", name);
@@ -2504,8 +2508,13 @@ async function visit(size, colorScheme) {
       )
       .bind(replyKey),
   ]);
+  // The sent list's own answer: a refresh of the list before can still arrive first.
   const [sentList] = await Promise.all([
-    called(),
+    page.waitForResponse(
+      async (response) =>
+        response.url().includes("/api/web/fn/") &&
+        (await response.text().catch(() => "")).includes("Synthetic quarterly report"),
+    ),
     page.getByRole("link", { name: "Sent", exact: true }).click(),
   ]);
   await page.getByText("Synthetic quarterly report").waitFor();
@@ -3477,6 +3486,17 @@ async function workThroughToDo(size) {
     await page.goBack();
     await fresh.getByRole("listitem").first().waitFor();
     assert.equal(await places.locator("a[aria-current]").textContent(), "To do");
+    // A reload keeps the list's place too.
+    await page.goto(`${access.origin}/mail`);
+    await page.locator("li[data-mail]").nth(49).waitFor({ state: "attached" });
+    await scrollList(900);
+    await page.waitForTimeout(100);
+    const listTop = () => page.evaluate(() => document.querySelector("[data-list-pane]").scrollTop);
+    const before = await listTop();
+    assert.ok(before > 500, "the list did not scroll");
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    assert.ok(Math.abs((await listTop()) - before) < 2, "a reload moved the list");
     // A list that could not be read beside a mail says so and is read again on a tap.
     await page.route("**/api/web/fn/**", (route) => route.abort());
     await page.goto(`${access.origin}/m/mail_synthetic-1`);

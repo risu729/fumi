@@ -7,7 +7,7 @@ import { type ReactNode, useState } from "react";
  * `hint` goes under it while it is empty and has the focus.
  */
 export function SearchBox(props: {
-  /** What the box shows as typed: a new value starts the box again. */
+  /** What the box starts with. */
   value: string;
   /** Whether the box takes the focus as the page opens. */
   focus?: boolean;
@@ -16,12 +16,6 @@ export function SearchBox(props: {
 }) {
   const [focused, setFocused] = useState(false);
   const [typed, setTyped] = useState(props.value);
-  // A new value starts the box again, and what it holds with it.
-  const [given, setGiven] = useState(props.value);
-  if (given !== props.value) {
-    setGiven(props.value);
-    setTyped(props.value);
-  }
   return (
     <search className="relative min-w-0 flex-1">
       <form
@@ -41,7 +35,6 @@ export function SearchBox(props: {
           className="shrink-0 text-muted"
         />
         <input
-          key={props.value}
           type="search"
           name="q"
           defaultValue={props.value}

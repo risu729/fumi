@@ -201,11 +201,14 @@ export function FilterChips(props: {
     .map((field) => ({ field, value: valueOf(field, filters, kind, props.now) }))
     .toSorted((one, other) => Number(one.value === null) - Number(other.value === null));
   const said = JSON.stringify(chips);
-  // The keyboard stays on a chip that moved, or whose cross went away.
+  // A changed chip moves among the others: the row goes back to its start, where the ones
+  // in force are, and the keyboard stays on a chip that moved or whose cross went away.
   useEffect(() => {
     const field = changed.current;
     changed.current = null;
-    if (!field || !said || document.activeElement !== document.body) return;
+    if (!field || !said) return;
+    list.current?.scrollTo({ left: 0 });
+    if (document.activeElement !== document.body) return;
     list.current
       ?.querySelector<HTMLElement>(`[data-field="${field}"] button`)
       ?.focus({ preventScroll: true });

@@ -211,7 +211,7 @@ function ListPane(props: { name: string; beside: boolean; children: ReactNode })
       // The rows' places are held by web/live-list.tsx, as on the page itself (web/app.css).
       className={`${PANE} [overflow-anchor:none] lg:overflow-y-auto ${props.beside ? "print:hidden" : ""}`}
     >
-      <Rewind key={props.name} />
+      <Rewind name={props.name} />
       {props.children}
     </div>
   );
@@ -221,10 +221,14 @@ function ListPane(props: { name: string; beside: boolean; children: ReactNode })
  * Another query of the same screen starts at its top. It comes before the list, so that a
  * list the owner returns to finds the pane there before it goes to its place.
  */
-function Rewind() {
+function Rewind({ name }: { name: string }) {
+  // Not as the pane is first drawn: a reload finds it where the router has put it.
+  const last = useRef(name);
   useLayoutEffect(() => {
+    if (last.current === name) return;
+    last.current = name;
     listPane()?.scrollTo(0, 0);
-  }, []);
+  }, [name, last]);
   return null;
 }
 

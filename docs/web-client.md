@@ -569,9 +569,9 @@ address says what is shown, and the MCP tools take the same query
   applies it at once and closes them. Escape, a tap outside and the cross close
   them without a change. Up and Down move between the choices, and the keyboard
   returns to the chip. The chip shows the choice while the list is still read,
-  and one more choice made meanwhile is added to it: the search box and the
-  chips stay as one list gives way to another. Above a phone's keyboard the
-  choices move up with it (`visualViewport`).
+  and one more choice made meanwhile is added to it: the chips stay as one list
+  gives way to another, while the search box starts again with each query. Above
+  a phone's keyboard the choices move up with it (`visualViewport`).
 - **What no choice writes.** A query may hold more than the choices offer, such
   as `is:new,unmarked`, `outcome:left` or `-is:spam`. Such a filter shows in
   words on its chip ("New, Unmarked", "Left, Not spam"), can be taken off, and

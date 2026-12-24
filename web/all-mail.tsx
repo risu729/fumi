@@ -40,8 +40,8 @@ export function AllMail({ data, search }: { data: AllMailData; search: ListSearc
   const read = data.reader === "list" ? data.list : data.reader === "search" ? data.found : null;
   return (
     <Column>
-      {/* It stays while the list under it gives way to another, with what is being typed or
-          chosen in it. */}
+      {/* It stays while the list under it gives way to another, with the choices open in
+          it. */}
       <Top q={q} kind={kind} now={read?.status === "ready" ? read.now : null} />
       <List data={data} search={search} />
     </Column>
@@ -101,7 +101,9 @@ function Top(props: { q: string; kind: Kind | null; now: number | null }) {
     <>
       <header className="sticky top-0 z-[2] bg-surface px-4 pt-1.5 pb-1">
         <h1 className="sr-only">All mail</h1>
+        {/* Another query starts the box again: an operator typed in it is a chip now. */}
         <SearchBox
+          key={JSON.stringify([q, kind])}
           value={rest}
           hint={HINT}
           onSearch={(text) => go(withTyped(text, filters), kind)}
