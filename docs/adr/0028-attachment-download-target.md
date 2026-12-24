@@ -128,5 +128,14 @@ the owner's own addresses:
 - Clients saw the new tool only after the Portal's own sync, 36 minutes after
   the deploy. A session that was already open kept its old tool list.
 
-Not checked: other clients, such as a claude.ai chat, ChatGPT, Codex and Muse.
-Each needs a way to run a command that can reach `fumi.takuk.me`.
+The same file from other clients on 2026-12-24, each with 200, the right size
+and SHA-256, then 404 for the second GET. Workers Logs show both pairs of
+requests:
+
+- Muse at 03:20 UTC, with curl in its own VM. Its client has a list of allowed
+  tools, and it had to add the new one first.
+- ChatGPT (the owner's Dot agent) at 04:12 UTC, with curl on the owner's
+  ThinkPad. ChatGPT's own sandbox was not tried.
+
+Not checked: a claude.ai chat and Codex. Each needs a way to run a command that
+can reach `fumi.takuk.me`.
