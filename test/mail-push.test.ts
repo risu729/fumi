@@ -3,6 +3,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAIL_PUSH, pushMail, type MailPushEnvironment } from "../src/mail-push.ts";
 import { compileShadowRouter } from "../src/routing.ts";
+import { countTrips } from "./count-trips.ts";
 import { insertMail } from "./synthetic-live-mail.ts";
 
 // Synthetic live mail and subscriptions only.
@@ -142,7 +143,7 @@ async function ownerLane(rawKey: string, state: string, plugin = "synthetic-owne
 /** A dispatch configuration: one exclusive owner of mail whose subject has "確認", an
  * ignore rule for subjects starting with "Noise", and two rules with push: one sender's
  * mail (to the classifier) and subjects starting with "Muted" (ignored). */
-async function configuration(enabled = true) {
+async function configuration(enabled = true, extra: object[] = []) {
   const manifest = JSON.stringify({
     schemaVersion: 1,
     pluginId: "synthetic-owner",
@@ -182,6 +183,7 @@ async function configuration(enabled = true) {
         { id: "synthetic-alert", priority: 40, match: 'subject.endsWith("Alert")', push: true },
         // The owner's live rule for codes and sign-in links (ADR 0017 item 15, as amended).
         { id: "synthetic-code", priority: 1, match: "hasCode || hasSignInLink", push: true },
+        ...extra,
       ],
       fallback: "unresolved",
     }),
@@ -515,6 +517,132 @@ describe("mail push (ADR 0017 item 15)", () => {
     expect((await push(declined)).status).toBe("pushed");
     expect(await push(declinedNoise)).toEqual({ status: "ignore_rule" });
     expect((await push(failed)).status).toBe("pushed");
+  });
+
+  it("reads all but the owner's answer while the offer runs, and claims only after it", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const counted = countTrips();
+    // A rule that reads the sender's domain, as the live rules do.
+    const rule = {
+      id: "synthetic-domain",
+      priority: 50,
+      match: 'authDomain == "other.invalid"',
+      outcome: "ignore",
+    };
+    const start = async (rawKey: string, after: Promise<unknown>) => {
+      await env.MAIL_CATALOG.prepare(
+        "INSERT INTO routing_auth_domains(raw_key,raw_sha256,auth_domain,dmarc,checked_at) VALUES(?,?,'','',0)",
+      )
+        .bind(rawKey, sha256)
+        .run();
+      return pushMail({ ...configured, MAIL_CATALOG: counted.catalog }, rawKey, {
+        final: false,
+        after,
+        now: NOW,
+        configuration: await configuration(true, [rule]),
+        rulePushStored: async () => true,
+      });
+    };
+    /** The trips once no more are made. */
+    const settled = async () => {
+      let last = -1;
+      while (counted.trips() !== last) {
+        last = counted.trips();
+        // oxlint-disable-next-line no-await-in-loop -- Watches until it is quiet.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return last;
+    };
+    const declined = await mail("offer-declined", { code, subject: "確認コード" });
+    const answer = Promise.withResolvers<void>();
+    const pushing = start(declined, answer.promise);
+    const before = await settled();
+    expect(before).toBeGreaterThan(0);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(await env.MAIL_CATALOG.prepare("SELECT 1 FROM mail_pushes").first()).toBeNull();
+    // The owner's answer is recorded while the push waits, and is what it reads.
+    await ownerLane(declined, "not_applicable");
+    answer.resolve();
+    expect(await pushing).toEqual({ status: "pushed", devices: 1, accepted: 1 });
+    // The owner lanes, the claim and the delivery's record.
+    expect(counted.trips() - before).toBe(3);
+
+    const handled = await mail("offer-handled", { code, subject: "確認コード" });
+    const second = Promise.withResolvers<void>();
+    const held = start(handled, second.promise);
+    await settled();
+    await ownerLane(handled, "handled");
+    second.resolve();
+    expect(await held).toEqual({ status: "owner_handled" });
+    expect(fetched).toHaveBeenCalledOnce();
+  });
+
+  it("does not push a code that expired while the owner was asked", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const rawKey = await mail("offer-outlived", { code });
+    const answer = Promise.withResolvers<void>();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const pushing = pushMail(configured, rawKey, {
+      final: false,
+      after: answer.promise,
+      configuration: await configuration(),
+      rulePushStored: async () => true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    clock.mockReturnValue(NOW + 5 * MINUTE);
+    answer.resolve();
+    expect((await pushing).status).toBe("none");
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("decides by the newest rules when they changed while the owner was asked", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const rawKey = await mail("rules-changed", { code });
+    // Read ahead from a rule set that is not the newest: none is stored here.
+    const read = await configuration();
+    const outdated = async () => ({ ...(await read()), stored: { id: 1 } });
+    const pushing = (after?: Promise<void>) =>
+      pushMail(configured, rawKey, {
+        final: false,
+        ...(after && { after }),
+        now: NOW,
+        configuration: outdated,
+        rulePushStored: async () => true,
+      });
+    expect((await pushing(Promise.resolve())).status).toBe("none");
+    expect(fetched).not.toHaveBeenCalled();
+    expect((await pushing()).status).toBe("pushed");
+  });
+
+  it("does not spend the push when the devices cannot be read ahead", async () => {
+    const fetched = pushService();
+    const code = { value: "482913", display: "482913", expiresAt: NOW + 4 * MINUTE };
+    const rawKey = await mail("devices-unread", { code });
+    const failing = new Proxy(env.MAIL_CATALOG, {
+      get(target, key) {
+        // Only the devices are read outside a session.
+        if (key === "prepare")
+          return () => {
+            throw new Error("Synthetic outage");
+          };
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? (value.bind(target) as unknown) : value;
+      },
+    });
+    await expect(
+      pushMail({ ...configured, MAIL_CATALOG: failing }, rawKey, {
+        final: false,
+        after: Promise.resolve(),
+        now: NOW,
+        configuration: await configuration(),
+        rulePushStored: async () => true,
+      }),
+    ).rejects.toThrow("Synthetic outage");
+    expect(fetched).not.toHaveBeenCalled();
+    expect((await push(rawKey)).status).toBe("pushed");
   });
 
   it("waits under an ignore rule while a failing owner could still let a push-only rule through", async () => {

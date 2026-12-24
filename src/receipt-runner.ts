@@ -11,14 +11,20 @@ import { pushMail } from "./mail-push.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { extractArchiveMail } from "./mime-extraction.ts";
 import { INGRESS_OWNER_LIMITS, offerPreparedOwner, prepareOwnerOffer } from "./owner-ingress.ts";
+import type { PreparedOwnerOffer } from "./owner-ingress.ts";
 import { requestProcessing, startProcessingAtReceipt } from "./processing-jobs.ts";
 import { indexArchiveSourceAgain } from "./reconcile.ts";
+import { routingSignals } from "./routing-auth.ts";
+import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
+import type { DispatchConfiguration } from "./routing-dispatch-config.ts";
 
 export const RECEIPT_RUNNER = {
   /** Objects that share the mail, so a burst does not queue on one thread. */
   objects: 4,
   /** How long the email handler waits for an object to take a mail. */
   acceptMs: 3_000,
+  /** How long an object keeps what it prepared for a mail that is never handed over. */
+  keepMs: 30_000,
 } as const;
 
 /** A live mail whose original and receipt are both stored. */
@@ -31,8 +37,38 @@ export interface StoredMail {
   bytes: Uint8Array;
 }
 
+/** What a mail's bytes allow before it is stored: only reads, and nothing leaves fumi. */
+interface EarlyReceipt {
+  configuration: Promise<DispatchConfiguration | null>;
+  offer: Promise<PreparedOwnerOffer>;
+}
+
+function prepareReceipt(env: Env, bytes: Uint8Array): EarlyReceipt {
+  const configuration = loadDispatchConfiguration(env);
+  const offer = prepareOwnerOffer(configuration, bytes);
+  // Awaited later, or never for a mail that is not handed over.
+  for (const promise of [configuration, offer]) promise.catch(() => undefined);
+  return { configuration, offer };
+}
+
 /** Stores nothing itself: the job row it writes first is what outlives it. */
 export class ReceiptRunner extends DurableObject<Env> {
+  private readonly early = new Map<string, EarlyReceipt>();
+
+  /**
+   * Starts on a mail that the email handler is still storing: it wakes the object and
+   * reads the rules and the message, in memory alone. `accept` takes it from there, and
+   * does without it when this call did not arrive.
+   */
+  prepare(ingestId: string, bytes: Uint8Array): void {
+    const early = prepareReceipt(this.env, bytes);
+    const forget = () => this.early.delete(ingestId);
+    this.early.set(ingestId, early);
+    // Rules that could not be read are read again for the accepted mail.
+    early.configuration.catch(forget);
+    setTimeout(forget, RECEIPT_RUNNER.keepMs);
+  }
+
   /**
    * Answers once the mail has its job row, and goes on in the object's own lifetime: the
    * scheduled repair requests the Workflow of a job whose object stopped. Without the row
@@ -41,11 +77,14 @@ export class ReceiptRunner extends DurableObject<Env> {
    */
   async accept(mail: StoredMail): Promise<void> {
     const started = startProcessingAtReceipt(this.env.MAIL_CATALOG, mail.rawKey);
+    const early = this.early.get(mail.ingestId);
+    this.early.delete(mail.ingestId);
     this.ctx.waitUntil(
       runReceipt(
         this.env,
         mail,
         started.catch(() => null),
+        early,
       ),
     );
     try {
@@ -66,15 +105,40 @@ function deadline<T>(ms: number, operation: Promise<T>): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
+/** The object near the catalog that a mail goes to. */
+function runnerOf(env: Env, ingestId: string) {
+  // A binding to this Worker's own class has no type of its own in the generated Env.
+  const runners = env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>;
+  const name = `receipt-${Number.parseInt(ingestId.slice(0, 2), 16) % RECEIPT_RUNNER.objects}`;
+  // The hint counts only when the object is first made.
+  return runners.getByName(name, { locationHint: "apac-ne" });
+}
+
+/** Gives a mail that is still being stored to its object, to prepare for it. Never
+ * rejects: `handOffReceipt` brings the mail again. */
+export async function announceReceipt(
+  env: Env,
+  ingestId: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes) return;
+  try {
+    await deadline(
+      RECEIPT_RUNNER.acceptMs,
+      Promise.resolve(runnerOf(env, ingestId).prepare(ingestId, bytes)),
+    );
+  } catch {
+    // Only time is lost.
+  }
+}
+
 /** Hands a stored mail to an object near the catalog. Rejects when it is not known to
  * have been taken; it may still run then. */
 export async function handOffReceipt(env: Env, mail: StoredMail): Promise<void> {
-  // A binding to this Worker's own class has no type of its own in the generated Env.
-  const runners = env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>;
-  const name = `receipt-${Number.parseInt(mail.ingestId.slice(0, 2), 16) % RECEIPT_RUNNER.objects}`;
-  // The hint counts only when the object is first made.
-  const runner = runners.getByName(name, { locationHint: "apac-ne" });
-  await deadline(RECEIPT_RUNNER.acceptMs, Promise.resolve(runner.accept(mail)));
+  await deadline(
+    RECEIPT_RUNNER.acceptMs,
+    Promise.resolve(runnerOf(env, mail.ingestId).accept(mail)),
+  );
 }
 
 type HeadStart =
@@ -95,8 +159,9 @@ export async function runReceipt(
   env: Env,
   mail: StoredMail,
   started: Promise<string | null>,
+  early: EarlyReceipt = prepareReceipt(env, mail.bytes),
 ): Promise<void> {
-  const { rawKey, ingestId } = mail;
+  const { rawKey, ingestId, rawSha256 } = mail;
   const received = Date.parse(mail.receivedAt);
   const times: Record<string, number> = {};
   const mark = (name: string) => {
@@ -127,8 +192,14 @@ export async function runReceipt(
     // An offer of a mail that another pass routes could reopen its outcome.
     if ((await started) === null) return;
     // The owner's answer is the outcome the list shows.
-    if (await offerOwner(env, mail, catalogued)) shown();
+    if (await offerOwner(env, mail, early.offer, catalogued)) shown();
   })();
+  // The rules that decide a push may read the sender's verdict, which routing keeps in D1:
+  // read from the original meanwhile, it is one lookup when the push needs it.
+  const signals = (async () => {
+    if (!(await early.configuration)?.router.readsSignals || !(await catalogued)) return;
+    await routingSignals(env, rawKey, rawSha256);
+  })().catch(() => undefined);
 
   const headStart = async (): Promise<HeadStart> => {
     const instanceId = await started;
@@ -140,7 +211,7 @@ export async function runReceipt(
       env.MAIL_CATALOG,
       rawKey,
       instanceId,
-      { recordBlocked: false },
+      { recordBlocked: false, original: { bytes: mail.bytes, sha256: rawSha256 } },
     );
     if (extraction.status !== "complete") return "not_extracted";
     mark("extractedMs");
@@ -151,13 +222,16 @@ export async function runReceipt(
     mark("readMs");
     shown();
     // An owner that has not answered holds the push; the Workflow then waits for it.
-    await offered;
-    const { status } = await pushMail(env, rawKey, { final: false });
+    const { status } = await pushMail(env, rawKey, {
+      final: false,
+      after: offered,
+      configuration: () => early.configuration,
+    });
     mark("pushedMs");
     return status;
   };
   const status = await headStart().catch((): HeadStart => "deferred");
-  await Promise.all([requested, offered]);
+  await Promise.all([requested, offered, signals]);
   await Promise.all(notices);
   const line = JSON.stringify({ event: "receipt_runner", ingestId, status, ...times });
   if (["not_started", "not_catalogued", "deferred"].includes(status)) console.error(line);
@@ -187,15 +261,13 @@ async function catalogue(env: Env, rawKey: string): Promise<boolean> {
 async function offerOwner(
   env: Env,
   mail: StoredMail,
+  preparing: Promise<PreparedOwnerOffer>,
   catalogued: Promise<boolean>,
 ): Promise<boolean> {
   const { rawKey, ingestId, receivedAt, rawSha256 } = mail;
   const received = Date.parse(receivedAt);
   try {
-    const prepared = await deadline(
-      INGRESS_OWNER_LIMITS.prepareMs,
-      prepareOwnerOffer(env, mail.bytes),
-    );
+    const prepared = await deadline(INGRESS_OWNER_LIMITS.prepareMs, preparing);
     if (prepared.status !== "ready") return false;
     // The offer is fenced on the catalog row.
     const inCatalog = (async () => {

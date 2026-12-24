@@ -485,16 +485,7 @@ async function parseWithin(
   }
 }
 
-async function extract(
-  bucket: R2Bucket,
-  db: D1DatabaseSession,
-  rawKey: string,
-  instanceId: string,
-  snapshot: SourceSnapshot,
-): Promise<ExtractionResult> {
-  const attempt = await attemptState(db, rawKey, instanceId);
-  if (!attempt) return { status: "blocked", attachmentCount: 0, code: "attempt_inactive" };
-  if (attempt.extracted !== null) return { status: "complete", attachmentCount: attempt.extracted };
+async function readOriginal(bucket: R2Bucket, rawKey: string) {
   const source = await bucket.get(rawKey);
   if (!source) throw new ExtractionBlocked("source_missing");
   let digest: string;
@@ -504,10 +495,27 @@ async function extract(
     await source.body.cancel();
     throw error;
   }
-  const bytes = await readBounded(source);
+  return { bytes: await readBounded(source), digest, etag: source.etag, version: source.version };
+}
+
+async function extract(
+  bucket: R2Bucket,
+  db: D1DatabaseSession,
+  rawKey: string,
+  instanceId: string,
+  snapshot: SourceSnapshot,
+  original: { bytes: Uint8Array; sha256: string } | undefined,
+): Promise<ExtractionResult> {
+  const attempt = await attemptState(db, rawKey, instanceId);
+  if (!attempt) return { status: "blocked", attachmentCount: 0, code: "attempt_inactive" };
+  if (attempt.extracted !== null) return { status: "complete", attachmentCount: attempt.extracted };
+  const source = original ? null : await readOriginal(bucket, rawKey);
+  const digest = original?.sha256 ?? source!.digest;
+  // A whole buffer of its own, as the parser reads it in place.
+  const bytes = source?.bytes ?? new Uint8Array(original!.bytes);
   if ((await sha256(bytes)) !== digest) throw new ExtractionBlocked("source_changed");
   snapshot.digest = digest;
-  snapshot.size = source.size;
+  snapshot.size = bytes.byteLength;
   const { previous } = attempt;
   if (previous?.raw_sha256 && previous.raw_sha256 !== digest)
     throw new ExtractionBlocked("source_changed");
@@ -589,7 +597,7 @@ async function extract(
       extractorVersion: MIME_EXTRACTOR_VERSION,
       parser: "postal-mime@4.2.1",
       rawSha256: digest,
-      rawSize: source.size,
+      rawSize: bytes.byteLength,
       metadata: JSON.parse(metadataJson),
       body: { json: bodyRef, text: textRef, html: htmlRef },
       attachments,
@@ -604,8 +612,9 @@ async function extract(
   const current = await bucket.head(rawKey);
   if (
     !current ||
-    current.etag !== source.etag ||
-    current.version !== source.version ||
+    // For an original from memory, its R2 checksum, which sourceDigest compares, is what
+    // shows that the stored bytes are these.
+    (source && (current.etag !== source.etag || current.version !== source.version)) ||
     sourceDigest(current, rawKey) !== digest
   )
     throw new ExtractionBlocked("source_changed");
@@ -650,7 +659,7 @@ async function extract(
     .bind(
       rawKey,
       digest,
-      source.size,
+      bytes.byteLength,
       instanceId,
       metadataJson,
       attachmentsJson,
@@ -685,8 +694,13 @@ export async function extractArchiveMail(
   database: D1Database,
   rawKey: string,
   expectedInstanceId: string,
-  /** `recordBlocked: false` returns a blocked extraction without recording it. */
-  options: { recordBlocked?: boolean } = {},
+  options: {
+    /** `false` returns a blocked extraction without recording it. */
+    recordBlocked?: boolean;
+    /** The stored original's bytes and SHA-256, for a caller that has them in memory. The
+     * stored object is still checked before anything is recorded. */
+    original?: { bytes: Uint8Array; sha256: string };
+  } = {},
 ): Promise<ExtractionResult> {
   const candidate = archiveCandidate(rawKey);
   if (!candidate || rawKey !== `${candidate.prefix}/raw.eml`)
@@ -695,7 +709,7 @@ export async function extractArchiveMail(
   const snapshot: SourceSnapshot = { digest: null, size: null };
   try {
     db = database.withSession("first-primary");
-    return await extract(bucket, db, rawKey, expectedInstanceId, snapshot);
+    return await extract(bucket, db, rawKey, expectedInstanceId, snapshot, options.original);
   } catch (error) {
     if (db && error instanceof ExtractionBlocked) {
       if (options.recordBlocked === false)

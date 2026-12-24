@@ -2,7 +2,6 @@
 // data: it is matched by the adopted CEL rules and passed only as granted fields.
 import PostalMime from "postal-mime";
 import { readEscapePairs } from "./iso-2022-jp.ts";
-import { loadDispatchConfiguration } from "./routing-dispatch-config.ts";
 import {
   addressList,
   boundedAddress,
@@ -57,11 +56,14 @@ const encoder = new TextEncoder();
  * It never throws for mail content: anything it cannot read leaves the message to the
  * MIME Workflow, which offers it as before.
  */
-export async function prepareOwnerOffer(env: Env, bytes: Uint8Array): Promise<PreparedOwnerOffer> {
+export async function prepareOwnerOffer(
+  configuration: Promise<DispatchConfiguration | null>,
+  bytes: Uint8Array,
+): Promise<PreparedOwnerOffer> {
   // Checked before any parsing, so a large message costs nothing here.
   if (bytes.byteLength > INGRESS_OWNER_LIMITS.rawBytes)
     return { status: "skipped", reason: "oversize" };
-  const config = await loadDispatchConfiguration(env);
+  const config = await configuration;
   if (!config?.artifact.enabled || config.owners.length === 0)
     return { status: "skipped", reason: "no_owner" };
   // postal-mime tolerates broken mail. Like MIME extraction, refuse input that does not

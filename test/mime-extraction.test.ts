@@ -396,6 +396,40 @@ describe("bounded MIME extraction in workerd", () => {
     expect(rawOnly.every((object) => object.key.endsWith("raw.eml"))).toBe(true);
   });
 
+  it("extracts an original given in memory without reading it, once the stored one is shown to be it", async () => {
+    const input = await source();
+    const get = vi.spyOn(env.MAIL_ARCHIVE, "get");
+    const extract = (bytes: Uint8Array, sha256: string) =>
+      extractArchiveMail(env.MAIL_ARCHIVE, env.MAIL_CATALOG, input.key, input.instanceId, {
+        recordBlocked: false,
+        original: { bytes, sha256 },
+      });
+    // Bytes other than their digest says, and bytes other than the stored ones.
+    const other = encoder.encode("Subject: Another\r\n\r\nAnother body\r\n");
+    const otherSha256 = Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", other)),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
+    for (const digest of [input.sha256, otherSha256])
+      // oxlint-disable-next-line no-await-in-loop -- One attempt at a time.
+      expect(await extract(other, digest)).toEqual({
+        status: "blocked",
+        attachmentCount: 0,
+        code: "source_changed",
+      });
+    expect(await row(input.key)).toBeNull();
+    expect(await extract(input.bytes, input.sha256)).toEqual({
+      status: "complete",
+      attachmentCount: 0,
+    });
+    expect(get).not.toHaveBeenCalled();
+    const inMemory = await row(input.key);
+    // The same extraction as one that reads the stored original.
+    await env.MAIL_CATALOG.prepare("DELETE FROM mail_extractions").run();
+    await process(input);
+    expect(await row(input.key)).toEqual({ ...inMemory, updated_at: expect.any(Number) });
+  });
+
   it("rejects an invalid raw key without R2 or D1 writes", async () => {
     const put = vi.spyOn(env.MAIL_ARCHIVE, "put");
     const get = vi.spyOn(env.MAIL_ARCHIVE, "get");

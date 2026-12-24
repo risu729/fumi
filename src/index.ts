@@ -29,7 +29,7 @@ import { ensureTakeoutWorkflow } from "./gmail-takeout-import.ts";
 import { ensurePstWorkflow } from "./pst-import.ts";
 import { repairMailIdentity } from "./mail-identity.ts";
 import { INGRESS_OWNER_LIMITS } from "./owner-ingress.ts";
-import { handOffReceipt, type StoredMail } from "./receipt-runner.ts";
+import { announceReceipt, handOffReceipt, type StoredMail } from "./receipt-runner.ts";
 import { classifyForwardError, type ForwardErrorReason } from "./forward-failure.ts";
 import {
   isGmailRelay,
@@ -134,9 +134,12 @@ async function archiveRaw(
   key: string,
   metadata: Record<string, string>,
   bounded: boolean,
+  /** Told of the bytes before they are stored; it neither waits nor throws. */
+  captured: (bytes: Uint8Array) => void,
 ): Promise<[ArchiveOutcome, Uint8Array | null]> {
   const bytes = await captureOutcome(message);
   if (!(bytes instanceof Uint8Array)) return [bytes, null];
+  captured(bytes);
   return [await storeRaw(bytes, bucket, key, metadata, bounded), bytes];
 }
 
@@ -568,6 +571,9 @@ export default {
         `${prefix}/raw.eml`,
         rawMetadata,
         mode === "archive-only",
+        // The object near the catalog prepares meanwhile (ADR 0029). Nothing leaves fumi
+        // or is recorded for the mail before it is stored and handed over below.
+        (bytes) => ctx.waitUntil(announceReceipt(env, ingestId, bytes)),
       );
       const forwarded = mode === "forward" ? forward(message, env.FORWARD_TO, ingestId) : undefined;
       [archive, captured] = await archived;

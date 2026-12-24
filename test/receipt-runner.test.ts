@@ -192,7 +192,16 @@ beforeAll(async () => {
       configJson: JSON.stringify({
         schemaVersion: 1,
         adoptions: [{ pluginId: "synthetic-owner", ref: "default", priority: 1, enabled: true }],
-        rules: [{ id: "synthetic-code", priority: 1, match: "hasCode", push: true }],
+        rules: [
+          { id: "synthetic-code", priority: 1, match: "hasCode", push: true },
+          // Read by the live rules too: the sender's verdict.
+          {
+            id: "synthetic-domain",
+            priority: 2,
+            match: 'authDomain == "other.invalid"',
+            outcome: "ignore",
+          },
+        ],
         fallback: "unresolved",
       }),
       manifests: [{ json: JSON.stringify(manifest) }],
@@ -316,6 +325,8 @@ describe("head start at receipt (ADR 0029)", () => {
     expect(fetched).not.toHaveBeenCalled();
     expect(await row("mail_pushes", mail.rawKey)).toBeNull();
     expect(createBatch).toHaveBeenCalledOnce();
+    // The sender's verdict was read beside the mail, not first when the push needs it.
+    expect(await row("routing_auth_domains", mail.rawKey)).not.toBeNull();
   });
 
   it("does not record a blocked extraction, and still requests the Workflow", async () => {
@@ -410,7 +421,9 @@ describe("head start at receipt (ADR 0029)", () => {
       processingInstanceId(mail.rawKey),
     );
     const runners = env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>;
-    await runners.getByName("receipt-0").accept(mail);
+    const runner = runners.getByName("receipt-0");
+    await runner.prepare(mail.ingestId, mail.bytes);
+    await runner.accept(mail);
     expect(await job(mail.rawKey)).not.toBeNull();
     // No push could have been sent within the answer.
     expect(await row("mail_pushes", mail.rawKey)).toBeNull();
@@ -418,6 +431,105 @@ describe("head start at receipt (ADR 0029)", () => {
       expect(await row("mail_previews", mail.rawKey)).toMatchObject({ code_value: "482913" }),
     );
     await instance.waitForStatus("complete");
+  });
+});
+
+describe("preparing for a mail that is still being stored (ADR 0029)", () => {
+  /** Runs `work` with an object whose bindings count the reads of the rules. */
+  const inObject = (
+    name: string,
+    work: (runner: ReceiptRunner, reads: () => number) => unknown,
+    over: Partial<Env> = {},
+  ) =>
+    runInDurableObject(
+      (env.RECEIPT_RUNNER as DurableObjectNamespace<ReceiptRunner>).getByName(name),
+      async (runner) => {
+        const holder = runner as unknown as { env: Env };
+        const own = holder.env;
+        let reads = 0;
+        const { whole } = bindings(over);
+        holder.env = {
+          ...whole,
+          MAIL_CATALOG: new Proxy(env.MAIL_CATALOG, {
+            get(target, property) {
+              const value = Reflect.get(target, property, target) as unknown;
+              if (typeof value !== "function") return value;
+              return (...args: unknown[]) => {
+                if (new Error().stack?.includes("loadDispatchConfiguration")) reads++;
+                return Reflect.apply(value, target, args) as unknown;
+              };
+            },
+          }),
+        };
+        try {
+          await work(runner, () => reads);
+        } finally {
+          holder.env = own;
+        }
+      },
+    );
+
+  it("only reads, and the accepted mail goes on from there", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const declining = owner(async () => "not_applicable");
+    const mail = await stored(OWNER_SUBJECT);
+    await inObject(
+      "receipt-2",
+      async (runner, reads) => {
+        runner.prepare(mail.ingestId, mail.bytes);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const once = reads();
+        expect(once).toBeGreaterThan(0);
+        expect(await job(mail.rawKey)).toBeNull();
+        expect(await row("archive_sources", mail.rawKey)).toBeNull();
+        expect(declining.offers).toHaveLength(0);
+        expect(fetched).not.toHaveBeenCalled();
+        await runner.accept(mail);
+        await vi.waitFor(async () =>
+          expect(await row("mail_pushes", mail.rawKey)).toMatchObject({ accepted: 1 }),
+        );
+        expect(declining.offers).toHaveLength(1);
+        expect(reads()).toBe(once);
+      },
+      declining,
+    );
+  });
+
+  it("reads the rules again when they could not be read ahead", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const answering = owner(async () => "handled");
+    const mail = await stored(OWNER_SUBJECT);
+    await inObject(
+      "receipt-1",
+      async (runner) => {
+        const holder = runner as unknown as { env: Env };
+        const working = holder.env;
+        holder.env = { ...working, MAIL_CATALOG: {} as D1Database };
+        runner.prepare(mail.ingestId, mail.bytes);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        holder.env = working;
+        await runner.accept(mail);
+        await vi.waitFor(() => expect(line(log)).toMatchObject({ status: "owner_handled" }));
+        expect(answering.offers).toHaveLength(1);
+      },
+      answering,
+    );
+  });
+
+  it("forgets a mail that is not handed over", async () => {
+    const mail = await stored();
+    await inObject("receipt-3", async (runner) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        runner.prepare(mail.ingestId, mail.bytes);
+        const kept = (runner as unknown as { early: Map<string, unknown> }).early;
+        expect(kept.size).toBe(1);
+        await vi.advanceTimersByTimeAsync(RECEIPT_RUNNER.keepMs);
+        expect(kept.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
 
@@ -443,18 +555,29 @@ describe("hand-off from the email handler (ADR 0029)", () => {
   it("gives the object the stored original, and does nothing more itself", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     const accept = vi.fn().mockResolvedValue(undefined);
-    const getByName = vi.fn().mockReturnValue({ accept });
+    let held = 0;
+    // The bytes go to the same object as soon as they are read, and nothing waits for it.
+    const storedThen: boolean[] = [];
+    const prepare = vi.fn().mockImplementation(async () => {
+      storedThen.push((await env.MAIL_ARCHIVE.list({ prefix: "ingest/" })).objects.length > held);
+      throw new Error("private object diagnostic");
+    });
+    const getByName = vi.fn().mockReturnValue({ prepare, accept });
     const { whole, createBatch } = bindings({
       RECEIPT_RUNNER: { getByName } as unknown as Env["RECEIPT_RUNNER"],
     });
     const { bytes, rawSha256 } = await stored();
+    held = (await env.MAIL_ARCHIVE.list({ prefix: "ingest/" })).objects.length;
     await receive(whole, { bytes } as StoredMail);
     expect(getByName.mock.calls[0]).toEqual([
       expect.stringMatching(/^receipt-[0-3]$/),
       { locationHint: "apac-ne" },
     ]);
+    expect(getByName.mock.calls[1]).toEqual(getByName.mock.calls[0]);
+    expect(storedThen).toEqual([false]);
     const given = accept.mock.calls[0]![0] as StoredMail;
     expect(given).toMatchObject({ rawSha256, bytes });
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(given.ingestId, bytes);
     expect(await env.MAIL_ARCHIVE.head(given.rawKey)).not.toBeNull();
     expect(createBatch).not.toHaveBeenCalled();
   });
