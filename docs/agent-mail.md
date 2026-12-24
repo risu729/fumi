@@ -554,8 +554,8 @@ see [MCP file transfer](mcp-file-transfer.md)). No upload endpoint is added.
 Decision by the owner, 2026-12-09
 ([ADR 0009](adr/0009-attachment-upload-target.md)): a client that holds a file
 and can run a command uploads it out of band instead of typing base64. The
-Claude app's and Claude Code's code sandboxes reach `fumi.takuk.me` (checked on
-2026-12-09), so this is their path for real files.
+command must reach `fumi.takuk.me`
+([when the PUT cannot connect](#when-the-put-cannot-connect)).
 
 1. Call `create_attachment_upload` with `filename`, `content_type`, the exact
    `size` in bytes and the `sha256` as 64 lowercase hex digits (`sha256sum`
@@ -569,7 +569,38 @@ Claude app's and Claude Code's code sandboxes reach `fumi.takuk.me` (checked on
    `upload_attachment`. Before step 2 succeeds they fail with
    `attachment_not_found`.
 
-The PUT handler:
+Do steps 1 and 2 before asking the owner to approve a send. They send nothing,
+a stored attachment does not expire, and step 2 is the first one that shows
+whether the client can attach the file at all. The tool description and the
+server instructions say so too.
+
+### When the PUT cannot connect
+
+The MCP tools can work while the PUT does not: they go through the Portal, and
+the PUT goes through the network of the sandbox that runs the command. A sandbox
+that allows only listed hosts must list `fumi.takuk.me`. For a Claude Code cloud
+session this is the environment's
+[network access](https://code.claude.com/docs/en/cloud-environments#network-access)
+setting. Two environments of the same kind can differ: a Claude Code cloud
+session reached the host on 2026-12-09, and a Claude Duet task did not on
+2026-12-24 ([issue 655](https://github.com/risu729/fumi/issues/655)).
+
+- `curl: (56) CONNECT tunnel failed, response 403` comes from the sandbox's
+  proxy, before the request reaches fumi. A retry or a new upload does not help.
+  An answer from fumi's upload handler is JSON such as
+  `{"error":{"code":"upload_not_found"}}`.
+- To check the network alone, without declaring a file, run
+  `curl -sS https://fumi.takuk.me/api/uploads/`: any JSON answer, here
+  `{"error":{"code":"not_found"}}`, means the host is reachable.
+- The agent tells the owner that it cannot attach the file from there. Either
+  the host is allowed in that environment, or a client that reaches fumi stages
+  the file.
+- `upload_attachment` replaces the PUT only for a client that fills in the
+  file's content itself, or for a file of a few kilobytes.
+
+### The PUT handler
+
+The handler:
 
 - answers only `PUT` on `/api/uploads/att_<uuid>` without a query string, at the
   configured `API_ORIGIN` (the workers.dev hostname and a foreign `Origin`

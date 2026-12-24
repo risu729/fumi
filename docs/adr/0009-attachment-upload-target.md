@@ -105,6 +105,10 @@ Date: 2026-12-09
   before.
 - Not covered: a client that can neither reach fumi.takuk.me nor substitute
   files (the Grok bot keeps its `$file:` route through `upload_attachment`).
+  Whether a sandbox reaches the host depends on its own network settings, so
+  since 2026-12-24 the tool description says to upload before asking for
+  approval to send and what to do
+  [when the PUT cannot connect](../agent-mail.md#when-the-put-cannot-connect).
 
 ## Verification
 
