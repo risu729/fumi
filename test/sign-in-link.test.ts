@@ -969,6 +969,20 @@ describe("exclusion words reviewed against real mail (owner, 2026-12-24 12:02 UT
     "パスキー（生体認証）登録完了のお知らせ",
     "ログイン方法変更延期のお知らせ",
     "Example ログイン無効化のお知らせ",
+    "二要素認証導入に関する重要なお知らせ",
+    "二要素認証導入について",
+    "二要素認証義務化のご連絡",
+    "二要素認証開始のお知らせ",
+    "ログインURL変更のお知らせ",
+    "Problems logging in to your account",
+    "Décode l'actualité",
+    "コードレス掃除機のご案内",
+    "レコードの日 限定盤",
+    "動画エンコードソフト",
+    "バーコード決済でポイント還元",
+    "クーポンコードのご案内",
+    "Your promo code is inside",
+    "Example source code update",
   ])("finds nothing in a mail that is not about a sign-in just started: %j", (subject) => {
     for (const label of ["Log in", "ログイン", "Click here"])
       expect(read(subject, `<a href="URL">${label}</a>`)).toEqual({
@@ -980,7 +994,8 @@ describe("exclusion words reviewed against real mail (owner, 2026-12-24 12:02 UT
   it.each([
     "Log into Example",
     "Signing in to Example",
-    "Logging in to Example",
+    "Your Example authcode",
+    "認証コードをお送りします",
     "Your login: Example",
     "SIGN-IN: Example",
     "Example sign-ins",
