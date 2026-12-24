@@ -566,7 +566,9 @@ async function draftAgain(
   const isFor = (one: string) => !failed || failed.has(one.toLowerCase());
   const bit = (index: number) => 1n << BigInt(index);
   const wanted = everyone.reduce((sum, one, index) => (isFor(one) ? sum | bit(index) : sum), 0n);
-  const { sent, kept } = await madeOf(env, principal, operation);
+  const { sent, kept: all } = await madeOf(env, principal, operation);
+  // One that is also for somebody it has reached is of a time before that: it is no answer.
+  const kept = all.filter((one) => !(one.places & ~wanted));
   const left = wanted & ~together(sent);
   if (left === 0n) return { status: "newer", id: `sent_${sent[0]!.operation_id}`, made: false };
   const places = left & ~together(kept);
@@ -584,7 +586,16 @@ async function draftAgain(
     if (!to.length && bcc.length === 1) [to, bcc] = [bcc, []];
     Object.assign(mail, { to, cc, bcc });
   }
-  const there = { status: "draft", id, made: false } as const;
+  return { status: "draft", id, made: await makeDraft(env, principal, id, mail) };
+}
+
+/** Keeps a composed message as this draft; false when there was one already. */
+async function makeDraft(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  id: string,
+  mail: NormalizedMail,
+): Promise<boolean> {
   const { text: body, html, attachments } = mail.payload;
   const input: DraftInput = {
     from_address: mail.from_address,
@@ -602,16 +613,33 @@ async function draftAgain(
   try {
     if (mail.reply_message_id !== undefined) {
       const answer = { reply_message_id: mail.reply_message_id, quote: false };
-      const made = await createDraftAs(env, principal, { ...input, ...answer }, id);
-      return { ...there, made: !!made };
+      return !!(await createDraftAs(env, principal, { ...input, ...answer }, id));
     }
   } catch (error) {
     // What it answered is gone: it still says what it says.
     if (!(error instanceof OutboundError) || !PARENT_GONE.has(error.code)) throw error;
   }
-  return { ...there, made: !!(await createDraftAs(env, principal, input, id)) };
+  return !!(await createDraftAs(env, principal, input, id));
 }
 const PARENT_GONE = new Set(["reply_not_found", "reply_headers_unavailable", "send_not_found"]);
+
+/** The draft of a send that was held or refused, made again when it is gone. One that was
+ * itself made to send another again is that one's draft again: under a name of its own, the
+ * first send would not know that it was sent. */
+async function draftBack(
+  env: WebWriteEnvironment,
+  principal: MailPrincipal,
+  operation: string,
+  own: string | null,
+  mail: NormalizedMail | null,
+): ReturnType<typeof draftAgain> {
+  if (own !== null && (await draftThere(env, principal, own)))
+    return { status: "draft", id: own, made: false };
+  if (mail === null) throw new OutboundError("send_content_unavailable");
+  if (own?.startsWith("draft_again_"))
+    return { status: "draft", id: own, made: await makeDraft(env, principal, own, mail) };
+  return draftAgain(env, principal, operation, mail);
+}
 
 async function revise(
   env: WebWriteEnvironment,
@@ -639,12 +667,8 @@ async function revise(
       if (waits.state === "scheduled" && !(await taken())) return { status: "gone" };
       return { status: "newer", id: `sent_${waits.newer}` };
     }
-    const there = await draftThere(env, principal, waits.draft_id);
-    if (!there && waits.mail === null) throw new OutboundError("send_content_unavailable");
     // Kept before it is taken back, whose message goes with it.
-    const draft = there
-      ? ({ status: "draft", id: there, made: false } as const)
-      : await draftAgain(env, principal, operation, waits.mail!);
+    const draft = await draftBack(env, principal, operation, waits.draft_id, waits.mail);
     if (!(await taken())) {
       if (draft.made) await deleteDraft(env, principal, draft.id);
       return { status: "gone" };
@@ -655,10 +679,8 @@ async function revise(
   if (record.state === "rejected") {
     const newer = await newerSend(env, principal, operation);
     if (newer) return { status: "newer", id: `sent_${newer}` };
-    const there = await draftThere(env, principal, record.draft_id);
-    if (there) return { status: "draft", id: there };
-    const { status, id: draft } = await draftAgain(env, principal, operation, input);
-    return { status, id: draft };
+    const draft = await draftBack(env, principal, operation, record.draft_id, input);
+    return { status: draft.status, id: draft.id };
   }
   const { results } = await env.MAIL_CATALOG.prepare(
     "SELECT address,state FROM outbound_recipients WHERE operation_id=?",

@@ -739,6 +739,54 @@ describe("a sent mail", () => {
     });
   });
 
+  it("knows of a second try that was refused, thrown away and made again", async () => {
+    await received("one");
+    await env.MAIL_ARCHIVE.put("synthetic/one/logo", "Logo");
+    const { operation_id: operation } = await answerTo("one");
+    await reached(operation, "bob@two.example", "bounced");
+    const sendAgain = async (id: string, key: string) => {
+      const draft = await write().revise(id, false);
+      if (draft.status !== "draft") throw new Error(draft.status);
+      const again = await write().send(key, { id: draft.id, revision: 1 });
+      if (again.status !== "waiting") throw new Error(again.status);
+      await dispatchUndoable(environment, again.operation, async () => {});
+      return { draft: draft.id, operation: again.operation };
+    };
+    send.mockRejectedValueOnce(
+      Object.assign(new Error("synthetic"), { code: "E_SENDER_NOT_VERIFIED" }),
+    );
+    const refused = await sendAgain(`sent_${operation}`, "second");
+    await write().discard(refused.draft);
+    const third = await sendAgain(`sent_${refused.operation}`, "third");
+    expect(await write().revise(`sent_${operation}`, false)).toEqual({
+      status: "newer",
+      id: `sent_${third.operation}`,
+    });
+  });
+
+  it("does not take a draft for everybody for one that failed", async () => {
+    const mail = {
+      from_address: "owner@example.invalid",
+      to: ["jane@two.example", "bob@two.example"],
+      subject: "",
+      payload: { text: "Text" },
+    };
+    const { operation_id: operation } = await scheduleSend(environment, owner, "all", inAnHour(), {
+      mail: {},
+      resolve: async () => mail,
+    });
+    const id = `sent_${operation}`;
+    // The draft is made, and the send could not be cancelled: it goes at its time.
+    const everybody = await write().revise(id, true);
+    if (everybody.status !== "draft") throw new Error(everybody.status);
+    await env.MAIL_CATALOG.prepare("UPDATE outbound_schedules SET state='scheduled'").run();
+    await dispatchScheduledSends(environment, () => Date.now() + HOUR + 60_000);
+    await reached(operation, "bob@two.example", "bounced");
+    const answer = await write().revise(id, false);
+    if (answer.status !== "draft") throw new Error(answer.status);
+    expect((await ready({ kind: "draft", id: answer.id })).written.to).toEqual(["bob@two.example"]);
+  });
+
   it("is sent again when the mail it answered is gone, and not without its files", async () => {
     await received("one");
     await env.MAIL_ARCHIVE.put("synthetic/one/logo", "Logo");
