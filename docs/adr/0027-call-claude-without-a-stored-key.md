@@ -3,8 +3,8 @@
 Status: accepted. The owner said on 2026-12-23 at 19:22 UTC to carry
 [issue 520](https://github.com/risu729/fumi/issues/520) on from the prototype to
 completion ("please carry on further, to completion"). The design below is an
-agent choice within that. In progress: production still uses the key
-([steps](../anthropic-federation.md#moving-production)).
+agent choice within that. In progress: production uses the binding, and the key
+is still to be deleted ([steps](../anthropic-federation.md#moving-production)).
 
 Date: 2026-12-23
 
