@@ -418,3 +418,17 @@ warning.
 Links that confirm a request (Magic), or whose mail describes a device (Socket),
 stay refused. The comparison over real
 mail is in [sign-in links](../sign-in-links.md#evaluation).
+
+On 2026-12-25 the Pateat project asked whether fumi should offer the link of
+Beem's "Login to Beem" mail, a "Confirm Login" button. An agent decided against
+an exception (not confirmed by the owner), because the link confirms a login for
+the page that asked for it and does not sign in the browser that opens it:
+
+- `https://wallet.beemit.com.au/login` holds a login token in the page's memory
+  and asks its server every 5 seconds whether the email step is `verified`, then
+  asks for an SMS code (the site's public script, read on 2026-12-25).
+- Pateat saw the same once: the link opened a marketing page in a new tab, and
+  the first tab moved on to the SMS code by itself.
+- Whether the server also requires the same browser or device is not known.
+
+The owner opens such a link themselves.
