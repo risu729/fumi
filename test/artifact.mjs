@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { setTimeout } from "node:timers/promises";
-import { readBuiltWorker, syntheticAccess } from "./built-worker.mjs";
+import { readBuiltWorker, syntheticAccess, syntheticTayori } from "./built-worker.mjs";
 
 // Execute the built production bundle with native workerd Email/Cron events and local R2/D1.
 // Miniflare simulates forwarding; this never sends SMTP or uses provisioned storage.
@@ -70,7 +70,8 @@ function syntheticOwnerWorker(name, entrypoint) {
 }
 const rpcWorker = process.env["FUMI_ROUTING_RPC_WORKER"];
 const rpcEntrypoint = process.env["FUMI_ROUTING_RPC_ENTRYPOINT"];
-const workers = [{ config }];
+assert.deepEqual(config.env.TAYORI, { type: "worker", worker: "tayori" });
+const workers = [{ config }, syntheticTayori(config)];
 if (rpcWorker && rpcEntrypoint) {
   assert.deepEqual(config.env.ROUTING_DISPATCH_RPC, {
     type: "worker",
@@ -520,7 +521,10 @@ const access = await syntheticAccess(webConfig, {
   "user:synthetic": { scopes: ["mail:read"], fromAddresses: [] },
 });
 const webRuntime = new Miniflare({
-  workers: [{ config: webConfig, dev: { outboundService: access.outboundService } }],
+  workers: [
+    { config: webConfig, dev: { outboundService: access.outboundService } },
+    syntheticTayori(webConfig),
+  ],
 });
 try {
   const jwt = await access.token("synthetic");

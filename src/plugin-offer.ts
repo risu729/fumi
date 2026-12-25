@@ -75,6 +75,9 @@ export interface OfferTransport {
   services?: Readonly<Record<string, Pick<Fetcher, "fetch">>>;
   rpcServices?: Readonly<Record<string, RoutingOfferService>>;
   rpcIdentities?: Readonly<Record<string, string>>;
+  /** Workers bound to this one, by the origin they serve: a webhook to one of these
+   * origins goes through the binding, one to any other origin through `fetch`. */
+  webhookServices?: Readonly<Record<string, Pick<Fetcher, "fetch">>>;
   fetch?: typeof fetch;
 }
 /** Resolve a configured reference to an entry the trusted map defines itself. A
@@ -214,14 +217,16 @@ export async function exchangeWebhook(
   });
   try {
     const headers = await standardWebhookHeaders(secret, operationId, payload, Date.now());
+    const init = {
+      method: "POST",
+      redirect: "manual",
+      signal: controller.signal,
+      headers,
+      body: payload,
+    } as const;
+    const service = mappedEntry(transport.webhookServices, new URL(adapter.url).origin);
     const response = await Promise.race([
-      (transport.fetch ?? fetch)(adapter.url, {
-        method: "POST",
-        redirect: "manual",
-        signal: controller.signal,
-        headers,
-        body: payload,
-      }),
+      service ? service.fetch(adapter.url, init) : (transport.fetch ?? fetch)(adapter.url, init),
       deadline,
     ]);
     await Promise.race([response.body?.cancel().catch(() => undefined), Promise.resolve()]);

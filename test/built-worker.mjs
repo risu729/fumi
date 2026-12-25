@@ -35,6 +35,25 @@ export async function readBuiltWorker() {
   return config;
 }
 
+/** A stand-in for the tayori Worker that the build binds; it accepts no notification. */
+export function syntheticTayori(config) {
+  return {
+    config: {
+      name: "tayori",
+      compatibilityDate: config.compatibilityDate,
+      manifest: {
+        mainModule: "tayori.js",
+        modules: {
+          "tayori.js": {
+            type: "esm",
+            contents: `export default { fetch: () => new Response(null, { status: 503 }) };`,
+          },
+        },
+      },
+    },
+  };
+}
+
 /**
  * A synthetic Access issuer for the built Worker: text bindings for the API origin and
  * the grants, a Miniflare outbound handler that serves the issuer's public key and
