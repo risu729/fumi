@@ -119,7 +119,11 @@ export interface RoutingDispatchEnvironment {
   ROUTING_DISPATCH_RPC_IDENTITY?: string;
   /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>`. */
   ROUTING_RPC_OWNERS?: string;
+  /** The tayori Worker, which serves `TAYORI_ORIGIN`. */
+  TAYORI?: Pick<Fetcher, "fetch">;
 }
+/** The origin of tayori, the relay that receives the notification webhook. */
+export const TAYORI_ORIGIN = "https://tayori.takuk.me";
 declare global {
   interface Env {
     ROUTING_DISPATCH_AUTH?: string;
@@ -379,6 +383,7 @@ export function transportFor(
     services: env.ROUTING_DISPATCH_SERVICE ? { default: env.ROUTING_DISPATCH_SERVICE } : {},
     rpcServices,
     rpcIdentities,
+    webhookServices: env.TAYORI ? { [TAYORI_ORIGIN]: env.TAYORI } : {},
   };
 }
 /** Native external Worker bindings cannot infer the remote entrypoint type.
@@ -421,6 +426,9 @@ function snapshotRuntime(
         : {}),
       ...(transport.rpcIdentities
         ? { rpcIdentities: Object.freeze({ ...transport.rpcIdentities }) }
+        : {}),
+      ...(transport.webhookServices
+        ? { webhookServices: Object.freeze({ ...transport.webhookServices }) }
         : {}),
     },
   };

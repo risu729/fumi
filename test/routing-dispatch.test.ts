@@ -2352,6 +2352,49 @@ describe("durable routing dispatch in workerd", () => {
     await configure(config);
     expect((await loadDispatchConfiguration(env))?.owners).toHaveLength(2);
   });
+  it.each([
+    { url: "https://tayori.takuk.me/in/fumi", through: "binding" },
+    { url: "https://tayori.takuk.me.example.com/in/fumi", through: "network" },
+    { url: "https://notification.example.com/in/fumi", through: "network" },
+  ])("sends the notification webhook to $url through the $through", async ({ url, through }) => {
+    const config = artifact();
+    config.destination.adapter = webhookAdapter(url);
+    config.destination.offerFields = [];
+    await configure(config);
+    await source();
+    const sent: { through: string; request: globalThis.Request }[] = [];
+    const accept =
+      (name: string): typeof fetch =>
+      async (input, init) => {
+        sent.push({ through: name, request: new globalThis.Request(input, init) });
+        return new Response(null, { status: 202 });
+      };
+    const network = vi.spyOn(globalThis, "fetch").mockImplementation(accept("network"));
+    try {
+      await repairRoutingDispatch(
+        {
+          MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+          MAIL_CATALOG: env.MAIL_CATALOG,
+          ROUTING_DISPATCH_AUTH: JSON.stringify({ synthetic: signingSecret }),
+          TAYORI: { fetch: accept("binding") },
+        },
+        {
+          now: () => clock,
+          gateNotification: async () => ({ outcome: "allow", evidenceCode: "synthetic_allowed" }),
+        },
+      );
+    } finally {
+      network.mockRestore();
+    }
+    expect(sent.map((call) => [call.through, call.request.method, call.request.url])).toEqual([
+      [through, "POST", url],
+    ]);
+    const row = (await rows())[0]!;
+    expect(row.state).toBe("accepted");
+    expect(await verifiedWebhook(sent[0]!.request, signingSecret, row.operation_id)).toBe(
+      row.payload_json,
+    );
+  });
   it("routes a notification in a bounded number of D1 round trips", async () => {
     const config = artifact();
     config.destination.adapter = webhookAdapter("https://notification.example.com/notify");

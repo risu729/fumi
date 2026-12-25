@@ -11,6 +11,7 @@ import {
   readBuiltWorker,
   syntheticAccess,
   syntheticAccessFront,
+  syntheticTayori,
   syntheticVapid,
 } from "./built-worker.mjs";
 import { allowedAttributes, allowedElements, allowedOn, hostileMailHtml } from "./hostile-mail.mjs";
@@ -189,6 +190,7 @@ const worker = new Miniflare({
   workers: [
     syntheticAccessFront(config, await access.token("synthetic")),
     { config, dev: { outboundService } },
+    syntheticTayori(config),
   ],
 });
 await worker.ready;

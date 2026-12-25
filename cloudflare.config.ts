@@ -83,6 +83,8 @@ export default defineConfig({
           bindings.worker({ worker, exportName }),
         ]),
       ),
+      // The relay that receives the notification webhook (docs/routing-dispatch.md).
+      TAYORI: bindings.worker({ worker: "tayori" }),
       ...(pdfParser ? { PDF_LOADER: bindings.workerLoader() } : {}),
       ...(documents ? { AI: bindings.ai() } : {}),
       ...(ocrInstance ? { ATTACHMENT_OCR: bindings.aiSearch({ name: ocrInstance }) } : {}),

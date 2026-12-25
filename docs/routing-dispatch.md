@@ -826,6 +826,12 @@ The relay sends Muse a fixed sentence with the `messageId`, not the body; see
 tayori's
 [Muse document](https://github.com/risu729/tayori/blob/main/docs/muse.md#fumi-notifications).
 
+Transport, since 2026-12-25: `cloudflare.config.ts` binds the relay's Worker as
+`TAYORI`. A webhook whose URL has the origin `https://tayori.takuk.me` goes
+through that service binding with the same URL, headers and body; a webhook to
+any other origin is fetched. The binding is not part of the destination's
+identity, so it needs no new revision or generation.
+
 ## Decided mail under a new revision
 
 Decision (owner, 2026-12-12 04:02 UTC, on a decision card): after a rule change,

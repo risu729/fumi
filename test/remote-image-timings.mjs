@@ -7,7 +7,12 @@ import { promisify } from "node:util";
 import { readD1Migrations } from "@cloudflare/vitest-plugin";
 import { Miniflare } from "miniflare";
 import { chromium } from "playwright";
-import { readBuiltWorker, syntheticAccess, syntheticAccessFront } from "./built-worker.mjs";
+import {
+  readBuiltWorker,
+  syntheticAccess,
+  syntheticAccessFront,
+  syntheticTayori,
+} from "./built-worker.mjs";
 
 // Times the opening of synthetic mail with and without its remote images stored at receipt
 // (docs/remote-image-timings.md). The built Worker runs in Miniflare behind a stand-in for
@@ -88,6 +93,7 @@ const worker = new Miniflare({
   workers: [
     syntheticAccessFront(config, await access.token("synthetic")),
     { config, dev: { outboundService } },
+    syntheticTayori(config),
     {
       config: {
         name: "synthetic-receipt",
