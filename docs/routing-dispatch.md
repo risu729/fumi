@@ -697,8 +697,11 @@ as `bindings.worker({worker, exportName})`. It becomes `ROUTING_DISPATCH_RPC`
 and maps to `serviceRef: "default"`; neither mail nor an owner manifest selects
 its target. The deployment workflow carries both variables so later reviewed
 deployments preserve the same declared capability. There is no default target.
+The values are set in risu729/infra, as
+[GitHub Actions variables](repository-conventions.md#github-actions-variables)
+says, and so is the list below.
 
-Further RPC owners are named in the production variable
+Further RPC owners are named in the repository variable
 `FUMI_ROUTING_RPC_OWNERS`
 ([ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md)), a JSON list
 of at most 16 entries such as
