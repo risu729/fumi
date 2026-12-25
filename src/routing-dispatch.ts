@@ -117,7 +117,9 @@ export interface RoutingDispatchEnvironment {
   ROUTING_DISPATCH_SERVICE?: Fetcher;
   ROUTING_DISPATCH_RPC?: Pick<Fetcher, "fetch"> | RoutingOfferService;
   ROUTING_DISPATCH_RPC_IDENTITY?: string;
-  /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>`. */
+  ROUTING_DISPATCH_RPC_TOKEN?: OidcTokenBinding;
+  /** Named RPC owners (ADR 0014); their bindings are `ROUTING_OWNER_RPC_<index>` and
+   * `ROUTING_OWNER_RPC_TOKEN_<index>`. */
   ROUTING_RPC_OWNERS?: string;
   /** The tayori Worker, which serves `TAYORI_ORIGIN`. */
   TAYORI?: Pick<Fetcher, "fetch">;
@@ -368,14 +370,14 @@ export function transportFor(
   }
   const rpcServices: Record<string, RoutingOfferService> = {};
   const rpcIdentities: Record<string, string> = {};
-  const rpc = rpcService(env.ROUTING_DISPATCH_RPC);
+  const rpc = rpcService(env.ROUTING_DISPATCH_RPC, env.ROUTING_DISPATCH_RPC_TOKEN);
   if (rpc) rpcServices["default"] = rpc;
   if (env.ROUTING_DISPATCH_RPC_IDENTITY)
     rpcIdentities["default"] = env.ROUTING_DISPATCH_RPC_IDENTITY;
   for (const owner of routingRpcOwnerBindings(env)) {
     if (owner.ref === "default") continue;
     rpcIdentities[owner.ref] = owner.identity;
-    const service = rpcService(owner.binding);
+    const service = rpcService(owner.binding, owner.tokens);
     if (service) rpcServices[owner.ref] = service;
   }
   return {
@@ -387,8 +389,9 @@ export function transportFor(
   };
 }
 /** Native external Worker bindings cannot infer the remote entrypoint type.
- * Read dynamic RPC methods without claiming that a Fetcher implements them. */
-function rpcService(binding: unknown): RoutingOfferService | undefined {
+ * Read dynamic RPC methods without claiming that a Fetcher implements them. The build
+ * declares a token binding with every RPC binding; without one, calls carry no token. */
+function rpcService(binding: unknown, tokens: unknown): RoutingOfferService | undefined {
   if ((typeof binding !== "object" && typeof binding !== "function") || binding === null)
     return undefined;
   try {
@@ -396,12 +399,13 @@ function rpcService(binding: unknown): RoutingOfferService | undefined {
     const receipt: unknown = Reflect.get(binding, "receipt");
     if (typeof offer === "function" && typeof receipt === "function")
       return {
-        async offer(request) {
-          const result: unknown = Reflect.apply(offer, binding, [request]);
+        ...(tokens ? { token: () => (tokens as OidcTokenBinding).getToken() } : {}),
+        async offer(request, token) {
+          const result: unknown = Reflect.apply(offer, binding, [request, token]);
           return await result;
         },
-        async receipt(request) {
-          const result: unknown = Reflect.apply(receipt, binding, [request]);
+        async receipt(request, token) {
+          const result: unknown = Reflect.apply(receipt, binding, [request, token]);
           return await result;
         },
       };

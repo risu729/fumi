@@ -21,6 +21,7 @@ import {
   drainRoutingDispatch,
   offerOwnerAtIngress,
   offerSmsOwners,
+  reconcileRoutingDispatch,
   recordRoutingDispatchReceipt,
   repairRoutingDispatch,
   routingDispatchStatus,
@@ -644,6 +645,47 @@ describe("durable routing dispatch in workerd", () => {
     expect(other.requests).toHaveLength(0);
     expect(legacy.requests).toHaveLength(0);
     expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
+  });
+  it("sends a new token of the receiver's own binding with each offer and status lookup", async () => {
+    const config: Artifact = await withOwner(artifact());
+    config.destination = null;
+    withRef(config, "synthetic-b");
+    await configure(config);
+    await source(1, atClock());
+    const calls: unknown[][] = [];
+    const answer = (result: OfferResult) =>
+      async function (...sent: [{ operationId: string; requestSha256: string }, unknown]) {
+        calls.push([result, sent[1]]);
+        const { operationId, requestSha256 } = sent[0];
+        return { schemaVersion: 1, operationId, requestSha256, result };
+      };
+    const issuer = (name: string) => {
+      let issued = 0;
+      return { getToken: async () => `${name}-${++issued}` };
+    };
+    const named = {
+      MAIL_ARCHIVE: env.MAIL_ARCHIVE,
+      MAIL_CATALOG: env.MAIL_CATALOG,
+      ROUTING_DISPATCH_RPC: service().binding,
+      ROUTING_DISPATCH_RPC_TOKEN: issuer("default"),
+      ROUTING_RPC_OWNERS: JSON.stringify([
+        { ref: "synthetic-a", identity: JSON.stringify(["synthetic-owner-a", "Offer"]) },
+        { ref: "synthetic-b", identity: JSON.stringify(["synthetic-owner-b", "Offer"]) },
+      ]),
+      ROUTING_OWNER_RPC_0: service().binding,
+      ROUTING_OWNER_RPC_TOKEN_0: issuer("a"),
+      ROUTING_OWNER_RPC_1: { offer: answer("uncertain"), receipt: answer("not_found") },
+      ROUTING_OWNER_RPC_TOKEN_1: issuer("b"),
+    } as Parameters<typeof repairRoutingDispatch>[0];
+    await repairRoutingDispatch(named, { now: () => clock });
+    expect(calls).toEqual([["uncertain", "b-1"]]);
+    await advance();
+    await reconcileRoutingDispatch(named, { now: () => clock });
+    expect(calls).toEqual([
+      ["uncertain", "b-1"],
+      ["not_found", "b-2"],
+    ]);
+    expect(JSON.stringify(await rows())).not.toContain("b-1");
   });
   it("never lets named metadata replace the default RPC capability", async () => {
     const config: Artifact = await withOwner(artifact());
@@ -4028,6 +4070,74 @@ describe("authenticated fixed adapter protocol in workerd", () => {
       false,
     );
     expect(receipt.result).toBe("uncertain");
+  });
+
+  describe("a token that cannot be issued", () => {
+    const text = "Internal error (reference: synthetic)";
+    it.each([
+      ["refused", () => Promise.reject(new Error(text))],
+      ["stalled", () => new Promise<string>(() => undefined)],
+    ])("sends nothing when it is %s, and logs no error text", async (_case, token) => {
+      const owner = { ...service().binding, token };
+      const offer = vi.spyOn(owner, "offer");
+      const lookup = vi.spyOn(owner, "receipt");
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        const exchange = (statusOnly: boolean) =>
+          exchangeOffer(
+            { kind: "rpc", serviceRef: "owner", timeoutMs: 5 },
+            { auth: {}, rpcServices: { owner } },
+            identity.operationId,
+            identity.requestSha256,
+            "{}",
+            statusOnly,
+          );
+        expect(await exchange(false)).toEqual({
+          schemaVersion: 1,
+          ...identity,
+          result: "retryable_error",
+        });
+        expect(await exchange(true)).toEqual({
+          schemaVersion: 1,
+          ...identity,
+          result: "uncertain",
+        });
+        expect(offer).not.toHaveBeenCalled();
+        expect(lookup).not.toHaveBeenCalled();
+        const line = JSON.stringify({ event: "offer_token", status: "unavailable" });
+        expect(log.mock.calls).toEqual([[line], [line]]);
+      } finally {
+        log.mockRestore();
+      }
+    });
+    it("retries the owner's offer without letting the mail past it", async () => {
+      await configure(await withOwner(artifact()));
+      await source(1, atClock());
+      const owner = service();
+      const destination = service();
+      let available = false;
+      const token = async () => {
+        if (!available) throw new Error(text);
+        return "synthetic-token";
+      };
+      const run = runtime({
+        owner: { ...owner.binding, token },
+        "active-a": destination.binding,
+      });
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        await repairRoutingDispatch(env, run);
+      } finally {
+        log.mockRestore();
+      }
+      expect((await rows()).map((row) => [row.state, row.attempts])).toEqual([["retry", 1]]);
+      available = true;
+      await advance();
+      await repairRoutingDispatch(env, run);
+      expect(owner.requests).toHaveLength(1);
+      expect(destination.requests).toHaveLength(0);
+      expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
+    });
   });
 
   describe("failed MIME processing (ADR 0007)", () => {

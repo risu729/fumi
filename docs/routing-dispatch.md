@@ -718,6 +718,13 @@ that uses one is held. Keep `default` until no unfinished outbox row uses it.
 Add an owner only after its Worker deploys the entrypoint: a missing entrypoint
 is not a quiet hold but an unknown result.
 
+Each native RPC binding comes with an
+[OIDC token binding](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/),
+`ROUTING_DISPATCH_RPC_TOKEN` or `ROUTING_OWNER_RPC_TOKEN_<i>`. Its tokens name
+the fumi Worker and are valid for five minutes, for one audience: the receiving
+Worker's name and `/fumi-offer-v1`, such as `pateat-api/fumi-offer-v1`. Two
+entrypoints of one Worker share the audience.
+
 Before owner activation, verify the target deployment and named entrypoint, read
 its manifest through the binding (below) and pin those exact bytes in a reviewed
 revision with the owner's `{pluginId, ref, priority, enabled}`, and
@@ -1298,6 +1305,13 @@ an explicitly bound WorkerEntrypoint. RPC offer parameters additionally contain
 `requestSha256` and `attempt: {generation, expiresAt}`; these two fields are
 excluded from the immutable request hash. The equivalent HTTP attempt fields are
 `X-Fumi-Generation` and `X-Fumi-Attempt-Expires-At`.
+
+Through a native binding, both methods get a second argument: a new OIDC token
+for each call, as a string. `manifest()` gets none. Asking for the token counts
+towards the adapter's deadline. When none is issued, nothing is sent: an offer
+is retried within its budget like a `retryable_error`, a status lookup stays
+`uncertain`, and the log has `offer_token` with the status `unavailable`,
+without the error's text. Tokens are never logged or stored.
 
 Every strict-protocol receiver must enforce attempt expiry immediately before
 its atomic durable claim, rejecting an expired new attempt without an effect.

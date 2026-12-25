@@ -110,17 +110,24 @@ export interface PluginOfferRequest {
   input: Record<string, unknown>;
 }
 export interface RoutingOfferService {
+  /** A new OpenID Connect token that names the fumi Worker to this receiver, the second
+   * argument of the one call it is asked for. Never log or store it. */
+  token?(): Promise<string>;
   offer(
     request: PluginOfferRequest & {
       requestSha256: string;
       attempt: { generation: number; expiresAt: number };
     },
+    token?: string,
   ): Promise<unknown>;
-  receipt(request: {
-    schemaVersion: 1;
-    operationId: string;
-    requestSha256: string;
-  }): Promise<unknown>;
+  receipt(
+    request: {
+      schemaVersion: 1;
+      operationId: string;
+      requestSha256: string;
+    },
+    token?: string,
+  ): Promise<unknown>;
 }
 /** Canonical protocol JSON: sorted object keys, preserved arrays, JSON primitive
  * encoding. Protocol values contain no floating-point numbers or undefined. */
@@ -283,10 +290,22 @@ export async function exchangeOffer(
   });
   try {
     if (adapter.kind === "rpc" && rpc) {
+      let token: string | undefined;
+      try {
+        token = rpc.token && (await Promise.race([rpc.token(), deadline]));
+      } catch {
+        // The error's text is not kept. Nothing was sent, so an offer had no effect; a
+        // status lookup learned nothing.
+        console.error(JSON.stringify({ event: "offer_token", status: "unavailable" }));
+        return statusOnly ? uncertain : { ...uncertain, result: "retryable_error" };
+      }
       const value = await Promise.race([
         statusOnly
-          ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 })
-          : rpc.offer({ ...(JSON.parse(payload) as PluginOfferRequest), requestSha256, attempt }),
+          ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 }, token)
+          : rpc.offer(
+              { ...(JSON.parse(payload) as PluginOfferRequest), requestSha256, attempt },
+              token,
+            ),
         deadline,
       ]);
       const receipt = v.parse(receiptSchema, value);
