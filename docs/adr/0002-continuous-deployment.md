@@ -9,7 +9,8 @@ manual-dispatch rule in
 Date: 2026-11-17. Amended on 2026-11-23 to synchronize triggers; see
 [the amendment](#amendment-2026-11-23-trigger-synchronization). Amended on
 2026-12-25: the hostname is
-[managed in infra](#amendment-2026-12-25-hostname-managed-in-infra).
+[managed in infra](#amendment-2026-12-25-hostname-managed-in-infra), and the
+token [lost two grants](#amendment-2026-12-25-narrower-deploy-token).
 
 ## Context
 
@@ -163,6 +164,9 @@ consumer, but both Workflow `PUT` requests were refused with code 10105
 (`fumi-mail-processing` and `fumi-gmail-takeout`). The production token can
 therefore change or delete every Worker in the account.
 
+Workers Scripts Write and Workers Routes Write were removed on 2026-12-25; see
+[the amendment](#amendment-2026-12-25-narrower-deploy-token).
+
 ### Consequences
 
 - A change to `triggers`, `domains` or a Workflow export reaches production with
@@ -217,3 +221,21 @@ Status: agent choice, to match the configuration in
   deployment does not apply.
 - `workersDev: false` is set explicitly: cf 1.4.0 turns workers.dev on for a
   Worker that declares no hostname and leaves the setting out.
+
+## Amendment 2026-12-25: narrower deploy token
+
+Status: accepted. The change was made in
+[risu729/infra](https://github.com/risu729/infra), which manages the token.
+
+- The production token no longer holds Workers Scripts Write or Workers Routes
+  Write. It holds Individual Workers Editor on the `fumi` Worker, and
+  account-wide Queues Write, D1 Write and Workers Scripts Read. It can therefore
+  change the code and settings of no other Worker.
+- [Run 51773613558](https://github.com/risu729/fumi/actions/runs/51773613558)
+  deployed with this token on 2026-12-25 at 10:57 UTC. It uploaded the version
+  with its service and OIDC token bindings and synchronized the Cron schedule,
+  the queue consumer and all three Workflows. Cloudflare now accepts Individual
+  Workers Editor for the Workflow `PUT` that it refused on 2026-11-23.
+- A configuration that declares `domains` or a route again cannot be deployed
+  with this token. That includes a revert to a commit from before
+  [#707](https://github.com/risu729/fumi/pull/707).
