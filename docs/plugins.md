@@ -21,7 +21,7 @@ everything else: its version, digest, input fields and the fields it is offered.
 Credentials and private configuration are not part of the public repository. A
 new version is pinned by fumi's scheduled pass, never fetched per message: the
 owner's binding must return the same bytes on two passes, with the same
-`pluginId`, `mode: "exclusive"` and a higher `version`, and the result is a new
+`pluginId`, the same `mode` and a higher `version`, and the result is a new
 revision of the dispatch artifact
 ([owner manifest updates](routing-dispatch.md#owner-manifest-updates)).
 
@@ -66,11 +66,15 @@ specified retention. Plugins must not use a separate check-then-act call as a
 claim: an OTP can expire or be consumed between those calls.
 
 Distinguish exclusive consumers (such as OTP handling) from explicitly permitted
-observers. Use deterministic priority; do not broadcast authentication codes to
-every plugin. Limit the number of offers, hop count, evaluation cost and overall
-time. fumi retains ownership of normal fallback; plugins do not recursively
-forward mail back to fumi. Revoking an adoption immediately blocks further data
-disclosure.
+observers. A manifest with `mode: "observer"` is given a copy of each new mail
+it matches, in the same request; the results then end the copy or have it sent
+again, and never change what fumi does with the mail
+([observers](routing-dispatch.md#observers),
+[ADR 0031](adr/0031-give-observers-a-copy-of-mail.md)). Use deterministic
+priority; do not broadcast authentication codes to every plugin. Limit the
+number of offers, hop count, evaluation cost and overall time. fumi retains
+ownership of normal fallback; plugins do not recursively forward mail back to
+fumi. Revoking an adoption immediately blocks further data disclosure.
 
 Gmail forwarding and archival are independent delivery lanes. A plugin's
 `handled` result suppresses the ordinary action webhook for that lane; it does

@@ -193,6 +193,7 @@ function publicRuleSet(set: RuleSet, now: number) {
     })),
     adoptions: set.adoptions.map((adoption) => ({
       plugin_id: adoption.pluginId,
+      mode: adoption.mode,
       version: adoption.version,
       manifest_sha256: adoption.manifestSha256,
       enabled: adoption.enabled,

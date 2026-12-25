@@ -264,6 +264,11 @@ alone do not establish production delivery.
       updates by itself, with its guards. Pateat's adoption uses the new shape.
       Done: the new shape is the only one, production moved to it, and the
       scheduled pass pins manifest updates.
+- [ ] Give adopted observers a copy of new mail
+      ([ADR 0031](adr/0031-give-observers-a-copy-of-mail.md), owner 2026-12-25),
+      first for Kogane's card payment notices. Implemented. Next, once Kogane's
+      entrypoint is in production: bind and adopt it, then confirm on the first
+      real notice that its outcome is still `leave` and that Kogane saved it.
 - [x] Deterministic rules first, optional bounded Claude structured
       classification for unresolved cases, then one administrator-configured
       generic webhook. Actual classifier credentials and webhook receiver are

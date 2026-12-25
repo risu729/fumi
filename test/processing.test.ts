@@ -530,6 +530,33 @@ describe("mail processing Workflows in workerd", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(10_000);
   }, 60_000);
 
+  it("completes a mail while the copies for observers fail (ADR 0031)", async () => {
+    const source = await putSource();
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await instance.modify(async (modifier) => {
+      await modifier.disableRetryDelays();
+      await modifier.mockStepError({ name: "copy-observers-v1-0" }, new Error("Synthetic outage"));
+    });
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    await instance.waitForStatus("complete");
+    expect(await job(source.key)).toMatchObject({ state: "complete", failure_code: null });
+  });
+
+  it("asks again about a copy while an exclusive owner may take the mail", async () => {
+    const source = await putSource();
+    await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);
+    await instance.modify(async (modifier) => {
+      await modifier.disableSleeps();
+      await modifier.mockStepResult({ name: "copy-observers-v1-0" }, { status: "owner_pending" });
+      await modifier.mockStepResult({ name: "copy-observers-v1-1" }, { status: "owner_pending" });
+    });
+    await requestProcessing(env.MAIL_CATALOG, env.MAIL_PROCESSING, source.key);
+    expect(await instance.waitForStepResult({ name: "copy-observers-v1-2" })).toEqual({
+      status: "none",
+    });
+    await instance.waitForStatus("complete");
+  });
+
   it("keeps the preview built when the routing step exhausts its retries", async () => {
     const source = await putSource();
     await using instance = await introspectWorkflowInstance(env.MAIL_PROCESSING, source.instanceId);

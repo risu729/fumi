@@ -187,7 +187,7 @@ interface SourceRow {
 type Session = D1DatabaseSession;
 const LIMIT = 3;
 /** Live mail that may notify, with its original present. */
-const LIVE_SOURCE_SQL = `s.raw_state='present' AND s.source_kind='email_routing' AND s.notify_events=1`;
+export const LIVE_SOURCE_SQL = `s.raw_state='present' AND s.source_kind='email_routing' AND s.notify_events=1`;
 /** Complete current MIME sources of live mail that may notify. */
 const DISPATCH_SOURCE_SQL = `e.extractor_version='mime-v1' AND e.status='complete' AND ${LIVE_SOURCE_SQL} AND s.raw_sha256=e.raw_sha256`;
 /** No job row, one for other bytes or another extraction, or an undecided (`waiting` or
@@ -349,7 +349,7 @@ const gateSchema = v.strictObject({
   evidenceCode: v.pipe(v.string(), v.regex(reasonPattern)),
 });
 
-function transportFor(
+export function transportFor(
   env: RoutingDispatchEnvironment,
   runtime: RoutingDispatchRuntime,
 ): OfferTransport {
@@ -425,7 +425,7 @@ function snapshotRuntime(
     },
   };
 }
-function ready(adapter: NotificationAdapter, transport: OfferTransport) {
+export function ready(adapter: NotificationAdapter, transport: OfferTransport) {
   if (adapter.kind === "rpc") return !!mappedEntry(transport.rpcServices, adapter.serviceRef);
   const secret = mappedEntry(transport.auth, adapter.authRef);
   if (adapter.kind === "webhook") return validSigningSecret(secret);
@@ -1181,7 +1181,7 @@ export async function reconcileRoutingDispatch(
  * or a stored part or manifest that is missing or does not match. A
  * failed R2 read, a timeout or a missing envelope throws an ordinary error instead and
  * is retried. */
-class GrantUnavailableError extends Error {}
+export class GrantUnavailableError extends Error {}
 
 /** A stored derivative read for a granted text: bytes that are not UTF-8 do not change
  * on a later read, so they are a {@link GrantUnavailableError}; a deadline, a stall or an
@@ -1200,7 +1200,7 @@ async function readGrantedBytes(body: ReadableStream<Uint8Array>, limit: number)
  * granted `signIn` must not be offered the source: it has no code and no sign-in link
  * (ADR 0014 decision 8). Throws {@link GrantUnavailableError} when a granted field
  * cannot be built for this source. */
-async function projectedInput(
+export async function projectedInput(
   env: RoutingDispatchEnvironment,
   item: RoutingDispatchSource,
   fields: readonly OfferField[],
@@ -2780,9 +2780,9 @@ export async function liveRoutingMetadata(
   };
 }
 
-/** What the classifier reads of a live mail (`PolicySource`), or null when it is not a
- * complete current live mail that may notify (src/routing-compare.ts). */
-export async function liveClassifierSource(db: Session, rawKey: string) {
+/** A live mail as routing reads it, or null when it is not a complete current live mail
+ * that may notify (src/routing-compare.ts, src/mail-observers.ts). */
+export async function liveMailSource(db: Session, rawKey: string) {
   if (rawKey.startsWith(SMS_PREFIX)) return null;
   const item = await source(db, rawKey);
   return item?.basis === "mime" ? item : null;

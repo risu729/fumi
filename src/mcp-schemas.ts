@@ -495,6 +495,7 @@ const ruleSetOutput = v.strictObject({
   adoptions: v.array(
     v.strictObject({
       plugin_id: routingId,
+      mode: v.picklist(["exclusive", "observer"]),
       version: v.string(),
       manifest_sha256: sha256,
       enabled: v.boolean(),

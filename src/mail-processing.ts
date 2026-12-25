@@ -19,6 +19,7 @@ import { indexManagedMail } from "./managed-mail-corpus.ts";
 import { abandonMailLink, downloadMailLink, selectMailLinks } from "./mail-link-downloads.ts";
 import { buildMailSignInLink } from "./mail-sign-in-link.ts";
 import { buildMailPreview } from "./mail-preview.ts";
+import { copyToObservers } from "./mail-observers.ts";
 import { MAIL_PUSH, pushMail } from "./mail-push.ts";
 import { buildMailReplyLinks } from "./mail-reply-links.ts";
 import { buildMailCorrespondents } from "./mail-correspondents.ts";
@@ -95,6 +96,12 @@ const pushRetry: WorkflowStepConfig = {
   retries: { limit: 1, delay: "5 seconds", backoff: "constant" },
   timeout: "1 minute",
 };
+// A copy for an observer (ADR 0031) keeps its own row and retries; the step is retried
+// only when the mail or D1 could not be read.
+const observerRetry: WorkflowStepConfig = {
+  retries: { limit: 3, delay: "10 seconds", backoff: "exponential" },
+  timeout: "1 minute",
+};
 
 // Service errors may contain SQL parameters or object metadata. Persist/log only
 // fixed diagnostics in Workflows, while its engine owns retries and checkpoints.
@@ -147,6 +154,21 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       if (result.status !== "owner_pending" || final) return;
       // oxlint-disable-next-line no-await-in-loop -- The wait is the point of the loop.
       await step.sleep(`push-wait-v1-${round}`, MAIL_PUSH.ownerWaitsMs[round]!);
+    }
+  }
+
+  /** Asks again after each wait while an exclusive owner may still take the mail; the
+   * scheduled pass looks at one that is unsettled after the last. */
+  private async observerSteps(step: WorkflowStep, rawKey: string) {
+    for (let round = 0; ; round++) {
+      // oxlint-disable-next-line no-await-in-loop -- Each round follows the previous wait.
+      const { status } = await step.do(`copy-observers-v1-${round}`, observerRetry, () =>
+        redacted(() => copyToObservers(this.env, rawKey)),
+      );
+      const wait = MAIL_PUSH.ownerWaitsMs[round];
+      if (status !== "owner_pending" || wait === undefined) return;
+      // oxlint-disable-next-line no-await-in-loop -- The wait is the point of the loop.
+      await step.sleep(`observer-wait-v1-${round}`, wait);
     }
   }
 
@@ -322,6 +344,11 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
       .catch(() => {
         console.error(JSON.stringify({ event: "routing_dispatch", status: "deferred" }));
       });
+    // Copies for observers (ADR 0031), beside routing: no other step reads or waits for
+    // what this does, and it ends no later than the push above when an owner is slow.
+    const observing = this.observerSteps(step, params.rawKey).catch(() => {
+      console.error(JSON.stringify({ event: "mail_observers", status: "deferred" }));
+    });
     // The header identity and copy group (ADR 0004), now rather than at the next
     // scheduled pass (ADR 0022), so the list groups a new copy at once. Beside routing:
     // neither reads what the other writes. A failure is repaired by Cron.
@@ -471,7 +498,7 @@ export class MailProcessing extends WorkflowEntrypoint<Env, ProcessingParams> {
     } catch {
       console.error(JSON.stringify({ event: "managed_mail_corpus", status: "deferred" }));
     }
-    await pushing;
+    await Promise.all([pushing, observing]);
     return extracted;
   }
 }

@@ -355,6 +355,7 @@ describe("list_routing_rules", () => {
     expect(listed.rule_set.adoptions).toEqual([
       {
         plugin_id: "synthetic-owner",
+        mode: "exclusive",
         version: "3.1.0",
         manifest_sha256: await dispatchDigest(OWNER_MANIFEST),
         enabled: true,

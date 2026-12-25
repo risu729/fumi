@@ -120,7 +120,7 @@ const manifestSchema = v.strictObject({
   capabilities: v.tuple([v.literal("offer")]),
   match: matchSchema,
 });
-/** An owner named once (ADR 0015): its binding reference, the `pluginId` that names its
+/** An owner or observer named once (ADR 0015): its binding reference, the `pluginId` that names its
  * lane, and fumi's own order and switch. Everything else comes from its pinned manifest. */
 const ownerAdoptionSchema = v.strictObject({
   pluginId: idSchema,
@@ -136,6 +136,9 @@ export interface RoutingAdoption {
   priority: number;
   /** The deploy-time binding that serves it. */
   ref: string;
+  /** `exclusive`: offered the mail before the rules, and may end its routing. `observer`:
+   * given a copy, and decides nothing (ADR 0031). */
+  mode: "exclusive" | "observer";
   version: string;
   manifestSha256: string;
   inputFields: Field[];
@@ -514,13 +517,19 @@ export async function compileShadowRouter(
       // SMS envelope is the phone's report, not an SMTP receipt (ADR 0014).
       if (manifest.inputFields.includes("channel") && !requestedOffer.includes("channel"))
         throw new RoutingConfigError();
-      // An adopted owner is an exclusive owner: it gets an RPC adapter and offers.
-      if (manifest.mode !== "exclusive") throw new RoutingConfigError();
+      // An observer is given copies of mail only, never of an SMS, and codes and sign-in
+      // links stay with the exclusive owners (ADR 0031).
+      if (
+        manifest.mode === "observer" &&
+        (manifest.inputFields.includes("channel") || requestedOffer.includes("signIn"))
+      )
+        throw new RoutingConfigError();
       adoptions.push({
         pluginId: adoption.pluginId,
         enabled: adoption.enabled,
         priority: adoption.priority,
         ref: adoption.ref,
+        mode: manifest.mode,
         version: manifest.version,
         manifestSha256: bundle.sha256,
         inputFields: manifest.inputFields,
@@ -634,11 +643,16 @@ export async function compileShadowRouter(
           return { ...decision, status: "invalid_metadata" };
         try {
           decision.candidates = plugins
-            .filter(
-              (plugin) =>
-                (parsed.output.channel === "mail" || plugin.channel) &&
-                plugin.matches(parsed.output),
-            )
+            .filter((plugin) => {
+              if (parsed.output.channel !== "mail" && !plugin.channel) return false;
+              if (plugin.candidate.mode === "exclusive") return plugin.matches(parsed.output);
+              // An observer's error is no match: it never holds the decision.
+              try {
+                return plugin.matches(parsed.output);
+              } catch {
+                return false;
+              }
+            })
             .map((plugin) => ({ ...plugin.candidate }));
           const rule = rules.find(
             (item) =>

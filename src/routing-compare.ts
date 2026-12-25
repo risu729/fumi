@@ -15,7 +15,7 @@ import { requestStructuredOutput } from "./model-request.ts";
 import { readDispatchBytes } from "./plugin-offer.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from "./routing-auth.ts";
-import { liveClassifierSource } from "./routing-dispatch.ts";
+import { liveMailSource } from "./routing-dispatch.ts";
 import {
   activeSenderNotes,
   askClassifier,
@@ -151,7 +151,7 @@ async function compareMail(
     .bind(mailId.slice("mail_".length))
     .first<{ raw_key: string }>();
   const source =
-    row && (await liveClassifierSource(env.MAIL_CATALOG.withSession("first-primary"), row.raw_key));
+    row && (await liveMailSource(env.MAIL_CATALOG.withSession("first-primary"), row.raw_key));
   if (!source) return { mail_id: mailId, error: "not_found" };
   const content = await classifierBody(env, source);
   if ("code" in content) return { mail_id: mailId, error: content.code };
