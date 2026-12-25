@@ -319,8 +319,8 @@ jobs:
           echo "json=${json}" >> "${GITHUB_OUTPUT}"
       # One full deployment: the version, Durable Object classes, which a
       # version upload cannot create (ADR 0002, amended 2026-12-23), and then
-      # the configured Cron, Workflows, queue consumer and Custom Domain. A
-      # failure after the version is live leaves it live and fails the job.
+      # the configured Cron, Workflows and queue consumer. A failure after the
+      # version is live leaves it live and fails the job.
       - name: Deploy the checked Worker
         if: ${{ steps.current.outputs.release == 'true' }}
         uses: risu729/wrangler-deploy-action@v4.2.0

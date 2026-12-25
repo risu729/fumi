@@ -1,9 +1,11 @@
 # Mail API activation
 
-The native configuration declares `fumi.takuk.me`, a delivery-event consumer
-and its dead-letter queue. These declarations and a passing build do not prove
-that production resources or authentication are active. Keep account IDs,
-sender addresses, grants and acceptance evidence outside Git.
+The hostname `fumi.takuk.me` is managed in
+[risu729/infra](https://github.com/risu729/infra). The native configuration
+declares a delivery-event consumer and its dead-letter queue. These declarations
+and a passing build do not prove that production resources or authentication are
+active. Keep account IDs, sender addresses, grants and acceptance evidence
+outside Git.
 
 ## Prepare and deploy
 
@@ -15,7 +17,7 @@ covered by the owner-only Access application; retain the Worker's JWT checks.
 Keep Workers.dev and preview URLs disabled.
 
 This hostname is the requested target configuration. Before changing the current
-deployment, reconcile its Worker domain, Access application and protected paths,
+deployment, reconcile its hostname, Access application and protected paths,
 and `API_ORIGIN` together. Verify denied anonymous access and authenticated MCP
 at the new hostname. Editing configuration alone does not move an existing
 endpoint or change secrets, DNS or Access policy.
@@ -97,9 +99,9 @@ Delete the temporary JSON and its directory after verification.
 
 ## Protected hostname and trigger synchronization
 
-After the Access policy, secrets and code are ready, inspect the domain's DNS
-and current Worker association. The native `worker.domains` configuration can be
-applied with the full trigger command:
+The hostname is managed in [risu729/infra](https://github.com/risu729/infra);
+the configuration here declares none. After the Access policy, secrets and code
+are ready, apply the configured triggers with the full trigger command:
 
 ```sh
 mise run build
@@ -107,18 +109,14 @@ mise exec -- cf workers triggers deploy --prebuilt --mode production --worker fu
 mise exec -- cf workers triggers deploy --prebuilt --mode production --worker fumi
 ```
 
-This synchronizes all configured trigger categories, including Cron, Workflows,
-queue consumers and domains. A dry run does not prove remote configuration.
-Review the complete desired configuration before using it. When applying only
-the hostname, the targeted API is `PUT /accounts/{account}/workers/domains`,
-with `hostname`, `service: "fumi"`, the verified `zone_id`, `enabled: true` and
-`previews_enabled: false`. The pinned cf version does not expose a
-`workers domains` command. Read back the hostname association and verify
-unauthenticated access is blocked before owner testing. An existing Cloudflare
-One/WARP owner session can authenticate a direct request without an explicit
-token header. That request is not a negative authentication test; use a separate
-genuinely unauthenticated context to check denial. Since 2026-11-23 the CI
-deployment runs the same trigger synchronization after every production version
+This synchronizes all configured trigger categories, including Cron, Workflows
+and queue consumers. A dry run does not prove remote configuration. Review the
+complete desired configuration before using it. Verify unauthenticated access is
+blocked before owner testing. An existing Cloudflare One/WARP owner session can
+authenticate a direct request without an explicit token header. That request is
+not a negative authentication test; use a separate genuinely unauthenticated
+context to check denial. Since 2026-11-23 the CI deployment runs the same
+trigger synchronization after every production version
 ([ADR 0002](adr/0002-continuous-deployment.md)), so these declarations are
 applied on each deploy. The commands above remain for a new environment or a
 maintenance run outside CI.
@@ -164,6 +162,4 @@ References:
 [subscription source type](https://github.com/cloudflare/workers-sdk/blob/d434f33d2f7d85c07ac6381822461267891a8ef8/packages/wrangler/src/queues/subscription-types.ts),
 [Email Sending events](https://developers.cloudflare.com/email-service/reference/event-subscriptions/),
 [DLQ behavior](https://developers.cloudflare.com/queues/configuration/dead-letter-queues/),
-[native domains configuration](https://developers.cloudflare.com/cf/projects/config-explorer/#domains),
-[domain API](https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/),
 [interactive Access identity](https://developers.cloudflare.com/cloudflare-one/access-controls/authenticate-agents/).

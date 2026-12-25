@@ -110,8 +110,7 @@ Destination rule, giving `blocked_destination`:
 - The Worker's own zone and `workers.dev`: `takuk.me`, `workers.dev` and every
   name under either (`fumi.takuk.me`, `files.takuk.me`,
   `x.example.workers.dev`). The zone comes from `workerZone` in
-  `worker-domain.ts`, which also gives `cloudflare.config.ts` its `domains`
-  entry. See below for why.
+  `worker-domain.ts`. See below for why.
 
 Action rule, giving `blocked_action_url` or `pending_login`. The path and query
 (not the host or fragment) are compacted: `+` becomes a space, the text is
