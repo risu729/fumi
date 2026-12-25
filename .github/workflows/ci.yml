@@ -174,6 +174,15 @@ jobs:
             exit 1
           fi
           echo "::add-mask::${FUMI_CATALOG_DATABASE_ID}"
+      # The build accepts an absent variable and then has no binding, with which
+      # mail would be held and its links never selected.
+      - name: Require the credential binding for Claude
+        run: |-
+          if [[ -z "${FUMI_ANTHROPIC_FEDERATION}" ]]; then
+            echo '::error::Set the production FUMI_ANTHROPIC_FEDERATION' \
+              'variable (docs/anthropic-federation.md).'
+            exit 1
+          fi
       - name: Install locked tools
         uses: jdx/mise-action@v5.7.0
         with:

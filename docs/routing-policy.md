@@ -10,10 +10,10 @@ classifier's `ignore`), `allowSpamIgnore` (the switch for its spam answer,
 [second model before closing](#second-model-before-closing)) and
 [sender notes](#sender-notes)
 ([ADR 0017](adr/0017-track-what-is-still-owed-on-each-mail.md) items 11 and 12).
-The [credential](anthropic-federation.md#configuration) is the optional Worker
-secret `ROUTING_ANTHROPIC_API_KEY`, or a binding without a stored key. Absent,
-disabled or invalid configuration holds unresolved mail without calling a
-provider; with an enabled policy and no credential the mail is
+The [credential](anthropic-federation.md#configuration) is a binding without a
+stored key, or the Worker secret `ROUTING_ANTHROPIC_API_KEY`. Absent, disabled
+or invalid configuration holds unresolved mail without calling a provider; with
+an enabled policy and no credential the mail is
 [notified as a failure](#mail-the-classifier-cannot-judge) an hour later.
 
 The configuration has `schemaVersion: 1`, `enabled`, `provider: "anthropic"`,

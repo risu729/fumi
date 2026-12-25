@@ -20,8 +20,8 @@ binding. The key is still there for a rollback until the last step under
 - **`FUMI_ANTHROPIC_FEDERATION`**, a variable of the GitHub `production`
   environment, adds the binding to the build
   (`anthropic-federation-options.ts`). Its identifiers are not secrets, and the
-  public deployment logs show them. Without it there is no binding, and a
-  malformed value fails the build:
+  public deployment logs show them. Without it a build has no binding and the
+  deployment stops; a malformed value fails every build:
 
   ```json
   {
@@ -79,7 +79,7 @@ stores nothing. Claude bills the second, and perhaps the third:
 
 ```json
 {
-  "credential": "key",
+  "credential": "binding",
   "models": { "status": 200, "ms": 640 },
   "selection": { "selected": 1, "ms": 1450 },
   "deadline": { "code": "timeout", "ms": 2 }
