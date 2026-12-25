@@ -1,6 +1,7 @@
 import { loadDispatchConfiguration, parseDispatchArtifact } from "./routing-dispatch-config.ts";
 import { fetchOwnerManifest, ownerBinding } from "./routing-owner-manifest.ts";
 import { ruleSetFromArtifact, ruleSetStatements } from "./routing-config-store.ts";
+import type { RoutingAdoption } from "./routing.ts";
 
 /**
  * fumi applies an owner's manifest update by itself (ADR 0015 decisions 4 and 5).
@@ -8,7 +9,7 @@ import { ruleSetFromArtifact, ruleSetStatements } from "./routing-config-store.t
  * Each scheduled pass reads every enabled owner's `manifest()` through the binding its
  * adoption names. New bytes are pinned only after two consecutive reads, at most fifteen
  * minutes apart, return the same SHA-256; never unless their `version` is above the pinned
- * one, never with another `pluginId` or a mode other than `exclusive`, never when the
+ * one, never with another `pluginId` or another mode than the pinned one, never when the
  * loader would refuse them; and only while dispatch is active on the stored revision, not paused,
  * with no outbox row `sending` or `uncertain`. The next revision of the dispatch artifact
  * keeps its generation and destination, passes the loader's full check before it is
@@ -275,13 +276,14 @@ async function nextArtifact(
 async function refusal(
   config: LoadedDispatch,
   json: string,
-  adoption: { pluginId: string; version: string },
+  adoption: Pick<RoutingAdoption, "pluginId" | "version" | "mode">,
 ): Promise<OwnerRepinOutcome | null> {
   // The owner's binding already checked the manifest contract and its SHA-256.
   const manifest = JSON.parse(json) as { pluginId: string; mode: string; version: string };
   // The plugin ID names the owner's lane and its operation IDs.
   if (manifest.pluginId !== adoption.pluginId) return "refused_plugin_id";
-  if (manifest.mode !== "exclusive") return "refused_mode";
+  // Only a person makes an owner of an observer or the reverse (ADR 0031).
+  if (manifest.mode !== adoption.mode) return "refused_mode";
   // A gradual deployment can serve old and new bytes in turn: never go back, and new
   // bytes need a new version, so two deployments cannot take turns being pinned.
   if (compareManifestVersions(manifest.version, adoption.version) <= 0) return "refused_version";

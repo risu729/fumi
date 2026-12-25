@@ -18,6 +18,7 @@ import { reconcileSms } from "./sms-ingest.ts";
 import { deliverEvents } from "./event-delivery.ts";
 import { eventRuntime } from "./event-runtime.ts";
 import { repairContentSearch } from "./content-search.ts";
+import { repairMailObservers } from "./mail-observers.ts";
 import { repairMailPreviews } from "./mail-preview.ts";
 import { scrubMailSignInLinks } from "./mail-sign-in-link.ts";
 import { repairAttachmentConversions } from "./attachment-conversion.ts";
@@ -493,6 +494,15 @@ export default {
       console.log(JSON.stringify({ event: "event_delivery", ...delivery }));
     } catch {
       console.error(JSON.stringify({ event: "event_delivery", status: "deferred" }));
+      failed = true;
+    }
+    // After the dispatch repair and everything else but the senders' checks: an observer
+    // that does not answer holds nothing up (ADR 0031).
+    try {
+      const observers = await repairMailObservers(env);
+      console.log(JSON.stringify({ event: "mail_observers", ...observers }));
+    } catch {
+      console.error(JSON.stringify({ event: "mail_observers", status: "deferred" }));
       failed = true;
     }
     // Last: it fetches from senders' hosts and draws logos, the slowest pass here.

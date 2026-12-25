@@ -20,7 +20,9 @@ Under the same conditions, the links a model selects are downloaded
 see
 [link downloads](link-downloads.md#implemented-part-c-selection-and-download-at-receipt));
 16 slow links can delay the later steps by up to about 16 minutes. Nothing
-repairs these steps.
+repairs these steps. Beside routing, `copy-observers-v1-<n>` gives a live mail
+to the adopted [observers](routing-dispatch.md#observers); no other step waits
+for it, and the scheduled pass repairs it.
 
 ## Ownership and identity
 
@@ -178,6 +180,7 @@ reads only the cheap part:
 | `repairRoutingDispatch` | `routing_dispatch_jobs` rows in `waiting` or `held` that are due, through `routing_dispatch_jobs_due` |
 | `repairMailPreviews` | sources with `rowid` above `scanned_rowid` ([verification codes](verification-codes.md#storage)) |
 | `repairMailReplyLinks` | sources with `rowid` above `scanned_rowid` ([web client: conversation](web-client.md#conversation)) |
+| `repairMailObservers` | copies in `mail_observer_copies` that are due, through `mail_observer_copies_due` ([observers](routing-dispatch.md#observers)) |
 
 A full content-search or routing pass looks only for rows without a current
 derived row (no projection or another manifest; no job or a stale one) and fills

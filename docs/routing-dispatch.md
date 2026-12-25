@@ -188,8 +188,66 @@ such a source was held and never notified.
   notification stand; a notification not yet delivered is not retried, as for
   any source an owner handled.
 
-Observer matches remain shadow-only; this executor implements exclusive owner
-claims.
+### Observers
+
+Decision ([ADR 0031](adr/0031-give-observers-a-copy-of-mail.md), owner,
+2026-12-25): a plugin adopted with `mode: "observer"` in its manifest is given a
+copy of each new mail it matches, and decides nothing. `src/mail-observers.ts`
+does this apart from the executor above: it reads the owner lanes and the
+outcome, and keeps its rows in a table that no other part reads.
+
+- **When.** In the mail Workflow, beside routing, once the MIME extraction is
+  complete (`copy-observers-v1-<n>`). While an exclusive owner may still take
+  the mail, the step asks again after the waits of the
+  [push](verification-codes.md#push) (3, 5, 10, 15 and 30 seconds), then leaves
+  the mail to the scheduled pass.
+- **Which mail.** Live mail (`email_routing`, `notify_events=1`) with a complete
+  extraction, received less than 24 hours ago and after the observer was
+  adopted: the time of the oldest rule set since which it has been enabled
+  without a break. Never SMS, imported mail, mail whose MIME processing failed,
+  or mail an exclusive owner handled. Mail an owner declined, rejected or could
+  not be offered is copied; mail whose owner's answer was lost for good
+  (`uncertain`, `reconciliation_exhausted`) is not, because the owner may have
+  handled it.
+- **What is sent.** The body of an owner's offer
+  ([input disclosure](#input-disclosure-and-source-integrity)): `kind: "owner"`,
+  the fields the manifest's `offerInputFields` name, and an operation ID made
+  from the mail's key and the lane `observer:<pluginId>`. `authenticatedDomain`
+  is `null` only when the original was read and says so; an original that cannot
+  be read is read again later. The binding must have `offer()` and `receipt()`,
+  as an owner's, but `receipt()` is never called.
+- **Refused by the loader:** an observer that reads `channel` or is offered
+  `signIn`.
+- **Answers.** `handled`, `not_applicable` and `rejected` end the copy. After
+  `retryable_error`, a timeout, a lost connection or an unreadable answer, the
+  same body is sent again with the same operation ID after 1 minute, 5 minutes,
+  15 minutes, 1 hour and then every 3 hours, each up to 5 minutes late because
+  the scheduled pass sends it. A copy is given up 24 hours after it was made
+  (`retry_expired`).
+- **Turned off.** Each try is claimed only while dispatch runs exactly the
+  newest rule set and is not paused, so a paused dispatch or a disabled adoption
+  sends nothing more. An owner that handles the mail in the meantime ends its
+  copy as `owner_handled`, and one that may be handling it holds the copy. A
+  copy that never left is made again under a new rule set. Copies of an observer
+  that is no longer adopted end as `observer_removed`, and one whose body has a
+  field the manifest no longer asks for as `grant_changed`.
+- **The scheduled pass** (`repairMailObservers`) gives up old copies, retries up
+  to five due ones, and at each full
+  [scan](processing-workflows.md#scheduled-scan-cadence) copies up to five
+  matching mails that have no copy, looking at 20 in full. A mail that cannot be
+  read is looked at again in the next pass (`input_deferred` in the log); one
+  whose Workflow step failed for another reason waits for the hourly pass.
+- **Stored** in D1 `mail_observer_copies` (migration 0069), one row per mail and
+  observer: `pending`, `handled`, `not_applicable`, `rejected` or `dead`. The
+  body is there only while the row is `pending`. Text that cannot be granted
+  ([grants a source cannot supply](#grants-a-source-cannot-supply)) or a body
+  over 32 KiB makes a `dead` row with `input_unavailable`.
+- **Logs.** One `mail_observer` line for each try: ingest ID, plugin ID, result,
+  number of tries and milliseconds since receipt. Anything but `handled` and
+  `not_applicable` is logged as an error. Nothing is notified.
+- **Rolling back.** A Worker from before ADR 0031 refuses a rule set that adopts
+  an observer, disabled or not, and routes nothing. Store a rule set without the
+  adoption first.
 
 ### Outcomes
 
@@ -535,7 +593,7 @@ below. For each owner it records one outcome:
 | --- | --- |
 | `unchanged` | The bytes equal the pinned copy |
 | `unreadable` | No binding, an error, a timeout, or bytes that fail the manifest checks or their SHA-256; the pinned copy stays |
-| `refused_plugin_id`, `refused_mode` | Another `pluginId`, or a `mode` other than `exclusive` |
+| `refused_plugin_id`, `refused_mode` | Another `pluginId`, or another `mode` than the pinned copy |
 | `refused_version` | A `version` that is not above the pinned one: lower, or new bytes under the same version |
 | `refused_invalid` | The artifact with only this owner's snapshot replaced would fail the configuration loader, for example a manifest that reads `channel` without being offered it; or, for every confirmed owner, the artifact with all of them would |
 | `first_sighting` | New bytes, stored in D1 `routing_owner_manifest_sightings` (`plugin_id`, `sha256`, `seen_at`; migration 0036) |
@@ -1134,7 +1192,8 @@ such mail the text a reader of its HTML sees, as the
 
 [ADR 0014](adr/0014-offer-sign-in-codes-and-links-to-pateat.md) decisions 5, 7,
 8 and 9, in `src/sign-in-offer.ts` and `src/routing-dispatch.ts`. Two offer
-fields only an exclusive owner may be granted:
+fields that a notification destination is never granted, and an
+[observer](#observers) only `authenticatedDomain`:
 
 ```json
 {

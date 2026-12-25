@@ -1,0 +1,781 @@
+import { env } from "cloudflare:workers";
+import { applyD1Migrations } from "cloudflare:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { copyToObservers, MAIL_OBSERVERS, repairMailObservers } from "../src/mail-observers.ts";
+import { canonicalOfferJson, dispatchDigest } from "../src/plugin-offer.ts";
+import type { OfferResult, PluginOfferRequest, RoutingOfferService } from "../src/plugin-offer.ts";
+import {
+  activateRoutingDispatch,
+  dispatchRoutingSource,
+  routingOperationId,
+} from "../src/routing-dispatch.ts";
+import type { RoutingDispatchRuntime } from "../src/routing-dispatch.ts";
+import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
+import { clearMail, insertOutcome, insertSms } from "./synthetic-live-mail.ts";
+
+// Synthetic mail, plugins and answers only.
+type Request = PluginOfferRequest & {
+  requestSha256: string;
+  attempt: { generation: number; expiresAt: number };
+};
+type Plugin = {
+  pluginId: string;
+  mode: "exclusive" | "observer";
+  enabled?: boolean;
+  match?: string;
+  offerInputFields?: string[];
+};
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const OBSERVER: Plugin = {
+  pluginId: "synthetic-observer",
+  mode: "observer",
+  match: 'subject.contains("Notice")',
+  offerInputFields: ["from", "subject", "text", "envelope", "authenticatedDomain"],
+};
+const OWNER: Plugin = {
+  pluginId: "synthetic-owner",
+  mode: "exclusive",
+  match: 'subject.contains("Notice")',
+  offerInputFields: ["subject"],
+};
+const TEXT = "Synthetic notice text";
+let clock: number;
+
+/** Stores a rule set whose rules leave every mail in the inbox, and turns dispatch on. */
+async function adopt(plugins: Plugin[], revision = 1, active = true) {
+  await storeRuleSet({
+    schemaVersion: 1,
+    revision,
+    generation: 1,
+    enabled: true,
+    routing: {
+      configJson: JSON.stringify({
+        schemaVersion: 1,
+        adoptions: plugins.map(({ pluginId, enabled = true }, index) => ({
+          pluginId,
+          ref: pluginId,
+          priority: index + 1,
+          enabled,
+        })),
+        rules: [],
+        fallback: "leave",
+      }),
+      manifests: plugins.map(({ pluginId, mode, match, offerInputFields }) => ({
+        json: JSON.stringify({
+          schemaVersion: 1,
+          pluginId,
+          version: "1.0.0",
+          protocol: "fumi-offer-v1",
+          mode,
+          inputFields: ["subject", "from"],
+          offerInputFields,
+          capabilities: ["offer"],
+          match,
+        }),
+      })),
+    },
+    destination: {
+      id: "synthetic-destination",
+      adapter: { kind: "rpc", serviceRef: "synthetic-destination", timeoutMs: 1000 },
+      offerFields: ["subject"],
+    },
+    notifyReceivedAfter: "2026-11-01T00:00:00.000Z",
+  });
+  if (active) expect(await activateRoutingDispatch(env, {})).toBe("active");
+}
+
+/** A new live mail, extracted, received at the test clock. */
+async function mail(
+  options: {
+    receivedAt?: number;
+    subject?: string;
+    text?: string;
+    historical?: boolean;
+    dmarc?: string;
+    withoutOriginal?: boolean;
+  } = {},
+) {
+  const id = crypto.randomUUID();
+  const receivedAt = new Date(options.receivedAt ?? clock).toISOString();
+  const rawKey = `ingest/${receivedAt.slice(0, 10)}/${id}/raw.eml`;
+  const raw = [
+    "Received: from mail.example.com (192.0.2.1) by cloudflare-email.net (cloudflare) id x for <me@example.net>; Sat, 12 Dec 2026 00:00:00 +0000",
+    `Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.com header.s=s1 header.b=AAAAAAAA; ${options.dmarc ?? "dmarc=pass"} header.from=example.com policy.dmarc=reject; spf=pass smtp.mailfrom=bounce@example.com`,
+    "X-CF-SpamH-Score: 1",
+    "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.com; s=s1; h=from:to:subject; bh=AAAA; b=AAAA",
+    "From: Example <no-reply@example.com>",
+    "To: me@example.net",
+    "Subject: Synthetic",
+    "",
+    "Body",
+    "",
+  ].join("\r\n");
+  const rawSha256 = await dispatchDigest(raw);
+  const putOriginal = () => env.MAIL_ARCHIVE.put(rawKey, raw, { sha256: rawSha256 });
+  if (!options.withoutOriginal) await putOriginal();
+  const text = options.text ?? TEXT;
+  const textKey = `derived/${id}/text`;
+  const manifestKey = `derived/${id}/manifest`;
+  await env.MAIL_ARCHIVE.put(textKey, text);
+  await env.MAIL_ARCHIVE.put(
+    manifestKey,
+    JSON.stringify({
+      rawSha256,
+      body: {
+        text: {
+          key: textKey,
+          sha256: await dispatchDigest(text),
+          size: new TextEncoder().encode(text).byteLength,
+        },
+      },
+    }),
+  );
+  await env.MAIL_CATALOG.batch([
+    env.MAIL_CATALOG.prepare(`INSERT INTO archive_sources(source_kind,source_namespace,external_id,raw_key,receipt_key,
+      received_at,receipt_snapshot,forward_status,raw_state,receipt_state,raw_sha256,observed_pass,observed_revision,notify_events)
+      VALUES('email_routing','ingress-v1',?,?,?,?,?,'forwarded','present','valid',?,0,0,?)`).bind(
+      id,
+      rawKey,
+      `${rawKey}.receipt`,
+      receivedAt,
+      JSON.stringify({
+        schemaVersion: 1,
+        ingestId: id,
+        receivedAt,
+        envelope: { from: "bounce@example.com", to: "me@example.net" },
+        reportedRawSize: 100,
+        archive: { status: "stored", key: rawKey, size: 100, sha256: rawSha256 },
+        forward: { status: "forwarded" },
+      }),
+      rawSha256,
+      options.historical ? 0 : 1,
+    ),
+    env.MAIL_CATALOG.prepare(`INSERT INTO mail_extractions(raw_key,extractor_version,raw_sha256,raw_size,instance_id,status,
+      metadata_json,attachments_json,body_json_key,body_text_key,manifest_key,updated_at)
+      VALUES(?,'mime-v1',?,100,?,'complete',?,'[]',?,?,?,1)`).bind(
+      rawKey,
+      rawSha256,
+      id,
+      JSON.stringify({
+        subject: options.subject ?? "Synthetic Notice",
+        from: { address: "no-reply@example.com" },
+        to: [{ address: "me@example.net" }],
+      }),
+      `${rawKey}.body`,
+      textKey,
+      manifestKey,
+    ),
+  ]);
+  return { id, rawKey, rawSha256, receivedAt, putOriginal };
+}
+
+/** A plugin's binding that answers as told, or throws like a lost connection. */
+function plugin(answer: OfferResult | "lost" | "unreadable" | "silent" = "handled") {
+  const requests: Request[] = [];
+  const receipt = vi.fn<RoutingOfferService["receipt"]>();
+  const service = {
+    answer,
+    requests,
+    receipt,
+    binding: {
+      async offer(request: Parameters<RoutingOfferService["offer"]>[0]) {
+        requests.push(structuredClone(request) as Request);
+        if (service.answer === "lost") throw new Error("Synthetic connection loss");
+        if (service.answer === "silent") return new Promise(() => undefined);
+        if (service.answer === "unreadable") return { result: "handled" };
+        return {
+          schemaVersion: 1,
+          operationId: request.operationId,
+          requestSha256: request.requestSha256,
+          result: service.answer,
+        };
+      },
+      receipt,
+    },
+  };
+  return service;
+}
+
+const runtime = (services: Record<string, ReturnType<typeof plugin>>): RoutingDispatchRuntime => ({
+  now: () => clock,
+  transport: {
+    auth: {},
+    rpcServices: Object.fromEntries(
+      Object.entries(services).map(([ref, service]) => [ref, service.binding]),
+    ),
+  },
+});
+const all = async (table: string) =>
+  (await env.MAIL_CATALOG.prepare(`SELECT * FROM ${table}`).all()).results;
+const copies = async () =>
+  (
+    await env.MAIL_CATALOG.prepare(
+      "SELECT state,failure_code,attempts,payload_json,next_attempt_at FROM mail_observer_copies ORDER BY raw_key,plugin_id",
+    ).all<{
+      state: string;
+      failure_code: string | null;
+      attempts: number;
+      payload_json: string | null;
+      next_attempt_at: number;
+    }>()
+  ).results;
+/** The body a try sends, without what each try sets anew. */
+const body = ({ requestSha256: _hash, attempt: _attempt, ...rest }: Request) => rest;
+/** Runs the hourly look now, whatever the last one left. */
+const due = () => env.MAIL_CATALOG.prepare("DELETE FROM catalog_scans").run();
+
+beforeAll(async () => {
+  await applyD1Migrations(env.MAIL_CATALOG, env.TEST_MIGRATIONS);
+});
+beforeEach(async () => {
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  // A rule set is stamped with the real time, and only mail after it is copied.
+  clock = Date.now() + MINUTE;
+  await clearMail(env.MAIL_CATALOG);
+  await clearRoutingConfiguration();
+  await env.MAIL_CATALOG.exec(
+    "DELETE FROM mail_observer_copies; DELETE FROM routing_dispatch_control; DELETE FROM routing_auth_domains; DELETE FROM catalog_scans; DELETE FROM mail_states; DELETE FROM mail_state_changes;",
+  );
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("a copy of a new mail for an observer (ADR 0031)", () => {
+  it("gives the granted fields once, as an owner's offer has them", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey, rawSha256, receivedAt } = await mail();
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "copied" });
+    expect(observer.requests).toHaveLength(1);
+    const [request] = observer.requests;
+    expect(body(request!)).toEqual({
+      schemaVersion: 1,
+      kind: "owner",
+      operationId: await routingOperationId(rawKey, "observer:synthetic-observer"),
+      source: {
+        eventId: await dispatchDigest(JSON.stringify(["fumi-event-v1", rawKey])),
+        rawSha256,
+        receivedAt,
+      },
+      pluginId: "synthetic-observer",
+      manifestVersion: "1.0.0",
+      manifestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      input: {
+        from: "no-reply@example.com",
+        subject: "Synthetic Notice",
+        text: TEXT,
+        envelope: { from: "bounce@example.com", to: "me@example.net", receivedAt },
+        authenticatedDomain: "example.com",
+      },
+    });
+    expect(await dispatchDigest(canonicalOfferJson(body(request!)))).toBe(request!.requestSha256);
+    expect(await copies()).toEqual([
+      expect.objectContaining({
+        state: "handled",
+        failure_code: null,
+        attempts: 1,
+        payload_json: null,
+      }),
+    ]);
+    // Neither the step again nor a scheduled pass gives it twice.
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "copied" });
+    clock += 4 * HOUR;
+    expect(await repairMailObservers(env, run)).toEqual({
+      status: "complete",
+      expired: 0,
+      retried: 0,
+      copied: 0,
+    });
+    expect(observer.requests).toHaveLength(1);
+    expect(observer.receipt).not.toHaveBeenCalled();
+  });
+
+  it.each(["handled", "not_applicable", "rejected", "retryable_error", "lost"] as const)(
+    "decides nothing about the mail when the observer answers %s",
+    async (answer) => {
+      await adopt([OBSERVER]);
+      const { rawKey } = await mail();
+      const observer = plugin(answer);
+      const run = runtime({ [OBSERVER.pluginId]: observer });
+      const tables = ["routing_dispatch_jobs", "routing_dispatch_outbox", "mail_states"];
+      await dispatchRoutingSource(env, rawKey, run);
+      // Routing never asks an observer.
+      expect(observer.requests).toHaveLength(0);
+      const before = await Promise.all(tables.map(all));
+      expect(before[0]).toEqual([
+        expect.objectContaining({ raw_key: rawKey, outcome: "leave", state: "ignored" }),
+      ]);
+      expect(before[1]).toEqual([]);
+      await copyToObservers(env, rawKey, run);
+      expect(observer.requests).toHaveLength(1);
+      // The copy given up on, too.
+      clock += 25 * HOUR;
+      await repairMailObservers(env, run);
+      expect(await Promise.all(tables.map(all))).toEqual(before);
+    },
+  );
+
+  it("routes the mail while an observer has not answered, and tries it again", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    const observer = plugin("silent");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    const copying = copyToObservers(env, rawKey, run);
+    await vi.waitFor(() => expect(observer.requests).toHaveLength(1));
+    await dispatchRoutingSource(env, rawKey, run);
+    expect(await all("routing_dispatch_jobs")).toEqual([
+      expect.objectContaining({ raw_key: rawKey, outcome: "leave" }),
+    ]);
+    expect(await copies()).toEqual([expect.objectContaining({ failure_code: null })]);
+    // The adapter's own limit of five seconds ends the wait.
+    expect(await copying).toEqual({ status: "copied" });
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "pending", failure_code: "outcome_uncertain" }),
+    ]);
+  }, 15_000);
+
+  it("is given once by two Workers at the same moment", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    const observer = plugin("retryable_error");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    await Promise.all([copyToObservers(env, rawKey, run), copyToObservers(env, rawKey, run)]);
+    expect(observer.requests).toHaveLength(1);
+    clock += MINUTE;
+    await Promise.all([repairMailObservers(env, run), repairMailObservers(env, run)]);
+    expect(observer.requests).toHaveLength(2);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ attempts: 2, next_attempt_at: clock + 5 * MINUTE }),
+    ]);
+  });
+
+  it.each(["not_applicable", "rejected"] as const)(
+    "does not send again after %s",
+    async (answer) => {
+      await adopt([OBSERVER]);
+      const { rawKey } = await mail();
+      const observer = plugin(answer);
+      const run = runtime({ [OBSERVER.pluginId]: observer });
+      await copyToObservers(env, rawKey, run);
+      clock += 4 * HOUR;
+      await repairMailObservers(env, run);
+      expect(observer.requests).toHaveLength(1);
+      expect(await copies()).toEqual([
+        expect.objectContaining({ state: answer, attempts: 1, payload_json: null }),
+      ]);
+    },
+  );
+
+  it.each([
+    ["retryable_error", "retryable_error"],
+    ["lost", "outcome_uncertain"],
+    ["unreadable", "outcome_uncertain"],
+  ] as const)("sends the same body again after %s until it is answered", async (answer, code) => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    const observer = plugin(answer);
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    await copyToObservers(env, rawKey, run);
+    for (const [index, delay] of [...MAIL_OBSERVERS.retryDelaysMs, 3 * HOUR].entries()) {
+      // oxlint-disable-next-line no-await-in-loop -- Tries run in order.
+      expect(await copies()).toEqual([
+        expect.objectContaining({
+          state: "pending",
+          failure_code: code,
+          attempts: index + 1,
+          next_attempt_at: clock + delay,
+        }),
+      ]);
+      clock += delay - 1;
+      // oxlint-disable-next-line no-await-in-loop
+      expect((await repairMailObservers(env, run)).retried).toBe(0);
+      clock += 1;
+      // oxlint-disable-next-line no-await-in-loop
+      expect((await repairMailObservers(env, run)).retried).toBe(1);
+    }
+    observer.answer = "handled";
+    clock += 3 * HOUR;
+    await repairMailObservers(env, run);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "handled", failure_code: null, payload_json: null }),
+    ]);
+    expect(observer.requests).toHaveLength(8);
+    // The operation ID and the body with its hash never change, so a receiver that saved
+    // the first try can answer the next from what it saved.
+    for (const request of observer.requests) {
+      expect(body(request)).toEqual(body(observer.requests[0]!));
+      expect(request.requestSha256).toBe(observer.requests[0]!.requestSha256);
+    }
+    expect(observer.receipt).not.toHaveBeenCalled();
+  });
+
+  it("gives a copy up a day after it was made and drops its text", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    const observer = plugin("lost");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    await copyToObservers(env, rawKey, run);
+    clock += MAIL_OBSERVERS.keepMs;
+    expect(await repairMailObservers(env, run)).toMatchObject({ expired: 1, retried: 0 });
+    expect(observer.requests).toHaveLength(1);
+    expect(await copies()).toEqual([
+      expect.objectContaining({
+        state: "dead",
+        failure_code: "retry_expired",
+        payload_json: null,
+      }),
+    ]);
+  });
+
+  it("keeps the copy while the plugin has no binding, and sends it once there is one", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    expect(await copyToObservers(env, rawKey, runtime({}))).toEqual({ status: "copied" });
+    expect(await copies()).toEqual([expect.objectContaining({ state: "pending", attempts: 0 })]);
+    const observer = plugin();
+    await repairMailObservers(env, runtime({ [OBSERVER.pluginId]: observer }));
+    expect(observer.requests).toHaveLength(1);
+  });
+
+  it("retries one observer's copies while another has no binding", async () => {
+    const second = { ...OBSERVER, pluginId: "synthetic-second" };
+    await adopt([OBSERVER, second]);
+    const observer = plugin("lost");
+    const run = runtime({ [second.pluginId]: observer });
+    for (let index = 0; index < MAIL_OBSERVERS.batch; index++)
+      // oxlint-disable-next-line no-await-in-loop -- Each mail on its own.
+      await copyToObservers(env, (await mail()).rawKey, run);
+    expect(observer.requests).toHaveLength(MAIL_OBSERVERS.batch);
+    clock += MINUTE;
+    observer.answer = "handled";
+    expect(await repairMailObservers(env, run)).toMatchObject({ retried: MAIL_OBSERVERS.batch });
+  });
+
+  it("makes a copy that never left again from the manifest that is pinned now", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    await copyToObservers(env, rawKey, runtime({}));
+    await adopt([{ ...OBSERVER, offerInputFields: ["subject"] }], 2);
+    const observer = plugin();
+    expect(
+      await repairMailObservers(env, runtime({ [OBSERVER.pluginId]: observer })),
+    ).toMatchObject({ copied: 1 });
+    expect(observer.requests[0]!.input).toEqual({ subject: "Synthetic Notice" });
+  });
+
+  it("gives each observer its own copy, whatever another answers", async () => {
+    const second = { ...OBSERVER, pluginId: "synthetic-second", offerInputFields: ["subject"] };
+    await adopt([OBSERVER, second]);
+    const { rawKey } = await mail();
+    const services = { [OBSERVER.pluginId]: plugin("lost"), [second.pluginId]: plugin() };
+    await copyToObservers(env, rawKey, runtime(services));
+    expect((await copies()).map((copy) => copy.state)).toEqual(["pending", "handled"]);
+    expect(services[second.pluginId]!.requests[0]!.input).toEqual({ subject: "Synthetic Notice" });
+  });
+});
+
+describe("what an observer is not given", () => {
+  it("skips mail that does not match, past mail, imported mail and SMS", async () => {
+    await adopt([OBSERVER]);
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    const [sms] = await insertSms(env.MAIL_CATALOG, [
+      { at: new Date(clock).toISOString(), body: "Synthetic Notice" },
+    ]);
+    const mails = [
+      await mail({ subject: "Synthetic other" }),
+      await mail({ historical: true }),
+      // Before the observer was adopted.
+      await mail({ receivedAt: clock - 2 * HOUR }),
+    ];
+    for (const { rawKey } of [...mails, sms!])
+      // oxlint-disable-next-line no-await-in-loop -- Each source on its own.
+      expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "none" });
+    expect(await repairMailObservers(env, run)).toMatchObject({ status: "complete", copied: 0 });
+    const late = await mail();
+    clock += MAIL_OBSERVERS.keepMs;
+    expect(await copyToObservers(env, late.rawKey, run)).toEqual({ status: "none" });
+    expect(observer.requests).toHaveLength(0);
+    expect(await copies()).toEqual([]);
+  });
+
+  it("counts mail as past when it came while the observer was turned off", async () => {
+    await adopt([OBSERVER], 1);
+    await adopt([{ ...OBSERVER, enabled: false }], 2);
+    await adopt([OBSERVER], 3);
+    // The rule sets of one test share a moment: put them an hour apart.
+    await env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET created_at=?-(3-id)*?")
+      .bind(clock, HOUR)
+      .run();
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    const off = await mail({ receivedAt: clock - HOUR / 2 });
+    expect(await copyToObservers(env, off.rawKey, run)).toEqual({ status: "none" });
+    const { rawKey } = await mail();
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "copied" });
+  });
+
+  it.each([
+    ["handled", "owner_handled", 0],
+    ["ready", "owner_pending", 0],
+    ["revoked", "owner_pending", 0],
+    ["sending", "owner_pending", 0],
+    ["uncertain", "owner_pending", 0],
+    ["retry", "owner_pending", 0],
+    ["not_applicable", "copied", 1],
+    ["rejected", "copied", 1],
+    ["dead", "copied", 1],
+  ])("with the exclusive owner's lane %s: %s", async (state, status, given) => {
+    await adopt([OWNER, OBSERVER]);
+    const { rawKey } = await mail();
+    await insertOutcome(env.MAIL_CATALOG, rawKey, {
+      state: "waiting",
+      owner: { id: OWNER.pluginId, state },
+    });
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status });
+    expect(observer.requests).toHaveLength(given);
+  });
+
+  it("gives a mail that routing decided without an owner that is no longer asked", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    await insertOutcome(env.MAIL_CATALOG, rawKey, {
+      state: "complete",
+      outcome: "leave",
+      owner: { id: OWNER.pluginId, state: "revoked" },
+    });
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "copied" });
+    expect(observer.requests).toHaveLength(1);
+  });
+
+  it.each([
+    ["never sent", false],
+    ["sent once", true],
+  ])("ends a copy that was %s when an exclusive owner handles the mail", async (_, sent) => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    const observer = plugin("retryable_error");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    await copyToObservers(env, rawKey, sent ? run : runtime({}));
+    // While the owner may be taking it, too.
+    await insertOutcome(env.MAIL_CATALOG, rawKey, {
+      state: "waiting",
+      owner: { id: OWNER.pluginId, state: "sending" },
+    });
+    clock += HOUR;
+    expect(await repairMailObservers(env, run)).toMatchObject({ retried: 0 });
+    await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_outbox SET state='handled'");
+    clock += HOUR;
+    expect(await repairMailObservers(env, run)).toMatchObject({ retried: 0, copied: 0 });
+    expect(observer.requests).toHaveLength(sent ? 1 : 0);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "dead", failure_code: "owner_handled", payload_json: null }),
+    ]);
+  });
+
+  it("never gives a mail whose owner's answer was lost for good", async () => {
+    await adopt([OWNER, OBSERVER]);
+    const { rawKey } = await mail();
+    await insertOutcome(env.MAIL_CATALOG, rawKey, {
+      state: "complete",
+      outcome: "notify",
+      owner: { id: OWNER.pluginId, state: "uncertain" },
+    });
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "owner_pending" });
+    await env.MAIL_CATALOG.exec(
+      "UPDATE routing_dispatch_outbox SET failure_code='reconciliation_exhausted'",
+    );
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "owner_handled" });
+    expect(observer.requests).toHaveLength(0);
+  });
+
+  it("counts mail as past when the plugin was an exclusive owner then", async () => {
+    await adopt([{ ...OBSERVER, mode: "exclusive" }], 1);
+    await adopt([OBSERVER], 2);
+    await env.MAIL_CATALOG.prepare("UPDATE routing_rule_sets SET created_at=?-(2-id)*?")
+      .bind(clock, HOUR)
+      .run();
+    const { rawKey } = await mail({ receivedAt: clock - HOUR / 2 });
+    const run = runtime({ [OBSERVER.pluginId]: plugin() });
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "none" });
+  });
+
+  it("waits for an exclusive owner that was not asked yet, and gives the mail it declines", async () => {
+    await adopt([OWNER, OBSERVER]);
+    const { rawKey } = await mail();
+    const services = {
+      [OWNER.pluginId]: plugin("not_applicable"),
+      [OBSERVER.pluginId]: plugin(),
+    };
+    const run = runtime(services);
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "owner_pending" });
+    await dispatchRoutingSource(env, rawKey, run);
+    expect(services[OWNER.pluginId]!.requests).toHaveLength(1);
+    // The scheduled pass looks at once rather than after an hour.
+    expect(await repairMailObservers(env, run)).toMatchObject({ copied: 1 });
+    expect(services[OBSERVER.pluginId]!.requests).toHaveLength(1);
+  });
+
+  it("never gives the mail an exclusive owner handled", async () => {
+    await adopt([OWNER, OBSERVER]);
+    const { rawKey } = await mail();
+    const services = { [OWNER.pluginId]: plugin("handled"), [OBSERVER.pluginId]: plugin() };
+    const run = runtime(services);
+    await dispatchRoutingSource(env, rawKey, run);
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "owner_handled" });
+    await repairMailObservers(env, run);
+    expect(services[OBSERVER.pluginId]!.requests).toHaveLength(0);
+  });
+
+  it("ends the copy of a mail whose text it cannot be given, without a notification", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail({ text: "a".repeat(17 * 1024) });
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    expect(await copyToObservers(env, rawKey, run)).toEqual({ status: "copied" });
+    expect(observer.requests).toHaveLength(0);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "dead", failure_code: "input_unavailable" }),
+    ]);
+    expect(await all("routing_dispatch_outbox")).toEqual([]);
+  });
+
+  it("says that the sender is not authenticated only when it read so", async () => {
+    await adopt([OBSERVER]);
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    const forged = await mail({ dmarc: "dmarc=fail" });
+    await copyToObservers(env, forged.rawKey, run);
+    expect(observer.requests[0]!.input).toMatchObject({ authenticatedDomain: null });
+    // An original that cannot be read now is read again later.
+    const unread = await mail({ withoutOriginal: true });
+    await expect(copyToObservers(env, unread.rawKey, run)).rejects.toThrow();
+    expect(await repairMailObservers(env, run)).toMatchObject({ copied: 0 });
+    expect(observer.requests).toHaveLength(1);
+    await unread.putOriginal();
+    expect(await repairMailObservers(env, run)).toMatchObject({ copied: 1 });
+    expect(observer.requests[1]!.input).toMatchObject({ authenticatedDomain: "example.com" });
+  });
+});
+
+describe("turning an observer off", () => {
+  it("sends nothing while dispatch is paused, then what it held", async () => {
+    await adopt([OBSERVER]);
+    const observer = plugin("retryable_error");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    const first = await mail();
+    await copyToObservers(env, first.rawKey, run);
+    await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_control SET paused=1");
+    const second = await mail();
+    expect(await copyToObservers(env, second.rawKey, run)).toEqual({ status: "inactive" });
+    clock += HOUR;
+    observer.answer = "handled";
+    expect(await repairMailObservers(env, run)).toMatchObject({ retried: 0, copied: 0 });
+    expect(observer.requests).toHaveLength(1);
+    await env.MAIL_CATALOG.exec("UPDATE routing_dispatch_control SET paused=0");
+    expect(await repairMailObservers(env, run)).toMatchObject({ retried: 1, copied: 1 });
+    expect((await copies()).map((copy) => copy.state)).toEqual(["handled", "handled"]);
+  });
+
+  it("sends nothing from a rule set that is no longer the newest", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    const observer = plugin();
+    await adopt([OBSERVER], 2, false);
+    expect(await copyToObservers(env, rawKey, runtime({ [OBSERVER.pluginId]: observer }))).toEqual({
+      status: "inactive",
+    });
+    expect(observer.requests).toHaveLength(0);
+  });
+
+  it.each([
+    ["disabled", [{ ...OBSERVER, enabled: false }]],
+    ["removed", []],
+  ])("ends the pending copies of an observer that is %s", async (_, plugins) => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    const observer = plugin("lost");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    await copyToObservers(env, rawKey, run);
+    await adopt(plugins, 2);
+    clock += HOUR;
+    expect(await repairMailObservers(env, run)).toMatchObject({ status: "no_observer" });
+    expect(observer.requests).toHaveLength(1);
+    expect(await copies()).toEqual([
+      expect.objectContaining({
+        state: "dead",
+        failure_code: "observer_removed",
+        payload_json: null,
+      }),
+    ]);
+  });
+
+  it("does not send again a body with a field the plugin no longer asks for", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    const observer = plugin("lost");
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    await copyToObservers(env, rawKey, run);
+    await adopt([{ ...OBSERVER, offerInputFields: ["subject"] }], 2);
+    clock += HOUR;
+    await repairMailObservers(env, run);
+    expect(observer.requests).toHaveLength(1);
+    expect(await copies()).toEqual([
+      expect.objectContaining({ state: "dead", failure_code: "grant_changed", payload_json: null }),
+    ]);
+  });
+
+  it("drops text that is too old even while the configuration cannot be read", async () => {
+    await adopt([OBSERVER]);
+    const { rawKey } = await mail();
+    await copyToObservers(env, rawKey, runtime({ [OBSERVER.pluginId]: plugin("lost") }));
+    await env.MAIL_CATALOG.exec("UPDATE routing_owners SET manifest_json='{}'");
+    clock += MAIL_OBSERVERS.keepMs;
+    expect(await repairMailObservers(env, runtime({}))).toEqual({
+      status: "invalid_config",
+      expired: 1,
+      retried: 0,
+      copied: 0,
+    });
+  });
+});
+
+describe("the scheduled look for mail without a copy", () => {
+  it("gives a few mails each pass, the newest first, until none is left", async () => {
+    await adopt([OBSERVER]);
+    const made = [];
+    for (let index = 0; index < MAIL_OBSERVERS.batch + 2; index++)
+      // oxlint-disable-next-line no-await-in-loop -- Each mail on its own.
+      made.push(await mail());
+    const observer = plugin();
+    const run = runtime({ [OBSERVER.pluginId]: observer });
+    expect(await repairMailObservers(env, run)).toMatchObject({ copied: MAIL_OBSERVERS.batch });
+    expect(await repairMailObservers(env, run)).toMatchObject({ copied: 2 });
+    expect(new Set(observer.requests.map((request) => request.source.rawSha256)).size).toBe(1);
+    expect(new Set(observer.requests.map((request) => request.operationId)).size).toBe(made.length);
+    // Then only once an hour.
+    await mail();
+    expect(await repairMailObservers(env, run)).toMatchObject({ copied: 0 });
+    await due();
+    expect(await repairMailObservers(env, run)).toMatchObject({ copied: 1 });
+  });
+
+  it("does nothing without an adopted observer", async () => {
+    expect(await repairMailObservers(env, runtime({}))).toMatchObject({ status: "disabled" });
+    await adopt([OWNER]);
+    const { rawKey } = await mail();
+    expect(await copyToObservers(env, rawKey, runtime({}))).toEqual({ status: "none" });
+    expect(await repairMailObservers(env, runtime({}))).toMatchObject({ status: "no_observer" });
+  });
+});

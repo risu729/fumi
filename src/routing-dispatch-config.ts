@@ -15,7 +15,8 @@ export const offerFieldSchema = v.picklist([
   "authenticatedDomain",
 ]);
 export type OfferField = v.InferOutput<typeof offerFieldSchema>;
-/** Offer fields that only an exclusive owner may be granted (ADR 0014). */
+/** Offer fields a notification destination is never granted (ADR 0014). An observer may be
+ * granted `authenticatedDomain` only (ADR 0031). */
 export const OWNER_ONLY_FIELDS = ["signIn", "authenticatedDomain"] as const;
 const id = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/));
 const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
@@ -133,22 +134,23 @@ export async function parseDispatchArtifact(json: string) {
   const router = await compileShadowRouter(artifact.routing.configJson, artifact.routing.manifests);
   const adoptions = router.adoptions;
   // An enabled owner is offered what its pinned manifest asks for, through the binding
-  // its `ref` names (ADR 0015).
-  const owners: DispatchOwner[] = adoptions.flatMap((adoption) =>
-    adoption.enabled
-      ? [
-          {
-            pluginId: adoption.pluginId,
-            adapter: {
-              kind: "rpc" as const,
-              serviceRef: adoption.ref,
-              timeoutMs: OWNER_TIMEOUT_MS,
+  // its `ref` names (ADR 0015). An observer is given its copies the same way (ADR 0031).
+  const adopted = (mode: "exclusive" | "observer"): DispatchOwner[] =>
+    adoptions.flatMap((adoption) =>
+      adoption.enabled && adoption.mode === mode
+        ? [
+            {
+              pluginId: adoption.pluginId,
+              adapter: {
+                kind: "rpc" as const,
+                serviceRef: adoption.ref,
+                timeoutMs: OWNER_TIMEOUT_MS,
+              },
+              offerFields: [...adoption.offerInputFields],
             },
-            offerFields: [...adoption.offerInputFields],
-          },
-        ]
-      : [],
-  );
+          ]
+        : [],
+    );
   // Without a cutoff, configuring a destination would notify every held backlog source.
   if (artifact.destination && artifact.notifyReceivedAfter === undefined)
     throw new Error("Invalid dispatch configuration");
@@ -173,7 +175,10 @@ export async function parseDispatchArtifact(json: string) {
     artifact,
     router,
     adoptions,
-    owners,
+    /** The enabled exclusive owners. */
+    owners: adopted("exclusive"),
+    /** The enabled observers, which routing never consults (src/mail-observers.ts). */
+    observers: adopted("observer"),
     configurationSha256,
     destinationSha256,
     /** The bytes as stored, so a writer can change one field and keep the rest. */

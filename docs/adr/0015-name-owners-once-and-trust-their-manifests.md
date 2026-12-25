@@ -17,6 +17,9 @@ Replaces the adoption record of
 and owner entry grant them"). Amended 2026-12-12: a new revision no longer
 routes decided mail again (see
 [Amendment 2026-12-12](#amendment-2026-12-12-past-mail-is-not-routed-again)).
+Since [ADR 0031](0031-give-observers-a-copy-of-mail.md) (2026-12-25) a plugin
+with `mode: "observer"` can be adopted in the same shape; decision 3 now refuses
+a manifest whose mode differs from the pinned one.
 
 Date: 2026-12-11
 

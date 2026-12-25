@@ -233,7 +233,7 @@ describe("archive and forward ingress in workerd", () => {
     await expect(worker.scheduled(createScheduledController(), env)).rejects.toThrow(
       "Archive reconciliation did not complete",
     );
-    expect(error).toHaveBeenCalledTimes(19);
+    expect(error).toHaveBeenCalledTimes(20);
     expect(error).toHaveBeenNthCalledWith(
       1,
       JSON.stringify({ event: "archive_reconcile", status: "failed" }),
@@ -306,10 +306,14 @@ describe("archive and forward ingress in workerd", () => {
     );
     expect(error).toHaveBeenNthCalledWith(
       18,
-      JSON.stringify({ event: "mail_bimi", status: "deferred" }),
+      JSON.stringify({ event: "mail_observers", status: "deferred" }),
     );
     expect(error).toHaveBeenNthCalledWith(
       19,
+      JSON.stringify({ event: "mail_bimi", status: "deferred" }),
+    );
+    expect(error).toHaveBeenNthCalledWith(
+      20,
       JSON.stringify({ event: "mail_smime", status: "deferred" }),
     );
   });

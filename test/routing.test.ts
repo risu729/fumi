@@ -588,9 +588,24 @@ describe("bounded shadow CEL routing in workerd", () => {
     ).toEqual({ state: "awaiting_claim", pluginId: "second-owner" });
   });
 
-  it("adopts only an exclusive owner (ADR 0015)", async () => {
-    await expect((await adopted({}, { mode: "observer" })).router()).rejects.toThrow(
-      RoutingConfigError,
+  it("adopts an observer of mail, without codes or sign-in links (ADR 0031)", async () => {
+    const router = await (await adopted({}, { mode: "observer" })).router();
+    expect(router.adoptions[0]?.mode).toBe("observer");
+    const decision = router.evaluate(mail, "live", null);
+    expect(decision.candidates).toEqual([
+      expect.objectContaining({ pluginId: manifest.pluginId, mode: "observer" }),
+    ]);
+    // It has no claim on the mail: the rules decide.
+    expect(shadowClaimState(decision, []).state).not.toBe("awaiting_claim");
+    const refused = [
+      { inputFields: ["subject", "channel"], offerInputFields: ["subject", "channel"] },
+      { offerInputFields: ["subject", "signIn"] },
+    ];
+    await Promise.all(
+      refused.map(async (fields) => {
+        const setup = await adopted({}, { mode: "observer", ...fields });
+        await expect(setup.router()).rejects.toThrow(RoutingConfigError);
+      }),
     );
   });
 
@@ -665,6 +680,7 @@ describe("bounded shadow CEL routing in workerd", () => {
         enabled: true,
         priority: 1,
         ref: "default",
+        mode: "exclusive",
         version: "1.0.0",
         manifestSha256: await hash(json),
         inputFields: ["subject", "channel"],
@@ -710,12 +726,6 @@ describe("bounded shadow CEL routing in workerd", () => {
       await expect(
         compileShadowRouter(JSON.stringify(config), [{ json: JSON.stringify(owner) }]),
       ).rejects.toThrow(RoutingConfigError);
-    // An owner named once is exclusive: an observer manifest is refused.
-    await expect(
-      compileShadowRouter(JSON.stringify(config), [
-        { json: JSON.stringify({ ...JSON.parse(json), mode: "observer" }) },
-      ]),
-    ).rejects.toThrow(RoutingConfigError);
     // A reference names a binding: no other spelling, and no extra adoption keys.
     for (const adoption of [
       { ...named, ref: "Default" },

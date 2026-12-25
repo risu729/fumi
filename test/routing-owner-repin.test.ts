@@ -350,6 +350,23 @@ describe("owner manifest re-pin", () => {
     expect(await sightings()).toEqual([]);
   });
 
+  it("pins an observer's update, and never makes an owner of it (ADR 0031)", async () => {
+    const config = artifact();
+    config.routing.manifests = [{ json: manifest({ mode: "observer" }) }];
+    await configure(config);
+    const owning = environment(owner(NEXT));
+    for (let pass = 0; pass < 2; pass++)
+      // oxlint-disable-next-line no-await-in-loop -- Passes run in order.
+      expect((await repinOwnerManifests(owning)).owners).toEqual([
+        { pluginId: PLUGIN, outcome: "refused_mode" },
+      ]);
+    const observing = environment(owner(manifest({ mode: "observer", version: "1.1.0" })));
+    await repinOwnerManifests(observing);
+    expect((await repinOwnerManifests(observing)).status).toBe("pinned");
+    expect((await stored()).observers).toHaveLength(1);
+    expect((await stored()).owners).toEqual([]);
+  });
+
   it("holds confirmed bytes while dispatch is not active on the stored revision", async () => {
     await configure(artifact(), false);
     const run = environment(owner(NEXT));

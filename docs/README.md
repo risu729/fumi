@@ -74,6 +74,7 @@ the code or evidence shows a better option.
 - [0028: Hand out attachment bytes through a single-use GET target](adr/0028-attachment-download-target.md)
 - [0029: Start live mail near the catalog, before its Workflow](adr/0029-start-live-mail-near-the-catalog.md)
 - [0030: Redesign the web client around what is still to do](adr/0030-redesign-the-web-client.md)
+- [0031: Give observers a copy of new mail](adr/0031-give-observers-a-copy-of-mail.md)
 
 Decisions made before ADRs were introduced stay in their owning pages, for
 example the library selections in [libraries](libraries.md). They move to an ADR

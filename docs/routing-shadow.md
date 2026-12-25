@@ -33,8 +33,10 @@ owner, see
 [routing dispatch](routing-dispatch.md#private-administrator-artifact)); a
 manifest or a message never selects it, and no two adoptions share one. The
 manifest is the only grant: the version, SHA-256, `inputFields` and offer fields
-come from the pinned snapshot, and no second list repeats them. An adopted
-manifest must have `mode: "exclusive"`. Every adoption needs its manifest, even
+come from the pinned snapshot, and no second list repeats them. The
+manifest's `mode` is `exclusive`, or `observer` for a plugin that is given
+[copies](routing-dispatch.md#observers); an observer may not read `channel` or
+request `signIn`. Every adoption needs its manifest, even
 while disabled. The configuration fingerprint covers
 `[pluginId, manifestSha256]` of each adopted owner, so new manifest bytes are a
 new configuration. Duplicate plugin IDs, references, rule IDs and field lists
@@ -51,8 +53,9 @@ Symbolic outcomes are `notify`, `leave`, `ignore`, and `unresolved`
 the name before ADR 0017, is read as `notify` and evaluates as `notify`. None
 names an external account or destination. Lower numeric priority wins; equal
 priorities use binary ID order. Specialist candidates are ordered independently
-before ordinary fallback. The router still labels an observer candidate, which
-never consumes the exclusive lane, but no observer manifest can be adopted.
+before ordinary fallback. An observer candidate never consumes the exclusive
+lane, and one whose expression fails to evaluate is no match, where an exclusive
+owner's holds the decision.
 
 ## CEL implementation and bounds
 
