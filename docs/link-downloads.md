@@ -268,10 +268,10 @@ The model is the code constant `LINK_SELECTION_MODEL`, Haiku
 [comparison](#result-2026-12-18)
 ([ADR 0023](adr/0023-download-linked-files-at-receipt.md) decision 2). The
 [credential](anthropic-federation.md#configuration) is the one the routing
-classifier also uses, now the optional `ROUTING_ANTHROPIC_API_KEY` secret. Calls
-are not counted in routing's `routing_model_budget` and have no cap; part C
-records each answered call. Selection has its own opt-in in the routing policy
-(D1 `routing_policies`), independent of routing's `enabled`:
+classifier also uses. Calls are not counted in routing's `routing_model_budget`
+and have no cap; part C records each answered call. Selection has its own opt-in
+in the routing policy (D1 `routing_policies`), independent of routing's
+`enabled`:
 
 ```json
 { "linkSelection": { "enabled": true } }
@@ -315,9 +315,10 @@ untrusted data:
   most 128 reads per mail, and an HTML part over 512 Ki UTF-16 code units gives
   no labels, as for sign-in links, because each read tokenizes up to 4,096
   characters again.
-- The API key is sent only in the `x-api-key` header. Candidate URLs have no
-  userinfo. The body and URLs do go to the provider, as the body does for
-  routing classification; a URL can carry a token.
+- With the binding, Fumi sends no credential itself; an API key is sent only in
+  the `x-api-key` header. Candidate URLs have no userinfo. The body and URLs do
+  go to the provider, as the body does for routing classification; a URL can
+  carry a token.
 
 ```json
 {

@@ -20,6 +20,10 @@ export default defineConfig({
           TAYORI: async () => new Response(null, { status: 503 }),
         },
         bindings: {
+          // Production uses the binding, which has no local signer. Most tests answer for
+          // Claude in place of the global fetch, which the key uses. The binding's own tests
+          // (test/anthropic-federation.test.ts) name it.
+          CLAUDE_CREDENTIAL: "key",
           FORWARD_TO: "synthetic-forward@gmail.com",
           ACCESS_ISSUER: "https://synthetic.cloudflareaccess.com",
           ACCESS_AUDIENCE: "synthetic-app",

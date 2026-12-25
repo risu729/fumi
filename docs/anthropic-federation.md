@@ -12,15 +12,16 @@ authenticate in two ways:
 The owner decided on 2026-12-23 at 19:22 UTC to complete the move to the binding
 ([ADR 0027](adr/0027-call-claude-without-a-stored-key.md),
 [issue 520](https://github.com/risu729/fumi/issues/520)). **Production uses the
-key until the steps under [Moving production](#moving-production) are done.**
+binding. The key is still there for a rollback until the last step under
+[Moving production](#moving-production).**
 
 ## Configuration
 
 - **`FUMI_ANTHROPIC_FEDERATION`**, a variable of the GitHub `production`
   environment, adds the binding to the build
   (`anthropic-federation-options.ts`). Its identifiers are not secrets, and the
-  public deployment logs show them. Without it there is no binding, and a
-  malformed value fails the build:
+  public deployment logs show them. Without it a build has no binding and the
+  deployment stops; a malformed value fails every build:
 
   ```json
   {
@@ -78,7 +79,7 @@ stores nothing. Claude bills the second, and perhaps the third:
 
 ```json
 {
-  "credential": "key",
+  "credential": "binding",
   "models": { "status": 200, "ms": 640 },
   "selection": { "selected": 1, "ms": 1450 },
   "deadline": { "code": "timeout", "ms": 2 }
@@ -92,12 +93,13 @@ shows as `code`.
 
 ## Moving production
 
-1. Create the rule and the service account at Anthropic, and set
-   `FUMI_ANTHROPIC_FEDERATION`. The service account must be a member of the
-   workspace, unless that is the default one; otherwise the exchange is denied.
-2. Deploy. Mail still uses the key. This is the first deployment with such a
-   binding, and only a build and a dry run have shown that the deployment tool
-   accepts it. Run the check above.
+1. Done on 2026-12-25: create the rule and the service account at Anthropic, and
+   set `FUMI_ANTHROPIC_FEDERATION`. Both are in risu729/infra's OpenTofu. The
+   service account must be a member of the workspace, unless that is the default
+   one; otherwise the exchange is denied.
+2. Done on 2026-12-25: deploy while mail still uses the key (19:06 UTC), and run
+   the check above (19:09 UTC). It answered `models` with 200 in 489 ms,
+   `selection` with one link in 618 ms, and `deadline` with `timeout`.
 3. Set `CLAUDE_CREDENTIAL` to `binding`, deploy, and check the classification of
    mail that arrives afterwards.
 4. Delete `ROUTING_ANTHROPIC_API_KEY` from the GitHub `production` environment,
