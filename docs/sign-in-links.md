@@ -353,5 +353,6 @@ link, a Stytch `magic_links/redirect`, three Firebase email-link sign-ins) and
 no other link. Every genuine link found by any version is labelled with a
 sign-in phrase; none needed a neutral label. One more genuine link (a
 `/signin/otp?token=` link) is refused by its surrounding text, and one sender's
-links (3 mails) labelled "Confirm Login" are refused by design (see the ADR
-amendment). The evidence and the script stay private.
+links (3 mails) labelled "Confirm Login" are refused by design (see the ADR's
+first and last amendments: Beem's confirms a login for the page that asked for
+it). The evidence and the script stay private.
