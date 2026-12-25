@@ -100,7 +100,8 @@ shows as `code`.
    accepts it. Run the check above.
 3. Set `CLAUDE_CREDENTIAL` to `binding`, deploy, and check the classification of
    mail that arrives afterwards.
-4. Delete `ROUTING_ANTHROPIC_API_KEY` from the Worker and the key at Anthropic.
+4. Delete `ROUTING_ANTHROPIC_API_KEY` from the GitHub `production` environment,
+   if it is there, then from the Worker, and the key at Anthropic.
 
 Until step 4, setting `CLAUDE_CREDENTIAL` back to `key` is the rollback. After
 it, a new key is.

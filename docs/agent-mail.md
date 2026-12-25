@@ -51,7 +51,7 @@ tab on 2026-12-24, 20 with 2025-06-18 and 54 with no version. No client
 connected directly. A client that later connects directly, such as ChatGPT for
 MCP Events, must use 2026-07-28.
 
-Server secrets:
+Server secrets ([how to set one](repository-conventions.md#worker-secrets)):
 
 | Name | Value |
 | --- | --- |

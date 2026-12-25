@@ -1935,8 +1935,10 @@ and sign-in links ([verification codes: push](verification-codes.md#push), ADR
   or with one that is not such a pair, the page says "Notifications are not set
   up on the server." and reads no table. To make a pair, generate an ECDSA P-256
   key with Web Crypto, export the public key as `raw` and take `d` from the
-  private key's JWK, both base64url without padding; set the JSON as a Worker
-  secret and keep the private key nowhere else. A browser's subscription is
+  private key's JWK, both base64url without padding; set the JSON as the secret
+  in the GitHub `production` environment
+  ([Worker secrets](repository-conventions.md#worker-secrets)) and keep the
+  private key nowhere else. A browser's subscription is
   bound to the public key it was made with, so replacing the pair invalidates
   every stored subscription: the push service refuses them (403 by RFC 8292,
   which keeps the row), and each browser has to allow notifications again (the
