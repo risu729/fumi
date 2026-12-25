@@ -44,7 +44,8 @@ Recorded 2026-12-20 at 17:36 UTC. Apply the
   never cancelled once running. The deploy job skips a commit that is no longer
   the main head, verifies the catalog database, records pending migrations and a
   Time Travel bookmark, applies them and requires none to remain. One
-  `cf deploy --no-provision` then preserves existing secrets, applies Durable
+  `cf deploy --no-provision` then sets the [Worker secrets](#worker-secrets)
+  that the `production` environment has, keeps the others, applies Durable
   Object classes and synchronizes the configured triggers (Cron, Workflows,
   queue consumer and Custom Domain), as ADR 0002 was amended on 2026-12-23, and
   the shared action verifies the version at 100 percent traffic.
@@ -60,6 +61,36 @@ Recorded 2026-12-20 at 17:36 UTC. Apply the
   checks stay in mise and hk; workflow permissions, credentials and publication
   stay in GitHub Actions. Action references use
   release tags, and `.github/workflows/actions.lock` records the commit of each.
+
+## Worker secrets
+
+The GitHub `production` environment is the source of the Worker's secrets, as in
+the
+[handbook](https://github.com/risu729/handbook/blob/main/development/worker-settings.md)
+(owner, 2026-12-25 03:16 UTC). The deploy job's `Collect the Worker secrets`
+step in [`ci.yml`](../.github/workflows/ci.yml) lists the names, and every
+deploy overwrites the Worker's values with the ones set there.
+
+A name that the environment does not have is left out, and the Worker keeps its
+value. No value was copied when this started, because Cloudflare never shows a
+stored secret again (owner, 2026-12-25 05:25 UTC). Until a value is next
+replaced, the Worker may hold its only copy.
+
+- **Set or change:**
+  `gh secret set <NAME> --repo risu729/fumi --env production`, then run the CI
+  workflow on `main`, or let the next merge deploy it.
+- **Remove:** delete it in GitHub first, then on the Worker with the Cloudflare
+  API. Leaving a name out never deletes it from the Worker.
+- **Never use the Cloudflare dashboard.** An edit there marks the Worker as
+  deployed from the dashboard, and `cf` can refuse the next deploy in CI.
+
+The step does not send these. Set them with the Cloudflare API:
+
+- `ACCESS_ISSUER`, `ACCESS_AUDIENCE`, `API_ORIGIN` and `WEBHOOK_ORIGINS` are not
+  secret. The handbook makes GitHub Actions variables their source; that move is
+  not done yet.
+- `GMAIL_IMPORT_ACCESS_TOKEN` is short-lived, so a stored copy would overwrite a
+  newer one. Set it for one import.
 
 ## Local tooling and dependencies
 

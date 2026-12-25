@@ -176,14 +176,16 @@ days needs a manual check.
 ## Configuration
 
 Three optional Worker secrets. Without `SMS_SIGNING_KEY` and `SMS_INGEST_CONFIG`
-the path answers 503 and stores nothing. Set them with the API or CLI (for
-example `cf workers secrets update`), not the dashboard: a dashboard edit marks
-the Worker as deployed from the dashboard and breaks the next CI deploy.
+the path answers 503 and stores nothing. Set them in the GitHub `production`
+environment, and the next deploy sends them
+([Worker secrets](repository-conventions.md#worker-secrets)).
 
 - `SMS_SIGNING_KEY`: the signing key text set in the app, 32 to 256 characters.
 
 - `SMS_SIGNING_KEY_PREVIOUS`: only during a rotation. Copy the current key here,
-  put the new key in `SMS_SIGNING_KEY`, change the app, then delete this secret.
+  put the new key in `SMS_SIGNING_KEY`, deploy, change the app, then delete this
+  secret in GitHub and on the Worker. GitHub never shows a stored secret, so
+  read the current key in the app or the owner's password manager.
 
 - `SMS_INGEST_CONFIG`: the phones allowed to send and the owner's number on each
   of their SIMs, for example (synthetic values):

@@ -282,6 +282,41 @@ jobs:
           "${cf[@]}" d1 migrations list "${FUMI_CATALOG_DATABASE_ID}" | jq -e \
             'length == 0' \
             > /dev/null
+      # Every deploy overwrites the Worker's secrets with those of the
+      # production environment. An unset one is left out, which keeps the
+      # Worker's value (docs/repository-conventions.md#worker-secrets).
+      - name: Collect the Worker secrets
+        id: secrets
+        if: ${{ steps.current.outputs.release == 'true' }}
+        env:
+          ATTACHMENT_CONVERSION_CONFIG: >-
+            ${{ secrets.ATTACHMENT_CONVERSION_CONFIG }}
+          ATTACHMENT_PASSWORDS: ${{ secrets.ATTACHMENT_PASSWORDS }}
+          FORWARD_TO: ${{ secrets.FORWARD_TO }}
+          GMAIL_IMPORT_CONFIG: ${{ secrets.GMAIL_IMPORT_CONFIG }}
+          GMAIL_TAKEOUT_CONFIG: ${{ secrets.GMAIL_TAKEOUT_CONFIG }}
+          MAIL_GRANTS: ${{ secrets.MAIL_GRANTS }}
+          MANAGED_MAIL_SEARCH_CONFIG: ${{ secrets.MANAGED_MAIL_SEARCH_CONFIG }}
+          PST_IMPORT_CONFIG: ${{ secrets.PST_IMPORT_CONFIG }}
+          ROUTING_ANTHROPIC_API_KEY: ${{ secrets.ROUTING_ANTHROPIC_API_KEY }}
+          ROUTING_DISPATCH_AUTH: ${{ secrets.ROUTING_DISPATCH_AUTH }}
+          SMS_INGEST_CONFIG: ${{ secrets.SMS_INGEST_CONFIG }}
+          SMS_SIGNING_KEY: ${{ secrets.SMS_SIGNING_KEY }}
+          SMS_SIGNING_KEY_PREVIOUS: ${{ secrets.SMS_SIGNING_KEY_PREVIOUS }}
+          WEB_PUSH_VAPID: ${{ secrets.WEB_PUSH_VAPID }}
+        run: |-
+          json="$(jq --null-input --compact-output '$ENV
+            | {
+                ATTACHMENT_CONVERSION_CONFIG, ATTACHMENT_PASSWORDS,
+                FORWARD_TO, GMAIL_IMPORT_CONFIG, GMAIL_TAKEOUT_CONFIG,
+                MAIL_GRANTS, MANAGED_MAIL_SEARCH_CONFIG, PST_IMPORT_CONFIG,
+                ROUTING_ANTHROPIC_API_KEY, ROUTING_DISPATCH_AUTH,
+                SMS_INGEST_CONFIG, SMS_SIGNING_KEY,
+                SMS_SIGNING_KEY_PREVIOUS, WEB_PUSH_VAPID
+              }
+            | with_entries(select(.value != ""))')"
+          if [[ "${json}" == "{}" ]]; then json=""; fi
+          echo "json=${json}" >> "${GITHUB_OUTPUT}"
       # One full deployment: the version, Durable Object classes, which a
       # version upload cannot create (ADR 0002, amended 2026-12-23), and then
       # the configured Cron, Workflows, queue consumer and Custom Domain. A
@@ -298,6 +333,7 @@ jobs:
           provision: 'false'
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          secrets-json: ${{ steps.secrets.outputs.json }}
       - name: Record the deployed commit
         if: ${{ steps.current.outputs.release == 'true' }}
         run: |-
