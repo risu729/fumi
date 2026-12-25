@@ -7,7 +7,9 @@ at the other repos"). Implemented in the PR that adds this ADR. It replaces the
 manual-dispatch rule in
 [repository conventions](../repository-conventions.md#intentional-differences).
 Date: 2026-11-17. Amended on 2026-11-23 to synchronize triggers; see
-[the amendment](#amendment-2026-11-23-trigger-synchronization).
+[the amendment](#amendment-2026-11-23-trigger-synchronization). Amended on
+2026-12-25: the hostname is
+[managed in infra](#amendment-2026-12-25-hostname-managed-in-infra).
 
 ## Context
 
@@ -202,3 +204,16 @@ class, so fumi's first one could never have been released.
 - **Rollback:** production cannot return to a version from before a change of a
   Durable Object class. Revert the commit and deploy again; removing a class
   needs a `deleted` entry in `exports`, which deletes its data.
+
+## Amendment 2026-12-25: hostname managed in infra
+
+Status: agent choice, to match the configuration in
+[risu729/infra](https://github.com/risu729/infra).
+
+- The hostname `fumi.takuk.me` is managed in infra. `cloudflare.config.ts`
+  declares no `domains`, so a deployment here neither attaches, changes nor
+  removes the hostname. The shared action then skips its Custom Domain checks,
+  so the 2026-11-23 consequence that a removed Custom Domain fails the
+  deployment does not apply.
+- `workersDev: false` is set explicitly: cf 1.4.0 turns workers.dev on for a
+  Worker that declares no hostname and leaves the setting out.

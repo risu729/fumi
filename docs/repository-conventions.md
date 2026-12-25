@@ -46,8 +46,8 @@ Recorded 2026-12-20 at 17:36 UTC. Apply the
   Time Travel bookmark, applies them and requires none to remain. One
   `cf deploy --no-provision` then sets the [Worker secrets](#worker-secrets)
   that the `production` environment has, keeps the others, applies Durable
-  Object classes and synchronizes the configured triggers (Cron, Workflows,
-  queue consumer and Custom Domain), as ADR 0002 was amended on 2026-12-23, and
+  Object classes and synchronizes the configured triggers (Cron, Workflows
+  and queue consumer), as ADR 0002 was amended on 2026-12-23, and
   the shared action verifies the version at 100 percent traffic.
   Version/deployment IDs, commit SHA and run URL appear in the job summaries.
 - [Pateat's CodeQL setup](https://github.com/risu729/pateat/blob/cf2be052bb580a65b92379f268252129bd8637c3/.github/workflows/codeql.yml)

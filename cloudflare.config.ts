@@ -2,7 +2,6 @@ import { bindings, defineConfig, exports, triggers } from "cf/config";
 import { loadEnv } from "vite";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 import { compatibilityDate } from "./worker-runtime.ts";
-import { workerDomain } from "./worker-domain.ts";
 import { routingRpcOptions, routingRpcOwners } from "./routing-rpc-options.ts";
 import { anthropicFederation } from "./anthropic-federation-options.ts";
 import { ingressMode } from "./ingress-options.ts";
@@ -29,7 +28,9 @@ export default defineConfig({
     name: "fumi",
     entrypoint,
     compatibilityDate,
-    domains: [workerDomain],
+    // The hostname fumi.takuk.me is managed in risu729/infra. cf turns workers.dev on for a
+    // Worker that declares no hostname here, unless this is false.
+    workersDev: false,
     // The web client's files (ADR 0013). The Worker runs first for every path, so a file
     // is served only after the Access JWT check in src/http.ts.
     assets: { runWorkerFirst: true },

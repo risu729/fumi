@@ -46,7 +46,8 @@ unverified. See the [ingress runbook](docs/ingress.md) for deployment,
 acceptance and recovery; a deployed Worker alone does not establish production
 delivery.
 
-The protected API hostname is `fumi.takuk.me`. Its Worker domain, Access
+The protected API hostname is `fumi.takuk.me`, managed in
+[risu729/infra](https://github.com/risu729/infra). Its Worker domain, Access
 protection and authenticated reads were verified on 2026-11-12; see the
 [activation runbook](docs/mail-activation.md).
 

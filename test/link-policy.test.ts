@@ -8,7 +8,7 @@ import {
   isBlockedIpv4,
   isBlockedIpv6,
 } from "../src/link-policy.ts";
-import { workerDomain, workerZone } from "../worker-domain.ts";
+import { workerZone } from "../worker-domain.ts";
 
 const outcome = (url: string) => {
   const result = checkLinkUrl(url);
@@ -218,8 +218,8 @@ describe("destination rule", () => {
     expect(isBlockedHostname("files.example.com")).toBe(false);
   });
 
-  it("refuses the Worker's configured domain and every name in its zone", () => {
-    expect(isBlockedHostname(workerDomain)).toBe(true);
+  it("refuses the Worker's hostname and every name in its zone", () => {
+    expect(isBlockedHostname("fumi.takuk.me")).toBe(true);
     expect(isBlockedHostname(workerZone)).toBe(true);
     expect(isBlockedHostname(`any.${workerZone}`)).toBe(true);
     expect(isBlockedHostname(`not${workerZone}`)).toBe(false);

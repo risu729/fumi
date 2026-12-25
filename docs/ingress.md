@@ -243,10 +243,11 @@ deploy action, at a tag locked in `actions.lock`, validates that exact build,
 runs `cf deploy --no-provision` with it, and verifies the active version at 100
 percent traffic. That sets the secrets GitHub holds and keeps the others
 ([Worker secrets](repository-conventions.md#worker-secrets)), creates declared
-Durable Object classes, and synchronizes the configured Cron, Workflows, queue
-consumer and `fumi.takuk.me` Custom Domain (ADR 0002, amended 2026-11-23 and
-2026-12-23). See [repository conventions](repository-conventions.md) for the
-comparison with other repositories.
+Durable Object classes, and synchronizes the configured Cron, Workflows and
+queue consumer (ADR 0002, amended 2026-11-23 and 2026-12-23). The hostname
+`fumi.takuk.me` is managed in [risu729/infra](https://github.com/risu729/infra).
+See [repository conventions](repository-conventions.md) for the comparison with
+other repositories.
 
 `mise run deploy:bootstrap` runs the same command by hand for explicit initial
 setup or maintenance, without the workflow's checks and readback. The
