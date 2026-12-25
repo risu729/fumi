@@ -92,6 +92,22 @@ The step does not send these. Set them with the Cloudflare API:
 - `GMAIL_IMPORT_ACCESS_TOKEN` is short-lived, so a stored copy would overwrite a
   newer one. Set it for one import.
 
+## GitHub Actions variables
+
+[risu729/infra](https://github.com/risu729/infra) manages this repository's
+Actions variables, both the repository's own and those of the `production`
+environment, in
+[`github/actions-variables.tf`](https://github.com/risu729/infra/blob/main/github/actions-variables.tf).
+Change a value there, not in this repository's settings: the next infra apply
+puts a value edited on GitHub back without a word here. It did so on 2026-12-25,
+when an entry added to `FUMI_ROUTING_RPC_OWNERS` at 10:54 UTC was gone by
+11:10 UTC.
+
+1. Merge the infra PR and wait for its apply.
+2. Check the value under Settings, Secrets and variables, Actions.
+3. Deploy `main` in a CI run started after that. A run created before the change
+   can keep the old value, even in a deploy job that starts later.
+
 ## Local tooling and dependencies
 
 The shared `repo-checks` preset and `@risu729/tsconfigs/bundler` remain the
