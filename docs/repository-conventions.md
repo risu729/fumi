@@ -74,7 +74,7 @@ deploy overwrites the Worker's values with the ones set there.
 A name that the environment does not have is left out, and the Worker keeps its
 value. No value was copied when this started, because Cloudflare never shows a
 stored secret again (owner, 2026-12-25 05:25 UTC). Until a value is next
-replaced, the Worker holds its only copy.
+replaced, the Worker may hold its only copy.
 
 - **Set or change:**
   `gh secret set <NAME> --repo risu729/fumi --env production`, then run the CI
@@ -84,13 +84,13 @@ replaced, the Worker holds its only copy.
 - **Never use the Cloudflare dashboard.** An edit there marks the Worker as
   deployed from the dashboard, and `cf` can refuse the next deploy in CI.
 
-These stay outside that step, and only the Worker holds them:
+The step does not send these. Set them with the Cloudflare API:
 
 - `ACCESS_ISSUER`, `ACCESS_AUDIENCE`, `API_ORIGIN` and `WEBHOOK_ORIGINS` are not
   secret. The handbook makes GitHub Actions variables their source; that move is
   not done yet.
 - `GMAIL_IMPORT_ACCESS_TOKEN` is short-lived, so a stored copy would overwrite a
-  newer one. Set it with the Cloudflare API for one import.
+  newer one. Set it for one import.
 
 ## Local tooling and dependencies
 

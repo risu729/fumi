@@ -185,7 +185,7 @@ environment, and the next deploy sends them
 - `SMS_SIGNING_KEY_PREVIOUS`: only during a rotation. Copy the current key here,
   put the new key in `SMS_SIGNING_KEY`, deploy, change the app, then delete this
   secret in GitHub and on the Worker. GitHub never shows a stored secret, so
-  read the current key in the app.
+  read the current key in the app or the owner's password manager.
 
 - `SMS_INGEST_CONFIG`: the phones allowed to send and the owner's number on each
   of their SIMs, for example (synthetic values):

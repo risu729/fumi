@@ -184,7 +184,8 @@ account.
    priorities, actions and enabled state. Keep specialist Worker routes in
    place.
 2. Provision the private R2 bucket. Build and run runtime tests before deploying
-   the Worker. Configure the verified Gmail destination as a Worker secret.
+   the Worker. Configure the verified Gmail destination as a
+   [Worker secret](repository-conventions.md#worker-secrets).
    Do not enable a route before verifying the deployed binding and destination.
 3. Create one dedicated test address pointing to fumi. Duplicate rules for an
    existing pattern are not a tee: only the first matching route is used.
@@ -240,12 +241,12 @@ CodeQL pass, applies pending catalog migrations, and skips a commit that is no
 longer the main head ([ADR 0002](adr/0002-continuous-deployment.md)). The shared
 deploy action, at a tag locked in `actions.lock`, validates that exact build,
 runs `cf deploy --no-provision` with it, and verifies the active version at 100
-percent traffic. That preserves existing secrets, creates declared Durable
-Object classes, and synchronizes the configured Cron, Workflows, queue consumer
-and `fumi.takuk.me` Custom Domain (ADR 0002, amended 2026-11-23 and 2026-12-23).
-See
-[repository conventions](repository-conventions.md) for the comparison with
-other repositories.
+percent traffic. That sets the secrets GitHub holds and keeps the others
+([Worker secrets](repository-conventions.md#worker-secrets)), creates declared
+Durable Object classes, and synchronizes the configured Cron, Workflows, queue
+consumer and `fumi.takuk.me` Custom Domain (ADR 0002, amended 2026-11-23 and
+2026-12-23). See [repository conventions](repository-conventions.md) for the
+comparison with other repositories.
 
 `mise run deploy:bootstrap` runs the same command by hand for explicit initial
 setup or maintenance, without the workflow's checks and readback. The
