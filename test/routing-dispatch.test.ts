@@ -646,10 +646,13 @@ describe("durable routing dispatch in workerd", () => {
     expect(legacy.requests).toHaveLength(0);
     expect((await rows()).map((row) => row.state)).toEqual(["handled"]);
   });
-  it("sends a new token of the receiver's own binding with each offer and status lookup", async () => {
+  it.each([
+    ["default", "default"],
+    ["synthetic-b", "b"],
+  ])("sends a new token for %s with each offer and status lookup", async (ref, prefix) => {
     const config: Artifact = await withOwner(artifact());
     config.destination = null;
-    withRef(config, "synthetic-b");
+    withRef(config, ref);
     await configure(config);
     await source(1, atClock());
     const calls: unknown[][] = [];
@@ -663,10 +666,11 @@ describe("durable routing dispatch in workerd", () => {
       let issued = 0;
       return { getToken: async () => `${name}-${++issued}` };
     };
+    const receiver = { offer: answer("uncertain"), receipt: answer("not_found") };
     const named = {
       MAIL_ARCHIVE: env.MAIL_ARCHIVE,
       MAIL_CATALOG: env.MAIL_CATALOG,
-      ROUTING_DISPATCH_RPC: service().binding,
+      ROUTING_DISPATCH_RPC: receiver,
       ROUTING_DISPATCH_RPC_TOKEN: issuer("default"),
       ROUTING_RPC_OWNERS: JSON.stringify([
         { ref: "synthetic-a", identity: JSON.stringify(["synthetic-owner-a", "Offer"]) },
@@ -674,18 +678,18 @@ describe("durable routing dispatch in workerd", () => {
       ]),
       ROUTING_OWNER_RPC_0: service().binding,
       ROUTING_OWNER_RPC_TOKEN_0: issuer("a"),
-      ROUTING_OWNER_RPC_1: { offer: answer("uncertain"), receipt: answer("not_found") },
+      ROUTING_OWNER_RPC_1: receiver,
       ROUTING_OWNER_RPC_TOKEN_1: issuer("b"),
     } as Parameters<typeof repairRoutingDispatch>[0];
     await repairRoutingDispatch(named, { now: () => clock });
-    expect(calls).toEqual([["uncertain", "b-1"]]);
+    expect(calls).toEqual([["uncertain", `${prefix}-1`]]);
     await advance();
     await reconcileRoutingDispatch(named, { now: () => clock });
     expect(calls).toEqual([
-      ["uncertain", "b-1"],
-      ["not_found", "b-2"],
+      ["uncertain", `${prefix}-1`],
+      ["not_found", `${prefix}-2`],
     ]);
-    expect(JSON.stringify(await rows())).not.toContain("b-1");
+    expect(JSON.stringify(await rows())).not.toContain(`${prefix}-1`);
   });
   it("never lets named metadata replace the default RPC capability", async () => {
     const config: Artifact = await withOwner(artifact());
@@ -4074,10 +4078,13 @@ describe("authenticated fixed adapter protocol in workerd", () => {
 
   describe("a token that cannot be issued", () => {
     const text = "Internal error (reference: synthetic)";
+    const refused = (message: string) => () => Promise.reject(new Error(message));
     it.each([
-      ["refused", () => Promise.reject(new Error(text))],
-      ["stalled", () => new Promise<string>(() => undefined)],
-    ])("sends nothing when it is %s, and logs no error text", async (_case, token) => {
+      ["internal_error", refused(text)],
+      ["authorization_error", refused("authorization_error: synthetic detail")],
+      ["unknown", refused("synthetic detail")],
+      ["deadline", () => new Promise<string>(() => undefined)],
+    ])("sends nothing and logs only the cause %s", async (cause, token) => {
       const owner = { ...service().binding, token };
       const offer = vi.spyOn(owner, "offer");
       const lookup = vi.spyOn(owner, "receipt");
@@ -4104,7 +4111,12 @@ describe("authenticated fixed adapter protocol in workerd", () => {
         });
         expect(offer).not.toHaveBeenCalled();
         expect(lookup).not.toHaveBeenCalled();
-        const line = JSON.stringify({ event: "offer_token", status: "unavailable" });
+        const line = JSON.stringify({
+          event: "offer_token",
+          status: "unavailable",
+          serviceRef: "owner",
+          cause,
+        });
         expect(log.mock.calls).toEqual([[line], [line]]);
       } finally {
         log.mockRestore();

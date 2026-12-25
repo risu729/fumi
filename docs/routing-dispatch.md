@@ -228,7 +228,7 @@ outcome, and keeps its rows in a table that no other part reads.
   newest rule set and is not paused, so a paused dispatch or a disabled adoption
   sends nothing more. An owner that handles the mail in the meantime ends its
   copy as `owner_handled`, and one that may be handling it holds the copy. A
-  copy that never left is made again under a new rule set. Copies of an observer
+  copy never tried is made again under a new rule set. Copies of an observer
   that is no longer adopted end as `observer_removed`, and one whose body has a
   field the manifest no longer asks for as `grant_changed`.
 - **The scheduled pass** (`repairMailObservers`) gives up old copies, retries up
@@ -1310,8 +1310,10 @@ Through a native binding, both methods get a second argument: a new OIDC token
 for each call, as a string. `manifest()` gets none. Asking for the token counts
 towards the adapter's deadline. When none is issued, nothing is sent: an offer
 is retried within its budget like a `retryable_error`, a status lookup stays
-`uncertain`, and the log has `offer_token` with the status `unavailable`,
-without the error's text. Tokens are never logged or stored.
+`uncertain`. The log has `offer_token` with the status `unavailable`, the
+`serviceRef` and the cause: `authorization_error` (the binding is refused, so
+waiting does not help), `internal_error`, `deadline` or `unknown`. Tokens and
+the error's text are never logged or stored.
 
 Every strict-protocol receiver must enforce attempt expiry immediately before
 its atomic durable claim, rejecting an expired new attempt without an effect.

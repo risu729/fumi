@@ -245,6 +245,17 @@ export async function exchangeWebhook(
   }
 }
 
+const DEADLINE = "Adapter deadline";
+/** Why no token was issued, from a fixed list; the error's own text is not kept. Cloudflare
+ * documents two errors:
+ * https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/ */
+function tokenFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (message === DEADLINE) return "deadline";
+  if (message.startsWith("authorization_error")) return "authorization_error";
+  return message.startsWith("Internal error") ? "internal_error" : "unknown";
+}
+
 /** The endpoint must atomically deduplicate operationId + requestSha256. HTTP status
  * alone is never proof of acceptance or of the absence of a committed side effect. */
 export async function exchangeOffer(
@@ -285,7 +296,7 @@ export async function exchangeOffer(
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error("Adapter deadline"));
+      reject(new Error(DEADLINE));
     }, adapter.timeoutMs);
   });
   try {
@@ -293,10 +304,17 @@ export async function exchangeOffer(
       let token: string | undefined;
       try {
         token = rpc.token && (await Promise.race([rpc.token(), deadline]));
-      } catch {
-        // The error's text is not kept. Nothing was sent, so an offer had no effect; a
-        // status lookup learned nothing.
-        console.error(JSON.stringify({ event: "offer_token", status: "unavailable" }));
+      } catch (error) {
+        // Nothing was sent, so an offer had no effect; a status lookup learned nothing.
+        const { serviceRef } = adapter;
+        console.error(
+          JSON.stringify({
+            event: "offer_token",
+            status: "unavailable",
+            serviceRef,
+            cause: tokenFailure(error),
+          }),
+        );
         return statusOnly ? uncertain : { ...uncertain, result: "retryable_error" };
       }
       const value = await Promise.race([
