@@ -82,11 +82,18 @@ if (rpcWorker && rpcEntrypoint) {
     type: "text",
     value: JSON.stringify([rpcWorker, rpcEntrypoint]),
   });
+  assert.deepEqual(config.env.ROUTING_DISPATCH_RPC_TOKEN, {
+    type: "oidc-token",
+    audience: `${rpcWorker}/fumi-offer-v1`,
+  });
+  // Only a deployed Worker can be issued tokens.
+  delete config.env.ROUTING_DISPATCH_RPC_TOKEN;
   // Prove the native built binding reaches a named RPC export without contacting
   // the configured production service. This target exists only in local workerd.
   workers.push(syntheticOwnerWorker(rpcWorker, rpcEntrypoint));
 } else {
   assert.equal(config.env.ROUTING_DISPATCH_RPC, undefined);
+  assert.equal(config.env.ROUTING_DISPATCH_RPC_TOKEN, undefined);
 }
 // Named RPC owners (ADR 0014): each is bound by index, and one text binding maps refs.
 const rpcOwners = JSON.parse(process.env["FUMI_ROUTING_RPC_OWNERS"] || "[]");
@@ -106,6 +113,11 @@ if (rpcOwners.length > 0) {
       worker,
       exportName: entrypoint,
     });
+    assert.deepEqual(config.env[`ROUTING_OWNER_RPC_TOKEN_${index}`], {
+      type: "oidc-token",
+      audience: `${worker}/fumi-offer-v1`,
+    });
+    delete config.env[`ROUTING_OWNER_RPC_TOKEN_${index}`];
     const existing = workers.find((entry) => entry.config.name === worker);
     if (!existing) workers.push(syntheticOwnerWorker(worker, entrypoint));
     else if (!existing.config.exports[entrypoint]) {
@@ -117,6 +129,7 @@ if (rpcOwners.length > 0) {
 } else {
   assert.equal(config.env.ROUTING_RPC_OWNERS, undefined);
   assert.equal(config.env.ROUTING_OWNER_RPC_0, undefined);
+  assert.equal(config.env.ROUTING_OWNER_RPC_TOKEN_0, undefined);
 }
 config.env.FORWARD_TO = { type: "text", value: "synthetic-forward@gmail.com" };
 config.env.PDF_LOADER = { type: "worker-loader" };

@@ -2,7 +2,7 @@ import { bindings, defineConfig, exports, triggers } from "cf/config";
 import { loadEnv } from "vite";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 import { compatibilityDate } from "./worker-runtime.ts";
-import { routingRpcOptions, routingRpcOwners } from "./routing-rpc-options.ts";
+import { offerAudience, routingRpcOptions, routingRpcOwners } from "./routing-rpc-options.ts";
 import { anthropicFederation } from "./anthropic-federation-options.ts";
 import { ingressMode } from "./ingress-options.ts";
 
@@ -62,6 +62,9 @@ export default defineConfig({
             ROUTING_DISPATCH_RPC_IDENTITY: bindings.text(
               JSON.stringify([routingRpc.worker, routingRpc.exportName]),
             ),
+            ROUTING_DISPATCH_RPC_TOKEN: bindings.oidcToken({
+              audience: offerAudience(routingRpc.worker),
+            }),
           }
         : {}),
       // Named RPC owners (ADR 0014): the owner at index i is ROUTING_OWNER_RPC_<i>, and
@@ -82,6 +85,12 @@ export default defineConfig({
         routingRpcOwnerList.map(({ worker, exportName }, index) => [
           `ROUTING_OWNER_RPC_${index}`,
           bindings.worker({ worker, exportName }),
+        ]),
+      ),
+      ...Object.fromEntries(
+        routingRpcOwnerList.map(({ worker }, index) => [
+          `ROUTING_OWNER_RPC_TOKEN_${index}`,
+          bindings.oidcToken({ audience: offerAudience(worker) }),
         ]),
       ),
       // The relay that receives the notification webhook (docs/routing-dispatch.md).

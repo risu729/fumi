@@ -38,6 +38,12 @@ jobs:
         run: mise run ci:checks
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Synthetic offer receivers, so that the built bindings are checked.
+          FUMI_ROUTING_RPC_WORKER: synthetic-default
+          FUMI_ROUTING_RPC_ENTRYPOINT: FumiOffer
+          FUMI_ROUTING_RPC_OWNERS: >-
+            [{"ref":"synthetic-a","worker":"synthetic-a","entrypoint":"FumiOffer"},
+            {"ref":"synthetic-b","worker":"synthetic-a","entrypoint":"FumiNotice"}]
       - name: Validate the checked Worker with the shared deploy action
         uses: risu729/wrangler-deploy-action@v4.2.0
         with:

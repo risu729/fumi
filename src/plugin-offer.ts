@@ -110,17 +110,24 @@ export interface PluginOfferRequest {
   input: Record<string, unknown>;
 }
 export interface RoutingOfferService {
+  /** A new OpenID Connect token that names the fumi Worker to this receiver, the second
+   * argument of the one call it is asked for. Never log or store it. */
+  token?(): Promise<string>;
   offer(
     request: PluginOfferRequest & {
       requestSha256: string;
       attempt: { generation: number; expiresAt: number };
     },
+    token?: string,
   ): Promise<unknown>;
-  receipt(request: {
-    schemaVersion: 1;
-    operationId: string;
-    requestSha256: string;
-  }): Promise<unknown>;
+  receipt(
+    request: {
+      schemaVersion: 1;
+      operationId: string;
+      requestSha256: string;
+    },
+    token?: string,
+  ): Promise<unknown>;
 }
 /** Canonical protocol JSON: sorted object keys, preserved arrays, JSON primitive
  * encoding. Protocol values contain no floating-point numbers or undefined. */
@@ -238,6 +245,17 @@ export async function exchangeWebhook(
   }
 }
 
+const DEADLINE = "Adapter deadline";
+/** Why no token was issued, from a fixed list; the error's own text is not kept. Cloudflare
+ * documents two errors:
+ * https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/ */
+function tokenFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (message === DEADLINE) return "deadline";
+  if (message.startsWith("authorization_error")) return "authorization_error";
+  return message.startsWith("Internal error") ? "internal_error" : "unknown";
+}
+
 /** The endpoint must atomically deduplicate operationId + requestSha256. HTTP status
  * alone is never proof of acceptance or of the absence of a committed side effect. */
 export async function exchangeOffer(
@@ -278,15 +296,34 @@ export async function exchangeOffer(
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error("Adapter deadline"));
+      reject(new Error(DEADLINE));
     }, adapter.timeoutMs);
   });
   try {
     if (adapter.kind === "rpc" && rpc) {
+      let token: string | undefined;
+      try {
+        token = rpc.token && (await Promise.race([rpc.token(), deadline]));
+      } catch (error) {
+        // Nothing was sent, so an offer had no effect; a status lookup learned nothing.
+        const { serviceRef } = adapter;
+        console.error(
+          JSON.stringify({
+            event: "offer_token",
+            status: "unavailable",
+            serviceRef,
+            cause: tokenFailure(error),
+          }),
+        );
+        return statusOnly ? uncertain : { ...uncertain, result: "retryable_error" };
+      }
       const value = await Promise.race([
         statusOnly
-          ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 })
-          : rpc.offer({ ...(JSON.parse(payload) as PluginOfferRequest), requestSha256, attempt }),
+          ? rpc.receipt({ schemaVersion: 1, operationId, requestSha256 }, token)
+          : rpc.offer(
+              { ...(JSON.parse(payload) as PluginOfferRequest), requestSha256, attempt },
+              token,
+            ),
         deadline,
       ]);
       const receipt = v.parse(receiptSchema, value);
