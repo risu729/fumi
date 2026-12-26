@@ -125,25 +125,26 @@ email() - store - accept - ReceiptRunner - mark the job running - extract - prev
   `readMs` and `pushedMs` are milliseconds since receipt. The email handler logs
   `not_accepted` when it fell back to the Workflow. No line has mail content.
 
-Before the head start, eight mails with a code or link from 2026-12-22 to
-2026-12-24 had their push claimed at a median of 8.4 seconds after receipt.
-[ADR 0029](adr/0029-start-live-mail-near-the-catalog.md#context) has the stages.
+Measured in production, as medians in seconds after receipt. Before: eight mails
+with a code or link from 2026-12-22 to 2026-12-24
+([ADR 0029](adr/0029-start-live-mail-near-the-catalog.md#context)). With the
+head start and the early preparation: the 28 mails whose code or link was pushed
+from 2026-12-24 15:43 UTC, when both were live, to 2026-12-26 13:00 UTC.
 
-The head start is live since 2026-12-24 12:18 UTC. The first two live mails
-after it, received at 13:03 UTC, reached these stages, in seconds after receipt:
+| Stage                  | Before (8 mails) | Now (28 mails) |
+| ---------------------- | ---------------- | -------------- |
+| Processing recorded    | 2.1              | 1.1            |
+| Text extracted         | 7.9              | 1.9            |
+| Code or link read      | 8.2              | 2.1            |
+| Last owner answered    | -                | 2.7            |
+| Push sent and recorded | about 9          | 3.3            |
 
-| Stage                               | Before (median of 8) | Mail with a code | Mail without |
-| ----------------------------------- | -------------------- | ---------------- | ------------ |
-| Processing recorded                 | 2.1                  | 1.5              | 1.3          |
-| Text extracted                      | 7.9                  | 2.5              | 2.8          |
-| Code read                           | 8.2                  | 2.6              | -            |
-| Push claimed                        | 8.4                  | 3.5              | -            |
-| Push sent and recorded              | about 9              | 4.7              | -            |
-
-This is one code mail, not a median. In both, the Workflow started 5 to 6
-seconds after receipt, kept the extraction, sent no second push, and routed and
-completed the job. The push waited about 0.7 seconds for the exclusive owner's
-answer.
+- The 28 pushes were sent 1.8 to 7.5 seconds after receipt.
+- The wait for the owners' answers was 0.7 seconds at the median, but 2.0 to 4.2
+  seconds for nine of the mails. Those nine were pushed at a median of 5.2
+  seconds, the other 19 at 3.0.
+- All 282 processing jobs created in that time completed, and no mail was pushed
+  twice.
 
 ### Scheduled scan cadence
 
