@@ -12,8 +12,7 @@ authenticate in two ways:
 The owner decided on 2026-12-23 at 19:22 UTC to complete the move to the binding
 ([ADR 0027](adr/0027-call-claude-without-a-stored-key.md),
 [issue 520](https://github.com/risu729/fumi/issues/520)). **Production uses the
-binding. The key is still there for a rollback until the last step under
-[Moving production](#moving-production).**
+binding since 2026-12-25 at 19:23 UTC and has no stored key since 2026-12-26.**
 
 ## Configuration
 
@@ -100,13 +99,17 @@ shows as `code`.
 2. Done on 2026-12-25: deploy while mail still uses the key (19:06 UTC), and run
    the check above (19:09 UTC). It answered `models` with 200 in 489 ms,
    `selection` with one link in 618 ms, and `deadline` with `timeout`.
-3. Set `CLAUDE_CREDENTIAL` to `binding`, deploy, and check the classification of
-   mail that arrives afterwards.
-4. Delete `ROUTING_ANTHROPIC_API_KEY` from the GitHub `production` environment,
-   if it is there, then from the Worker, and the key at Anthropic.
+3. Done on 2026-12-25 at 19:23 UTC: set `CLAUDE_CREDENTIAL` to `binding` and
+   deploy. Until step 4, mail that arrived afterwards was classified without a
+   failure.
+4. Done on 2026-12-26 at 07:25 UTC, after the owner approved it: delete
+   `ROUTING_ANTHROPIC_API_KEY` from the Worker. The GitHub `production`
+   environment did not have it. The owner deletes the key itself in the Claude
+   Console, which agents cannot operate.
 
-Until step 4, setting `CLAUDE_CREDENTIAL` back to `key` is the rollback. After
-it, a new key is.
+To go back, create a key at Anthropic, set the
+[Worker secret](repository-conventions.md#worker-secrets), set
+`CLAUDE_CREDENTIAL` to `key` and deploy.
 
 ## What the binding does
 
