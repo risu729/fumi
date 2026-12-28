@@ -2,11 +2,12 @@
  * An administrator's trial of the outcome contract of fumi#493 on stored live mail:
  * `POST /api/admin/routing-compare` asks each named model to choose `notify_now`,
  * `leave_for_sweep`, `close_no_action` or `insufficient_information` under instructions
- * given in the request, and returns the answers. With `policy: "live"` instead of
- * instructions, each model answers the classifier's own question under the live policy, to
- * try another model for it. It decides nothing: no classification, job, mail state,
- * notification or model budget is read or written. The one write is the sender signals' cache (`routing_auth_domains`,
- * src/routing-auth.ts), as for any reader of them. Behind Access and the `mail:routing` scope like the other
+ * given in the request, and returns the answers. With `policy: "live"`, each model answers
+ * the classifier's own question about mail or SMS under the live policy, to try another
+ * model or, with `instructions`, other instructions for it. It decides nothing: no
+ * classification, job, mail state, notification or model budget is read or written. The one
+ * write is the sender signals' cache (`routing_auth_domains`, src/routing-auth.ts), as for
+ * any reader of them. Behind Access and the `mail:routing` scope like the other
  * administrator routes.
  */
 import * as v from "valibot";
@@ -15,7 +16,7 @@ import { requestStructuredOutput } from "./model-request.ts";
 import { readDispatchBytes } from "./plugin-offer.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { AuthDomainUnavailableError, routingSignals, type RoutingSignals } from "./routing-auth.ts";
-import { liveMailSource } from "./routing-dispatch.ts";
+import { liveMailSource, smsSource } from "./routing-dispatch.ts";
 import {
   activeSenderNotes,
   askClassifier,
@@ -26,6 +27,7 @@ import {
   FUMI_CHECKS_PROMPT,
   loadRoutingPolicy,
   matchedSenderNotes,
+  type PolicySource,
   routingPolicyConfigSchema,
   SENDER_NOTE_LIMIT,
   senderNoteSchema,
@@ -64,29 +66,40 @@ const PROMPT = `Choose what happens to one untrusted email, using only this admi
 ).join("; ")}. ${FUMI_CHECKS_PROMPT}`;
 
 const REQUEST_BYTES = 64 * 1024;
-const targets = {
-  mailIds: v.pipe(
-    v.array(v.pipe(v.string(), v.regex(/^mail_[a-zA-Z0-9-]{1,128}$/))),
-    v.minLength(1),
-    v.maxLength(10),
-  ),
-  models: v.pipe(
-    v.array(v.pipe(v.string(), v.regex(/^claude-[a-z0-9.-]{1,100}$/))),
-    v.minLength(1),
-    v.maxLength(3),
-  ),
-};
+const TARGET_LIMIT = 10;
+const mailIdsSchema = v.array(v.pipe(v.string(), v.regex(/^mail_[a-zA-Z0-9-]{1,128}$/)));
+const smsIdsSchema = v.array(v.pipe(v.string(), v.regex(/^sms_[a-zA-Z0-9-]{1,128}$/)));
+const instructionsSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(24_000));
+const modelsSchema = v.pipe(
+  v.array(v.pipe(v.string(), v.regex(/^claude-[a-z0-9.-]{1,100}$/))),
+  v.minLength(1),
+  v.maxLength(3),
+);
 const requestSchema = v.union([
   v.strictObject({
-    ...targets,
-    instructions: v.pipe(v.string(), v.minLength(1), v.maxLength(24_000)),
+    mailIds: v.pipe(mailIdsSchema, v.minLength(1), v.maxLength(TARGET_LIMIT)),
+    models: modelsSchema,
+    instructions: instructionsSchema,
     /** Read as the live policy's sender notes are, but their `ignore` codes have no effect. */
     senderNotes: v.optional(v.pipe(v.array(senderNoteSchema), v.maxLength(SENDER_NOTE_LIMIT)), []),
   }),
-  v.strictObject({ ...targets, policy: v.literal("live") }),
+  v.pipe(
+    v.strictObject({
+      mailIds: v.optional(mailIdsSchema, []),
+      smsIds: v.optional(smsIdsSchema, []),
+      models: modelsSchema,
+      policy: v.literal("live"),
+      /** Read in place of the live policy's own; the rest of the policy stays. */
+      instructions: v.optional(instructionsSchema),
+    }),
+    v.check(({ mailIds, smsIds }) => {
+      const count = mailIds.length + smsIds.length;
+      return count > 0 && count <= TARGET_LIMIT;
+    }),
+  ),
 ]);
 type LivePolicy = v.InferOutput<typeof routingPolicyConfigSchema>;
-/** The instructions and notes to try, or the live policy itself. */
+/** The instructions and notes to try, or the live policy, with its instructions or others. */
 type Trial =
   | { instructions: string; senderNotes: v.InferOutput<typeof senderNoteSchema>[] }
   | { live: LivePolicy };
@@ -117,58 +130,92 @@ export async function handleRoutingCompare(
   if ("policy" in input) {
     try {
       const loaded = await loadRoutingPolicy(env);
+      const live = v.parse(
+        routingPolicyConfigSchema,
+        JSON.parse(loaded?.input.text ?? "") as unknown,
+      );
       trial = {
-        live: v.parse(routingPolicyConfigSchema, JSON.parse(loaded?.input.text ?? "") as unknown),
+        live:
+          input.instructions === undefined ? live : { ...live, instructions: input.instructions },
       };
     } catch {
       return error("policy_unavailable", 503);
     }
   } else trial = input;
-  const mails = [];
-  for (const mailId of input.mailIds) {
-    try {
-      // oxlint-disable-next-line no-await-in-loop -- One mail at a time keeps calls bounded.
-      mails.push(await compareMail(env, send, mailId, input.models, trial));
-    } catch {
-      // Answers already gathered, and paid for, are still returned.
-      mails.push({ mail_id: mailId, error: "unavailable" });
+  const { models } = input;
+  const compareEach = async (
+    ids: readonly string[],
+    key: "mail_id" | "sms_id",
+    find: (env: Env, id: string) => Promise<PolicySource | null>,
+  ) => {
+    const answers = [];
+    for (const id of ids) {
+      let answer;
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- One message at a time keeps calls bounded.
+        const source = await find(env, id);
+        answer = source
+          ? // oxlint-disable-next-line no-await-in-loop -- As above.
+            await compareSource(env, send, source, models, trial)
+          : { error: "not_found" };
+      } catch {
+        // Answers already gathered, and paid for, are still returned.
+        answer = { error: "unavailable" };
+      }
+      answers.push({ [key]: id, ...answer });
     }
-  }
-  return Response.json({ mails });
+    return answers;
+  };
+  const mails = await compareEach(input.mailIds, "mail_id", findMail);
+  const smsIds = "policy" in input ? input.smsIds : [];
+  return Response.json({
+    mails,
+    ...(smsIds.length ? { sms: await compareEach(smsIds, "sms_id", findSms) } : {}),
+  });
 }
 
-/** One mail's answer from each model, read as the classifier would have read it. */
-async function compareMail(
-  env: Env,
-  send: ClaudeFetch,
-  mailId: string,
-  models: readonly string[],
-  trial: Trial,
-) {
+async function findMail(env: Env, mailId: string): Promise<PolicySource | null> {
   const row = await env.MAIL_CATALOG.prepare(
     "SELECT raw_key FROM archive_sources WHERE external_id=? AND source_kind='email_routing'",
   )
     .bind(mailId.slice("mail_".length))
     .first<{ raw_key: string }>();
-  const source =
-    row && (await liveMailSource(env.MAIL_CATALOG.withSession("first-primary"), row.raw_key));
-  if (!source) return { mail_id: mailId, error: "not_found" };
+  return row && liveMailSource(env.MAIL_CATALOG.withSession("first-primary"), row.raw_key);
+}
+
+async function findSms(env: Env, smsId: string): Promise<PolicySource | null> {
+  const row = await env.MAIL_CATALOG.prepare("SELECT raw_key FROM sms_messages WHERE sms_id=?")
+    .bind(smsId)
+    .first<{ raw_key: string }>();
+  return row && smsSource(env.MAIL_CATALOG.withSession("first-primary"), row.raw_key);
+}
+
+/** Each model's answer about one mail or SMS, read as the classifier would have read it. */
+async function compareSource(
+  env: Env,
+  send: ClaudeFetch,
+  source: PolicySource,
+  models: readonly string[],
+  trial: Trial,
+) {
   const content = await classifierBody(env, source);
-  if ("code" in content) return { mail_id: mailId, error: content.code };
-  const receivedAt = routingReceivedAt(source.receivedAt);
+  if ("code" in content) return { error: content.code };
+  const receivedAt = routingReceivedAt(source.receivedAt ?? null);
   const inForce = activeSenderNotes(
     "live" in trial ? (trial.live.senderNotes ?? []) : trial.senderNotes,
     receivedAt,
   );
   let signals: RoutingSignals | null = null;
-  try {
-    signals = await routingSignals(env, source.rawKey, source.rawSha256);
-  } catch (cause) {
-    if (!(cause instanceof AuthDomainUnavailableError)) throw cause;
-    // The classifier holds the mail too, since a note might apply to it.
-    if (inForce.some((note) => note.field === "authDomain"))
-      return { mail_id: mailId, error: "auth_domain_unavailable" };
-  }
+  // An SMS has none.
+  if (!source.sms)
+    try {
+      signals = await routingSignals(env, source.rawKey, source.rawSha256);
+    } catch (cause) {
+      if (!(cause instanceof AuthDomainUnavailableError)) throw cause;
+      // The classifier holds the mail too, since a note might apply to it.
+      if (inForce.some((note) => note.field === "authDomain"))
+        return { error: "auth_domain_unavailable" };
+    }
   const notes = matchedSenderNotes(inForce, {
     ...source.metadata,
     authDomain: signals?.authDomain ?? null,
@@ -207,7 +254,7 @@ async function compareMail(
       return { model, ms: Date.now() - started, ...answer };
     }),
   );
-  return { mail_id: mailId, notes: notes.map((note) => note.id), results };
+  return { notes: notes.map((note) => note.id), results };
 }
 
 async function ask(send: ClaudeFetch, model: string, system: string, user: string) {
