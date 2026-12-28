@@ -202,6 +202,45 @@ While Gmail forwarding remains enabled, designate exactly one forwarding owner
 to prevent duplicate delivery. Retirement must also remove specialist forwarding
 so adopted routes do not retain a hidden Gmail dependency.
 
+## Pateat's sign-in notices
+
+Decision (owner, 2026-12-28 05:55 UTC in the pateat project; the production
+steps below on a card at 17:57 UTC): a site's notice of a sign-in that Pateat
+made is closed without a notification, and every other notice is told as before.
+The rule is Pateat's
+([its ADR 0095](https://github.com/risu729/pateat/blob/main/docs/adr/0095-close-notices-of-own-sign-ins.md)).
+
+Pateat's second owner `pateat-login-notice` (Worker `pateat-api`, entrypoint
+`FumiLoginNotice`, ref `pateat-login`) is offered mail whose subject holds a
+word of signing in and one of a notice, with `subject`, `text` and
+`authenticatedDomain`. It answers `handled` only when a sign-in that Pateat
+reported to its service explains the notice, one notice for each sign-in, and
+`not_applicable` otherwise. It has priority 5, after `kogane-login-notice` (3)
+and the observer `kogane-card-use-notice` (4), so a login Kogane made stays
+Kogane's. Owners come before the rules, so the `security-alert` rule notifies
+only what no owner took.
+
+Before adoption, the match was run over the subjects of the 3,802 live mails
+received since 2026-11-11: it hit 612, all about signing in. Among them are a
+few login codes and announcements, which Pateat's own subject check declines.
+
+Known limits, told to the owner before the approval:
+
+- Someone else's sign-in to the same site within about five minutes after a
+  login by Pateat is closed in its place when the notice of Pateat's own login
+  never comes or comes later. The mail stays in the archive.
+- While Pateat's entrypoint fails, a notice is told as an
+  [owner failure](routing-dispatch.md#owner-failures), which is not urgent and
+  can come 15 to 20 minutes late.
+
+Adopted on 2026-12-28 at 18:09 UTC as rule set 82, a copy of 81 with this owner
+added, written to D1 because the rule tools cannot add an owner. fumi names the
+owner in `FUMI_ROUTING_RPC_OWNERS` since
+[infra#913](https://github.com/risu729/infra/pull/913), deployed at 18:08 UTC.
+The manifest's bytes were checked against the deployed Pateat Worker's code
+before the adoption, and the first scheduled pass after it (18:11 UTC) read the
+same bytes through the binding (`unchanged`). No notice has been offered yet.
+
 ## Acceptance cases
 
 Requested OTP is handled once; unrelated OTP falls through; expired request is
