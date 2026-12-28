@@ -130,6 +130,10 @@ The owner chose to add the second paragraph and close spam at once: policy 5
 (paragraph, 15:49 UTC) and policy 6 (`allowSpamIgnore` on, 15:52 UTC). The same
 batch checked the sender notes for ADR 0017 step 4 (in docs/mail-state.md).
 
+The paragraph changed on 2026-12-28 (policy 10): it now names impersonation of a
+person or the recipient's organization, and says when an SMS is spam
+([check](../routing-policy.md#spam)).
+
 ## Consequences
 
 - The first classification of a mail no rule read costs one R2 header read and
