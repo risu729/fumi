@@ -551,8 +551,10 @@ tokens. Each model has 20 seconds, more than a second model gets live. That
 tries another model, such as a [second model](#second-model-before-closing),
 before it is set. `instructions` beside it replace the live policy's own while
 its sender notes and switches stay, which tries a change of the prompt before
-`update_routing_policy`. Only this form also takes `smsIds` (`sms_…`), with or
-without `mailIds` and at most 10 together; their answers are in `sms`, by
+`update_routing_policy`. Each answer is one model's own: list `closeCheckModel`
+in `models` too, and count mail as closed only when both answer `ignore`. Only
+this form also takes `smsIds` (`sms_…`, which need the `sms:read` scope), with
+or without `mailIds` and at most 10 together; their answers are in `sms`, by
 `sms_id`:
 
 ```json

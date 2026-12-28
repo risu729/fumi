@@ -8,7 +8,7 @@
  * classification, job, mail state, notification or model budget is read or written. The one
  * write is the sender signals' cache (`routing_auth_domains`, src/routing-auth.ts), as for
  * any reader of them. Behind Access and the `mail:routing` scope like the other
- * administrator routes.
+ * administrator routes; SMS also need `sms:read`.
  */
 import * as v from "valibot";
 import { claudeFetch, ClaudeRefusedError, type ClaudeFetch } from "./claude-credential.ts";
@@ -124,6 +124,9 @@ export async function handleRoutingCompare(
   } catch {
     return error("invalid_request", 400);
   }
+  const smsIds = "policy" in input ? input.smsIds : [];
+  // Answers to chosen instructions can tell what an SMS says, and mail scopes grant none.
+  if (smsIds.length && !hasScope(principal, "sms:read")) return error("forbidden", 403);
   const send = claudeFetch(env);
   if (!send) return error("model_not_configured", 503);
   let trial: Trial;
@@ -167,7 +170,6 @@ export async function handleRoutingCompare(
     return answers;
   };
   const mails = await compareEach(input.mailIds, "mail_id", findMail);
-  const smsIds = "policy" in input ? input.smsIds : [];
   return Response.json({
     mails,
     ...(smsIds.length ? { sms: await compareEach(smsIds, "sms_id", findSms) } : {}),
