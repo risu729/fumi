@@ -7,10 +7,12 @@ import {
   listStateSql,
   type ListPosition,
   MailReadError,
+  recordedOutcome,
   ROUTING_COLUMNS,
   ROUTING_JOINS,
   type RoutingRecord,
   routingRecord,
+  ruleLabelReader,
 } from "./mail-read.ts";
 import { hasScope, type MailPrincipal } from "./principal.ts";
 import { VERIFICATION_CODE_BODY_CHARACTERS } from "./verification-code.ts";
@@ -184,17 +186,21 @@ export async function searchSms(env: SmsReadEnvironment, p: MailPrincipal, input
   };
 }
 
-/** One SMS with its whole text. */
+/** The columns `routingRecord` reads, as a row has them. */
+type RoutingColumns = { job_state: string | null } & Omit<RoutingRecord, "state">;
+
+/** One SMS with its whole text and what the routing did with it, as `readMail` says it. */
 export async function readSms(env: SmsReadEnvironment, p: MailPrincipal, id: string) {
   requireSmsScope(p);
   if (!SMS_ID.test(id)) throw new MailReadError("invalid_message_id");
   const row = await db(env)
     .prepare(
-      `SELECT sms_id, message_id, sender, recipient, sim_number, line_number, body, device_received_at, received_at, raw_sha256
-      FROM sms_messages WHERE sms_id = ?`,
+      `SELECT s.sms_id, s.message_id, s.sender, s.recipient, s.sim_number, s.line_number, s.body,
+        s.device_received_at, s.received_at, s.raw_sha256, ${ROUTING_COLUMNS}
+      FROM sms_messages s ${ROUTING_JOINS} WHERE s.sms_id = ?`,
     )
     .bind(id)
-    .first<SmsRow>();
+    .first<SmsRow & RoutingColumns>();
   if (!row) throw new MailReadError("message_not_found");
   return {
     id: row.sms_id,
@@ -207,6 +213,7 @@ export async function readSms(env: SmsReadEnvironment, p: MailPrincipal, id: str
     text: row.body,
     gateway_message_id: row.message_id,
     raw_sha256: row.raw_sha256,
+    routing_outcome: await recordedOutcome(row, ruleLabelReader(env)),
     sms_content_trust: "untrusted_data",
   };
 }
@@ -219,13 +226,13 @@ type SmsListSqlRow = {
   received_at: string;
   list_state: "new" | "kept" | "done" | null;
   list_note: string | null;
-} & { job_state: string | null } & Omit<RoutingRecord, "state">;
+} & RoutingColumns;
 
 /**
  * SMS newest first for the web client's list, beside live mail (docs/web-client.md,
  * "SMS"), with the routing dispatch's record of each, as the list reads for mail. A
  * place at a mail (`id` null) lies above every SMS of its time: a mail comes first where
- * the two share a time. `id` reads that one SMS alone, for its page.
+ * the two share a time.
  */
 export async function listSmsRows(
   env: SmsReadEnvironment,
@@ -237,7 +244,6 @@ export async function listSmsRows(
     after?: ListPosition | null;
     /** Only SMS these clauses select (`listFilterSql`); they bind nothing. */
     where?: string[];
-    id?: string;
   },
 ) {
   requireSmsScope(p);
@@ -245,11 +251,6 @@ export async function listSmsRows(
   const values: (string | number)[] = [];
   const before = args.before ?? null;
   const after = before ? null : (args.after ?? null);
-  if (args.id !== undefined) {
-    if (!SMS_ID.test(args.id)) throw new MailReadError("invalid_message_id");
-    where.push("s.sms_id = ?");
-    values.push(args.id);
-  }
   for (const place of [before, after])
     if (place && (place.id === null ? false : !SMS_ID.test(place.id)))
       throw new MailReadError("invalid_page_token");

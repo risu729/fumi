@@ -5,6 +5,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { resolveGrant } from "../src/auth.ts";
 import { dispatchMailTool, handleMcp, type McpEnvironment } from "../src/mcp.ts";
 import type { MailPrincipal } from "../src/principal.ts";
+import { clearRoutingConfiguration, storeRuleSet } from "./routing-store.ts";
+import { insertOutcome, insertSms } from "./synthetic-live-mail.ts";
 
 // Synthetic rows only. Each test seeds its own receive day, so filters by `since`
 // and the tests stay independent of other files' rows.
@@ -309,5 +311,85 @@ describe("SMS reading", () => {
       content_trust: "untrusted_data",
     });
     expect(await call("get_profile", {}, mailReader)).not.toHaveProperty("sms");
+  });
+
+  it("says what the routing did with an SMS, as read_email does for mail", async () => {
+    // A private address in the deciding rule's expression, which sms:read never shows.
+    const secret = "rule-secret-marker@example.invalid";
+    await storeRuleSet({
+      schemaVersion: 1,
+      revision: 1,
+      generation: 1,
+      enabled: true,
+      routing: {
+        configJson: JSON.stringify({
+          schemaVersion: 1,
+          adoptions: [],
+          rules: [
+            {
+              id: "synthetic-sms",
+              priority: 10,
+              match: `channel == "sms" && from == "${secret}"`,
+              outcome: "ignore",
+              label: "Synthetic SMS rule",
+            },
+          ],
+          fallback: "unresolved",
+        }),
+        manifests: [],
+      },
+      destination: null,
+    });
+    const [ruled, flagged, waiting] = await insertSms(env.MAIL_CATALOG, [
+      { at: "2034-12-31T23:59:59.000Z" },
+      { at: "2035-01-01T00:00:00.000Z" },
+      { at: "2035-01-01T00:00:01.000Z" },
+    ]);
+    await insertOutcome(env.MAIL_CATALOG, ruled!.rawKey, {
+      state: "ignored",
+      failureCode: "static_rule",
+      ruleId: "synthetic-sms",
+      outcome: "ignore",
+    });
+    await insertOutcome(env.MAIL_CATALOG, flagged!.rawKey, {
+      state: "complete",
+      failureCode: "model_spam",
+      outcome: "leave",
+      spam: 1,
+    });
+    // Over MCP, so the SDK checks the result against the advertised output schema.
+    const client = await connect(smsReader);
+    try {
+      const read = async (id: string) =>
+        (await client.callTool({ name: "read_sms", arguments: { sms_id: id } })).structuredContent;
+      expect(await read(flagged!.id)).toMatchObject({
+        routing_outcome: {
+          result: "left",
+          by: "model",
+          rule: null,
+          label: null,
+          category: null,
+          owner: null,
+          reason: "spam",
+          spam: true,
+        },
+      });
+      const byRule = await read(ruled!.id);
+      expect(byRule).toMatchObject({
+        routing_outcome: {
+          result: "ignored",
+          by: "rule",
+          rule: "synthetic-sms",
+          label: "Synthetic SMS rule",
+          spam: false,
+        },
+      });
+      expect(JSON.stringify(byRule)).not.toContain(secret);
+      // No routing job yet.
+      expect(await read(waiting!.id)).toMatchObject({ routing_outcome: null });
+    } finally {
+      await client.close();
+      await clearRoutingConfiguration();
+    }
   });
 });

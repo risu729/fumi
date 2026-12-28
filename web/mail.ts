@@ -98,9 +98,9 @@ export const getCorrespondents = createServerFn({ method: "GET" })
   }))
   .handler(({ data }) => requestContext().mail.correspondents(data.field));
 
-/** The sender and handling details of one mail, read when a tap opens them. */
+/** The sender and handling details of one mail or SMS, read when a tap opens them. */
 export const getMailDetails = createServerFn({ method: "GET" })
-  // The Worker checks the ID (src/mail-read.ts); this only keeps its type honest.
+  // The Worker checks the ID (src/web-mail.ts); this only keeps its type honest.
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(({ data }) => requestContext().mail.details(data.id));
 

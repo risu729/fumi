@@ -1582,7 +1582,7 @@ async function visit(size, colorScheme) {
     infoFacts.slice(0, -4),
     [
       "Rule",
-      'Device sign-inNotify the bot now · Category security · urgentShowing version 2. This rule may differ from version 1 used for this mail.Match conditionfrom.endsWith("@example.invalid") && subject.contains("verify")',
+      'Device sign-inNotify the bot now · Category security · urgentShowing version 2. This rule may differ from version 1 used for this message.Match conditionfrom.endsWith("@example.invalid") && subject.contains("verify")',
       "Classifier",
       "Notify the bot now · Category security · urgentThe classifier found something to act on.Current policy · Model claude-synthetic-modelUpdated <time>",
       "Notification",
@@ -1590,7 +1590,7 @@ async function visit(size, colorScheme) {
       "Owner",
       "synthetic-codesNot sentNo fresh code or sign-in link was available for this plugin.Updated <time>",
       "Owner",
-      "synthetic-login · plugin manifest 2026-12-03Declined by ownerThe plugin reported that it did not handle this mail.Updated <time>",
+      "synthetic-login · plugin manifest 2026-12-03Declined by ownerThe plugin reported that it did not handle this message.Updated <time>",
       "Other owners",
       "fumi tries matching plugins in priority order. Other plugins did not match or were never reached.",
       "Result",
@@ -3457,6 +3457,31 @@ async function visit(size, colorScheme) {
       "a".repeat(64),
     )
     .run();
+  // The classifier flagged it, as its page says and a tap there explains.
+  await catalog.batch([
+    catalog
+      .prepare(
+        `INSERT INTO routing_dispatch_jobs(raw_key,source_sha256,extraction_updated_at,revision,state,failure_code,outcome,spam,updated_at)
+         VALUES('sms/synthetic/raw.json',?,0,2,'complete','model_spam','leave',1,?)`,
+      )
+      .bind("a".repeat(64), Date.now()),
+    catalog
+      .prepare(
+        `INSERT INTO sms_routing_classifications(raw_key,policy_sha256,source_sha256,manifest_key,state,result_json,updated_at)
+         VALUES('sms/synthetic/raw.json',?,?,'sms-v1','complete',?,?)`,
+      )
+      .bind(
+        policySha,
+        "a".repeat(64),
+        JSON.stringify({
+          outcome: "leave",
+          category: null,
+          urgent: false,
+          evidenceCode: "model_spam",
+        }),
+        Date.now(),
+      ),
+  ]);
   await openAllMail();
   const smsRow = page.getByRole("link", { name: /^SMS from SyntheticBank, / });
   await smsRow.waitFor();
@@ -3473,6 +3498,30 @@ async function visit(size, colorScheme) {
   await page.locator("main").getByText("Do not share it with anyone.", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Copy code 482913" }).waitFor();
   await shot("sms-page");
+  const smsHandled = page.getByRole("button", { name: "Spam by the classifier", exact: true });
+  await smsHandled.click();
+  const smsInfo = page.getByRole("dialog", { name: "How fumi handled it" });
+  await smsInfo.getByText("Left for routine review").waitFor();
+  assert.deepEqual(
+    await facts(smsInfo),
+    [
+      "Classifier",
+      "Leave for routine reviewThe classifier flagged possible spam.Current policy · Model claude-synthetic-modelUpdated <time>",
+      "Result",
+      "Left for routine reviewThe classifier flagged possible spam.Last run used version 2 of the routing rules. This is the latest version.Updated <time>",
+    ],
+    name,
+  );
+  assert.equal(await smsInfo.getByText("Authentication and delivery").count(), 0, name);
+  await shot("sms-info");
+  await page.keyboard.press("Escape");
+  await smsInfo.waitFor({ state: "detached" });
+  assert.ok(await smsHandled.evaluate((element) => element === document.activeElement), name);
+  // More opens the same.
+  await pick(page, "How fumi handled it");
+  await smsInfo.getByText("Left for routine review").waitFor();
+  await page.keyboard.press("Escape");
+  await smsInfo.waitFor({ state: "detached" });
   if (panes) await page.goBack();
   else await backLink.click();
   await smsRow.waitFor();
@@ -3565,6 +3614,19 @@ async function visit(size, colorScheme) {
   assert.equal(new URL(page.url()).search, "?type=mail", name);
   await mailRows.first().waitFor();
   await smsRow.waitFor({ state: "detached" });
+  // An SMS that routing has yet to reach has no line to tap: More says nothing is recorded.
+  await catalog.batch(
+    ["routing_dispatch_jobs", "sms_routing_classifications"].map((table) =>
+      catalog.prepare(`DELETE FROM ${table} WHERE raw_key='sms/synthetic/raw.json'`),
+    ),
+  );
+  await page.goto(`${access.origin}/sms/${smsId}`);
+  await page.getByRole("heading", { name: /^SMS from SyntheticBank/ }).waitFor();
+  assert.equal(await smsHandled.count(), 0, name);
+  await pick(page, "How fumi handled it");
+  await smsInfo.getByText("fumi recorded nothing more", { exact: false }).waitFor();
+  await page.keyboard.press("Escape");
+  await smsInfo.waitFor({ state: "detached" });
   await catalog.prepare("DELETE FROM sms_messages").run();
   // A kept mail is marked on its row and is the "To do" list (no start time is set, so no
   // other mail is new); its page says what is owed, and Done records the owner's decision.

@@ -83,7 +83,9 @@ outcome as `routing_outcome` to any `mail:read` principal, service principals
 included (2026-12-11, with the owner's ask that the MCP read show what the mail
 page shows). The live rule change tools need `mail:routing:write` in addition to
 `mail:routing`; `mail:routing:write` alone grants nothing. `sms:read` grants
-only the [SMS](sms.md) tools and the last SMS time in `get_profile`; no mail
+only the [SMS](sms.md) tools and the last SMS time in `get_profile`. Since
+2026-12-28 `read_sms` returns the SMS's `routing_outcome` with it, the same
+summary `mail:read` gets of a mail. No mail
 scope grants SMS, and `sms:read` grants no mail. `mail:state` adds
 `set_mail_state` to `mail:read` ([mail state](mail-state.md)); setting an SMS's
 state also needs `sms:read`. Deploy a release that knows a new scope before
@@ -139,10 +141,10 @@ an archive CC/BCC.
 | `list_scheduled_sends`, `cancel_scheduled_send` | List or cancel the caller's [scheduled sends](#scheduled-sends) |
 | `get_send_status` | Schedule or submission state plus any per-recipient delivery evidence |
 | `get_mail_health` | Bounded catalog counts, plus up to 20 failed forwards with `mail_` IDs, reason codes and retry recovery ([archive health](archive-health.md#failed-forwards-and-retry-recovery)) |
-| `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
+| `list_routing_rules`, `routing_rule_usage`, `explain_routing` | `mail:routing` only: private rules, bounded per-rule usage and one message's routing evidence (an `sms_` ID also needs `sms:read`) ([reading rules over MCP](routing-shadow.md#reading-rules-and-their-usage-over-mcp)) |
 | `propose_routing_rule`, `update_routing_rule`, `retire_routing_rule`, `rollback_routing_rules`, `update_routing_settings` | `mail:routing` and `mail:routing:write`: change the live rule set as a new rule set with `expected_rule_set_id` ([changing rules over MCP](routing-dispatch.md#changing-rules-over-mcp)) |
 | `get_routing_policy`, `update_routing_policy`, `rollback_routing_policy` | `mail:routing` to read; with `mail:routing:write`, change the live classifier policy as a new policy with `expected_policy_id` ([changing the policy over MCP](routing-policy.md#changing-the-policy-over-mcp)) |
-| `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters ([SMS](sms.md#reading)) |
+| `search_sms`, `read_sms` | `sms:read` only: SMS from the owner's phone, newest first, with `since`, exact `sender`, exact `line_number` (the owner's line) and literal `text` filters; `read_sms` carries `routing_outcome` as `read_email` does ([SMS](sms.md#reading)) |
 | `set_mail_state` | `mail:read` and `mail:state` (an `sms_` ID also `sms:read`): set `kept` or `done` on up to 50 live mail or SMS IDs, with `expected_state`, a self-reported `actor` and a note ([mail state](mail-state.md)); `read_email` and `read_sms` return `mail_state` |
 
 Schemas are generated from Valibot through Standard Schema and Standard JSON

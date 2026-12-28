@@ -1,6 +1,7 @@
-// What the routing did with a mail, as the web client's list and the MCP read_email
-// tool say it (docs/web-client.md, "Outcome"): one summary of the dispatch's record,
-// safe for `mail:read` because it holds no match expression.
+// What the routing did with a mail or an SMS, as the web client's list and the MCP
+// read_email and read_sms tools say it (docs/web-client.md, "Outcome"): one summary of the
+// dispatch's record, safe for `mail:read` and `sms:read` because it holds no match
+// expression.
 import type { RoutingRecord } from "./mail-read.ts";
 import { jobOutcome, NOTE_IGNORE_PREFIX } from "./routing-outcome.ts";
 import type { MailOutcome } from "./web-context.ts";

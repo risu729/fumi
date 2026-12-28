@@ -200,7 +200,7 @@ model or webhook.
 | --- | --- |
 | `list_routing_rules` | The newest rule set, or `rule_set_id`: its id, time, principal and operation, rules with `id`, `priority`, `match`, `outcome`, `category`, `urgent`, `label`, `push`, `suppresses_push_only_rules`, `spam`, `expires_at`, `expired`, `added_at`, `changed_at`, owners, fallback, `fallback_suppresses_push_only_rules`, cutoff, destination id, generation, `enabled`, `activated`, router SHA-256 and the newest 20 rule sets |
 | `routing_rule_usage` | The newest rule set, or `rule_set_id`, evaluated on the stored metadata of recent live mail: per-rule match count, first and last matched receipt time, sample `mail_` IDs and unmatched rules over a window; plugin candidates, mail it could not evaluate, classifier outcomes by category and dispatch states |
-| `explain_routing` | For one `mail_` ID: the deciding rule, plugin or classifier outcome with the rule set revision it was decided under, the dispatch and classification rows behind it, `expiring_rules`: that rule set's rules with an expiry, each with `applied` ([rule expiry](routing-dispatch.md#changing-rules-over-mcp)), and `expiring_sender_notes`, the same for the sender notes of the policy that classified it ([note expiry](routing-policy.md#sender-notes)) |
+| `explain_routing` | For one `mail_` ID, or one `sms_` ID with `sms:read` as well: the deciding rule, plugin or classifier outcome with the rule set revision it was decided under, the dispatch and classification rows behind it, `expiring_rules`: that rule set's rules with an expiry, each with `applied` ([rule expiry](routing-dispatch.md#changing-rules-over-mcp)), and `expiring_sender_notes`, the same for the sender notes of the policy that classified it ([note expiry](routing-policy.md#sender-notes)) |
 
 When `suppresses_push_only_rules` is true, mail the rule decides loses even
 higher-priority push-only requests. Set `push: true` on that `ignore` rule to
@@ -284,11 +284,14 @@ rule set the decision was made under; `list_routing_rules` with that
 again for it. A handled owner lane reports `plugin`, a `model_*` evidence code
 reports `classifier`, and other held states report `unresolved` with their fixed
 reason. Mail without a dispatch job is `not_evaluated`. From an outbox payload
-only the symbolic classification is read, never granted mail input. The message
-lookup by ID is the same as `read_email`'s.
+only the symbolic classification is read, never granted mail input. The mail
+lookup by ID is the same as `read_email`'s. An SMS is looked up in
+`sms_messages`, and its classifier answers in `sms_routing_classifications`; it
+is always `live`, and without `sms:read` the answer is `forbidden` whether or
+not it exists.
 
-Trust boundary. Inputs are a rule set id, bounded integers and a `mail_` ID.
-Mail content and model output cannot widen what is returned: stored
+Trust boundary. Inputs are a rule set id, bounded integers and a `mail_` or
+`sms_` ID. Mail content and model output cannot widen what is returned: stored
 classification JSON is parsed with a closed schema, and a value outside it is
 reported as unreadable rather than passed through; stored mail metadata is only
 evaluated, never returned.

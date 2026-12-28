@@ -235,8 +235,18 @@ the Japanese line's.
   `received_at`, `device_received_at` and up to 2,000 characters of `text` with
   `text_truncated`.
 - `read_sms`: one `sms_` ID with the whole `text`, `gateway_message_id` (the
-  app's content-derived `messageId`) and `raw_sha256` of the stored original.
+  app's content-derived `messageId`), `raw_sha256` of the stored original and
+  `routing_outcome`: what the routing did with it, in the shape `read_email` has
+  ([agent mail API](agent-mail.md)), null while no routing job exists and when
+  its record says nothing.
   The device ID and the R2 key are not returned.
+- `explain_routing` takes an `sms_` ID from a caller with both `mail:routing`
+  and `sms:read`, and returns the evidence behind that outcome: the deciding
+  rule, owner or classifier answer, with the rule set it was decided under
+  ([explanation](routing-shadow.md#reading-rules-and-their-usage-over-mcp)). The
+  web client shows the same on the SMS's page
+  ([handling](web-client.md#handling)). The owner asked on 2026-12-28 at 06:20
+  UTC to see how rules were applied to an SMS as for mail.
 - `get_profile` adds `sms: {status, last_received_at, content_trust}` only for a
   caller with `sms:read`.
 - Pages walk backwards from the first page's newest row, so an SMS that arrives

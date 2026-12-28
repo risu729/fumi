@@ -31,7 +31,7 @@ const jobStates = new Map([
   ["ignored", "No bot alert"],
 ]);
 
-/** The dispatch result does not tell us whether the mail is marked Done. */
+/** The dispatch result does not tell us whether the message is marked Done. */
 export function routingResult(job: Job) {
   if (job.outcome === "leave") return "Left for routine review";
   if (job.outcome === "ignore") return "Skipped routine review";
@@ -66,7 +66,7 @@ export function offerState(lane: MailHandlingLane, owner: boolean) {
     // fumi can decline locally without ever asking the plugin.
     if (lane.failure === "no_sign_in" || lane.failure === "input_unavailable") return "Not sent";
     if (lane.state === "not_applicable") return "Declined by owner";
-    if (lane.state === "handled") return "Plugin handled the mail";
+    if (lane.state === "handled") return "Plugin handled the message";
   }
   return laneStates.get(lane.state) ?? lane.state;
 }
@@ -80,8 +80,8 @@ const reasons = new Map([
   ["model_security_alert", "The classifier flagged a security alert."],
   ["model_spam", "The classifier flagged possible spam."],
   ["model_uncertain", "The classifier was unsure."],
-  ["model_close_unconfirmed", "A second model did not agree to close the mail."],
-  ["model_close_check_failed", "The second model gave no usable answer about closing the mail."],
+  ["model_close_unconfirmed", "A second model did not agree to close the message."],
+  ["model_close_check_failed", "The second model gave no usable answer about closing the message."],
   ["model_budget_exhausted", "The daily limit for model calls was reached."],
   ["model_http_error", "The model service returned an error."],
   ["model_invalid_or_unavailable", "The model gave no usable answer."],
@@ -93,12 +93,12 @@ const reasons = new Map([
   ["model_not_configured", "The model connection was not set up."],
   ["model_lease_changed", "The classification attempt was no longer valid."],
   ["model_attempt_held", "No new classification attempt was available."],
-  ["classification_failed", "The classifier could not judge the mail."],
+  ["classification_failed", "The classifier could not judge the message."],
   ["policy_unavailable", "The classifier policy could not be read."],
   ["policy_disabled", "The classifier was turned off."],
   ["policy_not_configured", "No classifier policy was set."],
   ["invalid_policy", "The classifier policy was invalid."],
-  ["policy_or_source_changed", "The policy or mail changed during classification."],
+  ["policy_or_source_changed", "The policy or message changed during classification."],
   ["body_not_supported", "No supported message body was available."],
   ["body_exceeds_bound", "The text was too large or could not be read."],
   ["html_exceeds_bound", "The HTML or its text was too large or could not be read."],
@@ -107,12 +107,13 @@ const reasons = new Map([
   ["body_changed", "The stored body failed its integrity check."],
   ["auth_domain_unavailable", "Sender authentication could not be checked."],
   ["invalid_metadata", "The message headers could not be used for routing."],
-  ["invalid_source", "The stored mail could not be verified."],
-  ["source_changed", "The mail changed during routing."],
-  ["processing_unavailable", "fumi could not finish processing this mail."],
+  ["invalid_source", "The stored message could not be verified."],
+  ["source_changed", "The message changed during routing."],
+  ["processing_unavailable", "fumi could not finish processing this message."],
   ["extraction_failed", "fumi could not extract the message."],
   ["received_before_cutoff", "The receipt time was missing or before the alert cutoff."],
   ["notification_not_configured", "No notification destination was set."],
+  ["sms_destination_unsupported", "The notification destination does not take SMS."],
   ["notification_pending", "fumi has no confirmation that the request was accepted."],
   ["http_acceptance_only", "HTTP acceptance does not confirm delivery to the bot."],
   ["webhook_not_accepted", "The notification service did not confirm acceptance."],
@@ -129,13 +130,13 @@ const reasons = new Map([
   ["no_sign_in", "No fresh code or sign-in link was available for this plugin."],
   ["input_unavailable", "fumi could not prepare the input this plugin needs."],
   ["owner_failed", "A plugin failed or did not respond in time."],
-  ["owner_pending", "Waiting for a plugin to handle the mail."],
+  ["owner_pending", "Waiting for a plugin to handle the message."],
   ["owner_uncertain", "A plugin's result could not be confirmed."],
-  ["owner_declined", "The plugin did not take this mail on arrival."],
+  ["owner_declined", "The plugin did not take this message on arrival."],
   ["owner_revoked", "The plugin is no longer enabled."],
   ["prior_owner_claim", "An earlier plugin request took priority."],
   ["prior_routing_outcome", "fumi kept an earlier routing result."],
-  ["ingress_held", "Routing paused when the mail arrived."],
+  ["ingress_held", "Routing paused when the message arrived."],
 ]);
 
 export function reasonText(code: string | null) {
