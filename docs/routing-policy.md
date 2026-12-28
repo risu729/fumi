@@ -544,17 +544,32 @@ instructions to try:
 }
 ```
 
-With `"policy": "live"` instead of `instructions` and `senderNotes`, each model
-answers the classifier's own question under the live policy, and the response
-holds the `outcome` and `evidence_code` its answer would give, with the time but
-no tokens. Each model has 20 seconds, more than a second model gets live. That
+With `"policy": "live"` and no `senderNotes`, each model answers the
+classifier's own question under the live policy, and the response holds the
+`outcome` and `evidence_code` its answer would give, with the time but no
+tokens. Each model has 20 seconds, more than a second model gets live. That
 tries another model, such as a [second model](#second-model-before-closing),
-before it is set.
+before it is set. `instructions` beside it replace the live policy's own while
+its sender notes and switches stay, which tries a change of the prompt before
+`update_routing_policy`. Each answer is one model's own: list `closeCheckModel`
+in `models` too, and count mail as closed only when both answer `ignore`. Only
+this form also takes `smsIds` (`sms_…`, which need the `sms:read` scope), with
+or without `mailIds` and at most 10 together; their answers are in `sms`, by
+`sms_id`:
 
-With instructions, each model reads what the classifier would have read (the
-same body, bounds, `fumiChecks` and matching of sender notes, with the receive
-time as the evaluation time) and answers with one decision and one of its
-reasons:
+```json
+{
+  "smsIds": ["sms_…"],
+  "models": ["claude-haiku-5-5"],
+  "policy": "live",
+  "instructions": "Judge \"today\" in JST …"
+}
+```
+
+With `instructions` alone, each model reads what the classifier would have read
+(the same body, bounds, `fumiChecks` and matching of sender notes, with the
+receive time as the evaluation time) and answers with one decision and one of
+its reasons:
 
 | Decision | Reasons |
 | --- | --- |

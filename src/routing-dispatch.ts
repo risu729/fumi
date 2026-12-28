@@ -597,7 +597,10 @@ async function source(db: Session, rawKey: string): Promise<RoutingDispatchSourc
  * so mail rules written on addresses and subjects do not match it, and `channel` =
  * `"sms"`. Its envelope, offered to owners granted it, carries the same two values; an
  * SMS whose line is unknown has none and is offered to no owner. */
-async function smsSource(db: Session, rawKey: string): Promise<RoutingDispatchSource | null> {
+export async function smsSource(
+  db: Session,
+  rawKey: string,
+): Promise<RoutingDispatchSource | null> {
   const row = await db
     .prepare(`SELECT sms_id,raw_key,raw_sha256,sender,line_number,body,received_at
     FROM sms_messages WHERE raw_key=?`)
